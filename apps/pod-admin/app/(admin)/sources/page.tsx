@@ -20,8 +20,9 @@
  *      Network) and each skill's own declared hosts
  */
 
-import { Button } from "@heroui/react";
+import { Button, addToast } from "@heroui/react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -57,7 +58,11 @@ import { objectPage } from "../../_lib/object/content/markdown-model";
 import { SourceConfigDrawer } from "./_lib/source-config-drawer";
 import type { SourceConfigRow } from "./_lib/source-config-model";
 import { REACH_CATALOGS } from "./_lib/reach-copy";
-import { connectionName } from "../../../lib/governance-rules/rule-view-model";
+import { SOURCE_CATALOGS } from "./_lib/source-copy";
+import { remedyShort } from "./_lib/source-page";
+import { gridConnectionView } from "./_lib/connection-grid-model";
+import { ConfirmModal } from "../components/confirm-modal";
+import type { SourceRemedy } from "@synap-core/types/failures";
 import { describeReach } from "./_lib/reach-model";
 import { ReachDetail, ScopeCode } from "./_lib/reach-view";
 import { YourSourcesSection } from "./_lib/your-sources-section";
@@ -329,8 +334,18 @@ function iconForProvider(providerType: string) {
 
 interface ConnectionRow {
   connectionId: string;
-  /** The tool the connection belongs to; null only when it was removed. */
-  capabilityName: string | null;
+  /** The registry row (the id a Source page is keyed by). */
+  registryConnectionId: string;
+  /** Every registry row this ONE broker connection stands for. */
+  registryConnectionIds: string[];
+  /** Its ONE name: the service the person knows, never the broker. */
+  sourceName: string;
+  /** Its tool was removed: it can only be removed (founder default 8). */
+  orphan: boolean;
+  /** The caller owns it: its Source page and its removal are theirs. */
+  ownedByCaller: boolean;
+  /** Why it is in error, as ONE remedy; null when it is not. */
+  failure: { remedy: SourceRemedy } | null;
   /** The broker key; null for a connection no broker holds (token, key). */
   providerId: string | null;
   workspaceId: string | null;
@@ -347,12 +362,37 @@ interface ConnectionRow {
 
 function PerWorkspaceGridSection() {
   const t = useT(REACH_CATALOGS);
+  const tSource = useT(SOURCE_CATALOGS);
+  const router = useRouter();
   const [selected, setSelected] = useState<ConnectionRow | null>(null);
+  const [removing, setRemoving] = useState<ConnectionRow | null>(null);
+  const disconnect = trpc.connectors.disconnect.useMutation();
+  const utils = trpc.useUtils();
 
   const query = trpc.connectors.allConnections.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
   });
+  // The caller's own sources (the rows `syncStatus` lists are only theirs):
+  // a row that is one opens its Source page; any other opens its detail.
+  const mine = trpc.connectors.syncStatus.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+  });
+  const sourceIds = useMemo(
+    () =>
+      new Set(
+        (mine.data ?? [])
+          .map((r) => r.connectionId)
+          .filter((id): id is string => !!id)
+      ),
+    [mine.data]
+  );
+  const open = (row: ConnectionRow) => {
+    const page = gridConnectionView(row, sourceIds).sourceHref;
+    if (page) router.push(page);
+    else setSelected(row);
+  };
 
   useEffect(() => {
     if (query.isError) {
@@ -430,48 +470,81 @@ function PerWorkspaceGridSection() {
                     </tr>
                   </thead>
                   <tbody>
-                    {bucket.map((row) => (
-                      <tr
-                        key={row.connectionId}
-                        data-row-id={row.connectionId}
-                        onClick={() => setSelected(row)}
-                        className={[
-                          "cursor-pointer border-b border-foreground/[0.05]",
-                          "transition-colors hover:bg-content2/50",
-                          "last:border-b-0",
-                        ].join(" ")}
-                      >
-                        <Td className="text-foreground/85">
-                          {connectionName(row) ?? "Unnamed connection"}
-                        </Td>
-                        <Td className="text-foreground/65">
-                          {row.accountEmail ?? "—"}
-                        </Td>
-                        <Td>
-                          <ReachSummary row={row} />
-                        </Td>
-                        <Td>
-                          <StatusPill
-                            kind={feedStatusKind(row.status)}
-                            label={resolveStatusLabel(row.status)}
-                          />
-                        </Td>
-                        <Td className="text-foreground/65 tabular">
-                          {formatRelative(row.lastSyncedAt)}
-                        </Td>
-                        <Td>
-                          <Button
-                            size="sm"
-                            variant="light"
-                            radius="md"
-                            onPress={() => setSelected(row)}
-                            className="text-foreground/65"
-                          >
-                            Open
-                          </Button>
-                        </Td>
-                      </tr>
-                    ))}
+                    {bucket.map((row) => {
+                      const view = gridConnectionView(row, sourceIds);
+                      return (
+                        <tr
+                          key={row.registryConnectionId}
+                          data-row-id={row.connectionId}
+                          onClick={(e) => {
+                            if (
+                              (e.target as HTMLElement).closest(
+                                "[data-row-action]"
+                              )
+                            )
+                              return;
+                            open(row);
+                          }}
+                          className={[
+                            "cursor-pointer border-b border-foreground/[0.05]",
+                            "transition-colors hover:bg-content2/50",
+                            "last:border-b-0",
+                          ].join(" ")}
+                        >
+                          <Td className="text-foreground/85">{view.name}</Td>
+                          <Td className="text-foreground/65">
+                            {row.accountEmail ?? "—"}
+                          </Td>
+                          <Td>
+                            <ReachSummary row={row} />
+                          </Td>
+                          <Td>
+                            <span className="flex flex-col items-start gap-0.5">
+                              <StatusPill
+                                kind={feedStatusKind(view.status)}
+                                label={resolveStatusLabel(view.status)}
+                              />
+                              {/* An error always says why (defect 8). */}
+                              {view.remedy && (
+                                <span className="text-[11.5px] text-foreground/65">
+                                  {remedyShort(view.remedy, tSource, view.name)}
+                                </span>
+                              )}
+                            </span>
+                          </Td>
+                          <Td className="text-foreground/65 tabular">
+                            {formatRelative(row.lastSyncedAt)}
+                          </Td>
+                          <Td>
+                            {view.removable ? (
+                              // Its tool is gone: removing it is the one move.
+                              // A row action never also fires the row's click.
+                              <Button
+                                data-row-action=""
+                                size="sm"
+                                variant="light"
+                                radius="md"
+                                color="danger"
+                                onPress={() => setRemoving(row)}
+                              >
+                                Remove
+                              </Button>
+                            ) : (
+                              <Button
+                                data-row-action=""
+                                size="sm"
+                                variant="light"
+                                radius="md"
+                                onPress={() => open(row)}
+                                className="text-foreground/65"
+                              >
+                                Open
+                              </Button>
+                            )}
+                          </Td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -481,6 +554,32 @@ function PerWorkspaceGridSection() {
       </SectionCard>
 
       <ConnectorDetailDrawer row={selected} onClose={() => setSelected(null)} />
+      <ConfirmModal
+        isOpen={!!removing}
+        onClose={() => setRemoving(null)}
+        title={`Remove ${removing?.sourceName ?? ""}`}
+        consequence="Its tool was removed, so this connection brings nothing in. Removing it disconnects the account; what it already brought stays in the pod."
+        confirmLabel="Remove connection"
+        isPending={disconnect.isPending}
+        onConfirm={() => {
+          if (!removing) return;
+          disconnect.mutate(
+            { connectionId: removing.connectionId },
+            {
+              onSuccess: () => {
+                addToast({ title: "Connection removed.", color: "default" });
+                void utils.connectors.allConnections.invalidate();
+                setRemoving(null);
+              },
+              onError: (err) =>
+                addToast({
+                  title: `Couldn't remove it: ${err.message}`,
+                  color: "danger",
+                }),
+            }
+          );
+        }}
+      />
     </>
   );
 }
@@ -497,7 +596,7 @@ function ConnectorDetailDrawer({
     <DetailDrawer
       isOpen={!!row}
       onClose={onClose}
-      title={row ? (connectionName(row) ?? "Unnamed connection") : "Connector"}
+      title={row ? row.sourceName : "Connector"}
       subtitle={
         row
           ? (row.workspaceName ??

@@ -338,14 +338,61 @@ export const CELL_BRIDGE_READ_OPS = {
   // project, named on the viewer's floor); `chat.mentionables` is
   // `chat.listMentionables` (the composer's `@` and `#`: `query` ranks,
   // `kinds` narrows to some of `CHAT_MENTIONABLE_KINDS`, `limit` at most
-  // `CHAT_MENTIONABLES_MAX_LIMIT` a list); `chat.search` is
+  // `CHAT_MENTIONABLES_MAX_LIMIT` a list; with no `channelId`, the command
+  // bar's: the people, agents and things of the door's lens, its space, or a
+  // project's spaces, `CELL_BRIDGE_PROJECT_MERGED_OPS`); `chat.search` is
   // `chat.searchMessages` in that one channel (`query` required, `limit` at
   // most `CHAT_SEARCH_FRAME_MAX_LIMIT`).
-  "chat.channel": ["channelId", "includeContext", "includePlace"],
+  // Frame contract 50 (`room-doors.ts`): `includeBranches` answers the
+  // channel's `branchTree` too, as the app's own room reads it.
+  "chat.channel": [
+    "channelId",
+    "includeContext",
+    "includePlace",
+    "includeBranches",
+  ],
   "chat.messages": ["channelId", "cursor", "limit"],
   "chat.members": ["channelId"],
   "chat.mentionables": ["channelId", "query", "kinds", "limit"],
   "chat.search": ["channelId", "query", "limit"],
+  // A SESSION'S ROOM (frame contract 49, `session-room-read.ts`, lane E of
+  // the channel wave, founder 16 Dec 2026): `sessions.room` is
+  // `focusSessions.room`, the cards the room of a session draws from the
+  // session's state (`roomCards`: a plan to approve, the child work, the
+  // results, the other proposals), for the session the ONE channel it names
+  // belongs to. On the viewer's floor (the channel visibility rule, then the
+  // session's), one object by its id: no lens.
+  "sessions.room": ["channelId"],
+  // THE ROOM'S DOORS (frame contract 50, `room-doors.ts`, lane R1 of the
+  // room wave, founder 18 Dec 2026): what the app's one `RoomView` reads
+  // beyond contracts 34 and 37, each the procedure its own room reads, as
+  // the viewer, one object (a channel, the viewer, a file) by its id: no
+  // lens. `chat.reactions` is `chat.getChannelReactions` (`messageIds`, a
+  // list param: the reactions on those messages, only of channels the viewer
+  // reads); `chat.branches` is `chat.getBranchTree` (`channelId`: the threads
+  // started off that room); `chat.pins` is `chat.listPinnedMessages`
+  // (`channelId`: the room's pinned messages, oldest first); `chat.proposals` is `proposals.list` narrowed to
+  // the requests filed from that ONE channel (`status`: `pending`,
+  // `validated` or `all`; `limit` at most `CHAT_PROPOSALS_FRAME_MAX_LIMIT`);
+  // `chat.slashables` is the composer's `/` menu in one read
+  // (`chatSlashablesAnswer`: the commands, playbooks, skills and tools the
+  // viewer may launch, in the host's space); `users.me` is who the viewer
+  // is (`usersMeAnswer`: never their email); `files.image` is ONE stored
+  // image's bytes (`id`: a file the viewer reads; `fileImageAnswer`), so a
+  // frame draws it as a blob and its policy never widens.
+  "chat.reactions": ["messageIds"],
+  "chat.branches": ["channelId"],
+  "chat.pins": ["channelId"],
+  "chat.proposals": ["channelId", "status", "limit"],
+  "chat.slashables": ["limit"],
+  "users.me": [],
+  "files.image": ["id"],
+  // What a session's room made (`focusSessions.outputs`: its deliverables
+  // and their outcomes, on the viewer's floor of the session) and who may
+  // join a room (`chat.listRoomMemberCandidates`: the room's space members
+  // and agents not in it yet), both one object by its id.
+  "sessions.outputs": ["id"],
+  "chat.memberCandidates": ["channelId"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /** The most messages one `chat.messages` page carries. */
@@ -380,7 +427,9 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * Synap's own card, whose Approve and Reject (`act`) are Synap-only too.
  * The room's `chat.mentionables` and `chat.search` (frame contract 37, the
  * channel wave) too: who and what the viewer may name, and what was said,
- * are the person's.
+ * are the person's. So is `sessions.room` (frame contract 49): the plans,
+ * child work and results of a session are the person's work, read only by
+ * Synap's own room.
  */
 export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
@@ -391,6 +440,20 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "chat.mentionables",
     "chat.search",
     "proposals.get",
+    // Frame contract 49: what a session's room shows of its work.
+    "sessions.room",
+    // Frame contract 50: the room's doors (`room-doors.ts`). Who the viewer
+    // is, what was said and reacted, the requests of a conversation, what
+    // the viewer may launch and the files they read are the person's.
+    "chat.reactions",
+    "chat.branches",
+    "chat.pins",
+    "chat.proposals",
+    "chat.slashables",
+    "users.me",
+    "files.image",
+    "sessions.outputs",
+    "chat.memberCandidates",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -454,6 +517,18 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * contract 21): the project's sessions and goals, read once. `entities.count`
  * (frame contract 29): what is filed in the project over the caller's floor,
  * counted once (a per-space sum would count a pod-wide thing per space).
+ *
+ * The command bar on a project's page (wave 6f5b924c), in the same shape as
+ * on a space's page: `search.records` reads the index once and keeps a
+ * record filed in the project and any other hit of one of the project's
+ * spaces the caller reads; `find.things` keeps its objects by the same
+ * scope (its runnables are what the project's home space runs; founder,
+ * 18 Dec 2026: "like when on a space we show only for the space"; on a
+ * space's page its objects are that space's); `ask.answer` is one answer
+ * from the recall door with its project lens. `chat.mentionables` WITHOUT a
+ * channel (the bar has no room) is read the same way, once over the project
+ * (the people and agents of its spaces, records filed in it); with a
+ * channel the room scopes it, project or not.
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
@@ -468,6 +543,10 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     // What is dated in the project, read once over the caller's floor
     // (frame contract 33).
     "entities.window",
+    // The command bar on a project's page (wave 6f5b924c).
+    "find.things",
+    "search.records",
+    "ask.answer",
   ]);
 
 /**
@@ -661,9 +740,26 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "chat.members": "unaffected",
   // The room's `@` / `#` and its search (frame contract 37): scoped by the
   // ONE channel they name (its space, pod-wide when it has none), never by
-  // the frame's lens.
+  // the frame's lens. With no channel (the command bar), `@` / `#` read the
+  // space; the project filter does not narrow them.
   "chat.mentionables": "unaffected",
   "chat.search": "unaffected",
+  // A session's room cards (frame contract 49): the session of the ONE
+  // channel it names, never the frame's lens.
+  "sessions.room": "unaffected",
+  // The room's doors (frame contract 50): scoped by the ONE channel,
+  // message, file or viewer they name, never the frame's lens.
+  // `chat.slashables` reads in the host's space; a project filter does not
+  // narrow what the person may launch.
+  "chat.reactions": "unaffected",
+  "chat.branches": "unaffected",
+  "chat.pins": "unaffected",
+  "chat.proposals": "unaffected",
+  "chat.slashables": "unaffected",
+  "users.me": "unaffected",
+  "files.image": "unaffected",
+  "sessions.outputs": "unaffected",
+  "chat.memberCandidates": "unaffected",
 };
 
 /**
@@ -2649,6 +2745,9 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   // `chat.mentionables` (frame contract 37): a narrowing list, the kinds
   // the composer's menu names (`CHAT_MENTIONABLE_KINDS`), one answer.
   "kinds",
+  // `chat.reactions` (frame contract 50): the messages whose reactions are
+  // read, one answer keyed by message (`chat.getChannelReactions`' own).
+  "messageIds",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

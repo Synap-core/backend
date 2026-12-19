@@ -56,6 +56,7 @@ import {
   endedWithLabelKey,
   loadSessionLiveness,
 } from "../session-liveness.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -186,6 +187,8 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
 });
 
 describe("loadSessionLiveness reads the runners: a run that ended wins (finding 6a5973e9)", () => {

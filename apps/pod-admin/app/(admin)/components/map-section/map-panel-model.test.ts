@@ -490,6 +490,7 @@ describe("the panel at rest", () => {
     expect(restFor("data", "admin").cards.map((c) => c.page.id)).toEqual([
       "kinds",
       "entities",
+      "documents",
     ]);
   });
 
@@ -502,15 +503,22 @@ describe("the panel at rest", () => {
       "automations",
     ]);
     expect(engine.earlier).toBeNull();
-    // Kinds and Entities are admin pages: a member's Data holds no card.
-    expect(restFor("data", "member").cards).toEqual([]);
+    // Kinds and Entities are admin pages: a member's Data holds the one
+    // page they open, Documents (their own floor; founder, 17 Dec 2026).
+    expect(restFor("data", "member").cards.map((c) => c.page.id)).toEqual([
+      "documents",
+    ]);
   });
 
   it("an owner who keeps operations off: every card of Data, no Earlier door", () => {
     // Shown the member console, the admin gate kept: the pages they open
     // are all of Data's; the Audit log (Running the pod) is not offered.
     const data = restFor("data", "member", "admin");
-    expect(data.cards.map((c) => c.page.id)).toEqual(["kinds", "entities"]);
+    expect(data.cards.map((c) => c.page.id)).toEqual([
+      "kinds",
+      "entities",
+      "documents",
+    ]);
     expect(data.earlier).toBeNull();
   });
 });
@@ -684,14 +692,14 @@ describe("a pick of the Engine's river (frame contract 42)", () => {
       ["r2", 2],
     ]);
     expect(d.errors).toBe(1);
-    expect(d.person).toBe(0);
     expect([...d.created].sort()).toEqual(["memo", "report"]);
   });
 
-  it("a band holds what both its ends hold; a process run box and the ribbon hold the person's processes", () => {
+  it("a band holds what both its ends hold; the processes a person starts are in no pick", () => {
     expect(riverDetail(RIVER, "band:1:run:written")!.total).toBe(2);
-    expect(riverDetail(RIVER, "skip")).toMatchObject({ total: 0, person: 1 });
-    expect(riverDetail(RIVER, "box:0:person")).toMatchObject({ person: 1 });
+    expect(riverDetail(RIVER, "skip")).toBeNull();
+    expect(riverDetail(RIVER, "box:0:person")).toBeNull();
+    expect(riverDetail(RIVER, "box:2:process")).toBeNull();
   });
 
   it("is missing, never blank, for a pick that names nothing", () => {

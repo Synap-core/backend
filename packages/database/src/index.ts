@@ -410,6 +410,8 @@ export {
 export {
   createWorkspaceFromDefinition,
   preflightWorkspaceFromDefinition,
+  unresolvedProfileReferences,
+  type DependencyProfileDeclaration,
   type WorkspaceDefinitionInput,
   type CreateFromDefinitionOptions,
   type CreateFromDefinitionResult,
@@ -418,6 +420,11 @@ export {
   type ResumeState,
 } from "./utils/create-workspace-from-definition.js";
 export { findUserDefaultWorkspaceId } from "./utils/user-default-workspace.js";
+export {
+  ensureGeneralSpace,
+  generalSpaceName,
+  podHasDomainSpace,
+} from "./utils/ensure-general-space.js";
 export {
   seedRefAliasIndex,
   seedKindTitleKey,
@@ -510,6 +517,7 @@ export {
   settleOwedEvent,
   listDueOwedEvents,
   orderOwedEvents,
+  listUndeliveredOwedOf,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,
@@ -537,7 +545,6 @@ export {
 export {
   claimObservationKey,
   settleObservationKey,
-  releaseObservationKey,
   OBSERVATION_KEY_LEASE_SECONDS,
   type ObservationKeyClaim,
 } from "./services/observation-keys.js";
@@ -651,6 +658,7 @@ export {
   releaseWaitClaim,
   fireWait,
   lapseWait,
+  registerWaitFactDoor,
   settleWait,
   supersedeWait,
   waitRecordOf,
@@ -659,6 +667,9 @@ export {
   type CreateWaitResult,
   type SettleWaitInput,
   type SettleWaitResult,
+  type WaitFact,
+  type WaitFactDoor,
+  type WaitFactTx,
   type WaitsExecutor,
 } from "./services/waits/waits-service.js";
 // A hold's condition is a Wait (Waits plan W2): bound by every pause door
@@ -666,6 +677,7 @@ export {
 export {
   HOLD_RESUME_SAFETY_LAPSE_DAYS,
   HOLD_WAIT_ORIGIN,
+  HOLD_WAKE_WAIT_ORIGIN,
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,

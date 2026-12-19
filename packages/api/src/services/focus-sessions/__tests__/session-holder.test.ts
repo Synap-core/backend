@@ -308,6 +308,58 @@ describe("deriveSessionHolder", () => {
     ).toMatchObject({ kind: "agent", waitKind: "agent_work" });
   });
 
+  it("an agent that only acted a moment ago yields to the review the person owes (finding 63bc678d)", () => {
+    // An import run: its agent filed the proposal minutes ago (the live
+    // rule reads "working"), and that proposal now waits for the person.
+    const reviewOwed: WaitingOnMark[] = [
+      {
+        reason: "approval",
+        count: 1,
+        refs: [
+          {
+            kind: "proposal",
+            id: "p-1",
+            label: "Import 13 files",
+            waitKind: "approval",
+          },
+        ],
+      },
+    ];
+    const recent = {
+      turnInFlight: false,
+      since: null,
+      lastAt: ago(240_000),
+      lastAgentWorkAt: ago(240_000),
+    };
+    // Without the person's wait, the live rule's word stands.
+    expect(deriveSessionHolder(facts({ live: recent }))).toMatchObject({
+      kind: "agent",
+      waitKind: "agent_work",
+    });
+    expect(
+      deriveSessionHolder(facts({ live: recent, waitingOn: reviewOwed }))
+    ).toMatchObject({
+      kind: "person",
+      waitKind: "approval",
+      agentUserId: A,
+      source: { from: "waiting_on" },
+    });
+    // A turn in flight, or a runner saying busy, is work, not a guess.
+    expect(
+      deriveSessionHolder(
+        facts({
+          live: { ...recent, turnInFlight: true, since: ago(5_000) },
+          waitingOn: reviewOwed,
+        })
+      )
+    ).toMatchObject({ kind: "agent", waitKind: "agent_work" });
+    expect(
+      deriveSessionHolder(
+        facts({ runners: [runner(A, "busy")], waitingOn: reviewOwed })
+      )
+    ).toMatchObject({ kind: "agent", waitKind: "agent_work" });
+  });
+
   it("nobody on it: nobody (no_agent), never a guess", () => {
     expect(
       deriveSessionHolder(
@@ -366,17 +418,19 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
       live: true,
       exitCode: null,
       verdict: null,
+      verdictReason: null,
     });
   });
 
-  it("an ended runner carries how it ended: its exit code and its verdict", () => {
+  it("an ended runner carries how it ended: its exit code, its verdict and the run's reason", () => {
     const h = deriveSessionHolder(
       facts({
         runners: [
           {
             ...at(A, "ended", false, "claude-code", "claude-opus-4"),
-            exitCode: "SIGTERM",
-            verdict: "failed",
+            exitCode: "0",
+            verdict: "blocked",
+            verdictReason: "a writable sandbox is needed",
           },
         ],
       })
@@ -384,8 +438,9 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
     expect(h.runner).toMatchObject({
       live: false,
       state: "ended",
-      exitCode: "SIGTERM",
-      verdict: "failed",
+      exitCode: "0",
+      verdict: "blocked",
+      verdictReason: "a writable sandbox is needed",
     });
   });
 

@@ -119,6 +119,7 @@ import {
   type FindObjects,
   type ObjectCatalog,
 } from "./find-objects.js";
+import type { ObjectScope } from "../retrieval/object-scope.js";
 
 /**
  * The catalogs this door searches. A caller may narrow to some of them. The
@@ -163,6 +164,12 @@ export interface FindByIntentInput {
   catalogs?: readonly unknown[];
   /** Per-catalog cap. Default {@link CATALOG_LIMIT}. */
   limit?: number;
+  /**
+   * The frame door's lens (the command bar on a space's or a project's
+   * page): the object catalogs but `skills` draw their candidates from it
+   * (`find-objects.ts`, "THE SCOPE"). MCP and tRPC callers pass none.
+   */
+  objectScope?: ObjectScope;
   /**
    * Add `scoring` (what each catalog's numbers mean). Off by default: the
    * prose is the same on every call and cost most of a reply's budget
@@ -745,6 +752,7 @@ export async function findByIntent(
         workspaceId: input.workspaceId,
         catalogs: objectCatalogs,
         limit,
+        ...(input.objectScope ? { scope: input.objectScope } : {}),
       })
     : Promise.resolve({});
 

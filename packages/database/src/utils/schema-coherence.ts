@@ -1187,6 +1187,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "orchestrator_agent_id",
     addedBy: "0534_orchestrator_pointer.sql",
   },
+  // The person's "agents may push to GitHub" grant (0539). The github-pass
+  // door reads it on every pass, so a missing column 500s every agent push.
+  {
+    table: "user_preferences",
+    column: "agent_github_push",
+    addedBy: "0539_agent_github_push.sql",
+  },
   // A webhook subscription's creating key (0335). Every delivery selects it
   // to decide liveness + grant, so a missing column stops every webhook.
   {
@@ -2612,6 +2619,32 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "parked_at",
     addedBy: "0502_event_outbox.sql",
   },
+  // The events log's projections (0548, design 4bf699b6 L1). Absence means
+  // every insert into `events` fails (its triggers write them), and the
+  // release, watcher and liveness reads that join them fail.
+  {
+    table: "repo_state",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "subject_key",
+    addedBy: "0548_event_projections.sql",
+  },
+  // The needs-you agent clock's projection (0550). Absence means every insert
+  // into `events` by an agent in a session fails (its trigger writes it), and
+  // the runs feed's and liveness card's agent clock reads fail.
+  {
+    table: "session_agent_clock",
+    column: "work_at",
+    addedBy: "0550_session_agent_clock.sql",
+  },
   // The scheduled jobs' run ledger (0532). Absence never fails a job (the
   // write is best-effort and logged), but the pod health tick then cannot
   // say that a scheduled job keeps failing.
@@ -3399,6 +3432,23 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "token_digest",
     addedBy: "0353_invites_token_digest.sql",
   },
+  // A project invite (0529) names its project and the shared record: a
+  // missing column fails every invite read (the drizzle select names them).
+  {
+    table: "invites",
+    column: "project_id",
+    addedBy: "0529_invites_project.sql",
+  },
+  {
+    table: "invites",
+    column: "resource_type",
+    addedBy: "0529_invites_project.sql",
+  },
+  {
+    table: "invites",
+    column: "resource_id",
+    addedBy: "0529_invites_project.sql",
+  },
   // Tracks (0272) — a METHOD running inside a project. `project_tracks` is NOT
   // in the baseline (it references `projects`, which 0151 creates), so this is
   // the table's ONLY startup guard. `focus_sessions.track_id` is selected by
@@ -3910,6 +3960,62 @@ export async function findMissingIndexes(
   return out;
 }
 
+/**
+ * The triggers on `events` that write its projections (`repo_state`,
+ * `session_activity`, `session_agent_clock`; design 4bf699b6 L1). Absent,
+ * every insert still succeeds and no error says so: the projections stop
+ * moving, and the release, watcher, liveness and needs-you reads that read
+ * them answer from stale rows.
+ * The tripwire in `schema-coherence.event-triggers.pglite.test.ts` holds this
+ * list equal to the projection triggers the migrations create.
+ */
+export const REQUIRED_EVENT_TRIGGERS: ReadonlyArray<{
+  name: string;
+  addedBy: string;
+}> = [
+  {
+    name: "trg_events_project_repo_state",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    name: "trg_events_project_session_activity",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    name: "trg_events_project_session_activity_upd",
+    addedBy: "0549_session_activity_on_back_stamp.sql",
+  },
+  {
+    name: "trg_events_project_session_agent_clock",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_session_agent_clock_update",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_session_agent_clock_delete",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+];
+
+/**
+ * Every required projection trigger missing from `events` itself. Read on
+ * the table (`tgrelid`), not by name alone: TimescaleDB copies a row trigger
+ * onto each chunk under the same name, so a name count would be fooled.
+ */
+export async function findMissingEventTriggers(
+  query: EnumQuery = sql as unknown as EnumQuery
+): Promise<Array<{ name: string; addedBy: string }>> {
+  const rows = await query<Array<{ tgname: string }>>`
+    SELECT tgname FROM pg_trigger
+     WHERE tgrelid = to_regclass('public.events')
+       AND NOT tgisinternal
+  `;
+  const present = new Set(rows.map((r) => r.tgname));
+  return REQUIRED_EVENT_TRIGGERS.filter((t) => !present.has(t.name));
+}
+
 export interface SchemaCoherenceResult {
   ok: boolean;
   missing: RequiredColumn[];
@@ -4012,6 +4118,21 @@ export async function validateSchemaCoherence(): Promise<void> {
         "'entities_property_index_insert' / 'entities_property_index_update' " +
         "are missing (migration 0479_property_index_by_database.sql). Every " +
         "entity write would leave entity_property_index stale; the pod refuses to start."
+    );
+  }
+
+  // Projection floor (0548, 0549, 0550): the database keeps the event log's
+  // projections. Without these triggers they stop moving and no error says so.
+  const missingEventTriggers = await findMissingEventTriggers();
+  if (missingEventTriggers.length > 0) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the event projection triggers " +
+        missingEventTriggers
+          .map((t) => `'${t.name}' (${t.addedBy})`)
+          .join(", ") +
+        " are missing on events. repo_state, session_activity or " +
+        "session_agent_clock would stop moving silently; the pod refuses to " +
+        "start."
     );
   }
 

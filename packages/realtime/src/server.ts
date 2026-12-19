@@ -311,7 +311,7 @@ presenceNamespace.on("connection", (socket) => {
     if (typeof roomId !== "string" || roomId.length === 0) return;
     // Every principal must be authorized for the room — otherwise any socket
     // could join channel:<id>/workspace:<id> and read its stream. A presence
-    // ticket's socket joins nothing beyond its own room.
+    // ticket's socket joins only a channel's room the gate admits it to.
     if (await mayJoinPresenceRoom(roomId, principal)) {
       socket.join(roomId);
     } else {

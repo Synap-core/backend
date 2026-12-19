@@ -21,9 +21,11 @@
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
  *   - It reports `ready` once the cell says so, and `failed` when the cell
- *     cannot run (no source, no host modules, refused, an error, or no word
- *     in time): the host then opens pod admin's own bar instead. A failed
- *     boot is never shown as an empty bar.
+ *     cannot START (no source, no host modules, refused, an error before it
+ *     is ready, or no word in time): the host then opens pod admin's own bar
+ *     instead. A failed boot is never shown as an empty bar. An error the
+ *     cell reports once it is ready stays inside it (it draws its own failed
+ *     rows): the bar it started stays the bar.
  */
 
 import {
@@ -193,8 +195,14 @@ export function CommandBarFrame({
       podLens: true,
       theme: () => themeRef.current,
       locale: () => localeRef.current,
+      // Only a failed START falls back: once ready, an error the cell
+      // reports (a read it could not make) is its own to draw.
       onStatus: (s) =>
-        setStatus(moduleFrameStatusOf(s) === "ready" ? "ready" : "failed"),
+        setStatus((current) =>
+          moduleFrameStatusOf(s) === "ready" || current === "ready"
+            ? "ready"
+            : "failed"
+        ),
       onResize: (h) =>
         setHeight(
           Math.max(

@@ -279,6 +279,10 @@ export type ExecuteCapabilityResult =
       message: string;
       errorClass?: FailureErrorClass;
       providerRef?: string;
+      /** A `rate_limited` provider failure: when it said to try again (ISO). */
+      retryAt?: string;
+      /** A `provider_setup` provider failure: its own fix link (on its domain). */
+      setupUrl?: string;
       /**
        * A builtin verb's own refusal code (`VerbRefusal.code`: `PDF_ENGINE_OFF`,
        * `UNKNOWN_RECIPE`, …) for a program to branch on, as a deny's
@@ -2299,6 +2303,8 @@ async function runResolvedSkillInner(
       message: string;
       errorClass?: FailureErrorClass;
       providerRef?: string;
+      retryAt?: string;
+      setupUrl?: string;
       /** A builtin verb's own refusal code (`VerbRefusal.code`). */
       reasonCode?: string;
       /** Not sent and waiting: a LinkedIn action its account may not make today. */
@@ -2334,26 +2340,6 @@ async function runResolvedSkillInner(
     }
   );
   if (doNotContact) return doNotContact;
-
-  // A run-time connection pick can't reach a code skill's sandbox (`runSkill`
-  // takes no selector). Rather than SILENTLY running against the capability's
-  // default credential — the wrong account, with no signal — refuse explicitly.
-  // Declarative/provider verbs (below) honor the selector; for a code-backed
-  // verb the user should set the capability's default connection instead.
-  //
-  // Checked before the pod files below, so nothing is minted for a run that
-  // cannot start.
-  if (
-    skill.kind !== "builtin" &&
-    skill.kind !== "declarative" &&
-    (ctx.connectionSelector?.connectionId ||
-      ctx.connectionSelector?.contextObjectId)
-  ) {
-    return {
-      kind: "deny",
-      reason: `Verb "${skill.name}" runs as a code skill and does not support run-time connection selection. Set the capability's default connection instead.`,
-    };
-  }
 
   // POD FILES (plan e7c3c98e): every tier receives the declared file
   // parameters resolved — each file read again as the run's identity, a fresh
@@ -2471,6 +2457,8 @@ async function runResolvedSkillInner(
           errorClass?: FailureErrorClass;
           providerRef?: string;
           held?: HeldSend;
+          retryAt?: string;
+          setupUrl?: string;
         };
         return {
           kind: "error",
@@ -2478,6 +2466,8 @@ async function runResolvedSkillInner(
           errorClass: env.errorClass,
           providerRef: env.providerRef,
           ...(env.held ? { held: env.held } : {}),
+          ...(env.retryAt ? { retryAt: env.retryAt } : {}),
+          ...(env.setupUrl ? { setupUrl: env.setupUrl } : {}),
         };
       }
     }
@@ -2512,6 +2502,12 @@ async function runResolvedSkillInner(
       skillId: skill.id,
       toolIds: await requiredToolIdsOf(skill.id),
     },
+    // A run-time connection pick (a connection sync pinned to its account):
+    // the sandbox's `callProvider` hands it to the dispatcher, which resolves
+    // it per call exactly as for a declarative verb — the selected account or
+    // a refusal, never the capability's default. `runSkill` refuses it where
+    // no sandbox bridge runs (a box script, the IS rollback).
+    connectionSelector: ctx.connectionSelector ?? null,
     // This run's `:bytes` files: their handles resolve in its bridges only.
     ...(filesResolved.podFiles ? { podFiles: filesResolved.podFiles } : {}),
   });
@@ -2526,6 +2522,9 @@ async function runResolvedSkillInner(
       errorClass: envelope.errorClass,
       providerRef: envelope.providerRef,
       ...(envelope.held ? { held: envelope.held } : {}),
+      // A rate limit's time to try again, read at the dispatcher from the
+      // provider's Retry-After: without it the sync cannot wait as asked.
+      ...(envelope.retryAt ? { retryAt: envelope.retryAt } : {}),
     };
   }
   return { kind: "run", skillId: skill.id, result: envelope.result };

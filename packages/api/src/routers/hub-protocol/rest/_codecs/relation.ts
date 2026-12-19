@@ -67,6 +67,24 @@ export const WireConfigLinkSchema = z
   })
   .openapi("ConfigLink");
 
+/** A link let go (`EdgeView`, `@synap-core/types/connections`): kept, never live. */
+export const WireReleasedLinkSchema = z
+  .object({
+    id: z.string(),
+    type: z.string(),
+    from: z.object({ kind: z.string(), id: z.string() }),
+    to: z.object({ kind: z.string(), id: z.string() }),
+    created: z.string(),
+    outcome: z.string(),
+    live: z.boolean(),
+    settledAt: z.string().nullable(),
+    releasedAt: z.string().nullable(),
+    releasedBy: z.string().nullable(),
+    reason: z.string().nullable(),
+    replacedBy: z.string().nullable(),
+  })
+  .openapi("ReleasedLink");
+
 /**
  * GET /relations answer. With `entityId` it is the entity's neighbours
  * (`relations.getRelated`): the related entities plus config links, not
@@ -77,6 +95,8 @@ export const ListRelationsResponseSchema = z
     z.object({
       entities: z.array(WireEntitySchema),
       configLinks: z.array(WireConfigLinkSchema),
+      /** `includeReleased=true` only: the links let go (`EdgeView`). */
+      released: z.array(WireReleasedLinkSchema).optional(),
     }),
     z.object({ relations: z.array(WireRelationSchema) }),
   ])
@@ -116,6 +136,12 @@ export const ListRelationsQuerySchema = z
       .optional()
       .describe(
         "Rows to skip, newest first (default 0). Not with `entityId`: that read is not paged."
+      ),
+    includeReleased: z
+      .enum(["true", "false"])
+      .optional()
+      .describe(
+        "With `entityId`: `true` adds `released`, its links let go (state, reason, releasedAt, releasedBy, replacedBy). Default false: live only."
       ),
   })
   .openapi("ListRelationsQuery");

@@ -8,6 +8,8 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
+import { createLogger } from "@synap-core/core";
+import { isUuid } from "@synap-core/types/property-render";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
@@ -145,6 +147,10 @@ import {
 } from "../access/grant-door-fence.js";
 import { TRPCError } from "@trpc/server";
 import { isCronTimezone, nextCronRunAtFor } from "@synap/shared-utils";
+import {
+  automationReachesOutside,
+  outwardAutomationReason,
+} from "../services/automations/outward-flow.js";
 import {
   decodeDefinitionCursor,
   encodeDefinitionCursor,
@@ -447,6 +453,47 @@ export function playbookValidationAccess(
   const access = AccessContext.operator({ userId });
   return workspaceId ? access.withLens(workspaceId) : access;
 }
+
+/**
+ * The names of the processes a flow's `playbook_run` steps start BY ID, as the
+ * caller may read them: ONE `IN (...)` read for the whole flow, floored by the
+ * access layer, so a page names every step without one call per step
+ * (automation page, wave c9674a99, 19 Dec 2026). A process the caller cannot
+ * read, or that no longer exists, is absent: the page says so, never "Run".
+ * A FAILED read is `null`, never `[]`: the automation still loads, and the
+ * page says the names could not be read instead of calling every process gone.
+ */
+async function readFlowProcessNames(
+  ctx: Parameters<typeof AccessContext.from>[0],
+  flowDefinition: unknown
+): Promise<Array<{ id: string; name: string }> | null> {
+  const nodes = (flowDefinition as { nodes?: unknown } | null)?.nodes;
+  const ids = new Set<string>();
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    const n = node as { type?: unknown; data?: { playbookId?: unknown } };
+    const id = n?.type === "playbook_run" ? n.data?.playbookId : undefined;
+    // A malformed id would fail the uuid column's cast: it names nothing.
+    if (typeof id === "string" && isUuid(id)) ids.add(id);
+  }
+  if (ids.size === 0) return [];
+  try {
+    return await scopedDb(AccessContext.from(ctx)).findMany<{
+      id: string;
+      name: string;
+    }>(playbooks, {
+      columns: { id: true, name: true },
+      where: inArray(playbooks.id, [...ids]),
+    });
+  } catch (err) {
+    processNamesLog.error(
+      { err },
+      "automations.get: process names read failed"
+    );
+    return null;
+  }
+}
+
+const processNamesLog = createLogger({ module: "automations-process-names" });
 
 /** A playbook a flow's `playbook_run` node names BY ID, with its home. */
 type ReferencedPlaybook = {
@@ -852,6 +899,57 @@ async function assertKeyMayActAsFlowOwner(ctx: {
   });
 }
 
+/** What an automation's runs act on: its definition and its owner's approval. */
+type AutomationDefinitionRow = {
+  id: string;
+  workspaceId: string | null;
+  createdBy: string;
+  flowDefinition: unknown;
+  triggerType: string;
+  triggerConfig: unknown;
+  approvedByUserId: string | null;
+  approvedDefinitionHash: string | null;
+};
+
+/** Does this patch change what runs (flow or trigger)? */
+function changesDefinition(update?: Record<string, unknown>): boolean {
+  return (
+    !!update &&
+    (update.flowDefinition !== undefined ||
+      update.triggerType !== undefined ||
+      update.triggerConfig !== undefined)
+  );
+}
+
+/**
+ * The force an AGENT's switch-on or flow edit carries when the automation's
+ * flow (as it will be) reaches outside the pod (`automationReachesOutside`,
+ * finding a959d0a3): ONE proposal in every pod mode. A definition its owner
+ * approved and the patch leaves untouched (`automationApprovalHolds`) asks nothing
+ * more: its runs act on that approval.
+ */
+async function outwardAgentForce(
+  row: AutomationDefinitionRow,
+  update?: Record<string, unknown>
+): Promise<{ forcePropose?: true; forcedForMemberReason?: string }> {
+  if (!changesDefinition(update) && automationApprovalHolds(row)) return {};
+  const flow =
+    update?.flowDefinition !== undefined
+      ? update.flowDefinition
+      : row.flowDefinition;
+  // Read in the lens of the person it runs for (its owner), in its space.
+  const reach = await automationReachesOutside(flow, {
+    userId: row.createdBy,
+    workspaceId: row.workspaceId,
+  });
+  return reach.outward
+    ? {
+        forcePropose: true,
+        forcedForMemberReason: outwardAutomationReason(reach),
+      }
+    : {};
+}
+
 /**
  * D2 (rung 2.09): an AGENT switching an automation on — `activate`, or `update`
  * to `active` — always proposes. The agent is read from the request's
@@ -862,7 +960,7 @@ async function assertKeyMayActAsFlowOwner(ctx: {
  */
 async function proposeAgentActivation(
   userId: Parameters<typeof checkPermissionOrPropose>[0]["userId"],
-  automation: { id: string; workspaceId: string | null },
+  automation: AutomationDefinitionRow,
   update?: Record<string, unknown>,
   reasoning?: string
 ): Promise<{ status: "proposed"; proposalId: string; message: string } | null> {
@@ -875,6 +973,7 @@ async function proposeAgentActivation(
     subjectType: "automation",
     action: "activate",
     ...(reasoning ? { reasoning } : {}),
+    ...(await outwardAgentForce(automation, update)),
     data: { automationId: automation.id, ...(update ? { update } : {}) },
   });
   if ("denied" in perm && perm.denied) {
@@ -926,7 +1025,10 @@ async function gateAgentAutomationChange(
     userId: Parameters<typeof checkPermissionOrPropose>[0]["userId"];
     agentUserId?: string | null;
   },
-  automation: { id: string; workspaceId: string | null },
+  automation: {
+    id: string;
+    workspaceId: string | null;
+  } & Partial<AutomationDefinitionRow>,
   action: "update" | "delete" | "archive",
   update?: Record<string, unknown>,
   /** WHY, in the agent's words: shown to the person reviewing the change. */
@@ -941,6 +1043,10 @@ async function gateAgentAutomationChange(
     subjectType: "automation",
     action,
     ...(reasoning ? { reasoning } : {}),
+    // An edit of what runs, on a flow that reaches outside: asks once.
+    ...(action === "update" && changesDefinition(update)
+      ? await outwardAgentForce(automation as AutomationDefinitionRow, update)
+      : {}),
     data: { automationId: automation.id, ...(update ? { update } : {}) },
   });
   if ("denied" in perm && perm.denied) {
@@ -2498,7 +2604,10 @@ export const automationsRouter = router({
           message: "Automation not found",
         });
       }
-      return row;
+      return {
+        ...row,
+        processNames: await readFlowProcessNames(ctx, row.flowDefinition),
+      };
     }),
 
   /**
@@ -2721,12 +2830,26 @@ export const automationsRouter = router({
         workspaceId: input.workspaceId ?? null,
       });
       if (agentUserId) {
+        // A flow that reaches outside asks ONCE, here, in every pod mode
+        // (finding a959d0a3): an Optimistic pod applied it as a silent draft
+        // nobody was asked about, and its runs could only be blocked. The
+        // person's approval of this definition is what its runs act on.
+        const reach = await automationReachesOutside(input.flowDefinition, {
+          userId: ctx.userId!,
+          workspaceId: input.workspaceId ?? null,
+        });
         const perm = await checkPermissionOrPropose({
           userId: ctx.userId,
           agentUserId,
           workspaceId: input.workspaceId ?? null,
           subjectType: "automation",
           action: "create",
+          ...(reach.outward
+            ? {
+                forcePropose: true,
+                forcedForMemberReason: outwardAutomationReason(reach),
+              }
+            : {}),
           // input.source accepts "user"/"ai"/"agent" (business-provenance values
           // for the `createdVia` metadata below) but those are not valid
           // EventSources — normalize via the canonical guard before this reaches
@@ -3490,6 +3613,7 @@ export const automationsRouter = router({
         subjectType: "automation",
         action: "update",
         workspaceId: existing.workspaceId,
+        stopsOnly: true,
       });
 
       const paused = await setAutomationStatus(database, {

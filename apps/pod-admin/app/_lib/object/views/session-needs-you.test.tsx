@@ -1923,3 +1923,31 @@ describe("the hand-back card (decision 79eb0b7b): what the agent handed back lea
     );
   });
 });
+
+describe("an ask's conversation on the session page is its room, opened beside (founder, 18 Dec 2026)", () => {
+  const ROOM = "6f1c2c1e-0000-4000-8000-0000000000c2";
+  const toRoom = new RegExp(
+    `<a [^>]*href="/open/channel/${ROOM}"[^>]*>Open the conversation</a>`
+  );
+  const toSession = new RegExp(
+    `<a [^>]*href="/open/session/${SESSION_ID}"[^>]*>Open the conversation`
+  );
+
+  it("Needs you: the door leads to the session's room, never back to the session page", () => {
+    seen.signals = [owedHere];
+    const html = render(
+      <NeedsYouSection sessionId={SESSION_ID} channelId={ROOM} />
+    );
+    expect(html).toMatch(toRoom);
+    expect(html).not.toMatch(toSession);
+  });
+
+  it("the hand-back card: the door leads to the session's room", () => {
+    seen.signals = [handBack, owedHere];
+    const html = render(
+      <HandBackCard sessionId={SESSION_ID} channelId={ROOM} />
+    );
+    expect(html).toMatch(toRoom);
+    expect(html).not.toMatch(toSession);
+  });
+});

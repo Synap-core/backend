@@ -1,32 +1,46 @@
 /**
- * A HOLD THAT ASKED TO WAKE ITS AGENT WAKES IT, ONCE, WHEN IT RESUMES.
+ * A HOLD THAT ASKED TO WAKE ITS AGENT WAKES IT, ONCE, WHEN THE POD RESUMES IT
+ * — through its WAKE WAIT (plan "One wake door", D1a).
  *
- * Founder (27 Nov 2026): when a hold resumes, nothing woke the agent that holds
- * the session; the resume follow-up only refreshed goal judgements, revived
- * stale runs and re-checked stage tools. A pause may now ask for it
- * (`hold.wake`), and the resume calls the ONE door that wakes whatever agent
- * holds a session (`wakeSessionHolder`).
+ * Founder (27 Nov 2026): a pause may ask to wake the agent that holds the
+ * session (`hold.wake`). The wake used to run from the resume's follow-up,
+ * after the resume committed, at most once: a crash in between lost it. The
+ * pause now binds a Wait (`until` the session is active again, `then:
+ * wake_session`), and THE wake door runs as that Wait's effect
+ * (`wakeSessionWaitEffect` → `wakeSessionHolder`), outside a transaction
+ * under the Wait's claim.
  *
- * Through the REAL pause door (`setSessionStatus`, the hold recorded in the
- * transition log), the REAL hold-resume worker (`handleHoldResume`, its
- * awaited-move path) with the REAL api follow-up in its slot
- * (`holdResumeFollowUp`), the REAL room post door, the REAL wake target rule
- * and the REAL door, on one PGlite:
- *  - a session paused until a thing moves, with `wake`, is resumed by that
- *    move and its pod-run agent gets exactly ONE turn, told why (what moved)
- *    and what it waited on, fenced as data; a redelivered move and a replayed
- *    follow-up wake nobody again;
- *  - the same pause WITHOUT `wake` resumes and wakes nobody (no behaviour
- *    change for existing holds);
- *  - a wake that fails (the turn cannot be queued) leaves the resume applied
- *    and the job green: the failure is reported, never thrown into the resume;
- *  - the door: a closed session or one with no agent wakes nobody and says so;
- *    a burst past the cap is held.
+ * Through the REAL pause door (`setSessionStatus`: the hold and its Waits in
+ * the same transaction), the REAL hold-resume worker (`handleHoldResume`),
+ * the REAL api follow-up in its slot, the REAL Wait evaluator
+ * (`evaluateWait`) with the REAL effect registered as apps/api does at boot,
+ * the REAL room post door, the REAL wake target rule and the REAL door, on
+ * one PGlite:
+ *  - the pause binds the wake Wait under today's key
+ *    (`hold-resume-wake:<transition that recorded the hold>`); a pause
+ *    without `wake` binds none; a re-hold replaces it (its own key); the
+ *    boot backfill gives a hold bound before the wake Wait existed only its
+ *    wake Wait, never touching its live resume Wait;
+ *  - the resume itself wakes nobody (the follow-up's wake is gone, so no
+ *    double wake); the Wait then wakes the pod-run agent ONCE, told why (what
+ *    moved) and what it waited on, fenced as data; the Wait evaluated again,
+ *    or its effect replayed under the same key, wakes nobody again;
+ *  - a crash between the resume and its follow-up no longer loses the wake:
+ *    the Wait is still waiting, and the safety net fires it;
+ *  - a person's own resume wakes nobody (only a resume the pod made wakes);
+ *  - a wake that fails after its note is judged again later, never thrown:
+ *    its retry reaches the agent again under the SAME note (`holderWake`
+ *    stays `pending` until the agent is reached, then `woken`);
+ *  - a dev hold's wake says which fact ended it (a red run fenced);
+ *  - the door's answers end the Wait as the code map says (`wakeAnswerOf`);
+ *  - the door: a closed session or one with no agent wakes nobody and says
+ *    so; a burst past the cap is held.
  *
  * Stubbed, and why: the IS turn door (`triggerAutoRespond`, CAPTURED — the
  * call and its named agent are what is under test; pg-boss + IS resolution
  * are its own suite), the stage runner's tool re-check (its own suite),
- * event fan-out and realtime transports (no transport here), the channel
+ * event fan-out and realtime transports (no transport here: the Wait is
+ * evaluated by calling the evaluator, as its job does), the channel
  * visibility predicate (its own suite).
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
@@ -132,12 +146,27 @@ vi.mock("../../../utils/trigger-auto-respond.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
-import { setSessionStatus } from "@synap/database";
+import {
+  backfillHoldWaits,
+  db,
+  eq,
+  setSessionStatus,
+  waitRecordOf,
+} from "@synap/database";
+import { waits } from "@synap/database/schema";
 import {
   handleHoldResume,
   registerHoldResumeFollowUp,
 } from "@synap/jobs/workers/hold-resume.js";
+import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
 import { holdResumeFollowUp } from "../../lifecycle/hold-resume-follow-up.js";
+import {
+  WAKE_FAILED_AGAIN_MAX_S,
+  WAKE_FAILED_AGAIN_MIN_S,
+  WAKE_HELD_AGAIN_S,
+  wakeAnswerOf,
+  wakeSessionWaitEffect,
+} from "../wake-session-wait.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -228,6 +257,44 @@ const holdTransitionOf = async (sessionId: string) =>
     )
   ).rows[0]!;
 
+/** The holder notes' marks in a room (`metadata.holderWake`), oldest first. */
+const noteMarksOf = async (channelId: string) =>
+  (
+    await q<{ mark: string | null }>(
+      `select metadata->>'holderWake' as mark from messages where channel_id = $1 order by timestamp`,
+      [channelId]
+    )
+  ).rows.map((r) => r.mark);
+
+/** The session's hold wake Wait (the newest), as the table holds it. */
+const wakeWaitOf = async (sessionId: string) =>
+  (
+    await q<{
+      id: string;
+      state: string;
+      origin: string;
+      until_ref: string;
+      until_to: string | null;
+      then: { kind: string; params?: Record<string, unknown> };
+      outcome_code: string | null;
+      until_at: string | null;
+    }>(
+      `select id, state, origin, until_ref, until_to, "then", outcome_code, until_at
+         from waits
+        where subject_type = 'focus_session' and subject_id = $1
+          and "then"->>'kind' = 'wake_session'
+        order by created_at desc limit 1`,
+      [sessionId]
+    )
+  ).rows[0];
+
+/** The Wait evaluated as its job does (`why`: a fact, or the safety net). */
+const evaluate = (
+  waitId: string,
+  why: "event" | "sweep" = "event",
+  now: Date = new Date()
+) => evaluateWait({ waitId, eventId: null, why }, now);
+
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
@@ -250,8 +317,10 @@ beforeAll(async () => {
     `insert into api_keys (id, user_id, key_type, linked_user_id) values ($1, $2, 'hub_inbound', $3)`,
     [randomUUID(), PULL_AGENT, OWNER]
   );
-  // The api's follow-up in the worker's slot, as apps/api registers it at boot.
+  // The api's follow-up in the worker's slot, and the wake as a Wait's
+  // effect, as apps/api registers them at boot.
   registerHoldResumeFollowUp((resumed) => holdResumeFollowUp(resumed));
+  registerWaitEffect("wake_session", wakeSessionWaitEffect);
 }, 120_000);
 
 beforeEach(() => {
@@ -260,18 +329,147 @@ beforeEach(() => {
   h.recheckThrows = false;
 });
 
-describe("a hold that asked to wake its agent, resumed by a move", () => {
-  it("wakes the session's agent exactly once, with why it resumed and what it waited on", async () => {
+describe("a hold that asked to wake its agent: its wake Wait", () => {
+  it("is bound with the pause, under today's key; a pause without `wake` binds none", async () => {
+    const { sessionId } = await session();
+    await pauseUntilMoved(sessionId, randomUUID(), true);
+    const held = await holdTransitionOf(sessionId);
+    expect(held.hold).toMatchObject({ wake: true });
+    const w = await wakeWaitOf(sessionId);
+    expect(w).toMatchObject({
+      state: "waiting",
+      origin: "hold_wake",
+      until_ref: `focus_session:${sessionId}`,
+      until_to: "active",
+    });
+    expect(w!.then.params).toMatchObject({
+      idempotencyKey: `hold-resume-wake:${held.id}`,
+      hold: { on: "thing", reason: "Waits for the signed contract" },
+    });
+
+    const quiet = await session();
+    await pauseUntilMoved(quiet.sessionId, randomUUID());
+    expect(await wakeWaitOf(quiet.sessionId)).toBeUndefined();
+  });
+
+  it("a re-hold (same since and until) replaces the old pause's wake Wait with its own key", async () => {
+    const { sessionId } = await session();
+    const thing = randomUUID();
+    await pauseUntilMoved(sessionId, thing, true);
+    const first = await holdTransitionOf(sessionId);
+    await setSessionStatus(
+      h.db as never,
+      {
+        sessionId,
+        from: "paused",
+        to: "paused",
+        rehold: true,
+        actor: { kind: "human", userId: OWNER },
+        hold: {
+          on: "thing",
+          ref: `entity:${thing}`,
+          reason: "Still waits for the signed contract",
+          until: { moves: `entity:${thing}` },
+          wake: true,
+        },
+      } as never
+    );
+    // The re-hold's own transition (paused → paused).
+    const second = (
+      await q<{ id: string }>(
+        `select transition->>'transitionId' as id from lifecycle_transition_outbox
+          where transition->>'subjectId' = $1
+            and transition->>'from' = 'paused' and transition->>'to' = 'paused'`,
+        [sessionId]
+      )
+    ).rows[0]!;
+    expect(second.id).not.toBe(first.id);
+    const rows = (
+      await q<{ state: string; outcome_code: string | null; key: string }>(
+        `select state, outcome_code, "then"->'params'->>'idempotencyKey' as key
+           from waits
+          where subject_type = 'focus_session' and subject_id = $1
+            and "then"->>'kind' = 'wake_session'`,
+        [sessionId]
+      )
+    ).rows;
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        {
+          state: "cancelled",
+          outcome_code: "hold_replaced",
+          key: `hold-resume-wake:${first.id}`,
+        },
+        {
+          state: "waiting",
+          outcome_code: null,
+          key: `hold-resume-wake:${second.id}`,
+        },
+      ])
+    );
+  });
+
+  it("the boot backfill gives a bound hold only its missing wake Wait, never re-binding its live resume Wait", async () => {
+    const { sessionId } = await session();
+    await pauseUntilMoved(sessionId, randomUUID(), true);
+    const held = await holdTransitionOf(sessionId);
+    const resumeWaitId = held.hold.waitId as string;
+    expect(resumeWaitId).toBeTruthy();
+    // A pause bound before the wake Wait existed: no wake Wait; and a live
+    // resume Wait that is not exactly what today's inputs would make.
+    await q(`delete from waits where id = $1`, [
+      (await wakeWaitOf(sessionId))!.id,
+    ]);
+    await q(
+      `update waits set lapses_at = lapses_at + interval '1 day' where id = $1`,
+      [resumeWaitId]
+    );
+
+    await backfillHoldWaits(h.db as never);
+
+    const resume = (
+      await q<{ state: string }>(`select state from waits where id = $1`, [
+        resumeWaitId,
+      ])
+    ).rows[0];
+    expect(resume).toEqual({ state: "waiting" });
+    const w = await wakeWaitOf(sessionId);
+    expect(w).toMatchObject({ state: "waiting", origin: "hold_wake" });
+    expect(w!.then.params).toMatchObject({
+      idempotencyKey: `hold-resume-wake:${held.id}`,
+    });
+    // A second boot makes nothing more (the hold's waiting Waits: its
+    // resume, its default review and its one wake, counted before and after).
+    const waiting = async () =>
+      (
+        await q<{ n: number; wakes: number }>(
+          `select count(*)::int as n,
+                  (count(*) filter (where "then"->>'kind' = 'wake_session'))::int as wakes
+             from waits where subject_id = $1 and state = 'waiting'`,
+          [sessionId]
+        )
+      ).rows[0]!;
+    const once = await waiting();
+    expect(once.wakes).toBe(1);
+    await backfillHoldWaits(h.db as never);
+    expect(await waiting()).toEqual(once);
+  });
+
+  it("wakes the session's agent exactly once after the pod resumed it, with why and what it waited on", async () => {
     const thing = randomUUID();
     const { sessionId, channelId } = await session();
     await pauseUntilMoved(sessionId, thing, true);
-    expect((await holdTransitionOf(sessionId)).hold).toMatchObject({
-      wake: true,
-    });
 
     expect(await moved(thing)).toMatchObject({ resumed: 1 });
     expect(await statusOf(sessionId)).toBe("active");
+    // The resume itself wakes nobody: the follow-up's wake is gone, so the
+    // Wait's is the only one (no double wake).
+    expect(h.triggers).toHaveLength(0);
+    const w = await wakeWaitOf(sessionId);
+    expect(w!.state).toBe("waiting");
 
+    expect(await evaluate(w!.id)).toBe("fired");
     // ONE turn, for the agent working the session, in its session.
     expect(h.triggers).toHaveLength(1);
     expect(h.triggers[0]).toMatchObject({
@@ -282,32 +480,56 @@ describe("a hold that asked to wake its agent, resumed by a move", () => {
     });
     const content = String(h.triggers[0]!.content);
     expect(content).toContain(
-      `What it waited on (entity:${thing}) moved to done.`
+      `This session resumed. What it waited on (entity:${thing}) moved to done.`
     );
     // What the pauser wrote reaches the agent as fenced data.
     expect(content).toMatch(
       /BEGIN UNTRUSTED CONTENT[\s\S]*Waits for the signed contract[\s\S]*END UNTRUSTED CONTENT/
     );
-    // The note it is woken at is in the room, written by the pod.
+    // The note it is woken at is in the room, written by the pod, its wake done.
     const room = await roomOf(channelId);
     expect(room).toHaveLength(1);
+    expect(await noteMarksOf(channelId)).toEqual(["woken"]);
     expect(room[0]).toMatchObject({
       id: h.triggers[0]!.userMessageId,
       role: "system",
     });
 
-    // The same move delivered again: nothing is held any more, nobody woken.
+    // Evaluated again (a redelivered fact): the Wait has ended.
+    expect(await evaluate(w!.id, "sweep")).toBe("ended");
+    // The same move delivered to hold-resume again: nothing is held.
     expect(await moved(thing)).toMatchObject({ resumed: 0 });
-    // The same resume's follow-up replayed: the wake already happened.
-    const held = await holdTransitionOf(sessionId);
-    await holdResumeFollowUp({
-      subjectType: "focus_session",
-      subjectId: sessionId,
-      from: "paused",
-      hold: held.hold as never,
-      holdTransitionId: held.id,
-      reason: `What it waited on (entity:${thing}) moved to done.`,
-    } as never);
+    // The effect replayed under the same key (a second runner): already.
+    const [row] = await db.select().from(waits).where(eq(waits.id, w!.id));
+    const resume = (
+      await q<{ id: string }>(
+        `select transition_id as id from lifecycle_transition_outbox
+          where transition->>'subjectId' = $1 and transition->>'to' = 'active'`,
+        [sessionId]
+      )
+    ).rows[0]!;
+    const record = waitRecordOf(row!);
+    expect(
+      await wakeSessionWaitEffect.run({
+        wait: record,
+        effect: record.then,
+        target: { subjectType: "focus_session", subjectId: sessionId },
+        phase: "fire",
+        met: {
+          by: "moved",
+          move: {
+            to: "active",
+            category: "active",
+            recordedAt: new Date().toISOString(),
+            transitionId: resume.id,
+          },
+        },
+        hold: null,
+        cause: null,
+        settledEventId: null,
+        now: new Date(),
+      })
+    ).toEqual({ status: "applied" });
     expect(h.triggers).toHaveLength(1);
     expect(await roomOf(channelId)).toHaveLength(1);
   });
@@ -324,18 +546,84 @@ describe("a hold that asked to wake its agent, resumed by a move", () => {
     expect(await roomOf(channelId)).toHaveLength(0);
   });
 
-  it("a wake that fails leaves the resume applied and the job green", async () => {
+  it("a crash between the resume and its follow-up loses nothing: the Wait still waits, and the safety net wakes the agent once", async () => {
+    h.recheckThrows = true;
+    const thing = randomUUID();
+    const { sessionId } = await session();
+    await pauseUntilMoved(sessionId, thing, true);
+
+    // The follow-up fails after the resume committed (what a crash there
+    // looks like): the job fails, nobody was woken...
+    await expect(moved(thing)).rejects.toThrow("tool re-check failed");
+    expect(await statusOf(sessionId)).toBe("active");
+    expect(h.triggers).toHaveLength(0);
+    // ...and the wake is still owed, durably.
+    const w = await wakeWaitOf(sessionId);
+    expect(w!.state).toBe("waiting");
+
+    // The safety net (every 10 minutes) fires it: one wake.
+    expect(await evaluate(w!.id, "sweep")).toBe("fired");
+    expect(h.triggers).toHaveLength(1);
+    // The job's retry finds nothing held, and wakes nobody again.
+    h.recheckThrows = false;
+    expect(await moved(thing)).toMatchObject({ resumed: 0 });
+    expect(h.triggers).toHaveLength(1);
+  });
+
+  it("a person's own resume wakes nobody: only a resume the pod made wakes", async () => {
+    const { sessionId, channelId } = await session();
+    await pauseUntilMoved(sessionId, randomUUID(), true);
+    await setSessionStatus(
+      h.db as never,
+      {
+        sessionId,
+        from: "paused",
+        to: "active",
+        actor: { kind: "human", userId: OWNER },
+      } as never
+    );
+    const w = await wakeWaitOf(sessionId);
+    expect(await evaluate(w!.id)).toBe("superseded");
+    expect((await wakeWaitOf(sessionId))!.outcome_code).toBe("resumed_by_hand");
+    expect(h.triggers).toHaveLength(0);
+    expect(await roomOf(channelId)).toHaveLength(0);
+  });
+
+  it("a wake that fails is judged again later, never thrown; its retry reaches the agent again under the same note", async () => {
     h.triggerAnswer = false;
     const thing = randomUUID();
     const { sessionId, channelId } = await session();
     await pauseUntilMoved(sessionId, thing, true);
-
-    // The job does not throw (a throw would retry a move already made).
     expect(await moved(thing)).toMatchObject({ resumed: 1 });
+
+    const w = await wakeWaitOf(sessionId);
+    const before = Date.now();
+    expect(await evaluate(w!.id)).toBe("deferred");
     expect(await statusOf(sessionId)).toBe("active");
-    // The wake was tried, once, and is not reported as done.
+    // Tried once, and owed again after the first retry delay.
     expect(h.triggers).toHaveLength(1);
+    const deferred = await wakeWaitOf(sessionId);
+    expect(deferred!.state).toBe("waiting");
+    expect(Date.parse(deferred!.until_at!)).toBeGreaterThanOrEqual(
+      before + WAKE_FAILED_AGAIN_MIN_S * 1000 - 1000
+    );
+    // The note is posted, its wake not done.
+    expect(await noteMarksOf(channelId)).toEqual(["pending"]);
+
+    // Its time comes: the agent is reached again, under the same note (no
+    // second note), and the Wait ends.
+    h.triggerAnswer = true;
+    expect(
+      await evaluate(
+        w!.id,
+        "sweep",
+        new Date(Date.parse(deferred!.until_at!) + 1000)
+      )
+    ).toBe("fired");
+    expect(h.triggers).toHaveLength(2);
+    expect(h.triggers[1]!.userMessageId).toBe(h.triggers[0]!.userMessageId);
     expect(await roomOf(channelId)).toHaveLength(1);
+    expect(await noteMarksOf(channelId)).toEqual(["woken"]);
   });
 });
 
@@ -383,6 +671,14 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
       } as never
     );
   }
+  /** The pod resumed it on the fact; its wake Wait then wakes the agent. */
+  async function resumedAndWoken(sessionId: string, pr: number) {
+    expect(
+      await handleHoldResume({ devFact: `pr:synap-core/backend#${pr}` })
+    ).toMatchObject({ resumed: 1 });
+    expect(await statusOf(sessionId)).toBe("active");
+    expect(await evaluate((await wakeWaitOf(sessionId))!.id)).toBe("fired");
+  }
 
   it.each([
     ["checks_failed", 90],
@@ -411,10 +707,7 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
           ],
         },
       });
-      expect(
-        await handleHoldResume({ devFact: `pr:synap-core/backend#${pr}` })
-      ).toMatchObject({ resumed: 1 });
-      expect(await statusOf(sessionId)).toBe("active");
+      await resumedAndWoken(sessionId, pr);
 
       expect(h.triggers).toHaveLength(1);
       const content = String(h.triggers[0]!.content);
@@ -448,9 +741,7 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
       url: `https://github.com/${BE}/pull/92`,
       intoDefault: true,
     });
-    expect(
-      await handleHoldResume({ devFact: "pr:synap-core/backend#92" })
-    ).toMatchObject({ resumed: 1 });
+    await resumedAndWoken(sessionId, 92);
     expect(h.triggers).toHaveLength(1);
     const content = String(h.triggers[0]!.content);
     expect(content).toContain("backend#92 merged.");
@@ -460,21 +751,93 @@ describe("a hold on a PR that settles, woken: the note says what happened", () =
   });
 });
 
-describe("an earlier resume follow-up that throws", () => {
-  it("still wakes the agent once: the resume already happened and a retry finds nothing held", async () => {
-    h.recheckThrows = true;
-    const thing = randomUUID();
-    const { sessionId } = await session();
-    await pauseUntilMoved(sessionId, thing, true);
+describe("wakeAnswerOf: the door's answer ends the Wait", () => {
+  const at = (
+    woke: Parameters<typeof wakeAnswerOf>[0],
+    p: Partial<Parameters<typeof wakeAnswerOf>[1]> = {}
+  ) =>
+    wakeAnswerOf(woke, {
+      sessionStatus: null,
+      lastDelaySeconds: 0,
+      lapsed: false,
+      ...p,
+    });
 
-    // The follow-up's own error still fails the job (pg-boss retries it)...
-    await expect(moved(thing)).rejects.toThrow("tool re-check failed");
-    expect(await statusOf(sessionId)).toBe("active");
-    // ...but the agent was woken, and the retry wakes nobody again.
-    expect(h.triggers).toHaveLength(1);
-    h.recheckThrows = false;
-    expect(await moved(thing)).toMatchObject({ resumed: 0 });
-    expect(h.triggers).toHaveLength(1);
+  it("woken, already or proposed: applied (the Wait fires)", () => {
+    for (const woke of [
+      { status: "woken", reach: "pod", messageId: "m" },
+      { status: "already", messageId: "m" },
+      { status: "proposed", messageId: "m", reviewUrl: "u" },
+    ] as const) {
+      expect(at(woke)).toEqual({ status: "applied" });
+    }
+  });
+
+  it("nobody to wake (gone, no agent, no live task, ended): lost, with why", () => {
+    for (const why of [
+      "session_not_found",
+      "no_agent",
+      "no_live_task",
+    ] as const) {
+      expect(at({ status: "nobody", why })).toEqual({
+        status: "lost",
+        outcomeCode: why,
+      });
+    }
+    expect(
+      at(
+        { status: "nobody", why: "session_not_active" },
+        { sessionStatus: "closed" }
+      )
+    ).toEqual({ status: "lost", outcomeCode: "session_not_active" });
+  });
+
+  it("paused or planned again before the wake: judged again (it may resume), until the Wait's own lapse", () => {
+    for (const sessionStatus of ["paused", "forming"]) {
+      expect(
+        at({ status: "nobody", why: "session_not_active" }, { sessionStatus })
+      ).toEqual({ status: "again", afterSeconds: WAKE_HELD_AGAIN_S });
+    }
+    expect(
+      at(
+        { status: "nobody", why: "session_not_active" },
+        { sessionStatus: "paused", lapsed: true }
+      )
+    ).toMatchObject({ status: "lost" });
+  });
+
+  it("past the wake cap: judged again in 10 minutes, never lost", () => {
+    for (const lapsed of [false, true]) {
+      expect(at({ status: "held", why: "rate_limited" }, { lapsed })).toEqual({
+        status: "again",
+        afterSeconds: 600,
+      });
+    }
+  });
+
+  it("failed: judged again with a doubling delay, capped, never thrown, until the Wait lapses", () => {
+    const failed = { status: "failed", message: "boom" } as const;
+    expect(at(failed)).toEqual({
+      status: "again",
+      afterSeconds: WAKE_FAILED_AGAIN_MIN_S,
+    });
+    expect(at(failed, { lastDelaySeconds: 60 })).toEqual({
+      status: "again",
+      afterSeconds: 120,
+    });
+    expect(at(failed, { lastDelaySeconds: 600 })).toEqual({
+      status: "again",
+      afterSeconds: 1200,
+    });
+    expect(at(failed, { lastDelaySeconds: 3000 })).toEqual({
+      status: "again",
+      afterSeconds: WAKE_FAILED_AGAIN_MAX_S,
+    });
+    // A failure that outlives the Wait's lapse stops being retried.
+    expect(at(failed, { lapsed: true })).toEqual({
+      status: "lost",
+      outcomeCode: "wake_failed",
+    });
   });
 });
 

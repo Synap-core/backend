@@ -68,6 +68,7 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import type { RepoSnapshotFact } from "@synap-core/types/work-release";
 import { readWorkRelease } from "./work-release.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -192,6 +193,8 @@ beforeAll(async () => {
     expect.arrayContaining(["events", "focus_sessions", "users", "proposals"])
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
 
   await q(
     `insert into users (id, email, name, user_type) values ($1, $2, 'Antoine', 'human'), ($3, $4, 'Claude Code', 'agent')`,

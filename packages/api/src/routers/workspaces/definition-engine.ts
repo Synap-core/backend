@@ -38,6 +38,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { resolvePreflightComposeTarget } from "../../services/preflight-compose-target.js";
+import { resolveDependencyProfiles } from "../../services/dependency-profiles.js";
 import { assertPackageTierAccess } from "../../utils/tier-check.js";
 import { resolveWorkspaceExtends } from "../../services/workspace-composition.js";
 import type { LayerTwoBody } from "../../services/template-apply/index.js";
@@ -173,6 +174,7 @@ export const definitionEngineProcedures = {
           },
           userId: ctx.userId,
         }),
+        dependencyProfiles: await resolveDependencyProfiles(input.definition),
       });
     }),
 

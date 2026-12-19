@@ -225,6 +225,8 @@ export function registerRelationsRoutes(app: HubHono): void {
         relations: await withEnds(userId, rows),
       });
     };
+    // Opt-in history (round 2): live stays the default.
+    const includeReleased = c.req.query("includeReleased") === "true";
     try {
       // No workspace lens → pod-wide user floor (all accessible workspaces +
       // pod-wide globals). A provided workspaceId narrows to that workspace,
@@ -240,6 +242,7 @@ export function registerRelationsRoutes(app: HubHono): void {
           ...(targetIds ? { targetIds } : {}),
           limit,
           offset,
+          includeReleased,
         });
         return answer(result);
       }
@@ -253,6 +256,7 @@ export function registerRelationsRoutes(app: HubHono): void {
         ...(targetIds ? { targetIds } : {}),
         limit,
         offset,
+        includeReleased,
       });
       return answer(result);
     } catch (err) {

@@ -15,12 +15,18 @@
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import { remedyWaits, type SourceRemedy } from "@synap-core/types/failures";
+import { DAY_MS } from "@synap-core/types/time";
+import type { TFunction } from "@synap-core/types/i18n";
+import type { en as sourceCopy } from "./source-copy";
 
 // ─── The connection's state ─────────────────────────────────────────
 
 /** One row of `connectors.syncStatus` (the fields this page reads). */
 export interface SyncRowInput {
   provider: string;
+  /** The ONE name of the source: the service the person knows (`sourceDisplayName`). */
+  sourceName: string;
   kind: string;
   enabled: boolean;
   workspaceId: string | null;
@@ -28,19 +34,37 @@ export interface SyncRowInput {
   phase?: string;
   lastRunAt?: string;
   proposalId?: string;
+  /** The raw error: the detail behind `failure.remedy`, never the headline. */
   error?: string;
   connectionState?: string | null;
   keepSyncing: { enabled: boolean; available: boolean };
-  failure?: { next?: { kind: string; hint: string; url?: string } } | null;
+  /** Where this kind's records land (derived from the kinds' declared scope). */
+  landsScope?: "pod" | "workspace" | "channel";
+  /** The person's decision on the import this kind last waited on. */
+  lastImport?: { proposalId: string; decision: "approved" | "declined" };
+  /** The first import stopped at its item limit: its window was not covered. */
+  firstImportTruncated?: { itemLimit: number; windowDays: number };
+  counts?: { unchanged?: number };
+  failure?: {
+    remedy?: SourceRemedy;
+    retryAt?: string;
+    setupUrl?: string;
+    enableProposalId?: string;
+    resolved?: true;
+    next?: { kind: string; hint: string; url?: string };
+  } | null;
 }
 
 /**
  * The connection's phase, a token the vocabulary names
- * (`resolveStatusLabel`): the most pressing of its kinds' phases.
+ * (`resolveStatusLabel`): the most pressing of its kinds' phases. `waiting`:
+ * its only failures clear by themselves (`remedyWaits`: the provider asked to
+ * wait, a temporary problem): it is still progressing, never "Failed".
  */
 export type SourcePhase =
   | "needs_reauth"
   | "failed"
+  | "waiting"
   | "review_ready"
   | "fetching"
   | "synced"
@@ -52,6 +76,7 @@ export type SourceTone = "healthy" | "stale" | "down" | "unknown";
 const TONE: Record<SourcePhase, SourceTone> = {
   needs_reauth: "down",
   failed: "down",
+  waiting: "unknown",
   review_ready: "stale",
   fetching: "unknown",
   synced: "healthy",
@@ -59,11 +84,37 @@ const TONE: Record<SourcePhase, SourceTone> = {
   not_started: "unknown",
 };
 
+/**
+ * The ONE action of a failure's remedy (Sources wave 9783abbc, defect 5):
+ *
+ *   reconnect      → its connect door (`href`; null = none known: the
+ *                    sentence says where)
+ *   provider_setup → the provider's own setup link (`href`, for a pod admin;
+ *                    a member is told to ask theirs)
+ *   permission     → the enable request that waits for the person
+ *   sync           → "Sync again" (`notBefore`: a rate limit's time; the
+ *                    button waits until then)
+ */
+export type SourceFailureAction =
+  | { kind: "reconnect"; href: string | null }
+  | { kind: "provider_setup"; href: string | null }
+  | { kind: "permission"; proposalId: string | null; href: string | null }
+  | { kind: "sync"; notBefore: string | null };
+
+/** A failed source, as the page says it: ONE remedy, ONE action, the raw text as detail. */
+export interface SourceFailureView {
+  remedy: SourceRemedy;
+  action: SourceFailureAction;
+  /** The raw error: shown only behind "Details". */
+  detail: string | null;
+  /** rate_limit: when the provider said to try again (ISO). */
+  retryAt: string | null;
+}
+
 /** The next move the header offers; `none` = nothing to do here now. */
 export type SourcePrimary =
   | { kind: "review"; proposalIds: string[] }
-  | { kind: "fix"; href: string; action: string }
-  | { kind: "sync" }
+  | { kind: "remedy"; failure: SourceFailureView }
   | { kind: "choose" }
   | { kind: "none" };
 
@@ -72,9 +123,49 @@ export interface SourceStateView {
   tone: SourceTone;
   /** The newest run of any kind (ISO), null when none ran. */
   lastRunAt: string | null;
-  /** The failure's own words, when the last run failed. */
-  error: string | null;
+  /** What failed and what to do about it; null unless the source is failing. */
+  failure: SourceFailureView | null;
   primary: SourcePrimary;
+}
+
+/** A connect door from a failure's next step, when it names one. */
+function connectHref(
+  next: { kind: string; url?: string } | undefined
+): string | null {
+  return next?.kind === "connect" && next.url ? next.url : null;
+}
+
+/**
+ * The failure of one failed kind as ONE remedy and its action. A failure
+ * nobody classified is ours (founder default 1); a permission already granted
+ * since (`resolved`) only needs the next run, so it reads as temporary.
+ */
+export function sourceFailure(row: SyncRowInput): SourceFailureView {
+  const f = row.failure ?? undefined;
+  const remedy: SourceRemedy = f?.resolved
+    ? "temporary"
+    : (f?.remedy ?? "our_bug");
+  const action: SourceFailureAction =
+    remedy === "reconnect"
+      ? { kind: "reconnect", href: connectHref(f?.next) }
+      : remedy === "provider_setup"
+        ? { kind: "provider_setup", href: f?.setupUrl ?? null }
+        : remedy === "permission"
+          ? {
+              kind: "permission",
+              proposalId: f?.enableProposalId ?? null,
+              href: f?.next?.url ?? null,
+            }
+          : {
+              kind: "sync",
+              notBefore: remedy === "rate_limit" ? (f?.retryAt ?? null) : null,
+            };
+  return {
+    remedy,
+    action,
+    detail: row.error?.trim() || null,
+    retryAt: remedy === "rate_limit" ? (f?.retryAt ?? null) : null,
+  };
 }
 
 /** This connection's rows, in the provider's kind order. */
@@ -89,6 +180,8 @@ export function connectionRows<T extends SyncRowInput>(
 export interface SourceConnection<T extends SyncRowInput> {
   connectionId: string;
   provider: string;
+  /** Its ONE name (every row of a connection carries the same). */
+  sourceName: string;
   kinds: string[];
   rows: T[];
 }
@@ -107,6 +200,7 @@ export function sourceConnections<T extends SyncRowInput>(
     const c = out.get(r.connectionId) ?? {
       connectionId: r.connectionId,
       provider: r.provider,
+      sourceName: r.sourceName,
       kinds: [],
       rows: [],
     };
@@ -132,7 +226,13 @@ export function sourceState(
       .filter((t): t is string => !!t)
       .sort()
       .pop() ?? null;
-  const failedRow = rows.find((r) => r.phase === "failed");
+  // A kind turned off keeps its last failure as history: it never colours
+  // the source (Sources wave 9783abbc, A7). A failure someone must act on
+  // outranks a wait that clears by itself (Sources dogfood round 3).
+  const failedRows = rows.filter((r) => r.enabled && r.phase === "failed");
+  const failedRow =
+    failedRows.find((r) => !remedyWaits(sourceFailure(r).remedy)) ??
+    failedRows[0];
   const waiting = [
     ...new Set(
       rows
@@ -145,7 +245,7 @@ export function sourceState(
   if (rows.some((r) => r.connectionState === "needs_reauth")) {
     phase = "needs_reauth";
   } else if (failedRow) {
-    phase = "failed";
+    phase = remedyWaits(sourceFailure(failedRow).remedy) ? "waiting" : "failed";
   } else if (rows.some((r) => r.phase === "review_ready")) {
     phase = "review_ready";
   } else if (
@@ -160,16 +260,30 @@ export function sourceState(
     phase = "not_started";
   }
 
-  const next =
-    rows.find((r) => r.failure?.next?.url)?.failure?.next ?? undefined;
+  // A dead sign-in is the connection's, whichever kind said it: reconnecting
+  // fixes every kind.
+  const failure: SourceFailureView | null =
+    phase === "needs_reauth"
+      ? {
+          remedy: "reconnect",
+          action: {
+            kind: "reconnect",
+            href:
+              rows
+                .map((r) => connectHref(r.failure?.next))
+                .find((h) => h !== null) ?? null,
+          },
+          detail:
+            rows.find((r) => r.connectionState === "needs_reauth")?.error ??
+            null,
+          retryAt: null,
+        }
+      : (phase === "failed" || phase === "waiting") && failedRow
+        ? sourceFailure(failedRow)
+        : null;
   let primary: SourcePrimary = { kind: "none" };
-  if (phase === "needs_reauth" || phase === "failed") {
-    primary =
-      next?.url && next.kind !== "none"
-        ? { kind: "fix", href: next.url, action: next.kind }
-        : phase === "failed"
-          ? { kind: "sync" }
-          : { kind: "none" };
+  if (failure) {
+    primary = { kind: "remedy", failure };
   } else if (waiting.length > 0) {
     primary = { kind: "review", proposalIds: waiting };
   } else if (opts.rulesOffered && phase !== "paused") {
@@ -180,12 +294,88 @@ export function sourceState(
     phase,
     tone: TONE[phase],
     lastRunAt,
-    error:
-      phase === "failed"
-        ? (failedRow?.failure?.next?.hint ?? failedRow?.error ?? null)
-        : null,
+    failure,
     primary,
   };
+}
+
+// ─── What comes in, per kind ────────────────────────────────────────
+
+/** Where a kind lands, as the page says it (`landsScope`, else the tool's space). */
+export type LandsIn =
+  | { kind: "pod" }
+  | { kind: "channel" }
+  | { kind: "space"; workspaceId: string }
+  | { kind: "unknown" };
+
+/**
+ * Where this kind's records land. `pod`: they belong to the whole pod (every
+ * space sees them); `channel`: they land as conversations; `workspace`: in
+ * the space its tool lives in. Never "in no space": a pod-wide kind is the
+ * pod's (Sources wave 9783abbc, defect 10).
+ */
+export function landsIn(row: SyncRowInput): LandsIn {
+  if (row.landsScope === "pod") return { kind: "pod" };
+  if (row.landsScope === "channel") return { kind: "channel" };
+  if (row.workspaceId) return { kind: "space", workspaceId: row.workspaceId };
+  return row.landsScope === "workspace" ? { kind: "unknown" } : { kind: "pod" };
+}
+
+/**
+ * Why the page invites to bring a kind in again: its first import stopped at
+ * the item limit, or its last run was stopped by the provider's rate limit.
+ * Null = no invitation (the quiet "Bring in again from…" stays under ⋯).
+ */
+export type RereadInvitation =
+  | { reason: "truncated"; itemLimit: number; windowDays: number }
+  | { reason: "rate_limited" }
+  | null;
+
+export function rereadInvitation(row: SyncRowInput): RereadInvitation {
+  if (row.firstImportTruncated) {
+    return { reason: "truncated", ...row.firstImportTruncated };
+  }
+  if (
+    row.enabled &&
+    row.phase === "failed" &&
+    row.failure?.remedy === "rate_limit"
+  ) {
+    return { reason: "rate_limited" };
+  }
+  return null;
+}
+
+/**
+ * The date "Bring in again from…" starts on, as `YYYY-MM-DD` in the person's
+ * time zone: the start of the window a truncated first import did not cover
+ * (the date that brings the rest); none otherwise (the person picks one).
+ */
+export function rereadDefaultDate(
+  invitation: RereadInvitation,
+  now: number = Date.now()
+): string | null {
+  if (invitation?.reason !== "truncated") return null;
+  return localDate(now - invitation.windowDays * DAY_MS);
+}
+
+/** `YYYY-MM-DD` of an instant, in the local time zone. */
+export function localDate(at: number): string {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The instant a picked `YYYY-MM-DD` starts, in the local time zone (ISO); null when not a date. */
+export function startOfLocalDate(date: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const at = new Date(`${date}T00:00:00`);
+  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+}
+
+/** "Checked {n}, nothing changed": the records the last run read again that changed nothing. */
+export function unchangedCount(row: SyncRowInput | undefined): number {
+  const n = row?.counts?.unchanged ?? 0;
+  return n > 0 ? n : 0;
 }
 
 // ─── Intake rules ───────────────────────────────────────────────────
@@ -390,6 +580,41 @@ const INTAKE_RULE = "intake_rule:";
 const AUTHOR_RULE = "skip_when:";
 
 /**
+ * An author's rule that tests only that the record's own read failed: a
+ * presence condition on an `error` field (`skip_when:error`,
+ * `skip_when:detail.error`, the Gmail mapping's two). The provider could not
+ * read that record (gone, refused, invalid): it "couldn’t be read", never "a
+ * rule" (Sources dogfood round 3: 1,148 threads read as skipped "by its tool’s
+ * own rules"). Pinned at both ends: a condition with a test (`=…`,
+ * ` contains …`) or on any other field stays the tool's rule. It cannot see a
+ * mapping that names a read failure another way.
+ */
+const UNREADABLE = /^skip_when:(?:[A-Za-z0-9_-]+\.)*error$/;
+
+/** Whether a skip reason is a record its provider could not read. */
+export function isUnreadableSkip(reason: string): boolean {
+  return UNREADABLE.test(reason);
+}
+
+/** Why one item was skipped, as the page words it. */
+export type SkipWhy =
+  /** Its own read failed. */
+  | { kind: "unreadable" }
+  /** A rule (the person's, by name; the tool's own) or a cause, in words. */
+  | { kind: "rule"; label: string };
+
+/** Why an item was skipped: unreadable, or by which rule or cause. */
+export function skipWhy(
+  reason: string,
+  ruleLabels: ReadonlyMap<string, string>,
+  authorRule: string
+): SkipWhy {
+  return isUnreadableSkip(reason)
+    ? { kind: "unreadable" }
+    : { kind: "rule", label: skipReasonLabel(reason, ruleLabels, authorRule) };
+}
+
+/**
  * Why an item was skipped, in words: the person's rule by its name; the
  * tool's own rule (`skip_when:…`) as one phrase; any other cause humanized.
  */
@@ -433,6 +658,39 @@ export function skipParts(
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([reason, n]) => ({ label: name(reason), n }));
+}
+
+/** One skipped item's reason, as its row says it. */
+export function skipWhyWords(
+  why: SkipWhy,
+  t: TFunction<typeof sourceCopy>
+): string {
+  return why.kind === "unreadable"
+    ? t("feed.unreadable")
+    : t("feed.byRule", { rule: why.label });
+}
+
+/**
+ * The feed's "its last run skipped" line: ONE plural message whose count and
+ * parts' counts are formatted by the catalog (the value-format door), each
+ * part its own message (unreadable, or by a rule). Null when nothing was
+ * skipped.
+ */
+export function lastRunSkippedLine(
+  byReason: Readonly<Record<string, number>>,
+  why: (reason: string) => SkipWhy,
+  t: TFunction<typeof sourceCopy>
+): string | null {
+  const parts = skipParts(byReason, (reason) => reason);
+  const n = parts.reduce((sum, p) => sum + p.n, 0);
+  if (n === 0) return null;
+  const words = parts.map((p) => {
+    const w = why(p.label);
+    return w.kind === "unreadable"
+      ? t("feed.skipPart.unreadable", { n: p.n })
+      : t("feed.skipPart.rule", { n: p.n, rule: w.label });
+  });
+  return t("feed.lastRunSkipped", { n, parts: words.join(", ") });
 }
 
 export interface TrialInput {
@@ -482,6 +740,10 @@ export interface FeedRowInput {
     provider: string | null;
     externalId: string | null;
     url: string | null;
+    /** skipped: the subject, title or name its sample kept. */
+    title?: string;
+    /** skipped: who it is from (a sender, an organiser). */
+    from?: string;
   };
   landed: {
     type: "entity" | "channel";
@@ -490,6 +752,8 @@ export interface FeedRowInput {
     profileSlug: string | null;
     workspaceId: string | null;
     gone?: true;
+    /** A recurring series landed as one record: its next occurrence (ISO). */
+    repeats?: { next: string | null };
   } | null;
   via: "sync" | "first_import" | "review" | "intake";
   extractedFrom?: true;
@@ -508,6 +772,43 @@ export function outcomeTone(outcome: FeedRowInput["outcome"]): SourceTone {
     default:
       return "healthy";
   }
+}
+
+/** How a skipped row names its item; each part null when its sample kept none. */
+export interface SkippedItemLabel {
+  /** The row's title: the subject, title or name. */
+  title: string | null;
+  /** Who it is from. */
+  from: string | null;
+  /** Its id in the provider: only when the sample kept no name at all. */
+  id: string | null;
+}
+
+/**
+ * A skipped item by what its owner recognises (its sample's subject or title,
+ * then its sender), never its provider id; the id only when the sample kept
+ * neither (a sample stored before samples carried them).
+ */
+export function skippedItemLabel(item: FeedRowInput["item"]): SkippedItemLabel {
+  const title = item.title?.trim() || null;
+  const from = item.from?.trim() || null;
+  return {
+    title,
+    from,
+    id: title || from ? null : item.externalId,
+  };
+}
+
+/**
+ * The rows of one kind's tab: those the pod stamped with that kind. A row
+ * whose kind the pod could not tell (an older multi-kind import) is shown
+ * under no tab: the row's own kind is trusted, never the tab's.
+ */
+export function rowsOfKind<R extends Pick<FeedRowInput, "kind">>(
+  rows: readonly R[],
+  kind: string
+): R[] {
+  return rows.filter((r) => r.kind === kind);
 }
 
 /** Whether a row has a trail to read (`connectors.sourceFeedTrail`). */

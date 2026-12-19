@@ -75,6 +75,7 @@ import * as schema from "@synap/database/schema";
 import { db, focusSessions, eq } from "@synap/database";
 import { projectContinuationPacket } from "../continuation-packet.js";
 import { ROOM_TEXT_CAP } from "../room-messages.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const OWNER = "user-owner";
 const OTHER = "user-other"; // another person, with no access to OWNER's rooms
@@ -245,6 +246,8 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, user_type) values ($1, 'human'), ($2, 'human'), ($3, 'agent')`,
     [OWNER, OTHER, AGENT]

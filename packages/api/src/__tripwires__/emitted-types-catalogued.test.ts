@@ -134,8 +134,8 @@ const UNRESOLVED_CEILING: Record<string, number> = {
   auditLog: 14,
   createUnifiedEvent: 3,
   logEvent: 1,
-  createSynapEvent: 5,
-  "event.append": 16,
+  createSynapEvent: 4,
+  "event.append": 15,
   "insert(events)": 3,
   // Every owe site names its subject and verb (a literal or a constant): the
   // door's own delegation (`oweEvent` → `oweEvents`) is in `EXEMPT_SITES`.
@@ -172,6 +172,15 @@ const EXEMPT_SITES: ReadonlyArray<{
     door: "oweEvent",
     file: "packages/events/src/owed-events.ts",
     fn: "oweAndDispatch",
+  },
+  // The observation door's one owe site (plan c9b5b7ac D5a): its type is one
+  // fact of a catalogued observation FAMILY (`dev.*`, `ci.*`), an open set
+  // the door validated (`ObservationTypeSchema`); the owe door takes it only
+  // under a family entry (`isObservationFactType`, the P2b floor).
+  {
+    door: "oweEvent",
+    file: "packages/api/src/services/observations/record-observation.ts",
+    fn: "oweObservation",
   },
 ];
 type ExemptSite = (typeof EXEMPT_SITES)[number];

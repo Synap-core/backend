@@ -175,6 +175,8 @@ export interface InstallCellFromDefinitionInput {
   writes?: CellBridgeDeclaredWrites | null;
   /** With `writes`: a live op may be declared (`DefineCellInput.liveRoomAllowed`). */
   liveRoomAllowed?: true;
+  /** With `reads`: a bundle's declaration, held to the read ceiling (`DefineCellInput.bundleReads`). */
+  bundleReads?: true;
   /** Renderer bundles only: the cell's config (`{ editorSchema }`). */
   defaultConfig?: Record<string, unknown>;
   userId: string;
@@ -260,6 +262,7 @@ export async function installCellFromDefinition(
         : {}),
     ...(input.writes !== undefined ? { writes: input.writes } : {}),
     ...(input.liveRoomAllowed ? { liveRoomAllowed: true as const } : {}),
+    ...(input.bundleReads ? { bundleReads: true as const } : {}),
     ...(input.defaultConfig !== undefined
       ? { defaultConfig: input.defaultConfig }
       : {}),

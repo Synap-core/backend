@@ -38,7 +38,12 @@ export { HubRestClient } from "./client.js";
 export type { HubRestClientConfig } from "./client.js";
 
 // Errors
-export { HubApiError, HubOutcomeUnknownError } from "./errors.js";
+export {
+  HubApiError,
+  HubOutcomeUnknownError,
+  HubWritePendingError,
+} from "./errors.js";
+export type { HubOperation } from "./client.js";
 
 // Setup utilities
 export { checkPodHealth, setupAgent } from "./setup.js";

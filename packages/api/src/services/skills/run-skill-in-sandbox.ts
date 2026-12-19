@@ -62,6 +62,7 @@ import { createLogger } from "@synap-core/core";
 import { createHubProtocolCallerContext } from "../../routers/hub-protocol/utils.js";
 import {
   triggerProviderAction,
+  type ConnectionSelector,
   type FailureErrorClass,
 } from "../../connectors/external-dispatch.js";
 import { SKILL_RUNTIME_VERSION } from "./skill-stdlib.js";
@@ -82,6 +83,8 @@ type ProviderFailureSink = {
   errorClass?: FailureErrorClass;
   providerRef?: string;
   held?: HeldSend;
+  /** A rate limit's `Retry-After`, as the dispatcher read it (ISO). */
+  retryAt?: string;
 };
 import {
   getSkillRunner,
@@ -251,6 +254,15 @@ export async function runSkillInSandbox(args: {
    */
   verbAct?: { skillId: string; toolIds: readonly string[] };
   /**
+   * The connection the run was asked to use (a run-time 1-of-N pick, e.g. a
+   * connection sync pinned to its own account). Every `callProvider` of this
+   * run carries it to `triggerProviderAction`, which resolves it per call as
+   * for a declarative verb: the connection must be the called tool's
+   * capability's, the person's own (or a pod-wide key) and live, else the
+   * call is refused. Never a silent fallback to another account.
+   */
+  connectionSelector?: ConnectionSelector | null;
+  /**
    * This run's `:bytes` pod files (`resolvePodFilesAtRun`): the handles the
    * skill received and the files they name. Set only by the post-gate runner;
    * a `callProvider` body resolves them, nothing else does.
@@ -387,6 +399,7 @@ export async function runSkillInSandbox(args: {
       caller,
       failureSink: providerFailure,
       verbAct: args.verbAct,
+      connectionSelector: args.connectionSelector ?? null,
       podFiles: args.podFiles,
       recordedEffects: dryRun ? recordedEffects : undefined,
     });
@@ -442,6 +455,8 @@ export interface SkillBridgeParams {
   failureSink: ProviderFailureSink;
   /** This run's verb decision — scoped to THIS run's provider calls. */
   verbAct?: { skillId: string; toolIds: readonly string[] };
+  /** This run's connection pick — carried by THIS run's `callProvider` only. */
+  connectionSelector?: ConnectionSelector | null;
   /** This run's `:bytes` files — resolved by THIS run's `callProvider` only. */
   podFiles?: PodFileHandles;
   /**
@@ -496,6 +511,7 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
     caller,
     failureSink,
     verbAct,
+    connectionSelector,
     podFiles,
     recordedEffects,
   } = params;
@@ -782,6 +798,9 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
         // calls to its OWN required tools are not gated again (scoped in
         // triggerProviderAction — any other tool is still gated).
         ...(verbAct ? { verbAct } : {}),
+        // The run's connection pick (see `runSkillInSandbox`), resolved by
+        // the dispatcher per call: the selected account or a refusal.
+        ...(connectionSelector ? { connectionSelector } : {}),
       });
       // Map triggerProviderAction's structured result onto the SAME shape the
       // IS `executeProviderCall` returns: { status, headers, body } OR
@@ -793,6 +812,7 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
         failureSink.errorClass = undefined;
         failureSink.providerRef = undefined;
         failureSink.held = undefined;
+        failureSink.retryAt = undefined;
         return {
           proposed: true,
           proposalId: result.proposalId,
@@ -802,6 +822,7 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
         failureSink.errorClass = undefined;
         failureSink.providerRef = undefined;
         failureSink.held = undefined;
+        failureSink.retryAt = undefined;
         return {
           status: result.status,
           headers: result.headers ?? {},
@@ -814,6 +835,9 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
       failureSink.errorClass = result.errorClass;
       failureSink.providerRef = result.providerRef;
       failureSink.held = result.held;
+      // The provider's time to try again: the headers stay on this side of
+      // the isolate, so the dispatcher's reading of them rides the sink.
+      failureSink.retryAt = result.retryAt;
       throw new Error(result.error ?? "Provider call failed");
     } catch (err) {
       throw new Error(

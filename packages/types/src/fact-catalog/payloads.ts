@@ -347,6 +347,40 @@ export const SlotHandedBackPayload = z.looseObject({
   messageId: id.nullable().optional(),
 });
 
+/**
+ * `focus_session.agent_handed`: the session was handed to an agent, through
+ * the one append door of its agent list (`attachSessionAgent`): put on it,
+ * or handed again in another role (`rehanded`).
+ */
+export const AgentHandedPayload = z.looseObject({
+  sessionId: id,
+  agentUserId: id,
+  /** The role it was handed in, when the hand named one. */
+  role: z.string().nullable(),
+  rehanded: z.boolean(),
+  /** The hand-off proposal being applied, when one is. */
+  viaProposalId: id.nullable(),
+  handedAt: z.string(),
+});
+
+/**
+ * `focus_session.run_ended`: a worker's run on the session said how it ended
+ * (`reportRunnerState`, `X-Synap-Run-Verdict` / `X-Synap-Run-Exit`). The
+ * reason is the run's own words, bounded and redacted; never a header, a
+ * key or a token.
+ */
+export const RunEndedPayload = z.looseObject({
+  sessionId: id,
+  agentUserId: id.nullable(),
+  verdict: z.string().nullable(),
+  reason: z.string().nullable(),
+  exitCode: z.string().nullable(),
+  launchedBy: z.string().nullable(),
+  /** The session still owes its person a slot (an open ask), as it ended. */
+  personAskOpen: z.boolean(),
+  endedAt: z.string(),
+});
+
 export const RelayCorrectedPayload = z.looseObject({
   sessionId: id,
   expectedLabel: z.string().nullable().optional(),
@@ -611,8 +645,8 @@ export const ExternalWebhookReceivedPayload = z.object({
 
 /**
  * The history row of a Wait change (`wait.created` ... `wait.superseded`),
- * appended by the Wait door in the same transaction as the row
- * (`database/src/services/waits/waits-service.ts`).
+ * owed by the Wait door in the same transaction as the row
+ * (`database/src/services/waits/waits-service.ts`, `WAIT_FACT_DOOR`).
  */
 export const WaitChangedPayload = z.looseObject({
   waitId: id,
@@ -630,6 +664,22 @@ export const WaitChangedPayload = z.looseObject({
   origin: z.string(),
   /** The move or run that made it. */
   cause: z.unknown().optional(),
+});
+
+/**
+ * A run's GitHub pass (`github.pass_minted`, `subjectType: "focus_session"`;
+ * `services/github/github-pass.ts`, design 2763e190 G2b): which run got a
+ * token, for which repositories and permissions, until when. Never the token.
+ */
+export const GithubPassMintedPayload = z.looseObject({
+  agentUserId: id.nullable(),
+  /** The run's process (`<host>:<pid>:<launchedAtMs>`). */
+  process: z.string(),
+  epoch: z.number().int(),
+  /** `owner/name`, as the Control Plane scoped the token. */
+  repositories: z.array(z.string()),
+  permissions: z.record(z.string(), z.string()),
+  expiresAt: z.string(),
 });
 
 /**
@@ -693,4 +743,21 @@ export const ProactivePostPayload = z.object({
   proactiveType: z.string(),
   workspaceId: id.nullable().optional(),
   messageId: id.nullable().optional(),
+});
+
+// ── Observations (the observation door: `dev.*`, `ci.*`) ────────────────────
+
+/**
+ * What every observation's `data` carries beside its producer's own keys (an
+ * open family: each type its own payload, e.g. the dev-loop contract of
+ * `events/dev-loop.ts`): the subject as the producer named it, when the pod
+ * heard it (only when the producer said when it happened), the space it was
+ * recorded in, and the session(s) the pod resolved it to.
+ */
+export const ObservationPayload = z.looseObject({
+  subjectRef: z.string(),
+  ingestedAt: z.string().optional(),
+  workspaceId: id.optional(),
+  sessionId: id.optional(),
+  sessionIds: z.array(id).optional(),
 });

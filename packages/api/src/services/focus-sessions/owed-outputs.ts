@@ -517,6 +517,14 @@ export function projectOwedSlots(
   for (const slot of outputs) {
     if (!slot || typeof slot !== "object") continue;
     if (!isOwedSlot(slot, outputs)) continue;
+    // THE rule's class, on the needs-you read. A slot it puts in NO list
+    // (folded under a head still asked, A5 and L6b; parked, A4 check 3) has
+    // no row: the SQL count gives it no class either
+    // (`needsYouSlotClassSql`), and a row with no class would be drawn in
+    // the headline (`owedSlotClassOf`), one card more than the count says
+    // (finding 70f4b9fd).
+    const needsYouClass = facts ? classifyOwedAsk(slot, facts, now) : undefined;
+    if (needsYouClass === null) continue;
     // The invariant (`owedSince` present IFF `owner === 'human'`) is enforced on
     // every write path, but this read must not INVENT a timestamp for a row that
     // predates it or was written around the doors: a slot with no stamp cannot
@@ -560,9 +568,7 @@ export function projectOwedSlots(
       ...(slot.askedBy ? { askedBy: slot.askedBy } : {}),
       ...askCauseOf(slot),
       ...unblocksOf(slot),
-      ...(facts
-        ? { needsYouClass: classifyOwedAsk(slot, facts, now) ?? undefined }
-        : {}),
+      ...(needsYouClass ? { needsYouClass } : {}),
       ...(facts?.blocksOpenPr ? { blocksOpenPr: true as const } : {}),
       ...(slot.keptOwedAt ? { keptOwedAt: slot.keptOwedAt } : {}),
       ...(slot.laterUntil ? { laterUntil: slot.laterUntil } : {}),

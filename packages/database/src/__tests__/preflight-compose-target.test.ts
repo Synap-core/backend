@@ -170,3 +170,140 @@ describe("preflight — no compose (the create door)", () => {
     expect(lensLookup).not.toHaveBeenCalled();
   });
 });
+
+// ── Kinds a `require`d dependency declares pod-wide (Synap report ad4b96dc) ──
+// The official `crm` links `outreach-angle → offer`; `offer` is foundation's
+// (`scope: shared`), and crm `require`s foundation. The create door now
+// resolves it from the dependency's declaration (`dependencyProfiles`), so the
+// preflight must too, and must check a compose base it will CREATE with that
+// same rule: a preflight ok:true then an apply 422 on the base was the bug.
+const FOUNDATION_DECLARATIONS = [
+  {
+    slug: "offer",
+    displayName: "Offer",
+    scope: "shared",
+    entityScope: "pod" as const,
+  },
+  { slug: "mission", displayName: "Mission", scope: "WORKSPACE" },
+];
+
+const crmShaped = (target = "offer"): WorkspaceDefinitionInput => ({
+  workspaceName: "CRM",
+  profiles: [{ slug: "outreach-angle", displayName: "Outreach angle" }],
+  entityLinks: [
+    {
+      sourceProfileSlug: "outreach-angle",
+      targetProfileSlug: target,
+      type: "about",
+    },
+  ],
+});
+
+describe("preflight — kinds a `require`d dependency declares", () => {
+  it("resolves a dependency's pod-wide kind on a create (no compose)", async () => {
+    const report = await preflightWorkspaceFromDefinition({
+      definition: crmShaped(),
+      userId: "u1",
+      dependencyProfiles: FOUNDATION_DECLARATIONS,
+    });
+
+    expect(report.validationErrors).toEqual([]);
+    expect(report.entityLinks.unresolved).toEqual([]);
+    // Modelled as the create door applies it: a reference the resolver reuses.
+    expect(report.profiles.create).toContain("offer");
+    expect(report.ok).toBe(true);
+  });
+
+  it("refuses the same link without the dependency, and a dependency's private kind", async () => {
+    const bare = await preflightWorkspaceFromDefinition({
+      definition: crmShaped(),
+      userId: "u1",
+    });
+    expect(bare.ok).toBe(false);
+    expect(bare.validationErrors).toEqual([
+      "entityLink: targetProfileSlug 'offer' not in definition.profiles or system profiles",
+    ]);
+
+    const privateKind = await preflightWorkspaceFromDefinition({
+      definition: crmShaped("mission"),
+      userId: "u1",
+      dependencyProfiles: FOUNDATION_DECLARATIONS,
+    });
+    expect(privateKind.ok).toBe(false);
+    expect(privateKind.validationErrors.join("\n")).toContain("'mission'");
+  });
+
+  it("ignores them on a compose apply (reconcile resolves through the target's lens only)", async () => {
+    const report = await preflightWorkspaceFromDefinition({
+      definition: crmShaped(),
+      userId: "u1",
+      composeTarget: { baseProfileSlugs: ["outreach-angle"] },
+      dependencyProfiles: FOUNDATION_DECLARATIONS,
+    });
+    expect(report.ok).toBe(false);
+    expect(report.validationErrors.join("\n")).toContain("'offer'");
+  });
+});
+
+describe("preflight — a compose base the dependency step will CREATE", () => {
+  const overlay: WorkspaceDefinitionInput = {
+    workspaceName: "Menteo",
+    profiles: [{ slug: "mentee", displayName: "Mentee" }],
+    entityLinks: [
+      {
+        sourceProfileSlug: "mentee",
+        targetProfileSlug: "outreach-angle",
+        type: "uses",
+      },
+    ],
+  };
+
+  it("reports the base's own cross-reference errors (the apply's 422, before it)", async () => {
+    const report = await preflightWorkspaceFromDefinition({
+      definition: overlay,
+      userId: "u1",
+      composeTarget: {
+        baseProfileSlugs: ["outreach-angle"],
+        baseDefinition: { label: "crm", definition: crmShaped() },
+      },
+    });
+
+    expect(report.ok).toBe(false);
+    expect(report.validationErrors).toEqual([
+      "Compose base 'crm': entityLink: targetProfileSlug 'offer' not in definition.profiles or system profiles",
+    ]);
+  });
+
+  it("passes once the base's own required dependency declares the kind", async () => {
+    const report = await preflightWorkspaceFromDefinition({
+      definition: overlay,
+      userId: "u1",
+      composeTarget: {
+        baseProfileSlugs: ["outreach-angle"],
+        baseDefinition: {
+          label: "crm",
+          definition: crmShaped(),
+          dependencyProfiles: FOUNDATION_DECLARATIONS,
+        },
+      },
+    });
+
+    expect(report.validationErrors).toEqual([]);
+    expect(report.ok).toBe(true);
+  });
+});
+
+describe("preflight — a malformed definition with dependency kinds", () => {
+  it("reports the schema error, never a crash in the reference step", async () => {
+    const report = await preflightWorkspaceFromDefinition({
+      definition: {
+        workspaceName: "Broken",
+        profiles: "not-an-array",
+      } as unknown as WorkspaceDefinitionInput,
+      userId: "u1",
+      dependencyProfiles: FOUNDATION_DECLARATIONS,
+    });
+    expect(report.ok).toBe(false);
+    expect(report.validationErrors[0]).toMatch(/^Schema error: profiles/);
+  });
+});

@@ -24,11 +24,12 @@ function toTime(value: Date | string | null | undefined): number | null {
  * The agent's own clock for each session: the needs-you rule's Working clock
  * (`sessionLastAgentWorkSql`), keyed by session id, `null` when it has no
  * agent evidence of work. ONE grouped read for the page: the clocks read its
- * agent events and room posts in one pass each, joined in (per row it
- * decompressed the events hypertable, and walked a room many sessions share,
- * once per session each). Read by `loadSessionLiveness` (`lastAgentWorkAt`) and by the
- * runs feed's `lastActivityAt` (the clock the reapers read). THROWS on a
- * failed read: the caller says what a failure means.
+ * agent events' maxima from their projection (`session_agent_clock`, 0550, a
+ * key lookup per session; the log itself planned and decompressed every
+ * chunk) and its room posts in one pass, joined in. Read by
+ * `loadSessionLiveness` (`lastAgentWorkAt`) and by the runs feed's
+ * `lastActivityAt` (the clock the reapers read). THROWS on a failed read:
+ * the caller says what a failure means.
  */
 export async function readSessionAgentWorkAt(
   ids: readonly string[]

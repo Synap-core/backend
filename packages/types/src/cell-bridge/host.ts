@@ -62,6 +62,7 @@ import {
 import { acceptFrameHello, frameReplyTo } from "./frame-channel.js";
 import { cellBridgeErrorCode } from "./error-codes.js";
 import { GRAPH_SKELETON_ANSWER_MAX_CHARS } from "./graph-skeleton.js";
+import { FILE_IMAGE_FRAME_ANSWER_MAX_CHARS } from "./room-doors.js";
 import {
   cellFrameReviewRead,
   type CellFrameReview,
@@ -147,12 +148,14 @@ export const CELL_BRIDGE_MAX_ANSWER_CHARS = 1_000_000;
 /**
  * A read whose answer is bounded by its own ceilings, not by the 1 M cap:
  * `graph.skeleton` (every thing of the lens, columnar, at most
- * `GRAPH_SKELETON_MAX_NODES`; `graph-skeleton.ts`).
+ * `GRAPH_SKELETON_MAX_NODES`; `graph-skeleton.ts`) and `files.image` (one
+ * image's bytes, at most `FILE_IMAGE_FRAME_MAX_BYTES`; `room-doors.ts`).
  */
 export const CELL_BRIDGE_ANSWER_MAX_CHARS_BY_OP: Readonly<
   Partial<Record<CellBridgeReadOp, number>>
 > = {
   "graph.skeleton": GRAPH_SKELETON_ANSWER_MAX_CHARS,
+  "files.image": FILE_IMAGE_FRAME_ANSWER_MAX_CHARS,
 };
 
 /** The most JSON characters an answer to `op` may take (a write's result: the 1 M cap). */

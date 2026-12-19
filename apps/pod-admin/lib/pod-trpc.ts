@@ -164,3 +164,22 @@ export async function callPodQuery<T>(
 
   return readPodEnvelope<T>(res);
 }
+
+/**
+ * Call one tRPC QUERY with NO session: the ONLY sanctioned way for pod-admin
+ * to call the pod anonymously (the sign-in page's theme read is the case).
+ *
+ * The pod answers a cookie-less `/trpc/*` call only for a procedure on its
+ * session gate's allowlist (`PUBLIC_TRPC_PROCEDURES` / `PUBLIC_TRPC_NAMESPACES`,
+ * apps/api/src/trpc-session-gate.ts); any other is a 401. A procedure that is
+ * `publicProcedure` in its router but missing from that list works in a test
+ * with a stand-in pod and fails on the real one (the `consoleTheme.get` bug).
+ * So every literal name passed here is checked against both the allowlist and
+ * the router by `__tripwires__/anonymous-pod-reads.test.ts`: pass a string
+ * literal, never a variable. No input: a public read takes none today.
+ */
+export function callPodQueryAnonymous<T>(
+  procedure: string
+): Promise<PodCallResult<T>> {
+  return callPodQuery<T>(procedure, undefined, new Headers());
+}

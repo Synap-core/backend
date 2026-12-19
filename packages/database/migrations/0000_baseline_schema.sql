@@ -177,6 +177,15 @@ ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time 
 -- the end of this file (the migrations-0339/0340 tests slice on it).
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "token_digest" text;
 CREATE UNIQUE INDEX IF NOT EXISTS "invites_token_digest_key" ON "invites" ("token_digest");
+-- project_id / resource_type / resource_id (migration 0529): a 'project'
+-- invite seats a guest on one project and names the shared record. Its FK to
+-- `projects` is added by 0529 itself (`projects` is created later, by 0151).
+-- Not written "-- 0529:" (see token_digest).
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "project_id" uuid;
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_type" text;
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_id" uuid;
+CREATE INDEX IF NOT EXISTS "invites_project_id_idx"
+  ON "invites" ("project_id") WHERE "project_id" IS NOT NULL;
 
 -- pod_members — durable pod-membership identity, the singleton-pod peer of
 -- workspace_members (mirrors 0205_pod_members.sql). No pod_id: the pod is a
@@ -3397,6 +3406,7 @@ CREATE TABLE IF NOT EXISTS "user_preferences" (
   "onboarding_step"                   text,
   "home_last_seen_at"                 timestamp with time zone,
   "orchestrator_agent_id"             text,
+  "agent_github_push"                 jsonb,
   "updated_at"                        timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -3412,6 +3422,7 @@ ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_completed" b
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_step" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "home_last_seen_at" timestamp with time zone;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "orchestrator_agent_id" text;
+ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "agent_github_push" jsonb;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
 -- ─── 41. user_entity_state ───────────────────────────────────────────────────
@@ -7335,6 +7346,39 @@ CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
 
 CREATE INDEX IF NOT EXISTS "event_outbox_parked_idx"
   ON "event_outbox" ("parked_at") WHERE "parked_at" IS NOT NULL;
+
+-- 0548: the events log's projections (design 4bf699b6, L1): the newest
+-- snapshot per repo and the newest activity per session, POINTERS to their
+-- event, written by triggers on `events` (0548 creates the functions and the
+-- triggers, and backfills). Mirrors 0548_event_projections.sql's tables.
+CREATE TABLE IF NOT EXISTS "repo_state" (
+  "repo"          text        NOT NULL,
+  "user_id"       text        NOT NULL,
+  "workspace_key" text        NOT NULL DEFAULT '',
+  "session_key"   text        NOT NULL DEFAULT '',
+  "event_id"      uuid        NOT NULL,
+  "event_at"      timestamptz NOT NULL,
+  PRIMARY KEY ("repo", "user_id", "workspace_key", "session_key")
+);
+
+CREATE TABLE IF NOT EXISTS "session_activity" (
+  "session_id"    uuid        NOT NULL,
+  "user_id"       text        NOT NULL,
+  "workspace_key" text        NOT NULL DEFAULT '',
+  "subject_key"   text        NOT NULL DEFAULT '',
+  "event_id"      uuid        NOT NULL,
+  "event_at"      timestamptz NOT NULL,
+  PRIMARY KEY ("session_id", "user_id", "workspace_key", "subject_key")
+);
+
+-- 0550: the needs-you agent clock's events terms per session (design
+-- 4bf699b6, P3), written by triggers on `events` (0550 creates the functions
+-- and the triggers, and backfills). Mirrors 0550_session_agent_clock.sql's table.
+CREATE TABLE IF NOT EXISTS "session_agent_clock" (
+  "session_id" uuid        PRIMARY KEY,
+  "write_at"   timestamptz NOT NULL,
+  "work_at"    timestamptz
+);
 
 -- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
 -- cannot see `workspaces.system_slug`; ordinary spaces may have several

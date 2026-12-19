@@ -1107,6 +1107,138 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 	}, z.core.$strip>
 ], "mode">;
 export type Ask = z.infer<typeof AskSchema>;
+declare const AskAnswerValueSchema: z.ZodDiscriminatedUnion<[
+	z.ZodObject<{
+		type: z.ZodLiteral<"text">;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		confirmed: z.ZodBoolean;
+		type: z.ZodLiteral<"confirm">;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		chip: z.ZodObject<{
+			caution: z.ZodOptional<z.ZodString>;
+			description: z.ZodOptional<z.ZodString>;
+			icon: z.ZodOptional<z.ZodString>;
+			label: z.ZodString;
+			media: z.ZodOptional<z.ZodObject<{
+				alt: z.ZodOptional<z.ZodString>;
+				kind: z.ZodEnum<{
+					audio: "audio";
+					image: "image";
+					video: "video";
+				}>;
+				ref: z.ZodUnion<readonly [
+					z.ZodObject<{
+						url: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						assetId: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						entityId: z.ZodString;
+					}, z.core.$strict>
+				]>;
+			}, z.core.$strip>>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+			value: z.ZodOptional<z.ZodString>;
+		}, z.core.$strip>;
+		then: z.ZodOptional<z.ZodObject<{
+			caution: z.ZodOptional<z.ZodString>;
+			description: z.ZodOptional<z.ZodString>;
+			icon: z.ZodOptional<z.ZodString>;
+			label: z.ZodString;
+			media: z.ZodOptional<z.ZodObject<{
+				alt: z.ZodOptional<z.ZodString>;
+				kind: z.ZodEnum<{
+					audio: "audio";
+					image: "image";
+					video: "video";
+				}>;
+				ref: z.ZodUnion<readonly [
+					z.ZodObject<{
+						url: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						assetId: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						entityId: z.ZodString;
+					}, z.core.$strict>
+				]>;
+			}, z.core.$strip>>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+			value: z.ZodOptional<z.ZodString>;
+		}, z.core.$strip>>;
+		type: z.ZodLiteral<"chip">;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		type: z.ZodLiteral<"form">;
+		values: z.ZodPipe<z.ZodRecord<z.ZodString, z.ZodUnknown>, z.ZodTransform<Record<string, unknown>, Record<string, unknown>>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		ref: z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				kind: z.ZodLiteral<"secret">;
+				vaultRef: z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>;
+			}, z.core.$strip>,
+			z.ZodObject<{
+				connectionId: z.ZodString;
+				kind: z.ZodLiteral<"connection">;
+			}, z.core.$strip>,
+			z.ZodObject<{
+				fileId: z.ZodString;
+				kind: z.ZodLiteral<"file">;
+			}, z.core.$strip>
+		], "kind">;
+		type: z.ZodLiteral<"provide">;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		reason: z.ZodOptional<z.ZodString>;
+		type: z.ZodLiteral<"declined">;
+	}, z.core.$strip>
+], "type">;
+export type AskAnswerValue = z.infer<typeof AskAnswerValueSchema>;
+/** The slot fields the fate and the card read — structural, off `ExpectedOutput`. */
+export interface AskCardSlot {
+	label: string;
+	kind?: string | null;
+	owner?: string | null;
+	blockedReason?: string | null;
+	why?: string | null;
+	ask?: Ask | null;
+	owedSince?: string | null;
+	askCause?: AskCause | null;
+	criterionKey?: string | null;
+	paramName?: string | null;
+	/** What moves on the answer (`ExpectedOutput.unblocks`). */
+	unblocks?: string | null;
+	/** A relayed answer waiting for the person's tap — its own clock. */
+	pendingRelay?: AskCardPendingRelay | null;
+	/** The closing agent kept it owed past its session: it no longer ends with it. */
+	keptOwedAt?: string | null;
+	/** The person set it aside until then ("Later", `../needs-you/set-aside.ts`). */
+	laterUntil?: string | null;
+	/** The asking agent's user id (`ExpectedOutput.askedBy`). */
+	askedBy?: string | null;
+	/**
+	 * Its display name, resolved by the pod (`askedByName`). `askCardView`
+	 * names the asker from it when the caller passes no `askerName`.
+	 */
+	askedByName?: string | null;
+}
+/**
+ * A slot's `pendingRelay` as the card reads it: `PendingRelayedAnswer`,
+ * every field optional, so a wire row that parsed only part of it still
+ * draws what it has.
+ */
+export interface AskCardPendingRelay {
+	text?: string | null;
+	value?: AskAnswerValue | null;
+	relayedBy?: string | null;
+	quote?: string | null;
+	relayedAt?: string | null;
+}
 /**
  *   `expires`          — an ephemeral ask with a lifetime: lapses at
  *                        `expiresAt`. `orSessionEnd` when it is bound to a
@@ -2065,6 +2197,8 @@ export interface DevTimelineRefs {
 	channelId?: string;
 	/** A runner: `<harness>:<conversation id>`, the conversation it is. */
 	runnerId?: string;
+	/** A record written in the session: the entity it is (its page). */
+	entityId?: string;
 }
 export interface DevTimelineEventBase {
 	/** Stable across reads — a client may key rows by it. */
@@ -2225,12 +2359,52 @@ export type DevTimelineEvent = DevTimelineEventBase & ({
 		/** The post holds more than its line. */
 		truncated: boolean;
 	};
+} | {
+	/**
+	 * A link of this session was let go (`released`) or found never true
+	 * (`voided`). The row is kept (a link is never deleted to express a
+	 * change): who, when and why come from it.
+	 */
+	kind: "link_released";
+	/** {@link linkReleasedLine}. */
+	line: string;
+	link: {
+		/** `out`: this session's own link; `in`: another's link to it. */
+		direction: "in" | "out";
+		id: string;
+		/** The other end; `title` null when the reader may not see it. */
+		other: {
+			id: string;
+			kind: string;
+			title: string | null;
+		};
+		reason: string | null;
+		/** The link that replaces it. */
+		replacedBy: string | null;
+		state: "released" | "voided";
+		/** The link type (`blocked_by`, `serves`, …). */
+		type: string;
+	};
+} | {
+	action: "create" | "delete" | "restore" | "update";
+	/** The title the fact recorded; null when it recorded none. */
+	entity: {
+		id: string;
+		title: string | null;
+	};
+	/**
+	 * A record written in this session: an entity fact (`entity.<action>
+	 * .completed`) whose `events` row carries the session id, by the
+	 * session's own work. `refs.entityId` opens the record.
+	 */
+	kind: "entity_written";
 });
 declare const TIMELINE_WITHHELD_SOURCES: readonly [
 	"dev_facts",
 	"decisions",
 	"runners",
-	"room_posts"
+	"room_posts",
+	"records"
 ];
 export type TimelineWithheldSource = (typeof TIMELINE_WITHHELD_SOURCES)[number];
 /** The `GET /timeline` read. Newest first. */
@@ -2255,8 +2429,8 @@ export type TimelineWire = {
 	 * grant), so their events are absent, never "nothing happened":
 	 * `dev_facts` (PR and CI facts, devbox jobs), `decisions` (proposals
 	 * filed in the session), `runners` (who worked it, on which computer),
-	 * `room_posts` (its room's posts and the ones it sent). Absent when
-	 * every source was read.
+	 * `room_posts` (its room's posts and the ones it sent), `records` (the
+	 * records written in it). Absent when every source was read.
 	 */
 	withheld?: TimelineWithheldSource[];
 } | {
@@ -6368,6 +6542,8 @@ export interface WorkspaceSettings {
 		localTerminalEnabled?: boolean;
 	};
 }
+/** What an invite admits to: one space, the whole pod, or one project as a guest. */
+export type InviteType = "pod" | "project" | "workspace";
 declare const REVIEW_PACKAGES: readonly [
 	"questions",
 	"access",
@@ -6489,6 +6665,20 @@ export interface GraphPreferences {
 		y: number;
 	};
 	showMinimap?: boolean;
+}
+/**
+ * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
+ * person lets their agents push to GitHub from their computers, through a
+ * token the pod hands to one live claimed run at a time (`POST
+ * /api/hub/focus-sessions/:id/github-pass`). Null = not allowed. Written only
+ * by the person-only door (`preferences.setAgentGithubPush`); an agent never
+ * grants it.
+ */
+export interface AgentGithubPushGrant {
+	/** The repositories (`owner/name`) agents may push to, 1 to 20. */
+	repositories: string[];
+	/** When the person allowed it (ISO). */
+	grantedAt: string;
 }
 /**
  * One entry in a proposal's `revision_history` — a before/after snapshot of a
@@ -8150,10 +8340,17 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "chat.branches": readonly [
+		"channelId"
+	];
 	readonly "chat.channel": readonly [
 		"channelId",
 		"includeContext",
-		"includePlace"
+		"includePlace",
+		"includeBranches"
+	];
+	readonly "chat.memberCandidates": readonly [
+		"channelId"
 	];
 	readonly "chat.members": readonly [
 		"channelId"
@@ -8169,9 +8366,23 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"cursor",
 		"limit"
 	];
+	readonly "chat.pins": readonly [
+		"channelId"
+	];
+	readonly "chat.proposals": readonly [
+		"channelId",
+		"status",
+		"limit"
+	];
+	readonly "chat.reactions": readonly [
+		"messageIds"
+	];
 	readonly "chat.search": readonly [
 		"channelId",
 		"query",
+		"limit"
+	];
+	readonly "chat.slashables": readonly [
 		"limit"
 	];
 	readonly "commands.list": readonly [
@@ -8235,6 +8446,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"subjectTypes",
 		"cursor",
 		"limit"
+	];
+	readonly "files.image": readonly [
+		"id"
 	];
 	readonly "find.things": readonly [
 		"query",
@@ -8360,11 +8574,19 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"kind",
 		"limit"
 	];
+	readonly "sessions.outputs": readonly [
+		"id"
+	];
+	readonly "sessions.room": readonly [
+		"channelId"
+	];
 	readonly "space.health": readonly [
 	];
 	readonly "surfaces.of": readonly [
 		"kind",
 		"id"
+	];
+	readonly "users.me": readonly [
 	];
 	readonly "views.execute": readonly [
 		"id",
@@ -8453,6 +8675,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly fingerprint: "string!";
 		readonly input: "object!";
 		readonly subjectId: "uuid!";
+	};
+	readonly attach_file: {
+		readonly data: "base64!";
+		readonly fileName: "string!";
+		readonly mimeType: "string!";
 	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
@@ -12165,6 +12392,11 @@ export interface OpenBlocker extends DependencyNodeRef {
 	status?: string | null;
 	/** Its display name, when the reader may see it. */
 	title?: string | null;
+	/**
+	 * The pull request whose merge releases this edge (`pr:<owner/name>#<n>`,
+	 * {@link releaseOnWords}); with `dropped`, it was closed without merging.
+	 */
+	releaseOn?: string;
 }
 /**
  * The kind of object on either end of a link edge.
@@ -17755,6 +17987,12 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
 	/** The person the paused thing's move was attributed to. */
 	userId: string;
 	workspaceId: string | null;
+	/**
+	 * When a dated hold resumes, as an instant (ISO): the start of its day in
+	 * the owner's zone (THE TRIGGER rule, `holdResumesAt`), a time at its
+	 * instant. Null when nothing resumes it on a date.
+	 */
+	resumesAt: string | null;
 	/** `until.date` has come: the resume sweep resumes it. */
 	resumeDue: boolean;
 	/** `reviewBy` has passed: a signal for the watcher, never a move. */
@@ -19170,15 +19408,15 @@ declare const OperationalEventTypes: {
 	};
 	readonly AI_NUDGE_POSTED: {
 		readonly class: "fact";
-		readonly description: "The intelligence service posted a nudge through the proactive door.";
+		readonly description: "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel.";
 		readonly domain: "Intelligence";
 		readonly label: "AI nudge posted";
 		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
 		readonly reach: "log";
 		readonly source: "pod";
 		readonly subject: {
-			readonly id: "the nudge";
-			readonly type: "ai";
+			readonly id: "the message the nudge posted (the notification, or the outside send, when it wrote no message)";
+			readonly type: "message";
 		};
 		readonly type: "ai.nudge.posted";
 		readonly waitable: false;
@@ -19501,7 +19739,7 @@ declare const OperationalEventTypes: {
 		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
-			readonly id: "the command run (`cmd-<time>` when it has no id)";
+			readonly id: "the command run (a fresh id, a UUID, per execution)";
 			readonly type: "command";
 		};
 		readonly type: "command.execute.completed";
@@ -20178,6 +20416,28 @@ declare const OperationalEventTypes: {
 		readonly type: "file.sent";
 		readonly waitable: false;
 	};
+	readonly FOCUS_SESSION_AGENT_HANDED: {
+		readonly class: "fact";
+		readonly description: "A session was handed to an agent: put on its agents, or handed again in another role.";
+		readonly domain: "Focus sessions";
+		readonly label: "Handed to an agent";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodString;
+			handedAt: import("zod").ZodString;
+			rehanded: import("zod").ZodBoolean;
+			role: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodString;
+			viaProposalId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.agent_handed.completed";
+		readonly waitable: true;
+	};
 	readonly FOCUS_SESSION_CAPABILITY_GRANTED: {
 		readonly class: "fact";
 		readonly description: "A capability was granted to a session.";
@@ -20311,6 +20571,30 @@ declare const OperationalEventTypes: {
 		readonly type: "focus_session.relay_corrected.completed";
 		readonly waitable: true;
 		readonly webhookOptIn: true;
+	};
+	readonly FOCUS_SESSION_RUN_ENDED: {
+		readonly class: "fact";
+		readonly description: "A worker's run on a session ended and said how: its verdict, its reason and its exit.";
+		readonly domain: "Focus sessions";
+		readonly label: "Run ended";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			endedAt: import("zod").ZodString;
+			exitCode: import("zod").ZodNullable<import("zod").ZodString>;
+			launchedBy: import("zod").ZodNullable<import("zod").ZodString>;
+			personAskOpen: import("zod").ZodBoolean;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodString;
+			verdict: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.run_ended.completed";
+		readonly waitable: true;
 	};
 	readonly FOCUS_SESSION_SIGNALED: {
 		readonly class: "fact";
@@ -20623,6 +20907,28 @@ declare const OperationalEventTypes: {
 			readonly type: "focus_session";
 		};
 		readonly type: "focus_session.update.completed";
+		readonly waitable: false;
+	};
+	readonly GITHUB_PASS_MINTED: {
+		readonly class: "fact";
+		readonly description: "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).";
+		readonly domain: "Focus sessions";
+		readonly label: "GitHub pass handed to a run";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			epoch: import("zod").ZodNumber;
+			expiresAt: import("zod").ZodString;
+			permissions: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>;
+			process: import("zod").ZodString;
+			repositories: import("zod").ZodArray<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "github.pass_minted";
 		readonly waitable: false;
 	};
 	readonly HUB_ACCESS_LOGGED: {
@@ -21109,6 +21415,60 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "notification.created.completed";
 		readonly waitable: false;
+	};
+	readonly OBSERVATION_CI: {
+		readonly class: "fact";
+		readonly description: "A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...).";
+		readonly domain: "Observations";
+		readonly filterKeys: [
+			"sessionId",
+			"sessionIds",
+			"subjectRef",
+			"workspaceId"
+		];
+		readonly label: "CI fact";
+		readonly payload: import("zod").ZodObject<{
+			ingestedAt: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionId: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionIds: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			subjectRef: import("zod").ZodString;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "observation:ci";
+		readonly subject: {
+			readonly id: "what the producer named (`data.subjectRef`), hashed to a uuid";
+			readonly type: "observation";
+		};
+		readonly type: "ci.*";
+		readonly waitable: true;
+	};
+	readonly OBSERVATION_DEV: {
+		readonly class: "fact";
+		readonly description: "A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).";
+		readonly domain: "Observations";
+		readonly filterKeys: [
+			"sessionId",
+			"sessionIds",
+			"subjectRef",
+			"workspaceId"
+		];
+		readonly label: "Development fact";
+		readonly payload: import("zod").ZodObject<{
+			ingestedAt: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionId: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionIds: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			subjectRef: import("zod").ZodString;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "observation:dev";
+		readonly subject: {
+			readonly id: "what the producer named (`data.subjectRef`), hashed to a uuid";
+			readonly type: "observation";
+		};
+		readonly type: "dev.*";
+		readonly waitable: true;
 	};
 	readonly PACKAGE_UPDATED: {
 		readonly class: "fact";
@@ -24443,9 +24803,20 @@ declare const FAILURE_ERROR_CLASSES: readonly [
 	"kind_missing",
 	"not_connected",
 	"do_not_contact",
+	"rate_limited",
+	"provider_setup",
 	"unknown"
 ];
 export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
+declare const SOURCE_REMEDIES: readonly [
+	"reconnect",
+	"provider_setup",
+	"permission",
+	"rate_limit",
+	"temporary",
+	"our_bug"
+];
+export type SourceRemedy = (typeof SOURCE_REMEDIES)[number];
 /**
  * The complete created-rows record. Extends the shared
  * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
@@ -29425,6 +29796,11 @@ export interface HolderRunner {
 	exitCode: string | null;
 	verdict: string | null;
 	/**
+	 * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's own
+	 * one-line reason, as it wrote it. `null` = it said none, or no verdict.
+	 */
+	verdictReason: string | null;
+	/**
 	 * This run TOOK OVER from an earlier run of the session that was replaced
 	 * by its claim (0510, the run fence): its own epoch, and where the replaced
 	 * run ran and when it was last heard from. Absent = it replaced no run.
@@ -33594,6 +33970,10 @@ export type ExecuteCapabilityResult = {
 	 * `validate-verb-parameters.ts`.
 	 */
 	repair?: ParameterRepair;
+	/** A `rate_limited` provider failure: when it said to try again (ISO). */
+	retryAt?: string;
+	/** A `provider_setup` provider failure: its own fix link (on its domain). */
+	setupUrl?: string;
 } | {
 	/**
 	 * LIMIT moment: no capability by that name here, so the pod can grow:
@@ -33800,6 +34180,8 @@ export type ShareResult = {
 } | {
 	anchorProjectId: string;
 	audience: ShareAudience;
+	/** The person invited, for a share with `inviteEmail`. */
+	invite?: PersonInvite;
 	resourceId: string;
 	resourceType: Target["kind"];
 	/** Rows the write statements reported (0 when everything existed). */
@@ -33810,6 +34192,50 @@ export type ShareResult = {
 	/** Plaintext link token — present ONCE, on a human's fresh link only. */
 	token?: string;
 };
+/**
+ * What a share with `inviteEmail` did about the person. `invited` = a new
+ * project invite, emailed (or not: `emailSent` false WITH `emailError`, the
+ * invite still made and its link copyable); `already_invited` = an open
+ * invite to this project and address exists (no new email: "Copy a new link"
+ * is `workspaces.regenerateInvite`); `already_member` = an account with this
+ * email already holds a seat on the project (it sees the record now).
+ */
+export interface PersonInvite {
+	status: "already_invited" | "already_member" | "invited";
+	email: string;
+	/** The invite row (`invited`, `already_invited`), else null. */
+	inviteId: string | null;
+	expiresAt: Date | null;
+	/** Did the invite email go? False when no email was attempted. */
+	emailSent: boolean;
+	/** Why the email of a NEW invite did not go; null when it went or none was attempted. */
+	emailError: string | null;
+	/**
+	 * The invite link's token — present ONCE, on a signed-in person's fresh
+	 * invite only (never for an agent's approved share or an API key), so the
+	 * owner can copy the link when no email went.
+	 */
+	token?: string;
+}
+/** One person a project's shares reach (`ShareListing.people`). */
+export interface SharePerson {
+	/** `joined`: holds a guest seat. `invited`: an open invite, not yet accepted. */
+	status: "invited" | "joined";
+	/** The seated person (`joined`); null for an invite. What `removeGuest({userId})` takes. */
+	userId: string | null;
+	/** The open invite (`invited`); null for a seat. What `removeGuest({inviteId})` takes. */
+	inviteId: string | null;
+	/** Their name, else their email. */
+	displayName: string;
+	email: string | null;
+	/** Up to two letters for an avatar. */
+	initials: string;
+	role: "guest";
+	/** When the seat was given (`joined`) or the invite sent (`invited`). */
+	invitedAt: Date;
+	/** When an open invite stops working; null for a seat. */
+	expiresAt: Date | null;
+}
 export interface ShareListing {
 	exposures: Array<{
 		anchorProjectId: string;
@@ -33874,6 +34300,17 @@ export interface ShareListing {
 	 * so there is no single number; ask the anchor listing of each project.
 	 */
 	guestCount: number | null;
+	/**
+	 * WHO this project's shares reach, for its owner/admin to manage: its GUEST
+	 * members ("joined", however they came: an invite or a link) and the open
+	 * person invites to it ("invited", not yet accepted, unexpired). Newest
+	 * first, each half capped at {@link LIST_SHARES_CAP} (`truncated`). Only on
+	 * an ANCHOR listing, whose caller administers the anchor
+	 * ({@link assertAnchorAdmin}): a guest, or a person who only writes a
+	 * record, never reads who else it reaches. `null` on a resource listing
+	 * (a record can be exposed to several projects: ask each anchor's listing).
+	 */
+	people: SharePerson[] | null;
 	/**
 	 * Does this pod hand out a page people read a publication on
 	 * (`sharePageBase`: a showcase site, `SYNAP_SHARE_PAGE_URL`; or, for a
@@ -34437,6 +34874,17 @@ export type InviteAccepted = {
 	status: "accepted";
 	type: "pod";
 	workspacesJoined: number;
+} | {
+	projectId: string;
+	/** The record the share named: where the person lands. */
+	resource: {
+		id: string;
+		type: "document" | "entity" | "view";
+	} | null;
+	/** False when the person already held a seat on the project. */
+	seated: boolean;
+	status: "accepted";
+	type: "project";
 };
 /**
  * Standard paginated response envelope.
@@ -36450,6 +36898,11 @@ export type SyncCounts = {
 	 * skipped anything.
 	 */
 	skippedByRule?: Record<string, number>;
+	/**
+	 * Records a steady run read again that changed nothing (no fact owed):
+	 * checked, not merged. Absent when none (and on state written before it).
+	 */
+	unchanged?: number;
 };
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
@@ -36457,6 +36910,8 @@ export interface IntakeTrialItem {
 	outcome: "in" | "mapping" | "rule";
 	ruleKey?: string;
 }
+/** What the person decided on a connection's last import (`lastImport.decision`). */
+export type ImportDecision = "approved" | "declined";
 declare const SOURCE_FEED_OUTCOMES: readonly [
 	"created",
 	"updated",
@@ -36472,6 +36927,14 @@ export interface FeedItem {
 	externalId: string | null;
 	/** A door back to it in the provider, when the sync kept one. */
 	url: string | null;
+	/**
+	 * skipped: what names it, kept with its sample (a thread's subject, an
+	 * event's title, a contact's name). Absent on a sample stored before
+	 * samples carried it: the row is then named by `externalId`.
+	 */
+	title?: string;
+	/** skipped: who it is from (a thread's first sender, an event's organiser). */
+	from?: string;
 }
 export interface FeedLanding {
 	type: "channel" | "entity";
@@ -36481,6 +36944,14 @@ export interface FeedLanding {
 	workspaceId: string | null;
 	/** The record is no longer in the pod (deleted, or not visible to you). */
 	gone?: true;
+	/**
+	 * The record is a recurring series landed as ONE record (Sources wave
+	 * 9783abbc, defect 9): `next` = its next occurrence (ISO), null when none
+	 * is known. Absent for a record that does not repeat.
+	 */
+	repeats?: {
+		next: string | null;
+	};
 }
 export interface SourceFeedRow {
 	/** The event, proposal or sample id: with `at`, the row's place in the feed. */
@@ -36507,9 +36978,22 @@ export interface SourceFeedRow {
 }
 export interface SourceFeedKindSummary {
 	kind: string;
+	/** Read from the decision it points at, when it points at one (`effectivePhase`). */
 	phase: string | null;
 	lastRunAt: string | null;
+	/** The raw error: the detail behind `failure.remedy`, never the headline. */
 	error: string | null;
+	/** What the person does about the error: ONE remedy (`SOURCE_REMEDIES`); null without one. */
+	failure: {
+		remedy: SourceRemedy;
+		retryAt?: string;
+		setupUrl?: string;
+	} | null;
+	/** The decision on the import this kind last waited on, once decided. */
+	lastImport?: {
+		decision: ImportDecision;
+		proposalId: string;
+	};
 	/** The import waiting for review, if any. */
 	proposalId: string | null;
 	/** The last run's skips, per reason (counts without rows). */
@@ -36538,6 +37022,17 @@ export interface KindIntake {
 	error?: string;
 	/** Why the author's suggestions cannot be read (only the offer fails). */
 	suggestedError?: string;
+}
+/** The failure a connection row shows: its remedy and that remedy's one action. */
+export interface ConnectionRowFailure {
+	remedy: SourceRemedy;
+	next?: {
+		hint: string;
+		kind: string;
+		url?: string;
+	};
+	retryAt?: string;
+	setupUrl?: string;
 }
 declare const PUSH_CATEGORIES: readonly [
 	"blocking-ask",
@@ -37530,7 +38025,7 @@ export type BlockerEdgeResult = {
 	linked: true;
 } | {
 	linked: false;
-	reason: "cycle" | "not_found" | "self_blocker";
+	reason: "cycle" | "not_found" | "release_differs" | "self_blocker";
 };
 export type RemoveBlockerResult = {
 	removed: true;
@@ -37554,7 +38049,7 @@ export type CreateTimeBlockerReport = {
 } | {
 	blockerSessionId: string;
 	message?: string;
-	reason: "cycle" | "denied" | "error" | "not_found" | "self_blocker";
+	reason: "cycle" | "denied" | "error" | "not_found" | "release_differs" | "self_blocker";
 	status: "failed";
 };
 /** Both directions of the dependency edge for one session. */
@@ -37683,6 +38178,15 @@ export interface SessionUnitCounts {
 	 * starting the agent is the owner's.
 	 */
 	notRunning?: boolean | null;
+	/**
+	 * An open session whose PR-released dependency was closed without merging
+	 * (`droppedPrDependency` over its dependencies section): THE rule's other
+	 * permission input (`waitsOnYouToRun`), as the Inbox counts it
+	 * (`listSessionsWithDroppedDependency`). `null` = the dependency read
+	 * FAILED. Always set by `attachPathSections`; absent on a member row
+	 * (`withViewerRole`): re-planning is the owner's.
+	 */
+	droppedDependency?: boolean | null;
 }
 export type SessionInteractionType = "triggered" | "updated";
 export interface SessionInteraction {
@@ -37788,6 +38292,8 @@ export interface WorkGraphHold {
 	sessionId: string;
 	status: string;
 	hold: CurrentHold["hold"];
+	/** When it resumes on its date, as an instant in the owner's zone; null = no date. */
+	resumesAt: string | null;
 	/** `until.date` has come: the hourly sweep resumes it. */
 	resumeDue: boolean;
 	/** `reviewBy` has passed. */
@@ -37850,6 +38356,14 @@ export interface WorkGraphDecision {
 	askSessionId: string | null;
 	/** The session the decision came from, when stamped. */
 	sourceSessionId: string | null;
+	/** When it should be answered, as written (`answerBy`). Absent = none. */
+	answerBy?: string;
+	/**
+	 * When `answerBy` falls due, as an instant: the END of a whole day in the
+	 * decision owner's zone (THE DEADLINE rule, `dueAtIn`, the timeout sweep's
+	 * own), a time at its instant. Absent with no valid `answerBy`.
+	 */
+	dueAt?: string;
 }
 /**
  * A thing a node is ABOUT (its subject) or waits on that is not a decision:
@@ -37989,6 +38503,11 @@ export type WorkGraphNode = Awaited<ReturnType<typeof projectSessionRows>>[numbe
 	 * closed step as done, as `deriveStepReadiness` does).
 	 */
 	closedAs?: SessionClosedAs;
+	/**
+	 * When `dueBy` falls due, as an instant: the END of that day in the
+	 * owner's zone (`stepDueAt`, THE DEADLINE rule). ABSENT with no `dueBy`.
+	 */
+	dueAt?: string;
 	dueBy?: string;
 	/**
 	 * Who has it now (`readSessionHolder`'s derivation, `attachSessionHolder`):
@@ -38048,6 +38567,7 @@ declare const WORK_GRAPH_APP_NODE_FIELDS: readonly [
 	"skipped",
 	"plannedFor",
 	"dueBy",
+	"dueAt",
 	"closedAs"
 ];
 export type WorkGraphAppNode = Pick<WorkGraphNode, (typeof WORK_GRAPH_APP_NODE_FIELDS)[number]>;
@@ -38519,6 +39039,303 @@ export type LeanOutcomesSection = {
 	reason: string;
 	status: "unavailable";
 };
+/** A slot as the pod ships it on focus_sessions.expectedOutputs (only the fields the room reads). */
+export interface RoomSlot {
+	key?: string;
+	label: string;
+	/** 'human' = the person owes it. */
+	owner?: string | null;
+	/** 'done' = met. */
+	status?: string | null;
+	/** Set (any value, `""` included) = retired. */
+	retiredAt?: string | null;
+	/** Only a real `true` makes it optional. */
+	optional?: boolean | null;
+	/** The slot's kind (`criterion` = a grade slot, never decided by an answer). */
+	kind?: string | null;
+	criterionKey?: string | null;
+	/** The decision the person's answer filed. */
+	decisionId?: string | null;
+	why?: string | null;
+	ask?: ({
+		mode?: string;
+		options?: Array<{
+			label: string;
+			recommended?: boolean;
+			value?: string;
+		}>;
+		prompt?: string;
+	} & Record<string, unknown>) | null;
+	/** ISO. */
+	owedSince?: string | null;
+	answer?: ({
+		answeredAt?: string | null;
+		answeredBy?: string | null;
+		askSnapshot?: {
+			mode?: string;
+		} | null;
+		messageId?: string | null;
+		text?: string | null;
+		value?: unknown;
+	} & Record<string, unknown>) | null;
+}
+/** Who works the session, from GET /focus-sessions/:id `holder` (SessionHolder) and `runners`. */
+export type AgentLine = 
+/** A live runner busy / a pod agent mid-turn. */
+{
+	computer: string | null;
+	name: string;
+	since: string | null;
+	state: "working";
+}
+/** Live, idle: it will get messages. */
+ | {
+	computer: string | null;
+	lastSeenAt: string | null;
+	name: string;
+	state: "reachable";
+}
+/** A known agent, not live (e.g. Claude Code closed). */
+ | {
+	computer: string | null;
+	lastSeenAt: string | null;
+	name: string;
+	state: "unreachable";
+}
+/** Nothing runs it: messages wait. */
+ | {
+	computer: null;
+	name: null;
+	state: "nobody";
+}
+/** The read did not say (never folded into 'nobody'). */
+ | {
+	state: "unknown";
+};
+/**
+ * A section as a session read ships it: a bare list, an `{status:'ok', items}`
+ * section, or `{status:'unavailable', reason}`. Absent (`undefined`) = the
+ * read did not carry it: no cards, and not a failure.
+ */
+export type RoomSection<T> = readonly T[] | {
+	items: readonly T[];
+	status: "ok";
+	total?: number;
+} | {
+	reason: string;
+	status: "unavailable";
+};
+/** A role (a personality slug) an agent wears on a session (`metadata.handedRole`). */
+export interface RoomRole {
+	slug: string;
+	/** The role's name, when the read resolved it; `null` = only the slug is known. */
+	label: string | null;
+}
+/** A proposal filed on the session (`PacketProposalItem`, plus its review graph when read). */
+export interface RoomProposalFacts {
+	id: string;
+	/** Imperative: what approving it will do. */
+	title?: string | null;
+	proposalType?: string | null;
+	/** ISO. */
+	createdAt?: string | null;
+	/** Absent = pending (the packet lists pending ones only); any other word = decided. */
+	status?: string | null;
+	/** Its review graph: a plan's sessions and the links between them. */
+	graph?: ProposalReviewGraph | null;
+}
+/** A child session (`PacketChildItem`, plus what the room read adds per child). */
+export interface RoomChildFacts {
+	id: string;
+	title?: string | null;
+	status?: string | null;
+	statusLabel?: string | null;
+	/** ISO: when it was spawned; orders the card. */
+	createdAt?: string | null;
+	/** SessionHolder (bare or its section): who works it. */
+	holder?: unknown;
+	/** Its session_runners (bare list or section): live state and run count. */
+	runners?: unknown;
+	/** Its `metadata.handedRole` (`{[agentUserId]: slug}`, lane L1). */
+	handedRole?: unknown;
+	/** Its room's newest message. */
+	lastMessage?: {
+		at?: string | null;
+		author?: string | null;
+		text?: string | null;
+	} | null;
+	/** Its declared outputs (`expected_outputs`): its open question comes from them. */
+	slots?: RoomSection<RoomSlot> | null;
+}
+/** A recorded work unit (`PacketWorkUnitItem`): a PR or branch outcome. */
+export interface RoomWorkUnitFacts {
+	key?: string | null;
+	label?: string | null;
+	url?: string | null;
+	state?: string | null;
+	/**
+	 * The state the pod recorded for the change (`{status: 'ok', label}`; the
+	 * packet carries it as `prState`, the frame read passes it on here).
+	 */
+	changeState?: unknown;
+}
+/** Everything `roomCards` reads about ONE session. */
+export interface RoomFacts {
+	/** This session: a plan's steps name it as their parent. */
+	sessionId: string;
+	/** Pending proposals filed on it (`userMustDecide.proposals`), each with its graph when read. */
+	proposals?: RoomSection<RoomProposalFacts>;
+	/** Its children (`children`), each with holder, runners, last line, slots. */
+	children?: RoomSection<RoomChildFacts>;
+	/** Its outcomes, as `projectSessionOutcomes` made them (`outcomes.outcomes`). */
+	outcomes?: RoomSection<SessionOutcome>;
+	/** Its recorded work units (`workUnits`). */
+	workUnits?: RoomSection<RoomWorkUnitFacts>;
+}
+/**
+ * One step of a plan: a child session the plan will create. The agent and
+ * role it is handed to come with lane L6 (the plan op names them); until the
+ * review graph carries them, the card shows none.
+ */
+export interface RoomPlanStep {
+	/** The step's handle inside the plan: a key, never shown. */
+	ref: string;
+	/** `displayTitle`, computed by the pod (`resolveSessionTitle`). */
+	title: string;
+	goal: string;
+	/** Refs of the plan steps it waits on. */
+	after: string[];
+	/** Run order: 1 starts first; steps with the same number run side by side. */
+	order: number;
+}
+/** A plan waiting on the person: a pending proposal that creates child sessions. */
+export interface RoomPlanCard {
+	proposalId: string;
+	title: string | null;
+	/** In run order, then plan order. */
+	steps: RoomPlanStep[];
+}
+/** A child session: who works it, as what, where it stands, what it asks. */
+export interface RoomChildCard {
+	sessionId: string;
+	title: string | null;
+	status: string | null;
+	statusLabel: string | null;
+	/** Who works it and whether it is live (`agentLineOf`). */
+	agent: AgentLine;
+	/**
+	 * The user id of the agent that holds it (the holder's agent), so an act
+	 * on its run (Stop, `stop-session`) names the agent the person was shown;
+	 * `null` = no agent holds it, or the read did not name one.
+	 */
+	agentUserId: string | null;
+	role: RoomRole | null;
+	/** Its agent's computer; `null` = none known. */
+	computer: string | null;
+	lastLine: {
+		at: string | null;
+		author: string | null;
+		text: string;
+	} | null;
+	/**
+	 * Its first open question for the person (`isOpenQuestion`): the slot, for
+	 * the ask card, and its heading, from `askCardView` (never re-derived).
+	 * `null` = none open, or its slots unread (see `openQuestions`).
+	 */
+	question: {
+		heading: string;
+		slot: AskCardSlot;
+	} | null;
+	/**
+	 * How many questions it has open for the person; `null` = its slots were
+	 * not read or failed to read (unknown, never "none").
+	 */
+	openQuestions: number | null;
+	/** "Run n of m" when it ran more than once; `null` = one run or unread. */
+	run: {
+		n: number;
+		of: number;
+	} | null;
+	/** The run now took over from an earlier one (`HolderRunner.tookOver`). */
+	tookOverFrom: {
+		computer: string | null;
+		lastSeenAt: string;
+	} | null;
+}
+/** A result the session made: an outcome met, or claimed and waiting on its check. */
+export interface RoomResultCard {
+	/** The outcome's key (`deriveSlotKeys`). */
+	key: string;
+	label: string;
+	kind: string;
+	owner: "agent" | "human";
+	/** `met` = delivered or proven; `claimed` = the agent says so, not checked yet. */
+	state: "claimed" | "met";
+	/** Which door met it; `null` while claimed. */
+	metBy: SessionOutcome["metBy"];
+	/** The recorded work unit of the same key (a PR), when there is one. */
+	workUnit: {
+		/** The recorded change state's word (`changeState.label`), when read. */
+		changeLabel: string | null;
+		label: string | null;
+		url: string | null;
+	} | null;
+	/**
+	 * The input of its review bundle read (tRPC `focusSessions.reviewBundle`,
+	 * Hub `GET /focus-sessions/:id/review?outputKey=`): the bundle is read when
+	 * the card opens, never carried here.
+	 */
+	review: {
+		outputKey: string;
+		sessionId: string;
+	};
+}
+/** Any other pending proposal filed on the session. */
+export interface RoomProposalCard {
+	proposalId: string;
+	title: string | null;
+	proposalType: string | null;
+}
+/** A card in the room, with the time it is drawn at (`""` = no time: drawn last). */
+export type RoomCardItem = {
+	at: string;
+	kind: "plan";
+	plan: RoomPlanCard;
+} | {
+	at: string;
+	child: RoomChildCard;
+	kind: "child";
+} | {
+	at: string;
+	kind: "result";
+	result: RoomResultCard;
+} | {
+	at: string;
+	kind: "proposal";
+	proposal: RoomProposalCard;
+};
+export interface RoomCards {
+	/** In card order: plans, children, results, proposals (each in read order). */
+	items: RoomCardItem[];
+	/** Sections that failed to read: their cards are unknown, not absent. */
+	unavailable: Array<{
+		reason: string;
+		section: keyof Omit<RoomFacts, "sessionId">;
+	}>;
+}
+/**
+ * What a session's room reads of its work (frame read `sessions.room`, tRPC
+ * `focusSessions.room`, frame contract 49): the cards of the session the
+ * room's channel belongs to, from {@link roomCards}. `sessionId: null` = the
+ * channel is not a session's room (no cards, and not a failure). A section
+ * that failed to read is in `cards.unavailable`, never folded into "no
+ * cards". The room interleaves the cards with its messages through
+ * {@link roomTimeline}.
+ */
+export interface SessionRoomAnswer {
+	sessionId: string | null;
+	cards: RoomCards;
+}
 export interface CriterionRunOutcome {
 	key: string;
 	/** `recorded` wrote a row; `skipped` wrote nothing and says why. */
@@ -40531,6 +41348,9 @@ export type SignalKind =
  * `waitKind` (`approval` / `answer`, the one runner order). Also a session
  * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
  * kind `agent_not_running`, the person starts it or picks another runner.
+ * Also an open session whose dependency was DROPPED, its PR closed without
+ * merging (c556973e, `permission-sessions.ts`): wait kind `decide`, the
+ * person re-plans.
  */
  | "session-permission"
 /**
@@ -40812,6 +41632,12 @@ export interface Signal {
 	 */
 	goal?: SignalGoal;
 	/**
+	 * `owed-slot`: the picture its ask shows (`show[0]`, decision 79eb0b7b),
+	 * when the pod holds one to preview. Read once per page
+	 * (`readHeroMedia`); absent otherwise.
+	 */
+	hero?: SignalHero;
+	/**
 	 * WHO asked — the ONE agent that filed it, as a door to the agent's page
 	 * ("from Claude Code"). On a `proposal-cluster` only when EVERY member
 	 * came from that agent (`ProposalCluster.agent`); several agents, or a
@@ -40952,6 +41778,21 @@ export interface SignalGoal {
 	name: string;
 }
 /**
+ * The picture a row leads with: its ask's hand-back `show[0]` (a file entity
+ * or a document), named for the reader, with the preview's two facts
+ * (`SessionOutput.media`'s projection).
+ */
+export interface SignalHero {
+	kind: "document" | "entity";
+	id: string;
+	title?: string;
+	media: {
+		documentId: string | null;
+		documentType?: string;
+		mimeType: string | null;
+	};
+}
+/**
  * The minimum a notification row must expose to become a signal. Mirrors the
  * `notifications` columns the reader already selects — no DB dependency.
  */
@@ -41065,8 +41906,10 @@ export interface OwedSlotSignalInput {
 }
 /**
  * One session waiting for the person at the terminal
- * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
- * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ * (`listSessionsWaitingForPermission`), handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`), or
+ * whose dependency was dropped (`listSessionsWithDroppedDependency`, then
+ * `runnerState: null` and `droppedDependency`).
  */
 export interface PermissionSessionSignalInput {
 	id: string;
@@ -41088,7 +41931,16 @@ export interface PermissionSessionSignalInput {
 		agentName: string | null;
 		agentUserId: string;
 	};
-	/** When its longest-waiting live runner began to wait. */
+	/**
+	 * A dependency it waits on was DROPPED: that PR was closed without merging
+	 * (`listSessionsWithDroppedDependency`); the person re-plans.
+	 */
+	droppedDependency?: {
+		id: string;
+		kind: string;
+		releaseOn: string;
+	};
+	/** When its longest-waiting live runner began to wait (a dropped dependency: when its PR closed). */
 	since: Date;
 	projectId?: string | null;
 	/** The session's space (the per-space split reads it). */
@@ -41193,6 +42045,23 @@ export interface StatusBanner {
 	occurredAt: Date;
 	/** Distinct issues, newest first. */
 	issues: StatusBannerIssue[];
+}
+declare const NEEDS_YOU_FOLD_KEYS: readonly [
+	"needs_you",
+	"working",
+	"stopped",
+	"review_later",
+	"from_system",
+	"changes_to_review"
+];
+export type NeedsYouFoldKey = (typeof NEEDS_YOU_FOLD_KEYS)[number];
+/** The page facts a folded read states (`pageSlice`'s shape, plus the fold). */
+export interface NeedsYouPaging {
+	fold: NeedsYouFoldKey;
+	total: number;
+	offset: number;
+	/** Present ONLY while another page exists. */
+	nextOffset?: number;
 }
 /** The newest open agent question of one session's room. */
 export interface OpenSessionQuestion {
@@ -43047,7 +43916,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				id: any;
+				id: string;
 				key: string;
 				keyPrefix: string;
 				message: string;
@@ -43357,7 +44226,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string;
 				status: "proposed";
 			} | {
-				id: any;
+				id: string;
 				key: string;
 				keyPrefix: string;
 				message: string;
@@ -45538,6 +46407,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				name: string;
 				nextRunAt: Date | null;
+				processNames: {
+					id: string;
+					name: string;
+				}[] | null;
 				runCount: number;
 				state: Record<string, unknown>;
 				status: "active" | "archived" | "draft" | "error" | "paused";
@@ -50419,6 +51292,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				emoji: string;
 				messageId: string;
+				on?: boolean | undefined;
 			};
 			meta: object;
 			output: {
@@ -50773,22 +51647,33 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		allConnections: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
-			output: {
+			output: ({
 				accountEmail: null;
 				capabilityId: string | null;
 				capabilityName: string | null;
 				connectionId: string;
 				createdAt: Date;
+				failure: ConnectionRowFailure | null;
 				lastSyncedAt: Date | null;
+				orphan: boolean;
+				ownedByCaller: boolean;
+				ownerId: string;
 				providerId: string;
 				registryConnectionId: string;
 				scopes: string[] | null;
 				scopesReadAt: Date | null;
 				scopesSource: string | null;
-				status: string;
+				sourceName: string;
+				status: "active" | "error" | "needs_reauth";
 				workspaceId: string | null;
 				workspaceName: string | null;
-			}[];
+			} & {
+				registryConnectionIds: string[];
+				spaces: Array<{
+					workspaceId: string | null;
+					workspaceName: string | null;
+				}>;
+			})[];
 		}>;
 		autodiscover: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -50998,6 +51883,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					displayName: string;
 					id: string;
 					provider: string;
+					sourceName: string;
 					syncKinds: ProviderSyncKind[] | undefined;
 				} & {
 					pendingInstall: {
@@ -51005,6 +51891,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null;
 				})[];
 				tier: string;
+			};
+		}>;
+		rereadKind: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				kind: string;
+				since: string;
+			};
+			meta: object;
+			output: {
+				kind: string;
+				queued: boolean;
+				since: string;
 			};
 		}>;
 		saveEnrichmentKeys: import("@trpc/server").TRPCMutationProcedure<{
@@ -51189,19 +52088,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					merged: number;
 					skipped: number;
 					skippedByRule?: Record<string, number> | undefined;
+					unchanged?: number | undefined;
 				} & SyncCounts) | undefined;
 				enabled: boolean;
 				entityCount: number;
 				error?: string | undefined;
 				failure?: {
 					enableProposalId?: string | undefined;
-					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "target_missing" | "transient" | "unknown" | "validation";
+					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "provider_setup" | "rate_limited" | "target_missing" | "transient" | "unknown" | "validation";
 					next?: {
 						hint: string;
 						kind: "add" | "connect" | "enable" | "none" | "run" | "update";
 						url?: string | undefined;
 					} | undefined;
+					remedy?: "our_bug" | "permission" | "provider_setup" | "rate_limit" | "reconnect" | "temporary" | undefined;
 					resolved?: true | undefined;
+					retryAt?: string | undefined;
+					setupUrl?: string | undefined;
+				} | undefined;
+				firstImportTruncated?: {
+					itemLimit: number;
+					windowDays: number;
 				} | undefined;
 				keepSyncing: {
 					available: boolean;
@@ -51209,6 +52116,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ruleId?: string | undefined;
 				};
 				kind: string;
+				landsScope?: "channel" | "pod" | "workspace" | undefined;
+				lastImport?: {
+					decision: "approved" | "declined";
+					proposalId: string;
+				} | undefined;
 				lastRunAt?: string | undefined;
 				lastSyncedAt: Date | null;
 				openableProfileSlugs: string[];
@@ -51216,6 +52128,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				profileSlugs: string[];
 				proposalId?: string | undefined;
 				provider: string;
+				sourceName: string;
 				workspaceId: string | null;
 			}[];
 		}>;
@@ -51915,9 +52828,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				cursor?: string | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				search?: string | undefined;
 				type?: "code" | "docx" | "html" | "markdown" | "pdf" | "text" | undefined;
+				withTotal?: boolean | undefined;
+				workspaceId?: string | undefined;
 			};
 			meta: object;
 			output: {
@@ -56281,6 +57198,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SessionReviewBundle;
+		}>;
+		room: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				channelId: string;
+			};
+			meta: object;
+			output: SessionRoomAnswer;
 		}>;
 		runSources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -61319,6 +62243,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				detail?: "brief" | "full" | "sources" | undefined;
 				limit?: number | undefined;
+				projectId?: string | null | undefined;
 				query: string;
 				workspaceId?: string | null | undefined;
 			};
@@ -67533,6 +68458,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		agentGithubPush: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				grant: AgentGithubPushGrant | null;
+			};
+		}>;
 		consoleView: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -67542,6 +68474,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				agentGithubPush: AgentGithubPushGrant | null;
 				customEntityTypes: CustomEntityType[] | null;
 				customTheme: CustomTheme | null;
 				defaultTemplates: DefaultTemplates | null;
@@ -67623,6 +68556,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				pins: RailPin[];
+			};
+		}>;
+		setAgentGithubPush: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				repositories: string[] | null;
+			};
+			meta: object;
+			output: {
+				grant: AgentGithubPushGrant | null;
 			};
 		}>;
 		setCompanionMode: import("@trpc/server").TRPCMutationProcedure<{
@@ -72899,13 +73841,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		removeGuest: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				inviteId?: string | undefined;
 				projectId: string;
-				userId: string;
+				userId?: string | undefined;
 			};
 			meta: object;
 			output: {
+				invitesRevoked: number;
 				projectId: string;
-				status: "not_a_guest" | "removed";
+				status: "not_a_guest" | "not_invited" | "removed";
 			};
 		}>;
 		revokeLink: import("@trpc/server").TRPCMutationProcedure<{
@@ -73049,6 +73993,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				anchorProjectId?: string | undefined;
 				audience: "guest" | "link";
 				expiresAt?: unknown;
+				inviteEmail?: string | undefined;
 				reasoning?: string | undefined;
 				resourceId: string;
 				resourceType: "document" | "entity" | "project" | "view";
@@ -73120,6 +74065,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				revokedInvites: number;
 				revokedLinks: number;
 				status: "none" | "removed";
 			};
@@ -73456,8 +74402,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		needsYou: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				automationId?: string | undefined;
+				detail?: "full" | "lean" | undefined;
+				fold?: "changes_to_review" | "from_system" | "needs_you" | "review_later" | "stopped" | "working" | undefined;
 				include?: "context"[] | undefined;
 				limit?: number | undefined;
+				offset?: number | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				sessionId?: string | undefined;
@@ -73561,6 +74510,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					truncated: boolean;
 				}>;
 				lens: "needs-you";
+				paging?: NeedsYouPaging;
 				rows: NeedsYouClassifiedRows;
 				truncated: boolean;
 				withheld?: SignalSubRead[];
@@ -79890,7 +80840,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				invitedBy: string;
 				role: string;
-				type: "pod" | "workspace";
+				type: InviteType;
 				workspaceId: string | null;
 				workspaceName: string | null;
 			}[];
@@ -79907,8 +80857,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expiresAt: Date;
 				id: string;
 				invitedBy: string;
+				projectId: string | null;
+				resourceId: string | null;
+				resourceType: "document" | "entity" | "view" | null;
 				role: string;
-				type: "pod" | "workspace";
+				type: InviteType;
 				workspaceId: string | null;
 			}[];
 		}>;
@@ -79964,9 +80917,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expiresAt: Date;
 				id: string;
 				invitedBy: string;
+				projectId: string | null;
+				resourceId: string | null;
+				resourceType: "document" | "entity" | "view" | null;
 				role: string;
 				token: string;
-				type: "pod" | "workspace";
+				type: InviteType;
 				workspace: {
 					name: string;
 				} | null;
@@ -80032,6 +80988,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expired: true;
 				expiresAt?: undefined;
 				inviterName?: undefined;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle?: undefined;
 				role?: undefined;
 				type?: undefined;
 				workspaceName?: undefined;
@@ -80040,6 +80999,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expired: false;
 				expiresAt: Date;
 				inviterName: string;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle?: undefined;
 				role: string;
 				type: "workspace";
 				workspaceName: string;
@@ -80048,6 +81010,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expired: false;
 				expiresAt: Date;
 				inviterName: string;
+				projectName: string | null;
+				resource: {
+					id: string;
+					type: "document" | "entity" | "view";
+				} | null;
+				resourceTitle: string | null;
+				role: string;
+				type: "project";
+				workspaceName?: undefined;
+			} | {
+				email: string;
+				expired: false;
+				expiresAt: Date;
+				inviterName: string;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle?: undefined;
 				role: string;
 				type: "pod";
 				workspaceName?: undefined;

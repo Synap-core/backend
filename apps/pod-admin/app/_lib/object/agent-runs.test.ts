@@ -114,6 +114,7 @@ describe("sessionRunView", () => {
             lastSeenAt: "2026-12-09T10:00:00.000Z",
             exitCode: "1",
             verdict: "failed",
+            verdictReason: "the tests did not build",
           },
         })
       )
@@ -122,6 +123,7 @@ describe("sessionRunView", () => {
       kind: "ended",
       endedAt: "2026-12-09T10:00:00.000Z",
       verdict: "failed",
+      reason: "the tests did not build",
       exitCode: "1",
     });
   });
@@ -148,7 +150,7 @@ describe("sessionRunView", () => {
     });
   });
 
-  it("a handed session nobody runs reads not running, even with an old runner", () => {
+  it("a handed session no run of it ever picked up: not running, no last run (not started yet)", () => {
     const view = sessionRunView(
       ok(
         holder({
@@ -162,8 +164,50 @@ describe("sessionRunView", () => {
       agent: { id: A, name: "Claude" },
       label: "Agent not running",
       tone: "primary",
+      lastRun: null,
     });
   });
+
+  // Finding 86dca58d: Codex ran three times (no result, blocked, done) and
+  // the line still said "Nothing has picked it up since it was handed over".
+  // Rules out: a run that DID run dropped from the not-running line, its
+  // verdict or its reason lost.
+  it.each([
+    ["done", null, "0"],
+    ["blocked", "a writable sandbox is needed", "0"],
+    ["failed", null, "1"],
+    [null, null, null],
+  ] as const)(
+    "a handed session nobody runs NOW, whose run ended %s: not running, with that last run",
+    (verdict, reason, exitCode) => {
+      const view = sessionRunView(
+        ok(
+          holder({
+            waitKind: "agent_not_running",
+            runner: {
+              live: false,
+              state: "ended",
+              stateSince: "2026-12-09T10:00:00.000Z",
+              lastSeenAt: "2026-12-09T09:59:00.000Z",
+              exitCode,
+              verdict,
+              verdictReason: reason,
+            },
+          })
+        )
+      );
+      expect(view).toMatchObject({
+        kind: "not_running",
+        label: "Agent not running",
+        lastRun: {
+          endedAt: "2026-12-09T10:00:00.000Z",
+          verdict,
+          reason,
+          exitCode,
+        },
+      });
+    }
+  );
 
   it("no agent, or a closed session's agent with no runner: nothing to tell", () => {
     expect(sessionRunView(ok(holder({ agent: null })))).toEqual({

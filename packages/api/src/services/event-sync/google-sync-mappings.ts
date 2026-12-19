@@ -33,6 +33,10 @@ export const GOOGLE_EVENT_MAPPING: SyncKindMappingInput = {
     id: "id",
     idProperty: "googleEventId",
     title: "summary",
+    organizer: "organizer.displayName|organizer.email",
+    // `singleEvents: true` lists each occurrence of a recurring event; they
+    // share the series' `recurringEventId` and land as ONE record.
+    series: { id: "recurringEventId" },
     url: "htmlLink",
     skipWhen: [{ path: "status", equals: "cancelled" }],
     start: "start.dateTime|start.date|start",

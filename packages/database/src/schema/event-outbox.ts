@@ -84,6 +84,51 @@ export interface OwedEventPayload {
    */
   probe?: boolean;
   automationRun?: boolean;
+  /**
+   * The `events` row's first-class columns beyond the fact's own (an agent
+   * run's telemetry, 0131, and its request chain): stored at owe time so the
+   * ONE row the delivery appends carries them, inline or on a sweep. Absent
+   * for every fact that carries none.
+   */
+  columns?: OwedEventColumns;
+  /**
+   * An OBSERVATION's producer context (`dev.*` / `ci.*`, plan c9b5b7ac D5a),
+   * recorded at owe time for the same reason as the acting context above:
+   * its follow-up reactors run after the request is gone. `grant`: the
+   * posting key's grant, re-entered around the sweep it starts.
+   * `triggerProducerUserId`: who the automation trigger names as the
+   * causal-chain producer when it is not the acting agent (an automation
+   * step names its owner). `waitRef`: the Wait key the fact answers, in the
+   * one `until_ref` spelling. Absent on every other fact.
+   */
+  grant?: { scopes: unknown[]; clientId: string | null } | null;
+  triggerProducerUserId?: string | null;
+  waitRef?: string | null;
+  /**
+   * The space the FAN-OUT routes on (workspace-scoped automations) when it
+   * is not the fact's own space (`workspace_id`, the read floor of its
+   * `events` row): an owner-only record written from a space's lens names
+   * no space, and its trigger hop still routes on the lens (#2196). Absent =
+   * the row's `workspace_id`.
+   */
+  routeWorkspaceId?: string | null;
+}
+
+/** An agent run's telemetry columns on its `events` row (0131). */
+export interface OwedEventColumns {
+  isAgent?: boolean;
+  agentType?: string;
+  model?: string;
+  provider?: string;
+  costUsd?: number | null;
+  tokensIn?: number;
+  tokensOut?: number;
+  tokensTotal?: number;
+  latencyMs?: number;
+  toolCount?: number;
+  runStatus?: string;
+  finishReason?: string;
+  correlationId?: string;
 }
 
 export const eventOutbox = pgTable(

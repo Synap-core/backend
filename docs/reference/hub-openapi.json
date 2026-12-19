@@ -5161,6 +5161,10 @@
               "configLinks": {
                 "type": "array",
                 "items": { "$ref": "#/components/schemas/ConfigLink" }
+              },
+              "released": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/ReleasedLink" }
               }
             },
             "required": ["entities", "configLinks"]
@@ -5207,6 +5211,51 @@
           "metadata",
           "createdBy",
           "createdAt"
+        ]
+      },
+      "ReleasedLink": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string" },
+          "from": {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string" },
+              "id": { "type": "string" }
+            },
+            "required": ["kind", "id"]
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string" },
+              "id": { "type": "string" }
+            },
+            "required": ["kind", "id"]
+          },
+          "created": { "type": "string" },
+          "outcome": { "type": "string" },
+          "live": { "type": "boolean" },
+          "settledAt": { "type": ["string", "null"] },
+          "releasedAt": { "type": ["string", "null"] },
+          "releasedBy": { "type": ["string", "null"] },
+          "reason": { "type": ["string", "null"] },
+          "replacedBy": { "type": ["string", "null"] }
+        },
+        "required": [
+          "id",
+          "type",
+          "from",
+          "to",
+          "created",
+          "outcome",
+          "live",
+          "settledAt",
+          "releasedAt",
+          "releasedBy",
+          "reason",
+          "replacedBy"
         ]
       },
       "Relation": {
@@ -7059,6 +7108,30 @@
               "type": "object",
               "properties": {
                 "provider": { "type": "string" },
+                "sourceName": { "type": "string" },
+                "landsScope": {
+                  "type": "string",
+                  "enum": ["pod", "workspace", "channel"]
+                },
+                "lastImport": {
+                  "type": "object",
+                  "properties": {
+                    "proposalId": { "type": "string" },
+                    "decision": {
+                      "type": "string",
+                      "enum": ["approved", "declined"]
+                    }
+                  },
+                  "required": ["proposalId", "decision"]
+                },
+                "firstImportTruncated": {
+                  "type": "object",
+                  "properties": {
+                    "itemLimit": { "type": "number" },
+                    "windowDays": { "type": "number" }
+                  },
+                  "required": ["itemLimit", "windowDays"]
+                },
                 "connectionId": { "type": "string" },
                 "workspaceId": { "type": ["string", "null"] },
                 "kind": { "type": "string" },
@@ -7104,7 +7177,8 @@
                     "skippedByRule": {
                       "type": "object",
                       "additionalProperties": { "type": "number" }
-                    }
+                    },
+                    "unchanged": { "type": "number" }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
                 },
@@ -7142,9 +7216,24 @@
                         "kind_missing",
                         "not_connected",
                         "do_not_contact",
+                        "rate_limited",
+                        "provider_setup",
                         "unknown"
                       ]
                     },
+                    "remedy": {
+                      "type": "string",
+                      "enum": [
+                        "reconnect",
+                        "provider_setup",
+                        "permission",
+                        "rate_limit",
+                        "temporary",
+                        "our_bug"
+                      ]
+                    },
+                    "retryAt": { "type": "string" },
+                    "setupUrl": { "type": "string" },
                     "enableProposalId": { "type": "string" },
                     "resolved": { "type": "boolean", "enum": [true] },
                     "next": {
@@ -7172,6 +7261,7 @@
               },
               "required": [
                 "provider",
+                "sourceName",
                 "workspaceId",
                 "kind",
                 "enabled",
@@ -8041,6 +8131,29 @@
           "unreadable"
         ]
       },
+      "ComputerWakesWait": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ComputerWakes" },
+          {
+            "type": "object",
+            "properties": {
+              "wait": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["changed", "timeout"]
+                  },
+                  "nextSince": { "type": "string" },
+                  "waitedSeconds": { "type": "integer" }
+                },
+                "required": ["status", "nextSince", "waitedSeconds"]
+              }
+            },
+            "required": ["wait"]
+          }
+        ]
+      },
       "DeviceReportAck": {
         "type": "object",
         "properties": {
@@ -8700,7 +8813,13 @@
             "type": "array",
             "items": {
               "type": "string",
-              "enum": ["dev_facts", "decisions", "runners", "room_posts"]
+              "enum": [
+                "dev_facts",
+                "decisions",
+                "runners",
+                "room_posts",
+                "records"
+              ]
             }
           }
         },
@@ -14252,7 +14371,8 @@
                         "reimport": {
                           "type": "object",
                           "additionalProperties": {}
-                        }
+                        },
+                        "deduplicated": { "type": "boolean", "enum": [true] }
                       }
                     },
                     "sessionId": { "type": ["string", "null"] },
@@ -24487,7 +24607,7 @@
             }
           },
           "424": {
-            "description": "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
+            "description": "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target), or a provider-side setup (`code: PROVIDER_SETUP`, the provider's own `setupUrl` when it named one). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -24495,7 +24615,7 @@
             }
           },
           "429": {
-            "description": "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds.",
+            "description": "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds. Or the provider asked to wait (`code: RATE_LIMITED`, `retryAt` when it named a time).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -33121,6 +33241,17 @@
             "required": false,
             "description": "Rows to skip, newest first (default 0). Not with `entityId`: that read is not paged.",
             "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "With `entityId`: `true` adds `released`, its links let go (state, reason, releasedAt, releasedBy, replacedBy). Default false: live only."
+            },
+            "required": false,
+            "description": "With `entityId`: `true` adds `released`, its links let go (state, reason, releasedAt, releasedBy, replacedBy). Default false: live only.",
+            "name": "includeReleased",
             "in": "query"
           }
         ],
@@ -46954,6 +47085,23 @@
                             { "type": "null" }
                           ]
                         },
+                        "resolvesWhen": {
+                          "type": "object",
+                          "properties": {
+                            "moves": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 600
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            }
+                          },
+                          "required": ["moves"],
+                          "additionalProperties": false
+                        },
                         "blocks": {
                           "type": "object",
                           "properties": {
@@ -50074,6 +50222,7 @@
                           "skipped": { "type": "boolean", "enum": [true] },
                           "plannedFor": { "type": "string" },
                           "dueBy": { "type": "string" },
+                          "dueAt": { "type": "string" },
                           "closedAs": {
                             "type": "string",
                             "enum": ["done", "not_done"]
@@ -50174,12 +50323,14 @@
                           "sessionId": { "type": "string" },
                           "status": { "type": "string" },
                           "hold": {},
+                          "resumesAt": { "type": ["string", "null"] },
                           "resumeDue": { "type": "boolean" },
                           "reviewDue": { "type": "boolean" }
                         },
                         "required": [
                           "sessionId",
                           "status",
+                          "resumesAt",
                           "resumeDue",
                           "reviewDue"
                         ]
@@ -50265,7 +50416,9 @@
                             "enum": ["answered", "asked", "not_asked"]
                           },
                           "askSessionId": { "type": ["string", "null"] },
-                          "sourceSessionId": { "type": ["string", "null"] }
+                          "sourceSessionId": { "type": ["string", "null"] },
+                          "answerBy": { "type": "string" },
+                          "dueAt": { "type": "string" }
                         },
                         "required": [
                           "id",
@@ -51829,6 +51982,23 @@
                             },
                             { "type": "null" }
                           ]
+                        },
+                        "resolvesWhen": {
+                          "type": "object",
+                          "properties": {
+                            "moves": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 600
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            }
+                          },
+                          "required": ["moves"],
+                          "additionalProperties": false
                         },
                         "blocks": {
                           "type": "object",
@@ -57335,6 +57505,144 @@
         }
       }
     },
+    "/focus-sessions/{id}/github-pass": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Get a GitHub token for the live claimed run",
+        "description": "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed to the repositories its person allowed agents to push to (`repositories` narrows them further; default: all of them), with write access to push a branch and open its change for review (the answer's `permissions`), valid at most one hour. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`. The token is never stored or logged by the pod: keep it in memory and never print it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "process": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "epoch": { "type": "integer", "minimum": 1 },
+                  "repositories": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 201
+                    },
+                    "minItems": 1,
+                    "maxItems": 20
+                  }
+                },
+                "required": ["process", "epoch"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": { "type": "string" },
+                    "expiresAt": { "type": "string" },
+                    "repositories": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "permissions": {
+                      "type": "object",
+                      "additionalProperties": { "type": "string" }
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "expiresAt",
+                    "repositories",
+                    "permissions"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Not the live claimed run",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "The pod is not enrolled",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many passes",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "502": {
+            "description": "The Control Plane failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "No Control Plane",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/focus-sessions/{id}/answers": {
       "get": {
         "tags": ["FocusSessions"],
@@ -59435,7 +59743,7 @@
       "get": {
         "tags": ["Attention"],
         "summary": "What really needs the person, and where everything else went",
-        "description": "`signals.needsYou` — THE needs-you rule (decision E): `rows.needs_you` is the headline; `rows.working` (an agent is on it), `rows.stopped` (no agent for 7 days; one row per ask, `needsYouRows` draws one per session), `rows.review_later`, `rows.from_system` (no real asker) and `rows.changes_to_review` (pending proposals nothing waits on) are its folds. `count` is `signals.count` over the same read, with `count.folds`. Read this instead of re-deriving needs-you from session reads. A key bounded by a grant needs `session.read`: one that reads sessions, proposals, rooms and records everywhere gets the whole read; any other gets only the asks and sessions of the spaces, projects and objects its grant names, the proposals only with `proposal.read`, and `withheld` names the halves it did not read (`notifications`, the person's own `captures`, `invites` and access requests). `withheld` is absent for the whole read. `include=context` adds `context` (`NeedsYouContextRead`, `@synap-core/types/needs-you`): per session its newest `timelineItems` (default 4) timeline items, what the agent does meanwhile and the open sessions that wait on it; per row its session, its proposals' waits and its `subject` (the object it is about, under the caller's read floor; absent when it names none the caller can read), read once for the page; a part whose read failed is `{status: 'unreadable'}`.",
+        "description": "`signals.needsYou` — THE needs-you rule (decision E): `rows.needs_you` is the headline; `rows.working` (an agent is on it), `rows.stopped` (no agent for 7 days; one row per ask, `needsYouRows` draws one per session), `rows.review_later`, `rows.from_system` (no real asker) and `rows.changes_to_review` (pending proposals nothing waits on) are its folds. `count` is `signals.count` over the same read, with `count.folds`. Read this instead of re-deriving needs-you from session reads. A key bounded by a grant needs `session.read`: one that reads sessions, proposals, rooms and records everywhere gets the whole read; any other gets only the asks and sessions of the spaces, projects and objects its grant names, the proposals only with `proposal.read`, and `withheld` names the halves it did not read (`notifications`, the person's own `captures`, `invites` and access requests). `withheld` is absent for the whole read. `fold=<needs_you|working|stopped|review_later|from_system|changes_to_review>` reads ONE fold as a page (`limit` rows from `offset`; `paging` = `{fold, total, offset, nextOffset?}`, `nextOffset` only while another page exists; the other folds come back `[]`, their numbers are in `count.folds`; each page re-reads the attention, so the queue can move between pages); `offset` needs `fold`; `detail=lean` keeps the fields a triager reads. None of the three: the answer is unchanged. `include=context` adds `context` (`NeedsYouContextRead`, `@synap-core/types/needs-you`): per session its newest `timelineItems` (default 4) timeline items, what the agent does meanwhile and the open sessions that wait on it; per row its session, its proposals' waits and its `subject` (the object it is about, under the caller's read floor; absent when it names none the caller can read), read once for the page; a part whose read failed is `{status: 'unreadable'}`.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -59478,6 +59786,34 @@
             "schema": { "type": "integer", "minimum": 1, "maximum": 20 },
             "required": false,
             "name": "timelineItems",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "needs_you",
+                "working",
+                "stopped",
+                "review_later",
+                "from_system",
+                "changes_to_review"
+              ]
+            },
+            "required": false,
+            "name": "fold",
+            "in": "query"
+          },
+          {
+            "schema": { "type": ["integer", "null"], "minimum": 0 },
+            "required": false,
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["lean", "full"] },
+            "required": false,
+            "name": "detail",
             "in": "query"
           }
         ],
@@ -63909,6 +64245,78 @@
         }
       }
     },
+    "/computers/me/wakes/wait": {
+      "get": {
+        "tags": ["Computers"],
+        "summary": "Wait until this computer's waker has news",
+        "description": "The long-poll of `GET /computers/me/wakes`: the same caller (a connected computer's own key only), the same lease, the same list. Answers as soon as there is news for the waker after `since` (new input or a new hand on a session nobody runs, an event the wake rule rings for its agent, the list itself changing, the \"Wakes agents\" switch turned), else after `waitSeconds` (1-90, default 50). The lease is renewed while it waits; `wait.nextSince` is the next `since`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "integer", "minimum": 1, "maximum": 90 },
+            "required": false,
+            "name": "waitSeconds",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agents to start, and how the wait ended",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ComputerWakesWait" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not this computer's own key, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "426": {
+            "description": "Its Synap CLI is older than this pod takes: run `synap update` on it",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CliOutdated" }
+              }
+            }
+          },
+          "503": {
+            "description": "The agents could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/computers/me/report": {
       "post": {
         "tags": ["Computers"],
@@ -65970,7 +66378,7 @@
       "get": {
         "tags": ["FocusSessions"],
         "summary": "What happened to a goal, a session or a pull request",
-        "description": "Newest first. Name exactly one subject: `goalId` (its history: step moves, checks, sessions, decisions, status moves), `sessionId` (its start, status moves with their holds, the dev facts of its PRs and devbox jobs, its decisions) or `pr` (`owner/name#n`: its opened / merged / closed facts and CI runs). `at` is when a thing happened; `recordedAt` appears only when the pod recorded it a second or more later (a backdated move, a late webhook). 404 when the goal or session is not yours; a PR with no recorded fact has no events. A pod app (a key holding `session.read` that does not read every subject of the timeline) reads only a session's, through its grant: the sources it may not read are skipped and named in `withheld` (`dev_facts`; `decisions` without a pod-wide `proposal.read`; `room_posts` without a pod-wide `channel.read`; `runners` without `agent.read`); a goal's or a PR's timeline is a 403 for it.",
+        "description": "Newest first. Name exactly one subject: `goalId` (its history: step moves, checks, sessions, decisions, status moves), `sessionId` (its start, status moves with their holds, the dev facts of its PRs and devbox jobs, its decisions, the records written in it) or `pr` (`owner/name#n`: its opened / merged / closed facts and CI runs). `at` is when a thing happened; `recordedAt` appears only when the pod recorded it a second or more later (a backdated move, a late webhook). 404 when the goal or session is not yours; a PR with no recorded fact has no events. A pod app (a key holding `session.read` that does not read every subject of the timeline) reads only a session's, through its grant: the sources it may not read are skipped and named in `withheld` (`dev_facts`; `records`; `decisions` without a pod-wide `proposal.read`; `room_posts` without a pod-wide `channel.read`; `runners` without `agent.read`); a goal's or a PR's timeline is a 403 for it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {

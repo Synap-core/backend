@@ -98,7 +98,11 @@ vi.mock("../utils/audit-log.js", () => ({
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // Not about events: the fact an entity door owes in its write's
+  // transaction is stubbed (durable events E-gamma).
+  ...(await import("../__tests__/owed-facts.js")).stubOwedFacts(),
   emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));

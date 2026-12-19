@@ -51,6 +51,9 @@ import {
   patchKindState,
   readConnectionSync,
   readToolKindStates,
+  renewLease,
+  rereadKindFrom,
+  rereadState,
   setKindIntake,
 } from "./sync-state-store.js";
 
@@ -271,6 +274,26 @@ describe("run state", () => {
     expect(await toolMetadata(toolId)).toEqual(CONFIG);
   });
 
+  it("a connection removed mid-run: its state is cleared, and a late write brings no ghost row back (Sources wave 9783abbc, A7)", async () => {
+    const toolId = await tool(CONFIG);
+    const conn = await connection();
+    const key = { toolId, kind: "event", connectionId: conn };
+    await expect(patchKindState(key, { phase: "fetching" })).resolves.toBe(
+      true
+    );
+    // The disconnect: run state cleared, then the registry row soft-deleted.
+    await clearConnectionSyncState([conn]);
+    await client.query(`update secrets set deleted_at = now() where id = $1`, [
+      conn,
+    ]);
+    // The run, still reading, advances and renews: nothing is written.
+    await expect(patchKindState(key, { phase: "mapping" })).resolves.toBe(
+      false
+    );
+    await expect(renewLease(key)).resolves.toBe(false);
+    expect(await records()).toEqual([]);
+  });
+
   it("the lease is taken once, held, taken over once expired, and hands over the record", async () => {
     const toolId = await tool(CONFIG);
     const conn = await connection();
@@ -365,5 +388,109 @@ describe("migration 0547 moves the state off the tool rows", () => {
       },
     });
     expect(await toolMetadata(untouched)).toEqual(CONFIG);
+  });
+});
+
+describe("bring a kind in again from a date (Sources wave 9783abbc S-B)", () => {
+  const SINCE = "2026-12-10T00:00:00.000Z";
+  const SAMPLE = { externalId: "t1", at: "2026-12-18T10:00:00.000Z" };
+  const RUN = {
+    phase: "synced",
+    cursor: "2026-12-18T09:00:00.000Z",
+    runStartedAt: "2026-12-18T09:00:00.000Z",
+    pageToken: "p-7",
+    recordsSince: null,
+    lastRunAt: "2026-12-18T09:30:00.000Z",
+    counts: { fetched: 100, created: 17, merged: 0, skipped: 83 },
+    skipSamples: {
+      "intake_rule:promotions": [SAMPLE],
+      nothing_to_write: [{ ...SAMPLE, externalId: "t2" }],
+    },
+  };
+
+  it("moves only the run position back to the date; the rules and every other record stay", async () => {
+    const toolId = await tool(CONFIG);
+    const mine = await connection();
+    const theirs = await connection("owner-b");
+    const key = { toolId, kind: "email.thread", connectionId: mine };
+    await patchKindState(key, RUN as never);
+    await setKindIntake(key, PROMOS as never);
+    await patchKindState(
+      { toolId, kind: "email.thread", connectionId: theirs },
+      RUN as never
+    );
+    await patchKindState(
+      { toolId, kind: "event", connectionId: mine },
+      { cursor: RUN.cursor }
+    );
+
+    const out = await rereadKindFrom(key, SINCE);
+
+    expect(out.ok).toBe(true);
+    const byKey = new Map(
+      (await records()).map((r) => [`${r.kind}|${r.connection_id}`, r])
+    );
+    expect(byKey.get(`email.thread|${mine}`)).toEqual({
+      kind: "email.thread",
+      connection_id: mine,
+      state: {
+        ...RUN,
+        cursor: SINCE,
+        recordsSince: SINCE,
+        pageToken: null,
+        runStartedAt: null,
+        // A rule's samples are its evidence; a cause the read decided goes.
+        skipSamples: { "intake_rule:promotions": [SAMPLE] },
+      },
+      // The person's rules: untouched.
+      intake: PROMOS,
+    });
+    // Another connection of the same kind, and another kind: untouched.
+    expect(byKey.get(`email.thread|${theirs}`)!.state).toEqual(RUN);
+    expect(byKey.get(`event|${mine}`)!.state).toEqual({ cursor: RUN.cursor });
+    expect(await toolMetadata(toolId)).toEqual(CONFIG);
+  });
+
+  it("a kind with no completed run is not moved (its first import comes first)", async () => {
+    const toolId = await tool(CONFIG);
+    const conn = await connection();
+    const key = { toolId, kind: "email.thread", connectionId: conn };
+    await setKindIntake(key, PROMOS as never);
+    await expect(rereadKindFrom(key, SINCE)).resolves.toEqual({
+      ok: false,
+      reason: "never_ran",
+    });
+    expect((await records())[0]!.state).toBeNull();
+  });
+
+  it("a run holding the kind: nothing is written", async () => {
+    const toolId = await tool(CONFIG);
+    const conn = await connection();
+    const key = { toolId, kind: "email.thread", connectionId: conn };
+    await patchKindState(key, RUN as never);
+    const held = await acquireLease(key);
+    expect(held).not.toBeNull();
+    const before = (await records())[0]!.state;
+    await expect(rereadKindFrom(key, SINCE)).resolves.toEqual({
+      ok: false,
+      reason: "busy",
+    });
+    expect((await records())[0]!.state).toEqual(before);
+  });
+
+  it("clears the first import's truncation only when the date reaches back over its window", () => {
+    const now = Date.parse("2026-12-19T12:00:00.000Z");
+    const truncated = {
+      ...RUN,
+      firstImportTruncated: { itemLimit: 100, windowDays: 30 },
+    } as never;
+    expect(
+      rereadState(truncated, "2026-11-19T12:00:00.000Z", now)
+        .firstImportTruncated
+    ).toBeNull();
+    expect(
+      rereadState(truncated, "2026-12-10T00:00:00.000Z", now)
+        .firstImportTruncated
+    ).toEqual({ itemLimit: 100, windowDays: 30 });
   });
 });

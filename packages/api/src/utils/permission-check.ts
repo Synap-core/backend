@@ -4206,6 +4206,7 @@ async function notifyProposalCreated(
         input.notificationDescription ??
         `${input.proposalType} ${input.targetType}`,
       agentUserId: input.agentUserId ?? undefined,
+      sessionId: proposal.sessionId,
     }).catch(() => {});
   }
   // Pod-wide proposal (workspaceId === null): no workspace membership to notify,
@@ -4227,6 +4228,7 @@ async function notifyProposalCreated(
             input.notificationDescription ??
             `${input.proposalType} ${input.targetType}`,
           agentUserId: input.agentUserId ?? undefined,
+          sessionId: proposal.sessionId,
         },
     sideEffect: {
       subjectId: proposal.id,

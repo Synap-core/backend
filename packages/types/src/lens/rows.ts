@@ -126,6 +126,22 @@ export interface LensRowGoal {
   name: string;
 }
 
+/**
+ * The picture a row leads with (`LensRow.hero`, the pod's `Signal.hero`): an
+ * ask's hand-back `show[0]`, named for the reader, with the preview's facts
+ * (the stored media type, the document holding the bytes).
+ */
+export interface LensRowHero {
+  kind: "entity" | "document";
+  id: string;
+  title?: string;
+  media: {
+    mimeType: string | null;
+    documentId: string | null;
+    documentType?: string;
+  };
+}
+
 export interface LensRow {
   /** Stable React key. */
   key: string;
@@ -177,6 +193,8 @@ export interface LensRow {
    * what the question is for, drawn as a door to the goal. Absent = none.
    */
   goal?: LensRowGoal | null;
+  /** The picture the row leads with (the pod's `Signal.hero`). Absent = none. */
+  hero?: LensRowHero | null;
   /**
    * WHO asked — the one agent that filed it ("from Scout"), drawn as a door
    * to the agent's page. Absent / null = unknown, several, or a person.
@@ -297,6 +315,8 @@ export interface LensNeedsYouSignal extends GroupableSignal {
   unblocks?: string | null;
   /** The goal (track) the row's session serves (`Signal.goal`). */
   goal?: LensRowGoal | null;
+  /** `owed-slot`: the picture its ask shows (`Signal.hero`). */
+  hero?: LensRowHero | null;
   /** `owed-slot`: the thing the ask holds up (`Signal.blocks`). */
   blocks?: NeedsYouBlocks | null;
   title: string;
@@ -446,7 +466,8 @@ export function proposalFateLine(
 /**
  * The "If you ignore it" sentence: what silence DOES, where
  * {@link proposalFateLine} names where the item stands. Review later says
- * the row is out of the count and ends unanswered; `objectWork` still waiting
+ * the row is out of the count and ends unanswered (or only that it is out of
+ * the count, when nothing ends it); `objectWork` still waiting
  * says it leaves the count after the Review later clock and then ends
  * (`proposalClass` is the display row's, the class the fate rule reads), a
  * message to send outside says only that it ends (it never leaves the count),
@@ -464,16 +485,21 @@ export function proposalFateConsequence(
     now?: number;
   } = {}
 ): string {
-  if (fate.kind === "review_later") return FATE_COPY.reviewLaterIfIgnored;
-  if (
-    fate.kind === "until_decided" &&
+  // It ends when the server stamped its end (the end clock,
+  // `unansweredEndsAt`), or, from a door that stamps none, when its class ages.
+  const ends =
+    (fate.kind === "review_later" || fate.kind === "until_decided") &&
     (fate.endsAt != null ||
       agesOutUnanswered({
         proposalClass: opts.proposalClass,
         proposalType: opts.proposalType,
         waits: opts.waits,
-      }))
-  ) {
+      }));
+  if (fate.kind === "review_later")
+    return ends
+      ? FATE_COPY.reviewLaterIfIgnored
+      : FATE_COPY.reviewLaterKeptIfIgnored;
+  if (fate.kind === "until_decided" && ends) {
     return isOutboundSendProposal(opts.proposalType)
       ? FATE_COPY.endsIfIgnored
       : FATE_COPY.leavesCountIfIgnored;
@@ -773,6 +799,7 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
           }
         : null,
       ...(goalOf(s) ? { goal: goalOf(s) } : {}),
+      ...(s.hero?.id ? { hero: s.hero } : {}),
       ...(by ? { by } : {}),
       ...(cause ? { cause } : {}),
       occurredAt: iso(s.occurredAt),
@@ -828,6 +855,10 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
     source: null,
     // Its items share its session, so its goal.
     ...(sessionGoalOf(row.items) ? { goal: sessionGoalOf(row.items) } : {}),
+    // The picture of its first ask that shows one, as the session's card.
+    ...(row.items.find((s) => s.hero?.id)?.hero
+      ? { hero: row.items.find((s) => s.hero?.id)!.hero }
+      : {}),
     occurredAt: iso(row.newestAt),
     // The card stands for several asks of one session and opens it: its one
     // verb is "Review N" — never a lead item's Approve / Answer, which the

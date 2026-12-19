@@ -121,9 +121,11 @@ export function commandBarScopeOf(
 /**
  * Which bar THIS opening shows, decided once when it opens and kept until it
  * closes: the cell only when it was ready at ⌘K (it never waits for a boot),
- * pod admin's bar otherwise. A cell that fails while it is open hands over to
- * pod admin's bar; one that becomes ready while pod admin's bar is open does
- * not take it over.
+ * pod admin's bar otherwise. A cell that goes while it is open (its binding
+ * gone; the frame reports `failed` only for a start, never once ready, so an
+ * error inside a running cell stays the cell's) hands over to pod admin's
+ * bar; one that becomes ready while pod admin's bar is open does not take it
+ * over.
  *
  * An opening that was HANDED words (Home's pill: Enter with what was typed)
  * picks its bar the same way: each bar opens on them (the cell is told them

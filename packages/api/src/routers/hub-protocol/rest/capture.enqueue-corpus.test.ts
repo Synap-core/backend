@@ -320,6 +320,28 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     });
   });
 
+  it("a run that filed nothing because the same read waits for review says so (finding 55b4b295)", async () => {
+    readJobMock.mockResolvedValue({
+      state: "completed",
+      userId: USER_ID,
+      createdOn: null,
+      completedOn: null,
+      output: {
+        proposalId: "prop-1",
+        workspaceId: null,
+        findings: [],
+        deduplicated: true,
+      },
+    });
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(((await res.json()) as { output: unknown }).output).toEqual({
+      proposalId: "prop-1",
+      workspaceId: null,
+      findings: [],
+      deduplicated: true,
+    });
+  });
+
   it("a failed progress read degrades that field, never the answer", async () => {
     readJobMock.mockResolvedValue({
       state: "active",

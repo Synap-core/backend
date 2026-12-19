@@ -42,7 +42,18 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
+  return {
+    ...actual,
+    emitSideEffects: async () => undefined,
+    // The notification's fact is owed in its transaction (E-β2): stubbed here.
+    oweEvent: async () => ({
+      id: crypto.randomUUID(),
+      at: new Date(),
+      type: "notification.created.completed",
+      duplicate: false,
+    }),
+    dispatchOwed: async () => 0,
+  };
 });
 vi.mock("../expo-push.js", () => ({
   sendExpoPush: async () => ({ sent: 0, revoked: 0, failed: 0 }),

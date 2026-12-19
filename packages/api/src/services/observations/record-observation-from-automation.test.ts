@@ -1,7 +1,8 @@
 /**
  * An automation's `record_observation` step → `recordObservationFromAutomation`
- * → the ONE writer. Driven through the REAL `recordObservation` (only the
- * event store, the boss and the PR→session resolver are stubbed), so what is
+ * → the ONE writer. Driven through the REAL `recordObservation`, its REAL owe
+ * and delivery and the REAL reactors that hear it (only the event store and
+ * outbox, the boss and the PR→session resolver are stubbed), so what is
  * asserted is what the pod actually appends and enqueues:
  *   - the observation door's refusals hold here too (namespace, reserved phase,
  *     reserved subject type, the dev-loop contract) and nothing is recorded;
@@ -27,37 +28,48 @@ const sends: Array<[string, any]> = [];
 /** The owner's `users` row the door reads (its `userType`). */
 /** The observation keys table: key → event id (null = claimed, in flight). */
 const factKeys = new Map<string, string | null>();
-/** The next append throws this, once. */
+/**
+ * The next owe's transaction throws this, once, before its first statement:
+ * the claim, the owe and the settle share it, so nothing is claimed or owed.
+ */
+let oweError: Error | null = null;
+/** The next delivery's `events` append throws this, once (the fact stays owed). */
 let appendError: Error | null = null;
 
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    getBoss: () => ({
-      send: async (queue: string, payload: any) => {
-        sends.push([queue, payload]);
-        return null;
-      },
-    }),
-  };
-});
+// The fact is OWED and delivered by the REAL @synap/events door on an
+// in-memory outbox (`memory-outbox.ts`); its reactors enqueue through the
+// global pg-boss, faked here.
+(globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+  send: async (queue: string, payload: any) => {
+    sends.push([queue, payload]);
+    return null;
+  },
+};
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  const { memoryOutbox } = await import("../../__tests__/memory-outbox.js");
+  const outbox = memoryOutbox((e) => {
+    if (appendError) {
+      const err = appendError;
+      appendError = null;
+      throw err;
+    }
+    appended.push(e);
+  });
   return {
     ...actual,
-    getEventRepository: () => ({
-      append: async (e: any) => {
-        if (appendError) {
-          const err = appendError;
-          appendError = null;
+    ...outbox,
+    db: {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+        if (oweError) {
+          const err = oweError;
+          oweError = null;
           throw err;
         }
-        appended.push(e);
-        return { id: `row-${appended.length}` };
+        return outbox.db.transaction(fn);
       },
-    }),
+    },
     claimObservationKey: async (_db: unknown, key: string) => {
       if (!factKeys.has(key)) {
         factKeys.set(key, null);
@@ -68,13 +80,13 @@ vi.mock("@synap/database", async (importOriginal) => {
     settleObservationKey: async (_db: unknown, key: string, id: string) => {
       factKeys.set(key, id);
     },
-    releaseObservationKey: async (_db: unknown, key: string) => {
-      if (factKeys.get(key) === null) factKeys.delete(key);
-    },
   };
 });
 
-vi.mock("../dev-loop/pr-session-resolver.js", async () => ({
+vi.mock("../dev-loop/pr-session-resolver.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../dev-loop/pr-session-resolver.js")
+  >()),
   sessionForDevLoopFact: async () => null,
 }));
 
@@ -91,6 +103,16 @@ vi.mock("../api-keys.js", async (importOriginal) => {
 
 const { recordObservationFromAutomation } =
   await import("./record-observation-from-automation.js");
+// The reactors that hear an observation, as every process role registers
+// them (apps/api background-starters): the trigger hop and the sweep, the
+// holds' and the Waits'.
+const { registerObservationReactors } = await import("./record-observation.js");
+const { registerHoldResumeReactor } =
+  await import("@synap/jobs/workers/hold-resume.js");
+const { registerWaitsReactor } = await import("@synap/jobs/workers/waits.js");
+registerObservationReactors();
+registerHoldResumeReactor();
+registerWaitsReactor();
 
 const chain = {
   automationRunId: "run-1",
@@ -120,6 +142,7 @@ beforeEach(() => {
   appended.length = 0;
   sends.length = 0;
   factKeys.clear();
+  oweError = null;
   appendError = null;
 });
 
@@ -147,8 +170,8 @@ describe("record_observation — the observation door's refusals", () => {
 describe("record_observation — recorded through the one writer", () => {
   it("records the fact for the owner in the automation's workspace", async () => {
     const { id } = await record();
-    expect(id).toBe("row-1");
     expect(appended).toHaveLength(1);
+    expect(id).toBe(appended[0].id);
     expect(appended[0]).toMatchObject({
       type: "dev.pr_merged",
       userId: "owner-1",
@@ -159,13 +182,13 @@ describe("record_observation — recorded through the one writer", () => {
   });
 
   it("the trigger hop carries the run's chain and names the owner", async () => {
-    await record();
+    const { id } = await record();
     const hop = sends.find(([q]) => q === "automation-trigger-match");
     expect(hop, "no trigger hop enqueued").toBeDefined();
     expect(hop![1]).toMatchObject({
       eventType: "dev.pr_merged",
       workspaceId: WS,
-      eventId: "row-1",
+      eventId: id,
       producerAgentUserId: "owner-1",
       // THE cause record (R2), never the older wire form.
       cause: {
@@ -245,12 +268,25 @@ describe("record_observation — one fact, one event", () => {
   });
 
   it("a failed write gives the key back, so the retry records the fact", async () => {
-    appendError = new Error("events table unavailable");
+    oweError = new Error("event outbox unavailable");
     await expect(record()).rejects.toThrow(/unavailable/);
     expect(appended).toHaveLength(0);
+    expect(sends).toHaveLength(0);
     const retry = await record();
     expect(retry.duplicate).toBeUndefined();
     expect(appended).toHaveLength(1);
+  });
+
+  it("a failed delivery costs the producer nothing: the fact is owed, its id answered, nothing fired yet", async () => {
+    appendError = new Error("events table unavailable");
+    const { id } = await record();
+    expect(id).toEqual(expect.any(String));
+    // No events row, so no follow-up: history and triggers never disagree
+    // about whether the fact happened. The sweeper delivers it later.
+    expect(appended).toHaveLength(0);
+    expect(sends).toHaveLength(0);
+    // The key is settled: a copy posted meanwhile is the same fact.
+    expect(await record()).toEqual({ id, duplicate: true });
   });
 
   it("a type with no key (a free-form dev.* fact) is recorded every time", async () => {

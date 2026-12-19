@@ -63,6 +63,7 @@ import {
   promoteMultiKindRoleCreate,
   isProfileKindTwinError,
   retireProposalsSatisfiedBy,
+  entityFactWorkspaceId,
 } from "@synap/database";
 import { reconcileKindWithPlacement } from "./kind-placement.js";
 import {
@@ -83,8 +84,19 @@ import { initialCreateStatusFloor } from "../../services/lifecycle/initial-statu
 import { auditLog } from "../../utils/audit-log.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
+import {
+  dispatchOwed,
+  emitSideEffects,
+  getBoss,
+  oweEvent,
+  type OwedEvent,
+} from "@synap/events";
+import {
+  commitEntityWrite,
+  entityFactReceipt,
+  owedOfReceipt,
+} from "../../services/entities/entity-fact.js";
 import { randomUUID } from "crypto";
 import { syncPropertyToRelations } from "../../utils/property-relation-sync.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
@@ -1674,7 +1686,6 @@ export const createProcs = {
       // instance has no registered hooks, so emitCompleted()'s append silently
       // never reaches the realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const entityRepo = new EntityRepository(database, eventRepo);
 
       // Profile + placement were already resolved up-front (before the perm
       // check) so the proposal-gated and auto-approved paths land identically
@@ -1731,50 +1742,114 @@ export const createProcs = {
           ? { ...effectiveProperties, content: inlineContent }
           : effectiveProperties;
 
+      // THE FACT (durable events E-gamma): owed in the create's own
+      // transaction, its echo the one `events` row (`entityFactReceipt`).
+      // The proposal names the write as GOVERNED (0231): the auto-approve
+      // receipt, or the composite caller's already-decided proposal
+      // (capture auto-apply, proposal approval run this door through
+      // `createCaller`; `governanceProposalId` is an INTERNAL channel, never
+      // set from HTTP). Without it every entity a capture graph created
+      // landed with `events.proposal_id = NULL`.
+      const factProposalId =
+        ("granted" in perm ? perm.autoApprovedProposalId : undefined) ??
+        ctx.governanceProposalId;
+      // A caller materializing a connection sync sets the origin; a write
+      // that names a sync proposal takes it from there.
+      const factOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: factProposalId,
+        subjectType: "entity",
+      });
+      // The space the fact names: the row's, else its home, else none (THE
+      // rule, `entityFactWorkspaceId`): its update, delete, restore and moves
+      // name the same one. An owner-only record's trigger hop still routes
+      // on the lens (`routeWorkspaceId`), never shown to that space.
+      const factWorkspaceId = entityFactWorkspaceId({
+        workspaceId: entityWorkspaceId,
+        homeWorkspaceId: resolvedEntityHomeWorkspaceId,
+      });
+      const fact = entityFactReceipt({
+        workspaceId: factWorkspaceId,
+        sessionId: ctx.sessionId ?? null,
+        agentUserId: actingAgentUserId,
+        proposalId: factProposalId,
+        correlationId,
+        // What the audit row carried beside the record (`global` included).
+        data: { profileSlug, title: input.title, global: input.global },
+      });
+      let owedCreate: OwedEvent | undefined;
+      let createdEcho: (() => Promise<void>) | undefined;
+
       try {
-        createdEntity = await entityRepo.create(
-          {
-            // The minted id (above): what the proposal stored, what the body,
-            // the events and the receipt already name.
-            id: entityId,
-            workspaceId: entityWorkspaceId ?? undefined,
-            homeWorkspaceId: resolvedEntityHomeWorkspaceId,
-            userId: ctx.userId,
-            title: input.title || undefined,
-            preview: input.description || undefined,
-            documentId,
-            properties: propertiesWithContent,
-            profileSlug,
-            // Provenance (Wave B3). `createdByUserId` = ctx.userId is the human
-            // who authorized this write (the caller inline; the APPROVER on the
-            // proposal-approve path); `agentUserId` is the actor.
-            //
-            // source_proposal_id stays null on the genuinely INLINE path per the
-            // original decision, but is stamped when the write is materializing
-            // an approved proposal (`ctx.governanceProposalId`) — that is the
-            // same "materialized-from-proposal" case the async materializer
-            // stamps (jobs/workers/materializer.ts:435, the C2 decision), and it
-            // is the JOIN that recovers the APPROVER (`proposals.reviewedBy`)
-            // from the applied row. Before this, an entity created by approving
-            // an agent's proposal was stamped `createdByKind: 'human'` with a
-            // NULL agent and a NULL proposal — the agent's work recorded under
-            // the human's name.
-            ...writeProvenance,
-            // A ROLE profile is attached as a facet by the repository's role
-            // adapter, which announces the attach (`notifyFacetAttached`) —
-            // this is what that announcement cannot know on its own.
-            facetEmitContext: {
-              sessionId: ctx.sessionId ?? null,
-              origin: ctx.origin,
-              proposalId:
-                ("granted" in perm ? perm.autoApprovedProposalId : undefined) ??
-                ctx.governanceProposalId,
-              entityTitle: input.title ?? null,
-              fallbackWorkspaceId: governanceWorkspaceId,
-            },
-          },
-          ctx.userId
+        const committed = await commitEntityWrite(
+          database,
+          async (tx, events) => {
+            const row = await new EntityRepository(
+              tx as unknown as typeof database,
+              events
+            ).create(
+              {
+                // The minted id (above): what the proposal stored, what the body,
+                // the events and the receipt already name.
+                id: entityId,
+                workspaceId: entityWorkspaceId ?? undefined,
+                homeWorkspaceId: resolvedEntityHomeWorkspaceId,
+                userId: ctx.userId,
+                title: input.title || undefined,
+                preview: input.description || undefined,
+                documentId,
+                properties: propertiesWithContent,
+                profileSlug,
+                // Provenance (Wave B3). `createdByUserId` = ctx.userId is the human
+                // who authorized this write (the caller inline; the APPROVER on the
+                // proposal-approve path); `agentUserId` is the actor.
+                //
+                // source_proposal_id stays null on the genuinely INLINE path per the
+                // original decision, but is stamped when the write is materializing
+                // an approved proposal (`ctx.governanceProposalId`) — that is the
+                // same "materialized-from-proposal" case the async materializer
+                // stamps (jobs/workers/materializer.ts:435, the C2 decision), and it
+                // is the JOIN that recovers the APPROVER (`proposals.reviewedBy`)
+                // from the applied row. Before this, an entity created by approving
+                // an agent's proposal was stamped `createdByKind: 'human'` with a
+                // NULL agent and a NULL proposal — the agent's work recorded under
+                // the human's name.
+                ...writeProvenance,
+                // A ROLE profile is attached as a facet by the repository's role
+                // adapter, which announces the attach (`notifyFacetAttached`) —
+                // this is what that announcement cannot know on its own.
+                facetEmitContext: {
+                  sessionId: ctx.sessionId ?? null,
+                  origin: ctx.origin,
+                  proposalId:
+                    ("granted" in perm
+                      ? perm.autoApprovedProposalId
+                      : undefined) ?? ctx.governanceProposalId,
+                  entityTitle: input.title ?? null,
+                  fallbackWorkspaceId: governanceWorkspaceId,
+                },
+              },
+              ctx.userId,
+              fact
+            );
+            const owed = await oweEvent(tx, {
+              ...owedOfReceipt(fact),
+              subjectType: "entity",
+              action: "create",
+              subjectId: row.id,
+              userId: ctx.userId,
+              workspaceId: factWorkspaceId,
+              routeWorkspaceId: factWorkspaceId ?? governanceWorkspaceId,
+              ...(factOrigin ? { origin: factOrigin } : {}),
+              data: { profileSlug, title: input.title },
+              delivery: "full",
+            });
+            return { row, owed };
+          }
         );
+        createdEntity = committed.result.row;
+        owedCreate = committed.result.owed;
+        createdEcho = committed.afterCommit;
       } catch (createErr) {
         // Compensate: if we materialized a document for this entity but the
         // entity create then failed, delete the now-orphaned document (nothing
@@ -1813,6 +1888,10 @@ export const createProcs = {
           cause: createErr,
         });
       }
+
+      // Committed: the held echo (the fact's one `events` row, and the
+      // Socket.IO / SSE / peer-sync push the open pages live on) goes out now.
+      await createdEcho?.();
 
       // A short body inlined as `properties.content` is the entity's BODY, not
       // a key the caller invented — so on a profile that does not model
@@ -1948,43 +2027,13 @@ export const createProcs = {
       // resolveIdentity's strong path, not just this router. See
       // entity-repository.ts create() step 6.
 
-      // 4. Emit .completed event + side-effects — ONE door (recordDomainMutation)
-      // so the timeline append and the automation fan-out can never drift apart.
-      // Session-stamped so the matcher resolves it → playbook → `member_of`
-      // automations for entities produced in this session (e.g. import under a
-      // contact-leads playbook). Null on non-session paths → workspace-wide only.
-      // `logData` keeps `global` on the audit row (the fan-out never carried it).
-      await recordDomainMutation({
-        subjectType: "entity",
-        action: "create",
-        subjectId: createdEntity.id,
-        userId: ctx.userId,
-        agentUserId: actingAgentUserId,
-        // Governance linkage (0231): stamp the auto-approve receipt so this agent
-        // write reads as GOVERNED, not an "ungoverned AI write". `perm` is the
-        // granted result here (denied + proposed already returned above).
-        // Composite/graph callers (capture auto-apply, proposal approval) run
-        // this door through `createCaller` with an already-decided governance
-        // receipt in hand: the write is authorized by THAT proposal, and the
-        // per-call `perm` here is a first-party grant carrying no receipt of its
-        // own. Without this, every entity a capture graph creates landed with
-        // `events.proposal_id = NULL` and the object graph's `via: "governed"`
-        // fold found no proposal neighbour — the capture door's created entities
-        // were the only ones with no visible authorizer. Narrow typed read: the
-        // field is an INTERNAL composite-caller channel, never set from HTTP
-        // (createContext builds no such field), so it is not on the public ctx.
-        proposalId:
-          ("granted" in perm ? perm.autoApprovedProposalId : undefined) ??
-          ctx.governanceProposalId,
-        workspaceId: governanceWorkspaceId,
-        correlationId,
-        sessionId: ctx.sessionId ?? null,
-        // Sync-origin fan-out — a caller materializing a
-        // connection sync sets it; absent = an ordinary write.
-        origin: ctx.origin,
-        data: { profileSlug, title: input.title },
-        logData: { profileSlug, title: input.title, global: input.global },
-      });
+      // 4. Deliver the fact owed with the create (its one `events` row is the
+      // echo flushed above). Delivered HERE, after the session's `produced`
+      // edge and the project filing, as the older emit was: the matcher
+      // resolves the session's playbook `member_of` automations and the
+      // project lens from them. A throw before this line leaves the fact
+      // owed: the outbox sweeper delivers it.
+      if (owedCreate) await dispatchOwed(owedCreate);
 
       // Dispatch entity embedding job (non-blocking — failure never blocks creation)
       try {

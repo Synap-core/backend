@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  FRAME_MODULE_BASE_KIT,
   FRAME_MODULE_GET_TYPE,
   FRAME_MODULE_TYPE,
   parseFrameModuleAnswer,
@@ -21,11 +22,24 @@ describe("the module door's messages (contract v12)", () => {
     });
   });
 
-  it("anything but a kit layer's name is dropped (React, the tokens, a path, a URL)", () => {
+  it("a request may name the base kit (contract 48: a frame without it draws a live embed)", () => {
+    expect(
+      parseFrameModuleRequest({
+        type: FRAME_MODULE_GET_TYPE,
+        id: "2",
+        name: FRAME_MODULE_BASE_KIT,
+      })
+    ).toEqual({ type: FRAME_MODULE_GET_TYPE, id: "2", name: "kit" });
+  });
+
+  it("anything but a kit layer's name or the base kit's is dropped (React, the tokens, a path, a URL)", () => {
     for (const name of [
       "react",
+      "reactDom",
       "tokensCss",
-      "kit",
+      "kit ",
+      "Kit",
+      "kitx",
       "kit:",
       "kit:../x",
       "kit:Fences",

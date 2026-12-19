@@ -188,7 +188,24 @@ function request(status: string) {
       changeType: "create",
       data: record,
     },
-    review: { changes: [] },
+    // What the pod's review says it creates: the page draws it, so the bar
+    // stands over a change the reader sees (never over an empty one).
+    review: {
+      changes: [
+        {
+          path: "title",
+          label: "Title",
+          operation: "create",
+          after: "Ada Lovelace",
+        },
+        {
+          path: "properties.role",
+          label: "Role",
+          operation: "create",
+          after: "CTO",
+        },
+      ],
+    },
   };
 }
 
