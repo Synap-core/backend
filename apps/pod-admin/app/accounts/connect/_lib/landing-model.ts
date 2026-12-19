@@ -6,9 +6,13 @@
  *
  * The link (`accountsConnectPath`; the pod builds the same names):
  *   service   the integration to connect (an id `connectors.providers` lists)
- *   session, label, fp
- *             an owed `provide` (connection) ask: the sign-in starts with
- *             `answerFor`, so the POD answers it when the connection appears
+ *   ask       the session that owes the `provide` (connection) ask (its id);
+ *             the cross-lane contract's name (the pod's `connectUrl`:
+ *             `/accounts/connect?service=<id>&ask=<id>&return=<path>`)
+ *   label, fp with `ask`: the owed slot and `askFingerprint`. All three
+ *             present, the sign-in starts with `answerFor`, so the POD
+ *             answers the ask when the connection appears; `ask` alone (the
+ *             pod's link) connects, and the asking AI reads the connection
  *   proposal  the install proposal that must be approved first, when the
  *             service's package is not installed yet
  *   return    where "Back" goes: a same-origin path, never another site
@@ -27,6 +31,7 @@ import {
   type ProposalStatusValue,
 } from "@synap-core/types/proposals/attention";
 import type { ProviderConnectView } from "../../../_lib/connect/provider-connect-model";
+import { safeReturnTo } from "../../../../lib/safe-return-to";
 
 export interface LandingAsk {
   sessionId: string;
@@ -57,21 +62,21 @@ const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Where Back may go: a path on this site. `//evil.example` and `/\evil` are
- * other sites to a browser; a full URL is never followed.
+ * Where Back may go: a path on this site, by the console's one rule
+ * (`safeReturnTo`, which `/login?return=` reads with too). `//evil.example`
+ * and `/\evil` are other sites to a browser; a full URL is never followed.
+ * Null (no Back) where that rule would fall back to the root.
  */
 export function safeReturnPath(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\"))
-    return null;
-  if (/[\u0000-\u001f]/.test(raw)) return null;
-  return raw;
+  const path = safeReturnTo(raw);
+  return path === "/" && raw !== "/" ? null : path;
 }
 
 /** The link's params, each checked; a malformed one is dropped, never guessed. */
 export function readLandingParams(source: ParamSource): LandingParams {
   const service = one(source, "service");
-  const sessionId = one(source, "session");
+  const sessionId = one(source, "ask");
   const expectedLabel = one(source, "label");
   const askFingerprint = one(source, "fp");
   const proposalId = one(source, "proposal");
@@ -101,7 +106,7 @@ export function accountsConnectPath(p: {
 }): string {
   const q = new URLSearchParams({ service: p.service });
   if (p.ask) {
-    q.set("session", p.ask.sessionId);
+    q.set("ask", p.ask.sessionId);
     q.set("label", p.ask.expectedLabel);
     q.set("fp", p.ask.askFingerprint);
   }
