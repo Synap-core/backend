@@ -26,7 +26,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Cpu, Laptop, Mic, Plus, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { type DOMAttributes, useRef, useState } from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
@@ -147,7 +147,7 @@ export function VoiceSetupPopover({
       <PopoverContent className="w-[min(24rem,calc(100vw-2rem))] items-stretch p-3">
         {(titleProps) => (
           <SetupList
-            titleId={titleProps.id}
+            titleProps={titleProps}
             view={setup.view}
             onRetry={setup.retry}
             onAdd={(preset) => {
@@ -194,14 +194,14 @@ export function VoiceSetupPopover({
 }
 
 function SetupList({
-  titleId,
+  titleProps,
   view,
   onRetry,
   onAdd,
   onLeave,
 }: {
-  /** The popover's title id: its dialog is named by the title. */
-  titleId?: string;
+  /** The popover's title props: its dialog is named by the title. */
+  titleProps?: DOMAttributes<HTMLElement>;
   view: VoiceSetupView;
   onRetry: () => void;
   onAdd: (preset: TranscribingPreset) => void;
@@ -213,7 +213,7 @@ function SetupList({
   return (
     <div className="flex flex-col gap-3" data-voice-setup={view.state}>
       <div className="flex flex-col gap-0.5 px-1">
-        <p id={titleId} className="text-[13.5px] font-medium text-foreground">
+        <p {...titleProps} className="text-[13.5px] font-medium text-foreground">
           {t("setup.title")}
         </p>
         <p className="text-[12px] text-foreground/65">{t("setup.lead")}</p>
