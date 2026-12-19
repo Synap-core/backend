@@ -1669,6 +1669,43 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
     expect(v3.status).toBe("started");
   });
 
+  it("a RELEASED replaces edge no longer makes a newer version: the old one reopens", async () => {
+    const v1 = await startTrack({
+      projectId: REOPEN,
+      name: "Ship the guide",
+      actor: human,
+    });
+    if (v1.status === "proposed") throw new Error("unreachable");
+    await setTrackStatus({
+      trackId: v1.track.id,
+      status: "completed",
+      verdict: "not_met",
+      actor: human,
+    });
+    const v2 = await reopenTrack({ trackId: v1.track.id, actor: human });
+    if (v2.status === "proposed") throw new Error("unreachable");
+    await setTrackStatus({
+      trackId: v2.track.id,
+      status: "archived",
+      verdict: "no_longer_needed",
+      actor: human,
+    });
+    // Live edge: v1 is an old version, refused.
+    await expect(
+      reopenTrack({ trackId: v1.track.id, actor: human })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    // The edge is released (the row stays): v2 no longer replaces v1.
+    await q(
+      `update links set state = 'released', released_at = now(), released_by = $3
+         where from_type = 'track' and from_id = $1 and to_type = 'track' and to_id = $2 and link_type = 'replaces'`,
+      [v2.track.id, v1.track.id, USER]
+    );
+    const v3 = await reopenTrack({ trackId: v1.track.id, actor: human });
+    expect(v3.status).toBe("started");
+    if (v3.status === "proposed") throw new Error("unreachable");
+    expect(await replacesEdges(v3.track.id)).toEqual([v1.track.id]);
+  });
+
   it("an AGENT reopen is proposed with the version it replaces; approval starts it AND links it", async () => {
     const started = await startTrack({
       projectId: REOPEN,

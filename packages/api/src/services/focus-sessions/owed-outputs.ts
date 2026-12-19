@@ -64,6 +64,7 @@ import {
   OWED_SLOT_CLAUSES,
   owedSlotPredicateIn,
   owedSlotWhere,
+  needsYouClassSince,
   needsYouSlotClassSql,
   SLOT_HAS_ASK_SQL,
   sessionAgentEventClocks,
@@ -516,6 +517,14 @@ export function projectOwedSlots(
   for (const slot of outputs) {
     if (!slot || typeof slot !== "object") continue;
     if (!isOwedSlot(slot, outputs)) continue;
+    // THE rule's class, on the needs-you read. A slot it puts in NO list
+    // (folded under a head still asked, A5 and L6b; parked, A4 check 3) has
+    // no row: the SQL count gives it no class either
+    // (`needsYouSlotClassSql`), and a row with no class would be drawn in
+    // the headline (`owedSlotClassOf`), one card more than the count says
+    // (finding 70f4b9fd).
+    const needsYouClass = facts ? classifyOwedAsk(slot, facts, now) : undefined;
+    if (needsYouClass === null) continue;
     // The invariant (`owedSince` present IFF `owner === 'human'`) is enforced on
     // every write path, but this read must not INVENT a timestamp for a row that
     // predates it or was written around the doors: a slot with no stamp cannot
@@ -559,9 +568,7 @@ export function projectOwedSlots(
       ...(slot.askedBy ? { askedBy: slot.askedBy } : {}),
       ...askCauseOf(slot),
       ...unblocksOf(slot),
-      ...(facts
-        ? { needsYouClass: classifyOwedAsk(slot, facts, now) ?? undefined }
-        : {}),
+      ...(needsYouClass ? { needsYouClass } : {}),
       ...(facts?.blocksOpenPr ? { blocksOpenPr: true as const } : {}),
       ...(slot.keptOwedAt ? { keptOwedAt: slot.keptOwedAt } : {}),
       ...(slot.laterUntil ? { laterUntil: slot.laterUntil } : {}),
@@ -755,6 +762,9 @@ export async function listOwedSlots(
         }
       )
     : undefined;
+  // The lens always has its clocks (`pageIds` is the lens); the class bound
+  // stands in for the type only.
+  const evidence = clocks ?? needsYouClassSince(params.now ?? new Date());
   const fields = {
     id: focusSessions.id,
     title: focusSessions.title,
@@ -771,10 +781,10 @@ export async function listOwedSlots(
           turnInFlight: drizzleSql<boolean>`${sessionTurnInFlightSql("focus_sessions")}`,
           lastAgentActivityAt: drizzleSql<
             Date | string | null
-          >`${sessionLastAgentActivitySql("focus_sessions", clocks)}`,
+          >`${sessionLastAgentActivitySql("focus_sessions", evidence)}`,
           lastAgentWorkAt: drizzleSql<
             Date | string | null
-          >`${sessionLastAgentWorkSql("focus_sessions", clocks)}`,
+          >`${sessionLastAgentWorkSql("focus_sessions", evidence)}`,
         }
       : {}),
   };
@@ -1026,7 +1036,10 @@ async function stampOwedSlots(
       ).withBlockedThings(userId, slots)
     : slots;
   const named = await withAskerNames(placed);
-  if (!named.some((s) => s.ask?.lookedAt?.length)) return named;
+  // The hand-back's `show` is named by the same read (`looked-at.ts`).
+  if (!named.some((s) => s.ask?.lookedAt?.length || s.ask?.show?.length)) {
+    return named;
+  }
   const { resolveLookedAtForReader } = await import("./looked-at.js");
   return resolveLookedAtForReader(userId, named);
 }

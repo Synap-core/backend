@@ -151,6 +151,7 @@ import {
   relationDefs,
   spaceAccess,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import {
   cleanupItemQualifier,
@@ -366,6 +367,7 @@ const realHandlers: CleanupActionHandler[] = [];
 beforeAll(async () => {
   for (const t of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     proposals,
     profiles,
     entities,

@@ -705,6 +705,7 @@ describe("roomCards: child", () => {
             computer: "MacBook",
             since: now.stateSince,
           },
+          agentUserId: "a1",
           role: { slug: "builder", label: null },
           computer: "MacBook",
           lastLine: {
@@ -746,6 +747,7 @@ describe("roomCards: child", () => {
         status: null,
         statusLabel: null,
         agent: { state: "unknown" },
+        agentUserId: null,
         role: null,
         computer: null,
         lastLine: null,

@@ -50,7 +50,7 @@ import { AccessContext, scopedDb } from "../../access/index.js";
 import { listWorkspacesUsedByProject } from "../../utils/project-workspace.js";
 import { checkLinkEndpointVisible } from "../../routers/hub-protocol/rest/link-endpoint-visibility.js";
 import {
-  deleteDependencyEdge,
+  dropDependencyEdge,
   pillarStillUsedSql,
   readGoalPrimary,
   validateDependencyEdge,
@@ -408,7 +408,7 @@ export async function applyGoalPlacement(p: {
     );
   for (const e of existing) {
     if (listed.has(e.toId)) continue;
-    await deleteDependencyEdge({
+    await dropDependencyEdge({
       edge: {
         fromType: "track",
         fromId: trackId,
@@ -417,6 +417,7 @@ export async function applyGoalPlacement(p: {
         linkType: ADVANCES_LINK_TYPE,
       },
       userId,
+      reason: "No longer one of the goal's pillars",
       ...(attribution ? { attribution } : {}),
     });
   }

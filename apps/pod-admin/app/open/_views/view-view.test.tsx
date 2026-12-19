@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 let answer: unknown = null;
+/** What `views.get` failed with (null: it answered). */
+let viewError: unknown = null;
 /** Whether each `proposals.list` read was enabled (a non-board view reads none). */
 const proposalReads: boolean[] = [];
 /** What `flow.of` answers: the flow, a failure, or still loading. */
@@ -50,9 +52,10 @@ vi.mock("../../../lib/trpc", () => ({
     views: {
       get: {
         useQuery: () => ({
-          data: answer,
-          error: null,
+          data: viewError ? undefined : answer,
+          error: viewError,
           isLoading: false,
+          isFetching: false,
           refetch: () => {},
         }),
       },
@@ -552,5 +555,29 @@ describe("/open/view: no renderer bundle on this pod", () => {
     answer = view({ type: "board" });
     const out = renderToStaticMarkup(<ViewView id="v1" />);
     expect(out).not.toContain("Open in app");
+  });
+});
+
+describe("/open/view: a read that failed (dogfood, 17 Dec 2026)", () => {
+  beforeEach(() => setAmbientCatalogLocale("en"));
+  afterEach(() => {
+    viewError = null;
+  });
+
+  it("says Try again and holds the button that does it", () => {
+    viewError = { data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 } };
+    const out = renderToStaticMarkup(<ViewView id="v1" />);
+    expect(out).toContain("This view couldn’t be loaded");
+    expect(out).toContain("data-open-retry");
+    expect(out).toContain("Try again");
+  });
+
+  it("not for a view that is not there or not yours: another try would not change it", () => {
+    for (const code of ["NOT_FOUND", "FORBIDDEN"]) {
+      viewError = { data: { code } };
+      expect(renderToStaticMarkup(<ViewView id="v1" />)).not.toContain(
+        "data-open-retry"
+      );
+    }
   });
 });

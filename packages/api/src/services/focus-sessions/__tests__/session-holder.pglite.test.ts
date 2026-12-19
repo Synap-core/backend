@@ -684,6 +684,62 @@ describe("nobody is running it: the SESSION decides, never the agent's served st
     }
   });
 
+  it("its run on the session FINISHED since the hand (ended, verdict done): ready to review, never 'Agent not running' (plan 25a50ba4 L2, finding 78c71db2)", async () => {
+    // Minerve v4, 16 Dec 2026: Hermes ended its run `done` and handed back in
+    // the room; the session read "Agent not running".
+    const HERMES = await stampedAgent("Hermes");
+    const S = await handedPastWindow(HERMES);
+    const finished = async () => {
+      const r = await listSessionsNobodyRuns({
+        userId: OWNER,
+        sessionIds: [S],
+      });
+      return {
+        sessions: r.sessions.map((s) => s.id),
+        finished: r.finished.map((s) => [s.id, s.agentUserId]),
+      };
+    };
+    try {
+      await runOf(S, HERMES, "ended");
+      await q(
+        `update session_runners set verdict = 'done' where session_id = $1`,
+        [S]
+      );
+      expect(await finished()).toEqual({
+        sessions: [],
+        finished: [[S, HERMES]],
+      });
+      expect(await read(S)).not.toMatchObject({
+        holder: { waitKind: "agent_not_running" },
+      });
+      // Its needs-you row: ready to review, naming no agent to start.
+      const { sessions: rows } = await listSessionsWaitingOnYouToRun({
+        userId: OWNER,
+        sessionId: S,
+      });
+      expect(
+        rows.map((r) => {
+          const s = signalFromPermissionSession(r);
+          return [s.target?.id, s.waitKind, s.why, s.notRunningAgent ?? null];
+        })
+      ).toEqual([[S, "try_it", "Ready to review", null]]);
+      // It stopped on something only a person can clear: not a finish.
+      await q(
+        `update session_runners set verdict = 'blocked' where session_id = $1`,
+        [S]
+      );
+      expect(await finished()).toEqual({ sessions: [S], finished: [] });
+      // Done, but replaced (fenced): not a finish either.
+      await q(
+        `update session_runners set verdict = 'done', fenced_at = now(), fenced_by = 'stop' where session_id = $1`,
+        [S]
+      );
+      expect(await finished()).toEqual({ sessions: [S], finished: [] });
+    } finally {
+      await cleanUp([S]);
+    }
+  });
+
   it("an agent stamped awake that a run is on now, on ANOTHER session, is busy, not gone: no row until that run ends (review of #2033)", async () => {
     // A worker runs one session at a time (`--max-parallel 1`): busy on A, it
     // takes B after. B has no live run of its own, yet nothing waits on the

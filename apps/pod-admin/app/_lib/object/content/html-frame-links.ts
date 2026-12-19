@@ -17,7 +17,37 @@ import {
   type FrameLinkAction,
 } from "@synap-core/types/cell-bridge";
 import { podUrl } from "../../../../lib/pod-address";
+import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
+
+/**
+ * The kinds that are not records of a kind page but have the console's own
+ * list page: a frame naming one opens that page. `playbook`: the Engine
+ * river's line "101 more processes are started by hand, not by an automation" opens Processes
+ * (founder, 18 Dec 2026: "Automations only + one line").
+ */
+const KIND_CONSOLE_PAGES: Readonly<Record<string, "processes">> = {
+  playbook: "processes",
+};
+
+/**
+ * The console page a frame's open names: a kind's own page by its slug
+ * (`FRAME_OPEN_SLUG_KINDS`, frame contract 39: `/kinds/<slug>`, the address
+ * the Kinds pages use, or the console's own list page for a kind that has
+ * one, `KIND_CONSOLE_PAGES`), else the object's page (`objectPage`). The
+ * slug was checked by `parseFrameOpen`.
+ */
+export function frameOpenPage(kind: string, id: string): string | null {
+  if (kind === "kind") {
+    const page = Object.hasOwn(KIND_CONSOLE_PAGES, id)
+      ? KIND_CONSOLE_PAGES[id]
+      : undefined;
+    return page
+      ? navHref(page)
+      : `${navHref("kinds")}/${encodeURIComponent(id)}`;
+  }
+  return objectPage(kind, id);
+}
 
 /** What the host knows and can do; the browser's own is `browserFrameLinkEnv`. */
 export interface FrameLinkEnv {
@@ -95,7 +125,7 @@ export function handleFrameOpen(
   if (!frameWindow || event.source !== frameWindow) return null;
   const open = parseFrameOpen(event.data);
   if (!open) return null;
-  const href = objectPage(open.surface.objectKind, open.surface.objectId);
+  const href = frameOpenPage(open.surface.objectKind, open.surface.objectId);
   if (!href) return null;
   if (env.activated() === false) {
     return { action: "ignore", reason: "not-activated" };

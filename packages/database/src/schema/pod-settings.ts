@@ -19,6 +19,7 @@
  */
 import { pgTable, uuid, jsonb, timestamp } from "drizzle-orm/pg-core";
 import type { AiBillingInput } from "@synap-core/types/ai-availability";
+import type { PodPurpose } from "@synap-core/types/pod-purpose";
 
 export interface PodIntelligenceDefaults {
   /**
@@ -432,6 +433,13 @@ export interface PodManagedMark {
 
 export interface PodSettingsBlob {
   managedBy?: PodManagedMark;
+  /**
+   * What the pod is for (R4): personal, or a team pod for one company or
+   * project. Written ONLY by `setPodPurpose` (api services/pod-purpose), a
+   * pod admin's act in person; read by every connected AI through
+   * `podScopeText` (`@synap-core/types/pod-purpose`). Absent = not set.
+   */
+  purpose?: PodPurpose;
   presence?: PresenceModeSetting;
   presenceSensitivity?: PresenceSensitivitySetting;
   machineDefaults?: PodMachineDefaults;
@@ -444,6 +452,11 @@ export interface PodSettingsBlob {
   synapAiDefaultReach?: { backfilledAt: string; granted: number; kept: number };
   intelligenceDefaults?: PodIntelligenceDefaults;
   proactiveDefaults?: PodProactiveDefaults;
+  /**
+   * The Pod Console theme file (`consoleTheme` router): the admin's own text,
+   * kept as written. pod-admin validates and re-serialises it on every read.
+   */
+  consoleTheme?: { css: string; updatedAt: string; updatedBy: string | null };
   catalogSyncStamps?: Record<string, CatalogSyncStamp>;
   /**
    * Search collection → the index version this pod last fully reindexed at
@@ -499,6 +512,17 @@ export interface PodSettingsBlob {
    * Wait. Anything else, or unset, keeps it on.
    */
   holdResumeEvaluation?: string;
+  /**
+   * The last change of {@link PodSettingsBlob.holdResumeEvaluation} through
+   * its door (api `services/waits/hold-resume-evaluation.ts`), written in the
+   * same update as the value.
+   */
+  holdResumeEvaluationChange?: {
+    by: string;
+    at: string;
+    from: "on" | "off";
+    to: "on" | "off";
+  };
   [k: string]: unknown;
 }
 

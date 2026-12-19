@@ -15,7 +15,7 @@ import {
   toolMethodRowSpecSchema,
   writeToolMethodRows,
 } from "../../../services/capabilities/tool-methods.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
 import type { Context } from "../../../context.js";
@@ -113,13 +113,25 @@ export function registerToolExecutors(): void {
           })
           .returning();
       const methodRows = methods.data;
-      const [tool] = methodRows
-        ? await db.transaction(async (tx) => {
-            const rows = await insertAnchor(tx as unknown as typeof db);
-            await writeToolMethodRows(tx, rows[0]!, methodRows);
-            return rows;
-          })
-        : await insertAnchor(db);
+      // The tool, its methods and its fact commit together (durable events
+      // W-d1); the fact is delivered after the grant seed below, as before.
+      const { tool, owed } = await db.transaction(async (tx) => {
+        const rows = await insertAnchor(tx as unknown as typeof db);
+        if (methodRows) await writeToolMethodRows(tx, rows[0]!, methodRows);
+        const row = rows[0]!;
+        return {
+          tool: row,
+          owed: await oweEvent(tx, {
+            subjectType: "tool",
+            action: "create",
+            subjectId: row.id,
+            userId,
+            workspaceId: wsLens ?? null,
+            data: {},
+            delivery: "full",
+          }),
+        };
+      });
 
       // Seed the enforcement grant — the same conservative policy the
       // definition applier uses on its synchronous `created` branch
@@ -137,13 +149,7 @@ export function registerToolExecutors(): void {
         );
       }
 
-      emitSideEffects({
-        subjectType: "tool",
-        action: "create",
-        subjectId: tool.id,
-        userId,
-        ...(wsLens ? { workspaceId: wsLens } : {}),
-      });
+      await dispatchOwed(owed);
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,

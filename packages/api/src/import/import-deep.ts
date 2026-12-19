@@ -39,9 +39,15 @@ import {
 } from "./import-items.js";
 import {
   copiesSource,
+  countsAgainstNoteCap,
+  DRAWN_FROM_NOTE_RELATION,
+  drawnRecordCap,
+  ownContentWeight,
+  recordsOverCap,
   reviewExtractedRecord,
   sourceText,
   type ExtractedRecordDropReason,
+  type KindShape,
 } from "./extracted-records.js";
 import {
   mergeStructureRunMeta,
@@ -242,6 +248,12 @@ interface DeepStructureOptions {
   routingMemory?: RoutingMemory;
   /** Slugs the workspace actually has — anything else falls back to "note". */
   validSlugs: Set<string>;
+  /**
+   * The pod's kinds as they declare themselves (`buildKindShapes`): what a
+   * drawn-out record of each must carry (`extracted-records.ts` rule 4).
+   * Absent: kinds are checked by name only.
+   */
+  kindShapes?: ReadonlyMap<string, KindShape>;
   /** Max concurrent structure calls (IS is a single shared model — keep modest). */
   concurrency?: number;
   /** Per-note structure timeout in ms (default 60000 — long notes are slow). */
@@ -395,6 +407,19 @@ function mergeStructureAnswers(
   };
 }
 
+/**
+ * Link types that say only that two records are related. A person tied to a
+ * record by one of these says nothing of what the record is; any other type
+ * (works at, founded, member of...) does.
+ */
+const GENERIC_LINK_TYPES = new Set([
+  "",
+  "references",
+  "mentions",
+  "relates_to",
+  "related_to",
+]);
+
 /** An item as a person names it: its file, else its folder path and title. */
 const itemName = (item: ImportItem): string =>
   item.sourceFile ?? [...item.path, item.title].filter(Boolean).join("/");
@@ -408,6 +433,30 @@ export const normTitle = (s: unknown): string =>
     .trim()
     .replace(/\s+/g, " ")
     .slice(0, 120);
+
+/**
+ * The key that makes two drawn-out records of one kind ONE record: their
+ * titles are variants of one another (finding 6dfcf36d, round 16 on S3:
+ * "Fond d'investissement étatique", "Fonds d'investissement Etatique" and a
+ * third spelling were three records). Accents, case, apostrophes and other
+ * punctuation, and a plural s or x at the end of a word of four letters or
+ * more, do not make another record. Used only to merge a run's drawn records
+ * (here and across chunks, `SharedGraphResolver`), never for a note's own
+ * title, an alias or a wikilink, which keep `normTitle`.
+ */
+export const variantTitleKey = (s: unknown): string => {
+  const exact = normTitle(s);
+  const folded = exact
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(" ")
+    .map((w) => (w.length > 3 ? w.replace(/[sx]$/, "") : w))
+    .join(" ");
+  // A title of punctuation only folds to nothing: it keeps its own key.
+  return folded || exact;
+};
 
 /** Spread home fields onto a create_entity op (omit keys when unset). */
 function applyHomeFields(
@@ -648,7 +697,7 @@ export async function deepStructureImportItems(
   }
 
   // 2. Merge + dedup across items into one graph.
-  const refByKey = new Map<string, string>(); // profileSlug|normTitle → ref
+  const refByKey = new Map<string, string>(); // profileSlug|variantTitleKey → ref
   const operations: CompositeProposalOperation[] = [];
   const byType: Record<string, number> = {};
   let refCounter = 0;
@@ -665,6 +714,7 @@ export async function deepStructureImportItems(
   const extractedDropped: Record<ExtractedRecordDropReason, number> = {
     "section-copy": 0,
     "no-own-content": 0,
+    "over-note-cap": 0,
   };
   let sectionCopiesRemoved = 0;
   const kindCorrected: Record<string, number> = {};
@@ -782,7 +832,30 @@ export async function deepStructureImportItems(
     if (!res) continue;
     const source = sourceText(items[i].body ?? "");
 
-    for (const e of res.entities) {
+    // The model's links between records of this note: how many each record
+    // has, and whether a person is tied to it by a typed link (evidence that
+    // it is an organisation, `extracted-records.ts` rule 4).
+    const modelSlugByTempId = new Map(
+      res.entities.map((e) => [e.tempId, e.profileSlug] as const)
+    );
+    const linksByTempId = new Map<string, number>();
+    const personLinked = new Set<string>();
+    for (const rel of res.relations ?? []) {
+      const a = rel.sourceTempId;
+      const b = rel.targetTempId;
+      if (a === b || !modelSlugByTempId.has(a) || !modelSlugByTempId.has(b))
+        continue;
+      linksByTempId.set(a, (linksByTempId.get(a) ?? 0) + 1);
+      linksByTempId.set(b, (linksByTempId.get(b) ?? 0) + 1);
+      if (!GENERIC_LINK_TYPES.has(rel.relationType || "")) {
+        if (modelSlugByTempId.get(a) === "person") personLinked.add(b);
+        if (modelSlugByTempId.get(b) === "person") personLinked.add(a);
+      }
+    }
+
+    // First the verdict on every record of the note, then its cap: the ones
+    // with the most of their own are kept (rule 5).
+    const reviewed = res.entities.map((e) => {
       const rawTitle = String(e.title ?? items[i].title ?? "Untitled");
       // A fallback "whole note" entity, unless that text is the note itself.
       const titleIsBody =
@@ -809,10 +882,35 @@ export async function deepStructureImportItems(
           ...(e.properties ? { properties: e.properties } : {}),
         },
         source,
-        opts.validSlugs
+        opts.validSlugs,
+        {
+          ...(opts.kindShapes ? { kinds: opts.kindShapes } : {}),
+          linkedToRecord: (linksByTempId.get(e.tempId) ?? 0) > 0,
+          linkedToPerson: personLinked.has(e.tempId),
+        }
       );
-      if (!verdict.keep) {
-        extractedDropped[verdict.dropReason ?? "no-own-content"]++;
+      return { e, rawTitle, titleIsBody, title, verdict };
+    });
+    const overCap = recordsOverCap(
+      reviewed.map(({ e, verdict }) => ({
+        weight: verdict.keep
+          ? ownContentWeight(verdict, linksByTempId.get(e.tempId) ?? 0)
+          : 0,
+        counted: countsAgainstNoteCap(verdict),
+      })),
+      drawnRecordCap(items[i].body ?? "")
+    );
+
+    for (const [
+      k,
+      { e, rawTitle, titleIsBody, title, verdict },
+    ] of reviewed.entries()) {
+      if (!verdict.keep || overCap.has(k)) {
+        extractedDropped[
+          verdict.keep
+            ? "over-note-cap"
+            : (verdict.dropReason ?? "no-own-content")
+        ]++;
         // Its links (the model's relations) land on its source note.
         if (srcRef) localToRef.set(e.tempId, srcRef);
         continue;
@@ -826,7 +924,7 @@ export async function deepStructureImportItems(
       // A link-only record is one per link, whatever its title.
       const key = verdict.urlKey
         ? `url|${verdict.urlKey}`
-        : `${slug}|${normTitle(title)}`;
+        : `${slug}|${variantTitleKey(title)}`;
 
       const existing = refByKey.get(key);
       if (existing) {
@@ -970,17 +1068,19 @@ export async function deepStructureImportItems(
       byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
     }
 
-    // Provenance links: source note → each entity extracted from it. A
-    // cross-note duplicate therefore links back to EVERY note it appeared in.
+    // Provenance links: each record drawn out of the note `derived_from` it
+    // (`DRAWN_FROM_NOTE_RELATION`), never the generic `references`, which is
+    // left for what a note really references. A cross-note duplicate
+    // therefore links back to EVERY note it appeared in.
     if (srcRef) {
       for (const entRef of new Set(localToRef.values())) {
         // A record not made points at the note itself: no self-link.
         if (entRef === srcRef) continue;
         operations.push({
           op: "create_relation",
-          type: "references",
-          sourceRef: srcRef,
-          targetRef: entRef,
+          type: DRAWN_FROM_NOTE_RELATION,
+          sourceRef: entRef,
+          targetRef: srcRef,
         });
       }
     }

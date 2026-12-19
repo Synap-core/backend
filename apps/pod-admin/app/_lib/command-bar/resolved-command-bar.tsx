@@ -6,7 +6,10 @@
  * hidden as soon as the bar exists), else pod admin's own bar
  * (`SearchModal`). Pod admin's bar is also what opens while the cell is not
  * ready yet (⌘K never waits for a boot) and once it failed (a failed boot is
- * never an empty bar).
+ * never an empty bar). Words handed to an opening (Home's pill) go to
+ * whichever bar it shows: the cell as its show message's `query`, pod
+ * admin's bar as `initialQuery`. The cell is also told pod admin's own pages
+ * the viewer may open from this page (`useHostPages`, frame contract 41).
  */
 
 import {
@@ -18,7 +21,10 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
-import type { CommandBarContext } from "@synap-core/types/cell-bridge";
+import type {
+  CommandBarContext,
+  CommandBarPage,
+} from "@synap-core/types/cell-bridge";
 import { SearchModal } from "../../(admin)/components/search-modal";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
 import { useFrameContext } from "../object/content/use-frame-context";
@@ -36,6 +42,7 @@ import {
   type CommandBarFrameState,
 } from "./command-bar-frame";
 import type { CommandBarSlotProps } from "./command-bar";
+import { useHostPages } from "./use-host-pages";
 
 /**
  * The page the person is on, read from the address: its path as the router
@@ -100,16 +107,18 @@ export function ResolvedCommandBar({
   isOpen,
   onClose,
   initialQuery = "",
-  // Test seams: what reads the page and its scope, which bar resolves, and
-  // what draws them.
+  // Test seams: what reads the page and its scope, which bar resolves, the
+  // host's pages, and what draws them.
   usePageContextSeam = usePageContext,
   useScopeSeam = useCommandBarScope,
+  usePagesSeam = useHostPages,
   useSlot = useCommandBarSlot,
   Frame = CommandBarFrame,
   Builtin = SearchModal,
 }: CommandBarSlotProps & {
   usePageContextSeam?: (isOpen: boolean) => CommandBarContext;
   useScopeSeam?: (page: CommandBarContext) => CommandBarContext;
+  usePagesSeam?: (page: CommandBarContext) => CommandBarPage[];
   useSlot?: (context: CommandBarContext) => CommandBarSlot;
   Frame?: ComponentType<Parameters<typeof CommandBarFrame>[0]>;
   Builtin?: ComponentType<CommandBarSlotProps>;
@@ -119,6 +128,9 @@ export function ResolvedCommandBar({
   // and writes in, the bar's scope (a project page: the project's space too).
   const slot = useHeldSlot(useSlot(page));
   const context = useScopeSeam(page);
+  // Pod admin's pages the viewer may open from this page (its project, else
+  // its space, else the pod), told to the cell with each show.
+  const pages = usePagesSeam(page);
   const cellKey = slot.kind === "cell" ? slot.cellKey : null;
   // The frame's state, per cell: a new cell starts again.
   const [frame, setFrame] = useState<{
@@ -137,7 +149,6 @@ export function ResolvedCommandBar({
     isOpen,
     cellReady: cellKey !== null && frameState === "ready",
     cellFailed: cellKey === null || frameState === "failed",
-    handed: initialQuery !== "",
     current: opening.current,
   });
   const shows = opening.current;
@@ -149,6 +160,8 @@ export function ResolvedCommandBar({
           key={cellKey}
           cellKey={cellKey}
           open={shows === "cell"}
+          query={initialQuery}
+          pages={pages}
           context={context}
           onClose={onClose}
           onState={onState}

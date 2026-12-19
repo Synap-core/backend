@@ -64,6 +64,13 @@
  * compare-and-set on its row), so one of them grades. Unregistered, it stays
  * hold-resume's (`left_to_hold_resume`).
  *
+ * THE EFFECT'S ANSWER (see {@link WaitEffectInTransaction}): `applied` (the
+ * Wait fires or lapses with the effect, one commit); `lost` (it never will:
+ * the Wait ends `superseded`, terminal); `not_yet` (the condition was met but
+ * the effect's own re-check says not yet: keep waiting, write nothing; a
+ * blocked_by link whose blocker ended undelivered or was reopened); a THROW
+ * is a transient fault only (retried, the Wait still waiting).
+ *
  * Known limits, said: a goal's resume emits its own receipt when its door's
  * transaction ends, which inside a fire is before the outer commit (a rolled
  * back fire, a lapse racing it, would leave that receipt). A Wait skipped
@@ -80,6 +87,7 @@ import {
   db,
   drizzleSql,
   eq,
+  personTimeZone,
   fireWait,
   focusSessions,
   HOLD_WAIT_ORIGIN,
@@ -117,6 +125,7 @@ import { createLogger } from "@synap-core/core";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
 import {
+  parseUntilDate,
   parseWaitUntil,
   waitMet,
   type WaitEffect,
@@ -125,7 +134,6 @@ import {
   type WaitMet,
   type WaitRecord,
 } from "@synap-core/types/waits";
-import type { HoldEnded } from "@synap-core/types";
 import { chainAllowsNextLink, nextLinkDepth } from "../utils/reactions.js";
 import {
   AI_HOLD_RETRY_AFTER_S,
@@ -351,7 +359,14 @@ async function readWaitFacts(
   }
   switch (target.kind) {
     case "date":
-      return { now };
+      // A calendar day is due at its START in the owner's zone (plan
+      // decision W5), as the door that bound it set its due time: the
+      // evaluator reads the same zone, never UTC midnight (an owner east of
+      // UTC was judged up to 14 h late). A failed read throws: a transient
+      // fault, the Wait stays waiting. An instant needs no zone.
+      return parseUntilDate(target.at)?.kind === "day"
+        ? { now, timeZone: await personTimeZone(db, wait.userId) }
+        : { now };
     case "fact": {
       if (target.ref.kind === "ai") {
         const { availability } = await readPodAiAvailability();
@@ -439,15 +454,6 @@ function resumeReason(wait: WaitRecord, met: WaitMet): string {
   }
 }
 
-/** The dev fact that ended it, for the resume's follow-up (the wake's words). */
-function endedOf(wait: WaitRecord, met: WaitMet): HoldEnded | undefined {
-  if (met.by !== "fact") return undefined;
-  const target = parseWaitUntil({ moves: wait.untilRef });
-  return target?.kind === "fact" && target.ref.kind !== "ai"
-    ? { ref: target.ref, settled: met.settled }
-    : undefined;
-}
-
 /**
  * THE FIRE'S CAUSE: `by: "wait"`, one link deeper than the fact that met it,
  * in that fact's chain (a fact nothing caused starts one: link 1).
@@ -504,6 +510,11 @@ class EffectLost extends Error {
     super("the effect's target moved first");
   }
 }
+class EffectNotYet extends Error {
+  constructor(readonly outcomeCode?: string) {
+    super("the effect's target is not there yet");
+  }
+}
 class HoldChanged extends Error {
   constructor(readonly stands: "same" | "replaced" | "gone") {
     super(`the hold changed before the fire (${stands})`);
@@ -553,7 +564,16 @@ export type WaitEffectResult =
    * `superseded` with `outcomeCode` (default `moved_first`), terminal: it is
    * not tried again.
    */
-  | { status: "lost"; outcomeCode?: string };
+  | { status: "lost"; outcomeCode?: string }
+  /**
+   * The condition was met but the effect's own re-check says NOT YET (its
+   * target does not stand where the effect needs it, and may later): keep
+   * waiting, write nothing. The transaction rolls back, the Wait stays
+   * `waiting`, and the next fact on its `until` (or the safety net) judges
+   * it again. `outcomeCode` is logged only. An ANSWER, never a fault (a
+   * fault throws); a target that can never apply is `lost`.
+   */
+  | { status: "not_yet"; outcomeCode?: string };
 
 interface WaitEffectBase {
   /**
@@ -576,10 +596,13 @@ interface WaitEffectBase {
  *
  * THE RULE OF ITS ANSWER (both modes): a target that is gone, moved, or
  * refused by its door is an ANSWER, `{ status: "lost", outcomeCode }` (the
- * Wait ends, terminal, with that code). THROW ONLY FOR A TRANSIENT FAULT (a
- * lost connection, a timeout): a throw leaves the Wait waiting, so the job's
- * retry and the 10-minute safety net try it again, forever. A handler that
- * throws for a permanent refusal is a Wait that never ends.
+ * Wait ends, terminal, with that code). The condition met but the effect's
+ * own re-check says not yet is an ANSWER too: `{ status: "not_yet" }` here,
+ * `{ status: "again", afterSeconds }` outside a transaction (keep waiting,
+ * write nothing). THROW ONLY FOR A TRANSIENT FAULT (a lost connection, a
+ * timeout): a throw leaves the Wait waiting, so the job's retry and the
+ * 10-minute safety net try it again, forever. A handler that throws for a
+ * permanent refusal is a Wait that never ends.
  */
 export interface WaitEffectInTransaction extends WaitEffectBase {
   apply(
@@ -595,7 +618,10 @@ export type WaitRunResult =
   | { status: "applied" }
   /** Its target moved first: the Wait ends `superseded` with `outcomeCode`. */
   | { status: "lost"; outcomeCode?: string }
-  /** Not yet (the AI judge still refused): judged again in `afterSeconds`. */
+  /**
+   * Not yet (the AI judge still refused): judged again in `afterSeconds`.
+   * The outside mode's `not_yet`: met, but its own re-check says not yet.
+   */
   | { status: "again"; afterSeconds: number };
 
 /**
@@ -633,7 +659,7 @@ const BUILT_IN_EFFECTS: ReadonlyMap<WaitEffectKind, WaitEffectHandler> =
             tx as Parameters<typeof resumeHeldThing>[0],
             hold,
             met ? resumeReason(wait, met) : "Its wait lapsed.",
-            { cause, ended: met ? endedOf(wait, met) : undefined }
+            { cause }
           );
           return done.moved
             ? { status: "applied", afterCommit: done.afterCommit }
@@ -877,6 +903,7 @@ export async function evaluateWait(
         now,
       });
       if (done.status === "lost") throw new EffectLost(done.outcomeCode);
+      if (done.status === "not_yet") throw new EffectNotYet(done.outcomeCode);
       const ended = met
         ? await fireWait(tx, { id: wait.id, settledEventId }, now)
         : await lapseWait(tx, { id: wait.id }, now);
@@ -896,6 +923,13 @@ export async function evaluateWait(
       );
       return log(r.status === "settled" ? "superseded" : "ended", {
         effect: effect.kind,
+      });
+    }
+    if (err instanceof EffectNotYet) {
+      // Nothing written (the transaction rolled back): the Wait waits on.
+      return log("waiting", {
+        effect: effect.kind,
+        notYet: err.outcomeCode ?? null,
       });
     }
     if (err instanceof WaitEndedMeanwhile) {
@@ -1446,8 +1480,34 @@ export async function handleWaits(
  */
 export const waitsReactor: Reactor = {
   id: "waits",
-  match: (payload) => payload.action === "transition",
+  // An OBSERVATION a Wait may wait on (its `waitRef`: `pr:` / `main:` /
+  // `job:`), too (plan c9b5b7ac D5a).
+  observations: true,
+  match: (payload) =>
+    payload.observationType
+      ? Boolean(payload.observationContext?.waitRef)
+      : payload.action === "transition",
   async handler(payload, { boss }) {
+    // The Waits on the observed fact's key, one job per fact.
+    const waitRef = payload.observationContext?.waitRef;
+    if (payload.observationType) {
+      if (!waitRef) return;
+      await boss.send(
+        WAITS_QUEUE,
+        {
+          fanout: { refs: [waitRef] },
+          eventId: payload.eventId ?? null,
+          cause: null,
+        } satisfies WaitsJobData,
+        payload.eventId
+          ? {
+              singletonKey: `waits:fanout:${payload.eventId}`,
+              singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+            }
+          : {}
+      );
+      return;
+    }
     const d = (payload.data ?? {}) as Record<string, unknown>;
     if (typeof d.to !== "string" || typeof d.category !== "string") return;
     const transitionId =

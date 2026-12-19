@@ -26,12 +26,30 @@
  * own. A move that would leave something behind unable to use what moved (a
  * flow naming the playbook, a playbook using or linking it, an automation
  * that also runs another playbook) is REFUSED, naming each one.
+ *
+ * What a moving automation keeps (its own move, or carried by a playbook),
+ * decided in `planMove`, never left to break silently (plan B1, report
+ * d492b66a):
+ *  - a WEBHOOK trigger listens to the destination's source of the same name
+ *    (the declared `webhookSource`, through `bindWebhookSourceDeclaration`, or
+ *    the name of the source it is bound to); none there: REFUSED, naming it;
+ *  - a trigger SCOPED to a project, a record or a channel that lives in
+ *    another space would stop matching: REFUSED, naming each one;
+ *  - the owner's APPROVAL covers the space (`automationDefinitionHash`): it
+ *    is carried over only when it held before the move and the person moving
+ *    it is its owner (founder answer B-D1); otherwise the reply says the
+ *    automation runs under its agent's rules until its owner saves it again.
+ * A pod-wide automation is not moved into one space by this door (B-D2).
  */
 import { TRPCError } from "@trpc/server";
 import {
   and,
+  automationApprovalHolds,
+  automationDefinitionHash,
   automations,
+  bindWebhookSourceDeclaration,
   db,
+  readWebhookSourceDeclaration,
   drizzleSql,
   eq,
   grantSpaceAccess,
@@ -45,9 +63,19 @@ import {
   skills,
   usableInSpace,
   views,
+  WebhookSourceDeclarationError,
   withSpaceGrants,
 } from "@synap/database";
+import {
+  channels,
+  entities,
+  projects,
+  webhookSubscriptions,
+} from "@synap/database/schema";
+import { reactionScopeIds } from "@synap-core/types/automations";
+import { isUuid } from "@synap-core/types/property-render";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { flowTriggerConfigOf } from "./automations/space-relevance.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
@@ -307,6 +335,202 @@ async function automationDependants(
     .map((p) => `playbook ${quoted(p.name)} (it runs it)`);
 }
 
+/** What one moving automation becomes at the destination. */
+interface AutomationLanding {
+  id: string;
+  /** The trigger config rebound to the destination's webhook source, when it changes. */
+  triggerConfig?: Record<string, unknown>;
+  /** The owner's approval re-stamped for the destination, when it carries over. */
+  approvedDefinitionHash?: string;
+}
+
+/** The rows a moving automation is checked with. */
+const landingColumns = {
+  id: automations.id,
+  name: automations.name,
+  workspaceId: automations.workspaceId,
+  createdBy: automations.createdBy,
+  agentUserId: automations.agentUserId,
+  approvedByUserId: automations.approvedByUserId,
+  approvedDefinitionHash: automations.approvedDefinitionHash,
+  triggerType: automations.triggerType,
+  triggerConfig: automations.triggerConfig,
+  flowDefinition: automations.flowDefinition,
+};
+
+/**
+ * The webhook source a moving automation listens to: its declared name
+ * (`triggerConfig.webhookSource`, read by `readWebhookSourceDeclaration`,
+ * which throws on a malformed one), else the name of the source it is bound
+ * to (`webhookSubscriptionId`); null when it listens to none.
+ */
+async function webhookSourceName(
+  triggerType: string,
+  config: Record<string, unknown>
+): Promise<string | null> {
+  if (triggerType !== "webhook") return null;
+  if (config.webhookSource !== undefined)
+    return readWebhookSourceDeclaration(triggerType, config)?.name ?? null;
+  const bound = config.webhookSubscriptionId;
+  if (typeof bound !== "string" || !isUuid(bound)) return null;
+  const [row] = await db
+    .select({ name: webhookSubscriptions.name })
+    .from(webhookSubscriptions)
+    .where(eq(webhookSubscriptions.id, bound));
+  return row?.name ?? null;
+}
+
+/**
+ * The trigger scope (project, record, channel) that lives in a space other
+ * than `workspaceId`: a moved rule scoped to it would stop matching. One read
+ * per kind of scope, by id; something with no home (pod-wide) goes anywhere.
+ */
+async function scopeLivingElsewhere(
+  decl: { triggerType: string; triggerConfig: unknown; flow: unknown },
+  workspaceId: string
+): Promise<string[]> {
+  const scope = reactionScopeIds({
+    workspaceId: null,
+    triggerType: decl.triggerType,
+    triggerConfig: decl.triggerConfig,
+    flowTriggerConfig: flowTriggerConfigOf(decl.flow),
+  });
+  const ids = (xs: string[]) => xs.filter(isUuid);
+  const [inProjects, inEntities, inChannels] = await Promise.all([
+    ids(scope.projectIds).length
+      ? db
+          .select({ name: projects.name, home: projects.workspaceId })
+          .from(projects)
+          .where(inArray(projects.id, ids(scope.projectIds)))
+      : [],
+    ids(scope.entityIds).length
+      ? db
+          .select({
+            name: entities.title,
+            home: drizzleSql<
+              string | null
+            >`coalesce(${entities.workspaceId}, ${entities.homeWorkspaceId})`,
+          })
+          .from(entities)
+          .where(inArray(entities.id, ids(scope.entityIds)))
+      : [],
+    ids(scope.channelIds).length
+      ? db
+          .select({ name: channels.title, home: channels.workspaceId })
+          .from(channels)
+          .where(inArray(channels.id, ids(scope.channelIds)))
+      : [],
+  ]);
+  const elsewhere = (
+    rows: Array<{ name: string | null; home: string | null }>
+  ) => rows.filter((r) => r.home !== null && r.home !== workspaceId);
+  return [
+    ...elsewhere(inProjects).map(
+      (r) => `project ${quoted(r.name ?? "Untitled")}`
+    ),
+    ...elsewhere(inEntities).map(
+      (r) => `record ${quoted(r.name ?? "Untitled")}`
+    ),
+    ...elsewhere(inChannels).map(
+      (r) => `channel ${quoted(r.name ?? "Untitled")}`
+    ),
+  ];
+}
+
+/**
+ * Where each moving automation lands, and what a move would break for it (by
+ * name) or let lapse (a sentence for the reply). Reads only.
+ */
+async function planAutomationLandings(
+  input: MoveInput,
+  automationIds: string[]
+): Promise<{
+  landings: AutomationLanding[];
+  broken: string[];
+  warnings: string[];
+}> {
+  const landings: AutomationLanding[] = [];
+  const broken: string[] = [];
+  const warnings: string[] = [];
+  if (automationIds.length === 0) return { landings, broken, warnings };
+  const rows = await db
+    .select(landingColumns)
+    .from(automations)
+    .where(inArray(automations.id, automationIds));
+  for (const row of rows) {
+    const what = `automation ${quoted(row.name)}`;
+    const config = (row.triggerConfig ?? {}) as Record<string, unknown>;
+    const landing: AutomationLanding = { id: row.id };
+
+    let source: string | null = null;
+    let bound: Awaited<ReturnType<typeof bindWebhookSourceDeclaration>> | null =
+      null;
+    try {
+      source = await webhookSourceName(row.triggerType, config);
+      if (source !== null)
+        bound = await bindWebhookSourceDeclaration(db, {
+          workspaceId: input.workspaceId,
+          triggerType: row.triggerType,
+          // The declaration it carries, or the name of the source it is
+          // bound to: the destination's source of that name is the same one.
+          triggerConfig:
+            config.webhookSource !== undefined
+              ? config
+              : { ...config, webhookSource: { name: source } },
+        });
+    } catch (err) {
+      if (!(err instanceof WebhookSourceDeclarationError)) throw err;
+      broken.push(`${what} (${err.message})`);
+      continue;
+    }
+    if (source !== null && bound) {
+      if (!bound.source) {
+        broken.push(
+          `${what} (it listens to the webhook source ${quoted(source)}, which that space does not have: a person creates it there first)`
+        );
+      } else if (bound.source.id !== config.webhookSubscriptionId) {
+        landing.triggerConfig = {
+          ...config,
+          webhookSubscriptionId: bound.source.id,
+        };
+      }
+    }
+
+    for (const scoped of await scopeLivingElsewhere(
+      {
+        triggerType: row.triggerType,
+        triggerConfig: config,
+        flow: row.flowDefinition,
+      },
+      input.workspaceId
+    )) {
+      broken.push(
+        `${what} (its trigger watches the ${scoped}, kept in another space)`
+      );
+    }
+
+    // Authorship, not a run's governance: only an agent's automation has an
+    // approval whose loss changes whose rules judge its runs, and only one
+    // that still held can lapse here (an edit since already lapsed it).
+    if (row.agentUserId && automationApprovalHolds(row)) {
+      if (!input.agentUserId && input.userId === row.createdBy) {
+        landing.approvedDefinitionHash = automationDefinitionHash({
+          flowDefinition: row.flowDefinition,
+          triggerType: row.triggerType,
+          triggerConfig: landing.triggerConfig ?? config,
+          workspaceId: input.workspaceId,
+        });
+      } else {
+        warnings.push(
+          `The automation ${quoted(row.name)} runs under its agent's rules until its owner saves it again: the owner's approval covered the space it left.`
+        );
+      }
+    }
+    landings.push(landing);
+  }
+  return { landings, broken, warnings };
+}
+
 /** The live name (unique per space) one of `ids` would collide with at the destination. */
 async function nameTakenIn(
   type: "playbook" | "automation",
@@ -346,6 +570,8 @@ export interface MoveToSpaceResult {
   workspaceId: string;
   /** The automations that moved with a playbook. */
   carriedAutomationIds: string[];
+  /** What the move let lapse, said for the reply (an approval). */
+  warnings: string[];
 }
 
 interface MoveInput {
@@ -358,12 +584,16 @@ interface MoveInput {
    * lives there is not left behind.
    */
   movingWith?: string;
+  /** The agent asking for the move, when one is: it never carries an approval. */
+  agentUserId?: string | null;
 }
 
 interface MovePlan {
   input: MoveInput;
   object: ObjectRow;
   carried: string[];
+  landings: AutomationLanding[];
+  warnings: string[];
 }
 
 /** Every check of a move, before anything is filed or written. */
@@ -373,6 +603,12 @@ async function planMove(
 ): Promise<MovePlan> {
   const { objectType, workspaceId } = input;
   await assertMayPlace(input.userId, objectType, object, workspaceId);
+  if (objectType === "automation" && object.workspaceId === null) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `The automation "${object.name}" is pod-wide: moving it into one space is not offered yet.`,
+    });
+  }
 
   const carriedRows =
     objectType === "playbook"
@@ -439,13 +675,24 @@ async function planMove(
   } else if (objectType === "automation") {
     broken = await automationDependants(object, workspaceId);
   }
+  const landed = await planAutomationLandings(
+    input,
+    objectType === "automation" ? [object.id] : carriedIds
+  );
+  broken = [...broken, ...landed.broken];
   if (broken.length) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: `Moving the ${resolveObjectNoun(objectType).toLowerCase()} "${object.name}" to space ${workspaceId} would break: ${broken.join(", ")}. Move or change them first, or share it with that space instead.`,
     });
   }
-  return { input, object, carried: carriedIds };
+  return {
+    input,
+    object,
+    carried: carriedIds,
+    landings: landed.landings,
+    warnings: landed.warnings,
+  };
 }
 
 async function writeMove(plan: MovePlan): Promise<MoveToSpaceResult> {
@@ -464,13 +711,26 @@ async function writeMove(plan: MovePlan): Promise<MoveToSpaceResult> {
         workspaceId: input.workspaceId,
       });
     }
-    const automationIds =
-      input.objectType === "automation" ? [object.id] : carried;
-    if (automationIds.length) {
+    for (const landing of plan.landings) {
       await tx
         .update(automations)
-        .set({ workspaceId: input.workspaceId, updatedAt: now })
-        .where(inArray(automations.id, automationIds));
+        .set({
+          workspaceId: input.workspaceId,
+          updatedAt: now,
+          // A rebound source changes what runs: a new version, as when a
+          // person creates the source (`bindDeclaringAutomations`).
+          ...(landing.triggerConfig
+            ? {
+                triggerConfig: landing.triggerConfig,
+                version: drizzleSql`${automations.version} + 1`,
+              }
+            : {}),
+          // The owner moving it carries the owner's approval (B-D1).
+          ...(landing.approvedDefinitionHash
+            ? { approvedDefinitionHash: landing.approvedDefinitionHash }
+            : {}),
+        })
+        .where(eq(automations.id, landing.id));
     }
     if (input.objectType === "view") {
       await tx
@@ -479,19 +739,21 @@ async function writeMove(plan: MovePlan): Promise<MoveToSpaceResult> {
         .where(eq(views.id, object.id));
     }
   });
-  return moveResult(plan.input, "moved", carried);
+  return moveResult(plan.input, "moved", carried, plan.warnings);
 }
 
 const moveResult = (
   input: MoveInput,
   status: MoveToSpaceResult["status"],
-  carried: string[] = []
+  carried: string[] = [],
+  warnings: string[] = []
 ): MoveToSpaceResult => ({
   status,
   objectType: input.objectType,
   objectId: input.objectId,
   workspaceId: input.workspaceId,
   carriedAutomationIds: carried,
+  warnings,
 });
 
 /** Floor + write, no gate: the approval's replay, and retire-into. */

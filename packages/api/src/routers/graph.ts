@@ -270,6 +270,111 @@ async function systemMapRoleScope(
   );
 }
 
+/**
+ * The System Map overview (`getSystemMapOverview`), read as `ctx`'s viewer.
+ * `inSpaces` narrows it to things and relations homed in these spaces: the
+ * frame door's project lens read by a caller whose key is bound to a space or
+ * granted some (the project's spaces that caller reads, as `graph.skeleton`
+ * reads them), so the read is never wider than the caller's single-space
+ * read. A pure narrow, ANDed with the floor: it can only remove rows.
+ */
+export async function readSystemMapOverview(
+  ctx: {
+    userId: string;
+    workspaceId?: string | null;
+    agentUserId?: string | null;
+    isHubProtocol?: boolean;
+  },
+  input: {
+    workspaceId?: string | null;
+    allData: boolean;
+    includePodWide: boolean;
+    projectId?: string;
+  },
+  inSpaces?: readonly string[]
+): Promise<SystemMapOverview> {
+  const workspaceLens = systemMapWorkspaceLens(
+    input.workspaceId,
+    ctx.workspaceId,
+    input.allData
+  );
+  const facetVisibilityScope = await resolveFacetVisibilityScope(
+    ctx.userId,
+    workspaceLens
+  );
+  assertSystemMapWorkspaceLensAccess(workspaceLens, facetVisibilityScope);
+  const entityRows = await db.query.entities.findMany({
+    where: and(
+      isNull(entities.deletedAt),
+      systemMapEntityScope(ctx.userId, workspaceLens, input.includePodWide),
+      systemMapProjectScope(input.projectId),
+      inSpaces ? inArray(entities.workspaceId, [...inSpaces]) : undefined
+    ),
+    columns: { id: true, type: true },
+  });
+
+  if (entityRows.length === 0) {
+    return buildSystemMapOverview({
+      entities: [],
+      facetSlugsByEntity: new Map(),
+      semanticRelations: [],
+      structuralLinks: [],
+    });
+  }
+
+  const entityIds = entityRows.map((entity) => entity.id);
+  const [facetSlugsByEntity, semanticRelations, structuralLinks] =
+    await Promise.all([
+      loadFacetSlugsBatch(db, entityIds, facetVisibilityScope),
+      // Reuse the relations registry's canonical visibility rule. It has
+      // the important asymmetry: workspace edges follow membership, while
+      // pod-wide edges remain author-private.
+      scopedDb(AccessContext.from(ctx).withLens(workspaceLens)).findMany<
+        typeof relations.$inferSelect
+      >(relations, {
+        where: and(
+          inArray(relations.sourceEntityId, entityIds),
+          inArray(relations.targetEntityId, entityIds),
+          inSpaces ? inArray(relations.workspaceId, [...inSpaces]) : undefined
+        ),
+        columns: {
+          sourceEntityId: true,
+          targetEntityId: true,
+          type: true,
+        },
+      }),
+      // entity_property_index is a projection of schema-defined entity_id
+      // links. Both ids must already be visible nodes, matching the graph
+      // relation anti-dangling rule above.
+      db
+        .select({
+          sourceEntityId: entityPropertyIndex.entityId,
+          targetEntityId: entityPropertyIndex.valueEntityId,
+          propertySlug: propertyDefs.slug,
+        })
+        .from(entityPropertyIndex)
+        .innerJoin(
+          propertyDefs,
+          eq(entityPropertyIndex.propertyDefId, propertyDefs.id)
+        )
+        .where(
+          and(
+            isNotNull(entityPropertyIndex.valueEntityId),
+            inArray(entityPropertyIndex.entityId, entityIds),
+            inArray(entityPropertyIndex.valueEntityId, entityIds),
+            systemMapPropertyDefScope(workspaceLens)
+          )
+        ),
+    ]);
+
+  return buildSystemMapOverview({
+    entities: entityRows,
+    facetSlugsByEntity,
+    semanticRelations,
+    structuralLinks,
+  });
+}
+
 export const graphRouter = router({
   /**
    * A compact, truthful overview of the visible entity graph for Library's
@@ -293,86 +398,7 @@ export const graphRouter = router({
         projectId: z.string().uuid().optional(),
       })
     )
-    .query(async ({ input, ctx }): Promise<SystemMapOverview> => {
-      const workspaceLens = systemMapWorkspaceLens(
-        input.workspaceId,
-        ctx.workspaceId,
-        input.allData
-      );
-      const facetVisibilityScope = await resolveFacetVisibilityScope(
-        ctx.userId,
-        workspaceLens
-      );
-      assertSystemMapWorkspaceLensAccess(workspaceLens, facetVisibilityScope);
-      const entityRows = await db.query.entities.findMany({
-        where: and(
-          isNull(entities.deletedAt),
-          systemMapEntityScope(ctx.userId, workspaceLens, input.includePodWide),
-          systemMapProjectScope(input.projectId)
-        ),
-        columns: { id: true, type: true },
-      });
-
-      if (entityRows.length === 0) {
-        return buildSystemMapOverview({
-          entities: [],
-          facetSlugsByEntity: new Map(),
-          semanticRelations: [],
-          structuralLinks: [],
-        });
-      }
-
-      const entityIds = entityRows.map((entity) => entity.id);
-      const [facetSlugsByEntity, semanticRelations, structuralLinks] =
-        await Promise.all([
-          loadFacetSlugsBatch(db, entityIds, facetVisibilityScope),
-          // Reuse the relations registry's canonical visibility rule. It has
-          // the important asymmetry: workspace edges follow membership, while
-          // pod-wide edges remain author-private.
-          scopedDb(AccessContext.from(ctx).withLens(workspaceLens)).findMany<
-            typeof relations.$inferSelect
-          >(relations, {
-            where: and(
-              inArray(relations.sourceEntityId, entityIds),
-              inArray(relations.targetEntityId, entityIds)
-            ),
-            columns: {
-              sourceEntityId: true,
-              targetEntityId: true,
-              type: true,
-            },
-          }),
-          // entity_property_index is a projection of schema-defined entity_id
-          // links. Both ids must already be visible nodes, matching the graph
-          // relation anti-dangling rule above.
-          db
-            .select({
-              sourceEntityId: entityPropertyIndex.entityId,
-              targetEntityId: entityPropertyIndex.valueEntityId,
-              propertySlug: propertyDefs.slug,
-            })
-            .from(entityPropertyIndex)
-            .innerJoin(
-              propertyDefs,
-              eq(entityPropertyIndex.propertyDefId, propertyDefs.id)
-            )
-            .where(
-              and(
-                isNotNull(entityPropertyIndex.valueEntityId),
-                inArray(entityPropertyIndex.entityId, entityIds),
-                inArray(entityPropertyIndex.valueEntityId, entityIds),
-                systemMapPropertyDefScope(workspaceLens)
-              )
-            ),
-        ]);
-
-      return buildSystemMapOverview({
-        entities: entityRows,
-        facetSlugsByEntity,
-        semanticRelations,
-        structuralLinks,
-      });
-    }),
+    .query(({ input, ctx }) => readSystemMapOverview(ctx, input)),
 
   /**
    * Lazy, paginated detail for one System Map kind cluster. Unlike the overview

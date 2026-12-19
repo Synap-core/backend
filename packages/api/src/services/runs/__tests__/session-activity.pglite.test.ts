@@ -55,6 +55,7 @@ import { deriveRunActivity } from "@synap-core/types/run-activity";
 import { loadSessionActivity } from "../session-activity.js";
 import { loadSessionLiveness } from "../session-liveness.js";
 import { getRun } from "../index.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -179,6 +180,8 @@ beforeAll(async () => {
   ])
     expect(byName.has(n)).toBe(true);
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
 
   await q(
     `insert into users (id, user_type, name) values ($1,'human','Owner'),($2,'human','Stranger'),($3,'agent','Claude Code')`,
@@ -577,7 +580,13 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
         `select id, channel_id as "channelId", expected_outputs as "expectedOutputs", started_at as "startedAt", created_at as "createdAt" from focus_sessions where id = $1`,
         [BORROWED]
       )
-    ).rows as Array<{ id: string; channelId: string | null }>;
+    ).rows as Array<{
+      id: string;
+      channelId: string | null;
+      expectedOutputs: unknown;
+      startedAt: string;
+      createdAt: string;
+    }>;
     expect(rows).toHaveLength(1);
     const live = await loadSessionLiveness(
       { userId: OWNER, roster: true },
@@ -600,6 +609,7 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
       since: null,
       lastAt: null,
       lastAgentWorkAt: null,
+      runner: { live: false, ended: null },
     });
   });
 

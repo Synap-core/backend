@@ -305,7 +305,7 @@ describe("withStagingHomes", () => {
 });
 
 describe("placeImportItems: a record drawn out of a note is named by its file", () => {
-  it("labels the records a note references with the note's file", async () => {
+  it("labels the records drawn out of a note (derived_from it) with the note's file", async () => {
     const note: ImportItem = {
       title: "Daily",
       path: ["1. Daily"],
@@ -331,9 +331,9 @@ describe("placeImportItems: a record drawn out of a note is named by its file", 
         },
         {
           op: "create_relation",
-          type: "references",
-          sourceRef: "src0",
-          targetRef: "e0",
+          type: "derived_from",
+          sourceRef: "e0",
+          targetRef: "src0",
         },
       ],
       items: [note],

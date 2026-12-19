@@ -14,16 +14,25 @@
  *    transaction claims it; a "not yet" re-checks it later; a claim that ran
  *    out on an unmet fact is released). It does not end: no event.
  *
- * Every change appends its durable `wait.*` event (`WAIT_EVENT_TYPES`) in the
+ * Every change OWES its durable `wait.*` fact (`WAIT_EVENT_TYPES`) in the
  * SAME transaction as the row: a Wait's history cannot be lost after its
- * change commits, nor written for a change that rolled back. The event is a
- * raw append to `events` with no fan-out, the path the api's `logEvent`
- * takes (this package cannot import it); the plan's `oweEvent` door replaces
- * it once it exists.
+ * change commits, nor written for a change that rolled back. The fact goes
+ * through the outbox door (`oweEvent`, delivery "log": the catalog keeps
+ * `wait.*` logged), INJECTED like the message facts' door: @synap/events
+ * registers `WAIT_FACT_DOOR` at module load ({@link registerWaitFactDoor}),
+ * because this package cannot import it. Its delivery appends the ONE
+ * `events` row through the shared repository (its hooks see it), under the
+ * id this door returns as `eventId`. It is NOT delivered inline: the door
+ * often runs inside its caller's transaction (a savepoint), which may still
+ * be open, so the outbox sweeper delivers it within a minute or two (as
+ * `setSessionStatus` leaves its transitions). With NO door registered (a
+ * process that never imports @synap/events), the change appends its `events`
+ * row directly in the same transaction, as before the door.
  *
  * Nothing calls this door yet (W1): W2 moves holds onto it.
  */
 import { randomUUID } from "node:crypto";
+import { createLogger } from "@synap-core/core";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
@@ -38,6 +47,7 @@ import {
   WAIT_EVENT_SUBJECT_TYPE,
   WAIT_EVENT_TYPES,
   isWaitEffect,
+  waitUntilNeedsZone,
   waitUntilOf,
   waitUntilProblem,
   type WaitEffect,
@@ -49,6 +59,7 @@ import {
 import type * as schema from "../../schema/index.js";
 import { events } from "../../schema/events.js";
 import { waits, type WaitRow } from "../../schema/waits.js";
+import { personTimeZone } from "../../utils/person-time-zone.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -155,6 +166,55 @@ export function waitRecordOf(row: WaitRow): WaitRecord {
   };
 }
 
+/**
+ * One Wait change as the fact door owes it: its history row's fields, the
+ * change it records and the id its `events` row is appended under.
+ */
+export interface WaitFact {
+  /** The fact's id: its `events` row's id (the door's `eventId`). */
+  id: string;
+  change: keyof typeof WAIT_EVENT_TYPES;
+  waitId: string;
+  userId: string;
+  workspaceId: string | null;
+  /** The history row's data (`WaitChangedPayload`). */
+  data: Record<string, unknown>;
+  /** When it happened: the `events` row's timestamp. */
+  at: Date;
+  /** The move or run that made it. */
+  cause: TransitionCause | null;
+}
+
+/** A transaction of the one database: a Wait fact is owed INSIDE one. */
+export type WaitFactTx = Tx;
+
+/** The outbox door, injected by @synap/events (`WAIT_FACT_DOOR`). */
+export interface WaitFactDoor {
+  /** Owe the fact in `tx` (one `event_outbox` row, delivery "log"). Throws on failure. */
+  owe(tx: WaitFactTx, fact: WaitFact): Promise<unknown>;
+}
+
+let waitFactDoor: WaitFactDoor | null = null;
+
+const logger = createLogger({ module: "waits-service" });
+
+/** The direct-append fallback is said once per process, never per change. */
+let warnedDirectFallback = false;
+
+function warnDirectFallbackOnce(change: keyof typeof WAIT_EVENT_TYPES): void {
+  if (warnedDirectFallback) return;
+  warnedDirectFallback = true;
+  logger.warn(
+    { change },
+    "no Wait fact door registered (@synap/events never loaded): Wait history is appended to events directly, not owed through the outbox"
+  );
+}
+
+/** Wired at module load by @synap/events (`owed-events.ts`). Last registration wins. */
+export function registerWaitFactDoor(next: WaitFactDoor | null): void {
+  waitFactDoor = next;
+}
+
 /** The `events` row of a Wait change, without its type (one literal per call below). */
 function waitEventRow(wait: WaitRecord, at: Date, id: string) {
   return {
@@ -182,19 +242,35 @@ function waitEventRow(wait: WaitRecord, at: Date, id: string) {
 }
 
 /**
- * Append one Wait change to the history, in the caller's transaction. ONE
+ * Record one Wait change in the history, in the caller's transaction: owed
+ * through the registered fact door, else (no door) appended directly. A
+ * failed owe throws, and rolls the change back with it. Without a door, ONE
  * literal type per insert (`WAIT_EVENT_TYPES.<change>`), not a variable: the
  * tripwire `emitted-types-catalogued` (@synap/api) reads each type from its
  * call site and requires it in the fact catalog (`wait.created` ... `wait.superseded`).
  */
 async function appendWaitEvent(
-  tx: Pick<Tx, "insert">,
+  tx: Tx,
   change: keyof typeof WAIT_EVENT_TYPES,
   wait: WaitRecord,
   at: Date
 ): Promise<string> {
   const id = randomUUID();
   const row = waitEventRow(wait, at, id);
+  if (waitFactDoor) {
+    await waitFactDoor.owe(tx, {
+      id,
+      change,
+      waitId: wait.id,
+      userId: row.userId,
+      workspaceId: row.workspaceId,
+      data: row.data,
+      at,
+      cause: wait.cause,
+    });
+    return id;
+  }
+  warnDirectFallbackOnce(change);
   switch (change) {
     case "created":
       await tx
@@ -225,6 +301,20 @@ async function appendWaitEvent(
   return id;
 }
 
+/**
+ * The owner's zone when reading `until` needs it (THE ONE DATE RULE,
+ * `waitUntilNeedsZone`: a whole day, or a time with no offset), else
+ * undefined (an instant with its offset or a fact needs none; nothing is
+ * read).
+ */
+async function calendarDayZoneOf(
+  db: WaitsExecutor,
+  input: Pick<CreateWaitInput, "until" | "userId">
+): Promise<string | undefined> {
+  if (!waitUntilNeedsZone(input.until)) return undefined;
+  return personTimeZone(db, input.userId);
+}
+
 /** NULL-safe equality (`IS NOT DISTINCT FROM`), as the unique index compares. */
 function sameAs(column: AnyPgColumn, value: string | null) {
   return value == null ? isNull(column) : eq(column, value);
@@ -242,7 +332,14 @@ export async function createWait(
 ): Promise<CreateWaitResult> {
   const problem = createWaitProblem(input);
   if (problem) return { status: "invalid", message: problem };
-  const until = waitUntilOf(input.until, { timeZone: input.timeZone });
+  // A calendar day is due at its START in the OWNER's zone (plan decision
+  // W5): a door that names no zone gets the owner's, read here, so the due
+  // time (`untilAt`) and the evaluator (which reads the same zone) agree.
+  const timeZone =
+    input.timeZone !== undefined
+      ? input.timeZone
+      : await calendarDayZoneOf(db, input);
+  const until = waitUntilOf(input.until, { timeZone });
   if (!until) {
     return { status: "invalid", message: "wait.until names nothing." };
   }

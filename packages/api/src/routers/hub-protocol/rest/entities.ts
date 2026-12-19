@@ -140,6 +140,10 @@ import { canWrite, userPrincipal } from "../../../access/door.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import {
+  limitEnhanceOfError,
+  recordLimit,
+} from "../../../services/access-requests/limit-enhance.js";
+import {
   moveHoldArgs,
   moveHoldInputShape,
 } from "../../../services/lifecycle/hold-input.js";
@@ -901,8 +905,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         content: { "application/json": { schema: TimeWindowSchema } },
       },
       400: {
-        description:
-          "No scope, a malformed date, or a window that is inverted or over 93 days.",
+        description: `No scope, a malformed date, or a window that is inverted or over ${TIME_READ_CAPS.dated.wideDays} days.`,
         content: { "application/json": { schema: ErrorSchema } },
       },
       401: {
@@ -3840,6 +3843,13 @@ export function registerEntitiesRoutes(app: HubHono): void {
   // check wins at a given cursor depth. If you need this exact extended
   // mapping elsewhere, import THIS function — don't write a third copy.
   const facetErrorStatus = (err: unknown): 400 | 403 | 404 | 409 | 500 => {
+    // A LIMIT (the database's "no such profile", raw or mapped) is recorded
+    // under the words these routes answer with (`err.message`), so the Hub's
+    // limit middleware adds its marketplace offer (`enhance`) to the body:
+    // the facet doors map a raw ProfileNotFoundError without
+    // `mapDbErrorToTRPC`, which records it on every other door.
+    const enhance = limitEnhanceOfError(err);
+    if (enhance && err instanceof Error) recordLimit(err.message, enhance);
     // Walk the cause chain: createCaller wraps a thrown domain error in
     // TRPCError{code:'INTERNAL_SERVER_ERROR', cause: <domain error>}, so the
     // meaningful `.code`/`.name` may sit one or two levels down (verified

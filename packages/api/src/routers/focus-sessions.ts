@@ -10,6 +10,7 @@ import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { z } from "zod";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
+import { SESSION_START_PROPOSED } from "@synap-core/types/cell-bridge";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
 import {
   and,
@@ -1988,6 +1989,33 @@ export const focusSessionsRouter = router({
     }),
 
   /**
+   * What a session's ROOM shows of its work (lane E of the channel wave,
+   * founder 16 Dec 2026; the frame read `sessions.room`, frame contract 49):
+   * the cards of the session the ONE channel `channelId` belongs to
+   * (`roomCards`: a plan to approve, its child work, its results, its other
+   * proposals), read on the viewer's floor (the channel's rule, then the
+   * session's). A channel the viewer may not read, or whose session they may
+   * not read, is NOT_FOUND; a channel that is no session's room answers
+   * `sessionId: null` and no cards. A section that failed to read is in
+   * `cards.unavailable`, never "no cards".
+   */
+  room: protectedProcedure
+    .input(z.object({ channelId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const { readSessionRoom } =
+        await import("../services/focus-sessions/session-room-read.js");
+      return readSessionRoom(
+        {
+          userId: requireUserId(ctx.userId),
+          agentUserId: ctx.agentUserId,
+          isHubProtocol: ctx.isHubProtocol,
+          roster: rosterReadFor(ctx),
+        },
+        input.channelId
+      );
+    }),
+
+  /**
    * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
    * contract 23): the stored slot (its answer included), the asker and the
    * viewer's role, what `getLean` leaves out and an ask card draws from
@@ -2291,9 +2319,32 @@ export const focusSessionsRouter = router({
          * `deduped: true`.
          */
         forceCreate: z.boolean().optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 39: a command bar drawn by a
+         * renderer cell starts work), as pod admin's frame host stamps it:
+         * an IDENTITY, never a trust claim. Its trust is resolved below from
+         * the pod's own rows (`resolveViewTrust`) and handed to the gate as
+         * the issuer: a view that cannot be proven trusted files a proposal.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // A framed view's start: its trust from the pod's own rows.
+      const issuer = input.viewContext
+        ? await (
+            await import("../services/view-trust-service.js")
+          ).resolveViewTrust(
+            input.viewContext,
+            ctx.userId,
+            input.workspaceId ?? null
+          )
+        : undefined;
       // The subject floor (an entity the caller cannot see → NOT_FOUND) lives
       // in `createFocusSession`, for every start door.
       // ONE create door (`createFocusSession`): the bare insert this replaced
@@ -2321,9 +2372,21 @@ export const focusSessionsRouter = router({
         blockedBySessionIds: input.blockedBySessionIds ?? [],
         targets: input.targets,
         forceCreate: input.forceCreate,
+        ...(issuer ? { issuer } : {}),
       });
       if (result.status === "proposed") {
-        throw new TRPCError({ code: "FORBIDDEN", message: result.message });
+        // Not started: it waits for review. The request it filed rides the
+        // error (`data.pendingProposalId`, `data.reasonCode`), so a caller
+        // (a frame host's `start_session`) says "sent for review" with its
+        // door, never "refused".
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: result.message,
+          cause: {
+            reasonCode: SESSION_START_PROPOSED,
+            pendingProposalId: result.proposalId,
+          },
+        });
       }
       if (result.status === "deduped") {
         // The EXISTING session — flagged, never silent. The row's own `status`

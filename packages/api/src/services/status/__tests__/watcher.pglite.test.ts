@@ -138,6 +138,7 @@ import { WORK_CLOCK } from "@synap-core/types/work-clock";
 import { runStatusWatcher, signalWords } from "../watcher.js";
 import { signalsRouter } from "../../../routers/signals.js";
 import { listSessionChanges } from "../../focus-sessions/session-changes.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const ME = "user-me";
 const AGENT = "user-agent";
@@ -313,6 +314,8 @@ beforeAll(async () => {
       await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, email, user_type, timezone) values
        ($1, 'Me', 'me@x.io', 'human', 'UTC'),
@@ -553,10 +556,11 @@ describe("the status watcher", () => {
   it("pushes only fresh news: a signal that began over a day ago lands in-app only", async () => {
     // Only the approaching invoices began within the day (their window
     // opened under a day ago); the late, stuck and review-due ones are
-    // backlog. (Invoice 107's words count days by its own date, in UTC.)
+    // backlog. (Invoice 107's words count days in its OWNER's day: written
+    // as day 4 at 01:00 +14:00, it falls due on day 3 of a UTC owner.)
     expect(h.pushes.map((p) => p.title).sort()).toEqual([
       "Invoice 102 is due in 2 days",
-      "Invoice 107 is due in 4 days",
+      "Invoice 107 is due in 3 days",
     ]);
     const rows = await q<{ n: number }>(
       `select count(*)::int as n from notifications where type like '%.signal' and status = 'unread'`
@@ -694,6 +698,29 @@ describe("signalWords", () => {
     expect(due("2026-10-29")).toBe("Invoice 102 is due today");
     expect(due("2026-10-30")).toBe("Invoice 102 is due tomorrow");
     expect(due("2026-10-31")).toBe("Invoice 102 is due in 2 days");
+  });
+
+  it("approaching counts days in the owner's zone, not UTC's", () => {
+    // 29 Oct 23:30 UTC is already 30 Oct in Paris (UTC+1 after 25 Oct).
+    const late = new Date("2026-10-29T23:30:00.000Z");
+    const due = (date: string, timeZone?: string) =>
+      signalWords(
+        {
+          signal: "approaching",
+          statusLabel: "Sent",
+          facts: { property: "dueDate", date },
+          timeZone,
+        },
+        "Invoice 102",
+        late
+      ).headline;
+    expect(due("2026-10-30")).toBe("Invoice 102 is due tomorrow");
+    expect(due("2026-10-30", "Europe/Paris")).toBe("Invoice 102 is due today");
+    // A timestamp falls on the owner's local day: 30 Oct 23:30 in Paris.
+    expect(due("2026-10-30T22:30:00.000Z")).toBe("Invoice 102 is due tomorrow");
+    expect(due("2026-10-30T22:30:00.000Z", "Europe/Paris")).toBe(
+      "Invoice 102 is due today"
+    );
   });
 
   it("stuck: one day is a day", () => {

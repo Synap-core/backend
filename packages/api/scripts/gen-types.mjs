@@ -4,6 +4,7 @@ import { writeFileSync, readFileSync } from "fs";
 
 import { sortStringLiteralUnions } from "./sort-literal-unions.mjs";
 import { schemaHashOf } from "./schema-hash.mjs";
+import { nodeOptionsWithHeap } from "./heap-options.mjs";
 import { sortTypeLiteralMembers } from "./sort-type-members.mjs";
 
 const ROOT_DIR = resolve(".");
@@ -23,13 +24,18 @@ try {
   // Generate types
   // --no-check: Skip type checking for speed (we assume build passed)
   // --project: Use api's tsconfig
-  // NODE_OPTIONS: 4 GB heap to avoid SIGSEGV in memory-constrained environments (Docker)
+  // NODE_OPTIONS: an existing --max-old-space-size (CI sets 8192 on a 16 GB
+  // runner) is honoured; else 6144 MB, the same default as the typecheck
+  // script, to avoid SIGSEGV in memory-constrained environments (Docker).
   execSync(
     `npx dts-bundle-generator -o "${OUTPUT_FILE}" --project tsconfig.gen-types.json --no-check "${ENTRY_FILE}"`,
     {
       stdio: "inherit",
       cwd: ROOT_DIR,
-      env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096" },
+      env: {
+        ...process.env,
+        NODE_OPTIONS: nodeOptionsWithHeap(process.env.NODE_OPTIONS),
+      },
     }
   );
 

@@ -50,6 +50,7 @@ import { links } from "../schema/links.js";
 import { waits } from "../schema/waits.js";
 import { eventOutbox } from "../schema/event-outbox.js";
 import { writeReceipts } from "../schema/write-receipts.js";
+import { connectionSyncState } from "../schema/connection-sync-state.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -1185,6 +1186,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "user_preferences",
     column: "orchestrator_agent_id",
     addedBy: "0534_orchestrator_pointer.sql",
+  },
+  // The person's "agents may push to GitHub" grant (0539). The github-pass
+  // door reads it on every pass, so a missing column 500s every agent push.
+  {
+    table: "user_preferences",
+    column: "agent_github_push",
+    addedBy: "0539_agent_github_push.sql",
   },
   // A webhook subscription's creating key (0335). Every delivery selects it
   // to decide liveness + grant, so a missing column stops every webhook.
@@ -2604,6 +2612,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "parked_at",
     addedBy: "0502_event_outbox.sql",
   },
+  // The events log's projections (0548, design 4bf699b6 L1). Absence means
+  // every insert into `events` fails (its triggers write them), and the
+  // release, watcher and liveness reads that join them fail.
+  {
+    table: "repo_state",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "subject_key",
+    addedBy: "0548_event_projections.sql",
+  },
   // The scheduled jobs' run ledger (0532). Absence never fails a job (the
   // write is best-effort and logged), but the pod health tick then cannot
   // say that a scheduled job keeps failing.
@@ -2629,6 +2655,31 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "write_receipts",
     column: "response_body",
     addedBy: "0531_write_receipts.sql",
+  },
+  // A timed-out write's operation (0543). Absence means every `pending`
+  // answer's record fails to write (logged), so its retry runs again.
+  {
+    table: "write_receipts",
+    column: "operation_id",
+    addedBy: "0543_write_receipts_operations.sql",
+  },
+  {
+    table: "write_receipts",
+    column: "delivered_at",
+    addedBy: "0543_write_receipts_operations.sql",
+  },
+  // Connection sync state (0547): each person's sync run state and intake
+  // rules, off the shared provider tool row. Absence means every sync run
+  // fails at its lease (42P01) and the intake-rule doors fail.
+  {
+    table: "connection_sync_state",
+    column: "state",
+    addedBy: "0547_connection_sync_state.sql",
+  },
+  {
+    table: "connection_sync_state",
+    column: "intake",
+    addedBy: "0547_connection_sync_state.sql",
   },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
@@ -2685,6 +2736,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "launched_by",
     addedBy: "0497_session_runners_run_end.sql",
   },
+  // Why the run ended as it did (0537). Absence means every runner stamp
+  // fails (its insert names `verdict_reason`) and the runners read 42703s.
+  {
+    table: "session_runners",
+    column: "verdict_reason",
+    addedBy: "0537_session_runners_verdict_reason.sql",
+  },
   // The run fence (0510). Absence means every runner stamp fails (its insert
   // names `run_epoch`), the liveness rule 42703s on `fenced_at`, and a
   // replaced run's writes are never refused.
@@ -2714,6 +2772,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_runners",
     column: "fenced_by_agent_id",
     addedBy: "0538_session_runners_fence_actor.sql",
+  },
+  // A provider's transcription model (0541). Absence means every
+  // `db.query.aiProviders` read 42703s: the provider list, the push to the
+  // IS and the chat model picker.
+  {
+    table: "ai_providers",
+    column: "transcription_model",
+    addedBy: "0541_ai_providers_transcription_model.sql",
   },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).
@@ -3818,8 +3884,8 @@ const REQUIRED_INDEX_TABLES = [
   // baseline or a numbered migration (`migrations-0427.pglite.test.ts` checks
   // every declared name has a CREATE statement).
   focusSessions,
-  // Links (0495): `idx_links_unique_edge` IS "one edge per pair"; every
-  // idempotent link insert conflicts on it. Partial from L2; see
+  // Links (0495): `idx_links_unique_edge` IS "one active edge per pair";
+  // every idempotent link insert conflicts on it. Partial since 0535; see
   // `LINK_UNIQUE_EDGE_CONFLICT`.
   links,
   // Waits (0499): `uq_waits_waiting` IS "one waiting Wait per subject, part
@@ -3834,6 +3900,9 @@ const REQUIRED_INDEX_TABLES = [
   // principal, door, key and request"; the claim conflicts on it. The purge
   // reads `write_receipts_created_at_idx`.
   writeReceipts,
+  // Connection sync state (0547): the owner reads (a disconnect's clear, a
+  // connection's feed) look rows up by `connection_sync_state_connection_idx`.
+  connectionSyncState,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

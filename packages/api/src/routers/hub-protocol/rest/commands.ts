@@ -2,12 +2,13 @@
  * Hub Protocol REST — commands (list/get + secured /commands/execute runner)
  */
 
+import { randomUUID } from "crypto";
 import { realpathSync, existsSync } from "fs";
 import { resolve as resolvePath } from "path";
 
 import { z } from "@hono/zod-openapi";
 import { getConfinedWorkspace } from "../confine-workspace.js";
-import { intelligenceCommands, asc, eq } from "@synap/database";
+import { db, intelligenceCommands, asc, eq } from "@synap/database";
 
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -369,7 +370,7 @@ export function registerCommandsRoutes(app: HubHono): void {
     try {
       const { checkPermissionOrPropose, proposedMessageFor } =
         await import("../../../utils/permission-check.js");
-      const { emitSideEffects } = await import("@synap/events");
+      const { dispatchOwed, oweEvent } = await import("@synap/events");
 
       // Permission check — goes through proposal system
       const permResult = await checkPermissionOrPropose({
@@ -446,22 +447,37 @@ export function registerCommandsRoutes(app: HubHono): void {
       stdout = redactSecrets(stdout);
       stderr = redactSecrets(stderr);
 
-      // Emit side effects — triggers automation chain
+      // OWED (durable events E-δ1): the command ran, so its fact is owed in
+      // its own short transaction and delivered (automations, webhooks),
+      // never fired and forgotten. A failed owe is said loudly but never
+      // fails the answer: the command already ran, and a retry would run it
+      // again.
       if (workspaceId) {
-        void emitSideEffects({
-          subjectType: "command",
-          action: "execute",
-          subjectId: `cmd-${Date.now()}`,
-          userId,
-          workspaceId,
-          data: {
-            command,
-            workingDir,
-            exitCode,
-            reason,
-            stdoutPreview: stdout.slice(0, 500),
-          },
-        });
+        try {
+          const owed = await db.transaction((tx) =>
+            oweEvent(tx, {
+              subjectType: "command",
+              action: "execute",
+              subjectId: randomUUID(),
+              userId,
+              workspaceId,
+              data: {
+                command,
+                workingDir,
+                exitCode,
+                reason,
+                stdoutPreview: stdout.slice(0, 500),
+              },
+              delivery: "full",
+            })
+          );
+          await dispatchOwed(owed);
+        } catch (oweErr) {
+          logger.error(
+            { err: oweErr, workspaceId },
+            "commands.execute: the executed command's fact could not be owed"
+          );
+        }
       }
 
       return c.json({

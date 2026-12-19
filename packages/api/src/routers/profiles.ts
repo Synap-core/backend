@@ -1123,6 +1123,26 @@ export const profilesRouter = router({
             openAfterCreate: z.boolean().optional(),
             attachOutputs: z.boolean().optional(),
             directives: z.array(z.string()).optional(),
+            // An AI's near-twin of a record of this kind (decision a74280cf):
+            // read by the duplicate door through `readNearTwinPosture`.
+            nearTwin: z
+              .object({
+                refuseAt: z.number().gt(0).lte(1),
+                adviseAt: z.number().gt(0).lte(1),
+                logFrom: z.number().gt(0).lte(1).optional(),
+                refuseOntoCategories: z.array(z.string()).optional(),
+                bodyChars: z.number().int().min(0).max(5000).optional(),
+                appendTo: z
+                  .object({
+                    property: z.string().min(1),
+                    maxChars: z.number().int().positive(),
+                  })
+                  .optional(),
+              })
+              .refine((n) => n.adviseAt <= n.refuseAt, {
+                message: "adviseAt must not be above refuseAt",
+              })
+              .optional(),
           })
           .nullable()
           .optional(),

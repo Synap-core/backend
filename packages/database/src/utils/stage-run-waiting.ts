@@ -38,7 +38,8 @@ export function stageRunWaitsWhere(sessionId: AnyPgColumn | SQL): SQL {
  *   - a LIVE runner row of that agent on that session (THE runner rule,
  *     `runnerLiveSql`); or
  *   - the agent is reached by DISPATCH through a binding that can be used:
- *     exactly one `dispatched_via` edge, to a tool that exists, is an
+ *     exactly one LIVE `dispatched_via` edge (a rebind releases the old
+ *     one, L7a), to a tool that exists, is an
  *     `external` / `external-agent` tool and is not inactive. Its provider
  *     works the step and writes no runner row. The SQL reading of
  *     `resolveAgentBinding`'s health (@synap/api `agent-binding.ts`, which
@@ -69,7 +70,9 @@ export function stageRunAgentLiveWhere(sessionId: AnyPgColumn | SQL): SQL {
             WHERE ssr_bind.from_type = 'participant'
               AND ssr_bind.from_id = ssr.runner_agent_user_id
               AND ssr_bind.to_type = 'tool'
-              AND ssr_bind.link_type = 'dispatched_via') = 1
+              AND ssr_bind.link_type = 'dispatched_via'
+              AND ssr_bind.state = 'active'
+              AND ssr_bind.replaced_by_link_id IS NULL) = 1
           AND EXISTS (
             SELECT 1 FROM links ssr_bind
             JOIN tools ssr_tool ON ssr_tool.id::text = ssr_bind.to_id
@@ -77,6 +80,8 @@ export function stageRunAgentLiveWhere(sessionId: AnyPgColumn | SQL): SQL {
               AND ssr_bind.from_id = ssr.runner_agent_user_id
               AND ssr_bind.to_type = 'tool'
               AND ssr_bind.link_type = 'dispatched_via'
+              AND ssr_bind.state = 'active'
+              AND ssr_bind.replaced_by_link_id IS NULL
               AND ssr_tool.kind = 'external'
               AND ssr_tool.executor = 'external-agent'
               AND coalesce(nullif(ssr_tool.status, ''), 'active') = 'active'

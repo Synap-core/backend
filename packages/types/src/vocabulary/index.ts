@@ -60,6 +60,7 @@ import type { WaitKind } from "../units/wait-kind.js";
 import type { ProcessStepRunnerKind } from "../processes/steps.js";
 import type { DeviceStatus } from "../device-manifest/index.js";
 import type { CliUpdateRefusal } from "../host-jobs/index.js";
+import type { RunEndResult } from "../run-activity/live.js";
 import type { ProcessNeed } from "../processes/read.js";
 import { canonicalNeedSlug, parseNeedRef } from "../needs/index.js";
 import type {
@@ -2052,6 +2053,12 @@ const STATUS_LABEL_ROWS = {
   moving: "Moving",
   unvalidated_bet: "Not validated",
   validated: "Validated",
+  // How a session's worker run ENDED, as a person reads it: what it left
+  // behind (`runEndResult`, `run-activity/live.ts`; finding 6a5973e9). Keyed
+  // `run_<result>` so a run's end never reads as the session's own status.
+  run_delivered: "Ended: delivered",
+  run_blocked: "Ended: blocked",
+  run_no_result: "Ended: no result",
 } satisfies Readonly<Record<string, string>>;
 
 export const STATUS_LABELS: Readonly<Record<string, string>> =
@@ -4169,6 +4176,31 @@ export function resolveWorkProtocolLabel(
 }
 
 /**
+ * The person's "my orchestrator may hand work without asking" switch for one
+ * space, as the ONE sentence a surface shows beside it (`enabled` = the
+ * switch). `who` is the orchestrator's name (Synap AI by default).
+ */
+export function resolveOrchestratorHandOffLine(p: {
+  enabled: boolean;
+  who: string;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  return p.enabled
+    ? t("vocabulary.orchestratorHandOff.on", { who: p.who })
+    : t("vocabulary.orchestratorHandOff.off", { who: p.who });
+}
+
+/** Why the switch refused a caller: only the person sets it. */
+export function resolveOrchestratorHandOffPersonOnlyLine(opts?: {
+  locale?: Locale;
+}): string {
+  return sentences(catalogLocaleOf(opts?.locale))(
+    "vocabulary.orchestratorHandOff.personOnly"
+  );
+}
+
+/**
  * A route refusal as the ONE sentence a person (or the AI relaying it)
  * reads. `who` is the agent's name. For `wrong_work`, `work` is the
  * session's protocol and `takes` what the agent may be handed
@@ -4274,6 +4306,23 @@ export function resolveHandedToLabel(
 ): string {
   const name = displayName?.trim() || humanizeToken(agentType);
   return sentences(catalogLocaleOf(locale))("vocabulary.handedTo", { name });
+}
+
+/**
+ * How a session's worker run ENDED, in words (`SessionLiveEnd`, the packet's
+ * and the status read's `live.ended`): "Ended: blocked (<reason>)" when the
+ * run gave its reason (0537), else its status row ("Ended: blocked",
+ * `run_<result>`). The reason is content: shown as the run wrote it, never
+ * translated.
+ */
+export function resolveRunEndLabel(
+  end: { result: RunEndResult; reason?: string | null },
+  locale?: Locale
+): string {
+  const reason = end.reason?.trim();
+  if (!reason) return resolveStatusLabel(`run_${end.result}`, locale);
+  const key = `vocabulary.runEnded.${end.result}.reason` as const;
+  return sentences(catalogLocaleOf(locale))(key, { reason });
 }
 
 /** A person's (or their orchestrator's) act on a session's running agent. */
@@ -4574,6 +4623,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "agent-schema-definition": "Defining a new kind",
     "agent-structure-write": "Changing how the pod works",
     "destructive-actions-hard-floor": "Destructive actions always ask",
+    "irreversible-act": "Can't be undone, always asks",
     "user-observation-inference": "An inference about a person",
     "per-capability-governance": "The tool's own setting",
     "agent-owned-workspace-destructive": "Destructive in an agent's space",

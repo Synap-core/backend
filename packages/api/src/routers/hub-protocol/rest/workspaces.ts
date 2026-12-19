@@ -42,7 +42,8 @@ import {
   templateInstallWire,
   templateStateWire,
 } from "../../../services/template-health.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed } from "@synap/events";
+import { purgeWorkspaceOwingFacts } from "../../../services/workspace-purge.js";
 import { storage } from "@synap/storage";
 
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
@@ -1246,17 +1247,13 @@ export function registerWorkspacesRoutes(app: HubHono): void {
     }
 
     try {
-      const dbConn = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
-
-      // Hard-purge workspace-scoped rows in a tx (returns storageKeys + ids for
-      // post-commit cleanup), then delete the workspace row.
-      const purged = await workspaceRepo.purgeWorkspaceData(workspaceId);
-      await workspaceRepo.delete(workspaceId, userId);
+      // Hard-purge workspace-scoped rows and delete the workspace row in ONE
+      // transaction, owing the facts of what went (returns storageKeys + ids
+      // for post-commit cleanup).
+      const { purged, owed } = await purgeWorkspaceOwingFacts({
+        workspaceId,
+        userId,
+      });
 
       // Post-commit, best-effort cleanup of out-of-DB state (never block delete).
       let blobsDeleted = 0;
@@ -1271,25 +1268,9 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           );
         }
       }
-      // De-index removed entities + documents from Typesense.
-      for (const id of purged.entityIds) {
-        void emitSideEffects({
-          subjectType: "entity",
-          action: "delete",
-          subjectId: id,
-          userId,
-          workspaceId,
-        });
-      }
-      for (const id of purged.documentIds) {
-        void emitSideEffects({
-          subjectType: "document",
-          action: "delete",
-          subjectId: id,
-          userId,
-          workspaceId,
-        });
-      }
+      // De-index the removed entities and documents, and the space's own
+      // delete: the owed facts' delivery (never throws).
+      await dispatchOwed(owed);
 
       logger.warn(
         {
@@ -1858,11 +1839,14 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           dryRun.agentUserId ??
           (c.get("agentUserId") as string | undefined) ??
           null,
+        userId,
       });
 
       if (dryRun.agentUserId && dryRun.subjectType && dryRun.action) {
         const { dryRunAgentGovernanceDecision } =
           await import("@synap/database/agent-governance");
+        const { orchestratorProof } =
+          await import("../../../services/agent-dispatch/orchestrator.js");
         const verdict = await dryRunAgentGovernanceDecision({
           db,
           agentUserId: dryRun.agentUserId,
@@ -1871,6 +1855,8 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           action: dryRun.action,
           profileSlug: dryRun.profileSlug,
           door: dryRun.door ?? "chat",
+          // The preview reads the person's orchestrator switch as the gate does.
+          orchestratorOf: await orchestratorProof(userId, dryRun.agentUserId),
         });
         return c.json({ ...policy, verdict });
       }

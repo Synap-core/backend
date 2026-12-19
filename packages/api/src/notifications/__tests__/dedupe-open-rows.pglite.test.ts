@@ -55,6 +55,14 @@ vi.mock("@synap/events", async (importOriginal) => {
     emitSideEffects: async (e: Record<string, unknown>) => {
       h.emitted.push(e);
     },
+    // The notification's fact is owed in its transaction (E-β2): stubbed here.
+    oweEvent: async () => ({
+      id: crypto.randomUUID(),
+      at: new Date(),
+      type: "notification.created.completed",
+      duplicate: false,
+    }),
+    dispatchOwed: async () => 0,
   };
 });
 

@@ -84,6 +84,7 @@ import {
   cellBridgeReadRefusal,
   isCellBridgeReadOp,
   pickBridgeParams,
+  frameAsksPodLens,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "./read-ops.js";
@@ -102,6 +103,7 @@ import {
   type CellFrameErrorReason,
 } from "./messages.js";
 import type { CellFrameInitContext } from "./module-frame.js";
+import { CELL_BRIDGE_CONTRACT_VERSION } from "./contract-version.js";
 import { parseFrameHotkey, type FrameHotkey } from "./frame-hotkeys.js";
 import { CELL_FRAME_PROPOSED_WRITE_REFUSED } from "./proposed-input.js";
 import {
@@ -161,12 +163,24 @@ export interface CellFrameHostOptions {
    * One allowed read, as the viewer. Throws on a failed read. Absent: every
    * read is refused. `load` is this frame load's id and the read's depth
    * (`read-load.ts`), for the host's door to send to the frame read door.
+   * `lens` is passed only when this host lets the frame read pod-wide
+   * (`podLens`) and the frame asked (`frameAsksPodLens`): the host's door
+   * then stamps the frame read door's `podWide`.
    */
   read?: (
     op: CellBridgeReadOp,
     params: Record<string, CellBridgeParamValue>,
-    load: CellBridgeReadLoad
+    load: CellBridgeReadLoad,
+    lens?: { podWide: true }
   ) => Promise<unknown>;
+  /**
+   * This host is the COMMAND BAR slot's (frame contract 39): a frame's
+   * `lens: "pod"` on `find.things` or `search.records` reaches `read` as
+   * `{ podWide: true }`. Absent (every other host): the ask is dropped and
+   * the read stays in the host's lens. The pod still refuses it for any
+   * cell but the command bar's.
+   */
+  podLens?: boolean;
   /**
    * The surface the frame draws, as the host names it (pod admin's
    * `frameSurfaceKey`): named in the read-budget warning. Absent: "a frame".
@@ -314,7 +328,12 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         post({
           type: "synap:init",
           config: {},
-          context: { ...options.init(), sdkVersion: "2" },
+          context: {
+            ...options.init(),
+            sdkVersion: "2",
+            // The contract this host answers (from 48): never the host's own word.
+            hostContract: CELL_BRIDGE_CONTRACT_VERSION,
+          },
         });
         return;
       case "synap:mounted":
@@ -373,7 +392,15 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           return;
         }
         const params = pickBridgeParams(msg.operation, msg.params);
-        const key = cellBridgeReadKey(msg.id, msg.operation, params);
+        // The pod-wide ask is honoured only by the command bar's host.
+        const podWide =
+          options.podLens === true &&
+          frameAsksPodLens(msg.operation, msg.params);
+        const key = cellBridgeReadKey(
+          msg.id,
+          msg.operation,
+          podWide ? { ...params, "~podWide": true } : params
+        );
         // A copy of a read that is running: the read in flight answers it.
         if (running.has(key)) return;
         if (inFlight >= CELL_BRIDGE_MAX_IN_FLIGHT) {
@@ -387,7 +414,11 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         try {
           const data =
             door && measured
-              ? await door(msg.operation, params, measured.load)
+              ? podWide
+                ? await door(msg.operation, params, measured.load, {
+                    podWide: true,
+                  })
+                : await door(msg.operation, params, measured.load)
               : await sample!(msg.operation, params);
           post(cellBridgeAnswer(msg.id, data, msg.operation));
         } catch (err) {

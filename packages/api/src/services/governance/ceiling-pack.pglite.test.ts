@@ -145,6 +145,7 @@ import {
   podMembers,
   projectMembers,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import {
   checkPermissionOrPropose,
@@ -178,6 +179,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
 beforeAll(async () => {
   for (const t of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     proposals,
     users,
     workspaces,

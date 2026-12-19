@@ -128,6 +128,15 @@ export interface EntityUpsertResult {
   entity: Entity;
   /** 'created' = new entity. 'updated' = same externalId seen before. 'matched' = cross-source signal match. */
   action: "created" | "updated" | "matched";
+  /**
+   * Whether this call WROTE anything: always true for `created` and
+   * `matched` (a new link); for `updated` (an exact re-import), only when its
+   * link was patched, a new identity signal was registered or a role was
+   * attached (a role attach is counted as a write whether or not the facet
+   * already existed). A re-read that changed nothing owes no event (Sources
+   * wave 9783abbc, defect 4).
+   */
+  changed: boolean;
 }
 
 /** nangoConnectionId sentinel for non-OAuth imports */
@@ -301,15 +310,24 @@ export class EntityUpsertService {
         ) {
           linkPatch.nangoConnectionId = input.connectionId;
         }
-        if (Object.keys(linkPatch).length > 0) {
+        const linkPatched = Object.keys(linkPatch).length > 0;
+        if (linkPatched) {
           await this.patchLink(existingLink.id, linkPatch);
         }
         // Register any new signals that weren't present before
-        await this.registerSignals(entity.id, normalizedSignals, input.source);
+        const newSignals = await this.registerSignals(
+          entity.id,
+          normalizedSignals,
+          input.source
+        );
         // Kind + Facets: a role payload attaches onto the matched subject.
         if (rolePayload)
           await this.attachRoleOnMatch(entity as Entity, rolePayload, input);
-        return { entity: entity as Entity, action: "updated" };
+        return {
+          entity: entity as Entity,
+          action: "updated",
+          changed: linkPatched || newSignals > 0 || !!rolePayload,
+        };
       }
     }
 
@@ -341,7 +359,7 @@ export class EntityUpsertService {
       // Kind + Facets: a role payload attaches onto the matched subject.
       if (rolePayload)
         await this.attachRoleOnMatch(entity as Entity, rolePayload, input);
-      return { entity: entity as Entity, action: "matched" };
+      return { entity: entity as Entity, action: "matched", changed: true };
     };
 
     // The (source, externalId) pair as a strong `external_id` signal — the key
@@ -446,7 +464,7 @@ export class EntityUpsertService {
       );
     }
 
-    return { entity, action: "created" };
+    return { entity, action: "created", changed: true };
   }
 
   /**
@@ -456,16 +474,23 @@ export class EntityUpsertService {
    * That row is then the connection's link, so the stamp is dropped and the
    * unstamped row stays as it is — an older import's idempotency key, not a
    * second entity — and only the url is patched.
+   *
+   * The first update runs in its own (sub)transaction: inside a caller's
+   * transaction (a connection sync owes each write's event in one) a failed
+   * statement would otherwise abort the whole transaction, and this recovery
+   * could never run.
    */
   private async patchLink(
     linkId: string,
     patch: { url?: string; nangoConnectionId?: string }
   ): Promise<void> {
     try {
-      await this.db
-        .update(entityExternalLinks)
-        .set(patch)
-        .where(eq(entityExternalLinks.id, linkId));
+      await this.db.transaction(async (sp) => {
+        await sp
+          .update(entityExternalLinks)
+          .set(patch)
+          .where(eq(entityExternalLinks.id, linkId));
+      });
     } catch (err) {
       if (!patch.nangoConnectionId || !isUniqueViolation(err)) throw err;
       logger.warn(
@@ -521,16 +546,17 @@ export class EntityUpsertService {
     });
   }
 
+  /** How many signals were new (the one door's count; 0 when none). */
   private async registerSignals(
     entityId: string,
     signals: { type: string; value: string }[],
     source: string
-  ): Promise<void> {
+  ): Promise<number> {
     // Delegate to the ONE signal write door (normalize + onConflictDoNothing).
     // onConflictDoNothing: if another entity already owns this signal, skip
     // silently (two contacts sharing an email, family accounts). A future
     // EntityMergeService can surface these as merge proposals.
-    await registerIdentitySignals(this.db, entityId, signals, source);
+    return registerIdentitySignals(this.db, entityId, signals, source);
   }
 }
 

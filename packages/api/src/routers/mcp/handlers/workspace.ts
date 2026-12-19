@@ -19,6 +19,7 @@ import {
   entities,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import type { NearTwinPosture } from "@synap-core/types/profiles/ai-posture";
 import { listProjectsUsingWorkspaces } from "../../../utils/project-workspace.js";
 import { setProjectWorkspaceMembershipGoverned } from "../../../services/projects/project-workspace-membership.js";
 import { projectToSuitePackageDefinition } from "../../../services/project-to-suite-package-definition.js";
@@ -43,7 +44,7 @@ import {
   archiveWorkspaceDoor,
   fileIntoProjectDoor,
   grantProfileAccessDoor,
-  movePlaybooksDoor,
+  moveObjectsDoor,
   shareWithSpaceDoor,
   moveEntitiesDoor,
   renameWorkspaceDoor,
@@ -1077,18 +1078,23 @@ export const workspaceHandlers = {
     requireScope(apiKeyScopes, "mcp.write", toolName);
     const entityIds = args.entityIds ?? [];
     const playbookIds = args.playbookIds ?? [];
+    const automationIds = args.automationIds ?? [];
     const { workspaceId } = args;
-    // Cross-field: exactly one of the two lists, non-empty.
-    if ((entityIds.length === 0) === (playbookIds.length === 0)) {
+    // Cross-field: exactly one of the three lists, non-empty.
+    const named = [entityIds, playbookIds, automationIds].filter(
+      (ids) => ids.length > 0
+    );
+    if (named.length !== 1) {
       return ok({
         error:
-          "workspaceId and one of entityIds or playbookIds (non-empty) are required",
+          "workspaceId and exactly one of entityIds, playbookIds or automationIds (non-empty) are required",
       });
     }
-    if (playbookIds.length > 0) {
+    if (entityIds.length === 0) {
       return ok(
-        await movePlaybooksDoor(opsActor(ctx), {
-          playbookIds,
+        await moveObjectsDoor(opsActor(ctx), {
+          objectType: playbookIds.length > 0 ? "playbook" : "automation",
+          objectIds: playbookIds.length > 0 ? playbookIds : automationIds,
           workspaceId,
           reasoning: readReasoning(args),
         })
@@ -1166,6 +1172,13 @@ export const workspaceHandlers = {
         scope: args.scope,
         allowedWorkspaceIds: args.allowedWorkspaceIds,
         entityScope: args.entityScope,
+        ...(args.aiPosture !== undefined
+          ? {
+              aiPosture: args.aiPosture as {
+                nearTwin: NearTwinPosture | null;
+              },
+            }
+          : {}),
         workspaceId: args.workspaceId,
         reasoning: readReasoning(args),
       })

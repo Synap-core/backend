@@ -639,5 +639,13 @@ describe("primaryMoveFilled: one filled button on the session page", () => {
     expect(
       primaryMoveFilled({ runIsTheNextMove: true, changeOpen: false })
     ).toBe(false);
+    // Decision 79eb0b7b: an agent's hand-back leads; its answer is the move.
+    expect(
+      primaryMoveFilled({
+        runIsTheNextMove: false,
+        changeOpen: false,
+        handBackOpen: true,
+      })
+    ).toBe(false);
   });
 });

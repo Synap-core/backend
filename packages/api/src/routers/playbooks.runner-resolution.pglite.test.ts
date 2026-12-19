@@ -165,7 +165,7 @@ const lastRun = () =>
   });
 const rosterOf = () =>
   q<{ to_id: string }>(
-    `select to_id from links where link_type = 'assigned_to'`
+    `select to_id from links where link_type = 'assigned_to' and state = 'active'`
   ).then((r) => r.rows);
 
 async function setRunner(runner: unknown, requires: string[] = []) {
@@ -188,12 +188,17 @@ beforeAll(async () => {
     seen.add(name);
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  // The column's default (`state = 'active'`): the fixture's DDL emits
+  // none, and every reader of these links reads live rows only (L7a).
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   expect(seen.size).toBeGreaterThan(50);
   await h.client!.exec(
-    `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
+    `create unique index on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
   );
   await h.client!.exec(
-    `create unique index on links (to_type, to_id, (coalesce(metadata->>'ownerId', ''))) where link_type = 'assigned_to'`
+    `create unique index on links (to_type, to_id, (coalesce(metadata->>'ownerId', ''))) where link_type = 'assigned_to' and state = 'active'`
   );
   await q(
     `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id, agent_role, agent_paused_at) values

@@ -88,13 +88,13 @@ function cteQuery(since?: Date): SQL {
      where focus_sessions.id in (select ny_page.id from ny_page)`;
 }
 
-/** The same facts read per session, by the correlated terms (no clocks). */
+/** The same facts read per session, by the correlated terms from the epoch (every row). */
 function correlatedQuery(): SQL {
   return drizzleSql`
     select focus_sessions.id::text as id,
            ${sessionTurnInFlightSql("focus_sessions")} as in_flight,
-           ${sessionLastAgentActivitySql("focus_sessions")} as activity,
-           ${sessionLastAgentWorkSql("focus_sessions")} as work
+           ${sessionLastAgentActivitySql("focus_sessions", { since: new Date(0) })} as activity,
+           ${sessionLastAgentWorkSql("focus_sessions", { since: new Date(0) })} as work
       from focus_sessions
      where focus_sessions.id in (${idList(ids)})`;
 }
@@ -149,8 +149,6 @@ async function plan(sql: SQL): Promise<PlanNode> {
 /** The grouped passes: the rooms one (by channel), the events one (by session). */
 function groupedPasses(root: PlanNode) {
   const all = nodes(root);
-  // Bounded (`since`), a pass groups a UNION ALL, whose columns the planner
-  // names after its first arm (`ny_ev_eb`, `ny_ev_mb`).
   const pass = (...keys: string[]) =>
     all.filter(
       ({ node }) =>
@@ -162,8 +160,8 @@ function groupedPasses(root: PlanNode) {
     keys: all
       .filter(({ node }) => node["Node Type"] === "Aggregate")
       .map(({ node }) => (node["Group Key"] ?? []).join(",")),
-    rooms: pass("ny_ev_mm.channel_id", "ny_ev_mb.channel_id"),
-    events: pass("ny_ev_ee.session_id", "ny_ev_eb.session_id"),
+    rooms: pass("ny_ev_mm.channel_id"),
+    events: pass("ny_ev_ee.session_id"),
   };
 }
 
@@ -236,8 +234,8 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
         );
       }
       try {
-        // Bounded too (the count's and the page's form, `since`): its two
-        // arms (recent rows, a no-start session's old ones) feed ONE pass.
+        // Bounded too (the count's and the page's form, `since`): ONE pass
+        // each, as unbounded.
         for (const query of [
           pageQuery(),
           cteQuery(),

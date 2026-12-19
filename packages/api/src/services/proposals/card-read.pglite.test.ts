@@ -89,12 +89,12 @@ import { TRPCError } from "@trpc/server";
 import * as schema from "@synap/database/schema";
 import { blockActions } from "@synap-core/types/actions";
 import {
+  proposalCardAnswer,
   proposalEmbedRead,
   proposalRevisionOf,
 } from "@synap-core/types/proposals/card";
 import { proposalsRouter } from "../../routers/proposals.js";
 import { runFrameReadOp } from "../surfaces/frame-read-ops.js";
-import { proposalCardAnswer } from "./card-read.js";
 import type { Context } from "../../types/context.js";
 
 const BASIC =

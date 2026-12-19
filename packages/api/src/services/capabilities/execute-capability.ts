@@ -33,6 +33,10 @@
  */
 
 import {
+  enhanceFor,
+  type LimitEnhance,
+} from "../access-requests/limit-enhance.js";
+import {
   db,
   skills,
   links,
@@ -275,6 +279,10 @@ export type ExecuteCapabilityResult =
       message: string;
       errorClass?: FailureErrorClass;
       providerRef?: string;
+      /** A `rate_limited` provider failure: when it said to try again (ISO). */
+      retryAt?: string;
+      /** A `provider_setup` provider failure: its own fix link (on its domain). */
+      setupUrl?: string;
       /**
        * A builtin verb's own refusal code (`VerbRefusal.code`: `PDF_ENGINE_OFF`,
        * `UNKNOWN_RECIPE`, …) for a program to branch on, as a deny's
@@ -296,7 +304,17 @@ export type ExecuteCapabilityResult =
        */
       repair?: ParameterRepair;
     }
-  | { kind: "not_found"; message: string };
+  | {
+      kind: "not_found";
+      message: string;
+      /**
+       * LIMIT moment: no capability by that name here, so the pod can grow:
+       * search the marketplace and offer the install (`limit-enhance.ts`).
+       * Absent on a not_found that is no limit (no verb named, a broken
+       * installation).
+       */
+      enhance?: LimitEnhance;
+    };
 
 /**
  * Resolve the "where do I fix this" block for a skill that was just refused.
@@ -493,6 +511,38 @@ export interface AutomationRunContext {
   authorAgentUserId?: string | null;
 }
 
+/**
+ * The answer for a capability that does not exist here: a LIMIT, not a dead
+ * end (founder, 17 Dec 2026, "when using the pod, ANY AI gets that logic").
+ * It carries the marketplace offer (`enhance`, `limit-enhance.ts`) for every
+ * door (MCP forwards the outcome, Hub REST its 404 body). A skill named by its
+ * id gives no query (an id is not words), so it gets the search hint only.
+ * The ONE producer of this answer (`limits-carry-enhance` tripwire).
+ */
+export function capabilityNotFound(args: {
+  verbId?: string | null;
+  skillId?: string | null;
+  toolId?: string | null;
+}): { kind: "not_found"; message: string; enhance?: LimitEnhance } {
+  const { verbId, skillId, toolId } = args;
+  const enhance = skillId ? null : enhanceFor("capability", verbId ?? "");
+  return {
+    kind: "not_found",
+    message: `Capability ${
+      skillId ? `skill "${skillId}"` : `verb "${verbId}"`
+    } not found ${
+      !skillId && toolId
+        ? `on tool ${toolId} (a skill of that name may exist, but none requires this tool)`
+        : "in this workspace"
+    }. Search what's available with list_capabilities({query: "…"}). ${
+      enhance
+        ? enhance.suggestion
+        : `If nothing matches, search the marketplace (run_capability verbId "market.search") and offer the install; only if nothing fits, tell the person exactly what is missing.`
+    } Never fabricate a result.`,
+    ...(enhance ? { enhance } : {}),
+  };
+}
+
 export async function executeCapability(input: {
   /** Capability verb = backing skill NAME. One of verbId/skillId required. */
   verbId?: string;
@@ -679,16 +729,7 @@ export async function executeCapability(input: {
     .limit(1);
 
   if (!skillRow) {
-    return {
-      kind: "not_found",
-      message: `Capability ${
-        skillId ? `skill "${skillId}"` : `verb "${verbId}"`
-      } not found ${
-        !skillId && input.toolId
-          ? `on tool ${input.toolId} (a skill of that name may exist, but none requires this tool)`
-          : "in this workspace"
-      }. Search what's available with list_capabilities({query: "…"}); if nothing matches, tell the user exactly what's missing — never fabricate a result.`,
-    };
+    return capabilityNotFound({ verbId, skillId, toolId: input.toolId });
   }
 
   // A builtin's parameter aliases (`device` for `computer`) become the word it
@@ -2262,6 +2303,8 @@ async function runResolvedSkillInner(
       message: string;
       errorClass?: FailureErrorClass;
       providerRef?: string;
+      retryAt?: string;
+      setupUrl?: string;
       /** A builtin verb's own refusal code (`VerbRefusal.code`). */
       reasonCode?: string;
       /** Not sent and waiting: a LinkedIn action its account may not make today. */
@@ -2297,26 +2340,6 @@ async function runResolvedSkillInner(
     }
   );
   if (doNotContact) return doNotContact;
-
-  // A run-time connection pick can't reach a code skill's sandbox (`runSkill`
-  // takes no selector). Rather than SILENTLY running against the capability's
-  // default credential — the wrong account, with no signal — refuse explicitly.
-  // Declarative/provider verbs (below) honor the selector; for a code-backed
-  // verb the user should set the capability's default connection instead.
-  //
-  // Checked before the pod files below, so nothing is minted for a run that
-  // cannot start.
-  if (
-    skill.kind !== "builtin" &&
-    skill.kind !== "declarative" &&
-    (ctx.connectionSelector?.connectionId ||
-      ctx.connectionSelector?.contextObjectId)
-  ) {
-    return {
-      kind: "deny",
-      reason: `Verb "${skill.name}" runs as a code skill and does not support run-time connection selection. Set the capability's default connection instead.`,
-    };
-  }
 
   // POD FILES (plan e7c3c98e): every tier receives the declared file
   // parameters resolved — each file read again as the run's identity, a fresh
@@ -2434,6 +2457,8 @@ async function runResolvedSkillInner(
           errorClass?: FailureErrorClass;
           providerRef?: string;
           held?: HeldSend;
+          retryAt?: string;
+          setupUrl?: string;
         };
         return {
           kind: "error",
@@ -2441,6 +2466,8 @@ async function runResolvedSkillInner(
           errorClass: env.errorClass,
           providerRef: env.providerRef,
           ...(env.held ? { held: env.held } : {}),
+          ...(env.retryAt ? { retryAt: env.retryAt } : {}),
+          ...(env.setupUrl ? { setupUrl: env.setupUrl } : {}),
         };
       }
     }
@@ -2475,6 +2502,12 @@ async function runResolvedSkillInner(
       skillId: skill.id,
       toolIds: await requiredToolIdsOf(skill.id),
     },
+    // A run-time connection pick (a connection sync pinned to its account):
+    // the sandbox's `callProvider` hands it to the dispatcher, which resolves
+    // it per call exactly as for a declarative verb — the selected account or
+    // a refusal, never the capability's default. `runSkill` refuses it where
+    // no sandbox bridge runs (a box script, the IS rollback).
+    connectionSelector: ctx.connectionSelector ?? null,
     // This run's `:bytes` files: their handles resolve in its bridges only.
     ...(filesResolved.podFiles ? { podFiles: filesResolved.podFiles } : {}),
   });

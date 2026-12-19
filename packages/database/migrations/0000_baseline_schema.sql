@@ -3397,6 +3397,7 @@ CREATE TABLE IF NOT EXISTS "user_preferences" (
   "onboarding_step"                   text,
   "home_last_seen_at"                 timestamp with time zone,
   "orchestrator_agent_id"             text,
+  "agent_github_push"                 jsonb,
   "updated_at"                        timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -3412,6 +3413,7 @@ ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_completed" b
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_step" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "home_last_seen_at" timestamp with time zone;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "orchestrator_agent_id" text;
+ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "agent_github_push" jsonb;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
 -- ─── 41. user_entity_state ───────────────────────────────────────────────────
@@ -4704,7 +4706,8 @@ CREATE INDEX IF NOT EXISTS "idx_links_replaced_by"
 CREATE INDEX IF NOT EXISTS "idx_links_from" ON "links" ("from_type", "from_id");
 CREATE INDEX IF NOT EXISTS "idx_links_to"   ON "links" ("to_type", "to_id");
 CREATE INDEX IF NOT EXISTS "idx_links_type" ON "links" ("link_type");
--- Partial from L2; see `LINK_UNIQUE_EDGE_CONFLICT`.
+-- Made partial on active links by 0535 (it runs after this file on a fresh
+-- pod); see `LINK_UNIQUE_EDGE_CONFLICT`.
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"
   ON "links" ("from_type", "from_id", "to_type", "to_id", "link_type");
 
@@ -6245,7 +6248,8 @@ END $$;
 -- stamped by the wait at most once a minute; never on focus_sessions (0277's
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
 -- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher)
--- + 0510 (run fence: epoch, fenced at / by) + 0538 (who fenced it).
+-- + 0510 (run fence: epoch, fenced at / by) + 0537 (verdict reason)
+-- + 0538 (who fenced it).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -6266,6 +6270,7 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "provider"           text,
   "exit_code"          text,
   "verdict"            text,
+  "verdict_reason"     text,
   "launched_by"        text,
   "run_epoch"          integer,
   "fenced_at"          timestamptz,
@@ -7333,6 +7338,30 @@ CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
 CREATE INDEX IF NOT EXISTS "event_outbox_parked_idx"
   ON "event_outbox" ("parked_at") WHERE "parked_at" IS NOT NULL;
 
+-- 0548: the events log's projections (design 4bf699b6, L1): the newest
+-- snapshot per repo and the newest activity per session, POINTERS to their
+-- event, written by triggers on `events` (0548 creates the functions and the
+-- triggers, and backfills). Mirrors 0548_event_projections.sql's tables.
+CREATE TABLE IF NOT EXISTS "repo_state" (
+  "repo"          text        NOT NULL,
+  "user_id"       text        NOT NULL,
+  "workspace_key" text        NOT NULL DEFAULT '',
+  "session_key"   text        NOT NULL DEFAULT '',
+  "event_id"      uuid        NOT NULL,
+  "event_at"      timestamptz NOT NULL,
+  PRIMARY KEY ("repo", "user_id", "workspace_key", "session_key")
+);
+
+CREATE TABLE IF NOT EXISTS "session_activity" (
+  "session_id"    uuid        NOT NULL,
+  "user_id"       text        NOT NULL,
+  "workspace_key" text        NOT NULL DEFAULT '',
+  "subject_key"   text        NOT NULL DEFAULT '',
+  "event_id"      uuid        NOT NULL,
+  "event_at"      timestamptz NOT NULL,
+  PRIMARY KEY ("session_id", "user_id", "workspace_key", "subject_key")
+);
+
 -- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
 -- cannot see `workspaces.system_slug`; ordinary spaces may have several
 -- owners) refuses a second `owner` row in the `pod-admin` system space.
@@ -7407,7 +7436,11 @@ CREATE TABLE IF NOT EXISTS "write_receipts" (
   "response_body"   text,
   "content_type"    text,
   "created_at"      timestamptz NOT NULL DEFAULT now(),
-  "completed_at"    timestamptz
+  "completed_at"    timestamptz,
+  -- 0543: the operation a `pending` answer names, and when a content-keyed
+  -- write's stored answer reached its caller.
+  "operation_id"    uuid,
+  "delivered_at"    timestamptz
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_claim_uq"
@@ -7415,3 +7448,38 @@ CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_claim_uq"
 
 CREATE INDEX IF NOT EXISTS "write_receipts_created_at_idx"
   ON "write_receipts" ("created_at");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_operation_uq"
+  ON "write_receipts" ("operation_id")
+  WHERE "operation_id" IS NOT NULL;
+
+-- 0547: connection_sync_state — one person's sync run state and intake rules
+-- per tool x kind x connection, off the shared provider tool row (finding
+-- b2c546a4). Mirrors 0547_connection_sync_state.sql (its data move is a no-op
+-- on a fresh pod).
+CREATE TABLE IF NOT EXISTS "connection_sync_state" (
+  "tool_id"       uuid NOT NULL,
+  "kind"          text NOT NULL,
+  "connection_id" uuid NOT NULL,
+  "state"         jsonb,
+  "intake"        jsonb,
+  "updated_at"    timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "connection_sync_state_pk" PRIMARY KEY ("tool_id", "kind", "connection_id")
+);
+
+CREATE INDEX IF NOT EXISTS "connection_sync_state_connection_idx"
+  ON "connection_sync_state" ("connection_id");
+
+-- The connection's foreign key, guarded by to_regclass: the migration tests run
+-- slices of the baseline on a partial schema with no secrets table.
+DO $$
+BEGIN
+  IF to_regclass('secrets') IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'connection_sync_state_connection_id_secrets_id_fk'
+  ) THEN
+    ALTER TABLE "connection_sync_state"
+      ADD CONSTRAINT "connection_sync_state_connection_id_secrets_id_fk"
+      FOREIGN KEY ("connection_id") REFERENCES "secrets"("id") ON DELETE CASCADE;
+  END IF;
+END $$;

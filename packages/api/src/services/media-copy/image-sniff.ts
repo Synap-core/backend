@@ -14,12 +14,6 @@ import { INLINE_IMAGE_MIME_TYPES } from "@synap-core/types/presentation";
 
 export type CopiedImageMime = (typeof INLINE_IMAGE_MIME_TYPES)[number];
 
-/** The `Accept` header of an image copy: exactly the inline list. */
-export const COPIED_IMAGE_ACCEPT = `${INLINE_IMAGE_MIME_TYPES.join(",")};q=0.9`;
-
-/** Bytes needed to decide the type (the WebP RIFF header is the longest). */
-export const SNIFF_HEAD_BYTES = 12;
-
 /** The image type the leading bytes prove, or null. */
 export function sniffImageType(head: Uint8Array): CopiedImageMime | null {
   const b = head;
@@ -46,6 +40,55 @@ export function sniffImageType(head: Uint8Array): CopiedImageMime | null {
     return "image/gif";
   if (b.length >= 12 && ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP")
     return "image/webp";
+  return null;
+}
+
+/**
+ * Every image format a file's bytes can prove, beyond the inline raster list:
+ * AVIF and HEIC/HEIF (ISO-BMFF `ftyp` brands) and SVG (markup). An import
+ * decides a file's media type from this, never from its extension: a photo
+ * saved as `.png` that is really an AVIF was sent as `image/png` and refused
+ * by the image model (finding be596c79).
+ */
+export type SniffedImageFormat =
+  | CopiedImageMime
+  | "image/avif"
+  | "image/heic"
+  | "image/heif"
+  | "image/svg+xml";
+
+/** Bytes `sniffImageFormat` reads: room for the `ftyp` brands and an SVG prolog. */
+export const FORMAT_SNIFF_HEAD_BYTES = 1024;
+
+const AVIF_BRANDS = new Set(["avif", "avis"]);
+const HEIC_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx"]);
+const HEIF_BRANDS = new Set(["mif1", "msf1"]);
+
+/** The image format the leading bytes prove, or null when they say nothing. */
+export function sniffImageFormat(head: Uint8Array): SniffedImageFormat | null {
+  const raster = sniffImageType(head);
+  if (raster) return raster;
+  // ISO-BMFF: box size (4), "ftyp", major brand (4), minor version (4), then
+  // compatible brands (4 each) to the end of the box.
+  if (head.length >= 12 && ascii(head, 4, 4) === "ftyp") {
+    const end = Math.min(be32(head, 0), head.length);
+    const brands = [ascii(head, 8, 4)];
+    for (let at = 16; at + 4 <= end; at += 4) brands.push(ascii(head, at, 4));
+    if (brands.some((b) => AVIF_BRANDS.has(b))) return "image/avif";
+    if (brands.some((b) => HEIC_BRANDS.has(b))) return "image/heic";
+    if (brands.some((b) => HEIF_BRANDS.has(b))) return "image/heif";
+    return null; // a video or another ISO-BMFF file: not an image we know
+  }
+  const text = new TextDecoder("utf-8", { fatal: false })
+    .decode(head.subarray(0, FORMAT_SNIFF_HEAD_BYTES))
+    .replace(/^\uFEFF/, "")
+    .trimStart();
+  if (
+    /^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE\s+svg[^>]*>\s*)?<svg[\s>]/i.test(
+      text
+    )
+  )
+    return "image/svg+xml";
   return null;
 }
 

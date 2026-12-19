@@ -27,6 +27,7 @@ import {
 import { vaultSecretIdOf } from "@synap-core/types/vault";
 import { CATALOG_DETAILS } from "@synap-core/types/design-board";
 import { STORYBOOK_CHANGED_MAX } from "@synap-core/types/storybook";
+import { timeZoneOr, todayInTimeZone } from "@synap-core/types/time";
 import { withMarketplaceKindAliases } from "@synap-core/types/marketplace-source";
 import {
   renderText,
@@ -5400,7 +5401,7 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
   }
 
   const [me] = await db
-    .select({ name: users.name })
+    .select({ name: users.name, timezone: users.timezone })
     .from(users)
     .where(eq(users.id, ctx.userId))
     .limit(1);
@@ -5412,7 +5413,8 @@ const snippetRenderHandler: BuiltinVerbHandler = async (params, ctx) => {
     })),
     values,
     builtins: {
-      today: now.toISOString().slice(0, 10),
+      // The caller's own day (`users.timezone`), never UTC's.
+      today: todayInTimeZone(timeZoneOr(me?.timezone), now),
       now: now.toISOString(),
       ...(me?.name ? { me: me.name } : {}),
     },

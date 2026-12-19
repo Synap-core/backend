@@ -38,9 +38,17 @@
  * (`source_configs`: RSS, ICS) are outside the catalog and not checked.
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import {
+  CATALOG,
+  CAPS,
+  catalogAvailable,
+  declaredKinds,
+  walk,
+  type CatalogTool as Tool,
+} from "./_lib/catalog-sources.js";
 
 // Load-time only (as storybook-sync.test.ts): the kind modules import them.
 vi.mock("@synap/storage", () => ({ storage: {} }));
@@ -52,12 +60,6 @@ import { INBOUND_WEBHOOK_PROVIDERS } from "../services/webhooks/inbound-webhook-
 import { toolsForProvider } from "../connectors/provider-template.js";
 
 const API_SRC = join(import.meta.dirname, "..");
-// From packages/api/src/__tripwires__ up to the monorepo root (Code/synap).
-const REPO_ROOT = join(import.meta.dirname, "../../../../..");
-const CATALOG = join(
-  REPO_ROOT,
-  "synap-app/packages/workspace-templates/capabilities"
-);
 
 /** Each file that calls the inbound message sink: the catalog tools it lands through, or why it is not a source's door. */
 const MESSAGE_DOORS: Record<
@@ -76,6 +78,8 @@ const MESSAGE_DOORS: Record<
   "services/connectors/messaging-history-import.ts": {
     tools: ["unipile_linkedin"],
   },
+  // The connection sync's channel records (a Gmail thread and its messages).
+  "services/event-sync/land-channel-records.ts": { tools: ["google"] },
   // The sink's own door; its callers are scanned.
   "services/connectors/land-inbound-message.ts": { notADoor: "the-sink" },
   // A verb's answer: records land because someone asked (a tool's action).
@@ -92,42 +96,6 @@ const REGISTERS_KIND = /\b(?:registerSyncKind|registerDeclaredSyncKind)\(\{/;
 
 const SINK_CALL =
   /(?<!function\s)\b(?:landInboundMessage|recordInboundMessage)\(/;
-
-function walk(dir: string): string[] {
-  const out: string[] = [];
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, e.name);
-    if (e.isDirectory()) {
-      if (e.name === "node_modules" || e.name === "dist") continue;
-      out.push(...walk(full));
-    } else if (/\.tsx?$/.test(e.name) && !/\.(test|spec)\.tsx?$/.test(e.name))
-      out.push(full);
-  }
-  return out;
-}
-
-type Tool = {
-  name?: unknown;
-  config?: { transport?: unknown } | null;
-  metadata?: { sync?: { kinds?: Record<string, unknown> } } | null;
-};
-type Cap = { file: string; key: string; definition: { tools?: Tool[] } };
-
-const catalogAvailable = existsSync(CATALOG);
-const CAPS: Cap[] = catalogAvailable
-  ? readdirSync(CATALOG)
-      .filter((f) => f.endsWith(".capability.json"))
-      .sort()
-      .map((f) => {
-        const m = JSON.parse(readFileSync(join(CATALOG, f), "utf8")) as {
-          spec?: { key?: string; tools?: Tool[] };
-        };
-        return { file: f, key: m.spec?.key ?? f, definition: m.spec ?? {} };
-      })
-  : [];
-
-const declaredKinds = (t: Tool): string[] =>
-  Object.keys(t.metadata?.sync?.kinds ?? {});
 
 const toolsNamed = (name: string) =>
   CAPS.flatMap((c) =>

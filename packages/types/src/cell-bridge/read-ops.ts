@@ -85,6 +85,8 @@ export const CELL_BRIDGE_READ_OPS = {
   // `focusSessions.getLean`, `playbooks.process`, `playbooks.scorecard`,
   // `projects.get` with its pillars (`projectPillarsAnswer`).
   // `playbookIds` (frame contract 8): several processes in one read.
+  // `sessions.get` also carries the process its run follows (frame contract
+  // 43, `sessionGetAnswer`): the lean read alone names no step.
   "sessions.get": ["id"],
   // ONE question of a session (frame contract 23): the stored slot with its
   // answer, the asker and the viewer's role, read on the viewer's own floor
@@ -198,14 +200,25 @@ export const CELL_BRIDGE_READ_OPS = {
   // `engine.map` on a project: one map of its spaces
   // (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
   "kinds.map": [],
-  "data.map": ["kind", "limit", "offset"],
+  // `space` (frame contract 40): narrows a pod-wide frame's read to ONE space
+  // the caller reads (`CELL_BRIDGE_SPACE_NARROW_OPS`), never another lens.
+  "data.map": ["kind", "limit", "offset", "space"],
   "engine.map": [],
   // What the pod holds, BY KIND (frame contract 19): each kind's count and
   // how the things of two kinds link, with how many links
   // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
   // host's space when it names one, else the viewer's whole floor; on a
   // project, what is filed in it (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
-  "data.kinds": [],
+  "data.kinds": ["space"],
+  // What the pod holds BY SPACE (frame contract 40, the Data map's bubbles,
+  // founder 17 Dec 2026): every space the caller reads (the empty ones too)
+  // with its kinds and their counts, and how many links join the things of
+  // two spaces (`graph-maps.ts`, `dataSpacesAnswer`). In the host's space
+  // when it names one (that space alone), else the caller's whole floor (a
+  // key granted some spaces: those, no pod-wide things); on a project, what
+  // is filed in it in the project's spaces the caller reads, read once
+  // (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
+  "data.spaces": [],
   // The WHOLE GRAPH (frame contract 20, decision 2329f2e0): every thing the
   // viewer reads in the lens as a columnar skeleton (id, kind, title cut
   // short) and the relations between two of them (`graph-skeleton.ts`), up
@@ -242,11 +255,32 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`projectRunnableActions` over the registry, the projection Hub
   // `GET /capabilities/actions` and MCP answer), lean
   // (`commandsListAnswer`). A playbook's params ride `playbooks.list` with
-  // `params: true`.
+  // `params: true`. Frame contract 39 (the palette brain, wave 6f5b924c):
+  // `search.records` narrows the views it reads by their type (`viewTypes`,
+  // a list of view types, as `entityTypes` narrows the entities).
   "find.things": ["query", "catalogs", "limit"],
-  "search.records": ["query", "collections", "entityTypes", "limit", "prefix"],
+  "search.records": [
+    "query",
+    "collections",
+    "entityTypes",
+    "viewTypes",
+    "limit",
+    "prefix",
+  ],
   "entities.recent": ["profileSlug", "limit"],
   "commands.list": ["limit"],
+  // What the pod UNDERSTANDS of some words (frame contract 39): the query
+  // understanding `knowledge.search` answers with `parseOnly` (the kinds the
+  // words name, how sure it is, and the words left once the kind words are
+  // taken out), no retrieval, lean (`queryUnderstandAnswer`). The bar routes
+  // "people at acme" to the people with it; it never parses words itself.
+  "query.understand": ["query"],
+  // The person's AI commands (frame contract 39): `intelligence.listCommands`
+  // (the commands the viewer may see in the lens, newest first), lean
+  // (`intelligenceCommandsAnswer`: each its id, title, a short preview and
+  // the inputs it asks for, never its whole prompt or its permissions). A
+  // bar runs one with the write `run_command`.
+  "intelligence.commands": ["limit"],
   // ONE ANSWER from the pod (frame contract 24): the recall door
   // (`knowledge.answer`, what `synap_ask` answers), brief, with the sources it
   // drew from (`askAnswerAnswer`). It runs a model: a bar asks it when the
@@ -304,14 +338,61 @@ export const CELL_BRIDGE_READ_OPS = {
   // project, named on the viewer's floor); `chat.mentionables` is
   // `chat.listMentionables` (the composer's `@` and `#`: `query` ranks,
   // `kinds` narrows to some of `CHAT_MENTIONABLE_KINDS`, `limit` at most
-  // `CHAT_MENTIONABLES_MAX_LIMIT` a list); `chat.search` is
+  // `CHAT_MENTIONABLES_MAX_LIMIT` a list; with no `channelId`, the command
+  // bar's: the people, agents and things of the door's lens, its space, or a
+  // project's spaces, `CELL_BRIDGE_PROJECT_MERGED_OPS`); `chat.search` is
   // `chat.searchMessages` in that one channel (`query` required, `limit` at
   // most `CHAT_SEARCH_FRAME_MAX_LIMIT`).
-  "chat.channel": ["channelId", "includeContext", "includePlace"],
+  // Frame contract 50 (`room-doors.ts`): `includeBranches` answers the
+  // channel's `branchTree` too, as the app's own room reads it.
+  "chat.channel": [
+    "channelId",
+    "includeContext",
+    "includePlace",
+    "includeBranches",
+  ],
   "chat.messages": ["channelId", "cursor", "limit"],
   "chat.members": ["channelId"],
   "chat.mentionables": ["channelId", "query", "kinds", "limit"],
   "chat.search": ["channelId", "query", "limit"],
+  // A SESSION'S ROOM (frame contract 49, `session-room-read.ts`, lane E of
+  // the channel wave, founder 16 Dec 2026): `sessions.room` is
+  // `focusSessions.room`, the cards the room of a session draws from the
+  // session's state (`roomCards`: a plan to approve, the child work, the
+  // results, the other proposals), for the session the ONE channel it names
+  // belongs to. On the viewer's floor (the channel visibility rule, then the
+  // session's), one object by its id: no lens.
+  "sessions.room": ["channelId"],
+  // THE ROOM'S DOORS (frame contract 50, `room-doors.ts`, lane R1 of the
+  // room wave, founder 18 Dec 2026): what the app's one `RoomView` reads
+  // beyond contracts 34 and 37, each the procedure its own room reads, as
+  // the viewer, one object (a channel, the viewer, a file) by its id: no
+  // lens. `chat.reactions` is `chat.getChannelReactions` (`messageIds`, a
+  // list param: the reactions on those messages, only of channels the viewer
+  // reads); `chat.branches` is `chat.getBranchTree` (`channelId`: the threads
+  // started off that room); `chat.pins` is `chat.listPinnedMessages`
+  // (`channelId`: the room's pinned messages, oldest first); `chat.proposals` is `proposals.list` narrowed to
+  // the requests filed from that ONE channel (`status`: `pending`,
+  // `validated` or `all`; `limit` at most `CHAT_PROPOSALS_FRAME_MAX_LIMIT`);
+  // `chat.slashables` is the composer's `/` menu in one read
+  // (`chatSlashablesAnswer`: the commands, playbooks, skills and tools the
+  // viewer may launch, in the host's space); `users.me` is who the viewer
+  // is (`usersMeAnswer`: never their email); `files.image` is ONE stored
+  // image's bytes (`id`: a file the viewer reads; `fileImageAnswer`), so a
+  // frame draws it as a blob and its policy never widens.
+  "chat.reactions": ["messageIds"],
+  "chat.branches": ["channelId"],
+  "chat.pins": ["channelId"],
+  "chat.proposals": ["channelId", "status", "limit"],
+  "chat.slashables": ["limit"],
+  "users.me": [],
+  "files.image": ["id"],
+  // What a session's room made (`focusSessions.outputs`: its deliverables
+  // and their outcomes, on the viewer's floor of the session) and who may
+  // join a room (`chat.listRoomMemberCandidates`: the room's space members
+  // and agents not in it yet), both one object by its id.
+  "sessions.outputs": ["id"],
+  "chat.memberCandidates": ["channelId"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /** The most messages one `chat.messages` page carries. */
@@ -346,7 +427,9 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * Synap's own card, whose Approve and Reject (`act`) are Synap-only too.
  * The room's `chat.mentionables` and `chat.search` (frame contract 37, the
  * channel wave) too: who and what the viewer may name, and what was said,
- * are the person's.
+ * are the person's. So is `sessions.room` (frame contract 49): the plans,
+ * child work and results of a session are the person's work, read only by
+ * Synap's own room.
  */
 export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
@@ -357,6 +440,20 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "chat.mentionables",
     "chat.search",
     "proposals.get",
+    // Frame contract 49: what a session's room shows of its work.
+    "sessions.room",
+    // Frame contract 50: the room's doors (`room-doors.ts`). Who the viewer
+    // is, what was said and reacted, the requests of a conversation, what
+    // the viewer may launch and the files they read are the person's.
+    "chat.reactions",
+    "chat.branches",
+    "chat.pins",
+    "chat.proposals",
+    "chat.slashables",
+    "users.me",
+    "files.image",
+    "sessions.outputs",
+    "chat.memberCandidates",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -420,10 +517,25 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * contract 21): the project's sessions and goals, read once. `entities.count`
  * (frame contract 29): what is filed in the project over the caller's floor,
  * counted once (a per-space sum would count a pod-wide thing per space).
+ *
+ * The command bar on a project's page (wave 6f5b924c), in the same shape as
+ * on a space's page: `search.records` reads the index once and keeps a
+ * record filed in the project and any other hit of one of the project's
+ * spaces the caller reads; `find.things` keeps its objects by the same
+ * scope (its runnables are what the project's home space runs; founder,
+ * 18 Dec 2026: "like when on a space we show only for the space"; on a
+ * space's page its objects are that space's); `ask.answer` is one answer
+ * from the recall door with its project lens. `chat.mentionables` WITHOUT a
+ * channel (the bar has no room) is read the same way, once over the project
+ * (the people and agents of its spaces, records filed in it); with a
+ * channel the room scopes it, project or not.
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
     "data.kinds",
+    // The Data map's bubbles of a project (frame contract 40): the project's
+    // spaces the caller reads, what is filed in the project, read once.
+    "data.spaces",
     "entities.count",
     "engine.map",
     "graph.skeleton",
@@ -431,6 +543,10 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     // What is dated in the project, read once over the caller's floor
     // (frame contract 33).
     "entities.window",
+    // The command bar on a project's page (wave 6f5b924c).
+    "find.things",
+    "search.records",
+    "ask.answer",
   ]);
 
 /**
@@ -444,6 +560,63 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
  */
 export const CELL_BRIDGE_PROJECT_REFUSED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>(["events.window"]);
+
+/**
+ * The reads a host may stamp POD-WIDE (frame contract 39, the palette brain:
+ * the browser's "Elsewhere in your pod"), on the frame read door's
+ * `podWide: true` beside `workspaceId`: the viewer's whole floor instead of
+ * the page's space. A frame never picks its lens (founder default): only
+ * the HOST of the command bar slot (`COMMAND_BAR_SLOT`) stamps it, and the
+ * pod refuses it for any other surface, any other op, a project lens or
+ * filter, and a key bound to one space (`FRAME_POD_LENS_REFUSED`).
+ */
+export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["find.things", "search.records"]);
+
+/** True only for a read a command bar's host may stamp pod-wide. */
+export function isCellBridgePodLensOp(op: unknown): boolean {
+  return (CELL_BRIDGE_POD_LENS_OPS as ReadonlySet<unknown>).has(op);
+}
+
+/**
+ * How a frame ASKS for the pod-wide lens (frame contract 39): the param
+ * `lens: "pod"` on a read of `CELL_BRIDGE_POD_LENS_OPS`. It is no door param
+ * (in no op's list, so `pickBridgeParams` never forwards it): the frame host
+ * reads it, and only a host the command bar slot runs in
+ * (`CellFrameHostOptions.podLens`) turns it into the door's `podWide`; any
+ * other host drops it. The frame asks; the host stamps; the pod checks.
+ */
+export const CELL_BRIDGE_POD_LENS_PARAM = "lens" as const;
+export const CELL_BRIDGE_POD_LENS_VALUE = "pod" as const;
+
+/** Whether a frame's read asks for the pod-wide lens (the host may refuse it). */
+export function frameAsksPodLens(op: unknown, params: unknown): boolean {
+  return (
+    isCellBridgePodLensOp(op) &&
+    !!params &&
+    typeof params === "object" &&
+    !Array.isArray(params) &&
+    (params as Record<string, unknown>)[CELL_BRIDGE_POD_LENS_PARAM] ===
+      CELL_BRIDGE_POD_LENS_VALUE
+  );
+}
+
+/**
+ * The reads a frame may NARROW to one space with the param `space` (frame
+ * contract 40, the Data map's bubbles: a space opened in place on the
+ * pod-wide map reads its kinds and its records). Only from a pod-wide lens,
+ * and only to a space the CALLER reads (the key's binding and grant, then
+ * the person's membership): a narrowing, never a widening. The door refuses
+ * it with a project lens or filter, and in a host-named space other than
+ * the one it names (`FRAME_SPACE_NARROW_REFUSED`); a space the caller cannot
+ * read is `FRAME_SPACE_FORBIDDEN`. In the host's own space it changes
+ * nothing.
+ */
+export const CELL_BRIDGE_SPACE_NARROW_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["data.kinds", "data.map"]);
+
+/** The param a frame narrows a read of `CELL_BRIDGE_SPACE_NARROW_OPS` with. */
+export const CELL_BRIDGE_SPACE_NARROW_PARAM = "space" as const;
 
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
@@ -529,6 +702,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // What the pod holds by kind (frame contract 19): the same whole-pod or
   // whole-space overview, not proven to narrow to a project.
   "data.kinds": "refused",
+  // What the pod holds by space (frame contract 40): a space's own bubble is
+  // its `data.kinds`; under a filter it is not proven to narrow.
+  "data.spaces": "refused",
   // The whole graph (frame contract 20): the space's things narrowed to the
   // ones filed in the project (the System Map's project narrow, ANDed with
   // the space's floor), the relations kept only between two of them.
@@ -545,6 +721,10 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "commands.list": "unaffected",
   "find.things": "refused",
   "search.records": "refused",
+  // Frame contract 39: what the words name is the vocabulary's, not a set of
+  // records; the AI commands are what the space runs.
+  "query.understand": "unaffected",
+  "intelligence.commands": "unaffected",
   // One answer over the whole space's recall (frame contract 24).
   "ask.answer": "refused",
   // The links leaving things the frame names by id (frame contract 32): not
@@ -560,9 +740,26 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "chat.members": "unaffected",
   // The room's `@` / `#` and its search (frame contract 37): scoped by the
   // ONE channel they name (its space, pod-wide when it has none), never by
-  // the frame's lens.
+  // the frame's lens. With no channel (the command bar), `@` / `#` read the
+  // space; the project filter does not narrow them.
   "chat.mentionables": "unaffected",
   "chat.search": "unaffected",
+  // A session's room cards (frame contract 49): the session of the ONE
+  // channel it names, never the frame's lens.
+  "sessions.room": "unaffected",
+  // The room's doors (frame contract 50): scoped by the ONE channel,
+  // message, file or viewer they name, never the frame's lens.
+  // `chat.slashables` reads in the host's space; a project filter does not
+  // narrow what the person may launch.
+  "chat.reactions": "unaffected",
+  "chat.branches": "unaffected",
+  "chat.pins": "unaffected",
+  "chat.proposals": "unaffected",
+  "chat.slashables": "unaffected",
+  "users.me": "unaffected",
+  "files.image": "unaffected",
+  "sessions.outputs": "unaffected",
+  "chat.memberCandidates": "unaffected",
 };
 
 /**
@@ -1125,6 +1322,142 @@ export function commandsListAnswer(
   };
 }
 
+// ── The palette brain's reads (frame contract 39) ───────────────────────────
+
+/** What the pod understands of some words (`query.understand`). */
+export interface QueryUnderstandingFrame {
+  /** The kinds the words name, most likely first (may be empty). */
+  profileTypes: string[];
+  /** 0..1: how sure the pod is of `profileTypes`. */
+  confidence: number;
+  /** The words left once the kind words are taken out ("" when none are). */
+  cleanedQuery: string;
+}
+
+/** The most kinds one understanding names. */
+export const QUERY_UNDERSTAND_MAX_TYPES = 10;
+
+/**
+ * The `query.understand` answer: the words asked and what the pod
+ * understood of them (`knowledge.search` with `parseOnly`): the kinds they
+ * name, how sure it is, and the words left. Never its routing, its property
+ * hints or its lens. An answer with no `understanding` was not that read: it
+ * throws.
+ */
+export function queryUnderstandAnswer(answer: unknown): {
+  query: string;
+  understanding: QueryUnderstandingFrame;
+} {
+  const read = recordOf(answer);
+  const u = read.understanding;
+  if (!u || typeof u !== "object" || Array.isArray(u)) {
+    throw new Error("The understanding could not be read.");
+  }
+  const understanding = recordOf(u);
+  const confidence = numberOr0(understanding.confidence);
+  return {
+    query: textOrNull(read.query, 2000) ?? "",
+    understanding: {
+      profileTypes: Array.isArray(understanding.profileTypes)
+        ? understanding.profileTypes
+            .filter(
+              (t): t is string =>
+                typeof t === "string" && t.length > 0 && t.length <= 120
+            )
+            .slice(0, QUERY_UNDERSTAND_MAX_TYPES)
+        : [],
+      confidence: Math.min(1, Math.max(0, confidence)),
+      cleanedQuery:
+        typeof understanding.cleanedQuery === "string"
+          ? understanding.cleanedQuery.slice(0, 2000)
+          : "",
+    },
+  };
+}
+
+/** One input an AI command asks for when it runs (`DerivedInput`), lean. */
+export interface IntelligenceCommandInputFrame {
+  name: string;
+  label: string | null;
+  /** `text` | `number` | `entity` | `view` | `choice`; null when it does not say. */
+  type: string | null;
+  options: string[];
+  default: string | null;
+}
+
+/** One AI command the viewer may run, lean. */
+export interface IntelligenceCommandFrame {
+  id: string;
+  title: string;
+  /** The start of its prompt, as a row's subtitle; never the whole prompt. */
+  preview: string | null;
+  /** The inputs it asks for; none: it runs as is (`run_command`). */
+  inputs: IntelligenceCommandInputFrame[];
+  /** `text` | `proposal` | `view`. */
+  outputMode: string | null;
+  workspaceId: string | null;
+  updatedAt: string | null;
+}
+
+/** The most commands one `intelligence.commands` answers (its door's own cap). */
+export const INTELLIGENCE_COMMANDS_FRAME_MAX = 100;
+/** How much of a command's prompt its row previews. */
+export const INTELLIGENCE_COMMAND_PREVIEW_CHARS = 80;
+const COMMAND_INPUT_TYPES = new Set([
+  "text",
+  "number",
+  "entity",
+  "view",
+  "choice",
+]);
+
+/**
+ * The `intelligence.commands` answer: each command its id, title, the start
+ * of its prompt, the inputs it asks for, its output mode, its space and when
+ * it changed; never its whole prompt, its allowed tools or its permissions.
+ * An answer with no `commands` list was not that read: it throws.
+ */
+export function intelligenceCommandsAnswer(answer: unknown): {
+  commands: IntelligenceCommandFrame[];
+} {
+  return {
+    commands: listOf(answer, "commands", "The commands")
+      .slice(0, INTELLIGENCE_COMMANDS_FRAME_MAX)
+      .map(recordOf)
+      .filter((c) => typeof c.id === "string")
+      .map((c) => ({
+        id: String(c.id),
+        title: textOrNull(c.title, 200) ?? "",
+        preview: textOrNull(
+          c.promptTemplate,
+          INTELLIGENCE_COMMAND_PREVIEW_CHARS
+        ),
+        inputs: (Array.isArray(c.derivedInputs) ? c.derivedInputs : [])
+          .slice(0, 50)
+          .map(recordOf)
+          .filter((i) => typeof i.name === "string" && i.name.length > 0)
+          .map((i) => ({
+            name: String(i.name).slice(0, 120),
+            label: textOrNull(i.label, 200),
+            type:
+              typeof i.type === "string" && COMMAND_INPUT_TYPES.has(i.type)
+                ? i.type
+                : null,
+            options: Array.isArray(i.options)
+              ? i.options
+                  .filter((o): o is string => typeof o === "string")
+                  .slice(0, 50)
+                  .map((o) => o.slice(0, 200))
+              : [],
+            default: textOrNull(i.default, 500),
+          })),
+        outputMode: textOrNull(c.outputMode, 32),
+        workspaceId: textOrNull(c.workspaceId, 64),
+        updatedAt: isoOrNull(c.updatedAt),
+      })),
+  };
+}
+
 /**
  * The kinds of output a playbook declares it makes: the distinct `kind` of
  * each slot of its own `expectedOutputs`, then of each stage's
@@ -1332,6 +1665,101 @@ function activatorsOf(subjectProfile: unknown, row: unknown) {
     });
 }
 
+/** One step of a playbook, or of the process a run follows, as a frame reads it (`playbookStagesFrame`). */
+export type PlaybookStageFrame = {
+  key: string;
+  name: string;
+  goal: string;
+  description: string | null;
+  category: string | null;
+  /** The subject status this step works in, and the one its approved work reaches. */
+  subjectStatus: string | null;
+  onApproved: string | null;
+  /** What the step waits for: a person, a check, or a named proposal. */
+  gate: { kind: string; proposalType: string | null } | null;
+  runner: PlaybookRunnerFrame | null;
+  criteria: Array<{
+    key: string;
+    label: string | null;
+    statement: string;
+    check: string | null;
+  }>;
+  expectedOutputs: Array<{
+    key: string | null;
+    kind: string;
+    label: string;
+    owner: "human" | "agent" | null;
+  }>;
+};
+
+/**
+ * A playbook's or a run's stages as a frame reads them (`playbooks.get`,
+ * `sessions.get` `process`): each with its gate, runner, criteria and
+ * expected outputs, trimmed; never its tools, guidance or prompts. At most
+ * `MAX_STAGES`.
+ */
+export function playbookStagesFrame(stages: unknown): PlaybookStageFrame[] {
+  return (Array.isArray(stages) ? stages : [])
+    .slice(0, MAX_STAGES)
+    .map(recordOf)
+    .filter((s) => typeof s.key === "string" || typeof s.name === "string")
+    .map((s) => ({
+      key: textOrNull(s.key, 120) ?? textOrNull(s.name, 120) ?? "",
+      name: textOrNull(s.name, 200) ?? textOrNull(s.key, 200) ?? "",
+      goal: textOrNull(s.goal, 1000) ?? "",
+      description: textOrNull(s.description, 500),
+      category: textOrNull(s.category, 32),
+      subjectStatus: textOrNull(s.subjectStatus, 200),
+      onApproved: textOrNull(s.onApproved, 200),
+      gate: textOrNull(recordOf(s.gate).kind, 32)
+        ? {
+            kind: textOrNull(recordOf(s.gate).kind, 32)!,
+            proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+          }
+        : typeof recordOf(s.gate).proposalType === "string"
+          ? {
+              // an awaited gate: no `kind`, only the proposal it waits for
+              kind: "awaits",
+              proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+            }
+          : null,
+      runner: runnerOf(s.runner),
+      criteria: (Array.isArray(s.criteria) ? s.criteria : [])
+        .slice(0, 30)
+        .map(recordOf)
+        .filter(
+          (c) => typeof c.key === "string" && typeof c.statement === "string"
+        )
+        .map((c) => ({
+          key: String(c.key).slice(0, 120),
+          label: textOrNull(c.label, 200),
+          statement: String(c.statement).slice(0, 500),
+          check:
+            typeof c.check === "string"
+              ? textOrNull(c.check, 64)
+              : textOrNull(recordOf(c.check).kind, 64),
+        })),
+      expectedOutputs: (Array.isArray(s.expectedOutputs)
+        ? s.expectedOutputs
+        : []
+      )
+        .slice(0, 30)
+        .map(recordOf)
+        .filter((o) => typeof o.label === "string" || typeof o.key === "string")
+        .map((o) => ({
+          key: textOrNull(o.key, 120),
+          kind: textOrNull(o.kind, 64) ?? "output",
+          label: textOrNull(o.label, 200) ?? textOrNull(o.key, 200) ?? "",
+          owner:
+            o.owner === "human"
+              ? "human"
+              : o.owner === "agent"
+                ? "agent"
+                : null,
+        })),
+    }));
+}
+
 /**
  * The `playbooks.get` answer: ONE playbook as the flow-map adapter reads a
  * playbook row (`fromPlaybook`): its definition with the stages (criteria and
@@ -1360,31 +1788,7 @@ export function playbookGetAnswer(answer: unknown): {
     description: string | null;
   }>;
   schedule: { cron: string; timezone: string | null; on: boolean } | null;
-  stages: Array<{
-    key: string;
-    name: string;
-    goal: string;
-    description: string | null;
-    category: string | null;
-    /** The subject status this step works in, and the one its approved work reaches. */
-    subjectStatus: string | null;
-    onApproved: string | null;
-    /** What the step waits for: a person, a check, or a named proposal. */
-    gate: { kind: string; proposalType: string | null } | null;
-    runner: PlaybookRunnerFrame | null;
-    criteria: Array<{
-      key: string;
-      label: string | null;
-      statement: string;
-      check: string | null;
-    }>;
-    expectedOutputs: Array<{
-      key: string | null;
-      kind: string;
-      label: string;
-      owner: "human" | "agent" | null;
-    }>;
-  }>;
+  stages: PlaybookStageFrame[];
   workspaceId: string | null;
   updatedAt: string | null;
 } {
@@ -1428,67 +1832,7 @@ export function playbookGetAnswer(answer: unknown): {
             on: schedule.on === true,
           }
         : null,
-    stages: (Array.isArray(p.stages) ? p.stages : [])
-      .slice(0, MAX_STAGES)
-      .map(recordOf)
-      .filter((s) => typeof s.key === "string" || typeof s.name === "string")
-      .map((s) => ({
-        key: textOrNull(s.key, 120) ?? textOrNull(s.name, 120) ?? "",
-        name: textOrNull(s.name, 200) ?? textOrNull(s.key, 200) ?? "",
-        goal: textOrNull(s.goal, 1000) ?? "",
-        description: textOrNull(s.description, 500),
-        category: textOrNull(s.category, 32),
-        subjectStatus: textOrNull(s.subjectStatus, 200),
-        onApproved: textOrNull(s.onApproved, 200),
-        gate: textOrNull(recordOf(s.gate).kind, 32)
-          ? {
-              kind: textOrNull(recordOf(s.gate).kind, 32)!,
-              proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
-            }
-          : typeof recordOf(s.gate).proposalType === "string"
-            ? {
-                // an awaited gate: no `kind`, only the proposal it waits for
-                kind: "awaits",
-                proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
-              }
-            : null,
-        runner: runnerOf(s.runner),
-        criteria: (Array.isArray(s.criteria) ? s.criteria : [])
-          .slice(0, 30)
-          .map(recordOf)
-          .filter(
-            (c) => typeof c.key === "string" && typeof c.statement === "string"
-          )
-          .map((c) => ({
-            key: String(c.key).slice(0, 120),
-            label: textOrNull(c.label, 200),
-            statement: String(c.statement).slice(0, 500),
-            check:
-              typeof c.check === "string"
-                ? textOrNull(c.check, 64)
-                : textOrNull(recordOf(c.check).kind, 64),
-          })),
-        expectedOutputs: (Array.isArray(s.expectedOutputs)
-          ? s.expectedOutputs
-          : []
-        )
-          .slice(0, 30)
-          .map(recordOf)
-          .filter(
-            (o) => typeof o.label === "string" || typeof o.key === "string"
-          )
-          .map((o) => ({
-            key: textOrNull(o.key, 120),
-            kind: textOrNull(o.kind, 64) ?? "output",
-            label: textOrNull(o.label, 200) ?? textOrNull(o.key, 200) ?? "",
-            owner:
-              o.owner === "human"
-                ? "human"
-                : o.owner === "agent"
-                  ? "agent"
-                  : null,
-          })),
-      })),
+    stages: playbookStagesFrame(p.stages),
     workspaceId: textOrNull(p.workspaceId, 64),
     updatedAt: isoOrNull(p.updatedAt),
   };
@@ -1787,6 +2131,53 @@ export function automationRunAnswer(answer: unknown): AutomationRunFrameRow & {
       completedAt: isoOrNull(s.completedAt),
     })),
     workspaceId: textOrNull(run.workspaceId, 64),
+  };
+}
+
+/**
+ * The process a playbook's run follows, as `sessions.get` carries it (frame
+ * contract 43): its playbook and its stages in order, as a person reads them:
+ * the session's own stages (seeded from its playbook at instantiate), else
+ * the run's frozen definition, else its playbook's; never a later edit of the
+ * playbook. `stages: []` = the session follows no process (a true state); a
+ * failed read is `unavailable`, never an empty process.
+ */
+export type SessionProcessFrame =
+  | {
+      status: "ok";
+      playbookId: string | null;
+      stages: PlaybookStageFrame[];
+    }
+  | { status: "unavailable"; reason: string };
+
+/**
+ * The `sessions.get` answer: the session's lean read
+ * (`focusSessions.getLean`, unchanged) and the `process` its run follows
+ * (`SessionProcessFrame`), which the lean read does not carry: a run cell
+ * draws its steps from it. `process` is what the pod read (`{ playbookId,
+ * stages }`, the stages trimmed by `playbookStagesFrame`), or `null` when that
+ * read failed. An answer without a session was not that read: it throws.
+ */
+export function sessionGetAnswer<T extends object>(
+  lean: T,
+  process: { playbookId: string | null; stages: unknown } | null
+): T & { process: SessionProcessFrame } {
+  const session = recordOf(recordOf(recordOf(lean).continuation).session);
+  if (typeof session.id !== "string") {
+    throw new Error("The session could not be read.");
+  }
+  return {
+    ...lean,
+    process: process
+      ? {
+          status: "ok",
+          playbookId: textOrNull(process.playbookId, 64),
+          stages: playbookStagesFrame(process.stages),
+        }
+      : {
+          status: "unavailable",
+          reason: "The steps of this run could not be read.",
+        },
   };
 }
 
@@ -2336,6 +2727,8 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "catalogs",
   "collections",
   "entityTypes",
+  // Frame contract 39: the view types a record search reads.
+  "viewTypes",
   // A narrowing list (frame contract 29): the lifecycle keys or categories
   // `entities.count` counts.
   "statuses",
@@ -2352,6 +2745,9 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   // `chat.mentionables` (frame contract 37): a narrowing list, the kinds
   // the composer's menu names (`CHAT_MENTIONABLE_KINDS`), one answer.
   "kinds",
+  // `chat.reactions` (frame contract 50): the messages whose reactions are
+  // read, one answer keyed by message (`chat.getChannelReactions`' own).
+  "messageIds",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

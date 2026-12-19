@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AI_GATE_VERBS,
+  AI_INSIDE_VERBS,
   AI_PRESET_EXCLUSIONS,
   AI_READ_PROPOSE_ROLE_ID,
   AI_READ_SUBJECTS,
@@ -48,14 +49,42 @@ describe("AI — read & propose", () => {
         ).toBe(true);
   });
 
-  it("never deletes, never names a gate verb, never touches an exclusion", () => {
-    // The two gate verbs it does hold: rejecting a proposal (an agent withdraws
-    // its own work) and a lifecycle status move — reversible, the move an
-    // entity.update used to carry before the status door split it out, with
-    // done/lost and humanOnly options still floored at the door.
+  it("holds the inside class: soft delete, restore, archive, spaces, activation, rules", () => {
+    // Founder, 17 Dec 2026: the AI does everything inside the pod; the pod's
+    // mode (governance), never the key, decides whether it asks first.
+    for (const [subject, action] of [
+      ["entity", "delete"],
+      ["entity", "restore"],
+      ["automation", "activate"],
+      ["automation", "archive"],
+      ["playbook", "archive"],
+      ["rule", "create"],
+      ["rule", "update"],
+      ["workspace", "archive"],
+      ["workspace", "create"],
+    ] as const) {
+      expect(
+        allows(perms, { subject, qualifier: "note", action }),
+        `${subject}.${action}`
+      ).toBe(true);
+      expect(Object.keys(AI_PRESET_EXCLUSIONS)).not.toContain(
+        `${subject}.${action}`
+      );
+    }
+    for (const v of AI_INSIDE_VERBS) expect(perms, v).toContain(v);
+  });
+
+  it("never purges, merges or approves, never deletes outside the soft entity delete, never touches an exclusion", () => {
+    // The gate verbs it holds: rejecting a proposal (an agent withdraws its own
+    // work), a lifecycle status move (reversible; done/lost and humanOnly
+    // options floored at the door), and the inside class's restore and
+    // archive (the row stays, Undo brings it back).
     const held = (subject: string, action: string) =>
       (subject === "proposal" && action === "reject") ||
-      (subject === "entity" && action === "transition");
+      (subject === "entity" &&
+        (action === "transition" || action === "restore")) ||
+      (["automation", "playbook", "workspace"].includes(subject) &&
+        action === "archive");
     const subjects = [
       ...AI_READ_SUBJECTS,
       ...Object.keys(AI_WRITE_SUBJECTS),
@@ -64,7 +93,9 @@ describe("AI — read & propose", () => {
       "rule",
     ];
     for (const subject of subjects) {
-      expect(allows(perms, { subject, action: "delete" }), subject).toBe(false);
+      expect(allows(perms, { subject, action: "delete" }), subject).toBe(
+        subject === "entity"
+      );
       for (const action of GRANT_GATE_ACTIONS)
         expect(allows(perms, { subject, action }), `${subject}.${action}`).toBe(
           held(subject, action)

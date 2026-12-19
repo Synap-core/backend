@@ -97,6 +97,10 @@ import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { resolveVerifiedSessionId } from "../_middleware/session.js";
 import { stageCaptureSources } from "../../../services/intake/record-structure-intake.js";
+import {
+  FORMAT_SNIFF_HEAD_BYTES,
+  sniffImageFormat,
+} from "../../../services/media-copy/image-sniff.js";
 
 /**
  * Body for POST /import/enqueue-corpus.
@@ -149,6 +153,12 @@ const CorpusJobOutputSchema = z
      * of the changed, moved, deleted and missing files. Absent otherwise.
      */
     reimport: z.record(z.string(), z.unknown()).optional(),
+    /**
+     * True when the run filed nothing because the same read already waits
+     * for review: `proposalId` is that proposal, and no file was read again
+     * (no counts). Absent otherwise.
+     */
+    deduplicated: z.literal(true).optional(),
   })
   .nullable();
 
@@ -953,8 +963,10 @@ export function registerCaptureRoutes(app: HubHono): void {
             ? { duplicateCheck: graph.duplicateCheck }
             : {}),
           ...(graph.requiredLinks
-            ? { requiredLinks: graph.requiredLinks, warnings: graph.warnings }
+            ? { requiredLinks: graph.requiredLinks }
             : {}),
+          // Near-twin refusals and missing required links, one sentence each.
+          ...(graph.warnings ? { warnings: graph.warnings } : {}),
           ...(graph.relationsFailed
             ? { relationsFailed: graph.relationsFailed }
             : {}),
@@ -1570,9 +1582,12 @@ export function registerCaptureRoutes(app: HubHono): void {
           413
         );
       }
-      fileMime = file.type || "application/octet-stream";
       fileName = file.name || "source.bin";
       fileBuffer = Buffer.from(await file.arrayBuffer());
+      // An image's type is its bytes', never its name's (finding be596c79).
+      fileMime =
+        sniffImageFormat(fileBuffer.subarray(0, FORMAT_SNIFF_HEAD_BYTES)) ??
+        (file.type || "application/octet-stream");
     }
 
     try {
@@ -1669,6 +1684,8 @@ export function registerCaptureRoutes(app: HubHono): void {
         content?: string;
         properties?: Record<string, unknown>;
         existingEntityId?: string;
+        /** Records this item is not the same as (near-twin refusal, `aiPosture.nearTwin`). */
+        distinctFrom?: string[];
         facets?: Array<{
           profileSlug: string;
           status?: string;

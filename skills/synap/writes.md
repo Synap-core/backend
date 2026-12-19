@@ -103,6 +103,16 @@ the person; the answer lists `applied` / `proposed` / `denied` / `skipped` — a
 partial result is normal. Send `validate: true` first to see each verdict without
 writing, and an `idempotencyKey` so a retry never acts twice.
 
+**A write that ran out of time answers `pending`: retry the same call.**
+`synap_capture` and `synap_run_capability` still running when the request's
+time ends answer `{ outcome: "pending", operationId }`, not an error. Send the
+same call again (same arguments): `in_progress` while the first runs, then its
+reply; it never runs twice. `synap_get_operation {operationId}` reads it too.
+Every write tool takes an `idempotencyKey` (not listed in its inputs): the same
+key returns the first reply for 24 hours, and the same key with other arguments
+is refused. Without a key, an identical call after you got the reply is a new
+write.
+
 **You work where your person is a member.** An agent is never a space member:
 it writes where the person it acts for is a member, within its key's grant.
 `synap_orient` marks a space they are not in `joined: false`; a write there is

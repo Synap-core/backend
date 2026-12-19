@@ -20,7 +20,8 @@ const CONNECTOR_SCHEMA = {
     google: {
       syncKinds: {
         event: "Calendar events → event, person, company",
-        "email.thread": "Gmail correspondents → person, company",
+        "email.thread":
+          "Gmail threads → channel with its messages; correspondents → person, company",
         contact: "Google Contacts → person, company",
       },
       triggerEvent: "connector_sync.complete.completed",

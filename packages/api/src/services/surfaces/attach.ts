@@ -1176,6 +1176,12 @@ export async function replaceSlot(input: {
   label?: string | null;
   toType?: SurfaceRef["type"];
   attribution?: { agentUserId?: string | null; proposalId?: string | null };
+  /**
+   * The caller's own write on the same transaction, after the slot's: a door
+   * that OWES its fact with the change (`setPrimarySurface` owes
+   * `workspace.update`). A throw rolls the whole slot change back.
+   */
+  alsoInTx?: (tx: DbOrTx) => Promise<void>;
 }): Promise<{
   linkId: string | null;
   removed: number;
@@ -1287,6 +1293,7 @@ export async function replaceSlot(input: {
           and not exists (select 1 from relations r
             where r.source_cell_id = c.id or r.target_cell_id = c.id)`);
     }
+    await input.alsoInTx?.(tx);
     return { linkId, removed, writes, inserted, moved };
   });
   await emit(out.writes);

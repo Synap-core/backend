@@ -38,6 +38,7 @@ import {
 import { randomUUID } from "crypto";
 import type { SlotAsk } from "@synap/playbooks";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
+import type { AskCost } from "@synap-core/types/ask/envelope";
 import { TRPCError } from "@trpc/server";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import {
@@ -164,6 +165,12 @@ export interface PostChannelMessageParams {
    */
   sessionPost?: SessionPostMeta;
   /**
+   * A HOLDER WAKE note's mark (`messages.metadata.holderWake`): `pending`
+   * until the door reached the agent, then `woken`. SERVER-INTERNAL — written
+   * only by `wakeSessionHolder` (`wake-session-holder.ts`), never from a wire.
+   */
+  holderWake?: "pending";
+  /**
    * ⚠️ NOT written to `messages.sessionId`. That column FKs to `sessions` (the
    * channel-scoped conversation-memory session), whereas `X-Session-Id` carries
    * a FOCUS session id — writing one into the other violates the FK and 500s the
@@ -198,6 +205,8 @@ export interface PostChannelMessageResult {
     warnings?: string[];
     /** ONE CARD PER QUESTION: the open card this question was filed on instead. */
     deduped?: { key: string | null; label: string; asked: string };
+    /** What asking cost (A9): open questions and asks today, against the soft caps. */
+    askCost?: AskCost;
   };
 }
 
@@ -339,6 +348,9 @@ async function fileSlotQuestion(
       ...("warnings" in filed && filed.warnings?.length
         ? { warnings: filed.warnings }
         : {}),
+      ...("askCost" in filed && filed.askCost
+        ? { askCost: filed.askCost }
+        : {}),
     };
   } catch (err) {
     logger.warn(
@@ -395,7 +407,9 @@ export async function postChannelMessage(
   // An agent's question ABOUT A SLOT must name a slot that exists, or nothing
   // is posted: posting it anyway left the ask attached to nothing
   // (`slot: unknown_label`, live 2026-10-22). See `room-question-slot.ts`.
-  if (agentUserId && params.kind === "question" && params.slotLabel?.trim()) {
+  // EVERY agent question, with a slot or without, meets the escalation stop
+  // (P11) here: dropping `slotLabel` is no way around it.
+  if (agentUserId && params.kind === "question") {
     const { checkRoomQuestionSlot } =
       await import("../focus-sessions/room-question-slot.js");
     const { roomQuestionSlotRefusal } =
@@ -405,6 +419,8 @@ export async function postChannelMessage(
         channelId,
         slotLabel: params.slotLabel,
         userId,
+        agentUserId,
+        ...(params.ask ? { ask: params.ask } : {}),
       }),
       params.slotLabel
     );
@@ -521,9 +537,13 @@ export async function postChannelMessage(
         // The kind is PERSISTED, not only routed: the answer loop has to find
         // "the agent's open question in this room" later. Agent posts only —
         // `kind` is ignored on a human's post.
-        ...(agentUserId || params.comment?.anchor || params.routeChoice
+        ...(agentUserId ||
+        params.comment?.anchor ||
+        params.routeChoice ||
+        params.holderWake
           ? {
               metadata: {
+                ...(params.holderWake ? { holderWake: params.holderWake } : {}),
                 ...(params.routeChoice
                   ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
                   : {}),

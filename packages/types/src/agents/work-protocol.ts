@@ -9,8 +9,12 @@
  *   work-folder  a playbook run over pod data: a folder per session, no git,
  *                outputs filed to the pod, asks through human-owned slots.
  *
- * WHICH protocol a session gets is DECLARED by its playbook (`playbooks.work`,
- * decision 6b4012f0), never inferred from what the session produces.
+ * WHICH protocol a session gets is DECLARED: by its playbook (`playbooks.work`,
+ * decision 6b4012f0), or, for a session that runs no playbook, by the code
+ * deliverable the session itself names (a pull request, a branch, code, a
+ * design; decision 8c4193a7). Work
+ * that declares neither is general work, never code (founder, 17 Dec 2026: an
+ * agent is not blocked from work it should not be blocked by).
  *
  * The same two words are what an agent TEMPLATE accepts (`accepts`,
  * `@synap-core/types/agent-template`) and what a COMPUTER takes
@@ -24,9 +28,9 @@ export const WORK_PROTOCOLS = ["code", "work-folder"] as const;
 export type WorkProtocol = (typeof WORK_PROTOCOLS)[number];
 
 /**
- * What a playbook that declares nothing is: the `playbooks.work` column
- * default (0501), and what the inference answered for a playbook run with no
- * code context.
+ * What work is when nothing declares code: the `playbooks.work` column
+ * default (0501), and a session with no playbook that names no code
+ * deliverable.
  */
 export const DEFAULT_PLAYBOOK_WORK: WorkProtocol = "work-folder";
 
@@ -42,26 +46,36 @@ function declaredWorkOf(value: unknown): WorkProtocol | null {
 
 /**
  * The slice of a session this rule reads: the playbook it runs, when that
- * playbook is known (its row, or the version its run is pinned to), and the
- * work type that declaration holds. Both keys are required, so a session row
- * (which carries no `playbookWork`) cannot be passed by mistake: read it with
- * the pod's one read (`readSessionWorkShape`, `work-fit.ts`).
+ * playbook is known (its row, or the version its run is pinned to), the work
+ * type that declaration holds, and whether the session ITSELF declares a code
+ * deliverable (an expected output of a code kind; the pod reads it,
+ * `readSessionWorkShape` in `work-fit.ts`, which names the kinds). Every key
+ * is required, so a session row (which carries none of them) cannot be passed
+ * by mistake: read it with the pod's one read (`readSessionWorkShape`,
+ * `work-fit.ts`).
  */
 export interface SessionWorkShape {
   playbookId: string | null;
   playbookWork: unknown;
+  declaresCode: boolean;
 }
 
 /**
- * Which protocol a handed session gets: what its playbook DECLARES
- * (decision 6b4012f0; nothing is inferred from its outputs, params or goal).
- * A session that runs NO known playbook is an ad-hoc hand-off ("start this on
- * my devbox"): code. A playbook always declares one (the column defaults to
- * {@link DEFAULT_PLAYBOOK_WORK}); a value that is not a protocol reads as
- * that default.
+ * Which protocol a handed session gets, from what is DECLARED (never from its
+ * goal text or params):
+ *  - a playbook run: what its playbook declares (decision 6b4012f0); a value
+ *    that is not a protocol reads as {@link DEFAULT_PLAYBOOK_WORK};
+ *  - no known playbook: code only when the session itself declares a code
+ *    deliverable (the pull request or the design the person or agent named:
+ *    `declaresCode`, decision 8c4193a7 amending 6b4012f0);
+ *    otherwise general work, `work-folder` (founder, 17 Dec 2026: the default is not
+ *    code, so an agent with no GitHub access is not refused work that needs
+ *    none).
  */
 export function sessionWorkProtocol(session: SessionWorkShape): WorkProtocol {
-  if (!session.playbookId) return "code";
+  if (!session.playbookId) {
+    return session.declaresCode === true ? "code" : DEFAULT_PLAYBOOK_WORK;
+  }
   return declaredWorkOf(session.playbookWork) ?? DEFAULT_PLAYBOOK_WORK;
 }
 

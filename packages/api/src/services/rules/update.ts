@@ -560,6 +560,7 @@ export async function updateRuleGoverned(
     await unlinkRuleBehaviours({
       ruleSkillId: input.ruleId,
       automationIds: toArchive,
+      userId: input.userId,
     });
     logger.info(
       { ruleId: input.ruleId, automationIds: toArchive, draft },

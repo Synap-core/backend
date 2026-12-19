@@ -53,6 +53,7 @@ import {
   focusSessions,
   getParentSessionIds,
   links,
+  liveLinkWhere,
   projectTracks,
   projects,
   proposals,
@@ -286,6 +287,7 @@ export async function runPathwayReplan(
           .from(links)
           .where(
             and(
+              liveLinkWhere(),
               // Literal on purpose: `links-type-ssot` reads typed readers.
               eq(links.linkType, "replaces"),
               eq(links.toType, "session"),
@@ -343,6 +345,7 @@ export async function runPathwayReplan(
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.linkType, "blocked_by"),
           eq(links.fromType, "session"),
           eq(links.toType, "session"),

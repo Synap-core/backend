@@ -16,7 +16,8 @@
  * a deploy approval names the step, commit and repo it lets ship
  * (`describeDevDeployProposal`) — it read "Approve deploy Session …"; a
  * capture says what it saves ("Save 3 decisions", `./capture.ts`) — it read
- * "Import"; every other proposal is its imperative verb + noun
+ * "Import"; an import says how many files it brings in ("Import 239 files",
+ * `./import.ts`) — it read "Capture"; every other proposal is its imperative verb + noun
  * (`buildObjectActionTitle`), never the raw `proposalType` token.
  *
  * The object is named and kinded by the ONE subject derivation
@@ -42,6 +43,7 @@ import {
   resolveActionLabel,
 } from "../../vocabulary/index.js";
 import { captureTitle, captureView } from "./capture.js";
+import { importTitle, isImportGraph } from "./import.js";
 import { readingKindOf } from "./registry.js";
 import { proposalSubjectKind, proposalSubjectName } from "./subject.js";
 import { statusMoveView } from "./status-move.js";
@@ -130,6 +132,14 @@ export function proposalHeading(
   const capture =
     !special && readingKindOf(p) === "capture" ? captureView(p, payload) : null;
   const saves = capture ? captureTitle(capture, p.request?.summary) : null;
+  // An import says how many files it brings in ("Import 239 files"), never
+  // the capture's word it shares a type with (`./import.ts`).
+  const imported =
+    !special &&
+    !saves &&
+    isImportGraph({ proposalType: p.proposalType, data: p.data, payload })
+      ? importTitle(p.data, payload)
+      : null;
   // A lifecycle move names where it goes, in the kind's own word: `Move
   // "lab/dev-flow-lab#7" to Merged`, never a bare "Move" over raw keys.
   const move = statusMoveView(p.statusMove);
@@ -141,7 +151,7 @@ export function proposalHeading(
           status: move.to.label,
         })
       : null;
-  const read = special ?? saves?.heading ?? moveTitle;
+  const read = special ?? saves?.heading ?? imported ?? moveTitle;
   const heading =
     read ??
     buildObjectActionTitle({
@@ -156,6 +166,7 @@ export function proposalHeading(
     title:
       special ??
       saves?.title ??
+      imported ??
       moveTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };

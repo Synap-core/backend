@@ -66,6 +66,7 @@ import {
   resolveOriginTrust,
   resolvePendingProposalCap,
   isOwnSessionBookkeeping,
+  type OrchestratorProof,
   type RuleSubject,
 } from "@synap/database/agent-governance";
 import {
@@ -92,6 +93,7 @@ import {
 import { randomUUID } from "crypto";
 import { resolveProposalTargetId } from "./proposal-target-id.js";
 import { createLogger } from "@synap-core/core";
+import { shadowD4Verdict, verdictOf } from "./d4-shadow-verdict.js";
 import {
   readDeferredWrites,
   replayableDeferredPair,
@@ -129,6 +131,7 @@ import { broadcastNotification } from "@synap/jobs";
 import { queueReceiptReactions } from "@synap/jobs/workers/reactions.js";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { NotificationService } from "../notifications/NotificationService.js";
+import { observationValidatedOnThisPod } from "../services/pod-purpose/pod-purpose.js";
 import { notifyProposalCreatedOrdered } from "../notifications/notify-proposal-created-ordered.js";
 import { settleSupersededProposals } from "../services/proposals/settle-superseded.js";
 import {
@@ -779,7 +782,15 @@ type EntityPreviousData = {
  */
 export async function getEffectiveGovernance(
   workspaceId: string,
-  opts: { agentUserId?: string | null } = {}
+  opts: {
+    agentUserId?: string | null;
+    /**
+     * The person reading: when `agentUserId` is their current orchestrator,
+     * their "my orchestrator may hand work without asking" row for this
+     * space counts for its hand-off, as at the gate (`orchestratorProof`).
+     */
+    userId?: string | null;
+  } = {}
 ): Promise<{
   workspaceId: string;
   effective: {
@@ -838,11 +849,18 @@ export async function getEffectiveGovernance(
   const probeOf = (glob: string) => `${glob.slice(0, -2)}.__any_action__`;
   const globProbes = new Map<string, string>();
 
+  const orchestratorOf =
+    opts.userId && opts.agentUserId
+      ? await (
+          await import("../services/agent-dispatch/orchestrator.js")
+        ).orchestratorProof(opts.userId, opts.agentUserId)
+      : null;
   const [effective, agentOverrides] = await Promise.all([
     resolveEffectiveAgentVerdicts({
       db,
       workspaceId,
       agentUserId: opts.agentUserId ?? null,
+      orchestratorOf,
       eventKeys: (rules) => {
         const ruleTargets = rules
           .filter((r) => r.targetKind === "action" && !r.targetSubjectId)
@@ -1263,6 +1281,13 @@ export interface PermissionCheckBaseOpts {
    */
   ruleSubject?: RuleSubject;
   /**
+   * The hand-off gate (`gateAgentHandOff`) PROVED the acting agent is the
+   * person's current orchestrator: only then may their "my orchestrator may
+   * hand work without asking" row for the space match (rung 2.8). Set ONLY
+   * by that gate, for `focus_session/assign_agent`.
+   */
+  orchestratorOf?: OrchestratorProof | null;
+  /**
    * The duplicate door (`findDuplicateCandidates`) found a possible twin of
    * this create (same kind, same name or strong identity, as a record or a
    * pending proposal). An AI write is then proposed with the
@@ -1418,6 +1443,10 @@ export async function checkPermissionOrPropose(
     );
     return { denied: true, reason: "Permission check error" };
   }
+  // D4 shadow (finding 960ff25a): inside an AI-service turn with no agent on
+  // this write, log what the gate would decide with the turn's `act.sub` as
+  // the agent. Measures only: not awaited, never changes `result`.
+  shadowD4Verdict(opts, verdictOf(result), previewPermissionDecision);
   // D6: a write (executed OR proposed) attributed to a STALE session is the
   // agent coming back — revive the session and its stale run. Here because
   // this is the one door every governed write passes; never on a denial,
@@ -2339,10 +2368,13 @@ async function evaluatePermission(
         string,
         unknown
       > | null;
-      const subjectUoValidated =
+      // A team pod files every observation about a member for review
+      // (R4: `observationValidatedOnThisPod`, services/pod-purpose).
+      const subjectUoValidated = await observationValidatedOnThisPod(
         typeof dataProperties?.uo_validated === "boolean"
           ? dataProperties.uo_validated
-          : undefined;
+          : undefined
+      );
 
       // #4 instruction-provenance ACTIVATION: resolve the acting channel for
       // this agent turn. An explicit `opts.channelId` (a future per-turn routing
@@ -2389,6 +2421,7 @@ async function evaluatePermission(
         heldAsDraft: opts.heldAsDraft,
         heldBeforeAnyEffect: opts.heldBeforeAnyEffect,
         ...(opts.ruleSubject ? { ruleSubject: opts.ruleSubject } : {}),
+        ...(opts.orchestratorOf ? { orchestratorOf: opts.orchestratorOf } : {}),
         podAdminSchemaChange,
         agentHtmlPage,
         // #4 instruction-provenance (rung 2.55): the acting channel + the human
@@ -2914,10 +2947,13 @@ async function evaluatePermission(
         string,
         unknown
       > | null;
-      const subjectUoValidated =
+      // A team pod files every observation about a member for review
+      // (R4: `observationValidatedOnThisPod`, services/pod-purpose).
+      const subjectUoValidated = await observationValidatedOnThisPod(
         typeof dataProperties?.uo_validated === "boolean"
           ? dataProperties.uo_validated
-          : undefined;
+          : undefined
+      );
 
       // rung 2.8 — the ONE user-editable governance store.
       // `includeAgentPrincipal: false`: there is no agent user here to attribute

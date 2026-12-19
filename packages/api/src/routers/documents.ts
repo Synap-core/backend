@@ -4,8 +4,8 @@
  *
  * Architecture: Synchronous CRUD
  * - All operations are direct DB + storage calls
- * - Audit logging via events table (fire-and-forget)
- * - Side-effects (search indexing, webhooks) via pg-boss queue
+ * - A write's fact is owed in its own transaction (`oweEvent`) and delivered
+ *   after the commit (`dispatchOwed`): search indexing, webhooks, automations
  */
 
 import { z } from "zod";
@@ -39,7 +39,6 @@ import {
   normalizeDocumentType,
   readDocumentVersionContent,
   claimDocumentRevision,
-  EntityBodyService,
   eventRepository,
   createDocumentWithContent,
   createHtmlPage,
@@ -60,6 +59,7 @@ import { takeOverEditedSections } from "../services/document-patch/take-over-edi
 
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
+import { documentVersionsRouter } from "./document-versions.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
@@ -82,10 +82,17 @@ import {
   DOCUMENT_READ_FORMATS,
   CONTENT_OMITTED_BINARY,
   readableMarkdown,
-  readOmitsStoredBody,
   readsAsMarkdown,
 } from "../services/document-patch/read-document.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import {
+  readCurrentDocumentBody,
+  readDocumentAt,
+} from "../services/document-patch/read-document-at.js";
+import {
+  DOCUMENT_AT_MAX_LENGTH,
+  servedRevision,
+} from "../services/document-patch/document-at.js";
+import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
 import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
@@ -608,23 +615,10 @@ export const documentsRouter = router({
       //   - stored bytes that are not text (a video, an audio, an image) →
       //     never downloaded (`readOmitsStoredBody`): `content` is "" and
       //     `contentOmitted` says so, with the file door that signs them.
-      const omitted = readOmitsStoredBody(document);
-      const body = omitted
-        ? null
-        : await new EntityBodyService(db, eventRepository).getBytes(
-            input.documentId
-          );
-      let content = "";
-      if (body?.kind === "bytes") {
-        content =
-          document.type === "pdf" || document.type === "docx"
-            ? body.buffer.toString("base64")
-            : body.buffer.toString("utf-8");
-      } else if (body?.kind === "external") {
-        content = body.url;
-      } else if (body?.kind === "inline") {
-        content = body.content;
-      }
+      // One reader with the `at` read (`readCurrentDocumentBody`).
+      const current = await readCurrentDocumentBody(document);
+      const omitted = current.omitted;
+      let content = current.content;
 
       // Edit rights by the document's own floor — the SAME gate every write
       // uses — so the surface never offers an edit the pod would refuse.
@@ -667,9 +661,9 @@ export const documentsRouter = router({
       // loads it (`scopedDb` leaves it out; scoped-db-documents.test.ts).
       // Spread: the output type stays the row's plain shape in the generated
       // API types (the named `DocumentRow` alias would drag the whole drizzle
-      // table type into them). The release pointer (0533) stays out until
-      // versions slice 2 exposes releases on purpose: dependents `satisfies`
-      // this answer (synap-app's sample world).
+      // table type into them). The release pointer (0533) stays out of this
+      // answer: dependents `satisfies` it (synap-app's sample world); releases
+      // are read through `getAt`.
       const { releasedVersionId: _releasedVersionId, ...readable } = document;
       return {
         document: readable,
@@ -683,6 +677,75 @@ export const documentsRouter = router({
               contentOmitted: CONTENT_OMITTED_BINARY,
               // The person door that signs the stored bytes (file-upload.ts).
               fileUrlPath: `/api/files/documents/${document.id}/url`,
+            }
+          : {}),
+      };
+    }),
+
+  /**
+   * Read a document AT a state (versions plan b24e4f1a, Track 2 slice 2):
+   * `latest` (default), `released`, a release number, a version id or a
+   * release label (`read-document-at.ts` holds the grammar). `documents.get`
+   * stays the editor's read; this one is the version read, so its answer can
+   * carry the release fields `get` keeps out of its typed answer.
+   *
+   * Only a `latest` read carries `revision` (the edit token); any other read
+   * leaves it out (`servedRevision`) and says `at.isLatest: false`, so nothing
+   * edits from a past state. `at` says which ref resolved and which version
+   * row was served. A miss is NOT_FOUND with `reasonCode` (NO_RELEASE,
+   * RELEASE_NOT_FOUND, VERSION_NOT_FOUND).
+   */
+  getAt: protectedProcedure
+    .input(
+      z.object({
+        documentId: z.string(),
+        at: z.string().trim().max(DOCUMENT_AT_MAX_LENGTH).default("latest"),
+        format: z.enum(DOCUMENT_READ_FORMATS).default("raw"),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const read = await readDocumentAt(
+        requireUserId(ctx.userId),
+        input.documentId,
+        input.at
+      );
+      const { document } = read;
+      let content = read.content;
+      if (input.format === "readable") {
+        // The same rule as `get`: only a markdown body has a readable form.
+        if (!readsAsMarkdown(document, content)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `A ${document.type} document has no readable markdown form.`,
+          });
+        }
+        content = readableMarkdown(content);
+      }
+      return {
+        // The document's identity, never its edit token (`revision` below).
+        document: {
+          id: document.id,
+          title: document.title,
+          type: document.type,
+          mimeType: document.mimeType,
+          language: document.language,
+          workspaceId: document.workspaceId,
+          currentVersion: document.currentVersion,
+          releasedVersionId: document.releasedVersionId,
+          createdAt: document.createdAt,
+          updatedAt: document.updatedAt,
+        },
+        content,
+        format: input.format,
+        ...servedRevision(read.at, document.contentRevision),
+        at: read.at,
+        ...(read.omitted
+          ? {
+              contentOmitted: CONTENT_OMITTED_BINARY,
+              // The file door signs the CURRENT bytes: it serves no past version.
+              fileUrlPath: read.at.isLatest
+                ? `/api/files/documents/${document.id}/url`
+                : null,
             }
           : {}),
       };
@@ -707,10 +770,10 @@ export const documentsRouter = router({
 
       // 2. Content goes through the ONE content-write door: compare-and-set on
       //    the content revision, author-switch checkpoint, storage upload.
-      let revision = document.contentRevision;
+      let newContent: string | undefined;
       let tookOver: string[] = [];
       if (input.delta) {
-        let newContent = input.delta[0]?.content || "";
+        newContent = input.delta[0]?.content || "";
         // Editing makes it yours: a person's save takes over the AI sections
         // it changed, in the same write (`take-over-edited-sections.ts`).
         // The text before is read only when the new text holds an AI section.
@@ -725,19 +788,6 @@ export const documentsRouter = router({
           newContent = taken.content;
           tookOver = taken.takenOver;
         }
-        const claimed = await db.transaction((tx) =>
-          claimDocumentRevision(
-            tx,
-            input.documentId,
-            input.baseRevision,
-            { authorKind: "user", authorId: userId },
-            {
-              content: newContent,
-              ...(input.collab ? { source: "collab-writeback" as const } : {}),
-            }
-          )
-        );
-        revision = claimed.revision;
       }
 
       // 3. Metadata (title). A same-author save cuts no checkpoint (the
@@ -751,38 +801,68 @@ export const documentsRouter = router({
       }
       Object.assign(updateFields, scoped);
 
-      await db
-        .update(documents)
-        .set(updateFields)
-        .where(eq(documents.id, input.documentId));
+      // THE FACT (durable events E-gamma): the metadata, the content claim
+      // and the owed `document.update.completed` commit together or not at
+      // all (before, the fact followed fire-and-forget). Owed BEFORE the
+      // claim, whose body upload is the transaction's last step, so a
+      // refused owe never leaves a body uploaded under a rolled-back row.
+      const factTitle = input.title || document.title;
+      const { revision, owed } = await db.transaction(async (tx) => {
+        await tx
+          .update(documents)
+          .set(updateFields)
+          .where(eq(documents.id, input.documentId));
+        const owedUpdate = await oweEvent(tx, {
+          subjectType: "document",
+          action: "update",
+          subjectId: input.documentId,
+          userId,
+          workspaceId: document.workspaceId ?? null,
+          // The session the write belongs to (the verified header).
+          sessionId: ctx.sessionId ?? null,
+          data: { id: input.documentId, title: factTitle },
+          delivery: "full",
+        });
+        if (newContent === undefined) {
+          return { revision: document.contentRevision, owed: owedUpdate };
+        }
+        const claimed = await claimDocumentRevision(
+          tx,
+          input.documentId,
+          input.baseRevision,
+          { authorKind: "user", authorId: userId },
+          {
+            content: newContent,
+            ...(input.collab ? { source: "collab-writeback" as const } : {}),
+          }
+        );
+        return { revision: claimed.revision, owed: owedUpdate };
+      });
 
-      // 4. Audit log (fire-and-forget)
-      auditLog({
+      // 4. The fact's one `events` row: the audit row, under the owed id
+      //    (the delivery adopts it), its payload as before.
+      await auditLog({
         subjectType: "document",
         action: "update",
         phase: "completed",
         subjectId: input.documentId,
         userId,
+        // The fact's space (the owe names it): the one row says the same.
+        workspaceId: document.workspaceId ?? null,
+        sessionId: ctx.sessionId ?? null,
         data: {
           id: input.documentId,
-          title: input.title || document.title,
+          title: factTitle,
           message: input.message,
           ...(tookOver.length > 0 ? { tookOver } : {}),
         },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // 5. Side-effects (search indexing, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "document",
-        action: "update",
-        subjectId: input.documentId,
-        userId,
-        workspaceId: document.workspaceId,
-        data: {
-          id: input.documentId,
-          title: input.title || document.title,
-        },
-      });
+      // 5. Deliver it (search indexing, webhooks, automations). A throw before
+      //    this line leaves it owed: the outbox sweeper delivers it.
+      await dispatchOwed(owed);
 
       // 6. Response — `revision` is the editor's next `baseRevision`.
       return { version: document.currentVersion, revision, success: true };
@@ -820,12 +900,44 @@ export const documentsRouter = router({
         where: eq(documentVersions.documentId, input.documentId),
       });
 
-      // 1. Delete from DB
-      await db.delete(documents).where(eq(documents.id, input.documentId));
-      // Its conversation outlives it, archived (Documents v2).
+      // 1. Delete from DB, the fact owed in the same transaction (durable
+      //    events E-gamma): the row and `document.delete.completed` commit
+      //    together or not at all. Pod-wide, as the older emit was.
+      const owed = await db.transaction(async (tx) => {
+        await tx.delete(documents).where(eq(documents.id, input.documentId));
+        return oweEvent(tx, {
+          subjectType: "document",
+          action: "delete",
+          subjectId: input.documentId,
+          userId,
+          workspaceId: null,
+          // The session the write belongs to (the verified header).
+          sessionId: ctx.sessionId ?? null,
+          data: { id: input.documentId },
+          delivery: "full",
+        });
+      });
+
+      // 2. The fact's one `events` row: the audit row under the owed id (the
+      //    delivery adopts it); then the delivery (search de-index, webhooks).
+      //    A throw before it leaves the fact owed: the sweeper delivers it.
+      await auditLog({
+        subjectType: "document",
+        action: "delete",
+        phase: "completed",
+        subjectId: input.documentId,
+        userId,
+        sessionId: ctx.sessionId ?? null,
+        data: { id: input.documentId },
+        id: owed.id,
+        timestamp: owed.at,
+      });
+      await dispatchOwed(owed);
+
+      // 3. Its conversation outlives it, archived (Documents v2).
       await archiveObjectChannels("document", [input.documentId]);
 
-      // 2. Delete from storage
+      // 4. Delete from storage (after the commit: no slow work in the write).
       if (document.storageKey) {
         await storage.delete(document.storageKey);
       }
@@ -835,25 +947,6 @@ export const documentsRouter = router({
           .filter((key): key is string => !!key)
           .map((key) => storage.delete(key))
       );
-
-      // 3. Audit log (fire-and-forget)
-      auditLog({
-        subjectType: "document",
-        action: "delete",
-        phase: "completed",
-        subjectId: input.documentId,
-        userId,
-        data: { id: input.documentId },
-      });
-
-      // 4. Side-effects (search de-index, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "document",
-        action: "delete",
-        subjectId: input.documentId,
-        userId,
-        data: { id: input.documentId },
-      });
 
       return { success: true };
     }),
@@ -1456,4 +1549,7 @@ export const documentsRouter = router({
 
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
+
+  // Versions and releases (versions plan b24e4f1a): list, promote.
+  versions: documentVersionsRouter,
 });

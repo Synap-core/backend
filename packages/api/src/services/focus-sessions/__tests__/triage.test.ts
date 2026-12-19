@@ -133,6 +133,30 @@ describe("projectTriage — the derivation", () => {
     );
   });
 
+  it("is NOT pending for an import run — its gate is the review of the proposal it files", () => {
+    // S3 run 6121331d (17 Dec 2026): the CLI's agent key made the person's own
+    // import a draft to Accept beside its Review.
+    expect(
+      projectTriage({
+        ...AGENT_SESSION,
+        metadata: { intake: { door: "import", mintedAt: "2026-12-17" } },
+      }).pending
+    ).toBe(false);
+    // An agent's capture room is still a draft (only the import door is not).
+    expect(
+      projectTriage({
+        ...AGENT_SESSION,
+        metadata: { intake: { door: "capture" } },
+      }).pending
+    ).toBe(true);
+    expect(sqlText(triagePendingWhere())).toContain(
+      "#>> '{intake,door}' IS DISTINCT FROM"
+    );
+    expect(sqlText(notTriagePendingWhere())).toContain(
+      "#>> '{intake,door}' IS NOT DISTINCT FROM"
+    );
+  });
+
   it("is NOT pending for a session the person started themselves", () => {
     // The whole point of the `human` origin: before it existed every
     // human-started session was stamped `agent` and the lens could not tell.

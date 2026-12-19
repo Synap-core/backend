@@ -475,3 +475,12 @@ export { parseConnectionEvent } from "./connection-lines.js";
 export type { ConnectionEventLine } from "./connection-lines.js";
 // Re-exported under an alias to avoid clashing with the realtime EventName.
 export type { EventName as UnifiedEventName } from "./unified.js";
+// Event streams (product, work, dev, system), declared once per subject type:
+// the read door `readEvents` and a future per-stream table read them.
+export {
+  EVENT_STREAMS,
+  EVENT_STREAM_BY_SUBJECT,
+  eventStreamOfSubject,
+  subjectTypesOfStreams,
+} from "./streams.js";
+export type { EventStream } from "./streams.js";

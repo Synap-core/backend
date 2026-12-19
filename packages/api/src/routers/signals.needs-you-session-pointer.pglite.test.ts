@@ -151,6 +151,7 @@ import {
   events,
   playbookRuns,
   proposals,
+  projectTracks,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
 
@@ -277,13 +278,15 @@ describe("signals: session.needs_you in needs-you (session.room_update retired)"
       events,
       playbookRuns,
       proposals,
+      // The goal a row's session serves (`readSessionGoals`).
+      projectTracks,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
   });
   beforeEach(async () => {
     await h.client!.exec(
-      "delete from focus_sessions; delete from notifications; delete from messages;"
+      "delete from focus_sessions; delete from notifications; delete from messages; delete from project_tracks;"
     );
   });
 
@@ -377,6 +380,89 @@ describe("signals: session.needs_you in needs-you (session.room_update retired)"
       ]
     );
     expect((await count()).needsYou).toBe(0);
+  });
+
+  it("the pointer row IS the question: its title is the open question's words, never 'Needs you: <session>' (plan 25a50ba4 L2)", async () => {
+    const channelId = randomUUID();
+    const s = await seedSession({ channelId });
+    await question(channelId);
+    await notify("session.needs_you", s);
+
+    const rows = await list();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "notification",
+      title: "Which Stripe account?",
+      // The session stays the row's door and its source.
+      target: { kind: "session", id: s },
+      source: { kind: "session", id: s },
+    });
+  });
+
+  it("the row names the goal its session serves, read once for the page (plan 25a50ba4 L2)", async () => {
+    const channelId = randomUUID();
+    const s = await seedSession({ channelId });
+    await question(channelId);
+    await notify("session.needs_you", s);
+    const track = randomUUID();
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status) values ($1, $2, $3, 'Mascotte Minerve en 3D', 'active')`,
+      [track, randomUUID(), USER]
+    );
+    await q(`update focus_sessions set track_id = $2 where id = $1`, [
+      s,
+      track,
+    ]);
+
+    const rows = await list();
+    expect(rows.map((r) => r.goal)).toEqual([
+      { id: track, name: "Mascotte Minerve en 3D" },
+    ]);
+    const nyRows = (await caller().needsYou({})).rows.needs_you;
+    expect(nyRows.map((r) => r.goal)).toEqual([
+      { id: track, name: "Mascotte Minerve en 3D" },
+    ]);
+  });
+
+  it("a grade folded under its open question is ONE headline card, and the count says 1 (finding 70f4b9fd)", async () => {
+    // Live: the fold (L6b) hid the grade from the count, not from the rows.
+    const s = await seedSession();
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const ask = (label: string, extra: object = {}) => ({
+      label,
+      kind: "decision",
+      owner: "human",
+      status: "pending",
+      blockedReason: "decision",
+      askedBy: "agent-1",
+      owedSince: at,
+      ask: { mode: "confirm" },
+      ...extra,
+    });
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [
+        s,
+        JSON.stringify([
+          ask("États lisibles à 34 px", { key: "lisible-34px" }),
+          ask("Check: États lisibles à 34 px", {
+            kind: "criterion",
+            criterionKey: "check-etats",
+            foldedInto: { key: "lisible-34px", at },
+          }),
+        ]),
+      ]
+    );
+
+    const read = await caller().needsYou({});
+    expect(read.rows.needs_you.map((r) => r.title)).toEqual([
+      "États lisibles à 34 px",
+    ]);
+    expect(read.count.folds.needsYou).toBe(1);
+    expect(read.count.needsYou).toBe(read.rows.needs_you.length);
+    expect((await list()).map((r) => r.title)).toEqual([
+      "États lisibles à 34 px",
+    ]);
   });
 
   it("an agent UPDATE post in the room is not an open question", async () => {

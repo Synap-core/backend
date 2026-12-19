@@ -107,6 +107,7 @@ import {
   type MarketRisks,
 } from "../services/capabilities/market-risk.js";
 import { resolvePreflightComposeTarget } from "../services/preflight-compose-target.js";
+import { resolveDependencyProfiles } from "../services/dependency-profiles.js";
 import { assertPackageTierAccess } from "../utils/tier-check.js";
 
 const logger = createLogger({ module: "marketplace-router" });
@@ -1108,6 +1109,7 @@ export const marketplaceRouter = router({
             },
             userId: ctx.userId,
           }),
+          dependencyProfiles: await resolveDependencyProfiles(definition),
         });
         if (!report.ok) {
           blockers.push(
