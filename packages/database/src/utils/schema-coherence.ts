@@ -2630,6 +2630,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "subject_key",
     addedBy: "0548_event_projections.sql",
   },
+  // The needs-you agent clock's projection (0550). Absence means every insert
+  // into `events` by an agent in a session fails (its trigger writes it), and
+  // the runs feed's and liveness card's agent clock reads fail.
+  {
+    table: "session_agent_clock",
+    column: "work_at",
+    addedBy: "0550_session_agent_clock.sql",
+  },
   // The scheduled jobs' run ledger (0532). Absence never fails a job (the
   // write is best-effort and logged), but the pod health tick then cannot
   // say that a scheduled job keeps failing.
@@ -3947,9 +3955,10 @@ export async function findMissingIndexes(
 
 /**
  * The triggers on `events` that write its projections (`repo_state`,
- * `session_activity`; design 4bf699b6 L1). Absent, every insert still
- * succeeds and no error says so: the projections stop moving, and the
- * release, watcher and liveness reads that read them answer from stale rows.
+ * `session_activity`, `session_agent_clock`; design 4bf699b6 L1). Absent,
+ * every insert still succeeds and no error says so: the projections stop
+ * moving, and the release, watcher, liveness and needs-you reads that read
+ * them answer from stale rows.
  * The tripwire in `schema-coherence.event-triggers.pglite.test.ts` holds this
  * list equal to the projection triggers the migrations create.
  */
@@ -3968,6 +3977,18 @@ export const REQUIRED_EVENT_TRIGGERS: ReadonlyArray<{
   {
     name: "trg_events_project_session_activity_upd",
     addedBy: "0549_session_activity_on_back_stamp.sql",
+  },
+  {
+    name: "trg_events_project_session_agent_clock",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_session_agent_clock_update",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_session_agent_clock_delete",
+    addedBy: "0550_session_agent_clock.sql",
   },
 ];
 
@@ -4093,7 +4114,7 @@ export async function validateSchemaCoherence(): Promise<void> {
     );
   }
 
-  // Projection floor (0548, 0549): the database keeps the event log's
+  // Projection floor (0548, 0549, 0550): the database keeps the event log's
   // projections. Without these triggers they stop moving and no error says so.
   const missingEventTriggers = await findMissingEventTriggers();
   if (missingEventTriggers.length > 0) {
@@ -4102,8 +4123,9 @@ export async function validateSchemaCoherence(): Promise<void> {
         missingEventTriggers
           .map((t) => `'${t.name}' (${t.addedBy})`)
           .join(", ") +
-        " are missing on events. repo_state and session_activity would stop " +
-        "moving silently; the pod refuses to start."
+        " are missing on events. repo_state, session_activity or " +
+        "session_agent_clock would stop moving silently; the pod refuses to " +
+        "start."
     );
   }
 

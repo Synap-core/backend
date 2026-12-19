@@ -7371,6 +7371,15 @@ CREATE TABLE IF NOT EXISTS "session_activity" (
   PRIMARY KEY ("session_id", "user_id", "workspace_key", "subject_key")
 );
 
+-- 0550: the needs-you agent clock's events terms per session (design
+-- 4bf699b6, P3), written by triggers on `events` (0550 creates the functions
+-- and the triggers, and backfills). Mirrors 0550_session_agent_clock.sql's table.
+CREATE TABLE IF NOT EXISTS "session_agent_clock" (
+  "session_id" uuid        PRIMARY KEY,
+  "write_at"   timestamptz NOT NULL,
+  "work_at"    timestamptz
+);
+
 -- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
 -- cannot see `workspaces.system_slug`; ordinary spaces may have several
 -- owners) refuses a second `owner` row in the `pod-admin` system space.

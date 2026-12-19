@@ -18,7 +18,11 @@
  *  - the class with no page clocks (per-row reads) and the reaper's Stopped
  *    arm: every events read from the cutoff (rules out a per-row
  *    `max(timestamp)` over all time);
- *  - a turn's judgment: from the turn's start, its microseconds kept.
+ *  - a turn's judgment: from the turn's start, its microseconds kept;
+ *  - the page clocks unbounded (the readers that SHOW the clock): no events
+ *    read at all, the projection `session_agent_clock` (0550) instead
+ *    (rules out the per-page scan of every chunk, plan 108 ms + exec 98 ms
+ *    for one session on the founder's pod, 19 Dec 2026).
  *
  * Cannot see: the plan on a real hypertable (no TimescaleDB here).
  */
@@ -73,6 +77,14 @@ describe("the needs-you clock reads events from a constant instant", () => {
     expect(eventsReads(clocks.table)).toEqual([
       { alias: "ny_ev_ee", since: CUTOFF },
     ]);
+  });
+
+  it("the page clocks, unbounded: no events read, the projection instead", () => {
+    const clocks = sessionAgentEventClocks("fs", [SESSION]);
+    expect(eventsReads(clocks.table)).toEqual([]);
+    expect(dialect.sqlToQuery(clocks.table).sql).toMatch(
+      /\bFROM\s+session_agent_clock\s+\w+/
+    );
   });
 
   it("the class with no page clocks: every per-row read from the cutoff", () => {
