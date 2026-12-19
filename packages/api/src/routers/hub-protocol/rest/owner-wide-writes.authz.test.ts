@@ -11,8 +11,13 @@
  *  - connector disconnect (DELETE /connectors/connections/:id, POST
  *    /connectors/disconnect) — revokes the account at the provider and
  *    detaches it from every capability;
- *  - connector connect / session — connects an account to the person, for
- *    every space; the messaging account writes.
+ *  - the messaging account writes.
+ *
+ * Starting a connection (`POST /connectors/connect`, `/connectors/session`;
+ * task d890410b) is owner-wide too, but the fence ADMITS it for a limited
+ * key: its route answers an agent or a limited key `needs_person` and mints
+ * nothing (permission wave 19 Dec 2026, `GRANT_OWNER_WIDE_ASK_WRITES`; the
+ * route's answer: `connectors.connect-asks-person.test.ts`).
  *
  * Only a key whose grant is UNBOUNDED full access may use them (the
  * `/webhooks*` rule), WRITES ONLY: the sibling GETs on the same paths
@@ -73,6 +78,8 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
 }));
 
 const { hubAuthMiddleware } = await import("../_middleware/auth.js");
+const { hubRouteClass, ownerWideDoorAllowed } =
+  await import("../../../access/grant-door-fence.js");
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const grantRow = (over: Record<string, unknown>) => ({
@@ -105,11 +112,7 @@ const ROWS: Array<[Method, string, boolean]> = [
   ["DELETE", "/vault/secrets/sec-1", true],
   ["DELETE", "/connectors/connections/conn-1", true],
   ["POST", "/connectors/disconnect", true],
-  // Task d890410b (2026-10-26): starting a connection binds an account to the
-  // PERSON (every space); a messaging account's disconnect / mirror rewrite
-  // are the person's too.
-  ["POST", "/connectors/connect", true],
-  ["POST", "/connectors/session", true],
+  // A messaging account's disconnect / mirror rewrite are the person's.
   ["DELETE", "/messaging/accounts/acc-1", true],
   ["POST", "/messaging/accounts/sync", true],
   // The send is bounded INSIDE its door (`messaging.send` in the channel's
@@ -246,6 +249,35 @@ describe("owner-wide writes need an unbounded key", () => {
       expect((await send(method, path)).status).toBe(200);
     }
   );
+});
+
+describe("the connect doors: owner-wide, admitted so their route can ask", () => {
+  const ASK_ROWS = [
+    ["POST", "/connectors/connect"],
+    ["POST", "/connectors/session"],
+  ] as const;
+  it.each(ASK_ROWS)("%s %s is still owner-wide", (method, path) => {
+    expect(hubRouteClass(method, path)).toBe("owner-wide");
+  });
+  it.each(ASK_ROWS)(
+    "%s %s → admitted for a pinned key and for the AI preset (the route answers)",
+    async (method, path) => {
+      for (const row of [ONE_WORKSPACE, AI_PRESET_LIKE, FULL]) {
+        asKey(row);
+        expect((await send(method, path)).status).toBe(200);
+      }
+    }
+  );
+  it("only the WRITE is admitted: the same path read stays a fenced read", () => {
+    expect(ownerWideDoorAllowed("/connectors/connect", null, "GET")).toBe(true);
+    expect(
+      ownerWideDoorAllowed(
+        "/connectors/disconnect",
+        { scopes: [{ permissions: ["entity.*.read"] }], clientId: null },
+        "POST"
+      )
+    ).toBe(false);
+  });
 });
 
 describe("S1 — a pinned `*` goes through the scoped-key fence", () => {

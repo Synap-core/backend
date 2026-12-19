@@ -2013,6 +2013,21 @@ export const GRANT_OWNER_WIDE_REST_WRITES: readonly RegExp[] = [
   /^\/knowledge\/(?!(?:search|ask|answer)\/?$)[^/]+\/?$/,
 ];
 
+/**
+ * Owner-wide writes whose ROUTE answers a limited key itself, and acts on
+ * nothing for it: starting a connection (`POST /connectors/connect`, `POST
+ * /connectors/session`). Connecting an account is the PERSON's act (they
+ * sign in to the provider in their own session), so an agent or a limited
+ * key is answered `needs_person` with a pod-admin link and a
+ * provide-a-connection ask, and no OAuth session is minted for it
+ * (`connectors/connect-needs-person.ts`, permission wave 19 Dec 2026:
+ * "Synap AI agents ask for permission instead of saying I can't"). They stay
+ * owner-wide (`hubRouteClass`): the fence admits them so the route can ask.
+ */
+export const GRANT_OWNER_WIDE_ASK_WRITES: readonly RegExp[] = [
+  /^\/connectors\/(?:connect|session)\/?$/,
+];
+
 export const GRANT_OWNER_WIDE_UNSUPPORTED =
   "This door acts on everything you own (it cannot be limited to a space, project or kind), so no permission opens it to a scoped key (there is nothing to ask for). Ask the person to do it themselves, or do it through a door that is limited to a space.";
 
@@ -2171,7 +2186,14 @@ export function ownerWideDoorAllowed(
 ): boolean {
   if (!grant) return true;
   if (hubRouteClass(method ?? "POST", path) !== "owner-wide") return true;
-  return isUnboundedFullAccess(grant);
+  if (isUnboundedFullAccess(grant)) return true;
+  // The connect doors answer a limited key with an ask, minting nothing.
+  const m = (method ?? "POST").toUpperCase();
+  return (
+    m !== "GET" &&
+    m !== "HEAD" &&
+    GRANT_OWNER_WIDE_ASK_WRITES.some((r) => r.test(path))
+  );
 }
 
 /** Hub REST: may a scoped key use `method path` (path relative to /api/hub)? */
