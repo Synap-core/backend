@@ -3928,6 +3928,49 @@ export async function findMissingIndexes(
   return out;
 }
 
+/**
+ * The triggers on `events` that write its projections (`repo_state`,
+ * `session_activity`; design 4bf699b6 L1). Absent, every insert still
+ * succeeds and no error says so: the projections stop moving, and the
+ * release, watcher and liveness reads that read them answer from stale rows.
+ * The tripwire in `schema-coherence.event-triggers.pglite.test.ts` holds this
+ * list equal to the projection triggers the migrations create.
+ */
+export const REQUIRED_EVENT_TRIGGERS: ReadonlyArray<{
+  name: string;
+  addedBy: string;
+}> = [
+  {
+    name: "trg_events_project_repo_state",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    name: "trg_events_project_session_activity",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    name: "trg_events_project_session_activity_upd",
+    addedBy: "0549_session_activity_on_back_stamp.sql",
+  },
+];
+
+/**
+ * Every required projection trigger missing from `events` itself. Read on
+ * the table (`tgrelid`), not by name alone: TimescaleDB copies a row trigger
+ * onto each chunk under the same name, so a name count would be fooled.
+ */
+export async function findMissingEventTriggers(
+  query: EnumQuery = sql as unknown as EnumQuery
+): Promise<Array<{ name: string; addedBy: string }>> {
+  const rows = await query<Array<{ tgname: string }>>`
+    SELECT tgname FROM pg_trigger
+     WHERE tgrelid = to_regclass('public.events')
+       AND NOT tgisinternal
+  `;
+  const present = new Set(rows.map((r) => r.tgname));
+  return REQUIRED_EVENT_TRIGGERS.filter((t) => !present.has(t.name));
+}
+
 export interface SchemaCoherenceResult {
   ok: boolean;
   missing: RequiredColumn[];
@@ -4030,6 +4073,20 @@ export async function validateSchemaCoherence(): Promise<void> {
         "'entities_property_index_insert' / 'entities_property_index_update' " +
         "are missing (migration 0479_property_index_by_database.sql). Every " +
         "entity write would leave entity_property_index stale; the pod refuses to start."
+    );
+  }
+
+  // Projection floor (0548, 0549): the database keeps the event log's
+  // projections. Without these triggers they stop moving and no error says so.
+  const missingEventTriggers = await findMissingEventTriggers();
+  if (missingEventTriggers.length > 0) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the event projection triggers " +
+        missingEventTriggers
+          .map((t) => `'${t.name}' (${t.addedBy})`)
+          .join(", ") +
+        " are missing on events. repo_state and session_activity would stop " +
+        "moving silently; the pod refuses to start."
     );
   }
 

@@ -1,11 +1,12 @@
 /**
- * The projections of the `events` log (0548): `repo_state` and
+ * The projections of the `events` log (0548, 0549): `repo_state` and
  * `session_activity`, written by triggers on `events` in the event's own
  * transaction. The events are written through the REAL writer every door
  * reaches in the end (`EventRepository.append`: the outbox drain and the
- * observations door), on `events` drawn from the drizzle schema with 0548 applied.
+ * observations door), on `events` drawn from the drizzle schema with 0548
+ * and 0549 applied; a back-stamp is the playbook-run worker's own UPDATE.
  * PGlite has no TimescaleDB: the trigger on a compressed chunk is
- * `events-timescale.live.test.ts`'s.
+ * `event-projections.live.test.ts`'s.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -23,6 +24,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../../migrations", f), "utf8");
 const M0548 = read("0548_event_projections.sql");
+const M0549 = read("0549_session_activity_on_back_stamp.sql");
+
+/** The playbook-run worker's back-stamp (`backStampEventSession`), verbatim. */
+const BACK_STAMP = `UPDATE events SET session_id = $1 WHERE id = $2 AND session_id IS NULL`;
 
 let pg: PGlite;
 let repo: EventRepository;
@@ -63,6 +68,14 @@ const before = {
   activity: null as SynapEvent | null,
 };
 
+// Back-stamped AFTER 0548 ran and BEFORE 0549 did: only 0549's backfill can
+// project it (0548's triggers fire on INSERT only).
+const gap = {
+  session: randomUUID(),
+  activity: null as SynapEvent | null,
+  projectedBefore0549: -1,
+};
+
 beforeAll(async () => {
   pg = new PGlite();
   // `events` drawn from the drizzle schema (pglite-ddl-ratchet: no
@@ -80,6 +93,19 @@ beforeAll(async () => {
   await repo.append(before.snapshot);
   await repo.append(before.activity);
   await pg.exec(M0548);
+
+  gap.activity = event({
+    type: "entity.update.completed",
+    timestamp: at("2026-12-19T01:00:00Z"),
+  });
+  await repo.append(gap.activity);
+  await pg.query(BACK_STAMP, [gap.session, gap.activity.id]);
+  gap.projectedBefore0549 = (
+    await q(`SELECT 1 FROM session_activity WHERE session_id = $1`, [
+      gap.session,
+    ])
+  ).length;
+  await pg.exec(M0549);
 });
 
 describe("0548: the event projections", () => {
@@ -244,5 +270,89 @@ describe("0548: the event projections", () => {
     const was = await snap();
     await pg.exec(M0548);
     expect(await snap()).toEqual(was);
+  });
+});
+
+describe("0549: a back-stamped event reaches session_activity", () => {
+  it("an activity event stamped with its session after it was written is projected", async () => {
+    const session = randomUUID();
+    const triggering = event({
+      type: "entity.update.completed",
+      timestamp: at("2026-12-20T10:00:00Z"),
+    });
+    await repo.append(triggering);
+    expect(
+      await q(`SELECT 1 FROM session_activity WHERE session_id = $1`, [session])
+    ).toEqual([]);
+    await pg.query(BACK_STAMP, [session, triggering.id]);
+    const rows = await q<{ event_id: string; event_at: Date }>(
+      `SELECT event_id, event_at FROM session_activity WHERE session_id = $1`,
+      [session]
+    );
+    expect(rows.map((r) => r.event_id)).toEqual([triggering.id]);
+    expect(new Date(rows[0]!.event_at).toISOString()).toBe(
+      "2026-12-20T10:00:00.000Z"
+    );
+  });
+
+  it("the back-stamp keeps the rule: a non-activity event stays out", async () => {
+    const session = randomUUID();
+    const requested = event({
+      type: "entity.update.requested",
+      timestamp: at("2026-12-20T10:00:00Z"),
+    });
+    const bookkeeping = event({
+      type: "focus_session.update.completed",
+      subjectType: "focus_session",
+      subjectId: session,
+      timestamp: at("2026-12-20T10:00:00Z"),
+    });
+    await repo.append(requested);
+    await repo.append(bookkeeping);
+    await pg.query(BACK_STAMP, [session, requested.id]);
+    await pg.query(BACK_STAMP, [session, bookkeeping.id]);
+    expect(
+      await q(`SELECT 1 FROM session_activity WHERE session_id = $1`, [session])
+    ).toEqual([]);
+  });
+
+  it("newest wins: a back-stamp of an older event never replaces a newer one", async () => {
+    const session = randomUUID();
+    const newer = event({
+      type: "entity.create.completed",
+      sessionId: session,
+      timestamp: at("2026-12-20T12:00:00Z"),
+    });
+    const older = event({
+      type: "entity.update.completed",
+      timestamp: at("2026-12-20T09:00:00Z"),
+    });
+    await repo.append(newer);
+    await repo.append(older);
+    await pg.query(BACK_STAMP, [session, older.id]);
+    expect(
+      await q(`SELECT event_id FROM session_activity WHERE session_id = $1`, [
+        session,
+      ])
+    ).toEqual([{ event_id: newer.id }]);
+  });
+
+  it("backfills a back-stamp made between 0548 and 0549", async () => {
+    expect(gap.projectedBefore0549).toBe(0);
+    expect(
+      await q(`SELECT event_id FROM session_activity WHERE session_id = $1`, [
+        gap.session,
+      ])
+    ).toEqual([{ event_id: gap.activity!.id }]);
+  });
+
+  it("is idempotent: 0549 runs again without error or change", async () => {
+    const was = await q(
+      `SELECT * FROM session_activity ORDER BY session_id, subject_key`
+    );
+    await pg.exec(M0549);
+    expect(
+      await q(`SELECT * FROM session_activity ORDER BY session_id, subject_key`)
+    ).toEqual(was);
   });
 });
