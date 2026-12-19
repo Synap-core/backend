@@ -63,6 +63,7 @@ import {
   promoteMultiKindRoleCreate,
   isProfileKindTwinError,
   retireProposalsSatisfiedBy,
+  entityFactWorkspaceId,
 } from "@synap/database";
 import { reconcileKindWithPlacement } from "./kind-placement.js";
 import {
@@ -1759,8 +1760,18 @@ export const createProcs = {
         proposalId: factProposalId,
         subjectType: "entity",
       });
+      // The space the fact names: the row's, else its home, else the lens
+      // (THE rule, `entityFactWorkspaceId`): its update, delete, restore and
+      // moves name the same one.
+      const factWorkspaceId = entityFactWorkspaceId(
+        {
+          workspaceId: entityWorkspaceId,
+          homeWorkspaceId: resolvedEntityHomeWorkspaceId,
+        },
+        governanceWorkspaceId
+      );
       const fact = entityFactReceipt({
-        workspaceId: governanceWorkspaceId,
+        workspaceId: factWorkspaceId,
         sessionId: ctx.sessionId ?? null,
         agentUserId: actingAgentUserId,
         proposalId: factProposalId,
@@ -1829,7 +1840,7 @@ export const createProcs = {
               action: "create",
               subjectId: row.id,
               userId: ctx.userId,
-              workspaceId: governanceWorkspaceId ?? null,
+              workspaceId: factWorkspaceId,
               ...(factOrigin ? { origin: factOrigin } : {}),
               data: { profileSlug, title: input.title },
               delivery: "full",
