@@ -30,6 +30,10 @@ export const en = {
   "duty.add.added": "Added {label}: every duty list shows it now.",
   "duty.add.proposed": "Filed for review: {label} shows once it is approved.",
   "error.tryAgain": "Something went wrong. Try again.",
+  "appCap.exchangeUser": "Allow sign-in through this issuer",
+  "appCap.linkUser": "Confirm a person’s existing pod identity",
+  "appCap.other": "Also: {what}",
+  "appCap.none": "Nothing more than signing in",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -54,6 +58,10 @@ export const fr: Catalog<typeof en> = {
   "duty.add.proposed":
     "Envoyée pour revue : {label} apparaît une fois approuvée.",
   "error.tryAgain": "Un problème est survenu. Réessayez.",
+  "appCap.exchangeUser": "Autoriser la connexion via cet émetteur",
+  "appCap.linkUser": "Confirmer l’identité existante d’une personne sur le pod",
+  "appCap.other": "Aussi : {what}",
+  "appCap.none": "Rien de plus que la connexion",
 };
 
 /** The app-level translator, in the ambient catalog locale. */

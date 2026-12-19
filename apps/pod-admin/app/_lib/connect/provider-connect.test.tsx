@@ -177,7 +177,7 @@ describe("the account section, per state", () => {
     const html = render({ admin: true });
     expect(html).toContain('data-provider-connect="not_offered"');
     expect(text(html)).toContain(
-      "Add the Google integration to this pod’s connection service (Nango), then come back."
+      "Add Google to this pod’s connection service (Nango), then come back."
     );
     expect(text(html)).not.toContain("Ask a pod admin");
   });

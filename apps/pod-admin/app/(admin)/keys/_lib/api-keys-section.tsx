@@ -52,7 +52,8 @@ import { SectionCard } from "../../components/section-card";
 import { useFocusRow } from "../../components/use-focus-row";
 import { formatRelative, shortId, readableError } from "../../../../lib/format";
 import {
-  CATEGORY_LABEL,
+  categoryLabel,
+  KEY_CATEGORIES,
   KEY_SORTS,
   KEY_STATUS_FILTERS,
   categorize,
@@ -203,7 +204,7 @@ export function ApiKeysSection() {
     <div className="flex flex-col gap-5">
       <SectionCard
         title="API keys"
-        hint="Hub Protocol, agent, and operator keys on this pod"
+        hint="App, agent, computer and operator keys on this pod"
         actions={
           <Button
             size="sm"
@@ -249,17 +250,17 @@ export function ApiKeysSection() {
           >
             {[
               <SelectItem key="all">All types</SelectItem>,
-              ...(Object.keys(CATEGORY_LABEL) as KeyCategory[]).map((c) => (
+              ...KEY_CATEGORIES.map((c) => (
                 <SelectItem
                   key={c}
-                  textValue={CATEGORY_LABEL[c]}
+                  textValue={categoryLabel(c)}
                   endContent={
                     <span className="tabular text-[11px] text-foreground/60">
                       {typeCounts.get(c) ?? 0}
                     </span>
                   }
                 >
-                  {CATEGORY_LABEL[c]}
+                  {categoryLabel(c)}
                 </SelectItem>
               )),
             ]}
@@ -464,7 +465,7 @@ function KeyRow({
             holder={{ kind: "key", id: apiKey.id }}
             withSentence={false}
           />
-          <span className="truncate">{`[${CATEGORY_LABEL[category]}] ${secondary}`}</span>
+          <span className="truncate">{`[${categoryLabel(category)}] ${secondary}`}</span>
         </span>
       }
       status={status}
