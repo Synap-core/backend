@@ -213,7 +213,10 @@ function SetupList({
   return (
     <div className="flex flex-col gap-3" data-voice-setup={view.state}>
       <div className="flex flex-col gap-0.5 px-1">
-        <p {...titleProps} className="text-[13.5px] font-medium text-foreground">
+        <p
+          {...titleProps}
+          className="text-[13.5px] font-medium text-foreground"
+        >
           {t("setup.title")}
         </p>
         <p className="text-[12px] text-foreground/65">{t("setup.lead")}</p>
