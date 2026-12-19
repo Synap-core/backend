@@ -21,7 +21,7 @@ import { permissionLabel } from "../../../oauth/consent/consent-model";
 import { DetailDrawer } from "../../components/detail-drawer";
 import { StatusPill } from "../../components/status-pill";
 import {
-  CATEGORY_LABEL,
+  categoryLabel,
   categorize,
   holderHref,
   holderName,
@@ -53,7 +53,7 @@ export function KeyDrawer({
       isOpen
       onClose={onClose}
       title={apiKey.keyName}
-      subtitle={`${CATEGORY_LABEL[categorize(apiKey)]} · ${
+      subtitle={`${categoryLabel(categorize(apiKey))} · ${
         apiKey.keyPrefix ? `${apiKey.keyPrefix}…` : shortId(apiKey.id)
       }`}
       headerRight={<StatusPill kind={status.kind} label={status.label} />}

@@ -43,7 +43,7 @@ import { trpc } from "../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../lib/auth-redirect";
 import {
   categorize,
-  CATEGORY_LABEL,
+  categoryLabel,
   holderName,
   keyStatus,
   managedKeys,
@@ -557,7 +557,7 @@ function KeyCard({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Chip size="sm" variant="flat" color="default">
-              {CATEGORY_LABEL[category]}
+              {categoryLabel(category)}
             </Chip>
             <Chip size="sm" variant="dot" color={statusColor}>
               {status.label}

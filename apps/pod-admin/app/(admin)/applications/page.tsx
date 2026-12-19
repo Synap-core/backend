@@ -51,7 +51,7 @@ import { statusPillFor } from "../components/status-tone";
 import { useFocusRow } from "../components/use-focus-row";
 import {
   APP_VIAS,
-  VIA_LABEL,
+  viaLabel,
   buildInventory,
   countByVia,
   headline,
@@ -170,7 +170,7 @@ function ApplicationsInner() {
             allCount={loading ? null : rows.length}
             options={APP_VIAS.map((v) => ({
               id: v,
-              label: VIA_LABEL[v],
+              label: viaLabel(v),
               count: loading ? null : counts[v],
             }))}
           />
@@ -199,7 +199,7 @@ function ApplicationsInner() {
         )}
 
         <SectionCard
-          title={via === "all" ? t("using.title") : VIA_LABEL[via]}
+          title={via === "all" ? t("using.title") : viaLabel(via)}
           hint={loading ? undefined : (headline(shown) ?? undefined)}
         >
           {loading ? (
@@ -228,7 +228,7 @@ function ApplicationsInner() {
               phone={(row) => ({
                 Icon: SquareCode,
                 secondary: [
-                  VIA_LABEL[row.via],
+                  viaLabel(row.via),
                   row.who,
                   row.lastUsedAt
                     ? `Last used ${formatRelative(row.lastUsedAt)}`
@@ -241,7 +241,7 @@ function ApplicationsInner() {
           {!loading && !allFailed && failed.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 px-1 pt-3 text-[12px] text-status-down">
               Couldn&apos;t load{" "}
-              {failed.map(([v]) => VIA_LABEL[v]).join(" or ")} apps, so they are
+              {failed.map(([v]) => viaLabel(v)).join(" or ")} apps, so they are
               missing here.
               <Button
                 size="sm"
@@ -277,7 +277,7 @@ function emptyMessage(via: ViaFilter, total: number): ReactNode {
   if (total === 0) {
     return "No app connects to this pod yet. Connect one, or sign in to an app with your pod.";
   }
-  return `No app connects by ${VIA_LABEL[via as AppVia]}.`;
+  return `No app connects by ${viaLabel(via as AppVia)}.`;
 }
 
 /** The table's columns after the app's name. */
