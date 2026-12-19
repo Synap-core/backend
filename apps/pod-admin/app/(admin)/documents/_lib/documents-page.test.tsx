@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
   spaces: null as unknown as Read,
   asked: [] as unknown[],
   options: [] as Record<string, unknown>[],
+  modes: undefined as unknown,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -38,6 +39,15 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
+    useUtils: () => ({
+      preferences: {
+        getViewModes: { setData: vi.fn(), invalidate: vi.fn() },
+      },
+    }),
+    preferences: {
+      getViewModes: { useQuery: () => ({ data: h.modes }) },
+      updateViewMode: { useMutation: () => ({ mutate: vi.fn() }) },
+    },
     documents: {
       list: {
         useInfiniteQuery: (
@@ -66,6 +76,7 @@ vi.mock("../../../../lib/trpc", () => ({
   },
 }));
 
+import { en as displayEn } from "../../display/_lib/copy";
 import { en } from "./copy";
 import { en as hubEn } from "../../components/section-hub-copy";
 import { DocumentsPage } from "./documents-page";
@@ -108,6 +119,8 @@ const draw = () => renderToStaticMarkup(<DocumentsPage />);
 const count = (html: string, text: string) => html.split(text).length - 1;
 
 beforeEach(() => {
+  // The person's saved choice: the list, so the rows below are the rows.
+  h.modes = { display: "list" };
   h.search = "";
   h.asked = [];
   h.options = [];
@@ -295,5 +308,86 @@ describe("DocumentsPage", () => {
     expect(html).not.toContain(
       `${en["filter.space"]}: ${en["filter.space.all"]}`
     );
+  });
+});
+
+describe("DocumentsPage as a grid or a list", () => {
+  const GRID = "grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
+  const pressed = (html: string, label: string) =>
+    new RegExp(
+      `<button[^>]*aria-label="${label}"[^>]*aria-pressed="true"`
+    ).test(html) ||
+    new RegExp(
+      `<button[^>]*aria-pressed="true"[^>]*aria-label="${label}"`
+    ).test(html);
+
+  it("draws a grid of cards until the person chose, from the Display preference", () => {
+    h.modes = undefined;
+    const html = draw();
+    expect(html).toContain(GRID);
+    expect(pressed(html, displayEn["layout.gallery"])).toBe(true);
+    // A card: title, the type's word, the space as its own door, when it changed.
+    expect(html).toContain("Launch brief");
+    expect(html).toContain(">Text<");
+    expect(html).toContain(">HTML artifact<");
+    expect(count(html, `href="/open/workspace/${SPACE}"`)).toBe(1);
+    expect(count(html, `href="/open/document/${DOC_A}"`)).toBe(1);
+    expect(count(html, `href="/open/document/${DOC_B}"`)).toBe(1);
+    expect(html).not.toContain(en["col.title"]);
+  });
+
+  it("draws the list, with its columns, when the person chose the list", () => {
+    h.modes = { display: "list" };
+    const html = draw();
+    expect(html).not.toContain(GRID);
+    expect(pressed(html, displayEn["layout.list"])).toBe(true);
+    expect(html).toContain(en["col.title"]);
+    expect(count(html, `href="/open/document/${DOC_A}"`)).toBe(1);
+  });
+
+  it("holds the one switch in the sticky row, before the one filled act", () => {
+    for (const modes of [undefined, { display: "list" }]) {
+      h.modes = modes;
+      const html = draw();
+      expect(count(html, `aria-label="${displayEn["layout.label"]}"`)).toBe(1);
+      const at = (needle: string) => html.indexOf(needle);
+      expect(at(displayEn["layout.label"])).toBeGreaterThan(at("sticky"));
+      expect(at(displayEn["layout.label"])).toBeLessThan(
+        at(`>${en["new.label"]}<`)
+      );
+      expect(count(html, `>${en["new.label"]}<`)).toBe(1);
+      expect(count(html, "bg-primary")).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("keeps every state of the page in the grid: failed, empty, loading, Load more", () => {
+    h.modes = undefined;
+    h.list = failedFirst;
+    let html = draw();
+    expect(html).toContain(en["list.failed"]);
+    expect(html).not.toContain(en["list.empty"]);
+    h.list = answered([]);
+    html = draw();
+    expect(html).toContain(en["list.empty"]);
+    expect(html).not.toContain(en["list.failed"]);
+    h.list = { isLoading: true, isError: false, error: null, data: undefined };
+    expect(draw()).toContain("shimmer-pulse");
+    h.list = { ...answered(ROWS), hasNextPage: true };
+    html = draw();
+    expect(html).toContain(">Load more<");
+    expect(html).toContain("Launch brief");
+  });
+
+  it("names a space it cannot read as a word, never a dead link, on a card", () => {
+    h.modes = undefined;
+    h.spaces = {
+      isLoading: false,
+      isError: true,
+      error: new Error("x"),
+      data: undefined,
+    };
+    const html = draw();
+    expect(html).toContain(en["row.spaceFailed"]);
+    expect(html).not.toContain(`href="/open/workspace/${SPACE}"`);
   });
 });
