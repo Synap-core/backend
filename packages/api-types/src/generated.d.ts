@@ -43555,7 +43555,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				id: string;
+				id: any;
 				key: string;
 				keyPrefix: string;
 				message: string;
@@ -43865,7 +43865,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string;
 				status: "proposed";
 			} | {
-				id: string;
+				id: any;
 				key: string;
 				keyPrefix: string;
 				message: string;

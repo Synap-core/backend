@@ -19,7 +19,8 @@
  *   `topAgent` (the busiest agent's count).
  */
 
-import { db, events, and, eq, gte, drizzleSql } from "@synap/database";
+import { db, and, drizzleSql } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "../../../focus-sessions/lifecycle-events.js";
 import type { MetricDefinition, MetricValue } from "../types.js";
 
@@ -64,20 +65,24 @@ export const asksPerDayMetric: MetricDefinition = {
     const since = new Date(
       ctx.now.getTime() - ASKS_PER_DAY_WINDOW_DAYS * DAY_MS
     );
-    const agent = drizzleSql<string>`${events.data} ->> 'askedByAgentUserId'`;
-    const rows = await db
-      .select({ agent, n: drizzleSql<number>`count(*)::int` })
-      .from(events)
-      .where(
-        and(
-          eq(events.type, FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE),
-          gte(events.timestamp, since),
-          drizzleSql`${agent} IS NOT NULL`,
-          // A re-pose (new words on a question already open) is not a question.
-          drizzleSql`${events.data} ->> 'repose' IS DISTINCT FROM 'true'`
-        )
-      )
-      .groupBy(agent);
+    const rows = await readEvents(
+      { types: [FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE], since },
+      (ev) => {
+        const agent = drizzleSql<string>`${ev.c.data} ->> 'askedByAgentUserId'`;
+        return db
+          .select({ agent, n: drizzleSql<number>`count(*)::int` })
+          .from(ev.from)
+          .where(
+            and(
+              ev.where,
+              drizzleSql`${agent} IS NOT NULL`,
+              // A re-pose (new words on a question already open) is not a question.
+              drizzleSql`${ev.c.data} ->> 'repose' IS DISTINCT FROM 'true'`
+            )
+          )
+          .groupBy(agent);
+      }
+    );
     return shapeAsksPerDay({
       byAgent: new Map(rows.map((r) => [String(r.agent), Number(r.n)])),
       days: ASKS_PER_DAY_WINDOW_DAYS,
