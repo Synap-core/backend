@@ -124,7 +124,12 @@ const ROUND_TWO =
 const RELEASE_ON_PR =
   "a session blocker can be released by a PR's merge (`<id>:pr:<owner/name>#<n>`; wave One wake door, D6a), after the manifest was frozen";
 
+const REPLY_WAKES_ASKER =
+  "a reply wakes the session that asked (finding 1c64219e, plan ee2121e6 A): SESSION_POST_INTENTS gains `reply`, the default with a `cause`, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_post_message.properties.intent.enum": REPLY_WAKES_ASKER,
+  "synap_post_message.properties.intent.description": REPLY_WAKES_ASKER,
   ...Object.fromEntries(
     [
       "synap_needs_you.properties.fold",

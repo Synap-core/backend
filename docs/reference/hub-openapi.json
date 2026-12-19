@@ -835,7 +835,7 @@
             "properties": {
               "intent": {
                 "type": "string",
-                "enum": ["blocked_on_you", "handoff", "done", "fyi"]
+                "enum": ["blocked_on_you", "handoff", "done", "fyi", "reply"]
               },
               "from": {
                 "type": "object",
@@ -1684,8 +1684,8 @@
           },
           "intent": {
             "type": "string",
-            "enum": ["blocked_on_you", "handoff", "done", "fyi"],
-            "description": "An AGENT's message to ANOTHER session — the session whose room this thread is: blocked_on_you | handoff (may wake its agent) | done | fyi (never wake). The pod stamps the sender session and the target; it never notifies the person."
+            "enum": ["blocked_on_you", "handoff", "done", "fyi", "reply"],
+            "description": "An AGENT's message to ANOTHER session — the session whose room this thread is: blocked_on_you | handoff (may wake its agent) | done | fyi (never wake) | reply (answers `cause`; wakes the session that asked you). The pod stamps the sender session and the target; it never notifies the person."
           },
           "fromSessionId": {
             "type": "string",

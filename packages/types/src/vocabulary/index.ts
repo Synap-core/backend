@@ -4989,6 +4989,7 @@ export const SESSION_POST_INTENT_LABELS = {
   handoff: "Handoff",
   done: "Done",
   fyi: "FYI",
+  reply: "Reply",
 } as const;
 
 /** An intent's words; an unknown intent humanizes rather than leaks. */

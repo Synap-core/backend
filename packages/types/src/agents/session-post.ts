@@ -19,18 +19,23 @@
  * Pure and dependency-free: loaded by Node, Electron and React Native alike.
  */
 
-/** What the sender wants the other session to know. */
+/**
+ * What the sender wants the other session to know. `reply` answers a post
+ * (its `cause`): it may wake only as {@link isReplyToAsker} says.
+ */
 export const SESSION_POST_INTENTS = [
   "blocked_on_you",
   "handoff",
   "done",
   "fyi",
+  "reply",
 ] as const;
 export type SessionPostIntent = (typeof SESSION_POST_INTENTS)[number];
 
 /**
- * The intents that may WAKE the target's agent. `done` and `fyi` are
- * delivered (feed, inbox) but never wake anyone.
+ * The intents that may WAKE the target's agent unprompted. `done` and `fyi`
+ * are delivered (feed, inbox) but never wake anyone; `reply` wakes only the
+ * asker ({@link isReplyToAsker}).
  */
 export const WAKE_WORTHY_SESSION_POST_INTENTS = [
   "blocked_on_you",
@@ -42,6 +47,25 @@ export function isWakeWorthySessionPostIntent(
 ): boolean {
   return (WAKE_WORTHY_SESSION_POST_INTENTS as readonly string[]).includes(
     intent ?? ""
+  );
+}
+
+/**
+ * May a `reply` wake its target? Only as an ANSWER: its `cause` is a post
+ * addressed to the replier's own session, and the reply goes back to that
+ * post's sender. A sender bound to no session cannot show the question was
+ * its own, so its reply never wakes. The post door still applies its hop and
+ * rate guards after this.
+ */
+export function isReplyToAsker(
+  cause: Pick<SessionPostMeta, "from" | "to"> | null,
+  p: { fromSessionId: string | null; toSessionId: string }
+): boolean {
+  return (
+    !!cause &&
+    !!p.fromSessionId &&
+    cause.to.sessionId === p.fromSessionId &&
+    cause.from.sessionId === p.toSessionId
   );
 }
 

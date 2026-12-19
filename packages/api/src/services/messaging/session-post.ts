@@ -1,9 +1,9 @@
 /**
  * resolveSessionPost — the ONE codec behind a COORDINATION POST: one agent's
  * typed message to another session (`intent`: blocked_on_you | handoff | done
- * | fyi). Every write door that takes `intent` (MCP `synap_post_message`, Hub
- * `POST /threads/:id/messages`) calls this and hands the result to the insert;
- * no door builds the stamp itself. The stamp's shape and its reader live in
+ * | fyi | reply). Every write door that takes `intent` (MCP
+ * `synap_post_message`, Hub `POST /threads/:id/messages`) calls this and
+ * hands the result to the insert; no door builds the stamp itself. The stamp's shape and its reader live in
  * `@synap-core/types/agents` (session-post), so the readers (the change feed's
  * `session_message`, the continuation packet's `inbox`) cannot drift from it.
  *
@@ -19,7 +19,10 @@
  *     worse than none. Never read from the body otherwise. Harness and
  *     conversation come from the client key the door verified.
  *   - THE WAKE (plan §2 guards), stamped ONCE here so every reader agrees:
- *       · only `blocked_on_you` and `handoff` may wake (`done`/`fyi` never);
+ *       · only `blocked_on_you` and `handoff` may wake (`done`/`fyi` never),
+ *         and a `reply` that answers the target's own post to the sender
+ *         (`isReplyToAsker`). A post with a `cause` and no intent IS a reply,
+ *         so an agent woken by a question answers its asker by naming it;
  *       · LOOP GUARD — a post made in a turn a coordination post started
  *         names it as `cause`; `hop` = the cause's hop + 1, and a post past
  *         {@link SESSION_POST_MAX_WAKE_HOP} is delivered with `wake: false`
@@ -59,6 +62,7 @@ import {
   SESSION_POST_META_KEY,
   SESSION_POST_REF_KINDS,
   SESSION_POST_REFS_MAX,
+  isReplyToAsker,
   isSessionPostIntent,
   isWakeWorthySessionPostIntent,
   readSessionPost,
@@ -232,12 +236,12 @@ async function resolveSender(
   return bound?.id ?? null;
 }
 
-/** The coordination post the sender is replying to, and its hop. */
+/** The coordination post the sender is replying to. */
 async function readCause(
   userId: string,
   cause: string,
   fromSessionId: string | null
-): Promise<number> {
+): Promise<SessionPostMeta> {
   const [row] = await db
     .select({ metadata: messages.metadata })
     .from(messages)
@@ -264,7 +268,7 @@ async function readCause(
   if (fromSessionId && meta.to.sessionId !== fromSessionId) {
     throw bad("cause was not addressed to your session.");
   }
-  return meta.hop + 1;
+  return meta;
 }
 
 /** Waking posts already sent on this pair inside the window. */
@@ -312,14 +316,16 @@ export async function resolveSessionPost(
   ) {
     throw bad(`intent must be one of ${SESSION_POST_INTENTS.join(", ")}.`);
   }
+  const cause = optionalUuid(input.cause, "cause");
   const intent: SessionPostIntent = isSessionPostIntent(input.intent)
     ? input.intent
-    : "fyi";
+    : cause
+      ? "reply"
+      : "fyi";
   const toSessionId = optionalUuid(input.toSessionId, "toSessionId");
   const channelId = optionalUuid(input.channelId, "channelId");
   const fromSessionIdArg = optionalUuid(input.fromSessionId, "fromSessionId");
   const refs = parseRefs(input.refs);
-  const cause = optionalUuid(input.cause, "cause");
 
   const target = await resolveTarget(input.userId, toSessionId, channelId);
   const fromSessionId = await resolveSender(
@@ -332,11 +338,21 @@ export async function resolveSessionPost(
       "That is your own session — post to its room with channelId and no intent."
     );
   }
-  const hop = cause ? await readCause(input.userId, cause, fromSessionId) : 0;
+  const answered = cause
+    ? await readCause(input.userId, cause, fromSessionId)
+    : null;
+  const hop = answered ? answered.hop + 1 : 0;
 
   let wake = false;
   let wakeHeld: SessionPostMeta["wakeHeld"];
-  if (isWakeWorthySessionPostIntent(intent)) {
+  if (
+    isWakeWorthySessionPostIntent(intent) ||
+    (intent === "reply" &&
+      isReplyToAsker(answered, {
+        fromSessionId,
+        toSessionId: target.sessionId,
+      }))
+  ) {
     if (hop > SESSION_POST_MAX_WAKE_HOP) {
       wakeHeld = "hop_limit";
     } else if (
@@ -386,6 +402,9 @@ export function sessionPostDeliveryNote(
   }
   if (meta.wakeHeld === "hop_limit") {
     return "Delivered without waking that session: this answers a message that itself answered a wake, and a reply chain wakes at most once. It reads this in its inbox at its next turn.";
+  }
+  if (meta.intent === "reply" && !meta.wake) {
+    return "Delivered without waking that session: a reply wakes only the session that asked you, with cause = the id of its message to your session and fromSessionId = that session. It reads this in its inbox at its next turn.";
   }
   return undefined;
 }

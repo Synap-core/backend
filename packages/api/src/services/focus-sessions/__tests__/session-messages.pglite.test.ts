@@ -534,6 +534,131 @@ describe("the change feed: session_message", () => {
   });
 });
 
+describe("a reply wakes the session that asked (finding 1c64219e)", () => {
+  /** A lane (CLIENT_A) asks its lead (CLIENT_B); the question wakes the lead. */
+  async function asked() {
+    const lane = await session({ title: "Lane", clientKey: CLIENT_A });
+    const lead = await session({ title: "Lead", clientKey: CLIENT_B });
+    const question = await post({
+      toSessionId: lead.id,
+      intent: "blocked_on_you",
+      content: "QUESTION: which branch do I base on?",
+    });
+    expect(question.sessionPost).toMatchObject({ wake: true, hop: 0 });
+    return { lane, lead, question };
+  }
+
+  it("the lead's answer (cause, no intent) is a reply and wakes the lane once", async () => {
+    const { lane, lead, question } = await asked();
+    const answer = await post(
+      {
+        toSessionId: lane.id,
+        cause: question.messageId,
+        content: "Base on origin/main.",
+      },
+      CLIENT_B
+    );
+    expect(answer.error).toBeUndefined();
+    expect(answer.sessionPost).toMatchObject({
+      intent: "reply",
+      to: { sessionId: lane.id },
+      hop: 1,
+      wake: true,
+    });
+    expect(answer.note).toBeUndefined();
+    const feed = await wait({ sessionId: lane.id, stamp: false }, CLIENT_A);
+    expect(
+      (feed.events as Json[]).find((e) => e.id === answer.messageId)
+    ).toMatchObject({ kind: "session_message", intent: "reply", wake: true });
+
+    // Hop 2: the lane's reply to that answer is delivered, never wakes.
+    const back = await post({
+      toSessionId: lead.id,
+      cause: answer.messageId,
+      content: "Thanks.",
+    });
+    expect(back.sessionPost).toMatchObject({
+      intent: "reply",
+      hop: 2,
+      wake: false,
+      wakeHeld: "hop_limit",
+    });
+  });
+
+  it("a reply without a cause is delivered without waking, and the sender is told", async () => {
+    const { lane } = await asked();
+    const res = await post(
+      { toSessionId: lane.id, intent: "reply", content: "Base on main." },
+      CLIENT_B
+    );
+    expect(res.sessionPost).toMatchObject({ intent: "reply", wake: false });
+    expect((res.sessionPost as Json).wakeHeld).toBeUndefined();
+    expect(String(res.note)).toMatch(
+      /a reply wakes only the session that asked you/
+    );
+  });
+
+  it("a reply sent to a session that did not ask never wakes it", async () => {
+    const { question } = await asked();
+    const bystander = await session({ title: "Bystander" });
+    const res = await post(
+      {
+        toSessionId: bystander.id,
+        cause: question.messageId,
+        content: "Base on main.",
+      },
+      CLIENT_B
+    );
+    expect(res.sessionPost).toMatchObject({
+      intent: "reply",
+      hop: 1,
+      wake: false,
+    });
+  });
+
+  it("a reply from a sender bound to no session never wakes (it cannot show the question was its own)", async () => {
+    const { lane, question } = await asked();
+    const res = await post(
+      { toSessionId: lane.id, cause: question.messageId, content: "main" },
+      `key:${KEY_ID}|conv:claude-code:${randomUUID()}`
+    );
+    expect(res.sessionPost).toMatchObject({
+      intent: "reply",
+      from: { sessionId: null },
+      wake: false,
+    });
+  });
+
+  it("a reply to your own session is refused, nothing posted", async () => {
+    const { lane, question } = await asked();
+    const res = await post({
+      toSessionId: lane.id,
+      cause: question.messageId,
+      content: "self-reply",
+    });
+    expect(res.isError).toBe(true);
+    expect(String(res.error)).toMatch(/your own session/);
+    const landed = await q(
+      `select id from messages where content = 'self-reply'`
+    );
+    expect(landed.rows).toHaveLength(0);
+  });
+
+  it("a cause with an explicit intent keeps that intent (control)", async () => {
+    const { lane, question } = await asked();
+    const res = await post(
+      {
+        toSessionId: lane.id,
+        intent: "fyi",
+        cause: question.messageId,
+        content: "fyi only",
+      },
+      CLIENT_B
+    );
+    expect(res.sessionPost).toMatchObject({ intent: "fyi", wake: false });
+  });
+});
+
 describe("the packet inbox and nextMove", () => {
   it("open posts, oldest first; waiting = the oldest blocked_on_you/handoff → message_waiting; a read flips it", async () => {
     const a = await session({ title: "Ship billing", clientKey: CLIENT_A });

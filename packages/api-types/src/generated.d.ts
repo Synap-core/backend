@@ -3240,7 +3240,8 @@ declare const SESSION_POST_INTENTS: readonly [
 	"blocked_on_you",
 	"handoff",
 	"done",
-	"fyi"
+	"fyi",
+	"reply"
 ];
 export type SessionPostIntent = (typeof SESSION_POST_INTENTS)[number];
 declare const SESSION_POST_REF_KINDS: readonly [
