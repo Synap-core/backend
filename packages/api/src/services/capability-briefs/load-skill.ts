@@ -20,7 +20,7 @@
  */
 
 import { and, asc, eq, inArray, or } from "drizzle-orm";
-import { db, drizzleSql, skills } from "@synap/database";
+import { db, drizzleSql, skills, skillVersions } from "@synap/database";
 import { escapeLike } from "../../utils/term-match.js";
 import { openLink } from "../../utils/deep-links.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
@@ -103,14 +103,39 @@ export async function loadSkillCatalog(
     .join("\n\n");
 }
 
+/** The stored skill row a load served (C1): what a context receipt records. */
+export type ServedSkillVersion = {
+  skillId: string;
+  versionId: string | null;
+  revision: number;
+};
+
 export async function resolveSkillContent(
   ref: string,
   userId: string,
   options?: SkillLensOptions
 ): Promise<string> {
-  if (ref === "catalog") return loadSkillCatalog(userId, options);
+  return (await resolveSkillContentWithVersion(ref, userId, options)).content;
+}
+
+/**
+ * `resolveSkillContent` plus the version of the row it served. `served` is null
+ * when the text is not a stored skill's body (the catalog, the event catalog, a
+ * miss). `versionId` is null only if the version row is missing (a pod before
+ * 0554 ran), never a guess.
+ */
+export async function resolveSkillContentWithVersion(
+  ref: string,
+  userId: string,
+  options?: SkillLensOptions
+): Promise<{ content: string; served: ServedSkillVersion | null }> {
+  if (ref === "catalog") {
+    return { content: await loadSkillCatalog(userId, options), served: null };
+  }
   const eventPrefix = eventCatalogPrefix(ref);
-  if (eventPrefix !== null) return renderEventCatalog(eventPrefix);
+  if (eventPrefix !== null) {
+    return { content: renderEventCatalog(eventPrefix), served: null };
+  }
 
   // Seeded slugs have no extension (`ensureSystemSkills` strips it), but the
   // always-on session instructions spliced from `skills/synap/reflexes.md` refer
@@ -127,7 +152,13 @@ export async function resolveSkillContent(
   // visible skill through the suffix match.
   const suffix = `%/${escapeLike(stem)}`;
   const [row] = await db
-    .select({ slug: skills.slug, body: skills.body, name: skills.name })
+    .select({
+      id: skills.id,
+      revision: skills.revision,
+      slug: skills.slug,
+      body: skills.body,
+      name: skills.name,
+    })
     .from(skills)
     .where(
       and(
@@ -172,9 +203,32 @@ export async function resolveSkillContent(
       .orderBy(asc(skills.slug), asc(skills.id))
       .limit(1);
     if (pending) {
-      return `Skill "${ref}" (${pending.name}) exists but awaits the owner's approval — it loads once they approve it: ${openLink(pending.id)}`;
+      return {
+        content: `Skill "${ref}" (${pending.name}) exists but awaits the owner's approval — it loads once they approve it: ${openLink(pending.id)}`,
+        served: null,
+      };
     }
-    return `No skill found matching "${ref}". Call synap_load_skill("catalog") to see what's available.`;
+    return {
+      content: `No skill found matching "${ref}". Call synap_load_skill("catalog") to see what's available.`,
+      served: null,
+    };
   }
-  return row.body;
+  const [version] = await db
+    .select({ id: skillVersions.id })
+    .from(skillVersions)
+    .where(
+      and(
+        eq(skillVersions.skillId, row.id),
+        eq(skillVersions.revision, row.revision)
+      )
+    )
+    .limit(1);
+  return {
+    content: row.body,
+    served: {
+      skillId: row.id,
+      versionId: version?.id ?? null,
+      revision: row.revision,
+    },
+  };
 }

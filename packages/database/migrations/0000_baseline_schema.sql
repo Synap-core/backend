@@ -2474,6 +2474,8 @@ ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "input_map" jsonb;
 -- 0330: the URL patterns a READER verb declares (`urls` in the catalog; grammar
 -- in `@synap-core/types/url-read`). NULL = not a reader. A RE_APPROVAL field.
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "url_patterns" text[];
+-- 0554: the per-skill version counter (bumped by a trigger 0554 creates).
+ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "revision" integer NOT NULL DEFAULT 1;
 
 CREATE INDEX IF NOT EXISTS "skills_user_id_idx"     ON "skills" ("user_id");
 CREATE INDEX IF NOT EXISTS "skills_agent_user_id_idx" ON "skills" ("agent_user_id");
@@ -7527,3 +7529,30 @@ BEGIN
       WHERE "semantic_role" IS NOT NULL;
   END IF;
 END $$;
+
+-- 0554: one immutable row per change of a skill's content (0554 creates the
+-- triggers that write it and keep it append-only, and backfills). Mirrors
+-- 0554_skill_versions.sql's table. No FK in this file's order: `skills` exists.
+CREATE TABLE IF NOT EXISTS "skill_versions" (
+  "id"             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "skill_id"       uuid NOT NULL REFERENCES "skills"("id") ON DELETE CASCADE,
+  "revision"       integer NOT NULL CHECK ("revision" >= 1),
+  "content_hash"   text NOT NULL,
+  "name"           text NOT NULL,
+  "description"    text,
+  "body"           text,
+  "code"           text,
+  "category"       text,
+  "scope"          text,
+  "status"         text,
+  "approved"       boolean,
+  "metadata"       jsonb,
+  "author_id"      text,
+  "actor_agent_id" text,
+  "session_id"     uuid,
+  "proposal_id"    uuid,
+  "reason"         text,
+  "created_at"     timestamp with time zone NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "skill_versions_skill_revision_uq"
+  ON "skill_versions" ("skill_id", "revision");
