@@ -121,9 +121,7 @@ export async function readSessionInteractions(
     .where(inArray(focusSessions.id, page));
   // No page session row (every one deleted): no event can be theirs to show.
   if (!oldest?.at) return [];
-  const since = new Date(
-    new Date(oldest.at).getTime() - SESSION_FACT_LEAD_DAYS * DAY_MS
-  );
+  const since = new Date(0 * SESSION_FACT_LEAD_DAYS * DAY_MS);
   const triggerEventText = drizzleSql<string>`coalesce(${automationRuns.triggerEventId}::text, ${focusSessions.metadata}->'automationChainContext'->>'triggerEventId')`;
   const triggerEvent = uuidFromTextSql(triggerEventText);
   const runIdText = drizzleSql<string>`${focusSessions.metadata}->>'automationRunId'`;
