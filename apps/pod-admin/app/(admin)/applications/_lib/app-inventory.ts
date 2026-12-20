@@ -31,18 +31,20 @@ import { summarizeAppConnectRequest } from "@synap-core/types/proposals/intent";
 import { resolveConnectionStateLabel } from "@synap-core/types/vocabulary";
 import { DAY_MS } from "../../../../lib/format";
 import type { StatusKind } from "../../components/status-pill";
+import { applicationsT } from "./copy";
 
 // ─── How it connects ─────────────────────────────────────────────────────────
 
 export const APP_VIAS = ["key", "sign-in", "mcp"] as const;
 export type AppVia = (typeof APP_VIAS)[number];
 
-/** The "How it connects" chip, and the filter chip of the same model. */
-export const VIA_LABEL: Record<AppVia, string> = {
-  key: "Key",
-  "sign-in": "Sign in with your pod",
-  mcp: "Claude/MCP",
-};
+/**
+ * The "How it connects" chip, and the filter chip of the same model: catalog
+ * words (en + fr, `copy.ts`), in the ambient catalog locale.
+ */
+export function viaLabel(via: AppVia): string {
+  return applicationsT()(`via.${via}` as const);
+}
 
 /** `?via=` → a model; anything else (absent, stale, typo) is the whole list. */
 export function parseVia(value: string | null | undefined): AppVia | null {
