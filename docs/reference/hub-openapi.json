@@ -59208,7 +59208,7 @@
       "post": {
         "tags": ["FocusSessions"],
         "summary": "Get a GitHub token for the live claimed run",
-        "description": "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed to the repositories its person allowed agents to push to (`repositories` narrows them further; default: all of them), with write access to push a branch and open its change for review (the answer's `permissions`), valid at most one hour. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`. The token is never stored or logged by the pod: keep it in memory and never print it.",
+        "description": "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed to the repositories its person allowed agents to push to (`repositories` narrows them further; default: all of them), with write access to push a branch and open its change for review (the answer's `permissions`), valid at most one hour. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 `GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The token is never stored or logged by the pod: keep it in memory and never print it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -59301,6 +59301,14 @@
           },
           "412": {
             "description": "The pod is not enrolled",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "424": {
+            "description": "The Control Plane refused the token (`code: GITHUB_MINT_REFUSED`, its own code in `cpCode`)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }

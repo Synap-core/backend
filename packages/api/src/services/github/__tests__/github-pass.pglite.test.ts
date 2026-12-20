@@ -578,4 +578,51 @@ describe("the pod's Control Plane credential", () => {
     });
     expect(await passEvents()).toHaveLength(0);
   });
+
+  it("a Control Plane 503 that names its code is a 424 failed dependency, cpCode kept", async () => {
+    cpAnswer = {
+      status: 503,
+      body: { code: "GITHUB_MINT_DISABLED", error: "minting is off" },
+    };
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, { process: p, epoch });
+    expect(r.status).toBe(424);
+    expect(r.body).toMatchObject({
+      code: "GITHUB_MINT_REFUSED",
+      cpCode: "GITHUB_MINT_DISABLED",
+    });
+    expect(await passEvents()).toHaveLength(0);
+  });
+
+  it("a Control Plane 5xx that is not JSON stays a 502 with no cpCode", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response("<html>bad gateway</html>", { status: 502 })
+      )
+    );
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, { process: p, epoch });
+    expect(r.status).toBe(502);
+    expect(r.body.cpCode).toBeUndefined();
+  });
+
+  it("a Control Plane that cannot be reached stays a 502", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("ECONNREFUSED");
+      })
+    );
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, { process: p, epoch });
+    expect(r.status).toBe(502);
+    expect(r.body.cpCode).toBeUndefined();
+  });
 });
