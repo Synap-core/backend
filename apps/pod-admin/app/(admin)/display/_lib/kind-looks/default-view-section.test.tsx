@@ -53,7 +53,7 @@ vi.mock("./use-look-write", () => ({
   useLookStates: () => h.states,
   useLookWrite: () => ({ send: () => {}, isPending: false }),
 }));
-vi.mock("./kind-looks-tab", () => ({
+vi.mock("./look-thumb", () => ({
   LookThumb: () => <div data-thumb="" />,
 }));
 vi.mock("./use-it-for", () => ({
