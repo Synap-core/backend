@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
     createIssuerIdentityLinkReceipt: vi.fn(),
     getByUrl: vi.fn(),
     getDb: vi.fn(),
+    grantOwnerSynapAiDefaultReach: vi.fn(),
     loggerError: vi.fn(),
     loggerWarn: vi.fn(),
     PodOwnerAlreadyClaimedError,
@@ -99,6 +100,7 @@ vi.mock("@synap/api", () => ({
   normalizeApplicationOrigin: vi.fn(),
   normalizePublisherUrl: vi.fn(),
   normalizeIssuerUrl: (value: string) => value,
+  grantOwnerSynapAiDefaultReach: mocks.grantOwnerSynapAiDefaultReach,
   verifyIssuerJwt: mocks.verifyIssuerJwt,
   verifyTrustedIssuerJwt: mocks.verifyTrustedIssuerJwt,
 }));
@@ -395,6 +397,20 @@ describe("POST /bootstrap", () => {
     expect(mocks.writeCloudTrustIfUnset).toHaveBeenCalledWith(
       "sign_in_recovery"
     );
+  });
+
+  it("a failing AI grant does not fail the claim: the owner is bound, the reason is logged", async () => {
+    mocks.grantOwnerSynapAiDefaultReach.mockRejectedValue(
+      new Error("grant boom")
+    );
+    const res = await bootstrapWith(bootstrapClaims);
+    expect(res.status).toBe(200);
+    expect(mocks.seedAdminUser).toHaveBeenCalled();
+    expect(mocks.loggerWarn).toHaveBeenCalledWith(
+      expect.objectContaining({ error: "grant boom" }),
+      expect.stringContaining("default reach was not given")
+    );
+    mocks.grantOwnerSynapAiDefaultReach.mockReset();
   });
 
   it("an older issuer's bootstrap (no cloudTrust) still binds the owner and writes nothing", async () => {
