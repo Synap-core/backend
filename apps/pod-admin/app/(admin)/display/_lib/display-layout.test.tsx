@@ -4,7 +4,7 @@
  * (`preferences.getViewModes` / `updateViewMode`, context `display`): the
  * switch draws what the pod kept, and choosing writes it there. The pod side
  * (the door accepts and keeps `display`) is `preferences.review.pglite.test.ts`.
- * Also: the switch is drawn only above a place that keeps its own list
+ * Also: the frame offers the switch only on a place that keeps its own list
  * (the console sections draw galleries of previews, with no switch).
  */
 import { renderToStaticMarkup } from "react-dom/server";
@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   modes: undefined as unknown,
-  pathname: "/display/views",
+  pathname: "/views",
   mutate: vi.fn(),
 }));
 
@@ -40,12 +40,13 @@ import {
   displayLayoutOf,
   viewModeFor,
 } from "./display-layout";
-import { DisplayToolbarEnd } from "./display-toolbar";
+import { placeDrawsList } from "./display-tabs";
+import { DisplayLayoutSwitch } from "./display-toolbar";
 import { useDisplayLayout } from "./use-display-layout";
 
 beforeEach(() => {
   h.modes = undefined;
-  h.pathname = "/display/views";
+  h.pathname = "/views";
   h.mutate.mockReset();
 });
 
@@ -77,12 +78,12 @@ function pressed(markup: string, label: string): boolean {
 describe("the one gallery / list switch", () => {
   it("draws the person's saved choice", () => {
     h.modes = { display: "list" };
-    const out = renderToStaticMarkup(<DisplayToolbarEnd />);
+    const out = renderToStaticMarkup(<DisplayLayoutSwitch />);
     expect(pressed(out, en["layout.list"])).toBe(true);
     expect(pressed(out, en["layout.gallery"])).toBe(false);
 
     h.modes = {};
-    const fresh = renderToStaticMarkup(<DisplayToolbarEnd />);
+    const fresh = renderToStaticMarkup(<DisplayLayoutSwitch />);
     expect(pressed(fresh, en["layout.gallery"])).toBe(true);
   });
 
@@ -103,28 +104,19 @@ describe("the one gallery / list switch", () => {
   });
 });
 
-describe("the switch above a place with its own page", () => {
-  it("is drawn above a place that keeps its own list (Views and boards)", () => {
-    h.pathname = "/display/views";
-    const out = renderToStaticMarkup(<DisplayToolbarEnd />);
-    expect(out).toContain(`aria-label="${en["layout.gallery"]}"`);
-    // The part switch is gone: the sidebar lists every place.
-    expect(out).not.toContain("aria-current");
+describe("the switch the frame offers on a place", () => {
+  it("is offered on a place that keeps its own list (Views, the attached surfaces)", () => {
+    expect(placeDrawsList("views")).toBe(true);
+    expect(placeDrawsList("surfaces")).toBe(true);
   });
 
-  it("is not drawn on a console section (its gallery has no layout switch)", () => {
-    for (const path of [
-      "/display/pages",
-      "/display/looks/kinds",
-      "/display/blocks/cells",
-    ]) {
-      h.pathname = path;
-      expect(renderToStaticMarkup(<DisplayToolbarEnd />), path).toBe("");
+  it("is not offered on a console section (its gallery has no layout switch)", () => {
+    for (const place of ["kinds", "cells"] as const) {
+      expect(placeDrawsList(place), place).toBe(false);
     }
   });
 
-  it("is not drawn on a place with no list (Renderers)", () => {
-    h.pathname = "/display/blocks/renderers";
-    expect(renderToStaticMarkup(<DisplayToolbarEnd />)).toBe("");
+  it("is not offered on a place with no list (Renderers)", () => {
+    expect(placeDrawsList("renderers")).toBe(false);
   });
 });

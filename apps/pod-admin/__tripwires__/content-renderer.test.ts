@@ -376,7 +376,6 @@ describe("content is drawn, never injected", () => {
           "_lib",
           "cell-console.tsx"
         ),
-        join("app", "(admin)", "display", "pages", "_lib", "page-console.tsx"),
         join("app", "_lib", "object", "views", "session-body.tsx"),
         // A scope's Home bound to a page: its page runs as a record's
         // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).

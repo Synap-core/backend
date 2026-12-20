@@ -22,12 +22,30 @@ export const SPACE_PARAM = "space";
 export const TYPE_PARAM = "type";
 
 /**
- * The formats the Type chip offers: text documents and HTML. The other
- * formats a document may have (plain text, code, PDF, Word) still list
- * under "All types".
+ * The two presets of the ONE collection (founder, 19-20 Dec 2026): Documents
+ * lists text and files, Pages lists HTML pages. The preset fixes which
+ * formats the list reads; the Type chip narrows inside it (Pages has none:
+ * every row is one format).
  */
-export const DOCUMENT_TYPE_FILTERS = ["markdown", "html"] as const;
+export type DocumentsPreset = "documents" | "pages";
+
+/** The formats each kind of Documents row holds (`documents.type`). */
+export const TEXT_FORMATS = ["markdown", "text"] as const;
+export const FILE_FORMATS = ["code", "pdf", "docx"] as const;
+
+/**
+ * The Type chip's two options on Documents: Text (what you write and read)
+ * and File (a PDF, a Word document, a source file). HTML is not among them:
+ * it is the Pages list's.
+ */
+export const DOCUMENT_TYPE_FILTERS = ["text", "file"] as const;
 export type DocumentTypeFilter = (typeof DOCUMENT_TYPE_FILTERS)[number];
+
+/** The formats a Type option reads. */
+const FORMATS_OF: Record<DocumentTypeFilter, readonly string[]> = {
+  text: TEXT_FORMATS,
+  file: FILE_FORMATS,
+};
 
 export interface DocumentsFilters {
   /** Words in the title, already debounced and trimmed. */
@@ -39,14 +57,16 @@ export interface DocumentsFilters {
 
 /**
  * The filters a link may open the list on: `?space=<id>` (a space's own
- * sidebar, `spaceFilter` in the nav) and `?type=`. Anything else is ignored
+ * sidebar, `spaceFilter` in the nav) and `?type=` (Text or File, Documents
+ * only; an old `?type=markdown` link is Text). Anything else is ignored
  * and the list opens unfiltered: the read takes only a uuid.
  */
 export function documentsFiltersFrom(
   params: Pick<URLSearchParams, "get"> | null
 ): Pick<DocumentsFilters, "space" | "type"> {
   const space = params?.get(SPACE_PARAM) ?? "";
-  const type = params?.get(TYPE_PARAM) ?? "";
+  const raw = params?.get(TYPE_PARAM) ?? "";
+  const type = raw === "markdown" ? "text" : raw;
   return {
     space: isUuid(space) ? space : null,
     type: (DOCUMENT_TYPE_FILTERS as readonly string[]).includes(type)
@@ -70,15 +90,29 @@ type ListInput = inferRouterInputs<AppRouter>["documents"]["list"];
  * infinite list's cursor (`nextDocumentsCursor`), never part of it.
  */
 export function documentsPageQuery(
-  filters: DocumentsFilters
+  filters: DocumentsFilters,
+  preset: DocumentsPreset = "documents"
 ): Omit<ListInput, "cursor" | "offset"> {
   return {
     limit: DOCUMENTS_LIMIT,
     withTotal: true,
     ...(filters.search ? { search: filters.search } : {}),
     ...(filters.space ? { workspaceId: filters.space } : {}),
-    ...(filters.type ? { type: filters.type } : {}),
+    ...presetTypes(preset, filters.type),
   };
+}
+
+/**
+ * What a preset reads: Pages, `type: "html"`; Documents, every format but
+ * html (`types`), or the Text or File ones when the chip is set.
+ */
+export function presetTypes(
+  preset: DocumentsPreset,
+  chip: DocumentTypeFilter | null
+): Pick<ListInput, "type" | "types"> {
+  if (preset === "pages") return { type: "html" };
+  const formats = chip ? FORMATS_OF[chip] : [...TEXT_FORMATS, ...FILE_FORMATS];
+  return { types: [...formats] as NonNullable<ListInput["types"]> };
 }
 
 /**

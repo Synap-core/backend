@@ -5,7 +5,7 @@
  * gallery: each tile a small render of the cell (a custom module cell; a
  * built-in is host code the app draws, so it shows its mark), the cell
  * kind's icon and colour, its name (the door to the cell's own page,
- * `CellItem`, `/display/blocks/cells/<key>`), whether it is custom or
+ * `CellItem`, `/building-blocks/cells/<key>`), whether it is custom or
  * built-in, and where it is used. An old address `?open=<key>` lands on that
  * page. Retire is on the cell's page, in its ⋯ menu.
  *

@@ -1,6 +1,6 @@
 /**
- * Display page words (`/display`: its header, sidebar, one search box and
- * "Needs attention" row), as catalogs (`@synap-core/types/i18n`): English is the source and
+ * Words of the Views and Building blocks pages (their header, part switch,
+ * one search box and "Needs attention" row), as catalogs (`@synap-core/types/i18n`): English is the source and
  * the type. DRAFT French ("vous"), awaiting the founder's review. Each tab
  * keeps its own words in its folder (`renderers/_lib/copy.ts`, …); a tab's
  * label is here, as `tab.<key>`, and a part's as `part.<key>`, beside the
@@ -10,10 +10,12 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  "page.description": "How your pod’s content is shown, here and in your apps.",
-  "tabs.label": "Display sections",
-  "tab.views": "Views and boards",
-  "tab.pages": "Pages",
+  "page.description.views":
+    "Every view of your pod: tables, boards, calendars, whiteboards.",
+  "page.description.blocks":
+    "The cells and renderers that draw your pod’s content.",
+  "tabs.label": "Parts of Building blocks",
+  "tab.views": "Views",
   "tab.looks": "Looks",
   "tab.blocks": "Building blocks",
   "part.kinds": "Each kind",
@@ -26,17 +28,13 @@ export const en = {
   "layout.list": "List",
   "layout.notSaved":
     "Couldn’t keep your choice. It applies on this page until you leave.",
-  "search.views": "Search views and boards",
-  "search.pages": "Search pages",
+  "search.views": "Search views",
   "search.kinds": "Search kinds",
   "search.cells": "Search cells",
-  "count.failed": "Couldn’t count",
   "attention.title": "Needs attention",
   "attention.more": "{n} more",
   "section.looks": "Looks",
   "section.cells": "Cells",
-  "section.pages": "Pages",
-  "nav.label": "Display",
   "nav.showAll": "Show all {n}",
   "nav.listFailed": "Couldn’t read this list",
   "filter.space": "Space",
@@ -74,11 +72,12 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "page.description":
-    "Comment le contenu de votre pod s’affiche, ici et dans vos apps.",
-  "tabs.label": "Sections de l’apparence",
-  "tab.views": "Vues et tableaux",
-  "tab.pages": "Pages",
+  "page.description.views":
+    "Toutes les vues de votre pod : tables, tableaux, calendriers, tableaux blancs.",
+  "page.description.blocks":
+    "Les cellules et les affichages qui dessinent le contenu de votre pod.",
+  "tabs.label": "Parties des briques",
+  "tab.views": "Vues",
   "tab.looks": "Apparences",
   "tab.blocks": "Briques",
   "part.kinds": "Chaque type",
@@ -91,17 +90,13 @@ export const fr: Catalog<typeof en> = {
   "layout.list": "Liste",
   "layout.notSaved":
     "Impossible de garder votre choix. Il vaut sur cette page jusqu’à ce que vous la quittiez.",
-  "search.views": "Rechercher des vues et tableaux",
-  "search.pages": "Rechercher des pages",
+  "search.views": "Rechercher des vues",
   "search.kinds": "Rechercher un type",
   "search.cells": "Rechercher une cellule",
-  "count.failed": "Impossible de compter",
   "attention.title": "À traiter",
   "attention.more": "{n} de plus",
   "section.looks": "Apparences",
   "section.cells": "Cellules",
-  "section.pages": "Pages",
-  "nav.label": "Apparence",
   "nav.showAll": "Tout afficher ({n})",
   "nav.listFailed": "Impossible de lire cette liste",
   "filter.space": "Espace",

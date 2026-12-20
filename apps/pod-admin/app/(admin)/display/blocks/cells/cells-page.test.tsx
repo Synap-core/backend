@@ -1,6 +1,6 @@
 /**
  * Display › Cells: every cell opens as its OWN page in Display
- * (`/display/blocks/cells/<key>`, where its preview, code and inspector are;
+ * (`/building-blocks/cells/<key>`, where its preview, code and inspector are;
  * the reader page `/open/cell/<key>` is in its ⋯ menu), and an old address
  * `?open=<key>` redirects there. Before 3 Dec 2026 a row of the list had no
  * door at all.
@@ -27,7 +27,7 @@ const { h, answered, redirect } = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({
   redirect,
-  usePathname: () => "/display/blocks/cells",
+  usePathname: () => "/building-blocks/cells",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(h.search),
 }));
@@ -63,7 +63,7 @@ vi.mock("../../../../../lib/trpc", () => ({
 }));
 
 import { consoleItemHref } from "../../_lib/display-tabs";
-import DisplayCellsPage from "./page";
+import DisplayCellsPage from "./cells-page";
 const builtIns = WIDGET_DEFINITIONS.filter((d) => !d.aliasOf);
 const firstBuiltIn = [...builtIns].sort((a, b) =>
   a.name.localeCompare(b.name)
@@ -81,7 +81,7 @@ beforeEach(() => {
 describe("a cell in Display opens as its own page", () => {
   it("every tile is a door to the cell's page, keeping the section's filters", () => {
     const out = renderToStaticMarkup(<DisplayCellsPage />);
-    const doors = out.match(/href="\/display\/blocks\/cells\/[^"]+"/g) ?? [];
+    const doors = out.match(/href="\/building-blocks\/cells\/[^"]+"/g) ?? [];
     // Every tile on the first page is a door: a custom cell and the built-ins.
     expect(doors.length).toBe(FIRST_PAGE);
     expect(out).toContain(
@@ -97,7 +97,7 @@ describe("a cell in Display opens as its own page", () => {
   it("filters by origin from the address, and keeps it on the doors", () => {
     h.search = "origin=custom";
     const out = renderToStaticMarkup(<DisplayCellsPage />);
-    const doors = out.match(/href="\/display\/blocks\/cells\/[^"]+"/g) ?? [];
+    const doors = out.match(/href="\/building-blocks\/cells\/[^"]+"/g) ?? [];
     expect(doors).toEqual([
       `href="${amp(consoleItemHref("cells", "cell:crm:deal-board", { origin: "custom" }))}"`,
     ]);
@@ -110,7 +110,7 @@ describe("a cell in Display opens as its own page", () => {
       consoleItemHref("cells", "cell:crm:deal-board", { origin: "custom" })
     );
     expect(consoleItemHref("cells", "cell:crm:deal-board")).toBe(
-      "/display/blocks/cells/cell%3Acrm%3Adeal-board"
+      "/building-blocks/cells/cell%3Acrm%3Adeal-board"
     );
   });
 

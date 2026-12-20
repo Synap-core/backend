@@ -12,7 +12,7 @@ export const en = {
   "filter.drawn.all": "Drawn or not",
   "filter.drawn.yes": "Drawn here",
   "filter.drawn.no": "Not drawn here",
-  "list.title": "Views and boards",
+  "list.title": "Views",
   "list.failed":
     "Couldn't read the views. The pod did not answer. Your views are not gone, and nothing was changed.",
   "list.empty":
@@ -57,7 +57,7 @@ export const fr: Catalog<typeof en> = {
   "filter.drawn.all": "Affichée ou non",
   "filter.drawn.yes": "Affichée ici",
   "filter.drawn.no": "Non affichée ici",
-  "list.title": "Vues et tableaux",
+  "list.title": "Vues",
   "list.failed":
     "Impossible de lire les vues. Le pod n’a pas répondu. Vos vues ne sont pas perdues, et rien n’a été modifié.",
   "list.empty":

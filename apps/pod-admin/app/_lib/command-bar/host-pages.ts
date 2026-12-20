@@ -8,7 +8,7 @@
  * arrow lists, for this viewer), so a page added to the nav is a page the
  * bar finds. Inside a space or a project, that scope's own pages come first,
  * from the scope's sidebar derivation (`spaceNav` with no reads: its Home,
- * its Settings, and Display, Data and Engine opened inside it,
+ * its Settings, and Views, Building blocks, Data and Engine opened inside it,
  * `scopedSectionView`). Its chats, goals and spaces are objects the cell
  * finds itself, not pages.
  *
@@ -98,7 +98,7 @@ function sectionPages(
   ];
 }
 
-/** The scope's own pages: its Home, its Display, Data and Engine, its Settings. */
+/** The scope's own pages: its Home, its Views, Building blocks, Data and Engine, its Settings. */
 function scopePages(
   scope: SpaceNavScope,
   role: NavAudience,

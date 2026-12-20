@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 const { h } = vi.hoisted(() => ({ h: { search: "" } }));
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/display/blocks/renderers",
+  usePathname: () => "/building-blocks/renderers",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(h.search),
 }));
@@ -34,7 +34,7 @@ vi.mock("../../renderers/_lib/packs-card", async (importOriginal) => ({
   PacksCard: () => <p>stand-in: packs</p>,
 }));
 
-import DisplayRenderersPage from "./page";
+import DisplayRenderersPage from "./renderers-page";
 import { en } from "../../renderers/_lib/copy";
 import {
   RENDERERS_TAB_PARAM,

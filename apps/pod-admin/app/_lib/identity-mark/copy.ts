@@ -15,7 +15,7 @@ export const en = {
   "icon.old.title": "This pod’s renderers are older than the icon picker",
   "icon.old.body":
     "Update them to get the picker. Until then, a mark keeps its colour and initials.",
-  "icon.old.door": "Open Display > Renderers",
+  "icon.old.door": "Open Building blocks > Renderers",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -27,7 +27,7 @@ export const fr: Catalog<typeof en> = {
     "Les moteurs de rendu de ce pod sont plus anciens que le sélecteur d’icône",
   "icon.old.body":
     "Mettez-les à jour pour l’obtenir. D’ici là, une pastille garde sa couleur et ses initiales.",
-  "icon.old.door": "Ouvrir Affichage > Moteurs de rendu",
+  "icon.old.door": "Ouvrir Briques > Moteurs de rendu",
 };
 
 /**

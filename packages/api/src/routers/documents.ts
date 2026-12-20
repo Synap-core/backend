@@ -270,6 +270,12 @@ const DOCUMENTS_CURSOR =
 
 export const documentsListInput = paginatedInput.extend({
   type: DocumentTypeSchema.optional(),
+  /**
+   * Any of these types (a list that shows "everything but html": Documents
+   * and Pages are two presets of one list). Narrows the floor like `type`;
+   * given with `type`, a document must satisfy both.
+   */
+  types: z.array(DocumentTypeSchema).min(1).max(6).optional(),
   /** Words in the document's title (wildcards matched as typed). */
   search: z.string().trim().max(200).optional(),
   /** One space the caller can read; omitted = every document they can read. */
@@ -1234,6 +1240,9 @@ export const documentsRouter = router({
       conditions.push(filedDocumentWhere(documents));
       if (input.type) {
         conditions.push(eq(documents.type, input.type));
+      }
+      if (input.types) {
+        conditions.push(inArray(documents.type, input.types));
       }
       // Pod admin › Data › Documents: words in the title, one space. Both
       // narrow the floor above, never widen it.
