@@ -2,8 +2,8 @@
 
 /**
  * Building blocks › In use › Single objects: every object in the admin's
- * spaces that opens on its own surface (`links` `attaches`; the access layer's scope, finding
- * 3dfff220), read from `surfaces.listAttached`, ONE
+ * spaces that opens on its own surface (`links` `attaches`; the access
+ * layer's scope, finding 3dfff220), read from `surfaces.listAttached`, ONE
  * lean keyset page at a time ("Show more" reads the next). Shaping in
  * `attached-model.ts`.
  *

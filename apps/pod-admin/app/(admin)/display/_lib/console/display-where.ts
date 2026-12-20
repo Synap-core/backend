@@ -85,8 +85,7 @@ export function scopeWhere(
 }
 
 /**
- * What a pod door is asked (`views.adminList`, `documents.adminListPages`,
- * `surfaces.listAttached`): one space, the pod-wide items (`null`), a
+ * What a pod door is asked (`views.adminList`, `surfaces.listAttached`): one space, the pod-wide items (`null`), a
  * project (the pod reads its spaces itself), or nothing for the whole pod.
  */
 export function whereInput(where: DisplayWhere): {

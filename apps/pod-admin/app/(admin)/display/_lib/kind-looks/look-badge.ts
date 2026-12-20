@@ -1,7 +1,7 @@
 /**
- * A look's ONE state mark, the same on its tile, in the sidebar and on its
- * open page: sent for review (from this page), could not be read, Synap's
- * default (nobody chose), or a custom look. Pure.
+ * A look's ONE state mark, the same on its tile and on its kind's page:
+ * sent for review (from this page), could not be read, Synap's default
+ * (nobody chose), or a custom one. Pure.
  */
 import type { StatusKind } from "../../../components/status-pill";
 import type { kindLooksT } from "./copy";
