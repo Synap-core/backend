@@ -100,6 +100,7 @@ import {
   insertEventOutbox,
   isUniqueViolation,
   listDueOwedEvents,
+  listFreshOwedEvents,
   orderOwedEvents,
   owedEventLogged,
   pruneOwedEvents,
@@ -766,6 +767,23 @@ export async function dispatchOwed(
     if ((await dispatchOne(id)).complete) delivered++;
   }
   return delivered;
+}
+
+/**
+ * The PUSH dispatcher's drain (migration 0553 NOTIFYs at every owe's commit):
+ * deliver the rows owed and never yet tried, at once, `limit` at a time. The
+ * claim is the one `dispatchOwed` and the sweeper use, so a row an inline
+ * dispatch or the sweeper already took is skipped, never delivered twice.
+ * Returns how many it listed and how many it delivered; a full batch means
+ * more may wait (the caller drains again).
+ */
+export async function dispatchFreshOwedEvents(limit = 50): Promise<{
+  listed: number;
+  delivered: number;
+}> {
+  const ids = await listFreshOwedEvents(db, limit);
+  if (ids.length === 0) return { listed: 0, delivered: 0 };
+  return { listed: ids.length, delivered: await dispatchOwed(ids) };
 }
 
 /**
