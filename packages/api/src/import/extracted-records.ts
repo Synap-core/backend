@@ -8,7 +8,11 @@
  *   1. KIND. A `person` is named like a person ("Paul Ricœur", "Montesquieu"),
  *      a `company` like an organisation ("WineSafe", "Smart Chain"). A concept
  *      typed as one ("Responsible of the chemical properties of elements",
- *      "Incubateur de startup") is retyped `note`. A record that is only a
+ *      "Incubateur de startup") is retyped `note`. A name written loosely (one
+ *      to three words, the first capitalised, none naming a class of thing:
+ *      "Spark cleantee") stays an organisation when its own text is evidence
+ *      of one (rule 4; finding 4007fd28, round 20: a company listed among
+ *      companies landed as a note on its lowercase second word). A record that is only a
  *      link (a URL and no text of its own) is ONE kind, `bookmark`, whatever
  *      the model called it (website, item, article), and one record per URL.
  *   2. OWN CONTENT. A body that copies a section of its source note, word for
@@ -57,6 +61,16 @@
  *      (`countsAgainstNoteCap`): a name is a node other notes link to, not
  *      a section of the note (finding fd7e758c, round 16 on S3: the cap
  *      kept 11 of the 48 people the essays named).
+ *   6. RESTATEMENT (finding e05f534c, round 20 on the founder's vault: 18
+ *      notes for 13 files). A `note` drawn out of a note, with no body of its
+ *      own, that other records of the same note link TO (at least
+ *      RESTATEMENT_MIN_INBOUND) and whose title shares a word with the note's
+ *      title is the model's stand-in for the note itself ("Hashguard white
+ *      paper: why and technical approach" for "Hashguard white", its four
+ *      facts hanging off it). It is not made: its links go to the note, and
+ *      its description, when it is its own, is added to the note's (never
+ *      lost, `describeSourceNote`). An idea of the note that nothing else hangs off ("Quantum
+ *      computing risk to Hashguard encryption") is not a restatement.
  *
  * Pure. No I/O.
  */
@@ -84,7 +98,9 @@ export type ExtractedRecordDropReason =
   | "section-copy"
   | "no-own-content"
   /** Past its note's cap (`drawnRecordCap`): others of the note had more of their own. */
-  | "over-note-cap";
+  | "over-note-cap"
+  /** The note itself restated (rule 6): its links and description go to the note. */
+  | "restates-note";
 
 /** A field of a kind, as the pod declares it. */
 export interface KindField {
@@ -116,6 +132,13 @@ export interface ExtractedRecordContext {
   linkedToRecord?: boolean;
   /** A person of the same note is linked to it by a typed link (works at, founded...). */
   linkedToPerson?: boolean;
+  /**
+   * How many OTHER records of the same note link to it (rule 6). Absent:
+   * rule 6 is not applied.
+   */
+  linkedFromRecords?: number;
+  /** The title of the note it was drawn out of (rule 6). */
+  sourceTitle?: string;
 }
 
 export interface ExtractedRecordVerdict {
@@ -271,6 +294,78 @@ export function isOrganisationName(title: string): boolean {
     return false;
   }
   return named > 0;
+}
+
+/** Most words a loosely written name has (rule 1): "Spark cleantee". */
+export const LOOSE_NAME_MAX_WORDS = 3;
+
+/**
+ * Written loosely like a name (rule 1): one to LOOSE_NAME_MAX_WORDS words,
+ * particles aside, the first capitalised, and no word naming a class of thing
+ * (an organisation or product noun: "Incubateur de startup" is a concept).
+ * Only read with evidence of an organisation. Pure.
+ */
+export function isLooseName(title: string): boolean {
+  const tokens = title
+    .normalize("NFC")
+    .trim()
+    .split(/\s+/)
+    .filter(
+      (t) => t && !(PARTICLES.has(t.toLowerCase()) && t === t.toLowerCase())
+    );
+  if (tokens.length === 0 || tokens.length > LOOSE_NAME_MAX_WORDS) return false;
+  if (!startsUpper(stripElision(tokens[0]!).replace(/^[("'“«]+/, "")))
+    return false;
+  return !foldedWords(title).some(
+    (w) =>
+      ORGANISATION_NOUNS.has(w) ||
+      ORGANISATION_NOUNS.has(singular(w)) ||
+      PRODUCT_NOUNS.has(w) ||
+      PRODUCT_NOUNS.has(singular(w))
+  );
+}
+
+/** Other records of a note linking to one that make it a stand-in (rule 6). */
+export const RESTATEMENT_MIN_INBOUND = 2;
+
+/** Title words that say nothing of the subject (rule 6). */
+const TITLE_FILLER = new Set([
+  "the",
+  "a",
+  "an",
+  "of",
+  "and",
+  "et",
+  "le",
+  "la",
+  "les",
+  "un",
+  "une",
+  "de",
+  "du",
+  "des",
+]);
+
+/**
+ * A record drawn out of a note stands in for the note itself (rule 6): a
+ * `note` with no body of its own, that RESTATEMENT_MIN_INBOUND or more other
+ * records of the note link to, whose title shares a word with the note's.
+ * Pure.
+ */
+export function restatesSourceNote(input: {
+  slug: string;
+  title: string;
+  hasOwnBody: boolean;
+  linkedFromRecords?: number;
+  sourceTitle?: string;
+}): boolean {
+  if (input.slug !== "note" || input.hasOwnBody) return false;
+  if ((input.linkedFromRecords ?? 0) < RESTATEMENT_MIN_INBOUND) return false;
+  if (!input.sourceTitle) return false;
+  const noteWords = new Set(
+    foldedWords(input.sourceTitle).filter((w) => !TITLE_FILLER.has(w))
+  );
+  return foldedWords(input.title).some((w) => noteWords.has(w));
 }
 
 /**
@@ -915,16 +1010,19 @@ export function reviewExtractedRecord(
   const text = () => ownText(record.title, content, description, properties);
   if (slug === "person" && !isPersonalName(record.title)) retype("note");
   else if (ORGANISATION_KINDS.has(slug)) {
-    if (!isOrganisationName(record.title)) retype("note");
-    else if (
-      !hasOrganisationEvidence(
+    const evidence = () =>
+      hasOrganisationEvidence(
         record.title,
         text(),
         properties,
         source,
         context.linkedToPerson
-      )
-    ) {
+      );
+    if (!isOrganisationName(record.title)) {
+      // A loosely written name is still one when its text says it is an
+      // organisation (finding 4007fd28).
+      if (!(isLooseName(record.title) && evidence())) retype("note");
+    } else if (!evidence()) {
       const product = hasProductEvidence(record.title, text(), source)
         ? productKindOf(context.kinds, validSlugs)
         : undefined;
@@ -984,6 +1082,31 @@ export function reviewExtractedRecord(
     !urlKey &&
     context.linkedToRecord === false &&
     !NAMED_KINDS.has(slug);
+  // 6. The note itself restated: not made, its links and description go to
+  // the note (`import-deep.ts`).
+  if (
+    restatesSourceNote({
+      slug,
+      title: record.title,
+      hasOwnBody: Boolean(content),
+      ...(context.linkedFromRecords !== undefined
+        ? { linkedFromRecords: context.linkedFromRecords }
+        : {}),
+      ...(context.sourceTitle !== undefined
+        ? { sourceTitle: context.sourceTitle }
+        : {}),
+    })
+  ) {
+    return {
+      slug,
+      ...(retypedFrom ? { retypedFrom } : {}),
+      ...(description ? { description } : {}),
+      properties,
+      copiedSection,
+      keep: false,
+      dropReason: "restates-note",
+    };
+  }
   const own =
     !strippedCopy &&
     (Boolean(content) ||
