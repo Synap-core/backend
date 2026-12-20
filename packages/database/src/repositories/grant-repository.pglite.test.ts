@@ -23,6 +23,7 @@ import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "../schema/index.js";
+import { pgliteTableDdl } from "../../../api/src/__tests__/pglite-ddl.js";
 import { GrantRepository } from "./grant-repository.js";
 import {
   AI_PRESET_ALWAYS_ASKS,
@@ -49,8 +50,11 @@ beforeAll(async () => {
   await pg.exec(`CREATE TABLE api_keys (id uuid PRIMARY KEY);
     INSERT INTO api_keys (id) VALUES ('${KEY}'), ('${OTHER_KEY}');`);
   // Who holds a grant: the write door reads whether the holder is an agent.
-  await pg.exec(`CREATE TABLE users (id text PRIMARY KEY, user_type text NOT NULL DEFAULT 'human');
-    INSERT INTO users (id, user_type) VALUES ('agent-1', 'agent'), ('human-1', 'human');`);
+  // Derived from the schema by the shared helper, never a hand copy.
+  await pg.exec(pgliteTableDdl(schema.users));
+  await pg.exec(
+    `INSERT INTO users (id, user_type) VALUES ('agent-1', 'agent'), ('human-1', 'human');`
+  );
   await pg.exec(MIGRATION);
   await pg.exec(ROLES); // grants.role_id — the column `attach` writes (0307)
   await pg.exec(MIGRATION); // idempotent

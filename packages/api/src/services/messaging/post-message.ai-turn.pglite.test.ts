@@ -80,41 +80,22 @@ vi.mock("@synap/jobs", () => ({
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { SQL } from "drizzle-orm";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import { focusSessions, channels, messages } from "@synap/database";
+import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 import { postChannelMessage } from "./post-message.js";
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const columns = cfg.columns.map((c) => {
-    let type = c.getSQLType();
-    if (/vector/.test(type) || c.columnType === "PgEnumColumn") type = "text";
-    let def = "";
-    const d = c.default as unknown;
-    if (d !== undefined && !(d instanceof SQL)) {
-      if (typeof d === "string") def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (type.endsWith("[]")) def = ` default '{}'`;
-      else def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-    } else if (type.startsWith("timestamp") && c.hasDefault) {
-      def = " default now()";
-    } else if (c.primary && type === "uuid") {
-      def = " default gen_random_uuid()";
-    }
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${columns.join(", ")});`;
-}
 
 let client: PGlite;
 
 beforeEach(async () => {
   client = new PGlite();
-  for (const t of [focusSessions, channels, messages]) {
-    await client.exec(ddlFor(t as unknown as PgTable));
-  }
+  await client.exec(
+    pgliteSchemaDdl([
+      focusSessions,
+      channels,
+      messages,
+    ] as unknown as PgTable[])
+  );
   holder.db = drizzle(client, {
     schema: { focusSessions, channels, messages },
   });

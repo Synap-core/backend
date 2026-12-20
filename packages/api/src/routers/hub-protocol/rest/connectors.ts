@@ -8,6 +8,7 @@
  */
 
 import { createRoute, z } from "@hono/zod-openapi";
+import { AskSchema } from "@synap-core/types/ask";
 import {
   db,
   workspaceMembers,
@@ -81,13 +82,7 @@ const ConnectNeedsPersonSchema = z
     status: z.literal("needs_person"),
     provider: z.string(),
     connectUrl: z.string().nullable(),
-    ask: z.object({
-      mode: z.literal("provide"),
-      provide: z.object({
-        kind: z.literal("connection"),
-        service: z.string(),
-      }),
-    }),
+    ask: AskSchema,
     message: z.string(),
   })
   .openapi("ConnectorNeedsPerson");
@@ -460,7 +455,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
                   // (null when the pod has no public URL), and the
                   // provide-a-connection ask to hand them.
                   connectUrl: z.string().nullable().optional(),
-                  ask: ConnectNeedsPersonSchema.shape.ask.optional(),
+                  ask: AskSchema.optional(),
                   // Populated for provider_required: the pickable provider list.
                   providers: z
                     .array(

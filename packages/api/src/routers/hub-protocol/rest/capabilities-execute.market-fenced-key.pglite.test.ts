@@ -131,8 +131,7 @@ vi.mock(
   })
 );
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   agentKeyGrantPermissions,
   aiDefaultCapabilities,
@@ -141,31 +140,6 @@ import "../../../access/grant-read.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerCapabilitiesExecuteRoutes } from "./capabilities-execute.js";
 import type { HubHono, HubVariables } from "./_shared.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t)
-      ? t.replace(/\(.*\)/, "")
-      : t.endsWith("[]")
-        ? t
-        : "text";
-    const key = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.default !== undefined && typeof c.default !== "object"
-          ? ` default ${typeof c.default === "string" ? `'${c.default}'` : String(c.default)}`
-          : "";
-    return `"${c.name}" ${type}${key}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const OWNER = randomUUID(); // the person
 const AI = randomUUID(); // their Synap AI (an agent user)
@@ -217,12 +191,7 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
 
   await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
     OWNER,
