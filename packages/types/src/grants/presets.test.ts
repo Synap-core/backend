@@ -371,4 +371,9 @@ describe("a person's key on Normal (review of #2225)", () => {
       matchGrantRole({ permissions: withoutAlwaysAsks(perms).slice(1) })
     ).toBeUndefined();
   });
+
+  it("Normal's description no longer says it has no sharing", () => {
+    expect(preset.description).not.toMatch(/no keys, sharing/);
+    expect(preset.description).toMatch(/asks you before it shares/);
+  });
 });
