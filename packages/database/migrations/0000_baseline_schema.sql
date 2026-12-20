@@ -2486,6 +2486,34 @@ CREATE INDEX IF NOT EXISTS "idx_skills_teaches_tools" ON "skills" USING GIN ("te
 CREATE INDEX IF NOT EXISTS "skills_kind_idx"         ON "skills" ("kind");
 CREATE INDEX IF NOT EXISTS "skills_name_idx"         ON "skills" ("name");
 
+-- 0554: one immutable row per change of a skill's content (0554 creates the
+-- triggers that write it and keep it append-only, and backfills). Mirrors
+-- 0554_skill_versions.sql's table. Kept beside `skills` (not at the end): tests
+-- apply the tail of this file from "-- 0469: agent duties" without `skills`.
+CREATE TABLE IF NOT EXISTS "skill_versions" (
+  "id"             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "skill_id"       uuid NOT NULL REFERENCES "skills"("id") ON DELETE CASCADE,
+  "revision"       integer NOT NULL CHECK ("revision" >= 1),
+  "content_hash"   text NOT NULL,
+  "name"           text NOT NULL,
+  "description"    text,
+  "body"           text,
+  "code"           text,
+  "category"       text,
+  "scope"          text,
+  "status"         text,
+  "approved"       boolean,
+  "metadata"       jsonb,
+  "author_id"      text,
+  "actor_agent_id" text,
+  "session_id"     uuid,
+  "proposal_id"    uuid,
+  "reason"         text,
+  "created_at"     timestamp with time zone NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "skill_versions_skill_revision_uq"
+  ON "skill_versions" ("skill_id", "revision");
+
 -- ─── 31. (retired) skill_triggers ────────────────────────────────────────────
 -- Skill triggers are now plain `automations` rows (unified trigger SSoT).
 -- The table is dropped by migration 0141; intentionally no CREATE here.
@@ -7529,30 +7557,3 @@ BEGIN
       WHERE "semantic_role" IS NOT NULL;
   END IF;
 END $$;
-
--- 0554: one immutable row per change of a skill's content (0554 creates the
--- triggers that write it and keep it append-only, and backfills). Mirrors
--- 0554_skill_versions.sql's table. No FK in this file's order: `skills` exists.
-CREATE TABLE IF NOT EXISTS "skill_versions" (
-  "id"             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  "skill_id"       uuid NOT NULL REFERENCES "skills"("id") ON DELETE CASCADE,
-  "revision"       integer NOT NULL CHECK ("revision" >= 1),
-  "content_hash"   text NOT NULL,
-  "name"           text NOT NULL,
-  "description"    text,
-  "body"           text,
-  "code"           text,
-  "category"       text,
-  "scope"          text,
-  "status"         text,
-  "approved"       boolean,
-  "metadata"       jsonb,
-  "author_id"      text,
-  "actor_agent_id" text,
-  "session_id"     uuid,
-  "proposal_id"    uuid,
-  "reason"         text,
-  "created_at"     timestamp with time zone NOT NULL DEFAULT now()
-);
-CREATE UNIQUE INDEX IF NOT EXISTS "skill_versions_skill_revision_uq"
-  ON "skill_versions" ("skill_id", "revision");
