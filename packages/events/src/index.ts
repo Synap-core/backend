@@ -158,3 +158,11 @@ export type { ImportFileProgressEvent } from "@synap-core/types/events";
 
 // Note: SynapEvent schema and event metadata types are in @synap-core/core
 // to break the circular dependency between the database and events packages.
+
+// A job's ARRIVAL pushed to its worker (pollers plan step 6, D5).
+export {
+  applyArrivalNotify,
+  startJobArrivalListener,
+  JOB_ARRIVAL_CHANNEL,
+  type JobArrivalListenerOptions,
+} from "./job-arrival.js";

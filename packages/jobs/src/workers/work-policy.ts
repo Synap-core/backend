@@ -11,15 +11,19 @@
  * behind, and every event automation started that late.
  *
  * DRAIN. The same loop skips its sleep when the worker was notified during the
- * run (`beenNotified`, set by `boss.notifyWorker(id)`). A drained queue's
+ * run (`beenNotified`, set by `boss.notifyWorker(id)`). Every on-demand queue's
  * handler notifies its own worker when it finishes a job, so the worker fetches
  * the next one at once while there is a backlog, and sleeps its polling
- * interval only when a fetch comes back empty. Still one worker and one job at a
- * time per queue: jobs start in the order pg-boss fetches them (priority, then
- * created_on, then id), exactly as before. A failed job goes to `retry` with
- * its retry delay, so it is never re-fetched in a tight loop. `batchSize` stays
- * 1 on purpose: pg-boss completes or fails a batch as ONE unit, and every
- * handler here reads only `[job]`.
+ * interval only when a fetch comes back empty. Still one worker and one job at
+ * a time per queue: jobs start in the order pg-boss fetches them (priority, then
+ * created_on, then id), exactly as before. `batchSize` stays 1 on purpose:
+ * pg-boss completes or fails a batch as ONE unit, and every handler here reads
+ * only `[job]`.
+ *
+ * ARRIVAL IS PUSHED (pollers plan b14ac588, step 6, D5). pg-boss 10.4.2 has no
+ * notify on send, so `getBoss()` wraps every send path (events/job-arrival.ts)
+ * to `pg_notify` the queue name, and {@link startArrivalWakeups} wakes that
+ * queue's worker. The idle poll is therefore a 30 s safety net, not the wake.
  *
  * SCHEDULED ONLY. A queue fed only by its cron schedule (or by one enqueue at
  * boot) has at most one job a minute; polling it every 2 s is ~90% of the
@@ -32,24 +36,21 @@
  * and never awaited by the job, to the scheduled jobs' run ledger (0532).
  */
 import type PgBoss from "pg-boss";
+import { DURATIONS } from "@synap-core/types/time";
+import {
+  startJobArrivalListener,
+  type JobArrivalListenerOptions,
+} from "@synap/events";
 import { podRunLedger, withRunLedger, type RunLedger } from "./run-ledger.js";
 
-/** The hot event queues: drained, and polled every second when idle. */
-export const DRAINED_QUEUES: ReadonlySet<string> = new Set([
-  // Event → automation run. Start order follows event order (one worker).
-  "automation-trigger-match",
-  // The outbound webhook fan-out and its per-subscription deliveries.
-  "webhook-delivery",
-  // A hold whose thing moved or whose date came (sent on demand + 10-min cron).
-  "hold-resume",
-  // A fact's Waits, one job each (sent on demand + the minute tick).
-  "waits",
-  // The automation walk. Still one walk at a time: a long walk holds the queue
-  // as before; running walks side by side is a separate decision.
-  "automation-execute",
-]);
-
-export const DRAINED_POLLING_SECONDS = 1;
+/**
+ * How often ANY on-demand queue polls when idle. A safety net: a job's arrival
+ * wakes its worker at once ({@link startArrivalWakeups}), so this only covers a
+ * lost NOTIFY, a delayed job or a retry. Every on-demand queue also drains
+ * (step 6, D5): at this interval a worker that slept after each job would work
+ * one job in 30 s.
+ */
+export const IDLE_POLLING_SECONDS = DURATIONS.jobIdleFallbackPoll.seconds;
 
 /** Queues fed only by their cron schedule or a single boot-time enqueue. */
 export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
@@ -123,21 +124,22 @@ export interface WorkPolicy {
   options: PgBoss.WorkOptions;
 }
 
-/** The policy for one queue. A queue in neither set keeps pg-boss's defaults. */
+/**
+ * The policy for one queue. A scheduled-only queue polls slowly and never
+ * drains; every other queue is woken by its jobs' arrival, drains its backlog,
+ * and polls {@link IDLE_POLLING_SECONDS} when idle.
+ */
 export function workPolicyFor(name: string): WorkPolicy {
-  if (DRAINED_QUEUES.has(name)) {
-    return {
-      drain: true,
-      options: { pollingIntervalSeconds: DRAINED_POLLING_SECONDS },
-    };
-  }
   if (SCHEDULED_ONLY_QUEUES.has(name)) {
     return {
       drain: false,
       options: { pollingIntervalSeconds: SCHEDULED_ONLY_POLLING_SECONDS },
     };
   }
-  return { drain: false, options: {} };
+  return {
+    drain: true,
+    options: { pollingIntervalSeconds: IDLE_POLLING_SECONDS },
+  };
 }
 
 type WorkHandler = (jobs: PgBoss.Job<unknown>[]) => Promise<unknown>;
@@ -148,6 +150,45 @@ type WorkFn = (
 ) => Promise<string>;
 
 const APPLIED = Symbol.for("synap.pgboss.workPolicy");
+const WORKERS = Symbol.for("synap.pgboss.workersByQueue");
+
+type Registry = Map<string, Set<string>>;
+
+function registryOf(boss: PgBoss): Registry {
+  const target = boss as unknown as Record<string | symbol, unknown>;
+  return (target[WORKERS] ??= new Map()) as Registry;
+}
+
+/**
+ * Wake the workers of one queue (all queues when none is named): the next
+ * fetch runs at once instead of after the idle sleep. Cheap and idempotent: it
+ * sets a flag, so a wake for a busy worker is one extra fetch.
+ */
+export function wakeQueue(boss: PgBoss, name?: string): void {
+  const registry = registryOf(boss);
+  const ids = name ? [registry.get(name)] : [...registry.values()];
+  for (const set of ids) {
+    for (const id of set ?? []) boss.notifyWorker(id);
+  }
+}
+
+/**
+ * LISTEN for job arrivals (pg-boss has no notify on send, D5) and wake the
+ * queue's worker. Call once, after {@link applyWorkPolicy}.
+ */
+export async function startArrivalWakeups(
+  boss: PgBoss,
+  source?: JobArrivalListenerOptions["source"]
+) {
+  return startJobArrivalListener({
+    source,
+    wake: (queue) => wakeQueue(boss, queue),
+    wakeAll: () => wakeQueue(boss),
+  });
+}
+
+/** A failed job is retried after pg-boss's retry delay (5 s, then backing off). */
+const RETRY_WAKE_MS = 5_000;
 
 /**
  * Make every later `boss.work(name, [options], handler)` on this instance
@@ -172,7 +213,13 @@ export function applyWorkPolicy(
     const handler = withRunLedger(name, raw, ledger);
     const policy = workPolicyFor(name);
     const options = { ...policy.options, ...own };
-    if (!policy.drain) return original(name, options, handler);
+    const register = (id: string) => {
+      const registry = registryOf(boss);
+      if (!registry.has(name)) registry.set(name, new Set());
+      registry.get(name)!.add(id);
+      return id;
+    };
+    if (!policy.drain) return register(await original(name, options, handler));
 
     // Wakes the loop past its sleep: the next fetch runs at once, and the
     // sleep happens only after a fetch that found nothing. A job finished
@@ -186,10 +233,15 @@ export function applyWorkPolicy(
     worker.id = await original(name, options, async (jobs) => {
       try {
         return await handler(jobs);
+      } catch (err) {
+        // The retry becomes due after its delay: wake for it then.
+        setTimeout(wake, RETRY_WAKE_MS).unref?.();
+        throw err;
       } finally {
         wake();
       }
     });
+    register(worker.id);
     if (worker.owed) boss.notifyWorker(worker.id);
     return worker.id;
   };

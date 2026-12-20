@@ -8,6 +8,7 @@
 
 import PgBoss from "pg-boss";
 import { createLogger } from "@synap-core/core";
+import { applyArrivalNotify } from "./job-arrival.js";
 import { parseProcessRole, pgBossProcessOptions } from "./process-role.js";
 
 const logger = createLogger({ module: "pg-boss" });
@@ -46,7 +47,7 @@ function createBoss(): PgBoss {
     throw new Error("DATABASE_URL is required for pg-boss");
   }
 
-  return new PgBoss({
+  const boss = new PgBoss({
     connectionString,
     // pg-boss 10 hands its config to `new pg.Pool(config)` (src/db.js).
     max: pgBossPoolSize(),
@@ -74,6 +75,9 @@ function createBoss(): PgBoss {
     retryDelay: 5,
     retryBackoff: true,
   });
+  // Every send path of every process pushes its job's arrival (step 6, D5).
+  applyArrivalNotify(boss);
+  return boss;
 }
 
 /**

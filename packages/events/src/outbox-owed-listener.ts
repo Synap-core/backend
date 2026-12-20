@@ -51,7 +51,7 @@ export interface NotifySource {
   notify(channel: string, payload: string): Promise<void>;
 }
 
-const postgresSource: NotifySource = {
+export const postgresSource: NotifySource = {
   listen: (channel, onNotify, onListen) =>
     pgSql.listen(channel, onNotify, onListen),
   notify: async (channel, payload) => {
