@@ -86,6 +86,7 @@ describe("the ONE title reader", () => {
     });
     expect(heading.generic).toBe(false);
     expect(heading.heading).not.toMatch(/space/);
-    expect(heading.heading).toContain("Gmail");
+    // Main names a package by its slug (`proposalSubjectName`): "gmail".
+    expect(heading.heading).toMatch(/gmail/i);
   });
 });
