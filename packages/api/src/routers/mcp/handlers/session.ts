@@ -69,7 +69,7 @@ import {
 import { namedConversationOf } from "../../../services/focus-sessions/conversation-changes.js";
 import {
   pushChannelFor,
-  willWakeNext,
+  WILL_WAKE_NEXT,
 } from "../../../services/focus-sessions/push-channel.js";
 import { getRequestClientKey, getRequestGrant } from "@synap/database";
 import { parseSessionChangeKinds } from "../../../services/focus-sessions/session-changes.js";
@@ -449,12 +449,13 @@ export const sessionHandlers = {
     // Q3 (pollers plan b14ac588, D1): a push will wake this agent on the
     // session's news — read ONCE and answer `will_wake`, never hold a wait.
     // Only on a positive signal (`push-channel.ts`); otherwise the long-poll.
-    const channel = await pushChannelFor({
+    const channel = pushChannelFor({
       userId,
       sessionId,
       agentUserId,
       conversation: namedConversationOf(getRequestClientKey()),
       peek: args.stamp === false,
+      kinds: kinds.kinds ?? null,
     });
     const readOnce = channel !== null;
     if (kinds.kinds) {
@@ -480,7 +481,7 @@ export const sessionHandlers = {
             ...changes,
             status: "will_wake",
             channel,
-            next: willWakeNext(channel),
+            next: WILL_WAKE_NEXT,
           });
         }
         return ok({
@@ -508,12 +509,12 @@ export const sessionHandlers = {
           ...result,
           status: "will_wake",
           channel,
-          next: willWakeNext(channel),
+          next: WILL_WAKE_NEXT,
         });
       }
       return ok({
         ...result,
-        next: "No answer yet. Call synap_wait_for_answer again with since = nextSince (nothing pushes to you here), or end your turn: the answer stays on the session.",
+        next: "No answer yet. Call synap_wait_for_answer again with since = nextSince, or end your turn — the answer stays on the session.",
       });
     }
     return ok(result);

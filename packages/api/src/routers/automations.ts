@@ -808,7 +808,7 @@ function unfilteredWebhookNote(
   if (triggerType !== "webhook") return "";
   const read = readWebhookFilter(triggerConfig);
   return read.ok && read.filter === null
-    ? ' Warning: it lists no triggerConfig.webhookEvents, so EVERY delivery of its source starts a run; list the events it acts on (e.g. ["order.created"]).'
+    ? " Warning: no triggerConfig.webhookEvents, so EVERY delivery of its source starts a run; list the events it acts on."
     : "";
 }
 
@@ -3127,6 +3127,16 @@ export const automationsRouter = router({
         );
         // A malformed source declaration is refused before any proposal.
         declaredWebhookSource(effectiveTriggerType, input.triggerConfig);
+      } else if (
+        input.triggerType === "webhook" &&
+        existing.triggerType !== "webhook"
+      ) {
+        // Switched to a webhook trigger on the config it already has: that
+        // config's filter is read by the matcher from now on.
+        assertValidWebhookFilter(
+          "webhook",
+          (existing.triggerConfig ?? {}) as unknown as Record<string, unknown>
+        );
       }
 
       // Node-contract + catalog validation — only the NEW flow being submitted
@@ -3410,7 +3420,16 @@ export const automationsRouter = router({
 
       return {
         status: "updated",
-        message: `Automation updated`,
+        message: `Automation updated${
+          input.triggerType !== undefined || input.triggerConfig !== undefined
+            ? unfilteredWebhookNote(
+                input.triggerType ?? existing.triggerType,
+                (input.triggerConfig ??
+                  existing.triggerConfig ??
+                  {}) as unknown as Record<string, unknown>
+              )
+            : ""
+        }`,
       };
     }),
 

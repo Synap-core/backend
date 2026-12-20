@@ -4,6 +4,7 @@ import {
   webhookActionOf,
   webhookDeliveryMatches,
   WEBHOOK_FILTER_MAX,
+  WEBHOOK_EVENT_HEADERS,
 } from "./index.js";
 
 /**
@@ -58,6 +59,15 @@ describe("readWebhookFilter", () => {
       expect(read.ok, JSON.stringify(config)).toBe(false);
       expect(!read.ok && read.error).toMatch(/webhook(Events|Actions)/);
     }
+  });
+});
+
+describe("where the event comes from", () => {
+  it("a refused event list says the event is read from the headers only", () => {
+    const read = readWebhookFilter({ webhookEvents: [] });
+    expect(!read.ok && read.error).toContain("X-GitHub-Event");
+    expect(!read.ok && read.error).toMatch(/never matches a filter/);
+    expect(WEBHOOK_EVENT_HEADERS).toContain("X-Synap-Event");
   });
 });
 

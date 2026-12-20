@@ -15,7 +15,9 @@
  *   - `webhookActions` per listed event, the body `action`s it answers to,
  *                      e.g. `{ "order": ["created", "paid"] }`. An
  *                      event listed without actions answers to any action.
- * Neither set: every delivery (the behaviour before, kept for back-compat; a
+ * The event is read from the delivery's headers only
+ * ({@link WEBHOOK_EVENT_HEADERS}): a sender that sends none of them matches
+ * no filter. Neither set: every delivery (the behaviour before, kept for back-compat; a
  * pod-health finding names such an automation, D8). A filter set: a delivery
  * that names no event, an event not listed, or (for an event with actions)
  * an action not listed starts nothing. Checked BEFORE any run row or job.
@@ -40,6 +42,18 @@ export interface WebhookFilter {
 
 export type WebhookFilterRead =
   { ok: true; filter: WebhookFilter | null } | { ok: false; error: string };
+
+/**
+ * Where a delivery's event comes from: the ingress reads it from these
+ * headers only (`routers/webhooks-inbound.ts` EVENT_TYPE_HEADERS). A sender
+ * that sends none never matches a filter.
+ */
+export const WEBHOOK_EVENT_HEADERS = [
+  "X-Synap-Event",
+  "X-Synap-Event-Type",
+  "X-GitHub-Event",
+] as const;
+const EVENT_HEADER_NOTE = `The event is read from the ${WEBHOOK_EVENT_HEADERS.join(" / ")} header: a sender that sends none of them never matches a filter.`;
 
 const NAME_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 
@@ -78,7 +92,8 @@ export function readWebhookFilter(triggerConfig: unknown): WebhookFilterRead {
     };
   }
   const events = readNames(rawEvents, `triggerConfig.${WEBHOOK_EVENTS_KEY}`);
-  if (typeof events === "string") return { ok: false, error: events };
+  if (typeof events === "string")
+    return { ok: false, error: `${events} ${EVENT_HEADER_NOTE}` };
   const actions: Record<string, string[]> = {};
   if (rawActions !== undefined && rawActions !== null) {
     if (typeof rawActions !== "object" || Array.isArray(rawActions))

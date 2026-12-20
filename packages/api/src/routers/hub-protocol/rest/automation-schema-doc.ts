@@ -399,7 +399,7 @@ export const AUTOMATION_SCHEMA = {
         webhookSource:
           "{ name: string } — the space's inbound webhook source BY NAME (what a package declares). Bound to the source of that name a person created (webhookSubscriptionId is set); never created by the automation. When the space has none yet, the automation binds when a person creates it. Its secret is revealed to a person in pod-admin, never to the caller.",
         webhookEvents:
-          "string[] — the sender's event types it acts on (X-GitHub-Event), e.g. ['order', 'invoice']. Any other delivery starts no run. Absent: every delivery starts a run (pod health warns).",
+          "string[] — the sender's event types it acts on, read from the X-Synap-Event or X-GitHub-Event header (a sender that sends neither never matches), e.g. ['order', 'invoice']. Any other delivery starts no run. Absent: every delivery starts a run (pod health warns).",
         webhookActions:
           "{ [event]: string[] } — per listed event, the body `action`s it acts on, e.g. { order: ['created', 'paid'] }. An event not here: any action.",
       },

@@ -1,19 +1,20 @@
 /**
  * The push-channel rule (pollers-vs-push plan b14ac588, Q3; decision D1):
- * `synap_wait_for_answer` tells an agent `will_wake` ONLY on a positive
- * signal that a push reaches it — a held synap-bridge feed of its own
- * conversation bound to the session, or a dispatch binding — never by
- * default. A wrong `will_wake` strands the agent; every doubt keeps the wait.
- * The doors, end to end, are in session-change-feed.pglite.test.ts.
+ * `synap_wait_for_answer` tells an agent `will_wake` ONLY when a push is
+ * certain to deliver THIS wait's result: a fresh synap-bridge feed of its own
+ * conversation, bound to the session, listening to every kind the wait asks
+ * for, all of them waking kinds. Every doubt keeps the long-poll. The doors,
+ * end to end, are in session-change-feed.pglite.test.ts.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import type { SessionChangeKind } from "@synap-core/types/focus-sessions";
 import {
   FEED_GAP_GRACE_MS,
+  WILL_WAKE_NEXT,
   __resetConversationFeedsForTest,
+  heldConversationFeedKinds,
   holdConversationFeed,
-  isConversationFeedHeld,
   pushChannelFor,
-  willWakeNext,
 } from "../push-channel.js";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -21,171 +22,127 @@ const AGENT = "22222222-2222-4222-8222-222222222222";
 const SESSION = "33333333-3333-4333-8333-333333333333";
 const OTHER_SESSION = "44444444-4444-4444-8444-444444444444";
 const CONV = "claude-code:0f1e2d3c-4b5a-4968-8776-655443322110";
+const FEED_KINDS = new Set<SessionChangeKind>([
+  "answer",
+  "owner_message",
+  "proposal_decided",
+]);
+const HOLD_MS = 25_000;
 
 afterEach(() => __resetConversationFeedsForTest());
 
+const hold = (
+  over: Partial<Parameters<typeof holdConversationFeed>[0]> = {},
+  now?: () => number
+) =>
+  holdConversationFeed(
+    {
+      userId: USER,
+      conversation: CONV,
+      boundSessionId: SESSION,
+      kinds: FEED_KINDS,
+      holdMs: HOLD_MS,
+      ...over,
+    },
+    now
+  );
+
 describe("a held conversation feed", () => {
-  it("is held while its wait runs, through the gap after it, then not", () => {
+  it("counts while held up to its own deadline, through the short gap after it, then not", () => {
     let t = 1_000_000;
     const now = () => t;
     const at = { userId: USER, conversation: CONV, sessionId: SESSION };
-    expect(isConversationFeedHeld(at, now)).toBe(false);
-    const release = holdConversationFeed(
-      { userId: USER, conversation: CONV, boundSessionId: SESSION },
-      now
-    );
-    t += 10 * 60_000;
-    expect(isConversationFeedHeld(at, now)).toBe(true);
+    expect(heldConversationFeedKinds(at, now)).toBeNull();
+    const release = hold({}, now);
+    t += HOLD_MS;
+    expect(heldConversationFeedKinds(at, now)).toBe(FEED_KINDS);
     release();
-    release(); // idempotent: a second release never frees another hold
+    release(); // idempotent
     t += FEED_GAP_GRACE_MS;
-    expect(isConversationFeedHeld(at, now)).toBe(true);
+    expect(heldConversationFeedKinds(at, now)).toBe(FEED_KINDS);
     t += 1;
-    expect(isConversationFeedHeld(at, now)).toBe(false);
+    expect(heldConversationFeedKinds(at, now)).toBeNull();
   });
 
-  it("covers only its bound session, its conversation and its person", () => {
-    holdConversationFeed({
-      userId: USER,
-      conversation: CONV,
-      boundSessionId: SESSION,
-    });
-    expect(
-      isConversationFeedHeld({
-        userId: USER,
-        conversation: CONV,
-        sessionId: OTHER_SESSION,
-      })
-    ).toBe(false);
-    expect(
-      isConversationFeedHeld({
-        userId: USER,
-        conversation: "claude-code:another",
-        sessionId: SESSION,
-      })
-    ).toBe(false);
-    expect(
-      isConversationFeedHeld({
-        userId: "someone-else",
-        conversation: CONV,
-        sessionId: SESSION,
-      })
-    ).toBe(false);
-  });
-
-  it("a feed bound to no session marks nothing", () => {
-    holdConversationFeed({ userId: USER, conversation: CONV });
-    expect(
-      isConversationFeedHeld({
-        userId: USER,
-        conversation: CONV,
-        sessionId: SESSION,
-      })
-    ).toBe(false);
-  });
-
-  it("two feeds: one released, the other still holds", () => {
+  it("a hold never released (a bridge that died mid-wait) is stale past its deadline", () => {
     let t = 0;
     const now = () => t;
-    const key = { userId: USER, conversation: CONV, boundSessionId: SESSION };
-    const a = holdConversationFeed(key, now);
-    holdConversationFeed(key, now);
-    a();
-    t += FEED_GAP_GRACE_MS * 10;
+    hold({}, now);
+    t += HOLD_MS + 1;
     expect(
-      isConversationFeedHeld(
+      heldConversationFeedKinds(
         { userId: USER, conversation: CONV, sessionId: SESSION },
         now
       )
-    ).toBe(true);
+    ).toBeNull();
+  });
+
+  it("covers only its bound session, its conversation and its person; no bound session marks nothing", () => {
+    hold();
+    for (const at of [
+      { userId: USER, conversation: CONV, sessionId: OTHER_SESSION },
+      { userId: USER, conversation: "claude-code:x", sessionId: SESSION },
+      { userId: "someone-else", conversation: CONV, sessionId: SESSION },
+    ])
+      expect(heldConversationFeedKinds(at)).toBeNull();
+    __resetConversationFeedsForTest();
+    hold({ boundSessionId: null });
+    expect(
+      heldConversationFeedKinds({
+        userId: USER,
+        conversation: CONV,
+        sessionId: SESSION,
+      })
+    ).toBeNull();
   });
 });
 
-describe("pushChannelFor: will_wake only on a positive signal", () => {
-  const base = { userId: USER, sessionId: SESSION, agentUserId: AGENT };
+describe("pushChannelFor: will_wake only when the push is certain", () => {
+  const base = {
+    userId: USER,
+    sessionId: SESSION,
+    agentUserId: AGENT,
+    conversation: CONV,
+  };
 
-  it("bridge: this conversation's feed bound to this session is held", async () => {
-    holdConversationFeed({
-      userId: USER,
-      conversation: CONV,
-      boundSessionId: SESSION,
-    });
-    const reach = vi.fn();
+  it("bridge: the answers form, or waking kinds the feed listens to", () => {
+    hold();
+    expect(pushChannelFor(base)).toBe("bridge");
     expect(
-      await pushChannelFor({ ...base, conversation: CONV }, { reach })
-    ).toBe("bridge");
-    expect(reach).not.toHaveBeenCalled();
-  });
-
-  it("dispatch: the agent has a dispatch binding", async () => {
-    expect(await pushChannelFor(base, { reach: async () => "dispatch" })).toBe(
-      "dispatch"
-    );
-  });
-
-  it("no signal keeps the wait: a pull agent, reach `pod` (an absence of key), a failed read", async () => {
-    expect(await pushChannelFor(base, { reach: async () => "pull" })).toBe(
-      null
-    );
-    expect(await pushChannelFor(base, { reach: async () => "pod" })).toBe(null);
-    expect(
-      await pushChannelFor(base, {
-        reach: async () => {
-          throw new Error("db down");
-        },
+      pushChannelFor({
+        ...base,
+        kinds: new Set<SessionChangeKind>(["answer", "owner_message"]),
       })
-    ).toBe(null);
+    ).toBe("bridge");
   });
 
-  it("a feed of ANOTHER conversation or session is no signal", async () => {
-    holdConversationFeed({
-      userId: USER,
-      conversation: CONV,
-      boundSessionId: OTHER_SESSION,
-    });
-    const pull = { reach: async () => "pull" as const };
-    expect(await pushChannelFor({ ...base, conversation: CONV }, pull)).toBe(
-      null
-    );
-    holdConversationFeed({
-      userId: USER,
-      conversation: "claude-code:another",
-      boundSessionId: SESSION,
-    });
-    expect(await pushChannelFor({ ...base, conversation: CONV }, pull)).toBe(
-      null
-    );
-    expect(await pushChannelFor({ ...base, conversation: null }, pull)).toBe(
-      null
-    );
+  it("a non-waking kind, a kind the feed does not hear, or none: the long-poll", () => {
+    hold();
+    for (const kinds of [
+      ["stage_moved"],
+      ["answer", "stage_moved"],
+      ["session_message"],
+      [],
+    ] as SessionChangeKind[][])
+      expect(pushChannelFor({ ...base, kinds: new Set(kinds) })).toBeNull();
   });
 
-  it("a person's key and a peek always wait, whatever the signals", async () => {
-    holdConversationFeed({
-      userId: USER,
-      conversation: CONV,
-      boundSessionId: SESSION,
-    });
-    const reach = async () => "dispatch" as const;
-    expect(
-      await pushChannelFor(
-        { ...base, agentUserId: null, conversation: CONV },
-        { reach }
-      )
-    ).toBe(null);
-    expect(
-      await pushChannelFor(
-        { ...base, conversation: CONV, peek: true },
-        { reach }
-      )
-    ).toBe(null);
+  it("no fresh feed, another conversation, no conversation: the long-poll", () => {
+    expect(pushChannelFor(base)).toBeNull();
+    hold({ conversation: "claude-code:another" });
+    expect(pushChannelFor(base)).toBeNull();
+    hold();
+    expect(pushChannelFor({ ...base, conversation: null })).toBeNull();
+  });
+
+  it("a person's key and a peek always wait", () => {
+    hold();
+    expect(pushChannelFor({ ...base, agentUserId: null })).toBeNull();
+    expect(pushChannelFor({ ...base, peek: true })).toBeNull();
   });
 
   it("the reply tells the agent to END its turn, never to wait again", () => {
-    for (const channel of ["bridge", "dispatch"] as const) {
-      const next = willWakeNext(channel);
-      expect(next).toMatch(/END YOUR TURN/);
-      expect(next).toMatch(/do not call synap_wait_for_answer again/);
-    }
+    expect(WILL_WAKE_NEXT).toMatch(/END YOUR TURN/);
+    expect(WILL_WAKE_NEXT).toMatch(/do not call synap_wait_for_answer again/);
   });
 });

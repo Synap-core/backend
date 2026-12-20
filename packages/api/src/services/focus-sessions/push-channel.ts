@@ -1,53 +1,56 @@
 /**
- * Push channel — does a PUSH reach the agent that asks to wait? (pollers-vs-push
- * plan b14ac588, Q3; founder decision D1, 20 Dec 2026.)
+ * Push channel — will a PUSH deliver THIS wait's result to the agent that
+ * asks to wait? (pollers-vs-push plan b14ac588, Q3; founder decision D1.)
  *
- * Founder principle: everything is a reaction. An agent that a push will wake
- * on the answer must not hold a long-poll for it: `synap_wait_for_answer`
- * answers `will_wake` at once and the agent ends its turn. ONLY on a positive
- * signal, never by default — a wrong `will_wake` strands the agent, a missed
- * one only costs a held wait (the long-poll, as before).
+ * `synap_wait_for_answer` answers `will_wake` at once (the agent ends its
+ * turn) ONLY when a push is certain to deliver what this wait would have
+ * returned; otherwise it keeps the long-poll. A lost wake strands the agent,
+ * a held wait only costs load.
  *
- * The signals, each a channel that already exists:
- *   - `bridge`   synap-bridge holds THIS conversation's change feed (a
- *                conversation-scope wait, `waitForConversationChanges`) bound
- *                to THIS session, now or within {@link FEED_GAP_GRACE_MS}
- *                (the gap between two of its waits: its cursor covers it). The
- *                bridge injects a `[Synap] …` prompt on the news. Read from
- *                THIS process's held feeds ({@link holdConversationFeed}):
- *                `session_runners` does not say which runner row is a feed and
- *                which an agent's own wait, so a feed held on another api
- *                process is not seen — the agent long-polls, as before.
- *                Bound session only: the bridge leaves a subagent's or a
- *                teammate's session to that agent (`newsForBinding`).
- *   - `dispatch` the agent has a dispatch binding (THE reach rule,
- *                `resolveAgentReach`, decided by the `dispatched_via` edge):
- *                the answer door sends through it (`wakeSessionHolder`).
- * NOT signals:
- *   - reach `pod`: an in-app agent has no wait tool (the answer starts its
- *     turn), and the reach rule also reads an agent that owns no key yet as
- *     `pod` — an absence, never a positive signal;
- *   - a computer's waker (yet): it only offers sessions no run is on, so a
- *     run waiting on its own session is not covered by it.
+ * The one signal: synap-bridge holds THIS conversation's change feed (a
+ * conversation-scope wait, `waitForConversationChanges`) bound to THIS
+ * session, listening to every kind this wait asks for, and every one of
+ * those kinds is a waking kind (`WAKING_SESSION_CHANGE_KINDS`: the bridge
+ * renders a `[Synap]` prompt for nothing else). Read from THIS process's held
+ * feeds ({@link holdConversationFeed}): `session_runners` does not say which
+ * runner row is a feed and which an agent's own wait, so a feed held on
+ * another api process is not seen (the agent long-polls, as before). Bound
+ * session only: the bridge leaves a subagent's or a teammate's session to
+ * that agent (`newsForBinding`).
+ *
+ * FRESHNESS: a held feed counts only until its own deadline (the bridge asks
+ * 25 s, `FEED_SECONDS`), so a bridge that died mid-wait stops counting by
+ * then; after it returns, {@link FEED_GAP_GRACE_MS} covers the gap before the
+ * bridge's next wait (it calls again at once, from the cursor it persisted:
+ * `feed:<cc session>` in its store, so a reloaded bridge resumes from it).
+ *
+ * NOT signals, on purpose:
+ *   - a dispatch binding: the answer door wakes the binding's runtime (a new
+ *     run), never the conversation holding this wait, and only for the
+ *     asker's own question;
+ *   - reach `pod`: an in-app agent has no wait tool, and the reach rule reads
+ *     an agent that owns no key yet as `pod` (an absence, not a signal);
+ *   - a computer's waker: it only offers sessions no run is on.
  */
 
-import { createLogger } from "@synap-core/core";
-import { resolveAgentReach } from "../agent-dispatch/agent-binding.js";
+import {
+  WAKING_SESSION_CHANGE_KINDS,
+  type SessionChangeKind,
+} from "@synap-core/types/focus-sessions";
 
-const logger = createLogger({ module: "push-channel" });
+export type PushChannel = "bridge";
 
-export type PushChannel = "bridge" | "dispatch";
-
-/**
- * How long a feed that just returned still counts as held: the bridge calls
- * its next wait at once, from the cursor the last one gave, so nothing landing
- * in the gap is lost to it.
- */
-export const FEED_GAP_GRACE_MS = 15_000;
+/** After a feed wait returns: the bridge's next one starts at once. */
+export const FEED_GAP_GRACE_MS = 5_000;
 
 interface FeedMark {
   held: number;
-  lastSeen: number;
+  /** The latest deadline of a held wait: past it, a hold is stale. */
+  heldUntil: number;
+  /** When the last hold was released. */
+  releasedAt: number;
+  /** The kinds the feed listens to. */
+  kinds: ReadonlySet<SessionChangeKind>;
 }
 
 /** `<userId>\n<conversation>\n<bound session>` → its held feeds. */
@@ -57,41 +60,56 @@ const feedKey = (userId: string, conversation: string, sessionId: string) =>
   `${userId}\n${conversation}\n${sessionId}`;
 
 /**
- * Mark a conversation feed held, bound to `boundSessionId`, until the returned
- * release is called. A feed with no bound session marks nothing: which
- * session's news it delivers is the bridge's to decide.
+ * Mark a conversation feed held, bound to `boundSessionId` and listening to
+ * `kinds`, for at most `holdMs` (its own timeout), until the returned release
+ * is called. A feed bound to no session marks nothing.
  */
 export function holdConversationFeed(
-  p: { userId: string; conversation: string; boundSessionId?: string | null },
+  p: {
+    userId: string;
+    conversation: string;
+    boundSessionId?: string | null;
+    kinds: ReadonlySet<SessionChangeKind>;
+    holdMs: number;
+  },
   now: () => number = Date.now
 ): () => void {
   if (!p.boundSessionId) return () => undefined;
   const key = feedKey(p.userId, p.conversation, p.boundSessionId);
-  const mark = feeds.get(key) ?? { held: 0, lastSeen: now() };
+  const at = now();
+  const mark = feeds.get(key) ?? {
+    held: 0,
+    heldUntil: 0,
+    releasedAt: 0,
+    kinds: p.kinds,
+  };
   mark.held += 1;
-  mark.lastSeen = now();
+  mark.heldUntil = Math.max(mark.heldUntil, at + p.holdMs);
+  mark.kinds = p.kinds;
   feeds.set(key, mark);
   let released = false;
   return () => {
     if (released) return;
     released = true;
     mark.held = Math.max(0, mark.held - 1);
-    mark.lastSeen = now();
+    mark.releasedAt = now();
   };
 }
 
-/** Whether a conversation feed bound to `sessionId` is held now (or just was). */
-export function isConversationFeedHeld(
+/** The kinds of a fresh feed bound to `sessionId`, or null (none fresh). */
+export function heldConversationFeedKinds(
   p: { userId: string; conversation: string; sessionId: string },
   now: () => number = Date.now
-): boolean {
+): ReadonlySet<SessionChangeKind> | null {
   const key = feedKey(p.userId, p.conversation, p.sessionId);
   const mark = feeds.get(key);
-  if (!mark) return false;
-  if (mark.held > 0) return true;
-  if (now() - mark.lastSeen <= FEED_GAP_GRACE_MS) return true;
-  feeds.delete(key);
-  return false;
+  if (!mark) return null;
+  const t = now();
+  if (mark.held > 0 && t <= mark.heldUntil) return mark.kinds;
+  if (mark.held === 0 && t - mark.releasedAt <= FEED_GAP_GRACE_MS)
+    return mark.kinds;
+  if (mark.held === 0) feeds.delete(key);
+  return null;
 }
 
 /** Test-only: forget every held feed. */
@@ -99,12 +117,14 @@ export function __resetConversationFeedsForTest(): void {
   feeds.clear();
 }
 
+const WAKING = new Set<SessionChangeKind>(WAKING_SESSION_CHANGE_KINDS);
+
 /**
- * The push channel that will wake THIS agent on the session's news, or null
- * (keep the long-poll). A person's key (no agent) and a peek (a watcher) are
- * never told to end their turn. A failed reach read is null: the wait holds.
+ * The push channel that will deliver THIS wait's result, or null (keep the
+ * long-poll). `kinds`: the events form's kinds; absent = the answers form
+ * (`answer`). A person's key (no agent) and a peek (a watcher) always wait.
  */
-export async function pushChannelFor(
+export function pushChannelFor(
   p: {
     userId: string;
     sessionId: string;
@@ -113,40 +133,23 @@ export async function pushChannelFor(
     conversation?: string | null;
     /** `stamp: false` — a watcher's read. */
     peek?: boolean;
+    kinds?: ReadonlySet<SessionChangeKind> | null;
   },
-  deps: { reach?: typeof resolveAgentReach; now?: () => number } = {}
-): Promise<PushChannel | null> {
-  if (!p.agentUserId || p.peek) return null;
-  if (
-    p.conversation &&
-    isConversationFeedHeld(
-      {
-        userId: p.userId,
-        conversation: p.conversation,
-        sessionId: p.sessionId,
-      },
-      deps.now
-    )
-  ) {
-    return "bridge";
-  }
-  try {
-    const reach = await (deps.reach ?? resolveAgentReach)(p.agentUserId);
-    if (reach === "dispatch") return "dispatch";
-  } catch (err) {
-    logger.warn(
-      { err, agentUserId: p.agentUserId },
-      "push channel: reach read failed — the wait holds"
-    );
-  }
-  return null;
+  now: () => number = Date.now
+): PushChannel | null {
+  if (!p.agentUserId || p.peek || !p.conversation) return null;
+  const feed = heldConversationFeedKinds(
+    { userId: p.userId, conversation: p.conversation, sessionId: p.sessionId },
+    now
+  );
+  if (!feed) return null;
+  const asked: readonly SessionChangeKind[] = p.kinds
+    ? [...p.kinds]
+    : ["answer"];
+  if (asked.length === 0) return null;
+  return asked.every((k) => WAKING.has(k) && feed.has(k)) ? "bridge" : null;
 }
 
-/** What `will_wake` tells the agent to do, per channel. */
-export function willWakeNext(channel: PushChannel): string {
-  const by =
-    channel === "bridge"
-      ? "synap-bridge will start your next turn with a [Synap] prompt"
-      : "the pod will send it to you through your dispatch binding";
-  return `Nothing new yet, and you will be woken: when the person answers, ${by}. END YOUR TURN now (say in one line what you wait on); do not call synap_wait_for_answer again.`;
-}
+/** What `will_wake` tells the agent. */
+export const WILL_WAKE_NEXT =
+  "Nothing new yet; synap-bridge will start your next turn with a [Synap] prompt when it lands. END YOUR TURN now; do not call synap_wait_for_answer again.";

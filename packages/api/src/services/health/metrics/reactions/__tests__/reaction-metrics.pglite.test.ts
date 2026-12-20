@@ -424,7 +424,7 @@ describe("reactions.ai_caps", () => {
 
 // Pollers-vs-push plan b14ac588, decision D8: an unfiltered webhook
 // automation is named (warn, never refuse).
-describe("reactions.unfiltered_webhooks", () => {
+describe("reactions.unfiltered_hooks", () => {
   it("switched-on webhook automations that list no webhookEvents, never a filtered, paused or non-webhook one", async () => {
     await automation("GitHub pull requests and checks", {
       trigger: "webhook",

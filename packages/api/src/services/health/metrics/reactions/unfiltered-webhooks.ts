@@ -1,5 +1,5 @@
 /**
- * `reactions.unfiltered_webhooks` — webhook automations with no event filter
+ * `reactions.unfiltered_hooks` — webhook automations with no event filter
  * (pollers-vs-push plan b14ac588, decision D8: warn, never refuse).
  *
  * Measures: automations switched on (`FIRING_STATUSES`) on a `webhook`
@@ -57,7 +57,7 @@ export function shapeUnfilteredWebhooks(
 }
 
 export const unfilteredWebhooksMetric: MetricDefinition = {
-  key: "reactions.unfiltered_webhooks",
+  key: "reactions.unfiltered_hooks",
   section: "reactions",
   label: "Webhook automations with no event filter",
   unit: "count",

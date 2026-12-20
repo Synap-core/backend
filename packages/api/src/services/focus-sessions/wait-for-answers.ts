@@ -558,6 +558,13 @@ export async function waitForConversationChanges(
           userId: p.userId,
           conversation: p.conversation,
           boundSessionId: runner,
+          kinds: p.kinds,
+          // Never past its own deadline: a client that died mid-wait stops
+          // counting then.
+          holdMs: Math.max(
+            0,
+            startedAt + clampWaitSeconds(p.timeoutSeconds) * 1000 - now()
+          ),
         });
       if (
         runner &&

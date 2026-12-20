@@ -31,24 +31,24 @@ Read them honestly:
 
 Work `degraded` sections, then `attention`; inside a section, the metrics whose own mark is `degraded`, then `attention`. A section that reads `ok` gets one line in your report and nothing more. What each number points at:
 
-| Metric                          | It counts                                                                            | What may follow                                                            |
-| ------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `work.stuck`                    | runs that stopped moving now (aged: `degraded`; idle: `attention`)                   | look at each sample; `close_session` only for one idle a month or more     |
-| `work.closed_properly`          | of the work sessions that ended in 7 days, the share with nothing required left open | nothing to file: it measures the past. Report which runs ended open        |
-| `work.owed_to_person`           | what the owner owes now (`attention` once the oldest waited 7 days)                  | `withdraw_ask` for an ask still owed on a session that ended or went stale |
-| `work.on_playbook`              | the share of work started on a playbook (`neutral`)                                  | context; `merge_playbooks` only for two that overlap                       |
-| `work.time_in_stage`            | hours work sits in one stage (`neutral`)                                             | context; its sample names what sits longest                                |
-| `work.filed_into_goal`          | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
-| `work.link_use`                 | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
-| `work.holds_without_wait`       | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; its `until` was bound to no Wait       |
-| `work.asks_per_day`             | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
-| `reactions.rule_outcomes`       | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
-| `reactions.dead_rules`          | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
-| `reactions.chain_depth`         | reaction chains stopped for going too deep                                           | a "You do this": the person decides which link stops chaining              |
-| `reactions.automation_success`  | the share of automation runs in 7 days that completed                                | look at the failed runs (`diagnostics`); usually a "You do this"           |
-| `reactions.never_ran`           | automations switched on that never ran                                               | `archive_automation`                                                       |
-| `reactions.ai_caps`             | automations at their daily AI limit                                                  | a "You do this": raise the limit or narrow the trigger                     |
-| `reactions.unfiltered_webhooks` | webhook automations that list no `webhookEvents`: every delivery starts a run        | a "You do this": set `webhookEvents` to the events its flow acts on        |
+| Metric                         | It counts                                                                            | What may follow                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| `work.stuck`                   | runs that stopped moving now (aged: `degraded`; idle: `attention`)                   | look at each sample; `close_session` only for one idle a month or more     |
+| `work.closed_properly`         | of the work sessions that ended in 7 days, the share with nothing required left open | nothing to file: it measures the past. Report which runs ended open        |
+| `work.owed_to_person`          | what the owner owes now (`attention` once the oldest waited 7 days)                  | `withdraw_ask` for an ask still owed on a session that ended or went stale |
+| `work.on_playbook`             | the share of work started on a playbook (`neutral`)                                  | context; `merge_playbooks` only for two that overlap                       |
+| `work.time_in_stage`           | hours work sits in one stage (`neutral`)                                             | context; its sample names what sits longest                                |
+| `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
+| `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
+| `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; its `until` was bound to no Wait       |
+| `work.asks_per_day`            | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
+| `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
+| `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
+| `reactions.chain_depth`        | reaction chains stopped for going too deep                                           | a "You do this": the person decides which link stops chaining              |
+| `reactions.automation_success` | the share of automation runs in 7 days that completed                                | look at the failed runs (`diagnostics`); usually a "You do this"           |
+| `reactions.never_ran`          | automations switched on that never ran                                               | `archive_automation`                                                       |
+| `reactions.ai_caps`            | automations at their daily AI limit                                                  | a "You do this": raise the limit or narrow the trigger                     |
+| `reactions.unfiltered_hooks`   | webhook automations with no `webhookEvents` (every delivery runs)                    | a "You do this": set `webhookEvents`                                       |
 
 (A reaction is an automation the pod applies on its own; the metric labels call it a "rule".)
 

@@ -44,7 +44,7 @@ describe("REACTION_METRICS", () => {
       "reactions.automation_success",
       "reactions.never_ran",
       "reactions.ai_caps",
-      "reactions.unfiltered_webhooks",
+      "reactions.unfiltered_hooks",
     ]);
     for (const m of REACTION_METRICS) expect(m.section).toBe("reactions");
     expect(
@@ -56,7 +56,7 @@ describe("REACTION_METRICS", () => {
       "reactions.automation_success": "automation",
       "reactions.never_ran": "automation",
       "reactions.ai_caps": "automation",
-      "reactions.unfiltered_webhooks": "automation",
+      "reactions.unfiltered_hooks": "automation",
     });
   });
 });

@@ -1880,6 +1880,12 @@ export async function handleAutomationTriggerMatch(job: {
       );
       return false;
     }
+    if (read.filter && !webhookDelivery.event) {
+      logger.warn(
+        { automationId: automation.id, webhookSubscriptionId },
+        "Webhook automation skipped — it filters on events and the delivery named none (no event header)"
+      );
+    }
     return webhookDeliveryMatches(read.filter, webhookDelivery);
   });
   const webhookDecisions = decideDispatch({
