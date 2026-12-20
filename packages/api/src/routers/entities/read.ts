@@ -218,9 +218,27 @@ const entityListCountInput = entityListInput.omit({
  * a count of N always opens a list of N. An unknown or malformed filter
  * throws, never narrows to nothing.
  */
+/**
+ * `count`'s read. `inSpaces` narrows it to things homed in these spaces (the
+ * frame door's project lens for a limited key); it can only remove rows.
+ */
+export async function countEntities(
+  input: z.infer<typeof entityListCountInput>,
+  ctx: { userId: string; workspaceId?: string | null },
+  inSpaces?: readonly string[]
+): Promise<{ total: number }> {
+  const { conditions } = await entityListConditions(input, ctx, inSpaces);
+  const [row] = await db
+    .select({ count: drizzleSql<number>`count(*)::int` })
+    .from(entities)
+    .where(and(...conditions));
+  return { total: row?.count ?? 0 };
+}
+
 async function entityListConditions(
   input: z.infer<typeof entityListCountInput>,
-  ctx: { userId: string; workspaceId?: string | null }
+  ctx: { userId: string; workspaceId?: string | null },
+  inSpaces?: readonly string[]
 ): Promise<{
   conditions: SQL[];
   facetVisibilityScope: Awaited<ReturnType<typeof resolveFacetVisibilityScope>>;
@@ -315,6 +333,9 @@ async function entityListConditions(
   const conditions: any[] = [
     isNull(entities.deletedAt),
     listableEntityWhere({ projectLens: input.projectId }),
+    // A pure narrow, ANDed with the floor: the frame door's project lens read
+    // by a key bound to a space or granted some (finding 23c828e9).
+    ...(inSpaces ? [inArray(entities.workspaceId, [...inSpaces])] : []),
   ];
 
   if (input.sourceProposalId) {
@@ -590,14 +611,7 @@ export const readProcs = {
   count: podProcedure
     .input(entityListCountInput)
     .output(z.object({ total: z.number().int() }))
-    .query(async ({ input, ctx }) => {
-      const { conditions } = await entityListConditions(input, ctx);
-      const [row] = await db
-        .select({ count: drizzleSql<number>`count(*)::int` })
-        .from(entities)
-        .where(and(...conditions));
-      return { total: row?.count ?? 0 };
-    }),
+    .query(({ input, ctx }) => countEntities(input, ctx)),
 
   /**
    * Kanban aggregation for a role facet: group the entities wearing role

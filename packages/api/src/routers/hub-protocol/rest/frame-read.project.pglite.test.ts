@@ -295,6 +295,7 @@ beforeAll(async () => {
           "entities.count",
           "entities.get",
           "entities.list",
+          "entities.window",
           "flow.of",
           "graph.skeleton",
           "playbook.process",
@@ -877,6 +878,118 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
       };
       const granted = await runWithGrant(grant, () => read(body(WA)));
       expect(await deals(granted)).toBe(1);
+    });
+  });
+
+  describe("work.graph, entities.count and entities.window on the project, by who asks (finding 23c828e9)", () => {
+    // D_C (A's, in WC) is filed in P and dated; D_A (WA) too. WA holds the
+    // project's home, WC is a second space of it.
+    const FILED_C = randomUUID();
+    const DATE_DEF = randomUUID();
+    const SESS_A = randomUUID();
+    const SESS_C = randomUUID();
+    const window = {
+      from: "2026-12-01T00:00:00Z",
+      to: "2026-12-30T00:00:00Z",
+    };
+    beforeAll(async () => {
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
+        [FILED_C, A, D_C, P]
+      );
+      await q(
+        `insert into property_defs (id, slug, value_type, profile_id, workspace_id) values ($1,'dueDate','date',null,null)`,
+        [DATE_DEF]
+      );
+      await q(
+        `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle, temporal_role) values ($1,$2,false,0,false,'due')`,
+        [DEAL, DATE_DEF]
+      );
+      await q(
+        `update entities set properties = '{"dueDate":"2026-12-12"}'::jsonb where id = any($1::uuid[])`,
+        [[D_A, D_C]]
+      );
+      await q(
+        `insert into focus_sessions (id, user_id, title, goal, status, origin, workspace_id, project_id)
+         values ($1,$3,'In WA','g','active','human',$4,$6), ($2,$3,'In WC','g','active','human',$5,$6)`,
+        [SESS_A, SESS_C, A, WA, WC, P]
+      );
+    });
+    afterAll(async () => {
+      await q(`delete from focus_sessions where id = any($1::uuid[])`, [
+        [SESS_A, SESS_C],
+      ]);
+      await q(
+        `update entities set properties = '{}'::jsonb where id = any($1::uuid[])`,
+        [[D_A, D_C]]
+      );
+      await q(`delete from profile_properties where property_def_id = $1`, [
+        DATE_DEF,
+      ]);
+      await q(`delete from property_defs where id = $1`, [DATE_DEF]);
+      await q(`delete from relations where id = $1`, [FILED_C]);
+    });
+    const body = (op: string, params: Record<string, unknown>) => ({
+      surface,
+      op,
+      params,
+      workspaceId: WA,
+      projectId: P,
+    });
+    const grantedWA = <T>(fn: () => Promise<T>) =>
+      runWithGrant(
+        {
+          scopes: [{ permissions: ["*"], workspaceIds: [WA] }],
+          clientId: null,
+        } as KeyGrant,
+        fn
+      );
+    const total = async (res: Response) => {
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { total: number }).total;
+    };
+    const countBody = body("entities.count", { profileSlug: "deal" });
+    const windowBody = body("entities.window", window);
+    const windowText = async (res: Response) => {
+      expect(res.status, await res.clone().text()).toBe(200);
+      return JSON.stringify(await res.json());
+    };
+    const sessionIds = async (res: Response) => {
+      expect(res.status).toBe(200);
+      return (
+        (await res.json()) as { sessions: Array<{ id: string }> }
+      ).sessions.map((x) => x.id);
+    };
+
+    it("entities.count: the person counts both spaces, a key bound or granted WA only WA's part", async () => {
+      expect(await total(await read(countBody))).toBe(2);
+      expect(await total(await read(countBody, A, WA))).toBe(1);
+      expect(await total(await grantedWA(() => read(countBody)))).toBe(1);
+    });
+
+    it("entities.window: the person reads both spaces' dated things, a key bound or granted WA only WA's", async () => {
+      const person = await windowText(await read(windowBody));
+      expect(person).toContain(D_A);
+      expect(person).toContain(D_C);
+      const bound = await windowText(await read(windowBody, A, WA));
+      expect(bound).toContain(D_A);
+      expect(bound).not.toContain(D_C);
+      const granted = await windowText(await grantedWA(() => read(windowBody)));
+      expect(granted).toContain(D_A);
+      expect(granted).not.toContain(D_C);
+    });
+
+    it("work.graph: the person reads both spaces' sessions, a key bound or granted WA only WA's", async () => {
+      const wg = body("work.graph", {});
+      expect(await sessionIds(await read(wg))).toEqual(
+        expect.arrayContaining([SESS_A, SESS_C])
+      );
+      const bound = await sessionIds(await read(wg, A, WA));
+      expect(bound).toContain(SESS_A);
+      expect(bound).not.toContain(SESS_C);
+      const granted = await sessionIds(await grantedWA(() => read(wg)));
+      expect(granted).toContain(SESS_A);
+      expect(granted).not.toContain(SESS_C);
     });
   });
 
