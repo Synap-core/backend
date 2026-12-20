@@ -1384,7 +1384,12 @@ export const mutateProcs = {
           "Delete for good requested: nothing is deleted until the person approves it, and it cannot be undone once approved."
         ),
         proposalId: perm.proposalId,
-        proposalType: perm.proposalType,
+        // The stored proposal type (`proposals.proposal_type`), the word the
+        // hub contract answers with (`proposalType: 'purge'`), never the
+        // gate's `entity.purge` event key.
+        proposalType: "purge" as const,
+        // The record's name, for the reviewer-facing summary the doors echo.
+        title: existing.title ?? null,
         reviewUrl: perm.reviewUrl,
       };
     }),
