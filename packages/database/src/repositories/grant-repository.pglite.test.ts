@@ -9,6 +9,12 @@
  * legacy `null` = "everything its scopes allow"), and so does a key whose grant
  * was replaced, expired or revoked (falling back would turn a revocation into a
  * widening).
+ *
+ * And (review of #2225): a grant a PERSON holds never stores the acts that
+ * always ask (`AI_PRESET_ALWAYS_ASKS`): picking Normal for a person's own key
+ * gives Normal without them, while an agent's grant and an app's grant keep
+ * them, and a wildcard keeps what it covers. Rules out the Normal preset
+ * handing sharing, members and connecting to a key governance never floors.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -18,6 +24,10 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import * as schema from "../schema/index.js";
 import { GrantRepository } from "./grant-repository.js";
+import {
+  AI_PRESET_ALWAYS_ASKS,
+  aiDefaultCapabilities,
+} from "@synap-core/types/grants";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MIGRATION = readFileSync(
@@ -38,6 +48,9 @@ beforeAll(async () => {
   pg = new PGlite();
   await pg.exec(`CREATE TABLE api_keys (id uuid PRIMARY KEY);
     INSERT INTO api_keys (id) VALUES ('${KEY}'), ('${OTHER_KEY}');`);
+  // Who holds a grant: the write door reads whether the holder is an agent.
+  await pg.exec(`CREATE TABLE users (id text PRIMARY KEY, user_type text NOT NULL DEFAULT 'human');
+    INSERT INTO users (id, user_type) VALUES ('agent-1', 'agent'), ('human-1', 'human');`);
   await pg.exec(MIGRATION);
   await pg.exec(ROLES); // grants.role_id — the column `attach` writes (0307)
   await pg.exec(MIGRATION); // idempotent
@@ -231,5 +244,59 @@ describe("GrantRepository (0305, PGlite)", () => {
       [KEY]
     );
     expect(rows).toEqual([{ revoked_by: "a" }]);
+  });
+});
+
+describe("a grant a person holds never stores the acts that always ask", () => {
+  const NORMAL = aiDefaultCapabilities();
+  const ASKS = Object.keys(AI_PRESET_ALWAYS_ASKS);
+  const stored = async () => {
+    const { rows } = await pg.query<{ permissions: string[] }>(
+      "SELECT permissions FROM grants WHERE api_key_id = $1 AND revoked_at IS NULL",
+      [KEY]
+    );
+    return rows[0]!.permissions;
+  };
+
+  it("the fixture: Normal names every act that always asks", () => {
+    expect(ASKS.length).toBeGreaterThan(5);
+    for (const act of ASKS) expect(NORMAL).toContain(act);
+  });
+
+  it("Normal on a person's own key is stored without them, the rest kept", async () => {
+    await attach({ principalUserId: "human-1", permissions: NORMAL });
+    const perms = await stored();
+    for (const act of ASKS) expect(perms).not.toContain(act);
+    expect(perms).toHaveLength(NORMAL.length - ASKS.length);
+    expect(perms).toContain("market.install");
+  });
+
+  it("a holder with no user row is read as a person (fail closed)", async () => {
+    await attach({ principalUserId: "nobody", permissions: NORMAL });
+    expect(await stored()).not.toContain("share.create");
+  });
+
+  it("an agent's grant keeps them (governance makes each one ask)", async () => {
+    await attach({ principalUserId: "agent-1", permissions: NORMAL });
+    const perms = await stored();
+    for (const act of ASKS) expect(perms).toContain(act);
+  });
+
+  it("an app's grant keeps what its app declared", async () => {
+    await attach({
+      principalUserId: "human-1",
+      permissions: ["share.create", "entity.*.read"],
+      clientId: "app_x",
+    });
+    expect(await stored()).toContain("share.create");
+  });
+
+  it("a wildcard a person chose keeps what it covers", async () => {
+    await attach({
+      principalUserId: "human-1",
+      permissions: ["*"],
+      workspaceIds: ["33333333-3333-4333-8333-333333333333"],
+    });
+    expect(await stored()).toEqual(["*"]);
   });
 });

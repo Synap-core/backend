@@ -247,6 +247,24 @@ export const AI_PRESET_ALWAYS_ASKS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * A grant held by a PERSON (a key whose holder is not an agent, and no app's)
+ * never holds the acts that always ask (review of #2225, founder rule "never
+ * widen anyone silently"). They ask only because governance floors an AGENT
+ * principal's write into a proposal; a person's own key takes the person's
+ * path and would RUN them. So picking Normal for a person's own key gives
+ * Normal without them (refused, as before the permission wave), at the one
+ * grant write door (`GrantRepository.attachMany`). Only an act NAMED exactly
+ * is left out: a wildcard a person chose on purpose (`*` in a space) keeps
+ * what it covers, and the editors offer no checkbox for any of these
+ * (`GRANT_SUBJECT_CATALOG`), so only the AI preset names them.
+ */
+export function withoutAlwaysAsks(permissions: readonly string[]): string[] {
+  return permissions.filter(
+    (p) => !Object.hasOwn(AI_PRESET_ALWAYS_ASKS, p.trim())
+  );
+}
+
+/**
  * What the AI preset leaves out on purpose, keyed `<subject>.<action>` as the
  * read hook / write door names it: real refusals, no ask opens them (keys,
  * secrets, providers, the agent's own limits, space administration, running
@@ -496,10 +514,21 @@ export function matchGrantRole(
   roles: readonly GrantRole[] = GRANT_PRESETS
 ): GrantRole | undefined {
   const mine = new Set(normalizeGrantPermissions(draft.permissions));
-  return roles.find((r) => {
-    const theirs = new Set(normalizeGrantPermissions(r.grant.permissions));
+  const same = (perms: readonly string[]) => {
+    const theirs = new Set(normalizeGrantPermissions(perms));
     return theirs.size === mine.size && [...theirs].every((p) => mine.has(p));
-  });
+  };
+  // A person's key made from a role that holds acts that always ask holds
+  // the role without them (`withoutAlwaysAsks`): it is still that role.
+  return (
+    roles.find((r) => same(r.grant.permissions)) ??
+    roles.find(
+      (r) =>
+        withoutAlwaysAsks(r.grant.permissions).length <
+          r.grant.permissions.length &&
+        same(withoutAlwaysAsks(r.grant.permissions))
+    )
+  );
 }
 
 /** The `grantRoles.create` / `.update` input (`id` added for an update). */
