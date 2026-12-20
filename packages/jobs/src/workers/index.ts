@@ -358,7 +358,7 @@ import {
   CONTEXT_CARD_REFRESH_QUEUE,
 } from "./context-card-refresh.js";
 
-import { applyWorkPolicy } from "./work-policy.js";
+import { applyWorkPolicy, startArrivalWakeups } from "./work-policy.js";
 
 const logger = createLogger({ module: "workers" });
 
@@ -689,6 +689,11 @@ export async function registerAllWorkers(): Promise<void> {
   // Every `boss.work` below polls as work-policy.ts says: the hot event
   // queues drain their backlog, schedule-only queues poll slowly (95a2b0fb).
   applyWorkPolicy(boss);
+  // A job's arrival wakes its worker at once; the idle poll is the floor
+  // (pollers plan step 6, D5). Non-fatal: without it the poll still works.
+  startArrivalWakeups(boss).catch((err) => {
+    logger.warn({ err }, "Job arrival listener failed; workers poll instead");
+  });
 
   // Reconcile system-owned profile contracts on every worker deployment, not
   // just when a new workspace is created. This lets existing pods receive

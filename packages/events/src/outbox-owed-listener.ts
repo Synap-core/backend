@@ -21,43 +21,24 @@
  * lost, so every (re)LISTEN drains once (the wake-all of the api's session-changed-
  * listener, utils/session-changed-listener.ts, whose seam this reuses), and the heartbeat re-establishes a LISTEN postgres.js dropped.
  */
-import { sql as pgSql } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { dispatchFreshOwedEvents } from "./owed-events.js";
+import {
+  listenWithHeartbeat,
+  postgresSource,
+  type NotifySource,
+} from "./notify-listener.js";
+
+// The seam lives in notify-listener.ts; re-exported for its existing readers.
+export { postgresSource, type NotifySource };
 
 const logger = createLogger({ module: "outbox-owed-listener" });
 
 /** The NOTIFY channel migration 0553's trigger writes to. */
 export const OUTBOX_OWED_CHANNEL = "event_outbox_owed";
 
-/** Heartbeat payload (the trigger only ever sends an empty one). */
-const PING = "__listener_ping__";
-
 /** A drain's ceiling: rounds of full batches in one run, so one drain never monopolises. */
 const MAX_ROUNDS = 20;
-
-/**
- * The slice of postgres.js `sql` the listener needs (PGlite is adapted to it
- * in tests): the same seam as the api's `NotifySource`
- * (utils/session-changed-listener.ts), restated because @synap/events cannot
- * import @synap/api.
- */
-export interface NotifySource {
-  listen(
-    channel: string,
-    onNotify: (payload: string) => void,
-    onListen?: () => void
-  ): Promise<{ unlisten: () => Promise<void> }>;
-  notify(channel: string, payload: string): Promise<void>;
-}
-
-const postgresSource: NotifySource = {
-  listen: (channel, onNotify, onListen) =>
-    pgSql.listen(channel, onNotify, onListen),
-  notify: async (channel, payload) => {
-    await pgSql`SELECT pg_notify(${channel}, ${payload})`;
-  },
-};
 
 export interface OutboxOwedListenerOptions {
   source?: NotifySource;
@@ -82,8 +63,6 @@ export async function startOutboxOwedListener(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running: Promise<void> | null = null;
   let rerun = false;
-  let pingOutstanding = false;
-  let handle: { unlisten: () => Promise<void> } | null = null;
 
   const runDrain = async (): Promise<void> => {
     for (let round = 0; round < MAX_ROUNDS && !stopped; round++) {
@@ -133,48 +112,16 @@ export async function startOutboxOwedListener(
     }, debounceMs);
   }
 
-  const onNotify = (payload: string) => {
-    if (payload === PING) {
-      pingOutstanding = false;
-      return;
-    }
-    schedule();
-  };
-
-  const listen = async () => {
-    try {
-      handle = await source.listen(OUTBOX_OWED_CHANNEL, onNotify, () => {
-        // A NOTIFY sent while no LISTEN was up is lost: one drain recovers
-        // whatever was owed in that gap (the sweeper is the floor under it).
-        logger.info({ channel: OUTBOX_OWED_CHANNEL }, "LISTEN established");
-        schedule();
-      });
-    } catch (err) {
-      handle = null;
-      logger.warn({ err }, "event_outbox_owed: LISTEN failed; will retry");
-    }
-  };
-
-  await listen();
-
-  const heartbeat = setInterval(() => {
-    void (async () => {
-      if (stopped) return;
-      if (pingOutstanding || !handle) {
-        logger.warn("event_outbox_owed: heartbeat lost; re-listening");
-        await handle?.unlisten().catch(() => undefined);
-        handle = null;
-        await listen();
-      }
-      pingOutstanding = true;
-      try {
-        await source.notify(OUTBOX_OWED_CHANNEL, PING);
-      } catch (err) {
-        logger.warn({ err }, "event_outbox_owed: heartbeat notify failed");
-      }
-    })();
-  }, opts.heartbeatMs ?? 60_000);
-  heartbeat.unref?.();
+  const listener = await listenWithHeartbeat({
+    channel: OUTBOX_OWED_CHANNEL,
+    source,
+    heartbeatMs: opts.heartbeatMs,
+    log: logger,
+    onNotify: () => schedule(),
+    // A NOTIFY sent while no LISTEN was up is lost: one drain recovers
+    // whatever was owed in that gap (the sweeper is the floor under it).
+    onListen: () => schedule(),
+  });
 
   return {
     drainNow: async () => {
@@ -186,10 +133,9 @@ export async function startOutboxOwedListener(
     },
     stop: async () => {
       stopped = true;
-      clearInterval(heartbeat);
       if (timer) clearTimeout(timer);
       await running;
-      await handle?.unlisten().catch(() => undefined);
+      await listener.stop();
     },
   };
 }
