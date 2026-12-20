@@ -86,6 +86,7 @@ export const SERVED_ROOTS: ReadonlySet<string> = new Set([
   "audit",
   "automations",
   "backups",
+  "building-blocks",
   "connect",
   "connection-requests",
   "d",
@@ -117,6 +118,7 @@ export const SERVED_ROOTS: ReadonlySet<string> = new Set([
   "my-vault",
   "oauth",
   "open",
+  "pages",
   "permissions",
   "processes",
   "projects",
@@ -133,6 +135,7 @@ export const SERVED_ROOTS: ReadonlySet<string> = new Set([
   "status",
   "tools",
   "updates",
+  "views",
   "workspaces",
 ]);
 
