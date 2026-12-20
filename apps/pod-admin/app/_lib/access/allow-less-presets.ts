@@ -39,7 +39,7 @@ export function allowLessPresets(
     label: t("preset.startFrom"),
     customNote: t("chooser.custom"),
     options:
-      holder.app || sameLevels(rs, allow)
+      sameLevels(rs, allow) // NEGCTL: the app flag is ignored again
         ? [asks]
         : [
             asks,
