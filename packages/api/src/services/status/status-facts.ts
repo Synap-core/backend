@@ -85,6 +85,7 @@ import {
   requirementAskKey,
   type RequirementAsk,
 } from "./requirement-sources.js";
+import { DAY_MS } from "@synap-core/types/time";
 
 /** Counts per lifecycle category; a category with none is left out. */
 export type CategoryCounts = Partial<Record<LifecycleCategory, number>>;
@@ -175,7 +176,7 @@ export async function movedWithinDaysSql(
     WHERE mw_e.subject_type = ${subjectType}
       AND mw_e.subject_id = ${subjectId}::text
       AND mw_e.type = ${TRANSITION_EVENT_TYPES[subjectType]}
-      AND mw_e.timestamp >= ${new Date(Date.now() - days * 86_400_000).toISOString()}::timestamptz
+      AND mw_e.timestamp >= ${new Date(Date.now() - days * DAY_MS).toISOString()}::timestamptz
       AND ${enteredStatusSql(drizzleSql.raw("mw_e.data"))}
   )`;
 }
