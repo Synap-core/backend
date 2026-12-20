@@ -400,3 +400,83 @@ describe("grantWithinCapabilities — the fold's one decision", () => {
     ).toBe(true);
   });
 });
+
+/**
+ * An agent the fold could not judge (no granted key then) is judged at its
+ * FIRST live granted key, by the same decision, wherever that key came from
+ * (review of #2226: the managed-pod Synap AI backfill and an invite mint
+ * keys after the fold). Rules out a key minted later widening an agent whose
+ * list a person narrowed.
+ */
+describe("an agent the fold did not judge is judged at its first live granted key", () => {
+  /** What the Synap AI default reach mints (`SYNAP_AI_DEFAULT_PERMISSIONS`). */
+  const DEFAULT_REACH = [
+    "entity.*.read",
+    "entity.*.create",
+    "entity.*.update",
+    "document.read",
+    "document.create",
+    "document.update",
+  ];
+  const NEWCOMER = "88888888-8888-4888-8888-888888888888";
+  const stamp = async () => (await readAgentLimitFold(db))!;
+
+  it("keyless at the fold, then a key wider than its list: held to its list and listed for review, never widened", async () => {
+    // KEYLESS's list: entity.create only. Its first key reaches documents.
+    expect(await decide(KEYLESS, "document", "update")).toBe("deny");
+    await key(KEYLESS, DEFAULT_REACH);
+    expect(await decide(KEYLESS, "document", "update")).toBe("deny");
+    expect(await decide(KEYLESS, "entity", "update")).toBe("deny");
+    expect(await decide(KEYLESS, "entity", "create")).not.toBe("deny");
+    expect((await stamp()).heldByCapabilities).toContain(KEYLESS);
+    expect((await stamp()).judged).not.toContain(KEYLESS);
+  });
+
+  it("an agent made after the fold, its key within its list: judged on its key, and a later widening of that key is read", async () => {
+    await pg.query(
+      `INSERT INTO users (id, user_type, agent_metadata) VALUES ($1, 'agent', $2)`,
+      [NEWCOMER, JSON.stringify({ capabilities: LIST })]
+    );
+    const k = await key(NEWCOMER, READS_AND_CREATE);
+    // Its key is narrower than its list: the key is what rung 1 reads.
+    expect(await decide(NEWCOMER, "document", "update")).toBe("deny");
+    expect(await decide(NEWCOMER, "entity", "create")).not.toBe("deny");
+    expect((await stamp()).judged).toContain(NEWCOMER);
+    expect((await stamp()).heldByCapabilities).not.toContain(NEWCOMER);
+    await grant(k, ["document.update"]);
+    expect(await decide(NEWCOMER, "document", "update")).not.toBe("deny");
+  });
+
+  it("a judged agent left with no live granted key is judged again at its next key", async () => {
+    await pg.query(
+      `UPDATE api_keys SET revoked_at = now() WHERE user_id = $1`,
+      [NEWCOMER]
+    );
+    // No key: its list, and it leaves `judged`.
+    expect(await decide(NEWCOMER, "document", "update")).not.toBe("deny");
+    expect((await stamp()).judged).not.toContain(NEWCOMER);
+    // A new key that reaches an update its list refuses: held, not widened.
+    await key(NEWCOMER, [
+      "entity.*.read",
+      "entity.*.update",
+      "document.update",
+    ]);
+    expect(await decide(NEWCOMER, "entity", "update")).toBe("deny");
+    expect((await stamp()).heldByCapabilities).toContain(NEWCOMER);
+  });
+
+  it("a person setting its access releases it: its key grant is its limit, judged", async () => {
+    expect(await releaseAgentLimitHold(db, NEWCOMER)).toBe(true);
+    expect((await stamp()).heldByCapabilities).not.toContain(NEWCOMER);
+    expect((await stamp()).judged).toContain(NEWCOMER);
+    expect(await decide(NEWCOMER, "entity", "update")).not.toBe("deny");
+    // The other held agent stays held; the pod's other settings are kept.
+    expect((await stamp()).heldByCapabilities).toContain(KEYLESS);
+    const [row] = (
+      await pg.query<{ settings: Record<string, unknown> }>(
+        `SELECT settings FROM pod_settings`
+      )
+    ).rows;
+    expect(row!.settings.other).toBe(true);
+  });
+});
