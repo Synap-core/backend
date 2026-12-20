@@ -105,6 +105,7 @@ export const en = {
   "user.signOutFailed.hint":
     "The pod didn’t confirm. You’re still signed in. Try again.",
   retry: "Retry",
+  "preview.none": "No preview",
   "listSearch.rules": "Search automations…",
   "rules.anyProcess": "In a process or not",
   "rules.outside": "Outside a process",
@@ -224,6 +225,7 @@ export const fr: Catalog<typeof en> = {
   "user.signOutFailed.hint":
     "Le pod n’a pas confirmé. Vous êtes toujours connecté. Réessayez.",
   retry: "Réessayer",
+  "preview.none": "Aucun aperçu",
   "listSearch.rules": "Rechercher une automatisation…",
   "rules.anyProcess": "Dans un processus ou non",
   "rules.outside": "Hors de tout processus",
