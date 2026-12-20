@@ -288,21 +288,12 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain(`href="/projects/${uuid(2)}"`);
   });
 
-  it("the pill carries the way to attach a file, and no microphone while the pod cannot write a recording down", async () => {
-    const html = await drawHome();
-    expect(html).toContain(`aria-label="${barEn["attach.add"]}"`);
-    expect(html).not.toContain(barEn["voice.start"]);
-    expect(html).not.toContain("data-voice-control");
-  });
-
-  it("the microphone is drawn once the pod can write a recording down, and send stays the one filled control", async () => {
+  it("the pill is the doorway to the bar: no attach or microphone of its own, send is the one filled control", async () => {
     pod.voiceShown = true;
     const html = await drawHome();
-    expect(html).toContain(`aria-label="${barEn["voice.start"]}"`);
-    expect(html).toContain('data-voice-control="start"');
-    // At rest nothing is attached and nothing is listening.
-    expect(html).not.toContain("data-attachment");
-    expect(html).not.toContain("data-voice-mark");
+    expect(html).not.toContain(barEn["attach.add"]);
+    expect(html).not.toContain(barEn["voice.start"]);
+    expect(html).not.toContain("data-voice-control");
     // HeroUI's filled button is the one whose colour fills it.
     expect(html.match(/<button[^>]*\bbg-primary\b/g)).toHaveLength(1);
   });
