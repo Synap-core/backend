@@ -90,11 +90,7 @@ let client: PGlite;
 beforeEach(async () => {
   client = new PGlite();
   await client.exec(
-    pgliteSchemaDdl([
-      focusSessions,
-      channels,
-      messages,
-    ] as unknown as PgTable[])
+    pgliteSchemaDdl([focusSessions, channels, messages] as unknown as PgTable[])
   );
   holder.db = drizzle(client, {
     schema: { focusSessions, channels, messages },
