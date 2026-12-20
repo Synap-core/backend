@@ -229,9 +229,7 @@ describe("activeSectionId", () => {
     expect(activeSectionId("/devices/d1")).toBe("devices");
     expect(activeSectionId("/my-devices")).toBe("devices");
     expect(activeSectionId("/my-connections")).toBe("apps");
-    expect(activeSectionId("/building-blocks/looks/kinds")).toBe(
-      "buildingBlocks"
-    );
+    expect(activeSectionId("/building-blocks/in-use")).toBe("buildingBlocks");
     expect(activeSectionId("/views")).toBe("views");
     expect(activeSectionId("/pages")).toBe("data");
     expect(activeSectionId("/members")).toBe("people");

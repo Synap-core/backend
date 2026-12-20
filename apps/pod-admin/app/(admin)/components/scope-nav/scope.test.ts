@@ -139,7 +139,7 @@ describe("activeRowKey", () => {
     expect(activeRowKey(nav, "/entities", scoped)).toBe("section:data");
     expect(activeRowKey(nav, "/engine", scoped)).toBe("section:engine");
     expect(activeRowKey(nav, "/processes/p1", scoped)).toBe("section:engine");
-    expect(activeRowKey(nav, "/building-blocks/looks/kinds", scoped)).toBe(
+    expect(activeRowKey(nav, "/building-blocks/in-use", scoped)).toBe(
       "section:buildingBlocks"
     );
     expect(activeRowKey(nav, "/views", scoped)).toBe("section:views");

@@ -8,7 +8,6 @@
 import { describe, expect, it, vi } from "vitest";
 
 // The menu's entries read no pod data: the section hooks are the menu's own.
-vi.mock("../kind-looks/use-kind-looks", () => ({ useKindLooks: vi.fn() }));
 vi.mock("../../blocks/cells/_lib/use-cells", () => ({ useCells: vi.fn() }));
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
@@ -86,7 +85,7 @@ describe("the sibling menu", () => {
   it("says a failed read, with Try again, never an empty menu", () => {
     const out = siblingEntries(
       read({ failed: true, items: [] }),
-      "kinds",
+      "cells",
       {},
       null,
       WORDS
@@ -114,7 +113,7 @@ describe("the sibling menu", () => {
 
   it("says it is reading while the list loads", () => {
     expect(
-      siblingEntries(read({ loading: true }), "kinds", {}, null, WORDS)
+      siblingEntries(read({ loading: true }), "cells", {}, null, WORDS)
     ).toEqual([{ kind: "loading", key: "loading", label: "Reading" }]);
   });
 });

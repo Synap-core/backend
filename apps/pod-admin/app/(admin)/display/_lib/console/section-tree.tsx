@@ -24,10 +24,6 @@ import {
 import { Check, ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { kindLooksT } from "../kind-looks/copy";
-import { lookBadge } from "../kind-looks/look-badge";
-import { useKindLooks } from "../kind-looks/use-kind-looks";
-import { useLookStates } from "../kind-looks/use-look-write";
 import { useCells } from "../../blocks/cells/_lib/use-cells";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { StatusDot, type StatusKind } from "../../../components/status-pill";
@@ -63,26 +59,7 @@ export interface SectionItemsRead {
 }
 
 export function useSectionItems(section: ConsoleSectionKey): SectionItemsRead {
-  const looksT = kindLooksT();
-  const looks = useKindLooks({ enabled: section === "looks" });
-  const states = useLookStates();
   const cells = useCells({ enabled: section === "cells" });
-  if (section === "looks") {
-    // What Looks lists: the kinds with a look of their own (the kinds
-    // Synap's default draws are one line there, not items).
-    return {
-      loading: looks.profiles.isLoading || looks.pending.length > 0,
-      failed: looks.profiles.isError,
-      partial: false,
-      retry: () => void looks.profiles.refetch(),
-      total: looks.listed.length,
-      items: looks.listed.map((r): TreeItem => ({
-        key: r.slug,
-        name: r.name,
-        mark: lookBadge(r, states.get(r.slug), looksT),
-      })),
-    };
-  }
   const items = uniqueByKey(
     cells.shown.map((r): TreeItem => ({ key: r.key, name: r.name }))
   );
