@@ -18935,6 +18935,125 @@
         }
       }
     },
+    "/skills/{ref}/versions": {
+      "get": {
+        "tags": ["Skills"],
+        "summary": "List the versions of a skill or rule",
+        "description": "The immutable versions of one skill or rule, newest first: id, revision, content hash, author, session, proposal and reason. `ref` is the skill id or its slug (encode `/` as `%2F`). Lean by default; `detail=full` adds each snapshot (name, description, body, code, category, scope, status, approved, metadata); `revision=N` reads one; `limit` is at most 200. Same visibility as loading the skill. Requires hub-protocol.read scope.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": false,
+            "name": "workspaceId",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "revision",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["lean", "full"] },
+            "required": false,
+            "name": "detail",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The skill's versions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skillId": { "type": "string", "format": "uuid" },
+                    "slug": { "type": ["string", "null"] },
+                    "currentRevision": { "type": "integer" },
+                    "versions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "versionId": { "type": "string", "format": "uuid" },
+                          "revision": { "type": "integer" },
+                          "contentHash": { "type": "string" },
+                          "createdAt": { "type": "string" },
+                          "authorId": { "type": ["string", "null"] },
+                          "actorAgentId": { "type": ["string", "null"] },
+                          "sessionId": { "type": ["string", "null"] },
+                          "proposalId": { "type": ["string", "null"] },
+                          "reason": { "type": ["string", "null"] }
+                        },
+                        "required": [
+                          "versionId",
+                          "revision",
+                          "contentHash",
+                          "createdAt",
+                          "authorId",
+                          "actorAgentId",
+                          "sessionId",
+                          "proposalId",
+                          "reason"
+                        ],
+                        "additionalProperties": {}
+                      }
+                    }
+                  },
+                  "required": ["skillId", "slug", "currentRevision", "versions"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/skills/{id}/approve": {
       "post": {
         "tags": ["Skills"],
