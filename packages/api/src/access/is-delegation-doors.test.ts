@@ -41,13 +41,25 @@ const TURN = "22222222-2222-2222-2222-222222222222";
 const OTHER = "33333333-3333-3333-3333-333333333333";
 
 describe("the AI service's runtime reads: the delegation's, never a scoped key's", () => {
-  it.each([
-    "/ai-providers/credentials",
-    "/briefs",
-    "/discover",
-    `/threads/${TURN}/context`,
-  ])("GET %s: a scoped key with the same grant is refused", (path) => {
-    expect(restDoorAllowed("GET", path, EVERY_KIND)).toBe(false);
+  it.each(["/ai-providers/credentials", "/briefs", `/threads/${TURN}/context`])(
+    "GET %s: a scoped key with the same grant is refused",
+    (path) => {
+      expect(restDoorAllowed("GET", path, EVERY_KIND)).toBe(false);
+    }
+  );
+
+  // `/discover` left this list on purpose (founder decision D3, pod session
+  // 171ed5f8): the schema door is admitted to a key that reads some kind, and
+  // the ROUTE narrows its answer to the grant (`discoverGrantReach`, tested in
+  // `discover-schema.pglite.test.ts`). A key that reads no kind is still refused.
+  it("GET /discover: admitted to a key that reads a kind; refused to one that reads none", () => {
+    expect(restDoorAllowed("GET", "/discover", EVERY_KIND)).toBe(true);
+    expect(
+      restDoorAllowed("GET", "/discover", {
+        scopes: [scope(["document.read"])],
+        clientId: null,
+      })
+    ).toBe(false);
   });
 
   it.each([

@@ -64,8 +64,7 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
   resolveExternalUserMapping: vi.fn(),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 // Registers the grant read provider the database floors call (as the API does
 // at load) — otherwise a scoped grant reads deny-all, not narrowed.
 import "../../../access/grant-read.js";
@@ -74,29 +73,6 @@ import { registerEntitiesRoutes } from "./entities.js";
 import { registerDiscoverRoutes } from "./discover.js";
 import { invalidateProfileFillCache } from "../../../services/discover/usage-aggregate.js";
 import type { HubHono, HubVariables } from "./_shared.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "is_active"
-          ? " default true"
-          : c.name === "metadata"
-            ? " default '{}'::jsonb"
-            : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const OWNER = randomUUID(); // the person whose pod it is
 const STRANGER = randomUUID();
@@ -217,12 +193,7 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
 
   for (const [id, email] of [
     [OWNER, "owner@example.test"],

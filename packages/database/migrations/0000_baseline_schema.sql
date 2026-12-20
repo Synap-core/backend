@@ -7505,15 +7505,19 @@ END $$;
 -- 0551: the property role's semantic half — which property is a kind's
 -- amount, reference, title or identifier (the temporal roles stay in
 -- `temporal_role`, `status` is `is_lifecycle`), one per role per profile.
--- Mirrors 0551_property_semantic_role.sql.
-ALTER TABLE "profile_properties" ADD COLUMN IF NOT EXISTS "semantic_role" text;
+-- Mirrors 0551_property_semantic_role.sql. Guarded by to_regclass: the
+-- migration tests run slices of this file on a bare database that has no
+-- `profile_properties`.
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_properties_semantic_role_check') THEN
-    ALTER TABLE "profile_properties" ADD CONSTRAINT "profile_properties_semantic_role_check"
-      CHECK ("semantic_role" IS NULL OR "semantic_role" IN ('amount','reference','title','identifier'));
+  IF to_regclass('profile_properties') IS NOT NULL THEN
+    ALTER TABLE "profile_properties" ADD COLUMN IF NOT EXISTS "semantic_role" text;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_properties_semantic_role_check') THEN
+      ALTER TABLE "profile_properties" ADD CONSTRAINT "profile_properties_semantic_role_check"
+        CHECK ("semantic_role" IS NULL OR "semantic_role" IN ('amount','reference','title','identifier'));
+    END IF;
+    CREATE UNIQUE INDEX IF NOT EXISTS "profile_properties_one_semantic_role_uniq"
+      ON "profile_properties" ("profile_id", "semantic_role")
+      WHERE "semantic_role" IS NOT NULL;
   END IF;
 END $$;
-CREATE UNIQUE INDEX IF NOT EXISTS "profile_properties_one_semantic_role_uniq"
-  ON "profile_properties" ("profile_id", "semantic_role")
-  WHERE "semantic_role" IS NOT NULL;

@@ -19,6 +19,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
+import { profileProperties } from "./schema/profile-properties.js";
+import { pgliteTableDdl } from "./testing/pglite-table-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
@@ -28,11 +30,15 @@ const BASELINE = read("0000_baseline_schema.sql");
 
 const id = (n: string) => `00000000-0000-0000-0000-0000000000${n}`;
 
-const PRE = `
-  CREATE TABLE profile_properties (
-    profile_id uuid, property_def_id uuid,
-    is_lifecycle boolean NOT NULL DEFAULT false, temporal_role text,
-    PRIMARY KEY (profile_id, property_def_id));
+/**
+ * `profile_properties` as a pod had it BEFORE 0551: the table derived from the
+ * Drizzle schema (never hand-typed), minus the column this migration adds.
+ */
+const preTable = (): string =>
+  `${pgliteTableDdl(profileProperties)}
+   ALTER TABLE profile_properties DROP COLUMN IF EXISTS semantic_role;`;
+
+const PRE_ROWS = `
   INSERT INTO profile_properties (profile_id, property_def_id, is_lifecycle, temporal_role) VALUES
     ('${id("a1")}', '${id("d1")}', true,  NULL),
     ('${id("a1")}', '${id("d2")}', false, 'due'),
@@ -44,7 +50,8 @@ const PRE = `
 let pg: PGlite;
 beforeAll(async () => {
   pg = new PGlite();
-  await pg.exec(PRE);
+  await pg.exec(preTable());
+  await pg.exec(PRE_ROWS);
   await pg.exec(M0551);
   await pg.exec(M0551);
 }, 60_000);
@@ -125,10 +132,7 @@ describe("migration 0551 — the property role's semantic half", () => {
   it("the baseline block alone builds the same constraints (a fresh pod)", async () => {
     const fresh = new PGlite();
     try {
-      await fresh.exec(`CREATE TABLE profile_properties (
-        profile_id uuid, property_def_id uuid,
-        is_lifecycle boolean NOT NULL DEFAULT false, temporal_role text,
-        PRIMARY KEY (profile_id, property_def_id));`);
+      await fresh.exec(preTable());
       await fresh.exec(BASELINE.slice(BASELINE.indexOf("-- 0551:")));
       await fresh.exec(`INSERT INTO profile_properties (profile_id, property_def_id) VALUES
         ('${id("a1")}', '${id("d1")}'), ('${id("a1")}', '${id("d2")}')`);
