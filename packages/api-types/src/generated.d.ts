@@ -2424,6 +2424,12 @@ export type TimelineWire = {
 		url: string;
 	};
 	truncated: boolean;
+	/**
+	 * No fact key of the PR was found, so the read covered the last year
+	 * only: an empty list is then not "no such PR". Absent when the PR's own
+	 * first fact anchored the window.
+	 */
+	windowLimited?: boolean;
 };
 /** A part as read: the value, or that its read failed. */
 export type RequestContextPart<T> = {
@@ -52647,30 +52653,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		adminListPages: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				attached?: boolean | undefined;
-				limit?: number | undefined;
-				offset?: number | undefined;
-				projectId?: string | undefined;
-				search?: string | undefined;
-				type?: "document" | "html" | undefined;
-				workspaceId?: string | null | undefined;
-			};
-			meta: object;
-			output: {
-				items: {
-					attachedCount: number;
-					id: string;
-					title: string;
-					type: string;
-					updatedAt: Date;
-					workspaceId: string | null;
-					workspaceName: string | null;
-				}[];
-				total: number;
-			};
-		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				content?: string | undefined;
