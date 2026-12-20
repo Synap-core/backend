@@ -32,6 +32,10 @@ export const en = {
   fullSize: "Full size",
   // The command bar drawn by a renderer cell (`command-bar-frame.tsx`).
   "commandBar.label": "Command bar",
+  // While its cell starts (`command-bar-starting.tsx`): a field that keeps
+  // what is typed, handed to the cell once it is ready.
+  "commandBar.placeholder": "Search or ask…",
+  "commandBar.starting": "Opening the command bar…",
   "preview.note": "Preview. It reads nothing from your pod until approved.",
   // What is drawn: a view, a record's card or detail, or any other cell.
   "renderer.loading":
@@ -108,6 +112,8 @@ export const fr: Catalog<typeof en> = {
   "toggle.source": "Source",
   fullSize: "Plein écran",
   "commandBar.label": "Barre de commandes",
+  "commandBar.placeholder": "Rechercher ou demander…",
+  "commandBar.starting": "Ouverture de la barre de commandes…",
   "preview.note": "Aperçu. Il ne lit rien de votre pod avant l’approbation.",
   "renderer.loading":
     "{subject, select, view {Affichage de cette vue…} entity {Affichage de cette fiche…} other {Affichage…}}",
