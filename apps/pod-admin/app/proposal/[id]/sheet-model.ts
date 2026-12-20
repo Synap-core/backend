@@ -1,0 +1,191 @@
+/**
+ * The proposal confirm sheet's model (plan 2f9239a2): a trusted app opens
+ * `/proposal/<id>?sheet=1&client_id=<id>` in a popup, the person decides on
+ * the pod, and the result goes back to that app, never anywhere else.
+ *
+ * Pure, so the rules are executed by tests: when the sheet speaks, to whom,
+ * and what it never takes from the URL.
+ *
+ *  - The app's token never approves or rejects. This file decides only what
+ *    is SAID after the person's own decision (`proposals.approve` / `reject`
+ *    on the pod session, with presence when the item asks for it).
+ *  - Where the result goes comes from the app's REGISTRATION (its redirect
+ *    URIs, read by `proposals.sheetTarget`), never from a URL parameter. The
+ *    one parameter a link may carry, `return_to`, is honoured only when it
+ *    EQUALS one of those registered URIs.
+ *  - An untrusted or unknown client gets nothing back: no message, no
+ *    redirect. The person can still decide.
+ */
+
+export const SHEET_MESSAGE_TYPE = "synap:proposal-decided" as const;
+
+/** What the sheet posts to its opener (`window.opener.postMessage`). */
+export interface SheetMessage {
+  type: typeof SHEET_MESSAGE_TYPE;
+  id: string;
+  status: string;
+}
+
+export interface SheetParams {
+  clientId: string | null;
+  /** Untrusted input: only ever compared to registered URIs, never used as is. */
+  returnTo: string | null;
+}
+
+/** What `proposals.sheetTarget` answered; `undefined` while it is read. */
+export type SheetTargetRead =
+  | { trusted: false }
+  | { trusted: true; redirectUris: readonly string[] }
+  | undefined;
+
+/** The statuses a person's tap lands on. Anything else is not reported back. */
+const REPORTED_STATUSES = ["approved", "rejected"] as const;
+
+type SearchParams = Record<string, string | string[] | undefined>;
+
+function one(v: string | string[] | undefined): string | null {
+  const s = Array.isArray(v) ? v[0] : v;
+  return typeof s === "string" && s !== "" ? s : null;
+}
+
+/** `?sheet=1` reads as sheet mode; anything else is the ordinary page. */
+export function readSheetParams(sp: SearchParams): SheetParams | null {
+  if (one(sp.sheet) !== "1") return null;
+  return { clientId: one(sp.client_id), returnTo: one(sp.return_to) };
+}
+
+/**
+ * The origins a result may be posted to: each registered redirect URI's
+ * origin, web schemes only (a custom or loopback-less scheme has no origin a
+ * page can be posted to), without repeats.
+ */
+export function registeredOrigins(uris: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of uris) {
+    let u: URL;
+    try {
+      u = new URL(raw);
+    } catch {
+      continue;
+    }
+    if (u.protocol !== "https:" && u.protocol !== "http:") continue;
+    if (!out.includes(u.origin)) out.push(u.origin);
+  }
+  return out;
+}
+
+/** `return_to` when it EQUALS a registered redirect URI, else null. */
+export function acceptedReturnTo(
+  returnTo: string | null,
+  uris: readonly string[]
+): string | null {
+  if (!returnTo) return null;
+  return uris.includes(returnTo) ? returnTo : null;
+}
+
+/** The registered URI the person comes back to, with the outcome appended. */
+export function returnUrl(uri: string, id: string, status: string): string {
+  const u = new URL(uri);
+  u.searchParams.set("synap_proposal", id);
+  u.searchParams.set("status", status);
+  return u.toString();
+}
+
+/** What the sheet does once the person has decided. */
+export interface SheetHandoff {
+  /** The message and the exact origins it may go to (one post per origin). */
+  post: { message: SheetMessage; origins: string[] } | null;
+  /** Where a window with no opener (a blocked popup) goes back to. */
+  redirect: string | null;
+}
+
+export const NO_HANDOFF: SheetHandoff = { post: null, redirect: null };
+
+export function handoffFor(input: {
+  id: string;
+  status: string;
+  target: SheetTargetRead;
+  returnTo: string | null;
+}): SheetHandoff {
+  const { target } = input;
+  if (!target || !target.trusted) return NO_HANDOFF;
+  if (!(REPORTED_STATUSES as readonly string[]).includes(input.status))
+    return NO_HANDOFF;
+  const origins = registeredOrigins(target.redirectUris);
+  const back = acceptedReturnTo(input.returnTo, target.redirectUris);
+  return {
+    post:
+      origins.length > 0
+        ? {
+            message: {
+              type: SHEET_MESSAGE_TYPE,
+              id: input.id,
+              status: input.status,
+            },
+            origins,
+          }
+        : null,
+    redirect: back ? returnUrl(back, input.id, input.status) : null,
+  };
+}
+
+/**
+ * The sheet's state: `deciding` until the person's own decision landed here
+ * and the app's trust is read; then `decided`, with what it hands back.
+ * `waiting` is a decision made while the trust read is still out.
+ */
+export type SheetState =
+  | { phase: "deciding" }
+  | { phase: "waiting" }
+  | { phase: "decided"; handoff: SheetHandoff };
+
+export function sheetState(input: {
+  id: string;
+  status: string;
+  /** The person decided on THIS page (never a state the page opened on). */
+  decidedHere: boolean;
+  /** No client_id on the link: nothing to ask, nothing to send. */
+  hasClient: boolean;
+  target: SheetTargetRead;
+  returnTo: string | null;
+}): SheetState {
+  const terminal = (REPORTED_STATUSES as readonly string[]).includes(
+    input.status
+  );
+  if (!input.decidedHere || !terminal) return { phase: "deciding" };
+  if (!input.hasClient) return { phase: "decided", handoff: NO_HANDOFF };
+  if (input.target === undefined) return { phase: "waiting" };
+  return { phase: "decided", handoff: handoffFor(input) };
+}
+
+/** The slice of `window` the hand-off touches, so a test can drive it. */
+export interface SheetWindow {
+  opener: { postMessage(message: unknown, targetOrigin: string): void } | null;
+  close(): void;
+  location: { assign(url: string): void };
+}
+
+/**
+ * Do the hand-off. With an opener: one post per registered origin (a post to
+ * an origin that is not the opener's is dropped by the browser), then close.
+ * Without one (a popup the phone blocked): the redirect, when `return_to` was
+ * a registered URI. Neither: nothing leaves, the person closes the window.
+ * Returns what it did.
+ */
+export function performHandoff(
+  handoff: SheetHandoff,
+  win: SheetWindow
+): "posted" | "redirected" | "none" {
+  if (win.opener && handoff.post) {
+    for (const origin of handoff.post.origins) {
+      win.opener.postMessage(handoff.post.message, origin);
+    }
+    win.close();
+    return "posted";
+  }
+  if (!win.opener && handoff.redirect) {
+    win.location.assign(handoff.redirect);
+    return "redirected";
+  }
+  return "none";
+}
