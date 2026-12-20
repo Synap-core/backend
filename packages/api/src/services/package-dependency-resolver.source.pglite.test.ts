@@ -89,7 +89,7 @@ vi.mock("./capabilities/marketplace-install.js", () => ({
       if (input.source !== "acme" && input.source !== undefined)
         throw new Error("unexpected source");
       await h.client!.query(
-        `insert into skills (id, workspace_id, slug) values ($1, null, $2)`,
+        `insert into skills (id, user_id, name, slug) values ($1, 'user-1', $2, $2)`,
         [randomUUID(), stamped]
       );
       return { kind: "skill" };
@@ -127,6 +127,14 @@ vi.mock("./capabilities/create-from-definition.js", () => ({
 }));
 
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
+import {
+  podSettings,
+  cpCatalogCache,
+  skills,
+  workspaces,
+  workspaceMembers,
+} from "@synap/database/schema";
+import { pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
 import { resolvePackageDependencies } from "./package-dependency-resolver.js";
 
 const USER = "user-1";
@@ -134,32 +142,15 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 beforeAll(async () => {
-  await h.client!.exec(`
-    create table pod_settings (
-      id uuid primary key default gen_random_uuid(),
-      settings jsonb not null default '{}'::jsonb,
-      created_at timestamptz not null default now(),
-      updated_at timestamptz not null default now()
-    );
-    create table cp_catalog_cache (
-      id uuid primary key default gen_random_uuid(),
-      source text not null, kind text not null, slug text not null,
-      name text not null, description text, version text, tier text,
-      vendor text, tags text[], content_hash text, definition jsonb,
-      listing jsonb, retired_at timestamptz, replaced_by_slug text,
-      retired_reason text, synced_at timestamptz not null default now()
-    );
-    create table skills (
-      id uuid primary key, workspace_id uuid, slug text
-    );
-    create table workspaces (
-      id uuid primary key, owner_id text, created_at timestamptz default now(),
-      settings jsonb not null default '{}'::jsonb
-    );
-    create table workspace_members (
-      workspace_id uuid not null, user_id text not null, role text not null
-    );
-  `);
+  await h.client!.exec(
+    pgliteSchemaDdl([
+      podSettings,
+      cpCatalogCache,
+      skills,
+      workspaces,
+      workspaceMembers,
+    ])
+  );
 }, 120_000);
 
 const listed = (source: string, kind: string, slug: string) =>
@@ -353,7 +344,7 @@ describe("a pack from an added source resolves its dependencies from it", () => 
     const space = async (subtype: string) => {
       const id = randomUUID();
       await q(
-        `insert into workspaces (id, owner_id, settings) values ($1, $2, $3::jsonb)`,
+        `insert into workspaces (id, owner_id, name, settings) values ($1, $2, 'Space', $3::jsonb)`,
         [id, USER, JSON.stringify({ workspaceSubtype: subtype })]
       );
       await q(

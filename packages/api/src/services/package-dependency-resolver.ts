@@ -588,8 +588,7 @@ async function ensureCapabilityDependencyPresent(
   resolved: Map<string, ResolveResult>,
   installed: ResolvedPackageDependency[],
   agentUserId: string | undefined,
-  workspaceId: string | null,
-  sourceId?: string
+  workspaceId: string | null
 ): Promise<ResolveResult> {
   // Namespaced cache key so a capability slug never collides with a workspace
   // subtype slug in the SHARED `resolved` map (diamond dedup across members).
@@ -627,34 +626,6 @@ async function ensureCapabilityDependencyPresent(
       action: "found",
       message: `Capability "${slug}" is already installed.`,
     });
-  }
-
-  // Not in the official catalog but listed by the package's own source: the
-  // ONE install door, from that source (stamped, trust-checked).
-  const fromSource = await sourceForSibling("capability", slug, sourceId);
-  if (fromSource) {
-    try {
-      const { applyMarketInstall } =
-        await import("./capabilities/marketplace-install.js");
-      await applyMarketInstall({
-        kind: "capability",
-        slug,
-        source: fromSource,
-        userId,
-        workspaceId,
-      });
-      return record({
-        action: "installed",
-        message: `Capability "${slug}" installed from the "${fromSource}" catalog.`,
-      });
-    } catch (err) {
-      return record({
-        action: "required-absent",
-        message: `Capability "${slug}" could not be installed: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      });
-    }
   }
 
   // Resolve the capability template from the CP-synced catalog cache. Missing
@@ -1296,6 +1267,64 @@ async function siblingPresent(
 }
 
 /**
+ * A `capability` dependency of a package from an added source, when the
+ * official catalog does not list it and the source does: installed through
+ * the ONE install door, from that source (stamped, trust-checked). Kept out
+ * of `ensureCapabilityDependencyPresent`, which a tool package's own apply
+ * shares — a tool install never reaches the template installer. Returns
+ * undefined when the dependency is not the source's (the official door runs).
+ * NON-FATAL here, like the official door; the caller refuses a `require`
+ * left absent.
+ */
+async function ensureCapabilityFromSource(
+  slug: string,
+  userId: string,
+  resolved: Map<string, ResolveResult>,
+  installed: ResolvedPackageDependency[],
+  workspaceId: string | null,
+  sourceId: string
+): Promise<ResolveResult | undefined> {
+  const cacheKey = `capability:${slug}`;
+  const cached = resolved.get(cacheKey);
+  if (cached) return cached;
+  const fromSource = await sourceForSibling("capability", slug, sourceId);
+  if (!fromSource) return undefined;
+  const record = (res: ResolveResult): ResolveResult => {
+    resolved.set(cacheKey, res);
+    installed.push({
+      slug,
+      kind: "capability",
+      relation: "require",
+      action: res.action,
+      message: res.message,
+    });
+    return res;
+  };
+  try {
+    const { applyMarketInstall } =
+      await import("./capabilities/marketplace-install.js");
+    await applyMarketInstall({
+      kind: "capability",
+      slug,
+      source: fromSource,
+      userId,
+      workspaceId,
+    });
+    return record({
+      action: "installed",
+      message: `Capability "${slug}" installed from the "${fromSource}" catalog.`,
+    });
+  } catch (err) {
+    return record({
+      action: "required-absent",
+      message: `Capability "${slug}" could not be installed: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    });
+  }
+}
+
+/**
  * Resolve a package's declared `dependencies[]` into the pod's template graph.
  * See the module header for full semantics.
  */
@@ -1337,15 +1366,26 @@ export async function resolvePackageDependencies(
     if (kind === "capability") {
       // Capability deps are require-only siblings — resolve + install through
       // the canonical governed applier (idempotent by key, non-fatal on miss).
-      await ensureCapabilityDependencyPresent(
-        dep.slug,
-        userId,
-        resolved,
-        installed,
-        input.agentUserId,
-        input.workspaceId ?? null,
-        sourceId
-      );
+      if (
+        !sourceId ||
+        !(await ensureCapabilityFromSource(
+          dep.slug,
+          userId,
+          resolved,
+          installed,
+          input.workspaceId ?? null,
+          sourceId
+        ))
+      ) {
+        await ensureCapabilityDependencyPresent(
+          dep.slug,
+          userId,
+          resolved,
+          installed,
+          input.agentUserId,
+          input.workspaceId ?? null
+        );
+      }
       assertRequiredPresent(
         resolved.get(`capability:${dep.slug}`),
         dep,
