@@ -49,13 +49,16 @@
  * that came before the wait (a PR merged before the pause, an answer given
  * before it) fires it now, not at the next sweep.
  *
- * THE MINUTE TICK (`WAITS_TICK_CRON`, the existing cron scheduler): Waits
- * whose `until_at` came, Waits whose `lapses_at` came (lapsed, unless met),
- * and every 10 minutes a safety net that evaluates every waiting Wait (a lost
- * wake, a fact recorded while the queue was down).
+ * THE ONE SWEEPER (`WAITS_TICK_CRON`, every 5 minutes, the existing cron
+ * scheduler): Waits whose `until_at` came, Waits whose `lapses_at` came
+ * (lapsed, unless met), every waiting Wait on a fact (the safety net: a lost
+ * wake, a fact recorded while the queue was down) and the holds no Wait
+ * serves. Everything else is a reaction: a fact, a transition or a bound
+ * wake judges its Waits when it lands.
  *
- * THE DUAL-RUN (one release): hold-resume keeps evaluating holds as before,
- * and the Waits act too. A resume is a compare-and-set from the paused
+ * HOLD-RESUME'S DUPLICATE RUN IS RETIRED (push plan D4): hold-resume has no
+ * schedule; its on-demand reactions stay (a move, a dev fact) until a later
+ * PR retires them, and the Waits act too. A resume is a compare-and-set from the paused
  * status, so the second one finds the thing moved and does nothing: a Wait
  * that loses to hold-resume ends `superseded` (`left_pause`). A CHECK GATE's
  * Wait (`regrade_gate`, {@link regradeGateWaitEffect}) runs the AI judge,
@@ -137,6 +140,8 @@ import {
 import { chainAllowsNextLink, nextLinkDepth } from "../utils/reactions.js";
 import {
   AI_HOLD_RETRY_AFTER_S,
+  HOLD_RESUME_QUEUE,
+  type HoldResumeJobData,
   readFactRows,
   regradeCheckGateHold,
   resumeHeldThing,
@@ -152,11 +157,16 @@ export { WAITS_QUEUE, type WaitsJobData } from "./waits-wake.js";
 
 const logger = createLogger({ module: "waits" });
 
-/** Every minute: a `date:` Wait fires within a minute of its time (holds: 10). */
-export const WAITS_TICK_CRON = "* * * * *";
-
-/** The safety net runs on the tick whose minute is this, modulo 10. */
-export const WAITS_SWEEP_MINUTE = 7;
+/**
+ * THE ONE SWEEPER (push plan step 7): the only schedule of Waits and of what
+ * hold-resume used to sweep. Every 5 minutes it fires the dates that came
+ * (a `date:` Wait fires within 5 minutes of its time), lapses the lapses that
+ * came, evaluates every waiting Wait on a fact (the safety net: a lost wake,
+ * a fact recorded while the queue was down) and sweeps the holds no Wait
+ * serves. News (a fact, a transition, a wake) is judged when it lands, by
+ * the reactions; this is only the net under them.
+ */
+export const WAITS_TICK_CRON = "*/5 * * * *";
 
 /** Rows read per page (keyset on `id`). */
 const PAGE = 500;
@@ -177,8 +187,12 @@ const FANOUT_CAP = 20_000;
  * ended Wait is left as it is), so a send across two windows costs one read.
  */
 export { WAIT_FACT_DEDUP_SECONDS };
-/** The tick's sends: one per Wait per 10 minutes (a Wait left waiting is re-sent then). */
-export const WAIT_TICK_DEDUP_SECONDS = 600;
+/**
+ * The tick's sends: one per Wait per tick (a Wait left waiting is re-sent by
+ * the next one). Under the tick's 5 minutes, or the dedup window would drop
+ * every second tick's send.
+ */
+export const WAIT_TICK_DEDUP_SECONDS = 240;
 
 export type WaitOutcome =
   | "fired"
@@ -332,12 +346,24 @@ async function tickKind(
 async function tick(now: Date): Promise<{ sent: number }> {
   let sent = await tickKind("due", lte(waits.untilAt, now), "due");
   sent += await tickKind("lapsing", lte(waits.lapsesAt, now), "lapse");
-  if (now.getUTCMinutes() % 10 === WAITS_SWEEP_MINUTE) {
-    // The safety net: every waiting Wait on a fact (a date one is the tick's).
-    sent += await tickKind(
-      "swept",
-      drizzleSql`${waits.untilAt} IS NULL`,
-      "sweep"
+  // The safety net, every tick: every waiting Wait on a fact (a date one is
+  // the first kind's).
+  sent += await tickKind(
+    "swept",
+    drizzleSql`${waits.untilAt} IS NULL`,
+    "sweep"
+  );
+  // The holds no Wait serves (a bind refused or failed): hold-resume has no
+  // schedule of its own any more, this is the one that runs it, and it
+  // resumes only those (`waitless`), never a hold a Wait also judges.
+  try {
+    await getBoss().send(HOLD_RESUME_QUEUE, {
+      waitless: true,
+    } satisfies HoldResumeJobData);
+  } catch (err) {
+    logger.warn(
+      { err },
+      "waits tick: the waitless-holds sweep was not sent — the next tick sends it"
     );
   }
   return { sent };
@@ -1005,7 +1031,7 @@ async function runOutside(
     const until = new Date(now.getTime() + result.afterSeconds * 1000);
     const r = await deferWait(db, { id: wait.id, until }, now);
     if (r.status !== "deferred") return log("ended");
-    // Its own delayed job (the tick's is a backstop, one per 10 minutes).
+    // Its own delayed job (the tick's is a backstop, one per 5 minutes).
     await getBoss().send(
       WAITS_QUEUE,
       { waitId: wait.id, eventId: null, why: "due" } satisfies WaitsJobData,

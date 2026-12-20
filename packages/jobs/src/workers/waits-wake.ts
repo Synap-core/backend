@@ -10,7 +10,7 @@
  * reactor (`waits.ts`), from its owed delivery.
  *
  * Best-effort, like the hold-resume sends beside it: a failed send is logged
- * and the minute tick's safety net (every 10 minutes) evaluates every waiting
+ * and the one sweeper's safety net (every 5 minutes) evaluates every waiting
  * Wait anyway. Never throws.
  */
 import { getBoss } from "@synap/events";
@@ -45,7 +45,7 @@ export interface WaitFactKeys {
   subjects?: Array<{ subjectType: string; subjectId: string }>;
 }
 
-/** The job data of the Waits queue. `{}` (the cron) = the minute tick. */
+/** The job data of the Waits queue. `{}` (the cron) = the one sweeper's tick. */
 export type WaitsJobData =
   | {
       /** One fact's keys: look up the Waits on them, one job each. */
@@ -64,8 +64,38 @@ export type WaitsJobData =
       why: "event" | "birth" | "due" | "lapse" | "sweep";
     }
   | { backfill: true }
-  /** The cron's `{}`: the minute tick. */
+  /** The cron's `{}`: the sweeper's tick. */
   | { tick?: true };
+
+/**
+ * JUDGE ONE WAIT NOW (push plan step 7, "judge news when bound"): a Wait just
+ * bound whose condition may already hold (a news wake waits on the instant the
+ * news happened) is sent its birth check, instead of waiting for the sweeper.
+ * One job per Wait (the birth key the reactor's pause path uses, so the two
+ * never double up); best-effort, the sweeper recovers a lost send.
+ */
+export async function judgeWaitNow(waitId: string): Promise<void> {
+  try {
+    await getBoss().send(
+      WAITS_QUEUE,
+      {
+        waitId,
+        eventId: null,
+        cause: null,
+        why: "birth",
+      } satisfies WaitsJobData,
+      {
+        singletonKey: `wait:${waitId}:birth`,
+        singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+      }
+    );
+  } catch (err) {
+    logger.warn(
+      { err, waitId },
+      "wait birth check not sent — the sweeper evaluates it"
+    );
+  }
+}
 
 /** Wake the Waits on these fact keys (best-effort, never throws). */
 export async function wakeWaits(

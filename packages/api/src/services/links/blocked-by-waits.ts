@@ -103,6 +103,7 @@ import {
   readDependencyState,
   type DependencyReader,
 } from "./dependency-links.js";
+import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
 import { bindBlockerReleasedWake } from "../focus-sessions/session-wake-waits.js";
 
 const logger = createLogger({ module: "blocked-by-waits" });
@@ -338,8 +339,17 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
       }
       // Its dependent's holder is woken (wave "One wake door"): the wake's
       // Wait commits with the release, or neither does.
-      await bindBlockerReleasedWake(tx, link, { reason, cause, now });
-      return { status: "applied", afterCommit: write.afterCommit };
+      const bound: string[] = [];
+      await bindBlockerReleasedWake(tx, link, { reason, cause, now, bound });
+      return {
+        status: "applied",
+        // Once the release and its wake Wait committed, the wake is judged
+        // now (push plan step 7); a lost send is the sweeper's.
+        afterCommit: async () => {
+          await write.afterCommit();
+          for (const id of bound) await judgeWaitNow(id);
+        },
+      };
     };
     if (target.subjectType !== "link") {
       return { status: "lost", outcomeCode: "not_a_link" };

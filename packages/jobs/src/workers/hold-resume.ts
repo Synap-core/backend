@@ -2,7 +2,8 @@
  * HOLD RESUME (status-flow plan W4) — a paused thing goes back to the status
  * it left when what it waited on is over:
  *
- *   - `until.date`: the sweep (this queue with no data, every 10 minutes) resumes every
+ *   - `until.date`: the sweep (this queue with no data, sent by the waits sweeper as
+ *     `waitless`, only for holds no Wait serves) resumes every
  *     current hold whose date has come;
  *   - `until.moves`: the reactor below sends this queue the transition of
  *     every move; the job resumes the holds that waited on that thing (and,
@@ -197,20 +198,21 @@ export async function wakeAiHolds(afterSeconds = 0): Promise<void> {
   );
 }
 /**
- * Every 10 minutes: a hold whose date has come resumes within 10 minutes, and
- * a hold on a thing's move whose one wake was lost is resumed by the sweep
- * within 10 minutes, not an hour (finding 4302f124). Measured on PGlite with
- * the 0374 indexes: the sweep's four hold reads cost ~0.4 s over 200k
- * transitions and ~2.4 s over 1M; the reactor's one-thing read 3 ms.
- */
-export const HOLD_RESUME_CRON = "3,13,23,33,43,53 * * * *";
-
-/**
  * What moved, when the job was sent by the reactor, or the dev fact that may
  * have landed, when the observation door sent it (both absent: the
  * sweep).
+ *
+ * THE SWEEP IS NO LONGER A CRON OF ITS OWN (push plan step 7, decision D4):
+ * the one waits sweeper (`WAITS_TICK_CRON`, `workers/waits.ts`) is the only
+ * schedule, and it sends this queue `{ waitless: true }`.
  */
 export interface HoldResumeJobData {
+  /**
+   * The sweeper's send: sweep ONLY the holds no Wait serves (a bind refused
+   * or failed). Every hold bound to a Wait is that Wait's alone, so a date
+   * hold resumes once, at its time, never by two runs.
+   */
+  waitless?: true;
   awaiting?: {
     subjectType: string;
     subjectId: string;
@@ -882,7 +884,8 @@ export async function handleHoldResume(
   // W-off: once switched off (and only once its rule is met), the Waits
   // resume every hold bound to one; this job resumes only the holds that
   // have NO Wait (below), so none is stranded.
-  const evaluationOff = (await cachedHoldResumeSwitch(now)).off;
+  const evaluationOff =
+    data.waitless === true || (await cachedHoldResumeSwitch(now)).off;
   const moved = data.awaiting;
   const devFact = data.devFact ? parseHoldDevRef(data.devFact) : null;
   // The job's clock, read at each claim: `now` moved on by the time this job

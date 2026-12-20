@@ -103,6 +103,7 @@ import {
   HOLD_RESUME_EVALUATION_SETTING,
   HOLD_RESUME_OFF_CLEAN_DAYS,
   HOLDS_WITHOUT_WAIT_METRIC,
+  HOLD_RESUME_QUEUE,
   handleHoldResume,
   holdResumeSwitch,
   registerAiHeldGateRegrader,
@@ -111,7 +112,6 @@ import {
 } from "./hold-resume.js";
 import {
   WAITS_QUEUE,
-  WAITS_SWEEP_MINUTE,
   evaluateWait,
   handleWaits,
   registerWaitEffect,
@@ -120,7 +120,7 @@ import {
   type WaitEffectInput,
   type WaitsJobData,
 } from "./waits.js";
-import { wakeWaits } from "./waits-wake.js";
+import { judgeWaitNow, wakeWaits } from "./waits-wake.js";
 import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -143,6 +143,9 @@ function ddlFor(table: PgTable): string {
   });
   return `create table "${cfg.name}" (${cols.join(", ")});`;
 }
+
+/** A minute the sweeper may run on (it sweeps on every tick now). */
+const WAITS_SWEEP_MINUTE = 7;
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -647,6 +650,26 @@ describe("each ref kind fires its Wait through the effect's door", () => {
   });
 });
 
+describe("a date hold is ONE wait (hold-resume's duplicate run is retired)", () => {
+  it("resumes exactly once at its time: the Wait fires it, the waitless sweep and a second tick find nothing", async () => {
+    const waiter = await session();
+    const due = at(DAY);
+    await deliver(await pause(waiter, { date: due }));
+    expect(await drain()).toEqual(["waiting"]);
+    const later = new Date(Date.now() + 2 * DAY);
+    await handleWaits({}, later);
+    expect(await drain(later)).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+    // What the sweeper sends hold-resume: nothing left to do.
+    expect((await handleHoldResume({ waitless: true }, later)).resumed).toBe(0);
+    await handleWaits({}, later);
+    expect(await drain(later)).toEqual([]);
+    expect(
+      (await movesOf(waiter)).filter((m) => m.from === "paused")
+    ).toHaveLength(1);
+  });
+});
+
 describe("the guards", () => {
   it("superseded: a person resumed the thing first; the fact that comes later ends the Wait, never moves it again", async () => {
     const thing = await session();
@@ -849,7 +872,7 @@ describe("the guards", () => {
     expect((await resumeWaitOf(waiter))!.state).toBe("waiting");
   });
 
-  it("the safety net (every 10 minutes) evaluates a waiting Wait whose wake was lost", async () => {
+  it("the sweeper ALONE recovers a waiting Wait whose wake was lost, on any tick (every 5 minutes, never a rarer minute)", async () => {
     const thing = await session();
     const waiter = await session();
     await pause(waiter, { moves: `focus_session:${thing}` });
@@ -860,15 +883,45 @@ describe("the guards", () => {
       to: "closed",
       actor: HUMAN,
     });
-    const offMinute = new Date();
-    offMinute.setUTCMinutes(WAITS_SWEEP_MINUTE + 1);
-    await handleWaits({}, offMinute);
-    expect(await drain(offMinute)).toEqual([]);
-    const sweepMinute = new Date();
-    sweepMinute.setUTCMinutes(WAITS_SWEEP_MINUTE);
-    await handleWaits({}, sweepMinute);
-    expect(await drain(sweepMinute)).toContain("fired");
+    const anyTick = new Date();
+    anyTick.setUTCMinutes(WAITS_SWEEP_MINUTE + 1);
+    await handleWaits({}, anyTick);
+    expect(await drain(anyTick)).toContain("fired");
     expect(await statusOf(waiter)).toBe("active");
+  });
+
+  it("a wait bound to a subject is judged on the change, with no sweeper: its birth check alone fires it", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    const wait = (await resumeWaitOf(waiter))!;
+    h.sent = [];
+    await judgeWaitNow(wait.id);
+    // One birth job for that Wait, and no tick ran.
+    expect(
+      h.sent.filter((x) => x.queue === WAITS_QUEUE).map((x) => x.data)
+    ).toEqual([{ waitId: wait.id, eventId: null, cause: null, why: "birth" }]);
+    expect(await drain()).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+  });
+
+  it("the sweeper's tick sends the waitless-holds sweep, and that sweep never resumes a hold a Wait serves", async () => {
+    const waiter = await session();
+    await pause(waiter, { date: at(DAY) });
+    const later = new Date(Date.now() + 2 * DAY);
+    h.sent = [];
+    await handleWaits({}, later);
+    expect(
+      h.sent.filter((x) => x.queue === HOLD_RESUME_QUEUE).map((x) => x.data)
+    ).toEqual([{ waitless: true }]);
+    expect((await handleHoldResume({ waitless: true }, later)).resumed).toBe(0);
+    expect(await statusOf(waiter)).toBe("paused");
   });
 });
 

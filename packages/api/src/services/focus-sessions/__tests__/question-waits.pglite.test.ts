@@ -109,7 +109,6 @@ import { ASK_LAPSE_DAYS } from "@synap-core/types/ask/envelope";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
   WAITS_QUEUE,
-  WAITS_SWEEP_MINUTE,
   evaluateWait,
   handleWaits,
   registerAskCloser,
@@ -139,6 +138,9 @@ function ddlFor(table: PgTable): string {
   });
   return `create table "${cfg.name}" (${cols.join(", ")});`;
 }
+
+/** A minute the sweeper may run on (it sweeps on every tick now). */
+const WAITS_SWEEP_MINUTE = 7;
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
