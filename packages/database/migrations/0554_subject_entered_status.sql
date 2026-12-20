@@ -18,7 +18,10 @@
 --        facet's;
 --      - an entry, not a re-hold: `from` = `to` is no entry.
 --    Newest wins: a row moves only to a later (timestamp, id). Transition
---    events are never updated or deleted by a writer.
+--    events are never updated or deleted by a writer (no writer of `events`
+--    outside tests does either, 20 Dec 2026), so the trigger is insert-only.
+--    Deliberate: should retention ever drop old chunks (no trigger fires),
+--    a subject keeps its last known entry instead of reading "unmeasured".
 --
 -- 2. `repo_state` (0548) follows a snapshot stamped with a session AFTER it
 --    was written (finding e107b425). 0548's trigger fires AFTER INSERT only:
@@ -113,6 +116,15 @@ DECLARE
   old_key text := COALESCE(OLD.session_id::text, '');
   newest  record;
 BEGIN
+  -- The old key's row is locked FIRST: two back-stamps of snapshots in one
+  -- key would otherwise each see the other's move uncommitted and could
+  -- leave the key pointing at an event of another session. The second waits
+  -- here, then re-reads the pointer the first left.
+  PERFORM 1 FROM repo_state
+   WHERE repo = r AND user_id = NEW.user_id AND workspace_key = ws
+     AND session_key = old_key
+     FOR UPDATE;
+
   -- The new key: as the same row inserted would project (0548), newest wins.
   INSERT INTO repo_state AS rs
     (repo, user_id, workspace_key, session_key, event_id, event_at)

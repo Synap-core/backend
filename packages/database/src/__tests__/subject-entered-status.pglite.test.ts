@@ -41,20 +41,24 @@ async function insert(
     data?: Record<string, unknown>;
     sessionId?: string | null;
     id?: string;
+    userId?: string;
+    workspaceId?: string | null;
   }
 ): Promise<string> {
   const id = e.id ?? randomUUID();
   await pg.query(
-    `insert into events (id, type, subject_type, subject_id, user_id, timestamp, data, session_id)
-     values ($1, $2, $3, $4, 'u1', $5, $6::jsonb, $7)`,
+    `insert into events (id, type, subject_type, subject_id, user_id, timestamp, data, session_id, workspace_id)
+     values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)`,
     [
       id,
       e.type,
       e.subjectType,
       e.subjectId,
+      e.userId ?? "u1",
       at(e.min),
       JSON.stringify(e.data ?? {}),
       e.sessionId ?? null,
+      e.workspaceId ?? null,
     ]
   );
   return id;
@@ -229,14 +233,20 @@ describe("0554 subject_entered_status: the log read, kept by a trigger", () => {
 
 describe("0554 repo_state follows a back-stamped snapshot (finding e107b425)", () => {
   let pg: PGlite;
-  const snap = (repo: string, min: number, sessionId: string | null = null) =>
+  const snap = (
+    repo: string,
+    min: number,
+    sessionId: string | null = null,
+    o: { userId?: string; workspaceId?: string } = {}
+  ) =>
     insert(pg, {
       type: "dev.repo_snapshot",
       subjectType: "repo_snapshot",
       subjectId: repo,
       min,
-      data: { repo },
+      data: { repo, ...(o.workspaceId ? { workspaceId: o.workspaceId } : {}) },
       sessionId,
+      userId: o.userId,
     });
   const pointers = async (repo: string) =>
     Object.fromEntries(
@@ -265,6 +275,31 @@ describe("0554 repo_state follows a back-stamped snapshot (finding e107b425)", (
       newer,
     ]);
     expect(await pointers("org/a")).toEqual({ "": older, [session]: newer });
+  });
+
+  it("the fallback is the NEWEST other snapshot of the SAME key", async () => {
+    // In the old key (lower(repo), user u1, no space, no session): three
+    // snapshots, one spelled in another case. Outside it, newer ones that a
+    // looser recompute would take: another user, another space. An ASC
+    // order would take `oldest`; a key without lower() would miss `middle`.
+    const oldKey = async () =>
+      (
+        await pg.query<{ event_id: string }>(
+          `SELECT event_id FROM repo_state
+            WHERE repo = 'org/d' AND user_id = 'u1' AND workspace_key = '|' AND session_key = ''`
+        )
+      ).rows.map((r) => r.event_id);
+    await snap("org/d", 1);
+    const middle = await snap("ORG/D", 2);
+    const newest = await snap("org/d", 3);
+    await snap("org/d", 5, null, { userId: "u2" });
+    await snap("org/d", 6, null, { workspaceId: "w2" });
+    expect(await oldKey()).toEqual([newest]);
+    await pg.query(`UPDATE events SET session_id = $1 WHERE id = $2`, [
+      randomUUID(),
+      newest,
+    ]);
+    expect(await oldKey()).toEqual([middle]);
   });
 
   it("the old key goes when it had no other snapshot", async () => {
