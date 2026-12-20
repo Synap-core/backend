@@ -691,6 +691,44 @@ describe("changing and removing shapes: a proposal by default", () => {
     expect(m.applies).toHaveLength(0);
   });
 
+  it("a shape named twice in `update` is refused whole at filing: nothing proposed, nothing written", async () => {
+    m.verdicts["whiteboard/update_shapes"] = proposed("prop-dup");
+    const res = await place({
+      update: [
+        { shapeId: "shape:s", x: 1 },
+        { shapeId: "shape:s", y: 2 },
+      ],
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { reason: string; error: string };
+    expect(body.reason).toBe("bad_request");
+    expect(body.error).toContain("duplicate_shape_id");
+    expect(body.error).toContain("shape:s");
+    expect(m.gateCalls).toHaveLength(0);
+    expect(m.applies).toHaveLength(0);
+  });
+
+  it("a shape named twice in `remove` is refused the same way", async () => {
+    const res = await place({ remove: ["shape:frame", "shape:frame"] });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { reason: string; error: string };
+    expect(body.reason).toBe("bad_request");
+    expect(body.error).toContain("duplicate_shape_id");
+    expect(body.error).toContain("shape:frame");
+    expect(m.gateCalls).toHaveLength(0);
+    expect(m.applies).toHaveLength(0);
+  });
+
+  it("distinct shapes in one change set are still accepted", async () => {
+    const res = await place({
+      update: [
+        { shapeId: "shape:s", x: 1 },
+        { shapeId: "shape:frame", x: 2 },
+      ],
+    });
+    expect(res.status).toBe(200);
+  });
+
   it("an unknown frame refuses before governance (frame_not_found)", async () => {
     const res = await place({
       resources: [{ kind: "entity", entityId: ENTITY }],
