@@ -56,6 +56,11 @@ vi.mock("../services/lifecycle/move-status.js", () => ({
   moveStatus: vi.fn(),
 }));
 
+import {
+  SOURCE_TYPES,
+  SOURCE_TYPE_ALIASES,
+  resolveSourceType,
+} from "@synap-core/types/capability-intents";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../services/webhooks/inbound-webhook-providers.js";
 import { toolsForProvider } from "../connectors/provider-template.js";
 
@@ -228,6 +233,23 @@ describe("sources declare their intake kinds", () => {
             `${c.key} tool ${String(t.name)} declares ${declaredKinds(t).join(", ")} but no door of the pod lands its records`
           );
 
+    expect(problems).toEqual([]);
+  });
+
+  it("every declared intake key is a source type or a listed alias", () => {
+    const problems: string[] = [];
+    let seen = 0;
+    for (const c of CAPS)
+      for (const t of c.definition.tools ?? [])
+        for (const key of declaredKinds(t)) {
+          seen += 1;
+          if (resolveSourceType(key) === undefined)
+            problems.push(
+              `${c.file} tool ${String(t.name)} declares intake key "${key}", which is not a SOURCE_TYPES member (${SOURCE_TYPES.map((s) => s.key).join(", ")}) or a SOURCE_TYPE_ALIASES key (${Object.keys(SOURCE_TYPE_ALIASES).join(", ")}): use a listed type`
+            );
+        }
+    // Non-vacuity: the scan sees the catalog's declarations.
+    expect(seen).toBeGreaterThanOrEqual(8);
     expect(problems).toEqual([]);
   });
 });

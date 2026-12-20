@@ -204,6 +204,30 @@ describe("readKindMapping", () => {
     expect(read.status === "declared" && read.mapping.read.pageMax).toBe(10);
   });
 
+  it("reads the same type under `mail` and `email.thread` (a source type has one name, the old key an alias)", () => {
+    const builtIn = {
+      status: "built-in",
+      mapping: syncKindMappingSchema.parse(GOOGLE_THREAD_MAPPING),
+      exclude: [],
+    };
+    // Stored `connection_sync_state` rows keep the old key; a row may declare either.
+    expect(readKindMapping("google", "mail", {})).toEqual(builtIn);
+    const declared = {
+      ...GOOGLE_THREAD_MAPPING,
+      read: { ...GOOGLE_THREAD_MAPPING.read, pageMax: 7 },
+    };
+    for (const [asked, declaredUnder] of [
+      ["email.thread", "mail"],
+      ["mail", "email.thread"],
+    ] as const) {
+      const read = readKindMapping("google", asked, {
+        sync: { kinds: { [declaredUnder]: { mapping: declared } } },
+      });
+      expect(read.status).toBe("declared");
+      expect(read.status === "declared" && read.mapping.read.pageMax).toBe(7);
+    }
+  });
+
   it("says invalid, never built-in, for a declaration that does not validate", () => {
     const read = readKindMapping("google", "event", {
       sync: {
