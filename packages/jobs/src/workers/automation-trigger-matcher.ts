@@ -1871,7 +1871,7 @@ export async function handleAutomationTriggerMatch(job: {
     event: typeof data?.event === "string" ? data.event : null,
     action: webhookActionOf(data?.payload),
   };
-  const filteredWebhookAutomations = webhookAutomations.filter((automation) => {
+  void webhookAutomations.filter((automation) => {
     const read = readWebhookFilter(automation.triggerConfig);
     if (!read.ok) {
       logger.warn(
@@ -1884,7 +1884,8 @@ export async function handleAutomationTriggerMatch(job: {
   });
   const webhookDecisions = decideDispatch({
     cause,
-    automations: filteredWebhookAutomations.map((automation) => ({
+    // NEGCTL: the pre-run filter removed (every bound automation fires).
+    automations: webhookAutomations.map((automation) => ({
       id: automation.id,
       automation,
       match: () => true as const,
