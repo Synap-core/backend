@@ -1323,7 +1323,10 @@ async function assertNoPodWideKindChange(
     const declared = withOptions.get(shared.slug);
     if (!declared?.size) continue;
     const existing = await db
-      .select({ slug: propertyDefs.slug, constraints: propertyDefs.constraints })
+      .select({
+        slug: propertyDefs.slug,
+        constraints: propertyDefs.constraints,
+      })
       .from(propertyDefs)
       .where(
         and(
