@@ -34,15 +34,21 @@ const W = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CH = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const KEY = "kkkkkkkk-kkkk-4kkk-8kkk-kkkkkkkkkkkk";
 
-const mocks = vi.hoisted(() => ({
-  byToken: vi.fn(),
-  byCookie: vi.fn(),
-  canJoin: vi.fn(),
-  tickets: new Map<
-    string,
-    { userId: string; channelId: string; consumed: boolean }
-  >(),
-}));
+const mocks = vi.hoisted(() => {
+  // `@synap/database` validates its config on import (`databaseMock` imports
+  // the real module): a run with no DATABASE_URL (the devbox gate) would fail
+  // at load. Nothing here connects: the store and the gate are mocked.
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  return {
+    byToken: vi.fn(),
+    byCookie: vi.fn(),
+    canJoin: vi.fn(),
+    tickets: new Map<
+      string,
+      { userId: string; channelId: string; consumed: boolean }
+    >(),
+  };
+});
 
 vi.mock("@synap/auth", () => ({
   getKratosSessionByToken: mocks.byToken,
