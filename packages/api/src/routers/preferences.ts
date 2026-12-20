@@ -35,6 +35,12 @@ import {
   readAgentGithubPush,
   setAgentGithubPush,
 } from "../services/github/github-pass.js";
+import {
+  codeHostRefusal,
+  readCodeHostConnections,
+  removeCodeHostConnection,
+  startCodeHostConnect,
+} from "../services/github/code-host.js";
 import { workspacesRouter } from "./workspaces.js";
 import { entitiesRouter } from "./entities.js";
 
@@ -129,6 +135,41 @@ const includeDocuments = z.boolean().optional();
 const DocumentPagePreferencesSchema = z.object({
   width: z.number().int().min(480).max(4096).nullable(),
 });
+
+/**
+ * A code-host refusal as a TRPCError that keeps its code: `reasonCode` is the
+ * Control Plane's own code when it decided (e.g. GITHUB_MINT_DISABLED,
+ * POD_NOT_LIVE), else the pod's (GITHUB_POD_NOT_ENROLLED…). A coded CP 5xx
+ * (424 on the Hub, as the pass) is PRECONDITION_FAILED: a failed dependency
+ * the person can act on, never a masked server fault.
+ */
+function codeHostTrpcError(err: unknown): TRPCError {
+  const r = codeHostRefusal(err);
+  if (!r) {
+    return err instanceof TRPCError
+      ? err
+      : new TRPCError({ code: "INTERNAL_SERVER_ERROR", cause: err });
+  }
+  const code: TRPCError["code"] =
+    r.status === 403
+      ? "FORBIDDEN"
+      : r.status === 429
+        ? "TOO_MANY_REQUESTS"
+        : r.status === 412 || r.status === 424
+          ? "PRECONDITION_FAILED"
+          : r.status === 503
+            ? "SERVICE_UNAVAILABLE"
+            : r.status === 400
+              ? "BAD_REQUEST"
+              : "BAD_GATEWAY";
+  return new TRPCError({
+    code,
+    message: r.message,
+    cause: Object.assign(new Error(r.message), {
+      reasonCode: r.cpCode ?? r.code,
+    }),
+  });
+}
 
 export const preferencesRouter = router({
   /**
@@ -328,6 +369,68 @@ export const preferencesRouter = router({
           throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
         }
         throw err;
+      }
+    }),
+
+  /**
+   * The person's code-host connection (GitHub), read live from the Control
+   * Plane's verified record (control-plane-api `pod-code-host.ts`): who is
+   * connected, on which account, and the repositories each installation
+   * covers or `{ error }` (GITHUB_MINT_DISABLED while passes are off). A
+   * failed read is an error, never "not connected". Person-only: every key
+   * is refused, an agent's included.
+   */
+  codeHostConnections: protectedProcedure.query(async ({ ctx }) => {
+    assertSignedInPerson(
+      ctx,
+      "Only the person, signed in, can read their GitHub connection."
+    );
+    try {
+      return await readCodeHostConnections({ podUserId: ctx.userId });
+    } catch (err) {
+      throw codeHostTrpcError(err);
+    }
+  }),
+
+  /**
+   * Start connecting GitHub: the authorize URL the person opens (top-level).
+   * The Control Plane's confirm page sends them back to pod admin through
+   * the pod host's `/admin/code-host`. Person-only.
+   */
+  connectCodeHost: protectedProcedure.mutation(async ({ ctx }) => {
+    assertSignedInPerson(
+      ctx,
+      "Only the person, signed in, can connect GitHub. Ask them to connect it in pod admin."
+    );
+    try {
+      return await startCodeHostConnect({ podUserId: ctx.userId });
+    } catch (err) {
+      throw codeHostTrpcError(err);
+    }
+  }),
+
+  /** Remove the person's GitHub connection (one installation, or all). Person-only. */
+  disconnectCodeHost: protectedProcedure
+    .input(
+      z.object({
+        installationId: z
+          .string()
+          .regex(/^[1-9][0-9]{0,19}$/)
+          .optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only the person, signed in, can disconnect GitHub."
+      );
+      try {
+        return await removeCodeHostConnection({
+          podUserId: ctx.userId,
+          installationId: input.installationId,
+        });
+      } catch (err) {
+        throw codeHostTrpcError(err);
       }
     }),
 
