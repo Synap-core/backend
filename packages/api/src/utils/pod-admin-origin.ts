@@ -138,7 +138,7 @@ export function accountsConnectUrl(p: {
     back.startsWith("/") &&
     !back.startsWith("//") &&
     !back.startsWith("/\\") &&
-    !/[\u0000-\u001f]/.test(back)
+    ![...back].some((ch) => ch.charCodeAt(0) < 0x20)
   )
     q.set("return", back);
   return podAdminUrl(`/accounts/connect?${q.toString()}`);
