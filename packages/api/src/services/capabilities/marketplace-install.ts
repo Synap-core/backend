@@ -1331,7 +1331,8 @@ async function assertNoPodWideKindChange(
           isNull(propertyDefs.workspaceId),
           inArray(propertyDefs.slug, [...declared.keys()])
         )
-      );
+      )
+      .limit(declared.size);
     for (const field of existing) {
       const live = bagOf(field.constraints);
       const same =

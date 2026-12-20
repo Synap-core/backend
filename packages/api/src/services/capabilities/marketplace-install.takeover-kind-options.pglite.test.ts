@@ -62,6 +62,16 @@ vi.mock("../../routers/hub-protocol/rest/packages.js", () => ({
   },
 }));
 
+import type { PgTable } from "drizzle-orm/pg-core";
+import {
+  podSettings,
+  cpCatalogCache,
+  workspaces,
+  workspaceMembers,
+  profiles,
+  propertyDefs,
+} from "@synap/database/schema";
+import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 import { applyMarketInstall } from "./marketplace-install.js";
 
 const USER = "user-1";
@@ -76,38 +86,16 @@ const profileDef = (options: unknown[]) => ({
 });
 
 beforeAll(async () => {
-  await h.client!.exec(`
-    create table pod_settings (
-      id uuid primary key default gen_random_uuid(),
-      settings jsonb not null default '{}'::jsonb,
-      created_at timestamptz not null default now(),
-      updated_at timestamptz not null default now()
-    );
-    create table cp_catalog_cache (
-      id uuid primary key default gen_random_uuid(),
-      source text not null, kind text not null, slug text not null,
-      name text not null, description text, version text, tier text,
-      vendor text, tags text[], content_hash text, definition jsonb,
-      listing jsonb, retired_at timestamptz, replaced_by_slug text,
-      retired_reason text, synced_at timestamptz not null default now()
-    );
-    create table workspaces (
-      id uuid primary key, package_slug text, archived_at timestamptz
-    );
-    create table workspace_members (
-      workspace_id uuid not null, user_id text not null, role text not null
-    );
-    create table profiles (
-      id uuid primary key default gen_random_uuid(),
-      slug text not null, scope text not null,
-      owner_kind text, owner_id text
-    );
-    create table property_defs (
-      id uuid primary key default gen_random_uuid(),
-      slug text not null, profile_id uuid, workspace_id uuid,
-      constraints jsonb not null default '{}'::jsonb
-    );
-  `);
+  await h.client!.exec(
+    pgliteSchemaDdl([
+      podSettings,
+      cpCatalogCache,
+      workspaces,
+      workspaceMembers,
+      profiles,
+      propertyDefs,
+    ] as unknown as PgTable[])
+  );
 }, 120_000);
 
 beforeEach(async () => {
