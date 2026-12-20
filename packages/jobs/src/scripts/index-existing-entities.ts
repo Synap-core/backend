@@ -11,13 +11,16 @@
  * retries and never self-heal, so re-running this after the embedding
  * provider is restored re-enqueues exactly the entities left vector-less.
  *
+ * The logic is `enqueueEntityEmbeddings` (utils), shared with the pod image's
+ * `node dist/scripts/enqueue-entity-embeddings.js` (`@synap/api`).
+ *
  * Usage:
  *   pnpm --filter @synap/jobs index-entities            # only vector-less entities
  *   pnpm --filter @synap/jobs index-entities -- --all   # re-embed everything
  */
 
-import { sql } from "@synap/database";
-import { getBoss, startBoss, stopBoss } from "@synap/events";
+import { startBoss, stopBoss } from "@synap/events";
+import { enqueueEntityEmbeddings } from "../utils/enqueue-entity-embeddings.js";
 
 async function indexExistingEntities() {
   const reembedAll = process.argv.includes("--all");
@@ -25,43 +28,20 @@ async function indexExistingEntities() {
     `🚀 Enqueueing embedding jobs for ${reembedAll ? "ALL live" : "vector-less"} entities...`
   );
 
-  const rows = (await sql`
-    SELECT e.id, e.user_id
-    FROM entities e
-    LEFT JOIN entity_vectors ev ON ev.entity_id = e.id
-    WHERE e.deleted_at IS NULL
-      ${reembedAll ? sql`` : sql`AND ev.entity_id IS NULL`}
-  `) as { id: string; user_id: string }[];
-
-  console.log(`📊 Found ${rows.length} entities to enqueue`);
-
   await startBoss();
-  const boss = getBoss();
-
-  let enqueued = 0;
-  for (const row of rows) {
-    await boss.send(
-      "entity-embedding",
-      { entityId: row.id, userId: row.user_id },
-      // Same per-entity debounce as the CRUD reactors, so a backfill that
-      // overlaps live traffic can't double-enqueue the same row.
-      {
-        singletonKey: `entity-embedding:${row.id}`,
-        singletonSeconds: 30,
-      }
+  try {
+    const { found, enqueued } = await enqueueEntityEmbeddings({
+      all: reembedAll,
+      onProgress: (n, total) => console.log(`✅ Enqueued ${n}/${total}`),
+    });
+    console.log(`📊 Found ${found} entities to enqueue`);
+    console.log(`\n🎉 Enqueued ${enqueued} embedding jobs.`);
+    console.log(
+      "Watch progress: SELECT state, count(*) FROM pgboss.job WHERE name='entity-embedding' GROUP BY state;"
     );
-    enqueued++;
-    if (enqueued % 200 === 0) {
-      console.log(`✅ Enqueued ${enqueued}/${rows.length}`);
-    }
+  } finally {
+    await stopBoss();
   }
-
-  console.log(`\n🎉 Enqueued ${enqueued} embedding jobs.`);
-  console.log(
-    "Watch progress: SELECT state, count(*) FROM pgboss.job WHERE name='entity-embedding' GROUP BY state;"
-  );
-
-  await stopBoss();
 }
 
 // Run if called directly

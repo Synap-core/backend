@@ -2,7 +2,8 @@
  * The durable event door (durable-events plan E2): what `oweEvent` stores,
  * and what `dispatchOwed` / the sweeper deliver.
  *  - a fact is owed with its derived type, its subject key and its delivery;
- *    an uncatalogued type is owed AND said (refused only from P2b);
+ *    an uncatalogued type is REFUSED before anything is written (P2b), with
+ *    a message naming the type and how to catalogue it;
  *  - SHADOW: the fan-out reaches the automation matcher alone, carrying the
  *    fact's id as a durable `eventId`; FULL: every reactor;
  *  - the events row is the fact's (id, owed time); a row the door already
@@ -10,7 +11,10 @@
  *    out nothing and stays owed;
  *  - a retry skips what an earlier attempt delivered; a park is said loudly;
  *  - a fact naming its type outright (`message.sent`, W-b) is owed, judged and
- *    appended under it; the message writers' door owes through here.
+ *    appended under it; the message writers' door owes through here;
+ *  - an OBSERVATION (plan c9b5b7ac D5a) is one fact of a catalogued family
+ *    (`dev.*`, `ci.*`): owed under its own type with its producer's context,
+ *    appended with its correlation id, fanned out as an observation.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
@@ -143,9 +147,14 @@ import {
   deliveryMismatch,
   dispatchDueOwedEvents,
   dispatchOwed,
+  isObservationFactType,
   oweEvent,
+  oweEvents,
   owedEventType,
+  uncataloguedFactRefusal,
 } from "../owed-events.js";
+import { OperationalEventTypes } from "../event-types.js";
+import { OBSERVATION_NAMESPACES } from "@synap-core/types/events";
 import { oweMessageEvent } from "@synap/database";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
@@ -245,7 +254,7 @@ describe("oweEvent", () => {
     expect(h.warn).not.toHaveBeenCalled();
   });
 
-  it("an uncatalogued type is owed AND said, never refused (until P2b)", async () => {
+  it("P2b: an uncatalogued type is REFUSED before anything is written, naming the type and how to catalogue it", async () => {
     const fact = {
       subjectType: "focus_session",
       action: "no_such_fact_e2",
@@ -254,13 +263,40 @@ describe("oweEvent", () => {
       data: {},
       delivery: "full" as const,
     };
-    expect(owedEventType(fact)).toBe("focus_session.no_such_fact_e2.completed");
-    await oweEvent({} as never, fact);
-    expect(h.inserted).toHaveLength(1);
-    expect(h.warn).toHaveBeenCalledTimes(1);
-    expect(h.warn.mock.calls[0][0]).toEqual({
-      type: "focus_session.no_such_fact_e2.completed",
-    });
+    const type = "focus_session.no_such_fact_e2.completed";
+    expect(owedEventType(fact)).toBe(type);
+    await expect(oweEvent({} as never, fact)).rejects.toThrow(
+      `oweEvent refused: "${type}" is not in the fact catalog`
+    );
+    await expect(oweEvent({} as never, fact)).rejects.toThrow(
+      /OperationalEventTypes \(packages\/events\/src\/event-types\.ts/
+    );
+    expect(h.inserted).toEqual([]);
+    // One uncatalogued fact refuses the whole batch: nothing is half-owed.
+    await expect(
+      oweEvents({} as never, [
+        { ...fact, action: "closed", delivery: "shadow" as const },
+        fact,
+      ])
+    ).rejects.toThrow(/not in the fact catalog/);
+    expect(h.inserted).toEqual([]);
+    // An explicit type is judged the same way.
+    await expect(
+      oweEvent({} as never, { ...fact, type: "message.nobody_knows" })
+    ).rejects.toThrow(/"message\.nobody_knows" is not in the fact catalog/);
+  });
+
+  it("P2b: the refusal judges the catalog, not a list (non-vacuous)", () => {
+    expect(
+      uncataloguedFactRefusal("focus_session.closed.completed")
+    ).toBeNull();
+    expect(uncataloguedFactRefusal("message.sent")).toBeNull();
+    expect(
+      uncataloguedFactRefusal("focus_session.update.completed")
+    ).toBeNull();
+    expect(uncataloguedFactRefusal("nobody.knows.completed")).toMatch(
+      /^"nobody\.knows\.completed" is not in the fact catalog/
+    );
   });
 });
 
@@ -522,7 +558,7 @@ describe("the catalog decides the delivery (W-b)", () => {
     expect(deliveryMismatch(SIGNAL, "full")).toMatch(/projection signal/);
     expect(deliveryMismatch(FACT, "log")).toMatch(/fan-out fact/);
     expect(deliveryMismatch(FACT, "signal")).toMatch(/fan-out fact/);
-    // Uncatalogued: not judged here (refused whole from P2b).
+    // Uncatalogued: not judged here (the door refuses it whole first, P2b).
     expect(deliveryMismatch("nobody.knows.completed", "log")).toBeNull();
   });
 
@@ -541,7 +577,7 @@ describe("the catalog decides the delivery (W-b)", () => {
   });
 });
 
-describe("LOG delivery: the ONE events row, no reactor", () => {
+describe("LOG delivery: the ONE events row, no reactor (a message fact's indexing aside)", () => {
   it("appends the row and fans out nothing", async () => {
     h.rows.set(
       "fact-1",
@@ -617,23 +653,30 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
     expect(h.inserted).toEqual([]);
   });
 
-  it("is appended under that type, and reaches no reactor", async () => {
-    h.rows.set(
-      "fact-1",
-      stored({
-        type: "message.sent",
-        subjectKey: `channel:${CHANNEL}`,
-        payload: {
-          subjectType: "channel",
-          subjectId: CHANNEL,
-          action: "sent",
-          data: { channelId: CHANNEL, messageId: MESSAGE },
-          sessionId: null,
-          delivery: "log",
-        },
-      })
-    );
+  const messageRow = (
+    type: "message.sent" | "message.received",
+    data: Record<string, unknown> = { channelId: CHANNEL, messageId: MESSAGE },
+    progress: { eventId?: string; delivered?: string[] } = {}
+  ) =>
+    stored({
+      ...progress,
+      type,
+      subjectKey: `channel:${CHANNEL}`,
+      payload: {
+        subjectType: "channel",
+        subjectId: CHANNEL,
+        action: type === "message.sent" ? "sent" : "received",
+        data,
+        sessionId: null,
+        delivery: "log",
+      },
+    });
+
+  it("is appended under that type, and reaches the search-index reactor ALONE, as its message (finding ff0173a7)", async () => {
+    h.rows.set("fact-1", messageRow("message.sent"));
     await dispatchOwed("fact-1");
+    // A throw inside the delivery is swallowed into a warning: none here.
+    expect(h.warn).not.toHaveBeenCalled();
     expect(h.appended).toHaveLength(1);
     expect(h.appended[0]).toMatchObject({
       id: "fact-1",
@@ -642,6 +685,57 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
       subjectId: CHANNEL,
       data: { channelId: CHANNEL, messageId: MESSAGE },
     });
+    expect(h.fanned).toHaveLength(1);
+    // The message's own subject: the search-index reactor maps
+    // `channel_message` to the `messages` collection.
+    expect(h.fanned[0].payload).toMatchObject({
+      subjectType: "channel_message",
+      action: "created",
+      subjectId: MESSAGE,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      eventId: "fact-1",
+      durable: true,
+    });
+    // Every other reactor is skipped: no automation, webhook or fan-out.
+    expect(h.fanned[0].skip).toEqual([
+      "automation-trigger-match",
+      "stage-child-settle",
+      "webhook-delivery",
+    ]);
+    expect(h.settled[0]).toMatchObject({
+      complete: true,
+      delivered: ["search-index"],
+    });
+  });
+
+  it("a received message is indexed the same way", async () => {
+    h.rows.set("fact-1", messageRow("message.received"));
+    await dispatchOwed("fact-1");
+    expect(h.fanned.map((f) => f.payload.subjectId)).toEqual([MESSAGE]);
+  });
+
+  it("a retry that already indexed it reaches nothing more", async () => {
+    h.rows.set(
+      "fact-1",
+      messageRow("message.sent", undefined, {
+        eventId: "fact-1",
+        delivered: ["search-index"],
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended).toEqual([]);
+    expect(h.fanned[0].skip).toContain("search-index");
+    expect(h.settled[0]).toMatchObject({
+      complete: true,
+      delivered: ["search-index"],
+    });
+  });
+
+  it("a message fact with no message id reaches nothing (as any log fact)", async () => {
+    h.rows.set("fact-1", messageRow("message.sent", { channelId: CHANNEL }));
+    await dispatchOwed("fact-1");
+    expect(h.appended).toHaveLength(1);
     expect(h.fanned).toEqual([]);
   });
 
@@ -833,5 +927,154 @@ describe("SIGNAL delivery: merged per subject per minute, no events row", () => 
     // Every reactor: a signal is not a shadow.
     expect(h.fanned[0]!.skip).toEqual([]);
     expect(h.settled[0]).toMatchObject({ complete: true, eventId: null });
+  });
+});
+
+// ── plan c9b5b7ac D5a: an observation is one fact of a catalogued family ──────
+describe("an observation (a catalogued family: dev.*, ci.*)", () => {
+  const SUBJECT = "44444444-4444-4544-8444-444444444444";
+  const GRANT = {
+    scopes: [{ permissions: ["event.create"] }],
+    clientId: "app-1",
+  };
+  const CORRELATION = "55555555-5555-4555-8555-555555555555";
+
+  it("the families are the observation namespaces, derived from the catalog", () => {
+    const families = Object.values(
+      OperationalEventTypes as Record<string, { type: string; source: string }>
+    )
+      .filter((e) => e.type.endsWith(".*"))
+      .map((e) => [e.type, e.source]);
+    // Non-vacuous: one family per registered namespace, each the door's.
+    expect(families.sort()).toEqual(
+      [...OBSERVATION_NAMESPACES]
+        .map((ns) => [`${ns}.*`, `observation:${ns}`])
+        .sort()
+    );
+    for (const ns of OBSERVATION_NAMESPACES) {
+      expect(isObservationFactType(`${ns}.anything_reported`), ns).toBe(true);
+      expect(uncataloguedFactRefusal(`${ns}.anything_reported`), ns).toBeNull();
+    }
+    // A neighbouring word, a bare prefix, a first-party type: not a family's.
+    for (const t of [
+      "devious.commit",
+      "dev.",
+      "cix.run",
+      "entity.create.completed",
+    ])
+      expect(isObservationFactType(t), t).toBe(false);
+    expect(uncataloguedFactRefusal("devious.commit")).toMatch(
+      /not in the fact catalog/
+    );
+    // A family fact fans out: owed full, never log.
+    expect(deliveryMismatch("ci.finished", "full")).toBeNull();
+    expect(deliveryMismatch("ci.finished", "log")).toMatch(/fan-out fact/);
+  });
+
+  it("is owed under its own type, with its producer's context on the row", async () => {
+    const owed = await oweEvent({} as never, {
+      type: "dev.pr_merged",
+      subjectType: "observation",
+      action: "observed",
+      subjectId: SUBJECT,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      data: { repo: "Synap-core/backend", number: 12 },
+      columns: { correlationId: CORRELATION },
+      grant: GRANT,
+      triggerProducerUserId: "owner-1",
+      waitRef: "pr:synap-core/backend#12",
+      at: AT,
+      delivery: "full",
+    });
+    expect(owed.type).toBe("dev.pr_merged");
+    expect(h.inserted[0]).toMatchObject({
+      type: "dev.pr_merged",
+      subjectKey: `observation:${SUBJECT}`,
+      createdAt: AT,
+      payload: {
+        action: "observed",
+        delivery: "full",
+        columns: { correlationId: CORRELATION },
+        grant: GRANT,
+        triggerProducerUserId: "owner-1",
+        waitRef: "pr:synap-core/backend#12",
+      },
+    });
+    // A type under no family is refused whole, before anything is written.
+    h.inserted.length = 0;
+    await expect(
+      oweEvent({} as never, {
+        type: "devious.commit",
+        subjectType: "observation",
+        action: "observed",
+        subjectId: SUBJECT,
+        userId: "person-1",
+        data: {},
+        delivery: "full",
+      })
+    ).rejects.toThrow(/"devious\.commit" is not in the fact catalog/);
+    expect(h.inserted).toEqual([]);
+  });
+
+  it("is appended with its correlation id and fanned out AS an observation; a first-party fact is not", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({
+        type: "ci.finished",
+        subjectKey: `observation:${SUBJECT}`,
+        payload: {
+          subjectType: "observation",
+          subjectId: SUBJECT,
+          action: "observed",
+          data: { repo: "Synap-core/backend", status: "success" },
+          sessionId: null,
+          delivery: "full",
+          agentUserId: "agent-1",
+          columns: { correlationId: CORRELATION },
+          grant: GRANT,
+          triggerProducerUserId: "owner-1",
+          waitRef: "job:devbox-1",
+        },
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended[0]).toMatchObject({
+      id: "fact-1",
+      type: "ci.finished",
+      correlationId: CORRELATION,
+      agentUserId: "agent-1",
+    });
+    // When the pod HEARD of it: the delivery's own time, on the row only
+    // (a late delivery is still news for a change-feed cursor). The
+    // fan-out's data stays the owed data (the trigger's fingerprint).
+    expect(Date.parse(h.appended[0].data.ingestedAt)).toBeGreaterThanOrEqual(
+      Date.parse(AT.toISOString())
+    );
+    expect(h.fanned[0].payload.data).not.toHaveProperty("ingestedAt");
+    expect(h.fanned[0].payload).toMatchObject({
+      observationType: "ci.finished",
+      observationContext: {
+        agentUserId: "agent-1",
+        triggerProducerUserId: "owner-1",
+        grant: GRANT,
+        waitRef: "job:devbox-1",
+      },
+      eventId: "fact-1",
+      durable: true,
+    });
+
+    h.rows.clear();
+    h.appended.length = 0;
+    h.fanned.length = 0;
+    h.rows.set(
+      "fact-2",
+      stored({ id: "fact-2", payload: { delivery: "full" } })
+    );
+    await dispatchOwed("fact-2");
+    expect(h.appended[0]).not.toHaveProperty("correlationId");
+    expect(h.appended[0].data).not.toHaveProperty("ingestedAt");
+    expect(h.fanned[0].payload).not.toHaveProperty("observationType");
+    expect(h.fanned[0].payload).not.toHaveProperty("observationContext");
   });
 });

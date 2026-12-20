@@ -898,14 +898,16 @@ class SameKindCheck {
  * The SINGLE write door for identity signals: normalize + insert, skipping any
  * (type, value) already owned by another entity (onConflictDoNothing). All
  * signal writes route here so the stored form always matches what
- * `resolveIdentity` looks up.
+ * `resolveIdentity` looks up. Returns how many signals were NEW (inserted):
+ * a re-read that brought nothing new wrote nothing (Sources wave 9783abbc,
+ * defect 4: an unchanged sync write owes no event).
  */
 export async function registerIdentitySignals(
   db: Db,
   entityId: string,
   signals: IdentitySignal[],
   source = "resolve"
-): Promise<void> {
+): Promise<number> {
   const rows = signals
     .filter((s) => s && s.type && typeof s.value === "string" && s.value.trim())
     .map((s) => ({
@@ -914,6 +916,11 @@ export async function registerIdentitySignals(
       signalValue: normalizeIdentitySignal(s.type, s.value),
       source,
     }));
-  if (rows.length === 0) return;
-  await db.insert(entityIdentitySignals).values(rows).onConflictDoNothing();
+  if (rows.length === 0) return 0;
+  const inserted = await db
+    .insert(entityIdentitySignals)
+    .values(rows)
+    .onConflictDoNothing()
+    .returning({ id: entityIdentitySignals.id });
+  return inserted.length;
 }

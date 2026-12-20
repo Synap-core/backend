@@ -3573,6 +3573,8 @@ export function reasonToRung(reason: string): string {
       return "agent-set-off-automation";
     case PROPOSE_REASON.WITHDRAWS_PERSONS_ASK:
       return "withdraws-persons-ask";
+    case PROPOSE_REASON.RELEASES_BLOCKER_NOT_ITS_OWN:
+      return "releases-blocker-not-its-own";
     case PROPOSE_REASON.CRITERIA_CHANGE:
       return "criteria-change";
     case PROPOSE_REASON.POSSIBLE_DUPLICATE:
@@ -3585,6 +3587,8 @@ export function reasonToRung(reason: string): string {
       return "agent-structure-write";
     case PROPOSE_REASON.DESTRUCTIVE_HARD_FLOOR:
       return "destructive-actions-hard-floor";
+    case PROPOSE_REASON.IRREVERSIBLE_ACT:
+      return "irreversible-act";
     case PROPOSE_REASON.USER_OBSERVATION_INFERENCE:
       return "user-observation-inference";
     case PROPOSE_REASON.CAPABILITY_PROPOSE:

@@ -21,6 +21,7 @@ import { db } from "@synap/database";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
 import { captureGraphEventKeys } from "./capture-graph-policy.js";
+import { observationValidatedOnThisPod } from "../pod-purpose/pod-purpose.js";
 import {
   initialCreateStatusFloorOfSlug,
   type InitialStatusFloor,
@@ -106,6 +107,10 @@ export async function captureGraphMemberVerdict(
       key.subjectProfileSlug
         ? floors.get(key.subjectProfileSlug)
         : undefined;
+    // A team pod files every observation about a member for review (R4).
+    const subjectUoValidated = await observationValidatedOnThisPod(
+      key.subjectUoValidated
+    );
     const gov = await resolveAgentGovernanceDecision({
       db,
       agentUserId: input.agentUserId,
@@ -117,9 +122,7 @@ export async function captureGraphMemberVerdict(
       ...(key.subjectProfileSlug
         ? { subjectProfileSlug: key.subjectProfileSlug }
         : {}),
-      ...(key.subjectUoValidated !== undefined
-        ? { subjectUoValidated: key.subjectUoValidated }
-        : {}),
+      ...(subjectUoValidated !== undefined ? { subjectUoValidated } : {}),
       ...(lifecycleMove ? { lifecycleMove } : {}),
       // MCP is an agent WRITE door — prefer the agent's own metadata
       // autoApproveFor, falling back to the workspace override (chat-door rule).

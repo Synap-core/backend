@@ -58,6 +58,7 @@ import {
   db,
   and,
   eq,
+  users,
   or,
   inArray,
   links,
@@ -88,6 +89,8 @@ import {
   isServesPair,
   isWorkLinkType,
   normaliseDependencyRelation,
+  RELEASE_ON_KEY,
+  releaseOnOf,
   type DependencyEdge,
   type DependencyNodeRef,
   type DependencyNodeState,
@@ -102,9 +105,13 @@ import {
   checkLinkEndpointsVisible,
 } from "../../routers/hub-protocol/rest/link-endpoint-visibility.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
+import { isOwnSessionBookkeeping } from "@synap/database/agent-governance";
+import { readEvents } from "@synap/database/read-events";
 import {
   checkPermissionOrPropose,
   type IssuerTrust,
+  type SessionBlockerRelease,
 } from "../../utils/permission-check.js";
 import {
   commitLinkWrite,
@@ -113,7 +120,12 @@ import {
   releaseLinks,
   type LinkActor,
 } from "./links-service.js";
-import { bindBlockedByWait, endBlockedByWaits } from "./blocked-by-waits.js";
+import {
+  bindBlockedByWait,
+  endBlockedByWaits,
+  markClosedReleases,
+} from "./blocked-by-waits.js";
+import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import { linkProposalTitle } from "./link-proposal-title.js";
 import { ARM_NOT_A_DECISION, armOptionProblem } from "./arm-option.js";
@@ -176,6 +188,14 @@ export async function insertDependencyEdge(input: {
   if (!linkId) {
     await restampPrimaryMark(edge, input.metadata);
     await restampArmOption(edge, input.metadata);
+  } else if (releaseOnOf(input.metadata)) {
+    // Its BIRTH CHECK: a PR that merged (or closed) before the link was
+    // made is judged now, not at the 10-minute safety net (best-effort,
+    // never throws: the net finds it anyway).
+    await wakeWaits(
+      { subjects: [{ subjectType: "link", subjectId: linkId }] },
+      { eventId: null }
+    );
   }
   return { inserted: written.rows.length, ...(linkId ? { linkId } : {}) };
 }
@@ -729,6 +749,17 @@ export async function validateDependencyEdge(
       error: `${edge.linkType} links connect two units of work (session, entity or track)`,
     };
   }
+  // A PR release is the SESSION door's (`addSessionBlocker`): the owner
+  // session of the PR is the blocker. Never stored here unchecked.
+  if (action === "create" && metadata && RELEASE_ON_KEY in metadata) {
+    return {
+      ok: false,
+      reason: "invalid_pair",
+      httpStatus: 400,
+      error:
+        "releaseOn is set only on a session waiting on a session (synap_update_session addBlockedBySessionIds, or POST /links session → session).",
+    };
+  }
   if (edge.fromType === edge.toType && edge.fromId === edge.toId) {
     return {
       ok: false,
@@ -887,6 +918,149 @@ interface GovernedInput {
   issuer?: IssuerTrust;
 }
 
+/**
+ * THE predicate: is this removal a RELEASE of a waiting session's blocker?
+ * Yes when a SESSION's edge of a released type (`RELEASED_LINK_TYPES`:
+ * `blocked_by`, `replaces`) stops holding. Such a removal keeps its row,
+ * with who, when and why (L5), and changes only what that session waits on,
+ * so it is a write of the session (founder, round 2, 18 Dec 2026: an agent
+ * re-plans its own blockers): `checkPermissionOrPropose`
+ * `releasesSessionBlocker` reads it at every rung (the key's grant, the
+ * workspace role, the agent's capability limit and ladder). Any other type
+ * (`serves`, `advances`), or a non-session waiting end, is still a
+ * `link.delete` at every rung. The waiting end was already floored writable
+ * by the caller (`validateDependencyEdge`). Pure: {@link releaseCoverOf}
+ * reads what the cover needs.
+ */
+export function sessionBlockerRelease(
+  edge: Pick<DependencyEdgeInput, "fromType" | "fromId" | "linkType">,
+  action: "create" | "delete"
+): { sessionId: string } | null {
+  return action === "delete" &&
+    edge.fromType === "session" &&
+    RELEASED_LINK_TYPES.has(edge.linkType)
+    ? { sessionId: edge.fromId }
+    : null;
+}
+
+/** How far a link's create fact is looked for around the link's own birth. */
+const CREATE_FACT_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * Was this live edge set by an AGENT of `userId` (the acting one, or another
+ * agent the same person made), and is it NOT armed to release on a pull
+ * request? Read from the pod's records, never the caller: the agent is the
+ * one its `link.create.completed` fact names (the link row's `created_by` is
+ * the person an agent acts for), looked for around the link's own birth. A
+ * person's edge, a PR-armed one, or one whose fact is not found reads as not
+ * the agent's (fail closed: the release asks). No live edge: nothing to
+ * release, so nothing to ask (the door answers `absent`).
+ */
+async function blockerSetByOwnAgent(
+  edge: DependencyEdgeInput,
+  userId: string,
+  agentUserId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({
+      id: links.id,
+      createdAt: links.createdAt,
+      metadata: links.metadata,
+    })
+    .from(links)
+    .where(
+      and(
+        liveLinkWhere(),
+        eq(links.fromType, edge.fromType as never),
+        eq(links.fromId, edge.fromId),
+        eq(links.toType, edge.toType as never),
+        eq(links.toId, edge.toId),
+        eq(links.linkType, edge.linkType as never)
+      )
+    )
+    .limit(1);
+  if (!row) return true;
+  if (releaseOnOf(row.metadata)) return false;
+  const born = new Date(row.createdAt).getTime();
+  // THE events read door: its window is the link's own birth.
+  const [fact] = await readEvents(
+    {
+      types: ["link.create.completed"],
+      since: new Date(born - CREATE_FACT_WINDOW_MS),
+      until: new Date(born + CREATE_FACT_WINDOW_MS),
+    },
+    (ev) =>
+      db
+        .select({ agentUserId: ev.c.agentUserId })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, "link"),
+            eq(ev.c.subjectId, row.id)
+          )
+        )
+        .limit(1)
+  );
+  const setter = fact?.agentUserId ?? null;
+  if (!setter) return false;
+  if (setter === agentUserId) return true;
+  const [agent] = await db
+    .select({ createdBy: users.createdByUserId, userType: users.userType })
+    .from(users)
+    .where(eq(users.id, setter))
+    .limit(1);
+  return agent?.userType === "agent" && agent.createdBy === userId;
+}
+
+/**
+ * The release's cover for `checkPermissionOrPropose`, and whether an agent's
+ * release must ASK. The key's grant is checked where the session update door
+ * checks it (`sessionGrantWorkspaceId`: a project-only session counts in its
+ * project's spaces, else its own space, null, which a pinned key never
+ * covers). An agent applies a release on its own only when it re-plans ITS
+ * OWN blockers (founder, round 2; the lead's default, overridable): it is on
+ * the session's roster and the session is its person's
+ * (`isOwnSessionBookkeeping`), and the edge was set by an agent of that
+ * person, not by a person and not armed on a pull request
+ * ({@link blockerSetByOwnAgent}). Any other agent release is a proposal
+ * (`RELEASES_BLOCKER_NOT_ITS_OWN`), filed as `link/delete` with its reason,
+ * so its approval releases.
+ */
+async function releaseCoverOf(
+  input: GovernedInput,
+  sessionId: string
+): Promise<{ cover: SessionBlockerRelease; notItsOwn: boolean }> {
+  const [session] = await db
+    .select({
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+      metadata: focusSessions.metadata,
+    })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  const grantWorkspaceId = session
+    ? await sessionGrantWorkspaceId(session, {
+        subjectType: "focus_session",
+        action: "update",
+        data: { id: sessionId },
+      })
+    : null;
+  const cover = { sessionId, grantWorkspaceId };
+  const agentUserId = input.agentUserId;
+  if (!agentUserId) return { cover, notItsOwn: false };
+  const own =
+    (await isOwnSessionBookkeeping(db, {
+      userId: input.userId,
+      agentUserId,
+      subjectType: "focus_session",
+      action: "update",
+      subjectId: sessionId,
+    })) && (await blockerSetByOwnAgent(input.edge, input.userId, agentUserId));
+  return { cover, notItsOwn: !own };
+}
+
 async function gate(
   input: GovernedInput,
   action: "create" | "delete",
@@ -895,12 +1069,28 @@ async function gate(
   { go: true; receiptId?: string } | { go: false; result: GovernedLinkResult }
 > {
   if (input.approvedProposalId) return { go: true };
+  // A removal of a session's RELEASED link type is a release of that
+  // session's blocker: every rung judges it as the session's update (the one
+  // predicate). Any other removal is judged as the delete it is.
+  const release = sessionBlockerRelease(input.edge, action);
+  const covered = release
+    ? await releaseCoverOf(input, release.sessionId)
+    : null;
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
     agentUserId: input.agentUserId ?? undefined,
     workspaceId,
     subjectType: "link",
     action,
+    ...(covered ? { releasesSessionBlocker: covered.cover } : {}),
+    // An agent's release of a blocker that is not its own asks (rung 2.1,
+    // its own reason); a person's `deny` rule still refuses it first.
+    ...(covered?.notItsOwn
+      ? {
+          forcePropose: true,
+          forcedForMemberReason: "RELEASES_BLOCKER_NOT_ITS_OWN",
+        }
+      : {}),
     ...(input.issuer ? { issuer: input.issuer } : {}),
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.reasoning?.trim() ? { reasoning: input.reasoning.trim() } : {}),
@@ -1123,13 +1313,21 @@ export interface DependencyState {
 
 const refKey = (r: DependencyNodeRef) => `${r.kind}:${r.id}`;
 
-/** A stored `blocked_by` row as THE rule reads it: its arm option, no metadata. */
-function withArmOption<T extends { metadata: unknown }>(
+/**
+ * A stored `blocked_by` row as THE rule reads it: its arm option and the PR
+ * that releases it ({@link releaseOnOf}), no metadata.
+ */
+function asRuleEdge<T extends { metadata: unknown }>(
   row: T
-): Omit<T, "metadata"> & { option?: string } {
+): Omit<T, "metadata"> & { option?: string; releaseOn?: string } {
   const { metadata, ...edge } = row;
   const option = armOptionOf(metadata);
-  return option ? { ...edge, option } : edge;
+  const releaseOn = releaseOnOf(metadata);
+  return {
+    ...edge,
+    ...(option ? { option } : {}),
+    ...(releaseOn ? { releaseOn } : {}),
+  };
 }
 
 /**
@@ -1364,6 +1562,7 @@ export async function readDependencyState(
   const declaredRows = (
     await reader
       .select({
+        id: links.id,
         fromType: links.fromType,
         fromId: links.fromId,
         toType: links.toType,
@@ -1380,8 +1579,11 @@ export async function readDependencyState(
           eq(links.linkType, DEPENDENCY_LINK_TYPE)
         )
       )
-  ).map(withArmOption);
-  const edges: DependencyEdge[] = [...declaredRows];
+  ).map(asRuleEdge);
+  const edges: DependencyEdge[] = await markClosedReleases(
+    declaredRows,
+    reader
+  );
   const declared: DependencyNodeRef[] = declaredRows.map((r) => ({
     kind: r.toType as string,
     id: r.toId,
@@ -1462,7 +1664,7 @@ export async function readDependencyFacts(
   };
   const [declaredRows, dependentRows] = await Promise.all([
     db
-      .select({ ...cols, metadata: links.metadata })
+      .select({ ...cols, id: links.id, metadata: links.metadata })
       .from(links)
       .where(
         and(
@@ -1471,7 +1673,7 @@ export async function readDependencyFacts(
           eq(links.linkType, DEPENDENCY_LINK_TYPE)
         )
       )
-      .then((rows) => rows.map(withArmOption)),
+      .then((rows) => rows.map(asRuleEdge)),
     db
       .select(cols)
       .from(links)
@@ -1483,7 +1685,7 @@ export async function readDependencyFacts(
         )
       ),
   ]);
-  const edges: DependencyEdge[] = [...declaredRows];
+  const edges: DependencyEdge[] = await markClosedReleases(declaredRows, db);
 
   // Follow `replaces` INTO the blockers, bounded — the one-node read's helper.
   const blockers: DependencyNodeRef[] = declaredRows.map((r) => ({

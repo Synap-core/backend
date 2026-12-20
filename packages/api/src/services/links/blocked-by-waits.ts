@@ -41,9 +41,30 @@
  * Each of those is an ANSWER (`lost` or `not_yet`), never a throw: only a transient fault
  * throws, and the Wait stays waiting (the Waits contract).
  *
+ * A RELEASE WAKES THE DEPENDENT (wave "One wake door", D1a step 4): in the
+ * same transaction, a release here binds a `wake_session` Wait on an ACTIVE
+ * dependent session (`bindBlockerReleasedWake`, `session-wake-waits.ts`),
+ * so its holder learns what it was blocked by is done. A planned dependent
+ * keeps its status move (`wakePlannedSession`, the unblock reactor); a
+ * release by the dependent's own re-plan wakes nobody (it made it).
+ *
  * A link dropped by its dependent first ({@link endBlockedByWaits}, called by
  * the drop door in the same transaction) cancels its Wait: nothing is left
  * waiting on a blocker the dependent no longer waits on.
+ *
+ * A PR RELEASE (wave "One wake door", D6a). A link that carries `releaseOn`
+ * (`pr:<owner/name>#<n>`, the bridge's `Depends-On:`) binds its Wait on that
+ * PR instead (`until { moves: <pr>, to: "settles" }`): the blocker session
+ * ending does not release it, and THE rule reads it as holding while it is
+ * live (`deriveOpenBlockers`). When the Wait fires, the effect judges the
+ * fact that met it:
+ *   - the PR MERGED: the link is released, reason "dependency merged";
+ *   - it was CLOSED without merging: the link keeps holding, never silently
+ *     released, and its Wait ends `lost` with `closed_unmerged`: the
+ *     readers mark the edge dropped from that outcome
+ *     ({@link markClosedReleases}), so the dependent re-plans (drop the link,
+ *     or wait on the PR that retries it);
+ *   - its checks ended RED: `not_yet`, the Wait waits on for the merge.
  *
  * Not here: a backfill of the `blocked_by` links written before this release
  * (they read the same through the rule, delivered or not; a bulk release of
@@ -63,7 +84,11 @@ import {
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
 import { UNTIL_TO_ENDED } from "@synap-core/types/waits";
-import { DEPENDENCY_LINK_TYPE } from "@synap-core/types/connections";
+import {
+  DEPENDENCY_LINK_TYPE,
+  releaseOnOf,
+  type DependencyEdge,
+} from "@synap-core/types/connections";
 import type { TransitionSubjectType } from "@synap-core/types/lifecycle";
 import type {
   WaitEffectInTransaction,
@@ -78,11 +103,21 @@ import {
   readDependencyState,
   type DependencyReader,
 } from "./dependency-links.js";
+import { bindBlockerReleasedWake } from "../focus-sessions/session-wake-waits.js";
 
 const logger = createLogger({ module: "blocked-by-waits" });
 
 /** The `origin` of a `blocked_by` link's Wait. */
 export const BLOCKED_BY_WAIT_ORIGIN = "blocked_by";
+
+/** The reason a link released by its PR's merge keeps. */
+export const DEPENDENCY_MERGED_REASON = "dependency merged";
+
+/** How a PR-released link's Wait ends when its PR closed without merging. */
+export const CLOSED_UNMERGED = "closed_unmerged";
+
+/** The `to` a PR-released link's Wait waits on: merged, closed, or checks red. */
+const RELEASE_ON_TO = "settles";
 
 /**
  * The status subject a blocker's moves are logged under, per link endpoint
@@ -108,6 +143,8 @@ export interface BlockedByLink {
   toType: string;
   toId: string;
   workspaceId: string | null;
+  /** Its `releaseOn` (`releaseOnOf`), when its PR's merge releases it. */
+  metadata?: unknown;
 }
 
 /**
@@ -124,6 +161,7 @@ export async function bindBlockedByWait(
   if (link.linkType !== DEPENDENCY_LINK_TYPE) return "skipped";
   const blocker = BLOCKER_SUBJECT[link.toType];
   if (!blocker) return "skipped";
+  const releaseOn = releaseOnOf(link.metadata);
   let problem: unknown;
   try {
     // The door opens a SAVEPOINT on the caller's transaction: a refused or
@@ -134,7 +172,9 @@ export async function bindBlockedByWait(
         link.workspaceId && isUuid(link.workspaceId) ? link.workspaceId : null,
       subjectType: "link",
       subjectId: link.id,
-      until: { moves: `${blocker}:${link.toId}`, to: UNTIL_TO_ENDED },
+      until: releaseOn
+        ? { moves: releaseOn, to: RELEASE_ON_TO }
+        : { moves: `${blocker}:${link.toId}`, to: UNTIL_TO_ENDED },
       then: {
         kind: "release_link",
         target: { subjectType: "link", subjectId: link.id },
@@ -198,6 +238,48 @@ export async function endBlockedByWaits(
 }
 
 /**
+ * THE READ of a PR release that ended without one: each edge with a
+ * `releaseOn` whose OWN Wait (the newest `blocked_by` Wait on that link row)
+ * ended `lost` with {@link CLOSED_UNMERGED} comes back marked
+ * `releaseClosed` (the rule then reads it dropped). One read, for the
+ * PR-released edges only (none: no read), on `idx_waits_subject`
+ * (subject_type, subject_id): a link has one Wait per bind, so the read is
+ * bounded by the edges asked. A failed read THROWS, like every dependency
+ * read.
+ */
+export async function markClosedReleases<
+  E extends DependencyEdge & { id: string },
+>(edges: readonly E[], executor: DependencyReader): Promise<E[]> {
+  const ids = edges.filter((e) => e.releaseOn).map((e) => e.id);
+  if (ids.length === 0) return [...edges];
+  const rows = await executor
+    .select({
+      linkId: waits.subjectId,
+      outcomeCode: waits.outcomeCode,
+      createdAt: waits.createdAt,
+    })
+    .from(waits)
+    .where(
+      and(
+        eq(waits.subjectType, "link"),
+        inArray(waits.subjectId, ids),
+        eq(waits.origin, BLOCKED_BY_WAIT_ORIGIN)
+      )
+    );
+  // The edge's own Wait: the newest bound on that link row.
+  const own = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) {
+    const seen = own.get(r.linkId);
+    if (!seen || r.createdAt > seen.createdAt) own.set(r.linkId, r);
+  }
+  return edges.map((e) =>
+    own.get(e.id)?.outcomeCode === CLOSED_UNMERGED
+      ? { ...e, releaseClosed: true }
+      : e
+  );
+}
+
+/**
  * Why the edge still holds its dependent after its blocker ended, by THE
  * rule (`readDependencyState`, replacements and arms included), or null when
  * it no longer does (the blocker delivered).
@@ -230,9 +312,35 @@ async function stillHolds(
  */
 export const releaseLinkWaitEffect: WaitEffectInTransaction = {
   origins: [BLOCKED_BY_WAIT_ORIGIN],
-  async apply(tx, { wait, target, met, cause }): Promise<WaitEffectResult> {
+  async apply(
+    tx,
+    { wait, target, met, cause, now }
+  ): Promise<WaitEffectResult> {
     // No lapse is declared; a lapse would never release.
     if (!met) return { status: "lost", outcomeCode: "no_lapse" };
+    const release = async (
+      link: {
+        id: string;
+        fromType: string;
+        fromId: string;
+        toType: string;
+        toId: string;
+      },
+      reason: string
+    ): Promise<WaitEffectResult> => {
+      const write = await releaseLinks(
+        tx as unknown as LinkTransaction,
+        { ids: [link.id] },
+        { actor: { userId: wait.userId }, reason, cause }
+      );
+      if (write.rows.length === 0) {
+        return { status: "lost", outcomeCode: "released_already" };
+      }
+      // Its dependent's holder is woken (wave "One wake door"): the wake's
+      // Wait commits with the release, or neither does.
+      await bindBlockerReleasedWake(tx, link, { reason, cause, now });
+      return { status: "applied", afterCommit: write.afterCommit };
+    };
     if (target.subjectType !== "link") {
       return { status: "lost", outcomeCode: "not_a_link" };
     }
@@ -246,6 +354,7 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
         fromId: links.fromId,
         toType: links.toType,
         toId: links.toId,
+        metadata: links.metadata,
       })
       .from(links)
       .where(and(eq(links.id, target.subjectId), liveLinkWhere()))
@@ -253,6 +362,21 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
     if (!row) return { status: "lost", outcomeCode: "not_live" };
     if (row.linkType !== DEPENDENCY_LINK_TYPE) {
       return { status: "lost", outcomeCode: "not_a_dependency" };
+    }
+    if (releaseOnOf(row.metadata)) {
+      // Its PR settled: merged releases it; closed unmerged keeps it held
+      // and says so (the Wait's outcome); checks red waits on for the merge.
+      // CLOSED IS TERMINAL: `lost` ends this Wait for good, so a PR reopened
+      // and merged later does NOT release the link (nothing waits on it any
+      // more). The dependent re-plans: drop the link, or drop and add it
+      // again with the PR (a new link, a new Wait). Pinned by
+      // blocked-by-release.pglite.test.ts.
+      const end = met.by === "fact" ? met.settled.by : null;
+      if (end === "closed") {
+        return { status: "lost", outcomeCode: CLOSED_UNMERGED };
+      }
+      if (end !== "merged") return { status: "not_yet", outcomeCode: "open" };
+      return release(row, DEPENDENCY_MERGED_REASON);
     }
     const holds = await stillHolds(
       row,
@@ -264,19 +388,9 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
     }
     // Ended undelivered, or open again: the link holds and its Wait waits on.
     if (holds) return { status: "not_yet", outcomeCode: holds };
-    const write = await releaseLinks(
-      tx as unknown as LinkTransaction,
-      { ids: [row.id] },
-      {
-        actor: { userId: wait.userId },
-        reason:
-          DELIVERED_REASON[row.toType] ?? "The blocker it waited on delivered",
-        cause,
-      }
+    return release(
+      row,
+      DELIVERED_REASON[row.toType] ?? "The blocker it waited on delivered"
     );
-    if (write.rows.length === 0) {
-      return { status: "lost", outcomeCode: "released_already" };
-    }
-    return { status: "applied", afterCommit: write.afterCommit };
   },
 };

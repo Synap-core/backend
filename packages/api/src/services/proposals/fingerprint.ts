@@ -343,6 +343,8 @@ type TitleReadingRow = ProposalFingerprintInput &
 const ATTENTION_FLOOR_KEYS = [
   "ADMIN",
   "DESTRUCTIVE_HARD_FLOOR",
+  // A send outside, a payment, a publish or a delete for good (act types).
+  "IRREVERSIBLE_ACT",
   "AGENT_OWNED_DESTRUCTIVE",
   "SCOPE_IDENTITY_CHANGE",
   // Filing records into a project: exposes them to its members.
@@ -351,6 +353,8 @@ const ATTENTION_FLOOR_KEYS = [
   "AGENT_SET_OFF_AUTOMATION",
   // An agent withdrawing a step that waits on the person.
   "WITHDRAWS_PERSONS_ASK",
+  // An agent releasing a blocker it did not set (a person's or a PR's wait).
+  "RELEASES_BLOCKER_NOT_ITS_OWN",
   // An agent rewriting the criteria its own work is graded against.
   "CRITERIA_CHANGE",
   // A possible twin of a record or a pending proposal: a person decides.

@@ -246,7 +246,7 @@ import {
   suggestDocumentPatch,
 } from "./apply-document-patch.js";
 import { undoDocumentEdit } from "./undo-document-edit.js";
-import { claimDocumentRevision, db } from "@synap/database";
+import { claimDocumentRevision, db, runWithGrant } from "@synap/database";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -604,6 +604,28 @@ describe("applyApprovedDocumentPatch — the approval half", () => {
     const after = await row(id);
     expect(after.content).toBe(before.content);
     expect(after.content_revision).toBe(before.content_revision);
+  });
+
+  it("the pod's own words (a system author) are kept at approval, inside a key's request too", async () => {
+    const id = await newDocument();
+    const proposal = await proposalFor(id, [
+      { op: "replace_text", old: "on Friday", new: "on Monday" },
+    ]);
+    const block = ':::synap-ask\n{"mode":"confirm","prompt":"Go?"}\n:::';
+    const pods = {
+      targetId: id,
+      agentUserId: null,
+      data: {
+        ...proposal.data,
+        systemAuthor: "pod",
+        ops: [{ op: "append", body: block }],
+      },
+    };
+    const KEY = { scopes: [{ permissions: ["*"] }], clientId: null } as never;
+    await runWithGrant(KEY, () =>
+      applyApprovedDocumentPatch(pods as never, USER)
+    );
+    expect((await row(id)).content).toContain(block);
   });
 });
 
@@ -1908,5 +1930,135 @@ describe("applyDocumentPatch — an agent's question DEFINITION is materialized"
     } as never);
     expect(h.askSlots).toEqual([]);
     expect(h.previews).toBe(0);
+  });
+
+  // Document 7684aee5 (15 Dec 2026): an agent wrote eleven asks with their
+  // JSON BARE (no ```json fence, the ask's fields at the top). The scanner
+  // saw no definition, so the door neither filed nor refused them.
+  const BARE = [
+    ":::synap-ask",
+    '{"mode":"choose","prompt":"A1: where?","options":[{"label":"Nowhere","value":"none","recommended":true}]}',
+    ":::",
+  ].join("\n");
+
+  it("an agent's ask with its JSON written bare is refused with the fix, nothing written, no slot", async () => {
+    const id = await newDocument();
+    h.agentAutoApply = true;
+    await expect(
+      asAgent(id, { ops: [{ op: "append", body: BARE }] })
+    ).rejects.toThrow(/not in a ```json block/);
+    expect((await row(id)).content).toBe(BODY);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an agent's edit that does not touch the bare asks already stored still applies", async () => {
+    const id = await newDocument(`${BODY}\n${BARE}\n`);
+    h.agentAutoApply = true;
+    const res = await asAgent(id, {
+      ops: [{ op: "replace_text", old: "on Friday", new: "on Monday" }],
+    });
+    expect(res.status).toBe("applied");
+    const { content } = await row(id);
+    expect(content).toContain("on Monday");
+    expect(content).toContain(BARE);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("a whole-text resend that leaves the stored bare asks byte-identical goes through (filed, then approved); one that adds or changes one is refused", async () => {
+    const stored = `${BODY}\n${BARE}\n`;
+    const id = await newDocument(stored);
+    const resend = stored.replace("on Friday", "on Monday");
+    const whole = async (content: string) =>
+      asAgent(id, {
+        baseRevision: (await row(id)).content_revision,
+        ops: [{ op: "replace_all", content }],
+      });
+    // An agent's replace_all is always a proposal: filed, not refused.
+    const res = await whole(resend);
+    expect(res.status).toBe("proposed");
+    const data = h.gate[h.gate.length - 1]!.data;
+    // …and its approval writes it, the unchanged block kept (the approval guard).
+    await applyApprovedDocumentPatch(
+      { targetId: id, agentUserId: AGENT, data } as never,
+      USER
+    );
+    const written = (await row(id)).content;
+    expect(written).toContain("on Monday");
+    expect(written).toContain(BARE);
+    // Adds a second copy: refused before anything is filed.
+    await expect(whole(`${written}\n${BARE}\n`)).rejects.toThrow(
+      /not in a ```json block/
+    );
+    // Changes the stored one: refused.
+    await expect(whole(written.replace("A1: where?", "A1?"))).rejects.toThrow(
+      /not in a ```json block/
+    );
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an unattributed key (no agent, not an app sign-in): its bare op and its definition are refused before the gate; an app sign-in keeps its bytes", async () => {
+    const FULL = [{ permissions: ["*"] }];
+    const asKey = (clientId: string | null, body: string, id: string) =>
+      runWithGrant({ scopes: FULL, clientId } as never, () =>
+        applyDocumentPatch({
+          userId: USER,
+          documentId: id,
+          baseRevision: 1,
+          ops: [{ op: "append", body }],
+        })
+      );
+    const id = await newDocument();
+    const gateCalls = h.gate.length;
+    await expect(asKey(null, BARE, id)).rejects.toThrow(
+      /acts as no agent.*not in a ```json block/
+    );
+    await expect(asKey(null, DEFINITION, id)).rejects.toThrow(
+      /only an agent key/
+    );
+    expect(h.gate.length).toBe(gateCalls);
+    expect((await row(id)).content).toBe(BODY);
+    const res = await asKey("app_test", BARE, id);
+    expect(res.status).toBe("applied");
+    expect((await row(id)).content).toContain(BARE);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an unclosed stored ask does not strand the document: a whole-text edit below it goes through", async () => {
+    const open = BARE.replace(/\n:::$/, "");
+    const id = await newDocument(`${BODY}\n${open}\n\nWe ship it.`);
+    const content = (await row(id)).content;
+    const res = await asAgent(id, {
+      baseRevision: 1,
+      ops: [{ op: "replace_all", content: content.replace("ship it", "ship") }],
+    });
+    expect(res.status).toBe("proposed");
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an edit that uncovers a stored definition (removes the comment around it) is judged: refused", async () => {
+    const id = await newDocument(`${BODY}\n<!--\n${DEFINITION}\n-->\n`);
+    h.agentAutoApply = true;
+    await expect(
+      asAgent(id, {
+        ops: [
+          { op: "replace_text", old: "<!--\n", new: "" },
+          { op: "replace_text", old: "\n-->", new: "" },
+        ],
+      })
+    ).rejects.toThrow(/makes a question block visible/);
+    expect((await row(id)).content).toContain("<!--");
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("a person's write of the same bare ask is stored as written", async () => {
+    const id = await newDocument();
+    const res = await applyDocumentPatch({
+      userId: USER,
+      documentId: id,
+      baseRevision: 1,
+      ops: [{ op: "append", body: BARE }],
+    });
+    expect(res.status).toBe("applied");
+    expect((await row(id)).content).toContain(BARE);
   });
 });

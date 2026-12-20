@@ -75,6 +75,7 @@ import * as schema from "@synap/database/schema";
 import { db, focusSessions, eq } from "@synap/database";
 import { projectContinuationPacket } from "../continuation-packet.js";
 import { ROOM_TEXT_CAP } from "../room-messages.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const OWNER = "user-owner";
 const OTHER = "user-other"; // another person, with no access to OWNER's rooms
@@ -245,6 +246,8 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, user_type) values ($1, 'human'), ($2, 'human'), ($3, 'agent')`,
     [OWNER, OTHER, AGENT]
@@ -633,8 +636,8 @@ describe("continuation packet — live", () => {
     );
     const endedAt = minutesAgo(3);
     await q(
-      `insert into session_runners (session_id, client_key, process_key, user_id, harness, conversation_id, state, state_since, state_reported_at, exit_code, verdict, first_seen_at, last_seen_at)
-       values ($1, $2, 'mac:9:1761600000000', $3, '', '', 'ended', $4, $4, '0', 'blocked', $5, $4)`,
+      `insert into session_runners (session_id, client_key, process_key, user_id, harness, conversation_id, state, state_since, state_reported_at, exit_code, verdict, verdict_reason, first_seen_at, last_seen_at)
+       values ($1, $2, 'mac:9:1761600000000', $3, '', '', 'ended', $4, $4, '0', 'blocked', 'a writable sandbox is needed', $5, $4)`,
       [
         sid,
         `key:${randomUUID()}`,
@@ -653,6 +656,8 @@ describe("continuation packet — live", () => {
       // The key of its words, resolved by the reader in its own language.
       labelKey: "run_blocked",
       verdict: "blocked",
+      // The run's own reason (0537): "Ended: blocked (<reason>)" in its words.
+      reason: "a writable sandbox is needed",
       exitCode: "0",
       at: endedAt.toISOString(),
     });

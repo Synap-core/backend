@@ -148,7 +148,4 @@ export function decodePending(raw: string | null, now: Date): Plan | null {
 }
 
 export const SETTINGS_PATH = "/backups/settings";
-export const REAUTH_HREF = `/login?refresh=1&return=${encodeURIComponent(
-  SETTINGS_PATH
-)}`;
 export const ADD_PLACE_HREF = "/backups/destinations/new";

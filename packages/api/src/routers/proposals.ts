@@ -20,6 +20,7 @@ import {
 } from "@synap-core/types/presence";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { readLatestApprovalRun } from "../services/proposals/approval-runs.js";
+import { leanListRow } from "../services/proposals/list-lean.js";
 import {
   allowVerbWithoutReview,
   assertMayAllowVerbWithoutReview,
@@ -152,6 +153,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import { documentsRouter } from "./documents.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { dispatchProposalMoves } from "../services/proposals/dispatch-proposal-moves.js";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import {
   collapseProposalsToClusters,
@@ -623,6 +625,7 @@ export async function withdrawOwnProposal(
   // the door's default (the reviewer, else the request's acting agent)
   // then stamped `ended.by: person` for an agent's withdrawal.
   const actor = workUnitActorOf(userId, actingAgentUserId);
+  const movedSince = new Date(Date.now() - 60_000);
   const withdrawn = await transitionProposal(db, {
     to: ProposalStatus.WITHDRAWN,
     // The status it was read and authorized in: a proposal decided, or
@@ -656,6 +659,9 @@ export async function withdrawOwnProposal(
         "This proposal was decided while you were withdrawing it, so it was left as it is.",
     });
   }
+  // Committed (the move ran on the pod's db, outside any transaction): its
+  // owed transition is delivered now, not at the sweeper's next pass.
+  await dispatchProposalMoves([proposalId], movedSince);
 
   // WITHDRAWN is terminal — so no reject can ever follow to clean up
   // after it. A staged source blob left here is orphaned
@@ -1082,6 +1088,14 @@ export const proposalsRouter = router({
          * past a scan that filled no page. Every row also carries `package`.
          */
         package: z.enum(REVIEW_PACKAGES).optional(),
+        /**
+         * `lean` (default): a proposal past the list bound leaves out its
+         * stored operations and its review graph's links, marked
+         * (`listDetail: "lean"`, `listOmitted`): its review reads it whole
+         * through `get` (`services/proposals/list-lean.ts`). `full`: every
+         * row whole.
+         */
+        detail: z.enum(["lean", "full"]).optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1327,7 +1341,9 @@ export const proposalsRouter = router({
             roster: rosterReadFor(ctx),
           })
         : null;
-      const itemsWithPermission = items.map((it) => {
+      const itemsWithPermission = items.map((full) => {
+        // A list row leaves out what grows without bound (lean by default).
+        const it = leanListRow(full, { whole: input.detail === "full" });
         const verdict = reviewVerdicts.get(it.id);
         const viewerCanReview = verdict?.viewerCanReview ?? false;
         const viewerCanReviewReason =
@@ -1339,7 +1355,8 @@ export const proposalsRouter = router({
           viewerCanReview,
           viewerCanReviewReason,
           revertable,
-          package: reviewPackageOfRow(it),
+          // Read on the whole row: a package can be decided by its writes.
+          package: reviewPackageOfRow(full),
           ...(needsYouClass ? { needsYouClass } : {}),
         };
       });

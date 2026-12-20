@@ -296,6 +296,36 @@ describe("chat:message reaches webhooks only on opt-in (decision 712468b1)", () 
   });
 });
 
+describe("chat:stream and ai:step reach webhooks only on opt-in (founder, 18 Dec)", () => {
+  it.each(["chat:stream", "ai:step"])(
+    "a catch-all subscription never gets %s; one that lists it does",
+    async (event) => {
+      h.channelReaders.set("chan-a", ["user-a", "user-b"]);
+      // sub-a: a legacy catch-all (no types listed); sub-b lists the type.
+      h.subs[1]!.eventTypes = [event];
+      emitChatEvent({
+        event,
+        data: { channelId: "chan-a", chunk: "partial answer" },
+        channelId: "chan-a",
+        userId: "user-a",
+      });
+      await settle();
+      expect(deliveredUrls()).toEqual([B_URL]);
+
+      // Non-vacuity: the same catch-all still receives an ordinary event.
+      h.fetch.mockClear();
+      h.entityReaders.set("ent-a", ["user-a"]);
+      await deliverWebhooksForEvent(
+        "entity.update.completed",
+        { entityId: "ent-a" },
+        { kind: "entity", entityId: "ent-a" }
+      );
+      await drainQueue();
+      expect(deliveredUrls()).toEqual([A_URL]);
+    }
+  );
+});
+
 describe("webhook delivery goes through the ONE door, with retries", () => {
   it("the API enqueues one job per allowed subscription — it never POSTs itself", async () => {
     h.channelReaders.set("chan-a", ["user-a"]);

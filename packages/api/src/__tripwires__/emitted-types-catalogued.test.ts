@@ -134,8 +134,8 @@ const UNRESOLVED_CEILING: Record<string, number> = {
   auditLog: 14,
   createUnifiedEvent: 3,
   logEvent: 1,
-  createSynapEvent: 5,
-  "event.append": 16,
+  createSynapEvent: 4,
+  "event.append": 15,
   "insert(events)": 3,
   // Every owe site names its subject and verb (a literal or a constant): the
   // door's own delegation (`oweEvent` → `oweEvents`) is in `EXEMPT_SITES`.
@@ -172,6 +172,15 @@ const EXEMPT_SITES: ReadonlyArray<{
     door: "oweEvent",
     file: "packages/events/src/owed-events.ts",
     fn: "oweAndDispatch",
+  },
+  // The observation door's one owe site (plan c9b5b7ac D5a): its type is one
+  // fact of a catalogued observation FAMILY (`dev.*`, `ci.*`), an open set
+  // the door validated (`ObservationTypeSchema`); the owe door takes it only
+  // under a family entry (`isObservationFactType`, the P2b floor).
+  {
+    door: "oweEvent",
+    file: "packages/api/src/services/observations/record-observation.ts",
+    fn: "oweObservation",
   },
 ];
 type ExemptSite = (typeof EXEMPT_SITES)[number];
@@ -776,6 +785,35 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     expect(
       wrong,
       `"${type}" must be owed with delivery ${catalogDelivery(type as string).join(" or ")} (its catalog entry's reach and class). Sites: ${wrong.map((w) => `${w.where} (${w.delivery})`).join(", ")}`
+    ).toEqual([]);
+  });
+
+  // P2b (the owe door REFUSES an uncatalogued type, events
+  // `owed-events.ts` `uncataloguedFactRefusal`): the proof that no site in
+  // the source is refused at run time. Every fact given to `oweEvent`,
+  // `oweEvents` or `oweAndDispatch` names a catalogued type, and no owe site
+  // passes one this scan cannot read (bar the door's own delegations,
+  // `EXEMPT_SITES`): a variable type would reach the refusal unproven.
+  it("P2b: every type owed at the durable door is catalogued, and every owe site is read", () => {
+    // Non-vacuous: today's owe sites name well over 15 types (sessions,
+    // links, goals, messages, sync progress); a broken owe pass finds none.
+    expect(result.owed.size).toBeGreaterThan(15);
+    expect(result.owed.has("link.release.completed")).toBe(true);
+    expect(result.owed.has("message.sent")).toBe(true);
+    const uncatalogued = [...result.owed.entries()]
+      .filter(([t]) => !CATALOG_BY_TYPE.has(t))
+      .map(([t, sites]) => `${t} (${sites.map((s) => s.where).join(", ")})`);
+    expect(
+      uncatalogued,
+      "the owe door refuses these at run time: catalogue each in packages/events/src/event-types.ts (or logged-event-types.ts) before owing it"
+    ).toEqual([]);
+    const unread = [
+      ...(result.unresolved.get("oweEvent") ?? []),
+      ...(result.unresolved.get("oweEvent(log)") ?? []),
+    ];
+    expect(
+      unread,
+      "an owe site whose type this scan cannot read is a type the door may refuse unproven: name its subjectType and action (or type) as literals or UPPER_CASE constants"
     ).toEqual([]);
   });
 

@@ -39,7 +39,10 @@ import {
 } from "@synap-core/types/renderables";
 import {
   parseDeclaredReads,
+  RENDERER_BUNDLE_DECLARED_READS_MAX,
   parseDeclaredWrites,
+  readsNamedInSource,
+  withReadsNamedInSource,
   type CellBridgeDeclaredReads,
   type CellBridgeDeclaredWrites,
 } from "@synap-core/types/cell-bridge";
@@ -459,12 +462,18 @@ export interface DefineCellInput {
    * The reads this cell's frame DECLARES (`CellBridgeDeclaredReads`): a
    * subset of `CELL_BRIDGE_READ_OPS`, checked here (a `CellDefinitionError`
    * when it is not) and enforced by the server's frame read door. Same
-   * omit-is-silence rule as `viewTypes`: undefined on an upsert of an
-   * EXISTING row leaves the stored declaration untouched; `null` clears it
-   * (back to undeclared).
+   * A row never stays undeclared (the read door refuses every read of a
+   * cell that declares nothing, finding e8258461): `null` restates it from
+   * the source (`readsNamedInSource`: the read ops the source names); omitted
+   * keeps the stored declaration whole and adds the ops the new source names
+   * that it lacks (`withReadsNamedInSource`), the source's ops on a new row.
    */
   reads?: CellBridgeDeclaredReads | null;
-  /** The writes it declares (`CellBridgeDeclaredWrites`); same rules as `reads`. */
+  /**
+   * The writes it declares (`CellBridgeDeclaredWrites`), checked the same
+   * way. Omit-is-silence: undefined on an upsert of an existing row leaves
+   * the stored declaration untouched; `null` clears it.
+   */
   writes?: CellBridgeDeclaredWrites | null;
   /**
    * `true`: `writes` may hold a LIVE op (`document.room`, the frame joins its
@@ -474,6 +483,14 @@ export interface DefineCellInput {
    * live op. Never taken from a request body.
    */
   liveRoomAllowed?: true;
+  /**
+   * `true`: `reads` is a renderer bundle's declaration (the read ops its
+   * cells and kit call, `bundleDeclaredReads`), held to the read ceiling's
+   * size (`RENDERER_BUNDLE_DECLARED_READS_MAX`), not to the 50 of a
+   * hand-written one (`CELL_BRIDGE_DECLARED_MAX`; finding cc552a04). Only
+   * `installRendererBundle` sets it. Never taken from a request body.
+   */
+  bundleReads?: true;
   /**
    * `"installed"`: a PERSON approved installing this content (the install
    * doors: `installMarketplaceCell` for Hub `POST /cells/install` and its
@@ -520,6 +537,49 @@ function declaredOrRefuse<T>(
   const parsed = parse(raw);
   if (!parsed.ok) throw new CellDefinitionError(parsed.error);
   return parsed.value;
+}
+
+/**
+ * The reads a cell row holds once written: always a declaration, never NULL
+ * (the frame read door refuses every read of a cell that declares nothing,
+ * finding e8258461). Stated by the writer: checked against the ceiling.
+ * `null`: restated from the source. Omitted: the stored declaration kept
+ * whole plus the read ops the new source names that it lacks (the source's
+ * ops for a new row). What is derived is checked like a stated list (at most
+ * `CELL_BRIDGE_DECLARED_MAX` entries).
+ */
+async function readsAsWritten(
+  input: DefineCellInput,
+  typeKey: string,
+  workspaceId: string | null,
+  db: DbOrTx
+): Promise<CellBridgeDeclaredReads> {
+  const parseReads = (raw: unknown) =>
+    parseDeclaredReads(
+      raw,
+      input.bundleReads ? { max: RENDERER_BUNDLE_DECLARED_READS_MAX } : {}
+    );
+  const stated = declaredOrRefuse(input.reads, parseReads);
+  if (stated) return stated;
+  if (stated === null) return readsNamedInSource(input.rendererSource);
+  const [row] = await db
+    .select({ reads: widgetDefinitions.reads })
+    .from(widgetDefinitions)
+    .where(
+      and(
+        eq(widgetDefinitions.typeKey, typeKey),
+        workspaceId
+          ? eq(widgetDefinitions.workspaceId, workspaceId)
+          : isNull(widgetDefinitions.workspaceId)
+      )
+    )
+    .limit(1);
+  return (
+    declaredOrRefuse(
+      withReadsNamedInSource(row?.reads ?? null, input.rendererSource),
+      parseReads
+    ) ?? []
+  );
 }
 
 /** Normalize a declared string list: trimmed non-empty entries, deduped; `[]` → null. */
@@ -691,13 +751,14 @@ async function writeCell(
   const viewTypes = normalizeStringList(input.viewTypes);
   const externalHosts = normalizeStringList(input.externalHosts);
   // Declared reads / writes: refused here when outside the ceiling, whichever
-  // door came in. Omit-is-silence on update, like `viewTypes`.
-  const reads = declaredOrRefuse(input.reads, parseDeclaredReads);
+  // door came in. Reads are always written (`readsAsWritten`); writes are
+  // omit-is-silence on update, like `viewTypes`.
+  const reads = await readsAsWritten(input, typeKey, workspaceId, db);
   const writes = declaredOrRefuse(input.writes, (raw) =>
     parseDeclaredWrites(raw, { liveOps: input.liveRoomAllowed === true })
   );
   const declaredUpdate = {
-    ...(reads === undefined ? {} : { reads }),
+    reads,
     ...(writes === undefined ? {} : { writes }),
   };
 
@@ -919,7 +980,7 @@ async function writeCell(
     isActive: true,
     status: "active" as const,
     trustLevel: input.trustLevel ?? ("generated" as const),
-    reads: reads ?? null,
+    reads,
     writes: writes ?? null,
     viewRendererViewTypes: viewTypes ?? null,
     // INSERT branch: omitted ⇒ NULL ⇒ the frame reaches no external origin.

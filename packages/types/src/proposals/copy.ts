@@ -75,6 +75,9 @@ export const en = {
   // A workspace template's install request (`./readings/market-install.ts`):
   // the space it makes, by the template's name ("Install the Finance space").
   "proposals.reading.install.space": "Install the {name} space",
+  // A document release an agent asks for (`document/release`): the version
+  // becomes the document's next release once a person approves.
+  "proposals.reading.release.heading": 'Release a version of "{name}"',
   // MOVED SINCE (founder, 4 Dec 2026): the thing moved after the move was
   // asked. Forward along its steps, approving still moves it, from now;
   // otherwise the line says why it cannot and what the person can do.
@@ -230,6 +233,9 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.toolRun.heading": "{action} · {tool}",
   "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
   "proposals.reading.install.space": "Installer l’espace {name}",
+  // "release" is "version publiée" in French (founder decision).
+  "proposals.reading.release.heading":
+    "Publier une version de «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":

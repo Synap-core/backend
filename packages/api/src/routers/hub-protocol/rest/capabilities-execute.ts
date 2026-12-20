@@ -25,7 +25,6 @@
  * operator write ("AI mutations → checkPermissionOrPropose" holds here too).
  */
 
-import { guardedHubWrite } from "../_middleware/guarded-write.js";
 import { z } from "@hono/zod-openapi";
 
 import { jsonGoverned } from "../proposal-response.js";
@@ -150,31 +149,165 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
       404: { description: "Capability/skill not found", schema: ErrorSchema },
       424: {
         description:
-          "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
+          "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target), or a provider-side setup (`code: PROVIDER_SETUP`, the provider's own `setupUrl` when it named one). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
         schema: ErrorSchema,
       },
       429: {
         description:
-          "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds.",
+          "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds. Or the provider asked to wait (`code: RATE_LIMITED`, `retryAt` when it named a time).",
         schema: ErrorSchema,
       },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
 
-  app.post(
-    "/capabilities/execute",
-    guardedHubWrite("/capabilities/execute", async (c) => {
-      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+  app.post("/capabilities/execute", async (c) => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.write required" },
+        403
+      );
+    }
+
+    let raw: unknown;
+    try {
+      raw = await c.req.json();
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Invalid request body" },
+        400
+      );
+    }
+
+    // A pod app (a key the grant fence bounds) asks for an INTENT action and
+    // nothing else: the action is resolved, its input checked and mapped
+    // onto the verb's parameters here (`capabilities-intent.ts`), then it
+    // runs through the same core below. Any other body is refused for it.
+    // Any other key asks for one by sending its `actionId` (an agent
+    // drafting for the person); a raw body never carries one.
+    const asIntent =
+      takesIntentForm() ||
+      (typeof raw === "object" && raw !== null && "actionId" in raw);
+    let body: z.infer<typeof ExecuteCapabilityRequestSchema>;
+    let intentRequest: IntentRequestRecord | null = null;
+    let lens: { userId: string; workspaceId: string | null };
+    if (asIntent) {
+      const ask = IntentRunRequestSchema.safeParse(raw);
+      if (!ask.success) {
         return c.json(
-          { error: "Insufficient scope: hub-protocol.write required" },
-          403
+          {
+            error: takesIntentForm()
+              ? "This key may only ask for an intent action: { workspaceId, intent, actionId, input, idempotencyKey? }."
+              : "An intent action is asked for as { workspaceId, intent, actionId, input, idempotencyKey? }.",
+            code: "INVALID_REQUEST",
+            issues: ask.error.issues.map((i) => ({
+              path: i.path.join("."),
+              message: i.message,
+            })),
+          },
+          400
         );
       }
-
-      let raw: unknown;
+      const admitted = await admitIntent(
+        c,
+        ask.data.workspaceId,
+        ask.data.intent
+      );
+      if (!admitted.ok) return c.json(admitted.body, admitted.status);
+      let resolved: Awaited<ReturnType<typeof resolveIntentRun>>;
       try {
-        raw = await c.req.json();
+        resolved = await resolveIntentRun(
+          {
+            userId: admitted.userId,
+            workspaceId: admitted.workspaceId,
+            agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
+          },
+          ask.data
+        );
+      } catch (err) {
+        logger.error({ err }, "POST /capabilities/execute (intent) failed");
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err)
+        );
+      }
+      switch (resolved.kind) {
+        case "unknown_intent":
+          return c.json(
+            { error: "Unknown intent.", code: "UNKNOWN_INTENT" },
+            400
+          );
+        case "not_found":
+          return c.json(
+            {
+              error:
+                "No such action for this intent here: list them again (GET /capabilities/actions).",
+              code: "ACTION_NOT_FOUND",
+            },
+            404
+          );
+        case "intent_mismatch":
+          return c.json(
+            {
+              error: `This action does not serve "${ask.data.intent}".`,
+              code: "INTENT_MISMATCH",
+            },
+            403
+          );
+        case "invalid_input":
+          return c.json(
+            {
+              error: "The input does not match what this action accepts.",
+              code: "INVALID_INPUT",
+              issues: resolved.issues,
+            },
+            400
+          );
+        case "subject_not_readable":
+          return c.json(
+            {
+              error:
+                "`to` names no person or company this key may read: pass the id of one it can read.",
+              code: "SUBJECT_NOT_READABLE",
+            },
+            403
+          );
+        case "recipient_unreachable":
+          return c.json(
+            {
+              error: resolved.why,
+              code: "RECIPIENT_UNREACHABLE",
+              why: resolved.why,
+            },
+            400
+          );
+      }
+      if (resolved.effect !== "read") {
+        const limited = intentRunRateLimit(
+          (c.get("apiKeyId") as string | undefined) ?? admitted.userId,
+          admitted.intent
+        );
+        if (limited) {
+          c.header("Retry-After", String(limited.body.retryAfter));
+          return c.json(limited.body, limited.status);
+        }
+      }
+      body = {
+        skillId: resolved.skillId,
+        parameters: resolved.parameters,
+        workspaceId: admitted.workspaceId,
+        ...(resolved.connectionSelector
+          ? { connectionSelector: resolved.connectionSelector }
+          : {}),
+        ...(ask.data.idempotencyKey
+          ? { idempotencyKey: ask.data.idempotencyKey }
+          : {}),
+      };
+      intentRequest = resolved.intentRequest;
+      lens = admitted;
+    } else {
+      try {
+        body = ExecuteCapabilityRequestSchema.parse(raw);
       } catch (err) {
         return c.json(
           {
@@ -183,372 +316,264 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
           400
         );
       }
+      const acting = await resolveActingContext(c, {
+        workspaceId: body.workspaceId,
+      });
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      lens = acting;
+    }
 
-      // A pod app (a key the grant fence bounds) asks for an INTENT action and
-      // nothing else: the action is resolved, its input checked and mapped
-      // onto the verb's parameters here (`capabilities-intent.ts`), then it
-      // runs through the same core below. Any other body is refused for it.
-      // Any other key asks for one by sending its `actionId` (an agent
-      // drafting for the person); a raw body never carries one.
-      const asIntent =
-        takesIntentForm() ||
-        (typeof raw === "object" && raw !== null && "actionId" in raw);
-      let body: z.infer<typeof ExecuteCapabilityRequestSchema>;
-      let intentRequest: IntentRequestRecord | null = null;
-      let lens: { userId: string; workspaceId: string | null };
-      if (asIntent) {
-        const ask = IntentRunRequestSchema.safeParse(raw);
-        if (!ask.success) {
-          return c.json(
-            {
-              error: takesIntentForm()
-                ? "This key may only ask for an intent action: { workspaceId, intent, actionId, input, idempotencyKey? }."
-                : "An intent action is asked for as { workspaceId, intent, actionId, input, idempotencyKey? }.",
-              code: "INVALID_REQUEST",
-              issues: ask.error.issues.map((i) => ({
-                path: i.path.join("."),
-                message: i.message,
-              })),
-            },
-            400
-          );
-        }
-        const admitted = await admitIntent(
-          c,
-          ask.data.workspaceId,
-          ask.data.intent
-        );
-        if (!admitted.ok) return c.json(admitted.body, admitted.status);
-        let resolved: Awaited<ReturnType<typeof resolveIntentRun>>;
-        try {
-          resolved = await resolveIntentRun(
-            {
-              userId: admitted.userId,
-              workspaceId: admitted.workspaceId,
-              agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
-            },
-            ask.data
-          );
-        } catch (err) {
-          logger.error({ err }, "POST /capabilities/execute (intent) failed");
-          return c.json(
-            { error: err instanceof Error ? err.message : "Unknown error" },
-            httpStatusForTrpcError(err)
-          );
-        }
-        switch (resolved.kind) {
-          case "unknown_intent":
-            return c.json(
-              { error: "Unknown intent.", code: "UNKNOWN_INTENT" },
-              400
-            );
-          case "not_found":
-            return c.json(
-              {
-                error:
-                  "No such action for this intent here: list them again (GET /capabilities/actions).",
-                code: "ACTION_NOT_FOUND",
-              },
-              404
-            );
-          case "intent_mismatch":
-            return c.json(
-              {
-                error: `This action does not serve "${ask.data.intent}".`,
-                code: "INTENT_MISMATCH",
-              },
-              403
-            );
-          case "invalid_input":
-            return c.json(
-              {
-                error: "The input does not match what this action accepts.",
-                code: "INVALID_INPUT",
-                issues: resolved.issues,
-              },
-              400
-            );
-          case "subject_not_readable":
-            return c.json(
-              {
-                error:
-                  "`to` names no person or company this key may read: pass the id of one it can read.",
-                code: "SUBJECT_NOT_READABLE",
-              },
-              403
-            );
-          case "recipient_unreachable":
-            return c.json(
-              {
-                error: resolved.why,
-                code: "RECIPIENT_UNREACHABLE",
-                why: resolved.why,
-              },
-              400
-            );
-        }
-        if (resolved.effect !== "read") {
-          const limited = intentRunRateLimit(
-            (c.get("apiKeyId") as string | undefined) ?? admitted.userId,
-            admitted.intent
-          );
-          if (limited) {
-            c.header("Retry-After", String(limited.body.retryAfter));
-            return c.json(limited.body, limited.status);
-          }
-        }
-        body = {
-          skillId: resolved.skillId,
-          parameters: resolved.parameters,
-          workspaceId: admitted.workspaceId,
-          ...(resolved.connectionSelector
-            ? { connectionSelector: resolved.connectionSelector }
-            : {}),
-          ...(ask.data.idempotencyKey
-            ? { idempotencyKey: ask.data.idempotencyKey }
-            : {}),
-        };
-        intentRequest = resolved.intentRequest;
-        lens = admitted;
-      } else {
-        try {
-          body = ExecuteCapabilityRequestSchema.parse(raw);
-        } catch (err) {
-          return c.json(
-            {
-              error:
-                err instanceof Error ? err.message : "Invalid request body",
-            },
-            400
-          );
-        }
-        const acting = await resolveActingContext(c, {
-          workspaceId: body.workspaceId,
-        });
-        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-        lens = acting;
-      }
+    const {
+      verbId,
+      skillId,
+      parameters,
+      connectionSelector,
+      sourceMessageId,
+      sessionId,
+      idempotencyKey,
+      reasoning,
+      channelId,
+    } = body;
+    const { userId } = lens;
 
-      const {
+    try {
+      // ONE shared core (also used by the MCP `run_capability` tool).
+      const outcome = await executeCapability({
         verbId,
         skillId,
         parameters,
+        workspaceId: lens.workspaceId,
+        userId,
+        // Thread the acting agent (agent-key runs set this) so an agent WRITE
+        // verb is governed by grant/propose instead of laundering into an
+        // ungoverned operator run. A genuine operator (Kratos cookie) has none.
+        agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
         connectionSelector,
-        sourceMessageId,
-        sessionId,
+        // #4 provenance: the triggering message id → resolved to the acting
+        // channel inside executeCapability so an untrusted-origin run proposes.
+        sourceMessageId: sourceMessageId ?? null,
+        sessionId: sessionId ?? null,
+        // An explicit acting channel wins over the one derived from
+        // `sourceMessageId`; a caller that knows its channel need not have a
+        // triggering message at all (a cron-driven agent turn has none).
+        channelId: channelId ?? null,
+        // Caller idempotency: makes an external-send verb at-most-once across
+        // retries instead of falling back to the derived content-hash window.
         idempotencyKey,
         reasoning,
-        channelId,
-      } = body;
-      const { userId } = lens;
+        // A pod app's intent action: what it asked, for the approval screen.
+        intentRequest,
+      });
 
-      try {
-        // ONE shared core (also used by the MCP `run_capability` tool).
-        const outcome = await executeCapability({
-          verbId,
-          skillId,
-          parameters,
-          workspaceId: lens.workspaceId,
-          userId,
-          // Thread the acting agent (agent-key runs set this) so an agent WRITE
-          // verb is governed by grant/propose instead of laundering into an
-          // ungoverned operator run. A genuine operator (Kratos cookie) has none.
-          agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
-          connectionSelector,
-          // #4 provenance: the triggering message id → resolved to the acting
-          // channel inside executeCapability so an untrusted-origin run proposes.
-          sourceMessageId: sourceMessageId ?? null,
-          sessionId: sessionId ?? null,
-          // An explicit acting channel wins over the one derived from
-          // `sourceMessageId`; a caller that knows its channel need not have a
-          // triggering message at all (a cron-driven agent turn has none).
-          channelId: channelId ?? null,
-          // Caller idempotency: makes an external-send verb at-most-once across
-          // retries instead of falling back to the derived content-hash window.
-          idempotencyKey,
-          reasoning,
-          // A pod app's intent action: what it asked, for the approval screen.
-          intentRequest,
-        });
-
-        switch (outcome.kind) {
-          case "not_found":
-            return c.json({ error: outcome.message }, 404);
-          case "deny":
-            // The refusal carries WHAT to enable and WHERE (`enable.hint` +
-            // `enable.url`) — a 403 that only says "refused" is the dead end this
-            // door existed as until now. 4xx bodies survive the egress sanitizer
-            // (only 5xx is redacted), so the link actually reaches the caller.
-            // An agent's refusal may also carry the enable request it filed. Its
-            // "did NOT run" sentence rides in `error` too: the IS client keeps
-            // only `error` from a 403, and a 403 (not 202) is what tells every
-            // caller the action itself was not queued.
+      switch (outcome.kind) {
+        case "not_found":
+          // A limit carries the marketplace offer (`enhance`), the same block
+          // MCP forwards: any AI on any door grows the pod instead of stopping.
+          return c.json(
+            {
+              error: outcome.message,
+              ...(outcome.enhance ? { enhance: outcome.enhance } : {}),
+            },
+            404
+          );
+        case "deny":
+          // The refusal carries WHAT to enable and WHERE (`enable.hint` +
+          // `enable.url`) — a 403 that only says "refused" is the dead end this
+          // door existed as until now. 4xx bodies survive the egress sanitizer
+          // (only 5xx is redacted), so the link actually reaches the caller.
+          // An agent's refusal may also carry the enable request it filed. Its
+          // "did NOT run" sentence rides in `error` too: the IS client keeps
+          // only `error` from a 403, and a 403 (not 202) is what tells every
+          // caller the action itself was not queued.
+          return c.json(
+            {
+              error:
+                `Capability refused by gate: ${outcome.reason}` +
+                (outcome.enableProposal?.status === "proposed"
+                  ? ` ${outcome.enableProposal.message} Review: ${outcome.enableProposal.reviewUrl}`
+                  : ""),
+              // A person's "Never" (0381): typed, so the caller stops
+              // instead of parsing the sentence.
+              ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
+              ...(outcome.enable ? { enable: outcome.enable } : {}),
+              ...(outcome.enableProposal
+                ? { enableProposal: outcome.enableProposal }
+                : {}),
+            },
+            403
+          );
+        case "error": {
+          // The verb RAN and its handler FAILED (code sandbox / provider error).
+          // A CONNECTION-class failure (expired/absent auth, a gone target) is
+          // CLIENT-ACTIONABLE, not a server fault: surface it as 4xx so
+          //   (a) it reads as "you can fix this" (reconnect), not "the server
+          //       crashed", and
+          //   (b) `errorClass` + `providerRef` SURVIVE the 5xx egress sanitizer
+          //       (middleware/error-egress.ts redacts every 5xx body; 4xx is left
+          //       intact) — the CLI / MCP agent reads them to offer a reconnect
+          //       path. This is the same self-heal signal the browser P1 chip uses.
+          // A genuine provider/transient/server fault stays 500 (correctly
+          // sanitized — its raw message may carry a driver stack).
+          //
+          // Every branch carries the verb's own refusal code (`reasonCode`,
+          // `VerbRefusal.code`: `PDF_RESULT_NOT_KEPT`, …) beside the sentence:
+          // the code is a field, never parsed out of the words.
+          const ec = outcome.errorClass;
+          const reasonCode = outcome.reasonCode
+            ? { reasonCode: outcome.reasonCode }
+            : {};
+          const isReconnect =
+            ec === "auth" || ec === "no_connection" || ec === "target_missing";
+          if (isReconnect) {
             return c.json(
               {
-                error:
-                  `Capability refused by gate: ${outcome.reason}` +
-                  (outcome.enableProposal?.status === "proposed"
-                    ? ` ${outcome.enableProposal.message} Review: ${outcome.enableProposal.reviewUrl}`
-                    : ""),
-                // A person's "Never" (0381): typed, so the caller stops
-                // instead of parsing the sentence.
-                ...(outcome.reasonCode
-                  ? { reasonCode: outcome.reasonCode }
-                  : {}),
-                ...(outcome.enable ? { enable: outcome.enable } : {}),
-                ...(outcome.enableProposal
-                  ? { enableProposal: outcome.enableProposal }
-                  : {}),
-              },
-              403
-            );
-          case "error": {
-            // The verb RAN and its handler FAILED (code sandbox / provider error).
-            // A CONNECTION-class failure (expired/absent auth, a gone target) is
-            // CLIENT-ACTIONABLE, not a server fault: surface it as 4xx so
-            //   (a) it reads as "you can fix this" (reconnect), not "the server
-            //       crashed", and
-            //   (b) `errorClass` + `providerRef` SURVIVE the 5xx egress sanitizer
-            //       (middleware/error-egress.ts redacts every 5xx body; 4xx is left
-            //       intact) — the CLI / MCP agent reads them to offer a reconnect
-            //       path. This is the same self-heal signal the browser P1 chip uses.
-            // A genuine provider/transient/server fault stays 500 (correctly
-            // sanitized — its raw message may carry a driver stack).
-            //
-            // Every branch carries the verb's own refusal code (`reasonCode`,
-            // `VerbRefusal.code`: `PDF_RESULT_NOT_KEPT`, …) beside the sentence:
-            // the code is a field, never parsed out of the words.
-            const ec = outcome.errorClass;
-            const reasonCode = outcome.reasonCode
-              ? { reasonCode: outcome.reasonCode }
-              : {};
-            const isReconnect =
-              ec === "auth" ||
-              ec === "no_connection" ||
-              ec === "target_missing";
-            if (isReconnect) {
-              return c.json(
-                {
-                  error: outcome.message,
-                  code:
-                    ec === "target_missing"
-                      ? "TARGET_MISSING"
-                      : "CONNECTION_REAUTH",
-                  errorClass: ec,
-                  providerRef: outcome.providerRef,
-                  ...reasonCode,
-                },
-                424
-              );
-            }
-            // A REFUSAL ON PERMISSION (the person may not do this here: a PDF
-            // whose home they only read, a file they cannot read) is the
-            // caller's to act on, not a server fault: a 403, so its sentence,
-            // class and code survive the 5xx sanitizer.
-            if (ec === "permission") {
-              return c.json(
-                { error: outcome.message, errorClass: ec, ...reasonCode },
-                403
-              );
-            }
-            // REPAIRABLE ARGUMENTS — a 400, never a 500. The call was refused
-            // because the CALLER's parameters did not match the verb's declared
-            // schema; that is a client error, and routing it through the 5xx
-            // branch both mislabels it and loses the detail (the 5xx egress
-            // sanitizer strips the body). `repair` carries {missing, wrongType,
-            // unknown} so the caller can fix the call in one round trip instead
-            // of guessing — the 42%-of-tool-failures class. The field was
-            // computed by the service and forwarded by no door until now; caught
-            // by `cross-door-field-parity`, same shape as the `truncated` field
-            // that shipped unpopulated.
-            if (outcome.repair) {
-              // A pod file the caller cannot read is a 403, an unknown one a
-              // 404 — the split the file URL door makes (`readableFileEntity`).
-              const fileProblems = outcome.repair.files ?? [];
-              const forbidden = fileProblems.some(
-                (f) => f.problem === "forbidden"
-              );
-              const notFound = fileProblems.some(
-                (f) => f.problem === "not_found"
-              );
-              return c.json(
-                {
-                  error: outcome.message,
-                  code: forbidden
-                    ? "FILE_NOT_READABLE"
-                    : notFound
-                      ? "FILE_NOT_FOUND"
-                      : "INVALID_PARAMETERS",
-                  repair: outcome.repair,
-                  ...reasonCode,
-                },
-                forbidden ? 403 : notFound ? 404 : 400
-              );
-            }
-            return c.json(
-              {
-                error: `Capability execution failed: ${outcome.message}`,
+                error: outcome.message,
+                code:
+                  ec === "target_missing"
+                    ? "TARGET_MISSING"
+                    : "CONNECTION_REAUTH",
+                errorClass: ec,
+                providerRef: outcome.providerRef,
                 ...reasonCode,
               },
-              500
+              424
             );
           }
-          case "dry-run":
+          // The provider asked to wait (a 429) or refuses until something is
+          // turned on on ITS side: the caller's to act on (wait until
+          // `retryAt`, open `setupUrl`), so 429 / 424 and never the sanitized
+          // 5xx, which would drop both (Sources wave 9783abbc, defect 5).
+          if (ec === "rate_limited") {
             return c.json(
               {
-                status: "dry-run" as const,
-                skillId: outcome.skillId,
-                dryRun: true,
+                error: outcome.message,
+                code: "RATE_LIMITED",
+                errorClass: ec,
+                providerRef: outcome.providerRef,
+                ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}),
+                ...reasonCode,
               },
-              200
+              429
             );
-          case "proposed":
-            // The 202-on-proposed rule lives in `jsonGoverned`, not here
-            // (proposal-response.parity.tripwire).
-            return jsonGoverned(c, {
-              // `status` says what happened in one field, as every write door
-              // does (`applied` / `proposed`); `proposed` stays for callers
-              // that read it.
-              status: "proposed" as const,
-              proposed: true as const,
-              proposalId: outcome.proposalId,
-              reviewUrl: outcome.reviewUrl,
-              // Idempotency receipt — tells the caller whether this proposal was
-              // queued now or is the replay of a prior submission.
-              ackState: outcome.ackState,
-              // A self-gated verb's own answer (what it filed, refused…).
-              ...(outcome.result !== undefined
-                ? { result: outcome.result }
-                : {}),
-            });
-          case "run":
+          }
+          if (ec === "provider_setup") {
             return c.json(
               {
-                status: "run" as const,
-                skillId: outcome.skillId,
-                result: outcome.result,
-                // The direct-run observability handle (best-effort — see
-                // executeCapability): lets the caller diagnose/getRun the run.
-                correlationId: outcome.correlationId,
-                // Idempotency receipt: `duplicate-ignored` means this was a replay
-                // of a prior run (the stored result, no second external effect) —
-                // without it the caller cannot tell a replay from a fresh run and
-                // keeps retrying.
-                ackState: outcome.ackState,
+                error: outcome.message,
+                code: "PROVIDER_SETUP",
+                errorClass: ec,
+                providerRef: outcome.providerRef,
+                ...(outcome.setupUrl ? { setupUrl: outcome.setupUrl } : {}),
+                ...reasonCode,
               },
-              200
+              424
             );
+          }
+          // A REFUSAL ON PERMISSION (the person may not do this here: a PDF
+          // whose home they only read, a file they cannot read) is the
+          // caller's to act on, not a server fault: a 403, so its sentence,
+          // class and code survive the 5xx sanitizer.
+          if (ec === "permission") {
+            return c.json(
+              { error: outcome.message, errorClass: ec, ...reasonCode },
+              403
+            );
+          }
+          // REPAIRABLE ARGUMENTS — a 400, never a 500. The call was refused
+          // because the CALLER's parameters did not match the verb's declared
+          // schema; that is a client error, and routing it through the 5xx
+          // branch both mislabels it and loses the detail (the 5xx egress
+          // sanitizer strips the body). `repair` carries {missing, wrongType,
+          // unknown} so the caller can fix the call in one round trip instead
+          // of guessing — the 42%-of-tool-failures class. The field was
+          // computed by the service and forwarded by no door until now; caught
+          // by `cross-door-field-parity`, same shape as the `truncated` field
+          // that shipped unpopulated.
+          if (outcome.repair) {
+            // A pod file the caller cannot read is a 403, an unknown one a
+            // 404 — the split the file URL door makes (`readableFileEntity`).
+            const fileProblems = outcome.repair.files ?? [];
+            const forbidden = fileProblems.some(
+              (f) => f.problem === "forbidden"
+            );
+            const notFound = fileProblems.some(
+              (f) => f.problem === "not_found"
+            );
+            return c.json(
+              {
+                error: outcome.message,
+                code: forbidden
+                  ? "FILE_NOT_READABLE"
+                  : notFound
+                    ? "FILE_NOT_FOUND"
+                    : "INVALID_PARAMETERS",
+                repair: outcome.repair,
+                ...reasonCode,
+              },
+              forbidden ? 403 : notFound ? 404 : 400
+            );
+          }
+          return c.json(
+            {
+              error: `Capability execution failed: ${outcome.message}`,
+              ...reasonCode,
+            },
+            500
+          );
         }
-      } catch (err) {
-        logger.error(
-          { err, verbId, skillId },
-          "POST /capabilities/execute failed"
-        );
-        return c.json(
-          { error: err instanceof Error ? err.message : "Unknown error" },
-          httpStatusForTrpcError(err)
-        );
+        case "dry-run":
+          return c.json(
+            {
+              status: "dry-run" as const,
+              skillId: outcome.skillId,
+              dryRun: true,
+            },
+            200
+          );
+        case "proposed":
+          // The 202-on-proposed rule lives in `jsonGoverned`, not here
+          // (proposal-response.parity.tripwire).
+          return jsonGoverned(c, {
+            // `status` says what happened in one field, as every write door
+            // does (`applied` / `proposed`); `proposed` stays for callers
+            // that read it.
+            status: "proposed" as const,
+            proposed: true as const,
+            proposalId: outcome.proposalId,
+            reviewUrl: outcome.reviewUrl,
+            // Idempotency receipt — tells the caller whether this proposal was
+            // queued now or is the replay of a prior submission.
+            ackState: outcome.ackState,
+            // A self-gated verb's own answer (what it filed, refused…).
+            ...(outcome.result !== undefined ? { result: outcome.result } : {}),
+          });
+        case "run":
+          return c.json(
+            {
+              status: "run" as const,
+              skillId: outcome.skillId,
+              result: outcome.result,
+              // The direct-run observability handle (best-effort — see
+              // executeCapability): lets the caller diagnose/getRun the run.
+              correlationId: outcome.correlationId,
+              // Idempotency receipt: `duplicate-ignored` means this was a replay
+              // of a prior run (the stored result, no second external effect) —
+              // without it the caller cannot tell a replay from a fresh run and
+              // keeps retrying.
+              ackState: outcome.ackState,
+            },
+            200
+          );
       }
-    })
-  );
+    } catch (err) {
+      logger.error(
+        { err, verbId, skillId },
+        "POST /capabilities/execute failed"
+      );
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
 }

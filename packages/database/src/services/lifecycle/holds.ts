@@ -28,6 +28,7 @@ import { createLogger } from "@synap-core/core";
 import { ISO_STAMP_PATTERN } from "@synap-core/types/needs-you/rule";
 import {
   HOLD_WAIT_NOT_YOURS_MESSAGE,
+  holdResumesAt,
   holdWaitSlotMatches,
   parseHoldMovesRef,
   parseHoldWaitRef,
@@ -69,6 +70,12 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
   /** The person the paused thing's move was attributed to. */
   userId: string;
   workspaceId: string | null;
+  /**
+   * When a dated hold resumes, as an instant (ISO): the start of its day in
+   * the owner's zone (THE TRIGGER rule, `holdResumesAt`), a time at its
+   * instant. Null when nothing resumes it on a date.
+   */
+  resumesAt: string | null;
   /** `until.date` has come: the resume sweep resumes it. */
   resumeDue: boolean;
   /** `reviewBy` has passed: a signal for the watcher, never a move. */
@@ -250,6 +257,7 @@ export async function listHolds(
   const raw = (
     Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? [])
   ) as Array<{ transition: HeldTransition | string }>;
+  const zones = new Map<string, string>();
   let held = raw.map((r) =>
     typeof r.transition === "string"
       ? (JSON.parse(r.transition) as HeldTransition)
@@ -266,7 +274,11 @@ export async function listHolds(
     );
   }
   if ("resumeDueBy" in filter) {
-    held = dueByDate(held, filter.resumeDueBy, await ownerZones(db, held));
+    held = dueByDate(
+      held,
+      filter.resumeDueBy,
+      await ownerZones(db, held, zones)
+    );
   }
   if ("awaitingSubjects" in filter) {
     held = held.filter((t) => {
@@ -280,26 +292,26 @@ export async function listHolds(
   }
   const standing = await statusesNow(db, held);
   const nowMs = now.getTime();
-  return held
-    .filter((t) => standing.get(keyOf(t)) === t.to)
-    .map((t) => {
-      const until = t.hold.until;
-      return {
-        subjectType: t.subjectType,
-        subjectId: t.subjectId,
-        facetId: t.facetId ?? null,
-        role: t.role ?? null,
-        status: t.to,
-        hold: t.hold,
-        transitionId: t.transitionId,
-        userId: t.userId,
-        workspaceId: t.workspaceId ?? null,
-        resumeDue:
-          until != null && "date" in until && Date.parse(until.date) <= nowMs,
-        reviewDue:
-          t.hold.reviewBy != null && Date.parse(t.hold.reviewBy) <= nowMs,
-      };
-    });
+  const current = held.filter((t) => standing.get(keyOf(t)) === t.to);
+  await ownerZones(db, current, zones);
+  return current.map((t) => {
+    const resumesAt = holdResumesAt(t.hold, zones.get(t.userId));
+    return {
+      subjectType: t.subjectType,
+      subjectId: t.subjectId,
+      facetId: t.facetId ?? null,
+      role: t.role ?? null,
+      status: t.to,
+      hold: t.hold,
+      transitionId: t.transitionId,
+      userId: t.userId,
+      workspaceId: t.workspaceId ?? null,
+      resumesAt,
+      resumeDue: resumesAt !== null && Date.parse(resumesAt) <= nowMs,
+      reviewDue:
+        t.hold.reviewBy != null && Date.parse(t.hold.reviewBy) <= nowMs,
+    };
+  });
 }
 
 /** One move of an awaited thing, as the transition log recorded it. */
@@ -354,7 +366,9 @@ export async function listSubjectMoves(
  */
 async function ownerZones(
   db: Db | Tx,
-  held: readonly HeldTransition[]
+  held: readonly HeldTransition[],
+  /** Zones already read in this call: an owner is read once, never twice. */
+  zones: Map<string, string> = new Map()
 ): Promise<Map<string, string>> {
   const owners = new Set(
     held
@@ -364,8 +378,8 @@ async function ownerZones(
       })
       .map((t) => t.userId)
   );
-  const zones = new Map<string, string>();
   for (const userId of owners) {
+    if (zones.has(userId)) continue;
     zones.set(userId, await personTimeZone(db, userId));
   }
   return zones;

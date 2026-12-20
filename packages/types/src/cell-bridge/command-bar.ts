@@ -27,6 +27,15 @@
  * cursor at their end, instead of empty. Only a show carries it; a show with
  * no words carries none.
  *
+ * `pages` (frame contract 41; wave "one input for all of Synap", lane W1c):
+ * the HOST'S command pack, the host's own pages the viewer may open (pod
+ * admin: its navigation, and inside a space or a project that scope's pages
+ * too), each an id, a title and a PATH on the host. The cell finds them by
+ * their words and opens one through the frame link door (`synap:navigate`
+ * with the host's origin and that path). Only a show carries them; a show
+ * with none carries none. A path is always on the host (`/members`): never an
+ * address of another site.
+ *
  * The frame asks to be closed with `dismiss` (Escape, or after a pick). It
  * opens a thing with `synap:navigate` (the host closes the bar after it),
  * and writes through `synap:mutate` (the existing write ops: an agent's or a
@@ -68,6 +77,45 @@ export const COMMAND_BAR_CONTEXT_FIELDS = [
 /** Most characters of words handed to an opening (`query`). */
 export const COMMAND_BAR_QUERY_MAX = 500;
 
+/**
+ * One page of the host's own (frame contract 41): what the cell lists and
+ * opens at `path` on the host.
+ */
+export interface CommandBarPage {
+  /** Stable within one host (`page:members`); never shown. */
+  id: string;
+  /** The page's name, in the viewer's language. */
+  title: string;
+  /** Where it is on the host: an absolute path (`/members?scope=…`), never another site. */
+  path: string;
+  /** Where it sits (its section, or "Space" for a space's own page). */
+  subtitle?: string;
+  /** More words it is found by. */
+  keywords?: string[];
+}
+
+/** The fields of a page, in their order (part of the contract's shape from 41). */
+export const COMMAND_BAR_PAGE_FIELDS = [
+  "id",
+  "title",
+  "path",
+  "subtitle",
+  "keywords",
+] as const satisfies readonly (keyof CommandBarPage)[];
+
+/** Most pages one show carries (part of the contract's shape from 41). */
+export const COMMAND_BAR_PAGES_MAX = 100;
+
+/** Most characters of each field of a page, and most keywords of one. */
+export const COMMAND_BAR_PAGE_LIMITS = {
+  id: 100,
+  title: 120,
+  path: 500,
+  subtitle: 160,
+  keyword: 60,
+  keywords: 12,
+} as const;
+
 /** Host → frame. */
 export interface FrameCommandBarMessage {
   type: typeof FRAME_COMMAND_BAR_TYPE;
@@ -75,6 +123,8 @@ export interface FrameCommandBarMessage {
   context: CommandBarContext;
   /** The words this opening was handed (frame contract 38); only on a show, never empty. */
   query?: string;
+  /** The host's own pages the viewer may open (frame contract 41); only on a show, never empty. */
+  pages?: CommandBarPage[];
 }
 
 /** The fields of the show / hide message, in their order (part of the contract's shape from 38). */
@@ -82,6 +132,7 @@ export const COMMAND_BAR_MESSAGE_FIELDS = [
   "open",
   "context",
   "query",
+  "pages",
 ] as const satisfies readonly Exclude<keyof FrameCommandBarMessage, "type">[];
 
 /** Frame → host. */
@@ -105,24 +156,97 @@ function contextOf(context: Partial<CommandBarContext>): CommandBarContext {
 }
 
 /**
+ * A path on the host: absolute, never protocol-relative (`//other.site`, or
+ * `/\other.site`, which a browser reads the same), no whitespace or control
+ * character.
+ */
+const HOST_PATH = /^\/(?![/\\])\S*$/;
+
+function isHostPath(path: string): boolean {
+  if (!HOST_PATH.test(path)) return false;
+  for (let i = 0; i < path.length; i++) {
+    const code = path.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
+
+const textWithin = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.length > 0 && v.length <= max;
+
+/**
+ * One page as the contract carries it, or null when it is not one: `id`,
+ * `title` and `path` non-empty and within `COMMAND_BAR_PAGE_LIMITS`, the path
+ * on the host; `subtitle`, when present, a string within its limit (empty:
+ * none); `keywords`, when present, a list of at most `keywords` non-empty
+ * strings within `keyword` (empty: none). Any other key is dropped.
+ */
+function pageOf(raw: unknown): CommandBarPage | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const p = raw as Record<string, unknown>;
+  const L = COMMAND_BAR_PAGE_LIMITS;
+  if (
+    !textWithin(p.id, L.id) ||
+    !textWithin(p.title, L.title) ||
+    !textWithin(p.path, L.path) ||
+    !isHostPath(p.path)
+  )
+    return null;
+  if (
+    p.subtitle !== undefined &&
+    (typeof p.subtitle !== "string" || p.subtitle.length > L.subtitle)
+  )
+    return null;
+  if (
+    p.keywords !== undefined &&
+    (!Array.isArray(p.keywords) ||
+      p.keywords.length > L.keywords ||
+      !p.keywords.every((k) => textWithin(k, L.keyword)))
+  )
+    return null;
+  const keywords = p.keywords as string[] | undefined;
+  return {
+    id: p.id,
+    title: p.title,
+    path: p.path,
+    ...(typeof p.subtitle === "string" && p.subtitle.length > 0
+      ? { subtitle: p.subtitle }
+      : {}),
+    ...(keywords && keywords.length > 0 ? { keywords: [...keywords] } : {}),
+  };
+}
+
+/**
  * The message the host posts when the bar is shown (`open`) or hidden.
  * `query`: the words this opening was handed, sent on a show only, cut at
- * `COMMAND_BAR_QUERY_MAX`; none (or empty) opens the bar empty.
+ * `COMMAND_BAR_QUERY_MAX`; none (or empty) opens the bar empty. `pages`: the
+ * host's own pages the viewer may open (frame contract 41), sent on a show
+ * only; a page that is not one (`pageOf`) is left out and the list is cut at
+ * `COMMAND_BAR_PAGES_MAX`; none (or empty) sends none.
  */
 export function commandBarMessage(
   open: boolean,
   context: CommandBarContext,
-  query?: string
+  query?: string,
+  pages?: readonly CommandBarPage[]
 ): FrameCommandBarMessage {
   const words =
     open && typeof query === "string" && query.length > 0
       ? query.slice(0, COMMAND_BAR_QUERY_MAX)
       : null;
+  const hostPages =
+    open && Array.isArray(pages)
+      ? pages
+          .map(pageOf)
+          .filter((p): p is CommandBarPage => p !== null)
+          .slice(0, COMMAND_BAR_PAGES_MAX)
+      : [];
   return {
     type: FRAME_COMMAND_BAR_TYPE,
     open,
     context: contextOf(context),
     ...(words ? { query: words } : {}),
+    ...(hostPages.length > 0 ? { pages: hostPages } : {}),
   };
 }
 
@@ -149,10 +273,18 @@ export function parseCommandBarMessage(
     (typeof m.query !== "string" || m.query.length > COMMAND_BAR_QUERY_MAX)
   )
     return null;
+  if (
+    m.pages !== undefined &&
+    (!Array.isArray(m.pages) ||
+      m.pages.length > COMMAND_BAR_PAGES_MAX ||
+      !m.pages.every((p) => pageOf(p) !== null))
+  )
+    return null;
   return commandBarMessage(
     m.open,
     contextOf(context as Partial<CommandBarContext>),
-    m.query as string | undefined
+    m.query as string | undefined,
+    m.pages as CommandBarPage[] | undefined
   );
 }
 

@@ -36,6 +36,9 @@ const h = vi.hoisted(() => ({
   roomLines: [] as Array<{ sessionId: string; content: string; key: string }>,
   /** A row revised by someone between the sweep's read and its write. */
   raceId: null as string | null,
+  /** How many pages the sweep asked about; past `maxPages` it is looping. */
+  pages: 0,
+  maxPages: null as number | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -68,6 +71,8 @@ vi.mock("./proposal-waits.js", async (importOriginal) => {
     resolveProposalWaits: async (
       ...args: Parameters<typeof actual.resolveProposalWaits>
     ) => {
+      if (h.maxPages !== null && ++h.pages > h.maxPages)
+        throw new Error("the sweep read the same page again");
       if (h.raceId)
         await h.client!.query(
           `update proposals set updated_at = updated_at + interval '1 second',
@@ -92,6 +97,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
   expireLapsedProposals,
+  expireUnansweredRequests,
   UNANSWERED_PAGE,
   unansweredRoomLine,
 } from "./expire-lapsed-proposals.js";
@@ -283,7 +289,7 @@ describe("unanswered requests end after 14 days (plan W5)", () => {
     );
   });
 
-  it("never ends a request a job waits on, nor one revised between the read and the write (founder default, 14 Dec 2026)", async () => {
+  it("never ends a request a job waits on, nor one revised between the read and the write (decision 15d8816a)", async () => {
     const plain = await request({ filedDaysAgo: 21 });
     const waited = await request({
       filedDaysAgo: 21,
@@ -317,5 +323,81 @@ describe("unanswered requests end after 14 days (plan W5)", () => {
       [daysAgo(30)]
     );
     expect(left.rows[0]!.n).toBe(0);
+  });
+
+  // Review 8a3cf0d7: the cursor was a JS Date (ms) on a µs column. Rows filed
+  // in one transaction share one µs instant; when a whole page of them is KEPT
+  // (a job waits on each), a ms cursor sorts below them all and the same page
+  // comes back forever. Rules out any cursor coarser than the column.
+  it("pages past a full page of kept requests sharing one microsecond, and ends", async () => {
+    const SAME_INSTANT = "2026-11-01T12:00:00.123456Z";
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data,
+         created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at)
+       select gen_random_uuid(), 'pending', 'update', 'entity', 'target-1', '{}'::jsonb,
+         $1, $1, $2, $3, '[]'::jsonb, $4::timestamptz
+       from generate_series(1, $5::int)`,
+      [AGENT, OWNER, PARKED_SESSION, SAME_INSTANT, UNANSWERED_PAGE + 1]
+    );
+    const after = randomUUID();
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data,
+         created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at)
+       values ($1, 'pending', 'update', 'entity', 'target-1', '{}'::jsonb,
+         $2, $2, $3, null, '[]'::jsonb, '2026-11-01T12:00:00.123999Z')`,
+      [after, AGENT, OWNER]
+    );
+    h.pages = 0;
+    h.maxPages = 5;
+    try {
+      await expireUnansweredRequests(NOW);
+    } finally {
+      h.maxPages = null;
+    }
+    expect(h.pages).toBeLessThanOrEqual(3);
+    expect((await rowOf(after)).status).toBe("expired");
+    const kept = await q<{ n: number }>(
+      `select count(*)::int as n from proposals
+       where status = 'pending' and created_at = $1::timestamptz`,
+      [SAME_INSTANT]
+    );
+    expect(kept.rows[0]!.n).toBe(UNANSWERED_PAGE + 1);
+  });
+
+  // Review 8a3cf0d7: the sweep and the end date every door stamps are one
+  // clock (`unansweredEndsAt`): a Later counts for both.
+  it("a request back from a Later ends on the date its fate says, not before", async () => {
+    const { proposalFateFields, newestSetAsideUntil } =
+      await import("./proposal-fate.js");
+    const id = await request({ filedDaysAgo: 25, sessionId: null });
+    await setAside(id, daysAgo(10));
+    const later = await newestSetAsideUntil([id]);
+    const row = (
+      await q<{ created_at: Date; proposal_type: string; target_type: string }>(
+        `select created_at, proposal_type, target_type from proposals where id = $1`,
+        [id]
+      )
+    ).rows[0]!;
+    const fateAt = (now: Date) =>
+      proposalFateFields(
+        {
+          status: "pending",
+          proposalType: row.proposal_type,
+          targetType: row.target_type,
+          createdAt: row.created_at,
+          lastSetAsideUntil: later.get(id) ?? null,
+        },
+        now
+      ).fate;
+    const endsAt = (fateAt(NOW) as { endsAt?: string } | undefined)?.endsAt;
+    expect(endsAt).toBe(
+      new Date(daysAgo(10).getTime() + 14 * 86_400_000).toISOString()
+    );
+    // Day 24 after filing: back 4 days from Later, the fate's date is ahead.
+    await expireUnansweredRequests(NOW);
+    expect((await rowOf(id)).status).toBe("pending");
+    // Just past the fate's date: the sweep ends it.
+    await expireUnansweredRequests(new Date(Date.parse(endsAt!) + 1000));
+    expect((await rowOf(id)).status).toBe("expired");
   });
 });

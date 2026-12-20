@@ -56,7 +56,10 @@ import {
   type PullRequestRef,
   type PullRequestStateFacts,
 } from "@synap-core/types";
-import type { OpenBlocker } from "@synap-core/types/connections";
+import {
+  releaseOnWords,
+  type OpenBlocker,
+} from "@synap-core/types/connections";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
   buildObjectActionTitle,
@@ -865,10 +868,14 @@ function blockerRef(b: OpenBlocker): WaitingOnRef {
       label: resolveWaitingOnReasonLabel("another_work"),
     };
   }
+  const name = b.title?.trim() || resolveWaitingOnReasonLabel("another_work");
   return {
     kind: b.kind === "session" ? "session" : "thing",
     id: b.id,
-    label: b.title?.trim() || resolveWaitingOnReasonLabel("another_work"),
+    // Released by a PR's merge: the label says so ("waits on backend#12 merging").
+    label: b.releaseOn
+      ? `${name}: ${releaseOnWords(b.releaseOn, b.dropped)}`
+      : name,
   };
 }
 

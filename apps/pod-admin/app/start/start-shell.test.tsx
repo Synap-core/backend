@@ -50,6 +50,18 @@ vi.mock("../../lib/pod-trpc", () => ({
   },
 }));
 
+// The "Who is this pod for?" question is a client island over tRPC (its own
+// form reads and writes `podPurpose`); this file renders the server page with
+// no tRPC provider, so it stands in with a marker: what is asserted here is
+// that S1 places it, above the start cards.
+vi.mock("./_lib/pod-purpose-question", async () => {
+  const { createElement: h } = await import("react");
+  return {
+    PodPurposeQuestion: () =>
+      h("section", { "data-pod-purpose": "" }, "Who is this pod for?"),
+  };
+});
+
 import RootPage from "../page";
 import StartAccessPage from "./access/page";
 import StartDefaultsPage from "./defaults/page";
@@ -282,6 +294,11 @@ describe("/start reopens the step the person is at", () => {
     const page = await StartPage({ searchParams: Promise.resolve({}) });
     const html = renderToStaticMarkup(page as ReactElement);
     expect(html).toContain("What should Synap run first?");
+    // R4: the pod's purpose is asked first, above the start cards.
+    expect(html.indexOf("data-pod-purpose")).toBeGreaterThan(-1);
+    expect(html.indexOf("data-pod-purpose")).toBeLessThan(
+      html.indexOf("What should Synap run first?")
+    );
     expect(html).toContain(`Step 1 of ${STEPS_WITH_PAGE.length}`);
     expect(html).toContain("Signed in as");
     expect(html).toContain("Everything stays on your pod ·");

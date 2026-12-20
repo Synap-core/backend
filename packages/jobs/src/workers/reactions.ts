@@ -77,6 +77,7 @@ import {
 import {
   reactionEffectOf,
   type ReactionEffectOutcome,
+  type ReactionJobAttempt,
 } from "../utils/reaction-effects.js";
 
 const logger = createLogger({ module: "reactions" });
@@ -268,13 +269,19 @@ function logEntry(
 /** Apply (or propose) one decided write; never throws for a refusal. */
 async function applyOne(
   t: ReactionTrigger,
-  d: DecidedWrite
+  d: DecidedWrite,
+  attempt: ReactionJobAttempt | undefined
 ): Promise<
   ReactionEffectOutcome | { status: "needs_proposal" | "effect_unavailable" }
 > {
   const effect = reactionEffectOf(d.reaction.do.effect);
   if (!effect) return { status: "effect_unavailable" };
-  const ctx = { transition: t, reaction: d.reaction, cause: d.cause };
+  const ctx = {
+    transition: t,
+    reaction: d.reaction,
+    cause: d.cause,
+    ...(attempt ? { attempt } : {}),
+  };
   if (d.mode === "propose") {
     if (!effect.propose) return { status: "needs_proposal" };
     return effect.propose(d.write, ctx);
@@ -287,10 +294,13 @@ async function applyOne(
  * A failed write throws after the others ran and were logged, so pg-boss
  * retries it; a write that already landed is then `unchanged` (its
  * compare-and-set no longer matches, or the act's own key holds), so a retry
- * never moves or sends anything twice.
+ * never moves or sends anything twice. `attempt`: which try this is, as
+ * pg-boss counts it (the worker passes its job's metadata); an effect that
+ * must act on its LAST try reads it (`ReactionEffectContext.attempt`).
  */
 export async function handleReactions(
-  data: ReactionsJobData
+  data: ReactionsJobData,
+  attempt?: ReactionJobAttempt
 ): Promise<ReactionsJobResult> {
   const result: ReactionsJobResult = { applied: 0, proposed: 0, skipped: 0 };
   const t: ReactionTrigger | null = data.eventId
@@ -375,7 +385,7 @@ export async function handleReactions(
   let failure: unknown = null;
   for (const d of decided) {
     try {
-      const out = await applyOne(t, d);
+      const out = await applyOne(t, d, attempt);
       switch (out.status) {
         case "applied":
           result.applied++;

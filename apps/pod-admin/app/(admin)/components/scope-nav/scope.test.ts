@@ -149,9 +149,14 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
       );
       expect(view.pages.length, id).toBeGreaterThan(0);
     }
-    // What the founder named: Data › Kinds, Entities; Engine › Processes,
-    // Automations (Tools is a row of its own since 10–11 Dec 2026).
-    expect(pod("data").pages.map((p) => p.id)).toEqual(["kinds", "entities"]);
+    // What the founder named: Data › Kinds, Entities, Documents (17 Dec
+    // 2026, plan v4); Engine › Processes, Automations (Tools is a row of
+    // its own since 10–11 Dec 2026).
+    expect(pod("data").pages.map((p) => p.id)).toEqual([
+      "kinds",
+      "entities",
+      "documents",
+    ]);
     expect(pod("engine").pages.map((p) => p.id)).toEqual([
       "processes",
       "automations",
@@ -186,7 +191,11 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
           q(p.href.split("?")[1]).get("space"),
         ])
       );
-    expect(space(ws, "data")).toEqual({ kinds: null, entities: WS });
+    expect(space(ws, "data")).toEqual({
+      kinds: null,
+      entities: WS,
+      documents: WS,
+    });
     expect(space(ws, "engine")).toEqual({
       processes: WS,
       automations: null,

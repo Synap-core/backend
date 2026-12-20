@@ -206,7 +206,6 @@ export function ProposalReview({
           sourceExits={sourceExits}
           sourceState={sourceState}
           workspaceName={workspaceName}
-          identity={identity}
           onDecided={() => {
             setDecided(true);
             // What waits — this session's count and the next door — moved.

@@ -41,12 +41,18 @@
  * GOVERNANCE IS UNCHANGED: the work is the door itself (`checkPermissionOrPropose`
  * inside it); a replay returns the first answer, `proposed` included.
  *
- * WHICH DOORS (scope of the first PR, decision 282d5fa5): capture and
- * capability runs, on both doors (an MCP tool says so on its definition,
- * `guardedWrite` in `defineTool`; a Hub route is in
- * {@link GUARDED_HUB_WRITE_ROUTES}). Every other write door is allowlisted
- * with its reason in `__tripwires__/write-request-doors.allowlist.json`
- * and moves here in the next PR; its own dedup stays until then.
+ * WHICH DOORS (PR 3 of the plan): EVERY write door, by default. An MCP write
+ * tool is guarded unless it is read-only or the dispatcher (`toolGuardedWrite`
+ * in `define-tool.ts`); a Hub REST write route is guarded when it is
+ * registered (`guardHubWrites` in `routers/hub-protocol/_middleware/
+ * guarded-write.ts`) unless it runs before auth or answers a one-shot secret.
+ * The few doors left outside are allowlisted with their reason in
+ * `__tripwires__/write-request-doors.allowlist.json`. Each door's own dedup
+ * stays until PR 4.
+ *
+ * A REPEATABLE write (a rerun, a trigger, a lease: an identical repeat is a
+ * new intent) is never collapsed by its content; it still answers `pending`
+ * on a timeout, and an explicit key still pins it.
  */
 
 import { randomUUID } from "node:crypto";
@@ -70,36 +76,6 @@ import {
 
 const logger = createLogger({ module: "write-requests" });
 
-/**
- * The Hub REST write routes under the wrapper (relative to `/api/hub`,
- * `hub-protocol/_middleware/idempotency.ts`): the twins of the MCP tools.
- */
-export const GUARDED_HUB_WRITE_ROUTES: ReadonlyArray<{
-  method: "POST";
-  path: string;
-  external: boolean;
-}> = [
-  { method: "POST", path: "/capture/graph", external: false },
-  { method: "POST", path: "/capture/execute", external: false },
-  { method: "POST", path: "/capabilities/execute", external: true },
-];
-
-/**
- * The guarded Hub write route a request hits, or null. `relPath` is relative
- * to the Hub base, without the query.
- */
-export function guardedHubWriteRoute(
-  method: string,
-  relPath: string
-): { external: boolean } | null {
-  const m = method.toUpperCase();
-  const p = relPath.replace(/\/+$/, "") || "/";
-  const hit = GUARDED_HUB_WRITE_ROUTES.find(
-    (r) => r.method === m && r.path === p
-  );
-  return hit ? { external: hit.external } : null;
-}
-
 // ── The request and its answers ───────────────────────────────────────────
 
 export interface WriteRequest {
@@ -113,6 +89,12 @@ export interface WriteRequest {
   explicitKey?: string | null;
   /** The effect leaves the pod: a failed lookup refuses instead of running. */
   external?: boolean;
+  /**
+   * An identical repeat is a new intent (a rerun, a trigger, a lease): with
+   * no explicit key it is never collapsed into another call, only answered
+   * `pending` on a timeout.
+   */
+  repeatable?: boolean;
 }
 
 /** Why a guarded write was refused before it ran. */
@@ -176,13 +158,20 @@ function countDegraded(err: unknown, door: string): void {
   );
 }
 
-/** The store key of a request: its explicit key, else its content. */
-function receiptKey(req: WriteRequest): WriteReceiptKey {
+/**
+ * The store key of a request: its explicit key, else its content, else (a
+ * repeatable call) its own operation.
+ */
+function receiptKey(req: WriteRequest, operationId: string): WriteReceiptKey {
   const explicit = req.explicitKey?.trim();
   return {
     principal: req.principal,
     door: req.door,
-    key: explicit ? explicit : `content:${req.requestHash}`,
+    key: explicit
+      ? explicit
+      : req.repeatable
+        ? `operation:${operationId}`
+        : `content:${req.requestHash}`,
     requestHash: req.requestHash,
     windowSeconds: WRITE_RECEIPT_EXPLICIT_WINDOW_SECONDS,
   };
@@ -215,8 +204,10 @@ export async function runWriteRequest<T>(
   codec: WriteAnswerCodec<T>,
   opts: RunWriteOptions = {}
 ): Promise<T> {
-  const k = receiptKey(req);
-  const explicit = k.key !== `content:${req.requestHash}`;
+  // Minted first: a repeatable call is keyed by its own operation.
+  const operationId = randomUUID();
+  const explicit = Boolean(req.explicitKey?.trim());
+  const k = receiptKey(req, operationId);
   const memKey = `${k.principal}\u0000${k.door}\u0000${k.key}`;
 
   // 1. An identical call running in this process: never a second write.
@@ -229,7 +220,6 @@ export async function runWriteRequest<T>(
 
   // Marked BEFORE the first await, so a twin arriving during the lookup
   // below sees it (this is what makes two simultaneous calls one write).
-  const operationId = randomUUID();
   const entry: Running = {
     operationId,
     requestHash: req.requestHash,
@@ -264,7 +254,7 @@ export async function runWriteRequest<T>(
       }
       if (claim.kind === "unguarded") throw new Error("write store failed");
       receiptId = claim.id;
-    } else {
+    } else if (!req.repeatable) {
       const prior = await probeWriteReceipt(k);
       if (prior.kind === "replay") {
         unmark();

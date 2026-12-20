@@ -638,6 +638,28 @@ export function askClosedLine(
   );
 }
 
+/**
+ * "Ends 29 Dec if nobody decides": a waiting request's end, said where it is
+ * shown (a Review row, the change line on its object), from the pod's ONE end
+ * time (its fate's `endsAt`, `fateEndsAt`). Null when it does not end
+ * unanswered or the time is unreadable: nothing is said rather than a guess.
+ */
+export function requestEndsLine(
+  endsAt: string | null | undefined,
+  opts: { locale?: Locale; timeZone?: string | null } = {}
+): string | null {
+  if (!endsAt) return null;
+  const when = new Date(endsAt);
+  if (!Number.isFinite(when.getTime())) return null;
+  const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
+  const date = when.toLocaleDateString(locale, {
+    day: "numeric",
+    month: "short",
+    ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+  });
+  return askT(locale)("ask.ends.line", { date });
+}
+
 /** Its room's line: which question closed, and what closed it. */
 export function askClosedRoomLine(
   question: string,
@@ -1491,7 +1513,15 @@ export function askCardView(
 ): AskCardView {
   const ask = (effectiveSlotAsk(slot) as Ask | null) ?? null;
   const label = stripAskVerbPrefix(slot.label) || slot.label.trim();
-  const prompt = ask?.mode === "confirm" ? ask.prompt?.trim() || "" : "";
+  // The heading is the QUESTION the ask carries when it has one (a confirm's
+  // prompt, a form's title), the label otherwise (plan 25a50ba4 L2: the row
+  // says what is asked, never only the slot's key).
+  const prompt =
+    ask?.mode === "confirm"
+      ? ask.prompt?.trim() || ""
+      : ask?.mode === "form"
+        ? ask.form.title?.trim() || ""
+        : "";
   const heading = (prompt && stripAskVerbPrefix(prompt)) || label;
 
   const why = slot.why?.trim() || "";

@@ -32,18 +32,32 @@
  *
  * Refused for a fenced key: inline role `facets` (the attach door's shared-role
  * rules do not map here), channel `bindings`, a new space, project or goal,
- * and every skill, automation or playbook, created or changed (founder
- * default, 14 Dec 2026, decision proposal 95ba16f9): its instructions, flow or
- * stages run later AS the person, and what they do is not checked against the
- * key's spaces. A graph with no space after placement is refused: pod-wide is
- * outside every space grant. Unfenced keys never reach this module.
+ * and every skill or automation, created or changed, and every new playbook
+ * (founder default, 14 Dec 2026, decision proposal 95ba16f9; decision
+ * 15d8816a): its instructions, flow or stages run later AS the person, and
+ * what they do is not checked against the key's spaces. The refusal is the
+ * gate's own rung 0 (`FENCED_KEY_NEVER_FILES`, the one rule the direct doors
+ * read). A playbook's change is checked like its direct door:
+ * `playbook.update` where the playbook lives. A graph with no space after
+ * placement, from a key whose grant is not limited to spaces (the AI preset's
+ * shape), lands in the person's default space (`fencedCaptureDefaultSpace`: on
+ * a fresh pod, its general space). Otherwise it is refused: pod-wide is
+ * outside every space grant, and a key limited to spaces names one of them.
+ * Unfenced keys never reach this module.
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, eq, getRequestGrant, type KeyGrant } from "@synap/database";
+import {
+  db,
+  eq,
+  findUserDefaultWorkspaceId,
+  getRequestGrant,
+  type KeyGrant,
+} from "@synap/database";
 import {
   entities,
   focusSessions,
+  playbooks,
   profiles,
   views,
 } from "@synap/database/schema";
@@ -53,9 +67,11 @@ import {
   type CompositeProposalOperation,
 } from "@synap-core/types/proposals";
 import type { FailureErrorClass } from "@synap-core/types/failures";
+import { spacesOfScopeRows } from "@synap-core/types/grants";
 import { compositeOpEventKeys } from "./capture-graph-policy.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import {
+  FENCED_KEY_NEVER_FILES,
   grantWriteDenial,
   recordGrantDenial,
   type GrantWriteInput,
@@ -138,7 +154,7 @@ async function storedSessionSpace(
 
 /** The space a row an update step names lives in; undefined = no such row. */
 async function storedRowSpace(
-  table: "view" | "profile",
+  table: "view" | "profile" | "playbook",
   id: string
 ): Promise<string | null | undefined> {
   if (!isUuid(id)) return undefined;
@@ -161,7 +177,38 @@ async function storedRowSpace(
           .where(eq(profiles.id, id))
           .limit(1)
       );
+    case "playbook":
+      return one(
+        await db
+          .select({ workspaceId: playbooks.workspaceId })
+          .from(playbooks)
+          .where(eq(playbooks.id, id))
+          .limit(1)
+      );
   }
+}
+
+/**
+ * Where a fenced key's graph lands when placement left it pod-wide: the
+ * person's default space (`findUserDefaultWorkspaceId`, the ONE ordered
+ * default: never a system space, never archived), which a fresh pod has from
+ * install (its general space; finding 86b0b2c3). Before, every such capture
+ * was refused ("captures into one of its spaces") on a pod that had no space
+ * to name. Null for an unfenced caller (pod-wide is fine there), a person
+ * with no space, and a key limited to spaces: no scope of its grant reaches
+ * anywhere (`spacesOfScopeRows`), so it names one of ITS spaces and is told
+ * to (the fence's `workspaceId` refusal), never sent to a default it may not
+ * hold. The fence below still checks each step in the default space at rung
+ * 0, so a key whose verbs do not reach it is refused as before.
+ */
+export async function fencedCaptureDefaultSpace(
+  userId: string,
+  grant: KeyGrant | undefined = getRequestGrant()
+): Promise<string | null> {
+  if (!isFencedGrant(grant)) return null;
+  if (!grant!.scopes.some((scope) => spacesOfScopeRows(scope) === "anywhere"))
+    return null;
+  return findUserDefaultWorkspaceId(db, userId);
 }
 
 /**
@@ -184,7 +231,8 @@ async function storedRowSpace(
  * pod or for a person, a kind read in every space (`entityScope: "pod"`), a
  * renderer bound for the whole pod, inline role facets, and a rule update.
  * Rows a step names by id (sessions, records, kinds, views) are checked
- * where they are stored; a skill, automation or playbook step is refused.
+ * where they are stored, a playbook's change included; a skill or
+ * automation step and a new playbook are refused.
  */
 export async function fenceCaptureGraphOperations(
   operations: CompositeProposalOperation[],
@@ -409,23 +457,36 @@ export async function fenceCaptureGraphOperations(
         break;
       case "create_skill":
       case "update_skill":
-        // Its instructions are followed as the person, beyond the key's spaces.
-        fail(
-          "A key limited to spaces cannot file a skill: an agent would follow it as you, beyond those spaces."
-        );
-        break;
       case "create_automation":
       case "update_automation":
-        fail(
-          "A key limited to spaces cannot file an automation: it would run as you, beyond those spaces."
-        );
-        break;
       case "create_playbook":
-      case "update_playbook":
+        // The gate's own rung 0 refuses these for a key limited to spaces, on
+        // every door (`FENCED_KEY_NEVER_FILES`): one rule, never a copy.
+        await check(space);
+        // A key not limited to spaces (the AI preset's shape) passes rung 0
+        // on the direct door, but a plan has always refused these steps for
+        // any fenced key (founder default, 14 Dec 2026): kept, in the same
+        // words.
         fail(
-          "A key limited to spaces cannot file a playbook: its steps would run as you, beyond those spaces."
+          FENCED_KEY_NEVER_FILES[
+            op.op.endsWith("skill")
+              ? "skill"
+              : op.op.endsWith("automation")
+                ? "automation"
+                : "playbook"
+          ]
         );
         break;
+      case "update_playbook": {
+        // A change to a playbook where it lives, as its direct door
+        // (`playbook.update` in its space): a pod app edits a step of a
+        // playbook in its own space (site-crm, Content Studio).
+        const id = updateOperationTargetId(op);
+        const where = await storedRowSpace("playbook", id);
+        if (!where) outside("A playbook with no space of its own");
+        await check(where!, { id });
+        break;
+      }
       case "create_rule": {
         if (op.scope?.kind !== "workspace")
           outside("A rule for the whole pod or for one person");

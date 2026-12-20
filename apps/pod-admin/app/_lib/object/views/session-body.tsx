@@ -22,7 +22,9 @@
  *     and its plan is the confirm's impact preview; `replace`
  *     (revert-then-rerun) stays in the app.
  *   • Revert — undo what this session applied. Secondary: in the danger zone.
- * The Intake Room (`?view=room`) is the app's; links to it keep bouncing.
+ * A door asking for the session's room (`?view=room`, `objectDoorExit`)
+ * opens its room beside the session on arrival (`RoomSection`'s
+ * `openOnArrival`, `useOpenBesideOnArrival`).
  *
  * Layout A (founder, 2026-10-28): the body at a document's width with a rail
  * beside it, in both frames (`ObjectPage`'s `rail`). The main column, top →
@@ -156,8 +158,16 @@ import {
   CriterionGrade,
   NeedsYouSection,
   ProposedChangesSection,
+  useSessionAsksWait,
 } from "./session-needs-you";
-import { BesideFirstLink, useOpenBesideFirst } from "../../beside/beside-door";
+import {
+  BesideFirstLink,
+  ObjectPageLink,
+  useOpenBesideFirst,
+  useOpenBesideOnArrival,
+} from "../../beside/beside-door";
+import { HandBackCard, useSessionHandBack } from "./hand-back-card";
+import { firstMadePage, MadePage, MadeRow } from "./session-made";
 import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
 import {
@@ -212,7 +222,16 @@ const MOVE_ICON: Record<SessionMoveKey, LucideIcon> = {
   cancel: Ban,
 };
 
-export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
+export function SessionBody({
+  id,
+  frame,
+  openRoom = false,
+}: {
+  id: string;
+  frame: ObjectFrame;
+  /** The page was asked for its room (`?view=room`): open it beside on arrival. */
+  openRoom?: boolean;
+}) {
   const router = useRouter();
   const t = objectViewsT();
   const utils = trpc.useUtils();
@@ -300,6 +319,15 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const proposed = useProposedChanges(id, {
     onLanded: () => void query.refetch(),
   });
+  // An agent's hand-back (decision 79eb0b7b): the owner's card leads the
+  // body, and its answer is the page's one filled button. Needs you's own
+  // read (one query key), only for the owner who answers it.
+  const handBackRead = useSessionHandBack(
+    id,
+    query.data?.viewerRole === "owner"
+  );
+  // Only the owner is asked (Needs you is the owner's): the same read.
+  const asksWait = useSessionAsksWait(id, query.data?.viewerRole === "owner");
 
   useReauthOnUnauthorized(
     query.error,
@@ -328,6 +356,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const owner = session.viewerRole === "owner";
   const run = runViewOf(session);
   const runIsTheNextMove = owner && run.kind === "not_running";
+  const handBackOpen = owner && handBackRead.handBack !== null;
   const mark = sessionStatusMark(session);
   const { primary, more } = sessionMoves(session);
   // An import run on Review with items waiting: the header's ONE filled
@@ -387,6 +416,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   // child row names the output it fills.
   const lanes = outputLanes(children);
   const made = madeSection(outputs);
+  const madePage = made.state === "ok" ? firstMadePage(made.items) : null;
   const sessionHref = (sid: string) =>
     frame.pathFor?.("session", sid) ?? objectPage("session", sid);
   // Picking a move that ends work opens its confirm; the rest go straight
@@ -428,7 +458,13 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       summary:
         mark?.draft && owner
           ? draftSummary(starter, holdsRun(session.metadata))
-          : sessionSummary(session),
+          : sessionSummary({
+              ...session,
+              holder:
+                session.continuation.holder?.status === "ok"
+                  ? session.continuation.holder.holder
+                  : null,
+            }),
       status: mark
         ? {
             kind: mark.kind,
@@ -447,11 +483,13 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             // next move (Who runs it), reviewing an import run's items is,
             // or an open change's Approve is, so the status move steps back.
             variant={
-              !reviewButton &&
               !homeLeads &&
               primaryMoveFilled({
                 runIsTheNextMove,
                 changeOpen: proposed.open,
+                handBackOpen,
+                reviewIsTheNextMove: !!reviewButton,
+                askWaits: owner && asksWait,
               })
                 ? "solid"
                 : "flat"
@@ -579,6 +617,11 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       : undefined,
     children: (
       <ProposedChangesDoor changes={proposed} chip={false}>
+        {/* What the agent handed back leads everything: what it did, what
+          to look at, the question and what the answer moves. */}
+        {owner && (
+          <HandBackCard sessionId={id} channelId={session.channelId ?? null} />
+        )}
         <Provenance
           starter={starter}
           parent={parent}
@@ -653,6 +696,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             view={run}
             owner={owner}
             onRetry={() => void query.refetch()}
+            quiet={handBackOpen}
           />
         )}
         <WorkSection subjectId={id} self sessionHref={sessionHref} />
@@ -714,33 +758,15 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
                 output,
               }))}
               noun="outputs"
-              render={({ output }) => {
-                const href = objectPage(output.kind, output.refId);
-                const noun =
-                  output.entityProfile?.displayName ??
-                  resolveObjectNoun(output.kind);
-                return (
-                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                    <span className="text-[12px] text-foreground/65">
-                      {noun}
-                    </span>
-                    {href ? (
-                      <Link
-                        href={href}
-                        className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                      >
-                        {output.title || "Untitled"}
-                      </Link>
-                    ) : (
-                      <span className="break-words text-[13px] text-foreground/85">
-                        {output.title || "Untitled"}
-                      </span>
-                    )}
-                  </span>
-                );
-              }}
+              render={({ output }) => <MadeRow output={output} />}
             />
           </SectionCard>
+        )}
+        {madePage && (
+          <MadePage
+            documentId={madePage.documentId}
+            title={madePage.output.title || "Untitled"}
+          />
         )}
         <PlanStepsSection sessionId={id} hrefFor={sessionHref} />
         <SubSessionsSection
@@ -754,6 +780,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           room={room}
           name={channel.data?.channel.title?.trim() || null}
           onRetry={() => void query.refetch()}
+          openOnArrival={openRoom}
         />
         {[...moves.errors, rerunPreview.error, rerun.error, revert.error].map(
           (err, i) =>
@@ -1093,19 +1120,24 @@ const DOOR =
  * name is a link to that page. OMITTED when the session has no room; a room
  * that could not be read says so, with a retry, and keeps its doors.
  */
-function RoomSection({
+export function RoomSection({
   room,
   name,
   onRetry,
+  openOnArrival = false,
 }: {
   room: SessionRoom;
   name: string | null;
   onRetry: () => void;
+  /** The page was asked for its room (`?view=room`): open it on arrival. */
+  openOnArrival?: boolean;
 }) {
   const openBesideFirst = useOpenBesideFirst();
-  if (room.state === "none") return null;
-  const channelId = room.channelId;
+  const channelId = room.state === "none" ? null : room.channelId;
   const href = channelId ? objectPage("channel", channelId) : null;
+  // Asked for on arrival: beside first, as the "Open room" door below.
+  useOpenBesideOnArrival(openOnArrival, "channel", channelId, href);
+  if (room.state === "none") return null;
   const RoomIcon = kindIcon("channel");
   const label = name ?? resolveObjectNoun("channel");
   // Side panel first: beside the session, else its page.
@@ -1415,12 +1447,12 @@ function DeliverableLabel({ row }: { row: DeliverableRow }) {
     const href = objectPage(door.kind, door.id);
     if (href) {
       return (
-        <Link
+        <ObjectPageLink
           href={href}
           className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {row.label}
-        </Link>
+        </ObjectPageLink>
       );
     }
   }

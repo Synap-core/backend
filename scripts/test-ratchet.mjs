@@ -112,6 +112,7 @@ import {
   selectRunArgs,
   selectionProblems,
   shardDoneId,
+  shardPlanPath,
   shardReportId,
 } from "./test-ratchet-shards.mjs";
 import {
@@ -841,8 +842,10 @@ let executed = [];
 if (!REPORTS_IN) {
   let shardOpts = {};
   if (SHARD) {
-    // By measured time when the committed plan fits (test-ratchet-shards.mjs).
-    const plan = loadShardPlan();
+    // By measured time when the committed plan for this shard count fits
+    // (test-ratchet-shards.mjs shardPlanPath: 4 or MAIN_SHARDS).
+    const planPath = shardPlanPath(SHARD.n);
+    const plan = loadShardPlan(planPath);
     const apiRun = runs.find((r) => SHARDED_DIRS.includes(r.dir));
     let apiFiles = null;
     if (planFits(plan, SHARD.n) && apiRun) {
@@ -855,7 +858,7 @@ if (!REPORTS_IN) {
     }
     console.log(
       apiFiles
-        ? `test-ratchet: shard plan of ${plan.generatedAt?.slice(0, 10)} (scripts/ci/shard-plan.json), ${apiFiles.length} ${apiRun.dir} files listed`
+        ? `test-ratchet: shard plan of ${plan.generatedAt?.slice(0, 10)} (${relative(REPO_ROOT, planPath)}), ${apiFiles.length} ${apiRun.dir} files listed`
         : `test-ratchet: no usable shard plan${plan ? " (plan does not fit or vitest list failed)" : ""}: vitest --shard=${SHARD.k}/${SHARD.n} by count, other packages in shard 1`
     );
     shardOpts = { plan, apiFiles };

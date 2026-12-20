@@ -207,6 +207,10 @@ export const FRAME_OPEN_KINDS = [
   // a direct message it found (`search.records` `channels`), and a project.
   "channel",
   "project",
+  // The room (frame contract 50): a message's run summary opens the run, an
+  // agent's name opens its page (keyed by the agent's user id).
+  "run",
+  "agent",
 ] as const;
 export type FrameOpenKind = (typeof FRAME_OPEN_KINDS)[number];
 

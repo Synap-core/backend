@@ -95,8 +95,14 @@ export function DecisionBar({
   toolEdits = null,
   quietReceipt = false,
   hunks = null,
+  verbs = null,
 }: {
   proposal: ProposalReviewData;
+  /**
+   * The request names its own two verbs (a document release asks "Release"
+   * / "Not now"): the same approve and the same Refuse, worded for it.
+   */
+  verbs?: { approve: string; reject: string } | null;
   /**
    * A document edit decided change by change on the document
    * (`useDocumentHunks`): Approve says "Approve all", Reject "Reject all",
@@ -206,7 +212,7 @@ export function DecisionBar({
   const rejectButton = (
     <RefuseTrigger
       kind="proposal"
-      label={perChange ? t("hunks.rejectAll") : undefined}
+      label={perChange ? t("hunks.rejectAll") : (verbs?.reject ?? undefined)}
       isDisabled={busy}
       autoFocus={returnTo === "reject"}
       onPress={() => setStep("rejecting")}
@@ -298,7 +304,9 @@ export function DecisionBar({
           ? (mode.choice.stops.find((s) => s.key === stopAt)?.label ??
             mode.choice.approve.label)
           : mode.choice.approve.label
-        : resolveActionLabel(resume ? "resume" : "approve");
+        : !resume && verbs
+          ? verbs.approve
+          : resolveActionLabel(resume ? "resume" : "approve");
   const approve = () => {
     setPartPressed(false);
     if (withEdits) decision.approveWithChanges({ ...toolEdits }, choice);
@@ -359,13 +367,18 @@ export function DecisionBar({
         {partVerb}
       </Button>
     ) : null;
+  // Every change left out: the reader's decisions say Reject all, while
+  // Approve all still stands first in the row; said before a press, never a
+  // surprise (as a board says it when every shape is left out).
   const partHint = !perChange
     ? null
     : plan?.kind === "unexpressible"
       ? t("hunks.unexpressible")
-      : plan?.kind === "undecided" && perChange.counts.accepted > 0
-        ? t("hunks.decideRest", { n: perChange.counts.undecided })
-        : null;
+      : plan?.kind === "reject"
+        ? t("hunks.allLeftOut")
+        : plan?.kind === "undecided" && perChange.counts.accepted > 0
+          ? t("hunks.decideRest", { n: perChange.counts.undecided })
+          : null;
   // "Stop at <step>": approve only up to it (the named confirm first when
   // approving cannot be undone).
   const stopVerbs =

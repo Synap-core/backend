@@ -29,6 +29,7 @@ import {
   modelCount,
   modelsToAdd,
   providerRowView,
+  transcriptionPatch,
   withModels,
   type ProviderLike,
 } from "./intelligence-model";
@@ -429,11 +430,15 @@ function SettingsCard({
     name?: string;
     baseUrl?: string;
     priority?: number;
+    transcriptionModel?: string;
   }) => void;
 }) {
   const [name, setName] = useState(provider.name);
   const [baseUrl, setBaseUrl] = useState(provider.baseUrl);
   const [order, setOrder] = useState(String(provider.priority));
+  const [transcription, setTranscription] = useState(
+    provider.transcriptionModel ?? ""
+  );
   const priority = Number.parseInt(order, 10);
   const patch = {
     ...(name.trim() && name.trim() !== provider.name
@@ -447,10 +452,14 @@ function SettingsCard({
     priority !== provider.priority
       ? { priority }
       : {}),
+    ...transcriptionPatch(provider.transcriptionModel, transcription),
   };
   const changed = Object.keys(patch).length > 0;
   return (
-    <SectionCard title="Settings" hint="Its name, address and order">
+    <SectionCard
+      title="Settings"
+      hint="Its name, address, order and dictation model"
+    >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_8rem]">
         <Input
           label="Name"
@@ -482,6 +491,18 @@ function SettingsCard({
           description="Lower is tried first"
         />
       </div>
+      <Input
+        label="Transcription model"
+        placeholder="whisper-large-v3-turbo"
+        size="sm"
+        variant="bordered"
+        radius="md"
+        value={transcription}
+        onValueChange={setTranscription}
+        isDisabled={isSaving}
+        description="For dictation. Blank: the AI service's default for this provider, if it has one"
+        className="mt-3 sm:max-w-md"
+      />
       <div className="mt-3">
         <Button
           size="sm"

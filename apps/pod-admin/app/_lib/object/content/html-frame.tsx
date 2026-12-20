@@ -50,6 +50,7 @@ import {
 import { useTheme } from "next-themes";
 import { trpc } from "../../../../lib/trpc";
 import { humanizeBytes } from "../../../../lib/format";
+import { personThemeFrameCss } from "../../../../lib/theme-frame";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
@@ -357,6 +358,10 @@ export function HtmlFrame({
           // The project's brand, after the console's tokens (contract v3).
           brand,
           tokens,
+          // The person's theme, between the two (`frameTokensWithBrand`).
+          themeCss: personThemeFrameCss(
+            resolvedTheme === "dark" ? "dark" : "light"
+          ),
         }
       ),
     };

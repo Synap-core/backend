@@ -140,6 +140,8 @@ describe("member console", () => {
     "/automations",
     "/members",
     "/marketplace",
+    // Data › Documents: the member's own floor (founder, plan v4 D5).
+    "/documents",
     // One catalog package's page: a member's install there is a request.
     "/marketplace/linear",
     "/marketplace/crm-pack",

@@ -47,7 +47,9 @@ vi.mock("../repositories/facet-repository.js", () => ({
 
 import { EntityUpsertService } from "./entity-upsert-service.js";
 
-const fakeDb = {
+const fakeDb: Record<string, unknown> = {
+  // A link patch runs in its own (sub)transaction (`patchLink`).
+  transaction: async (fn: (tx: unknown) => unknown) => fn(fakeDb),
   query: {
     entityExternalLinks: { findMany: async () => (h.link ? [h.link] : []) },
     entities: {

@@ -15,6 +15,15 @@
  * never a system space such as pod-admin), and `pod_members` records the
  * person as a plain member whatever the invite's role.
  *
+ * A PROJECT invite (0529: a record shared with a person by email, written only
+ * by the share door) seats the person as a GUEST of its project and nothing
+ * else: no `workspace_members` row, no `pod_members` row, so guest containment
+ * (`access/guest-containment.ts`) and the exposure floor hold for them exactly
+ * as for a link's guest: they read what is `visible_to` that project. An
+ * existing membership of any role is kept as it is (an invite never demotes
+ * or promotes). A project invite is pod-local: the CP is told nothing of it
+ * (it only emailed the link).
+ *
  * One exception, by design: an OWNERSHIP invite ("Change the owner", a pod
  * invite whose role is `owner`; only the pod's owner makes one with
  * `workspaces.changeOwner`) does not fan out. It hands the pod over in one
@@ -35,9 +44,15 @@ import {
   ensureTeamPersonForMember,
   recordInviteAcceptance,
   listPodInviteFanOutWorkspaceIds,
+  ProjectMemberRepository,
+  projectMembers,
+  projects,
+  inArray,
+  membershipHolderIds,
   handOverPodOwnership,
   PodOwnershipHandoverError,
   users,
+  readPodUserAccess,
   DEFAULT_POD_GOVERNANCE_MODE,
   setPodGovernanceMode,
 } from "@synap/database";
@@ -49,7 +64,11 @@ import {
   backfillManagedPodSynapAiReach,
   grantSynapAiDefaultReach,
 } from "../../services/synap-ai-ceiling.js";
-import { logger, notifyCpInviteLifecycle } from "./helpers.js";
+import {
+  logger,
+  notifyCpInviteLifecycle,
+  type CpOwnershipChange,
+} from "./helpers.js";
 
 type InviteRow = typeof invites.$inferSelect;
 type MemberRole = "owner" | "editor" | "viewer";
@@ -62,6 +81,15 @@ export type InviteAccepted =
       workspacesJoined: number;
       /** An ownership invite: the person now owns the pod. */
       becameOwner?: true;
+    }
+  | {
+      status: "accepted";
+      type: "project";
+      projectId: string;
+      /** False when the person already held a seat on the project. */
+      seated: boolean;
+      /** The record the share named: where the person lands. */
+      resource: { type: "entity" | "document" | "view"; id: string } | null;
     };
 
 /**
@@ -147,6 +175,8 @@ export async function acceptInviteFor(
       type: "workspace",
       workspaceId: invite.workspaceId,
     };
+  } else if (invite.type === "project") {
+    accepted = await seatProjectGuest(invite, user.id);
   } else {
     // Pod invite: durable pod membership (always a plain member), then the
     // ordinary spaces only — a system space (pod-admin) is never fanned into,
@@ -180,6 +210,8 @@ export async function acceptInviteFor(
 
   await recordInviteAcceptance(invite, user.id, db);
   await db.delete(invites).where(eq(invites.id, invite.id));
+  // A project invite is pod-local: the CP holds no record of it.
+  if (invite.type === "project") return accepted;
   void notifyCpInviteLifecycle({
     inviteToken: invite.token,
     event: "accepted",
@@ -190,6 +222,82 @@ export async function acceptInviteFor(
   // taken their AI's access away, and one more space never gives it back.
   if (invite.type !== "workspace") await giveSynapAiDefaultReach(user.id);
   return accepted;
+}
+
+/**
+ * The guest seat a project invite offers: one `project_members` row, role
+ * `guest`, through the project-member repository (its event, as a link's
+ * redeem writes it).
+ */
+async function seatProjectGuest(
+  invite: InviteRow,
+  userId: string
+): Promise<Extract<InviteAccepted, { type: "project" }>> {
+  if (!invite.projectId) {
+    throw new Error(`Project invite ${invite.id} names no project`);
+  }
+  const projectId = invite.projectId;
+  const [project] = await db
+    .select({ id: projects.id, workspaceId: projects.workspaceId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  // Unreachable while the 0529 foreign key cascades a project's invites.
+  if (!project) {
+    throw new Error(`Project invite ${invite.id} names a missing project`);
+  }
+  const resource =
+    invite.resourceType && invite.resourceId
+      ? { type: invite.resourceType, id: invite.resourceId }
+      : null;
+
+  const [existing] = await db
+    .select({ id: projectMembers.id })
+    .from(projectMembers)
+    .where(
+      and(
+        eq(projectMembers.projectId, projectId),
+        // Through the holder (an agent holds no seat), as every keyed
+        // membership read: the accepting person's own seat.
+        inArray(projectMembers.userId, membershipHolderIds(userId))
+      )
+    )
+    .limit(1);
+  if (existing) {
+    return {
+      status: "accepted",
+      type: "project",
+      projectId,
+      seated: false,
+      resource,
+    };
+  }
+  const dbConn = await getDb();
+  const member = await new ProjectMemberRepository(dbConn, eventRepository).add(
+    { projectId, userId, role: "guest", invitedBy: invite.invitedBy },
+    userId
+  );
+  await auditLog({
+    subjectType: "projectMember",
+    action: "create",
+    phase: "completed",
+    subjectId: member.id,
+    userId,
+    workspaceId: project.workspaceId ?? undefined,
+    data: {
+      projectId,
+      role: "guest",
+      inviteId: invite.id,
+      invitedBy: invite.invitedBy,
+    },
+  });
+  return {
+    status: "accepted",
+    type: "project",
+    projectId,
+    seated: true,
+    resource,
+  };
 }
 
 /**
@@ -309,12 +417,7 @@ async function acceptOwnershipInvite(
     ownerName: newOwner?.name ?? newOwner?.email ?? invite.email,
     inviteId: invite.id,
   });
-  void notifyCpInviteLifecycle({
-    inviteToken: invite.token,
-    event: "accepted",
-    actorEmail: user.email,
-    actorUserId: user.id,
-  });
+  void tellCpOwnershipChanged(invite, user);
   await giveSynapAiDefaultReach(user.id);
   // A managed pod is handed over in the pod's default mode (founder, 17 Dec
   // 2026: optimistic, no friction for the new owner), whatever its builder
@@ -354,4 +457,51 @@ async function acceptOwnershipInvite(
     workspacesJoined: handover.spaceIds.length,
     becameOwner: true,
   };
+}
+
+/**
+ * Tell the CP the ownership invite was accepted AND who owns the pod now
+ * (access model I1: before this the CP only heard "accepted" and kept the old
+ * owner as its owner). Sent: the pod's own access projection of the new owner
+ * and of the previous owner (`readPodUserAccess`, the one projection every
+ * federation door returns), read after the hand-over committed. The CP finds
+ * the new owner by the invite's email on its side, never by this pod's ids.
+ *
+ * The hand-over has committed when this runs: a failed read is logged and the
+ * acceptance still goes, without the change (the CP then keeps the old owner
+ * until the new one links through claim-access).
+ */
+async function tellCpOwnershipChanged(
+  invite: InviteRow,
+  user: { id: string; email?: string | null }
+): Promise<void> {
+  let ownership: CpOwnershipChange | undefined;
+  try {
+    const [ownerAccess, previousAccess, previous] = await Promise.all([
+      readPodUserAccess(user.id, db),
+      readPodUserAccess(invite.invitedBy, db),
+      db.query.users.findFirst({
+        where: eq(users.id, invite.invitedBy),
+        columns: { email: true },
+      }),
+    ]);
+    ownership = {
+      ownerAccess,
+      previousOwner: previous?.email
+        ? { email: previous.email, access: previousAccess }
+        : null,
+    };
+  } catch (err) {
+    logger.error(
+      { err, inviteId: invite.id },
+      "The pod changed hands, but its access could not be read for the control plane; it hears the acceptance without the new owner"
+    );
+  }
+  await notifyCpInviteLifecycle({
+    inviteToken: invite.token,
+    event: "accepted",
+    actorEmail: user.email ?? undefined,
+    actorUserId: user.id,
+    ownership,
+  });
 }

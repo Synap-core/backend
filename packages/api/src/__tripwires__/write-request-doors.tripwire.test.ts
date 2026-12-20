@@ -2,8 +2,9 @@
  * TRIPWIRE: every write door is under the guarded-write wrapper
  * (`services/write-receipts/write-requests.ts`: "no answer delivered means not
  * done yet", `pending` + `operationId` on a timeout) or is allowlisted with
- * its reason (`write-request-doors.allowlist.json`). Plan 7684aee5 section A;
- * reports 8bbb8f15, 4b96ded2, a6bce662.
+ * its reason (`write-request-doors.allowlist.json`). Plan 7684aee5 section A
+ * (PR 3: every door, the `next-pr` part emptied); reports 8bbb8f15, 4b96ded2,
+ * a6bce662.
  *
  * The write doors are DERIVED, never hand-listed:
  *  - MCP: every defined tool (`definedToolNames`, the registry `tools.list()`
@@ -11,16 +12,20 @@
  *  - Hub REST: every SERVED route (`hubProtocolRestApp.routes`) that is not a
  *    GET/HEAD and that the fence does not class a read (`hubRouteClass`).
  * Guarded means REACHED, not declared: an MCP tool the one dispatcher sends
- * through `runWriteRequest` (its `guardedWrite`, read by `toolGuardedWrite`), a Hub route whose
- * SERVED handler is the `guardedHubWrite` wrapper (its marker).
+ * through `runWriteRequest` (`toolGuardedWrite`: every write tool but the
+ * dispatcher), a Hub route whose SERVED handler is the `guardedHubWrite`
+ * wrapper (its marker, set by `guardHubWrites` at registration).
  *
- * The allowlist is held EXACT: a new write door outside the wrapper is red
- * until it is guarded or listed with a reason; an entry that is no longer an
- * unguarded write door is red until it is removed.
+ * The allowlist is held EXACT: a new write door outside the wrapper (a tool
+ * the dispatcher would not guard, a route mounted around `guardHubWrites`) is
+ * red until it is guarded or listed with a reason; an entry that is no longer
+ * an unguarded write door is red until it is removed. The runtime's own
+ * exemption (`unguardedHubRoute`) must give each listed Hub route the same
+ * reason.
  *
- * Negative control (run on `negctl/feat/idempotent-write-requests`): add a
- * write tool or route, or drop an allowlist entry: "every write door is
- * guarded or allowlisted" goes red naming it.
+ * Negative control (`negctl/feat/write-doors-under-wrapper`): mount a write
+ * route around the hook, and take one MCP write tool off the wrapper: "every
+ * write door is guarded or allowlisted" goes red naming both.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "fs";
@@ -31,11 +36,13 @@ import {
 } from "../routers/mcp/define-tool.js";
 import { hubRouteClass } from "../access/grant-door-fence.js";
 import { hubProtocolRestApp } from "../routers/hub-protocol-rest.js";
-import { GUARDED_HUB_WRITE } from "../routers/hub-protocol/_middleware/guarded-write.js";
 import {
-  GUARDED_HUB_WRITE_ROUTES,
-  guardedHubWriteRoute,
-} from "../services/write-receipts/write-requests.js";
+  EXTERNAL_HUB_WRITE_ROUTES,
+  GUARDED_FENCE_READ_ROUTES,
+  GUARDED_HUB_WRITE,
+  SECRET_HUB_WRITE_PATHS,
+  unguardedHubRoute,
+} from "../routers/hub-protocol/_middleware/guarded-write.js";
 
 interface Allowlist {
   reasons: Record<string, string>;
@@ -114,11 +121,15 @@ const hubGuarded = (door: string) =>
   hubServed.find((d) => d.door === door)?.guardedPath != null;
 
 describe("tripwire: every write door is guarded or allowlisted", () => {
-  it("finds the doors it scans (non-vacuity)", () => {
+  it("finds the doors it scans, and most are guarded (non-vacuity)", () => {
     expect(mcpDoors.length).toBeGreaterThan(50);
     expect(hubDoors.length).toBeGreaterThan(150);
     expect(mcpDoors).toContain("synap_capture");
     expect(hubDoors.map((d) => d.door)).toContain("POST /capture/graph");
+    expect(mcpDoors.filter(isGuardedMcpWriteTool).length).toBeGreaterThan(50);
+    expect(hubDoors.filter((d) => hubGuarded(d.door)).length).toBeGreaterThan(
+      150
+    );
   });
 
   it("every MCP write tool is guarded or allowlisted with a reason", () => {
@@ -177,17 +188,56 @@ describe("tripwire: every write door is guarded or allowlisted", () => {
     ).toEqual([]);
   });
 
-  it("every declared guarded Hub route is served through the wrapper, and only those", () => {
-    const declared = GUARDED_HUB_WRITE_ROUTES.map(
-      (r) => `${r.method} ${r.path}`
-    );
-    const served = hubServed.filter((d) => d.guardedPath !== null);
-    expect(declared.filter((d) => !hubGuarded(d))).toEqual([]);
+  it("nothing is left for a next PR: every entry is a door the wrapper must never take", () => {
+    expect(Object.keys(ALLOW.reasons).sort()).toEqual([
+      "dispatcher",
+      "no-principal-or-secret",
+    ]);
+    expect(Object.entries(ALLOW.mcp)).toEqual([
+      ["synap_call_tool", "dispatcher"],
+    ]);
+  });
+
+  it("the runtime leaves out exactly the allowlisted Hub routes, for the same reason", () => {
+    const wrong = Object.entries(ALLOW.hub)
+      .filter(([door, reason]) => {
+        const [method, path] = door.split(" ") as [string, string];
+        return unguardedHubRoute(method, path) !== reason;
+      })
+      .map(([door]) => door);
+    expect(wrong).toEqual([]);
+  });
+
+  it("each guarded route's wrapper is its own (it names the route it serves)", () => {
+    const foreign = (
+      hubProtocolRestApp.routes as Array<{
+        method: string;
+        path: string;
+        handler: unknown;
+      }>
+    )
+      .filter((r) => {
+        const marker = (r.handler as Record<symbol, unknown> | null)?.[
+          GUARDED_HUB_WRITE
+        ];
+        return typeof marker === "string" && marker !== r.path;
+      })
+      .map((r) => `${r.method} ${r.path}`);
+    expect(foreign).toEqual([]);
+  });
+
+  it("the external routes and the secret paths name served routes (no stale entry)", () => {
+    // Served and guarded (`/capabilities/execute` is a fence read: it is in
+    // the served set, not the write-class one).
     expect(
-      served
-        .filter((d) => !guardedHubWriteRoute("POST", d.guardedPath!))
-        .map((d) => d.door)
+      [...EXTERNAL_HUB_WRITE_ROUTES, ...GUARDED_FENCE_READ_ROUTES].filter(
+        (d) => !hubServed.some((h) => h.door === d) || !hubGuarded(d)
+      )
     ).toEqual([]);
-    expect(served.map((d) => d.door).sort()).toEqual([...declared].sort());
+    expect(
+      SECRET_HUB_WRITE_PATHS.filter(
+        (p) => !hubServed.some((h) => h.door.split(" ")[1] === p)
+      )
+    ).toEqual([]);
   });
 });

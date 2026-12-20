@@ -27,6 +27,7 @@ import {
 import { captureView, type CaptureView } from "./capture.js";
 import { dutyRequestView, type DutyRequestView } from "./duty.js";
 import { outboundFlowView, type OutboundFlow } from "./outbound.js";
+import { releaseRequestView, type ReleaseRequestView } from "./release.js";
 import { PROPOSAL_READINGS, readingKeyOf } from "./registry.js";
 
 export {
@@ -65,6 +66,7 @@ export {
   type SessionUpdateView,
 } from "./session-update.js";
 export { dutyRequestView, type DutyRequestView } from "./duty.js";
+export { releaseRequestView, type ReleaseRequestView } from "./release.js";
 export {
   MARKET_INSTALL_PROPOSAL_TYPE,
   describeMarketInstallProposal,
@@ -191,6 +193,7 @@ export type ProposalReadingBody =
   | { kind: "capture"; capture: CaptureView }
   | { kind: "duty"; duty: DutyRequestView }
   | { kind: "outbound"; flow: OutboundFlow }
+  | { kind: "release"; release: ReleaseRequestView }
   | { kind: "generic" };
 
 export interface ProposalReading {
@@ -265,6 +268,10 @@ function bodyOf(
     case "outbound": {
       const flow = outboundFlowView(row, payload);
       return flow ? { kind: "outbound", flow } : { kind: "generic" };
+    }
+    case "release": {
+      const release = releaseRequestView(payload);
+      return release ? { kind: "release", release } : { kind: "generic" };
     }
     default:
       return { kind: "generic" };

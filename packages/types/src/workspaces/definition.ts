@@ -263,6 +263,15 @@ export interface WorkspaceDefinitionInput {
        * refuses (reports) a slug no entityLink or relationDef provides.
        */
       relation?: string;
+      /**
+       * What this field MEANS for the kind (founder decision D1):
+       * `at | start | end | due | status | amount | reference | title |
+       * identifier`, one field per role per kind. Applied on install through
+       * the pod's role door, fill-only on a reused kind; `status` is the
+       * field named in `lifecycle.property` (any other is refused). Validated
+       * by the install doors' zod (`PROPERTY_ROLES`).
+       */
+      role?: string;
     }>;
     // CP registry format (alternative to the above direct fields)
     uiHints?: {
@@ -284,6 +293,8 @@ export interface WorkspaceDefinitionInput {
         inputType?: string;
         placeholder?: string;
       };
+      /** Registry spelling of `properties[].role`. */
+      role?: string;
     }>;
   }>;
   views?: Array<{

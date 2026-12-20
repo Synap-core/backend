@@ -50,6 +50,7 @@ import {
   REFUSAL_FEED_WITHOUT_FLOW_TYPE,
   REFUSAL_RUN_ID,
   diagnoseUnknownMode,
+  fencedIdRefusal,
   refusalForClass,
   refusalForFlowType,
   FENCED_CLASS_MODES,
@@ -360,6 +361,10 @@ async function fencedClass(
   workspaceId: string | undefined
 ): Promise<ClassReport | { error: string }> {
   const mode = FENCED_CLASS_MODES[type];
+  // A mode its named permission opened (`health.read`, `refusalForClass`)
+  // reads pod-wide numbers the person allowed whole: not "of what this key
+  // reads".
+  if (!mode.allowed) return diagnoseClass(userId, type, workspaceId);
   if (
     mode.allowed &&
     mode.subject &&
@@ -406,10 +411,16 @@ async function diagnoseFenced(
       since:
         typeof input.since === "string" ? parseSince(input.since) : undefined,
     });
-    return report ?? absentIdError(input.id);
+    if (report) return report;
+    // Not a space the grant names: said as the permission it is, never as
+    // "not found" (a malformed id is still told to pass the full one). The
+    // same answer for every such id, so it tells nothing of what exists.
+    return isFullUuid(input.id)
+      ? { error: fencedIdRefusal(input.id) }
+      : absentIdError(input.id);
   }
   if (input.type) {
-    const refused = refusalForClass(input.type);
+    const refused = refusalForClass(input.type, grant);
     if (refused) return refuse(refused);
     return fencedClass(userId, grant, input.type, workspaceId);
   }

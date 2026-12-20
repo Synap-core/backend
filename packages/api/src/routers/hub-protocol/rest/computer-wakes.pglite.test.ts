@@ -165,7 +165,7 @@ beforeAll(async () => {
       conversation_id text NOT NULL, cwd text, machine_user_id text,
       process_key text NOT NULL DEFAULT '', process_host text, process_started_at timestamptz,
       state text, state_since timestamptz, state_reported_at timestamptz, model text,
-      provider text, exit_code text, verdict text, launched_by text,
+      provider text, exit_code text, verdict text, verdict_reason text, launched_by text,
       run_epoch integer, fenced_at timestamptz, fenced_by text,
       fenced_by_user_id text, fenced_by_agent_id text,
       first_seen_at timestamptz NOT NULL DEFAULT now(),

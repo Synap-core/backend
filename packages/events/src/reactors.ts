@@ -50,6 +50,12 @@ export interface Reactor {
    * present and it returns false, the reactor's handler is skipped.
    */
   match?(payload: ReactorPayload): boolean;
+  /**
+   * `true` = it also hears OBSERVATIONS (`payload.observationType`: a `dev.*`
+   * / `ci.*` fact a key reported). Absent = it never does, whatever its
+   * `match` says; its `match` decides among the observations it hears.
+   */
+  observations?: true;
   /** Enqueue the reactor's side-effect job(s). */
   handler(payload: ReactorPayload, deps: ReactorDeps): Promise<void>;
 }

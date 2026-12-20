@@ -107,3 +107,84 @@ describe("resolvePreflightComposeTarget", () => {
     expect(findBase).not.toHaveBeenCalled();
   });
 });
+
+// Synap report ad4b96dc: an overlay of the official `crm` passed the preflight
+// (ok:true), then the apply's dependency step refused crm itself (422: its
+// `outreach-angle → offer` link, `offer` being foundation's, which crm
+// `require`s). The base the chain ends on is the one the apply CREATES, so the
+// preflight is handed it, with the kinds its own dependencies declare.
+describe("resolvePreflightComposeTarget — the base the apply will create", () => {
+  const CRM_TEMPLATES: Record<string, unknown> = {
+    crm: {
+      dependencies: [
+        { slug: "foundation", kind: "workspace", relation: "require" },
+      ],
+      workspaceDefinition: {
+        workspaceName: "CRM",
+        profiles: [{ slug: "outreach-angle", displayName: "Outreach angle" }],
+        entityLinks: [
+          {
+            sourceProfileSlug: "outreach-angle",
+            targetProfileSlug: "offer",
+            type: "about",
+          },
+        ],
+        dependencies: [
+          { slug: "foundation", kind: "workspace", relation: "require" },
+        ],
+      },
+    },
+    foundation: {
+      dependencies: [],
+      workspaceDefinition: {
+        profiles: [
+          {
+            slug: "offer",
+            displayName: "Offer",
+            scope: "shared",
+            entityScope: "pod",
+          },
+        ],
+      },
+    },
+  };
+  const overlay = {
+    dependencies: [{ slug: "crm", kind: "workspace", relation: "compose" }],
+  };
+
+  it("returns the base definition and its dependencies' declarations", async () => {
+    resolveTemplate.mockImplementation(
+      async (slug: string) => CRM_TEMPLATES[slug] ?? null
+    );
+    const t = await resolvePreflightComposeTarget({
+      definition: overlay,
+      userId: "u1",
+    });
+
+    expect(t?.baseDefinition?.label).toBe("crm");
+    expect(t?.baseDefinition?.definition).toBe(
+      (CRM_TEMPLATES.crm as { workspaceDefinition: unknown })
+        .workspaceDefinition
+    );
+    expect(t?.baseDefinition?.dependencyProfiles).toEqual([
+      {
+        slug: "offer",
+        displayName: "Offer",
+        scope: "shared",
+        entityScope: "pod",
+      },
+    ]);
+  });
+
+  it("an installed base is reconciled onto, never created: no base definition", async () => {
+    resolveTemplate.mockImplementation(
+      async (slug: string) => CRM_TEMPLATES[slug] ?? null
+    );
+    findBase.mockResolvedValue({ id: "ws-crm" });
+    const t = await resolvePreflightComposeTarget({
+      definition: overlay,
+      userId: "u1",
+    });
+    expect(t).toEqual({ workspaceId: "ws-crm" });
+  });
+});

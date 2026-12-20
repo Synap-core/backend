@@ -636,6 +636,11 @@ export type SessionAttribution = "explicit" | "derived";
 
 export interface ResolvedSession {
   sessionId: string;
+  /**
+   * What the write context records (A1): `explicit` places the write into the
+   * session's project. Also `explicit` for the ONE open session this client
+   * started, which the report still calls `derived` via `client`.
+   */
   attribution: SessionAttribution;
   /**
    * Set when the derived session is this client's auto-opened RECEIPT: its
@@ -658,6 +663,7 @@ export async function resolveAmbientSession(
   return resolveWorkSession({
     userId,
     clientKey: requestClientKey(agentUserId),
+    agentUserId: agentUserId ?? null,
   });
 }
 
@@ -680,9 +686,10 @@ export interface SessionAttributionReport {
   /**
    * `derived` only: `client` = the session bound to THIS client (one it
    * started, or the one auto-opened for it); `unclaimed` = the single open work
-   * session no client has claimed.
+   * session no client has claimed; `run` = the session of the run a worker
+   * launched that this call comes from (decision D4 a64f5801).
    */
-  via?: "client" | "unclaimed";
+  via?: "run" | "client" | "unclaimed";
   /**
    * Several sessions could answer, so NONE was guessed — the write is grouped
    * under this client's own (auto-opened) session instead. Either several
@@ -789,6 +796,7 @@ export async function resolveSessionHandle(
     userId,
     explicitSessionId: explicit,
     clientKey,
+    agentUserId: agentUserId ?? null,
   });
   if (r.source === "explicit" && r.sessionId) {
     const attached =
@@ -808,11 +816,22 @@ export async function resolveSessionHandle(
       },
     };
   }
-  if ((r.source === "client" || r.source === "unclaimed") && r.sessionId) {
+  if (
+    (r.source === "run" || r.source === "client" || r.source === "unclaimed") &&
+    r.sessionId
+  ) {
+    // A1, founder decision (2026-12-18): the session THIS conversation started
+    // (or attached to by naming it) is NAMED, not guessed, when it is its ONLY
+    // open one: `resolveWorkSession` answers `client` + not auto-opened only
+    // then (several started ⇒ `none`). It may place the write into its
+    // project, exactly as passing its `sessionId` would. The auto-opened
+    // receipt, a run's session and the person's unclaimed one stay derived.
+    // The REPORT below still says how it was found (`derived` via `client`).
+    const ownStarted = r.source === "client" && r.autoOpened === false;
     return {
       session: {
         sessionId: r.sessionId,
-        attribution: "derived",
+        attribution: ownStarted ? "explicit" : "derived",
         ...(r.receiptProjectId !== undefined
           ? { receipt: { projectId: r.receiptProjectId } }
           : {}),

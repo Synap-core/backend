@@ -54,6 +54,12 @@ import {
 } from "../utils/reserved-profile-slugs.js";
 import { selectProjectTwins } from "../utils/project-twins.js";
 import {
+  CELL_BRIDGE_DECLARED_MAX,
+  isCellBridgeReadOp,
+  readsNamedInSource,
+  type CellBridgeDeclaredReads,
+} from "@synap-core/types/cell-bridge";
+import {
   lifecycleProjectionQueries,
   type LifecycleProjectionScope,
 } from "../services/lifecycle/project-lifecycle-columns.js";
@@ -212,6 +218,8 @@ export interface OpCounts {
   cellInstancesCreated?: number;
   /** foldAnchorsIntoAttachments: legacy anchors left as they are (no space for a cell, a view's own binding, a dangling id). */
   anchorsKept?: number;
+  /** declareCellReads: cells that declared nothing given a declaration. */
+  cellReadsDeclared?: number;
 }
 
 export type OpStatus =
@@ -342,6 +350,9 @@ export const CONVERSION_BOOT_SEVERITY: Record<
   retireProjectTwins: "advisory",
   // Additive (links + cell instances); the legacy anchors stay readable.
   foldAnchorsIntoAttachments: "advisory",
+  // Until it lands an unfilled cell reads nothing (the door refuses it);
+  // the next boot runs it again.
+  declareCellReads: "advisory",
   // Derivation only: an unfilled column reads as "no status yet"; the declare
   // door and the next boot fill it.
   projectLifecycleColumns: "advisory",
@@ -736,6 +747,8 @@ async function applyOp(
       return applyRetireProjectTwins(tx, op.opKey);
     case "foldAnchorsIntoAttachments":
       return applyFoldAnchorsIntoAttachments(tx, op);
+    case "declareCellReads":
+      return applyDeclareCellReads(tx);
     case "keep":
     case "extractNonEntity":
       return {}; // Ledger-recorded no-op.
@@ -3260,7 +3273,8 @@ export async function computeCounts(
     case "fillFacetInitialStatus":
     case "dropStaleLifecycleLists":
     case "retireProjectTwins":
-    case "foldAnchorsIntoAttachments": {
+    case "foldAnchorsIntoAttachments":
+    case "declareCellReads": {
       // Dry run DERIVED from the apply: the same statements, rolled back.
       try {
         await sql.begin(async (tx) => {
@@ -3329,6 +3343,79 @@ async function applyRetireProjectTwins(
   `;
   if (off.count) counts.profilesDeactivated = off.count;
   return counts;
+}
+
+// ─── declareCellReads ────────────────────────────────────────────────────────
+
+/**
+ * declareCellReads (see DeclareCellReadsOp). One read of the rows, one
+ * grouped read of the log for their keys, one write per row.
+ */
+async function applyDeclareCellReads(tx: Sql): Promise<OpCounts> {
+  const rows = await tx<
+    Array<{
+      id: string;
+      type_key: string;
+      workspace_id: string | null;
+      renderer_source: string | null;
+    }>
+  >`
+    SELECT id, type_key, workspace_id, renderer_source
+    FROM widget_definitions
+    WHERE reads IS NULL AND renderer_type IN ('frame', 'iframe')
+  `;
+  if (rows.length === 0) return {};
+  const keys = [...new Set(rows.map((r) => r.type_key))];
+  // What each was answered while it declared nothing, per key and lens. The
+  // log keeps 30 days (`frame-read-log-retention`).
+  const seen = await tx<
+    Array<{ surface_key: string; workspace_id: string | null; ops: string[] }>
+  >`
+    SELECT surface_key, workspace_id, array_agg(DISTINCT op) AS ops
+    FROM frame_read_log
+    WHERE surface_kind = 'cell'
+      AND surface_key = ANY(${keys}::text[])
+      AND allowed AND NOT declared
+    GROUP BY surface_key, workspace_id
+  `;
+  let declared = 0;
+  for (const row of rows) {
+    const logged = seen
+      .filter(
+        (s) =>
+          s.surface_key === row.type_key &&
+          // A space's own row read in its space; a pod-wide one in any lens.
+          (row.workspace_id === null || s.workspace_id === row.workspace_id)
+      )
+      .flatMap((s) => s.ops)
+      .filter(isCellBridgeReadOp);
+    const reads = cellReadsDeclaration(logged, row.renderer_source ?? "");
+    const r = await tx`
+      UPDATE widget_definitions
+      SET reads = ${JSON.stringify(reads)}::jsonb
+      WHERE id = ${row.id}::uuid AND reads IS NULL
+    `;
+    declared += r.count ?? 0;
+  }
+  return declared ? { cellReadsDeclared: declared } : {};
+}
+
+/**
+ * The declaration a cell that declared nothing is given: the ops it was
+ * answered (first: a read it makes is never the one cut) and the read ops
+ * its source names, each once, at most `CELL_BRIDGE_DECLARED_MAX`, sorted.
+ */
+export function cellReadsDeclaration(
+  logged: readonly string[],
+  source: string
+): CellBridgeDeclaredReads {
+  const ops = [
+    ...new Set([
+      ...logged.filter(isCellBridgeReadOp),
+      ...readsNamedInSource(source).map((entry) => entry.op),
+    ]),
+  ].slice(0, CELL_BRIDGE_DECLARED_MAX);
+  return ops.sort().map((op) => ({ op }));
 }
 
 // ─── foldAnchorsIntoAttachments ──────────────────────────────────────────────

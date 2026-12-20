@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error — plain ESM script, no declarations
 import {
+  COMMITTED_SHARDS,
+  MAIN_SHARDS,
   SHARDED_DIRS,
   assignApiFiles,
   hashShard,
@@ -17,6 +19,7 @@ import {
   parseShard,
   planFits,
   runsForShard,
+  shardPlanPath,
   shardReportId,
   soloRuns,
 } from "./test-ratchet-shards.mjs";
@@ -229,6 +232,44 @@ describe("test-ratchet shards: the measured plan", () => {
       expect(
         Object.values(committed.api).some((v) => (v as number[])[0] === k)
       ).toBe(true);
+  });
+
+  // A push runs MAIN_SHARDS shards on its own plan (shard-plan-8.json); the
+  // 4-shard plan stays for a COMMITTED_PLAN change and the fail-safe.
+  it("each full-mode shard count has a fitting plan that names real files", () => {
+    expect(shardPlanPath(COMMITTED_SHARDS)).toMatch(/\/shard-plan\.json$/);
+    expect(shardPlanPath(MAIN_SHARDS)).toMatch(/\/shard-plan-8\.json$/);
+    const main = loadShardPlan(shardPlanPath(MAIN_SHARDS));
+    expect(planFits(main, MAIN_SHARDS)).toBe(true);
+    const names = Object.keys(main.api);
+    expect(names.length).toBeGreaterThan(1500);
+    const missing = names.filter(
+      (f) => !existsSync(join(REPO, "packages/api", f))
+    );
+    expect(missing.length / names.length).toBeLessThan(0.1);
+    // Every shard runs a packages/api slice: runsForShard throws on a shard
+    // without one (shard-plan.mjs gives the packages/database shard one).
+    for (let k = 1; k <= MAIN_SHARDS; k++)
+      expect(
+        Object.values(main.api).some((v) => (v as number[])[0] === k),
+        `shard ${k}`
+      ).toBe(true);
+    // Every package the plan names is placed in a real shard, once.
+    const runs = Object.keys(main.packages).map((dir) => ({
+      id: dir,
+      dir,
+      args: [],
+    }));
+    const placed = Array.from({ length: MAIN_SHARDS }, (_, i) =>
+      runsForShard(
+        runs,
+        { k: i + 1, n: MAIN_SHARDS },
+        { plan: main, apiFiles: [] }
+      )
+    ).flat();
+    expect(placed.map((r: { dir: string }) => r.dir).sort()).toEqual(
+      Object.keys(main.packages).sort()
+    );
   });
 });
 

@@ -37,6 +37,7 @@ import {
   drizzleSql,
   type CreateDocumentInput,
   holdsAskDefinition,
+  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { auditLog } from "../../utils/audit-log.js";
@@ -398,6 +399,20 @@ export const documentsRouter = router({
         // Best-effort — a lookup hiccup must never block a real write.
         logger.warn({ err, userId }, "document dedup lookup failed — writing");
       }
+      // The markdown a question can live in (no url, markdown type): ONE place.
+      // A question there is filed for an agent (below, once governance's dry
+      // run passes); anyone else who cannot file one (an unattributed key) is
+      // refused HERE, before anything is recorded or proposed; a person's
+      // write keeps its bytes (`ask-definition-guard.ts`).
+      const askText =
+        !input.url &&
+        normalizeDocumentType(input.type, "markdown") === "markdown" &&
+        input.content
+          ? input.content
+          : null;
+      if (askText !== null && !actingAgent) {
+        assertNoUnfiledAskDefinition([askText], null, "write", "document");
+      }
       const requestedEvent = await auditLog({
         subjectType: "document",
         action: "create",
@@ -467,15 +482,9 @@ export const documentsRouter = router({
       // (`materialize-asks.ts`). Filed only once a dry run of governance (and
       // the agent's proposal cap) does not refuse the write; a replay that
       // already landed returned above and files nothing.
-      if (
-        actingAgent &&
-        !input.url &&
-        normalizeDocumentType(input.type, "markdown") === "markdown" &&
-        input.content &&
-        holdsAskDefinition([input.content])
-      ) {
+      if (askText !== null && actingAgent && holdsAskDefinition([askText])) {
         await assertQuestionMayBeFiled(gateOpts, actingAgent);
-        const materialized = await materializeAskDefinitions([input.content], {
+        const materialized = await materializeAskDefinitions([askText], {
           userId,
           agentUserId: actingAgent,
           sessionId: ambientSessionOf(ctx),

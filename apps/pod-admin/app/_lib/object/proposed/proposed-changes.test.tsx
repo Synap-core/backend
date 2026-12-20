@@ -862,6 +862,32 @@ describe("never the verbs over a change nothing draws", () => {
   });
 });
 
+/* Review round 2 (8a3cf0d7): pod admin never said when a waiting change
+   ends if nobody decides. Its one line says it, from the pod's end time. */
+describe("the change's one line says when it ends", () => {
+  it('an ending change: who, when, and "Ends <date> if nobody decides"', () => {
+    const p = {
+      ...ownerUpdate(ids.OLD, "Ada", 2),
+      fate: { kind: "until_decided", endsAt: "2026-12-29T10:00:00.000Z" },
+    };
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    const line = html.slice(html.indexOf("data-change-line"));
+    expect(line).toMatch(/data-change-ends="">Ends [^<]+ if nobody decides</);
+  });
+
+  it("one that waits with no end says none", () => {
+    const p = {
+      ...ownerUpdate(ids.OLD, "Ada", 2),
+      fate: { kind: "until_decided" },
+    };
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(html).toContain("data-change-line");
+    expect(html).not.toContain("data-change-ends");
+  });
+});
+
 /* The ONE rule, waiting: the change and one line above the bar, on every
    page a change opens on. */
 describe("waiting, opened on its object: the change, ONE line, the bar", () => {
@@ -988,6 +1014,22 @@ describe("decided here: ONE line where the bar was, no toast", () => {
         })
       )
     ).toBe(chip);
+  });
+});
+
+describe("undone here: the request waits again, the keyboard is not lost", () => {
+  it("the panel drawn again takes the focus the Undo had (it unmounted)", () => {
+    // Decided on this page, then undone: its own read says it waits again.
+    state.proposals[ids.OLD] = { ...approvedOwner(), status: "pending" };
+    const html = render(changes([], { justDecidedId: ids.OLD }));
+    expect(html).toContain("data-took-focus");
+    expect(html).toMatch(/data-proposed-change="[^"]+"[^>]*tabindex="-1"/);
+  });
+
+  it("reached by a link and still waiting: it takes nothing (the reader did not just act)", () => {
+    state.proposals[ids.OLD] = { ...approvedOwner(), status: "pending" };
+    const html = render(changes([], { decidedChangeId: ids.OLD }));
+    expect(html).not.toContain("data-took-focus");
   });
 });
 

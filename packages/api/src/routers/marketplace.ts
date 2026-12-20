@@ -107,6 +107,7 @@ import {
   type MarketRisks,
 } from "../services/capabilities/market-risk.js";
 import { resolvePreflightComposeTarget } from "../services/preflight-compose-target.js";
+import { resolveDependencyProfiles } from "../services/dependency-profiles.js";
 import { assertPackageTierAccess } from "../utils/tier-check.js";
 
 const logger = createLogger({ module: "marketplace-router" });
@@ -334,6 +335,28 @@ function openUrlOf(entry: {
   listing?: { installUrl?: string | null; homepageUrl?: string | null } | null;
 }): string | null {
   return entry.listing?.installUrl ?? entry.listing?.homepageUrl ?? null;
+}
+
+/**
+ * The rows that serve an intent, by the ONE test `findByIntent` uses
+ * (`catalogRowsServingIntent`, read with the gap installer's `provides`
+ * reader), never a second matcher. Loaded on demand, as the other services
+ * this router reaches for one procedure.
+ */
+async function servingIntent<
+  E extends {
+    slug: string;
+    name: string;
+    description: string | null;
+    definition: Record<string, unknown> | null;
+  },
+>(rows: readonly E[], intent: string): Promise<E[]> {
+  const [{ catalogRowsServingIntent }, { declaredProvides }] =
+    await Promise.all([
+      import("../services/capabilities/intent-ranking.js"),
+      import("../services/capabilities/propose-intent-gap-install.js"),
+    ]);
+  return catalogRowsServingIntent(rows, intent, declaredProvides);
 }
 
 export interface MarketplacePreflight extends MarketInstallSummary {
@@ -817,7 +840,10 @@ export const marketplaceRouter = router({
    * Browse the pod's catalog across the sources that may serve now (a source
    * that is off, awaiting a key re-approval or past its index's expiry lists
    * nothing; Synap's catalog stays listed through a signature freeze). Ranked by the shared term matcher when `query` is set,
-   * alphabetical otherwise; offset-paged by `cursor`.
+   * alphabetical otherwise; offset-paged by `cursor`. `intent` keeps only
+   * the packages that serve that intent slug (`transcribe_media`), by the
+   * one test `findByIntent` uses (`catalogRowsServingIntent`): one that
+   * declares it in `provides` first, then one whose words name it.
    */
   list: protectedProcedure
     .input(
@@ -826,6 +852,8 @@ export const marketplaceRouter = router({
           query: z.string().max(200).optional(),
           kind: kindSchema.optional(),
           source: sourceRefSchema.optional(),
+          /** An intent slug (`transcribe_media`): only the packages that serve it. */
+          intent: z.string().max(100).optional(),
           limit: z.number().int().min(1).max(100).default(60),
           cursor: z.number().int().min(0).default(0),
         })
@@ -835,6 +863,7 @@ export const marketplaceRouter = router({
       const limit = input?.limit ?? 60;
       const offset = input?.cursor ?? 0;
       const query = input?.query?.trim() || undefined;
+      const intent = input?.intent?.trim() || undefined;
       const { views, wire } = await sourcesWithViews();
       const readable = views.filter((v) => readableBy(ctx, v));
       // Synap's catalog stays listed through a signature freeze (only its
@@ -854,12 +883,13 @@ export const marketplaceRouter = router({
         // Every match: the page is cut below, after the total is known.
         limit: query ? Number.POSITIVE_INFINITY : undefined,
       });
-      const ordered = query
+      const ranked = query
         ? matches
         : [...matches].sort(
             (a, b) =>
               a.name.localeCompare(b.name) || a.slug.localeCompare(b.slug)
           );
+      const ordered = intent ? await servingIntent(ranked, intent) : ranked;
       const page = ordered.slice(offset, offset + limit);
       return {
         entries: page.map((e) => {
@@ -1108,6 +1138,7 @@ export const marketplaceRouter = router({
             },
             userId: ctx.userId,
           }),
+          dependencyProfiles: await resolveDependencyProfiles(definition),
         });
         if (!report.ok) {
           blockers.push(

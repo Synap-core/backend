@@ -270,6 +270,8 @@ export const en = {
     "{n, plural, one {Decide the other change first, or approve all.} other {Decide the # other changes first, or approve all.}}",
   "hunks.unexpressible":
     "One of these changes can only be approved with the rest: approve all, or reject all.",
+  "hunks.allLeftOut":
+    "Every change is left out: reject all to close the request. Approve all would still apply them.",
   // The one line a decided document request shows (design §3.4).
   "decided.approvedByYou": "Approved by you",
   "decided.approvedBy": "Approved by {who}",
@@ -307,7 +309,7 @@ export const en = {
   "record.otherItem": "Another item (not named here)",
   // On the object, a request whose change draws nothing: its rows by name,
   // and its own page, never the verbs over an empty view.
-  "emptyChange.text": "This change can’t be drawn here.",
+  "emptyChange.text": "This change can’t be shown here.",
   "emptyChange.fields": "It changes: {fields}",
   "emptyChange.door": "See the request",
   "live.changed": "What changed",
@@ -619,6 +621,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Décidez d’abord l’autre modification, ou approuvez tout.} other {Décidez d’abord les # autres modifications, ou approuvez tout.}}",
   "hunks.unexpressible":
     "L’une de ces modifications ne peut être approuvée qu’avec les autres\u00a0: approuvez tout, ou rejetez tout.",
+  "hunks.allLeftOut":
+    "Toutes les modifications sont laissées de côté\u00a0: rejetez tout pour clore la demande. Tout approuver les appliquerait quand même.",
   "decided.approvedByYou": "Approuvé par vous",
   "decided.approvedBy": "Approuvé par {who}",
   "decided.approvedByRule": "Approuvé par une règle permanente",

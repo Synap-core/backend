@@ -46,6 +46,20 @@ vi.mock("../../../lib/trpc", async () => ({
       listMeta: { useQuery: () => ({ data: [] }) },
     },
     documents: {
+      // The header's release mark (versions plan b24e4f1a): none read here.
+      versions: {
+        list: {
+          useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
+          useInfiniteQuery: () => ({
+            data: undefined,
+            isError: false,
+            refetch() {},
+            hasNextPage: false,
+            isFetchingNextPage: false,
+            fetchNextPage() {},
+          }),
+        },
+      },
       get: {
         useQuery: () => ({
           data: answer,

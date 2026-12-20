@@ -8,10 +8,12 @@
  * ONE key, `mapping` (never a second format):
  *
  *   - `shape` + `form`: the canonical shape and how the record presents it
- *     (`event/record`, `person/contact`, `person/correspondents`); the shape's
- *     writer (`shape-writers.ts`) owns the rules every tool shares.
+ *     (`event/record`, `person/contact`, `person/correspondents`,
+ *     `channel/thread`); the shape's writer (`shape-writers.ts`) owns the
+ *     rules every tool shares.
  *   - `read`: the ONE read verb, its result collection, its page max, and its
- *     params with `{variables}` (the first-import window, the steady watermark).
+ *     params with `{variables}` (the first-import window, the steady watermark);
+ *     for a channel, `read.detail`: the per-record full-content read.
  *   - `record`: field paths from the provider record into the shape.
  *   - `changeToken`: reserved for the provider's change token (W4).
  *
@@ -19,9 +21,10 @@
  * one (validated; an invalid one FAILS the kind, it never falls back), else the
  * built-in mapping registered for that provider and kind — the old
  * `metadata.sync` shape every pod carries today — else none; with it, the
- * person's intake rules for one connection (`intake.<connectionId>`), written
- * in the same condition grammar as the mapping's `skipWhen`. PURE: no I/O, no
- * import of the capability door (the pure mappers and their tests load it).
+ * person's intake rules for one connection (its private record's `intake`),
+ * written in the same condition grammar as the mapping's `skipWhen`. PURE: no
+ * I/O, no import of the capability door (the pure mappers and their tests load
+ * it).
  */
 
 import { z } from "zod";
@@ -133,7 +136,7 @@ export function readList(record: unknown, path: string): unknown[] {
 
 /**
  * A condition on a record: the mapping's `skipWhen` (the author's, the same for
- * everyone) and the person's intake rules (`intake.<connectionId>.exclude`) are
+ * everyone) and the person's intake rules (`intake.exclude` of the connection) are
  * written in this ONE grammar and read by the one reader below.
  *
  *   { path }                     the value is truthy (present)
@@ -241,9 +244,9 @@ export const intakeRuleSchema = z
 export type IntakeRule = z.infer<typeof intakeRuleSchema>;
 
 /**
- * What ONE connection takes of ONE kind: stored at
- * `metadata.sync.kinds.<kind>.intake.<connectionId>`, beside the kind's config
- * and outside the run state a disconnect clears. `exclude`: named rules, the
+ * What ONE connection takes of ONE kind: the `intake` of the connection's
+ * private record (`connection_sync_state`, never the shared tool row), beside
+ * its run state and kept when a disconnect clears that. `exclude`: named rules, the
  * first one that holds skips the record before anything is written.
  */
 export const intakeRulesSchema = z
@@ -285,18 +288,35 @@ export function skippingRule(
 
 const paramValue = z.union([z.string(), z.number(), z.boolean()]);
 
-const readDecl = z
+const readFields = {
+  verb: z.string().min(1),
+  /** The result field holding the page's records. */
+  collection: z.string().min(1),
+  /** The result field holding the next page token. */
+  nextPageToken: z.string().min(1).default("nextPageToken"),
+  /** The verb's max page size; `{pageSize}` is clamped to [1, pageMax]. */
+  pageMax: z.number().int().positive(),
+  params: z.record(z.string(), paramValue).default({}),
+  /** Applied on a steady run, per param, when every variable it names has a value. */
+  steadyParams: z.record(z.string(), paramValue).default({}),
+};
+
+const readDecl = z.object(readFields).strict();
+
+/**
+ * The per-record full-content read (a channel's message bodies): ONE verb call
+ * per record that the mapping's `skipWhen` and the person's intake rules let
+ * in, made only by a run that writes the records. `{id}` in `params` is the
+ * record's id; the verb's result is set on the record under `into`, or
+ * `{ error }` when that one record's read failed.
+ */
+const detailDecl = z
   .object({
     verb: z.string().min(1),
-    /** The result field holding the page's records. */
-    collection: z.string().min(1),
-    /** The result field holding the next page token. */
-    nextPageToken: z.string().min(1).default("nextPageToken"),
-    /** The verb's max page size; `{pageSize}` is clamped to [1, pageMax]. */
-    pageMax: z.number().int().positive(),
     params: z.record(z.string(), paramValue).default({}),
-    /** Applied on a steady run, per param, when every variable it names has a value. */
-    steadyParams: z.record(z.string(), paramValue).default({}),
+    into: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_]*$/, "`into` is one plain field name"),
   })
   .strict();
 
@@ -305,6 +325,22 @@ const eventRecord = z
     id: z.string().min(1),
     idProperty: z.string().min(1).optional(),
     title: z.string().optional(),
+    /**
+     * Who organises the event, read only to name an event the person's rules
+     * skipped (its skip sample, shown to the connection's owner).
+     */
+    organizer: z.string().optional(),
+    /**
+     * The SERIES an occurrence belongs to (a recurring event read one
+     * occurrence per item): every occurrence with the same series id lands as
+     * ONE record, identified by the series, dated by its next upcoming
+     * occurrence (Sources wave 9783abbc, defect 9). `rule` = where the
+     * recurrence rule is, when the item carries it.
+     */
+    series: z
+      .object({ id: z.string().min(1), rule: z.string().optional() })
+      .strict()
+      .optional(),
     url: z.string().optional(),
     skipWhen: z.array(condition).default([]),
     start: z.string().min(1),
@@ -361,6 +397,48 @@ const correspondentsRecord = z
   })
   .strict();
 
+/**
+ * A conversation (a mail thread) that lands as a CHANNEL with its messages
+ * (decision D1 of plan 8b0929c2: the messaging model, one for mail, LinkedIn,
+ * Slack). Its correspondents are extracted by the same rules as
+ * `person/correspondents`, from the threads the owner wrote in.
+ */
+const threadRecord = z
+  .object({
+    id: z.string().min(1),
+    /** The channel's provider tag (`channels.external_source`), e.g. `gmail`. */
+    source: z.string().min(1),
+    skipWhen: z.array(condition).default([]),
+    messages: z.string().min(1),
+    message: z
+      .object({
+        /** The provider's message id: the message's dedup key. */
+        id: z.string().min(1),
+        /** Epoch milliseconds, or a date string. */
+        time: z.string().optional(),
+        /** A message the connection's owner wrote: outbound. */
+        fromSelf: condition,
+        from: z.string().min(1),
+        /** Every address list of a message, in reading order. */
+        addresses: z.array(z.string().min(1)).min(1),
+        /** The thread's title is its first message's subject. */
+        subject: z.string().optional(),
+      })
+      .strict(),
+    /**
+     * Where the full-content read put each message's body: the list at
+     * `list` (on the record), joined to `messages` by `id`, the body at `text`.
+     */
+    bodies: z
+      .object({
+        list: z.string().min(1),
+        id: z.string().min(1),
+        text: z.string().min(1),
+      })
+      .strict(),
+  })
+  .strict();
+
 const common = {
   version: z.literal(1),
   read: readDecl,
@@ -393,6 +471,16 @@ export const syncKindMappingSchema = z.discriminatedUnion("form", [
       record: correspondentsRecord,
     })
     .strict(),
+  z
+    .object({
+      ...common,
+      // A channel's bodies come from a full-content read, per record.
+      read: z.object({ ...readFields, detail: detailDecl }).strict(),
+      shape: z.literal("channel"),
+      form: z.literal("thread"),
+      record: threadRecord,
+    })
+    .strict(),
 ]);
 
 /** A mapping as authored (defaults optional). */
@@ -405,6 +493,7 @@ export type CorrespondentsMapping = Extract<
   SyncKindMapping,
   { form: "correspondents" }
 >;
+export type ThreadMapping = Extract<SyncKindMapping, { form: "thread" }>;
 
 // ── Built-in mappings (the old metadata.sync shape) ─────────────────────────────
 
@@ -437,10 +526,11 @@ export type ReadKindMapping =
 /**
  * THE reader (pure). The tool row's `metadata.sync.kinds.<kind>.mapping` when
  * present, else the built-in mapping, else `none` (the kind has no mapping).
- * With the mapping come the intake rules of `connectionId`
- * (`metadata.sync.kinds.<kind>.intake.<connectionId>.exclude`; none stored, or
- * no connection named = no rule): what the runner applies, after the mapping's
- * own `skipWhen`, BEFORE the shape writer, so a skipped record writes nothing.
+ * With the mapping come the connection's stored intake rules (`storedIntake`:
+ * the `intake` of its private record, `connection_sync_state`, never the tool
+ * row; none stored, or none given = no rule): what the runner applies, after
+ * the mapping's own `skipWhen`, BEFORE the shape writer, so a skipped record
+ * writes nothing.
  *
  * A declared mapping that does not validate, or whose shape/form differs from
  * the built-in one (the kind's registered writer and profile slugs), is
@@ -453,7 +543,7 @@ export function readKindMapping(
   provider: string,
   kind: string,
   toolMetadata: Record<string, unknown> | null | undefined,
-  connectionId?: string | null
+  storedIntake?: unknown
 ): ReadKindMapping {
   const builtIn = getBuiltInMapping(provider, kind);
   // Not `readPath`: a kind key may hold a dot (`email.thread`).
@@ -496,11 +586,10 @@ export function readKindMapping(
     found = { status: "declared", mapping: parsed.data };
   }
 
-  const stored = connectionId
-    ? step(step(kindEntry, "intake"), connectionId)
-    : undefined;
-  if (stored === undefined || stored === null) return { ...found, exclude: [] };
-  const rules = intakeRulesSchema.safeParse(stored);
+  if (storedIntake === undefined || storedIntake === null) {
+    return { ...found, exclude: [] };
+  }
+  const rules = intakeRulesSchema.safeParse(storedIntake);
   if (!rules.success) {
     const issue = rules.error.issues[0];
     return {

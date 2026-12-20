@@ -128,14 +128,21 @@ import {
 } from "../messaging/post-message.js";
 import { findNewestSlotThreadSeed } from "./slot-thread.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
+import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
 import { readRunTurns, runTurnForAnswer } from "../runs/run-turn-end.js";
 import { runWorkerOf } from "../runs/run-holder.js";
+import { newestRunOf } from "../runs/newest-run.js";
 import { resolveAgentReach } from "../agent-dispatch/agent-binding.js";
 import { agentsOperatedBy } from "../agent-presence.js";
 import { wakeExternalAgent } from "../agent-dispatch/wake-external-agent.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isTerminalSessionStatus } from "./session-statuses.js";
 import { MESSAGE_WAKE_META_KEY } from "./session-metadata.js";
+import {
+  endAnswerWakes,
+  takeAnswerWakes,
+  type AnswerWakeTake,
+} from "./session-wake-waits.js";
 import {
   attestExpectedOutput,
   criterionMetBy,
@@ -299,6 +306,31 @@ function roomPostLacks(key: keyof RoomPostMeta): SQL {
 }
 
 /**
+ * The room questions a write stamped, told to the room's live viewers only
+ * once the write is COMMITTED: a stamp written in a caller's transaction is
+ * held here (`later`) and told by the caller after its commit
+ * (`tellRoomStamps`); a stamp written on its own is told at once. A viewer
+ * that hears it re-reads the message on its own floor.
+ */
+type RoomStamps = Array<{ channelId: string; messageId: string }>;
+
+function roomStamped(
+  rows: ReadonlyArray<{ id: string; channelId: string | null }>,
+  later?: RoomStamps
+): void {
+  const stamps = rows.flatMap((r) =>
+    r.channelId ? [{ channelId: r.channelId, messageId: r.id }] : []
+  );
+  if (later) later.push(...stamps);
+  else tellRoomStamps(stamps);
+}
+
+/** Tell the room's live viewers the stamped questions changed (after commit). */
+function tellRoomStamps(stamps: RoomStamps): void {
+  for (const s of stamps) emitPodMessageChanged({ ...s, change: "edited" });
+}
+
+/**
  * Stamp the question answered — ATOMICALLY. Returns `false` when another reply
  * got there first (the question was no longer open, or was closed), so a
  * question is answered exactly once. A relay that waited for the person's tap
@@ -321,7 +353,8 @@ export async function claimQuestionAnswered(
         roomPostLacks("closed")
       )
     )
-    .returning({ id: messages.id });
+    .returning({ id: messages.id, channelId: messages.channelId });
+  roomStamped(claimed);
   return claimed.length > 0;
 }
 
@@ -334,7 +367,9 @@ async function stampOpenQuestion(
   key: "pendingRelay" | "closed",
   value: SlotPendingRelay | QuestionClosed,
   /** The transaction to stamp in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "update"> = db
+  executor: Pick<typeof db, "update"> = db,
+  /** With a transaction: where the stamp waits to be told after its commit. */
+  later?: RoomStamps
 ): Promise<boolean> {
   const stamped = await executor
     .update(messages)
@@ -348,7 +383,8 @@ async function stampOpenQuestion(
         roomPostLacks("closed")
       )
     )
-    .returning({ id: messages.id });
+    .returning({ id: messages.id, channelId: messages.channelId });
+  roomStamped(stamped, later);
   return stamped.length > 0;
 }
 
@@ -362,7 +398,9 @@ async function dropRelayedQuestionStamp(
   questionId: string,
   key: "pendingRelay" | "answer",
   /** The transaction to write in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "update"> = db
+  executor: Pick<typeof db, "update"> = db,
+  /** With a transaction: where the change waits to be told after its commit. */
+  later?: RoomStamps
 ): Promise<boolean> {
   const answerPath = drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->'answer'`;
   const dropped = await executor
@@ -378,7 +416,8 @@ async function dropRelayedQuestionStamp(
           : drizzleSql`${answerPath}->>'via' = 'relayed' AND NOT ((${answerPath}) ? 'confirmedAt')`
       )
     )
-    .returning({ id: messages.id });
+    .returning({ id: messages.id, channelId: messages.channelId });
+  roomStamped(dropped, later);
   return dropped.length > 0;
 }
 
@@ -672,6 +711,71 @@ export async function wake(p: {
 }
 
 /**
+ * The answer door's inline wake, ONCE (plan "One wake door", D4a): a run that
+ * ended blocked on this question left a Wait to wake its agent on the answer
+ * (`session-wake-waits.ts`). With someone to reach at once, the door CLAIMS
+ * that Wait first (`takeAnswerWakes`), wakes, and ends it only once its wake
+ * went out: the agent is woken by the door or by the Wait, never both. A Wait
+ * already being run (or fired since the answer) wakes it, and the door does
+ * not; a wake that failed leaves the claim to run out, and the Wait wakes the
+ * agent then. With nobody to reach, the door wakes nothing and the Wait wakes
+ * the agent. A failed take is logged and the door wakes as before: a second
+ * wake is better than none.
+ */
+async function wakeOnAnswer(
+  p: Parameters<typeof wake>[0] & { answeredAt: Date }
+): Promise<boolean> {
+  const { answeredAt, ...input } = p;
+  if (!input.target || !input.slotLabel) return wake(input);
+  let take: AnswerWakeTake;
+  try {
+    take = await takeAnswerWakes(input.sessionId, input.slotLabel, answeredAt);
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: input.sessionId },
+      "answer: taking the blocked run's wake failed — the door wakes the agent itself"
+    );
+    return wake(input);
+  }
+  const woke = take.waking || (await wake(input));
+  if (!woke) return false;
+  try {
+    await endAnswerWakes(take.claimed, "answer_woke");
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: input.sessionId },
+      "answer: ending the blocked run's wake failed — its claim runs out and it wakes the agent once more"
+    );
+    return true;
+  }
+  return true;
+}
+
+/**
+ * The agent already has the answer without a wake from this door (the room
+ * send starts its own turn; a relaying agent carried it): the slot's answer
+ * wake Waits are taken and ended with `outcomeCode`, so none wakes it again.
+ * Best-effort: the answer stands either way.
+ */
+async function endAnswerWakesWithoutWake(
+  sessionId: string,
+  slotLabel: string,
+  answeredAt: Date,
+  outcomeCode: "answer_turn" | "answer_relayed"
+): Promise<void> {
+  try {
+    const take = await takeAnswerWakes(sessionId, slotLabel, answeredAt);
+    await endAnswerWakes(take.claimed, outcomeCode);
+    // empty-ok: the answer is recorded; an untaken Wait wakes the agent once more at worst
+  } catch (err) {
+    logger.warn(
+      { err, sessionId },
+      "answer: ending the blocked run's wake failed — it may wake the agent once more"
+    );
+  }
+}
+
+/**
  * How long one wake of the owner's FREE message covers (founder, 9 Nov 2026,
  * outcome `wake-on-message` on session 4e027878): a burst of messages is ONE
  * turn. The woken turn reads the room, so a message sent inside the window
@@ -791,22 +895,7 @@ export async function liveRunWakeTarget(
   sessionId: string,
   metadata: unknown
 ): Promise<RunWakeTarget | null> {
-  const [run] = await db
-    .select({
-      id: playbookRuns.id,
-      executor: playbookRuns.executor,
-      holder: playbookRuns.holder,
-      runOn: playbookRuns.runOn,
-    })
-    .from(playbookRuns)
-    .where(
-      and(
-        eq(playbookRuns.sessionId, sessionId),
-        liveRunStatusWhere(playbookRuns.status)
-      )
-    )
-    .orderBy(desc(playbookRuns.startedAt))
-    .limit(1);
+  const run = await newestRunOf(sessionId, { live: true });
   if (!run) return null;
   const worker = runWorkerOf(run);
   if (worker.kind === "none") return null;
@@ -1112,8 +1201,8 @@ export async function recordOwnerRoomReply(p: {
       }
     }
 
-    const woke = p.wake
-      ? await wake({
+    const wakeInput = p.wake
+      ? {
           channelId: p.channelId,
           messageId: p.messageId,
           content: p.content,
@@ -1125,8 +1214,26 @@ export async function recordOwnerRoomReply(p: {
           }),
           slotLabel: question.slotLabel,
           ...(answeredValue ? { value: answeredValue } : {}),
-        })
-      : false;
+        }
+      : null;
+    // Only an answered slot met a blocked run's Wait: a reply kept owed
+    // takes nothing. With `wake: false` the send starts its own turn, which
+    // is the agent's wake: the Wait is taken so it does not start a second.
+    let woke = false;
+    if (slot === "answered" && question.slotLabel) {
+      if (wakeInput) {
+        woke = await wakeOnAnswer({ ...wakeInput, answeredAt });
+      } else {
+        await endAnswerWakesWithoutWake(
+          session.id,
+          question.slotLabel,
+          answeredAt,
+          "answer_turn"
+        );
+      }
+    } else if (wakeInput) {
+      woke = await wake(wakeInput);
+    }
     if (woke) await openWakeWindowAfterAnswer(session.id);
 
     return {
@@ -1606,7 +1713,8 @@ export async function answerSessionSlot(p: {
         session: { id: session.id, ownerId: p.userId },
       });
       wokeAgentType = wakeTargetLabel(target);
-      triggered = await wake({
+      triggered = await wakeOnAnswer({
+        answeredAt: new Date(answered.answer.answeredAt),
         channelId: session.channelId,
         messageId,
         content: text,
@@ -1747,7 +1855,9 @@ export async function attestSessionSlot(p: {
         session: { id: attested.session.id, ownerId: p.userId },
       });
       wokeAgentType = wakeTargetLabel(target);
-      triggered = await wake({
+      // "I did this" answers an act ask (`answerWaitMet`): one wake.
+      triggered = await wakeOnAnswer({
+        answeredAt: new Date(attested.attestedAt),
         channelId,
         messageId,
         content,
@@ -2579,6 +2689,14 @@ export async function relaySessionAnswer(p: {
   // never sends; should it appear, the slot is no longer open to a relay.
   if (answered.status === "no_pending_relay") return { status: "not_open" };
   if (answered.status !== "answered") return answered;
+  // The relaying agent has the answer: a blocked run's Wait on it is taken,
+  // so it does not wake the agent again for words it carried itself.
+  await endAnswerWakesWithoutWake(
+    session.id,
+    answered.expectedLabel,
+    new Date(answered.answer.answeredAt),
+    "answer_relayed"
+  );
   let questionId: string | null = null;
   if (question) {
     const claimed = await claimQuestionAnswered(question.id, {
@@ -2647,6 +2765,7 @@ async function withdrawRelayedQuestion(p: {
   };
   const label = owed && p.slot ? p.slot.label : null;
   const expectedLabel = p.slot?.label ?? null;
+  const stamps: RoomStamps = [];
   const done = await db.transaction(async (tx) => {
     // LOCK ORDER (F3): the session row FIRST, then the room's message, as
     // the correction and every slot write take them. Taking the message
@@ -2659,7 +2778,9 @@ async function withdrawRelayedQuestion(p: {
       .for("update");
     let questionId: string | null = null;
     if (p.question) {
-      if (!(await stampOpenQuestion(p.question.id, "closed", closed, tx))) {
+      if (
+        !(await stampOpenQuestion(p.question.id, "closed", closed, tx, stamps))
+      ) {
         return null;
       }
       questionId = p.question.id;
@@ -2706,6 +2827,7 @@ async function withdrawRelayedQuestion(p: {
   if (!done) return { status: "not_open" };
   const { questionId, handedBack } = done;
   await dispatchOwed(done.event);
+  tellRoomStamps(stamps);
   return {
     status: "withdrawn",
     questionId,
@@ -2751,7 +2873,9 @@ export async function dropPendingRelayStamps(
   channelId: string,
   label: string,
   /** The transaction to read and write in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "select" | "update"> = db
+  executor: Pick<typeof db, "select" | "update"> = db,
+  /** With a transaction: where the drops wait to be told after its commit. */
+  later?: RoomStamps
 ): Promise<string[]> {
   const rows = await executor
     .select({ id: messages.id, metadata: messages.metadata })
@@ -2773,7 +2897,7 @@ export async function dropPendingRelayStamps(
     .map((r) => r.id);
   const dropped: string[] = [];
   for (const id of ids) {
-    if (await dropRelayedQuestionStamp(id, "pendingRelay", executor)) {
+    if (await dropRelayedQuestionStamp(id, "pendingRelay", executor, later)) {
       dropped.push(id);
     }
   }
@@ -2888,6 +3012,8 @@ export async function correctRelayedAnswer(p: {
 
   let result: CorrectRelayedAnswerResult = { status: "no_relayed_answer" };
   let reopenDecisionId: string | null = null;
+  // The room's stamps the correction drops, told once it is committed.
+  const stamps: RoomStamps = [];
   if (p.expectedLabel?.trim()) {
     const outputs: ExpectedOutput[] = Array.isArray(session.expectedOutputs)
       ? (session.expectedOutputs as ExpectedOutput[])
@@ -2955,11 +3081,12 @@ export async function correctRelayedAnswer(p: {
       if (session.channelId) {
         if (hit.kind === "pending") {
           questionId =
-            (await dropPendingRelayStamps(session.channelId, label, tx))[0] ??
-            null;
+            (
+              await dropPendingRelayStamps(session.channelId, label, tx, stamps)
+            )[0] ?? null;
         } else if (
           hit.questionId &&
-          (await dropRelayedQuestionStamp(hit.questionId, "answer", tx))
+          (await dropRelayedQuestionStamp(hit.questionId, "answer", tx, stamps))
         ) {
           questionId = hit.questionId;
         }
@@ -2995,7 +3122,7 @@ export async function correctRelayedAnswer(p: {
     }
     const relayedBy = answer.relayedBy;
     const corrected = await db.transaction(async (tx) => {
-      if (!(await dropRelayedQuestionStamp(found.id, "answer", tx))) {
+      if (!(await dropRelayedQuestionStamp(found.id, "answer", tx, stamps))) {
         return null;
       }
       const done = {
@@ -3013,6 +3140,7 @@ export async function correctRelayedAnswer(p: {
     result = corrected;
   }
   if (result.status !== "corrected") return result;
+  tellRoomStamps(stamps);
 
   // The relay decided the slot's decision; the person said it did not. Back
   // to undecided, through the decision door, until their own answer decides it.

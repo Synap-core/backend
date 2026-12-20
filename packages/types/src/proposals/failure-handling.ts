@@ -80,6 +80,8 @@ export function isAiFixableFailureClass(
  */
 export const SYSTEM_RETRYABLE_FAILURE_CLASSES = [
   "transient",
+  // A 429: the provider asked to wait (a `transient` before 18 Dec 2026).
+  "rate_limited",
 ] as const satisfies readonly FailureErrorClass[];
 
 /** How many times the pod tries a temporary failure again, after the first. */

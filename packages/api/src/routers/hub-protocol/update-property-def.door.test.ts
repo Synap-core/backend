@@ -176,6 +176,37 @@ describe("hub profiles.updatePropertyDef — a lifecycle's initial status", () =
   });
 });
 
+describe("hub profiles.updatePropertyDef — a field's role (founder decision D1)", () => {
+  const PROFILE = "00000000-0000-4000-8000-0000000000aa";
+  it("a role alone is an update: carried to the gate data and the apply", async () => {
+    h.gateResult = { proposalId: "prop-3" };
+    const role = { profileId: PROFILE, role: "amount" as const };
+    expect(await edit({ role })).toMatchObject({ status: "proposed" });
+    expect(h.gateCalls[0]).toMatchObject({
+      data: { propertyDefId: DEF, role },
+    });
+    expect(h.updateCalls).toHaveLength(0);
+
+    h.gateResult = { granted: true };
+    await edit({ role });
+    expect(h.updateCalls).toEqual([{ id: DEF, role }]);
+  });
+
+  it("refuses role and temporalRole together, and a value that is not a role", async () => {
+    await expect(
+      edit({
+        role: { profileId: PROFILE, role: "due" },
+        temporalRole: { profileId: PROFILE, role: "due" },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      edit({ role: { profileId: PROFILE, role: "price" as never } })
+    ).rejects.toThrow();
+    expect(h.gateCalls).toHaveLength(0);
+    expect(h.updateCalls).toHaveLength(0);
+  });
+});
+
 describe("hub profiles.updatePropertyDef — input floors", () => {
   it("refuses an update that names nothing, instead of reporting success", async () => {
     await expect(edit({})).rejects.toMatchObject({ code: "BAD_REQUEST" });

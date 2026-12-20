@@ -36,6 +36,7 @@ import {
   isUniqueViolation,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { observationValidatedOnThisPod } from "../pod-purpose/pod-purpose.js";
 import {
   type WriteAckState,
   idempotencyWindowSeconds,
@@ -118,6 +119,10 @@ export interface RememberFactResult {
   ackState: WriteAckState;
 }
 
+/** What a team pod's reply says when a stated fact is filed for review. */
+export const TEAM_POD_REVIEW_MESSAGE =
+  "Filed for review: this is a team pod, so a fact about a member is kept only once a person approves it. Hand over the review link.";
+
 /** Entities need a title; the full text always lives in `uo_observation`. */
 function toTitle(fact: string): string {
   const flat = fact.replace(/\s+/g, " ").trim();
@@ -152,7 +157,13 @@ export async function rememberFact(params: {
 
   const confidence = params.confidence ?? 0.8;
   const category = params.category ?? "preferences";
-  const validated = params.userStated === true;
+  // On a TEAM pod a fact about a member is always reviewed (R4: team-pod
+  // memory is work-relevant only), even one the person stated: the write
+  // goes as an inference, so the policy files it and this reply says so —
+  // never `validated: true` beside a proposal (an AI reads that as "saved").
+  const stated = params.userStated === true;
+  const validated = (await observationValidatedOnThisPod(stated)) === true;
+  const teamPodReview = stated && !validated;
 
   // 0. ACK INTEGRITY — a retry of the SAME fact must not write a second
   //    user_observation + a second recall row. The recall row (`knowledge_facts`)
@@ -231,7 +242,9 @@ export async function rememberFact(params: {
     ...(params.agentUserId ? { agentUserId: params.agentUserId } : {}),
     reasoning: validated
       ? "User stated this directly"
-      : "Observed about the user during this session",
+      : teamPodReview
+        ? "User stated this directly; a team pod reviews every fact about a member"
+        : "Observed about the user during this session",
     aiMetadata: { model: "mcp", reasoning: "MCP tool: synap_remember_fact" },
   });
 
@@ -302,6 +315,16 @@ export async function rememberFact(params: {
 
   // A queued proposal is an ACCEPTED write, not a failure (see `success` doc).
   const success = created.status === "created" || created.status === "proposed";
+  let message: string;
+  if (teamPodReview && created.status === "proposed") {
+    message = TEAM_POD_REVIEW_MESSAGE;
+  } else if (created.message) {
+    message = created.message;
+  } else if (created.status === "proposed") {
+    message = "Fact queued for review";
+  } else {
+    message = success ? "Fact stored successfully" : "Fact was not stored";
+  }
 
   return {
     success,
@@ -313,13 +336,7 @@ export async function rememberFact(params: {
     ...(created.proposalId ? { proposalId: created.proposalId } : {}),
     ...(created.proposalType ? { proposalType: created.proposalType } : {}),
     ...(created.reviewUrl ? { reviewUrl: created.reviewUrl } : {}),
-    message:
-      created.message ??
-      (created.status === "proposed"
-        ? "Fact queued for review"
-        : success
-          ? "Fact stored successfully"
-          : "Fact was not stored"),
+    message,
     validated,
     category,
     confidence,
