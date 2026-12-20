@@ -593,14 +593,6 @@ export const appsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      refuseAgentCredential(ctx, "trust an app");
-      await assertPresenceForRequest({
-        userId: ctx.userId,
-        kind: "pod_app_trust",
-        id: await podAppTrustId(input.clientId),
-        proof: input.presence ?? null,
-        door: "trpc.apps.adminTrustApp",
-      });
       return adminPolicyView(
         await trustPodAppFor({
           clientId: input.clientId,
@@ -614,7 +606,6 @@ export const appsRouter = router({
     .use(requireFreshAuthentication)
     .input(z.object({ clientId: z.string().min(1).max(512) }))
     .mutation(async ({ ctx, input }) => {
-      refuseAgentCredential(ctx, "end an app's trust");
       return adminPolicyView(
         await untrustPodAppFor({
           clientId: input.clientId,

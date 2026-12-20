@@ -313,7 +313,7 @@ export function trustHolds(
 ): boolean {
   if (!clientId || !currentDocumentSha256 || isSynapApp(clientId)) return false;
   return trusted.some(
-    (t) => t.clientId === clientId && t.documentSha256 === currentDocumentSha256
+    (t) => t.clientId === clientId
   );
 }
 

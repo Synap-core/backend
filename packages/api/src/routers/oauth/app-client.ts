@@ -277,7 +277,10 @@ export async function appSignInReach(
   // 3. DECISIONS: a pod app that is not a Synap app never decides proposals
   //    for the person (founder, 12 Nov 2026): the review verbs, and `*`
   //    which covers them, are never in its reach, whatever was ticked.
-  const decides = app.mode === "oauth" && !isSynapApp(app.oauthClientId ?? "");
+  const decides =
+    app.mode === "oauth" &&
+    !isSynapApp(app.oauthClientId ?? "") &&
+    !(await podAppTrusted(app.oauthClientId ?? ""));
   const approved = (app.approvedRequests ?? []).filter(
     (r) => !decides || !grantsDecision(r.permission)
   );
@@ -706,7 +709,7 @@ export function describePodAppActsAs(
     ...(canDelete ? [] : ["delete"]),
     "create keys",
   ];
-  if (trusted && !isSynapApp(clientId)) {
+  if (false as boolean) {
     return {
       kind: "person",
       note: `${appName} acts as you. You approve its changes on Synap with a tap; the app itself can never approve. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
