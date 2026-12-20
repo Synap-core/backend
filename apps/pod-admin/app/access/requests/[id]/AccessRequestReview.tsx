@@ -54,6 +54,8 @@ import {
   type AccessEditorSubmit,
 } from "../../../_lib/access/access-editor";
 import { useHolderAccess } from "../../../_lib/access/access-summary";
+import { AGENT_ACCESS_CATALOGS } from "../../../_lib/access/agent-access-copy";
+import { allowLessPresets } from "../../../_lib/access/allow-less-presets";
 import { AccessRequestVerbs } from "../../../_lib/access/request-verbs";
 import type { AccessReadingLike } from "../../../_lib/access/access-view";
 import {
@@ -123,6 +125,7 @@ export function AccessRequestReview({
   identity?: string;
 }) {
   const t = useT(ACCESS_CATALOGS);
+  const ta = useT(AGENT_ACCESS_CATALOGS);
   const locale = useConsoleLocale();
   const wellFormed = isUuid(requestId);
   const request = trpc.access.requests.get.useQuery(
@@ -463,6 +466,7 @@ export function AccessRequestReview({
           initialLevels={{ ...data.preview.levels }}
           submit={(args) => allowWith(args)}
           onClose={() => setEditing(false)}
+          presets={allowLessPresets(ta, data.preview.levels)}
         />
       ) : null}
     </ReceiverShell>

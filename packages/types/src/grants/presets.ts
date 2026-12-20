@@ -520,7 +520,7 @@ export const KEY_AGENT_DOOR = {
   id: "connect-agent",
   name: "An AI assistant? Connect it as an agent",
   description:
-    "An agent gets its own limits, Normal unless you choose another, and its writes follow your review rules. A key would act as you.",
+    "An agent gets its own limits and its writes follow your review rules. A key would act as you.",
 } as const;
 
 /** Apply a role: its permissions, plus any narrowing/lifetime it sets itself. */

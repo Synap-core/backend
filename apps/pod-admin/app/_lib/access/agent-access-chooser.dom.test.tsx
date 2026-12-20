@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   answers: new Map<string, unknown>(),
   failed: new Set<string>(),
   sent: [] as Array<{ path: string; input: unknown }>,
+  refused: new Set<string>(),
 }));
 
 vi.mock("../../../lib/trpc", () => {
@@ -47,6 +48,10 @@ vi.mock("../presence/use-sensitive-actions", () => {
   const door = (path: string) => () => ({
     isPending: false,
     mutateAsync: async (input: unknown) => {
+      if (h.refused.has(path))
+        throw Object.assign(new Error("refused"), {
+          data: { code: "BAD_REQUEST" },
+        });
       h.sent.push({ path, input });
       return { status: "updated" };
     },
@@ -116,6 +121,7 @@ afterEach(() => {
   h.answers.clear();
   h.failed.clear();
   h.sent.length = 0;
+  h.refused.clear();
 });
 
 function answer(posture: string | null = null, mode = "optimistic") {
@@ -136,8 +142,9 @@ function chooser(grants: readonly { permissions: readonly string[] }[]) {
   );
 }
 
-const radios = () =>
-  [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+const radios = () => [
+  ...document.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+];
 const radio = (value: string) => radios().find((r) => r.value === value);
 const button = (label: RegExp) =>
   [...document.querySelectorAll("button")].find((b) =>
@@ -159,9 +166,11 @@ describe("a first connect", () => {
     const offered = radios().map((r) => r.value);
     expect(offered).toEqual(["normal", "ask-first", "read-suggest"]);
     expect(offered).not.toContain("full-access");
-    expect(radios().filter((r) => r.checked).map((r) => r.value)).toEqual([
-      "normal",
-    ]);
+    expect(
+      radios()
+        .filter((r) => r.checked)
+        .map((r) => r.value)
+    ).toEqual(["normal"]);
     expect(body()).toContain("Synap AI will have Normal access in all spaces.");
     await press(button(/^Connect$/));
     expect(h.sent).toEqual([
@@ -226,5 +235,70 @@ describe("a connected AI", () => {
     mount(chooser([{ permissions: NORMAL }]));
     expect(radios()).toEqual([]);
     expect(body()).toContain("Couldn’t read what it may do now.");
+  });
+});
+
+describe("any other AI (its page: one limit, its keys)", () => {
+  const agentChooser = (
+    grants: readonly { permissions: readonly string[] }[]
+  ) => (
+    <AgentAccessChooser
+      variant="inline"
+      writeTo="agent"
+      agentUserId={AGENT}
+      name="Codex"
+      grants={grants}
+    />
+  );
+
+  it("saves the preset as the agent's one limit through access.change, never one key's setGrants", async () => {
+    answer();
+    mount(agentChooser([]));
+    expect(radio("normal")!.checked).toBe(true);
+    await press(button(/^Connect$/));
+    expect(h.sent).toEqual([
+      {
+        path: "access.change",
+        input: {
+          holder: { kind: "agent", id: AGENT },
+          change: { kind: "grants", grants: [{ permissions: [...NORMAL] }] },
+        },
+      },
+    ]);
+  });
+
+  it("Read & suggest sends its grant and the ask-first posture, in that order", async () => {
+    answer();
+    mount(agentChooser([{ permissions: NORMAL }]));
+    await press(radio("read-suggest"));
+    await press(button(/^Save$/));
+    expect(h.sent.map((x) => x.path)).toEqual([
+      "access.change",
+      "agentUsers.setPosture",
+    ]);
+    expect(h.sent[1]!.input).toEqual({
+      agentUserId: AGENT,
+      posture: "ask-first",
+    });
+  });
+
+  it("an older pod that refuses an agent's grants falls back to its area editor and sends nothing else", async () => {
+    answer();
+    h.refused.add("access.change");
+    mount(agentChooser([{ permissions: NORMAL }]));
+    await press(radio("read-suggest"));
+    await press(button(/^Save$/));
+    expect(h.sent).toEqual([]);
+    expect(body()).toContain(
+      "This pod can’t set an AI’s access by preset yet. Set it by area instead."
+    );
+  });
+
+  it("offers no By kind… for an agent with no single key, only By area…", async () => {
+    answer();
+    mount(agentChooser([{ permissions: NORMAL }]));
+    await press(button(/^Customise$/));
+    expect(body()).toContain("By area…");
+    expect(body()).not.toContain("By kind…");
   });
 });

@@ -22,9 +22,13 @@
  * posture, `WriteModeChoice`). The grid never shows by default.
  *
  * Saved as the key's grant (`apiKeys.setGrants`, the single limit of the AI)
- * and the agent's posture (`agentUsers.setPosture`), each only when it
- * changed, both with the proof of presence. The rules are
- * `agent-access-model`; this file only draws them.
+ * or, for an agent (`writeTo: "agent"`, its page), as every live key it
+ * holds through `access.change {kind: 'grants'}` (BE-3, one limit per AI);
+ * then the agent's posture (`agentUsers.setPosture`), each only when it
+ * changed, all with the proof of presence. An older pod that refuses an
+ * agent's grants (BAD_REQUEST) gets its area editor instead, and nothing
+ * else is sent. The rules are `agent-access-model`; this file only draws
+ * them. The "How much" radio is the one preset row (`PresetRadio`).
  *
  * States: reading its posture = a skeleton; a failed read = the failure with
  * Retry, never a guessed preset; a failed spaces read keeps "All spaces" and
@@ -42,8 +46,6 @@ import {
   ModalContent,
   ModalFooter,
   ModalHeader,
-  Radio,
-  RadioGroup,
   addToast,
 } from "@heroui/react";
 import { ChevronDown, ShieldCheck } from "lucide-react";
@@ -63,12 +65,14 @@ import { trpc } from "../../../lib/trpc";
 import { KeyPermissionsModal } from "../../(admin)/keys/_lib/key-permissions-modal";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import {
+  useChangeAccess,
   useSetAgentPosture,
   useSetKeyGrants,
 } from "../presence/use-sensitive-actions";
+import { PresetRadio } from "./access-preset-radio";
 import { WriteModeChoice } from "../write-mode-choice";
 import { AccessEditor } from "./access-editor";
-import { useHolderAccess } from "./access-summary";
+import { useHolderAccess, type HolderRef } from "./access-summary";
 import { andList, type AccessReadingLike } from "./access-view";
 import { ACCESS_CATALOGS } from "./copy";
 import { AGENT_ACCESS_CATALOGS } from "./agent-access-copy";
@@ -79,6 +83,7 @@ import {
   chooserStart,
   chooserWrites,
   draftOfPick,
+  isPresetRefusal,
   pickOf,
   whereOfSelection,
   whereWords,
@@ -89,10 +94,20 @@ import {
 } from "./agent-access-model";
 
 export interface AgentAccessChooserProps {
-  /** The AI's key: its grant is what the chooser sets. */
-  keyId: string;
+  /**
+   * The AI's key: its grant is what the chooser sets (`writeTo: "key"`).
+   * For an agent (`writeTo: "agent"`) it is optional and only opens
+   * Customise › By kind….
+   */
+  keyId?: string | null;
   /** The agent whose posture it sets; null for a key that is no agent's. */
   agentUserId: string | null;
+  /**
+   * Where the grant is written: the one key (`apiKeys.setGrants`, Synap AI's
+   * pod-held key), or every live key of the agent (`access.change` with the
+   * agent as the holder: its one limit). Default `key`.
+   */
+  writeTo?: "key" | "agent";
   /** The AI's name ("Synap AI"). */
   name: string;
   /** The person it acts for; null = the viewer ("Acts for you"). */
@@ -118,12 +133,13 @@ export function AgentAccessChooser(props: AgentAccessChooserProps) {
   const variant = props.variant ?? "dialog";
   // Customise's editors open in place of the chooser, then hand back to it.
   const [editor, setEditor] = useState<null | "areas" | "byKind">(null);
+  const holder = chooserHolder(props);
   const body = (
     <ChooserBody
       {...props}
       variant={variant}
-      onAreas={() => setEditor("areas")}
-      onByKind={() => setEditor("byKind")}
+      onAreas={holder ? () => setEditor("areas") : undefined}
+      onByKind={props.keyId ? () => setEditor("byKind") : undefined}
     />
   );
   return (
@@ -145,14 +161,14 @@ export function AgentAccessChooser(props: AgentAccessChooserProps) {
           </ModalContent>
         </Modal>
       )}
-      {editor === "areas" ? (
+      {editor === "areas" && holder ? (
         <AreasEditor
-          keyId={props.keyId}
+          holder={holder}
           onClose={() => setEditor(null)}
-          onByKind={() => setEditor("byKind")}
+          onByKind={props.keyId ? () => setEditor("byKind") : undefined}
         />
       ) : null}
-      {editor === "byKind" ? (
+      {editor === "byKind" && props.keyId ? (
         <KeyPermissionsModal
           keyId={props.keyId}
           keyName={props.name}
@@ -164,17 +180,24 @@ export function AgentAccessChooser(props: AgentAccessChooserProps) {
   );
 }
 
-/** The area levels of Customise: `AccessEditor` over the key's own reading. */
+/** Whose reading Customise › By area edits: the agent, or the one key. */
+function chooserHolder(props: AgentAccessChooserProps): HolderRef | null {
+  if (props.writeTo === "agent")
+    return props.agentUserId ? { kind: "agent", id: props.agentUserId } : null;
+  return props.keyId ? { kind: "key", id: props.keyId } : null;
+}
+
+/** The area levels of Customise: `AccessEditor` over the holder's reading. */
 function AreasEditor({
-  keyId,
+  holder,
   onClose,
   onByKind,
 }: {
-  keyId: string;
+  holder: HolderRef;
   onClose: () => void;
-  onByKind: () => void;
+  onByKind?: () => void;
 }) {
-  const read = useHolderAccess({ kind: "key", id: keyId });
+  const read = useHolderAccess(holder);
   const reading = read.data as AccessReadingLike | undefined;
   if (!reading) return null;
   return (
@@ -186,8 +209,8 @@ function AreasEditor({
 function ChooserBody(
   props: AgentAccessChooserProps & {
     variant: "dialog" | "inline";
-    onAreas: () => void;
-    onByKind: () => void;
+    onAreas?: () => void;
+    onByKind?: () => void;
   }
 ) {
   const t = useT(AGENT_ACCESS_CATALOGS);
@@ -216,8 +239,9 @@ function ChooserBody(
         onRetry={() => void gov.refetch()}
       />
     );
-  const stored = (gov.data as { postures?: { pod?: string | null } } | undefined)
-    ?.postures?.pod;
+  const stored = (
+    gov.data as { postures?: { pod?: string | null } } | undefined
+  )?.postures?.pod;
   const posture: PostureChoice = isAgentWriteMode(stored)
     ? agentPostureOfWriteMode(stored)
     : null;
@@ -232,8 +256,8 @@ function ChooserForm(
   props: AgentAccessChooserProps & {
     variant: "dialog" | "inline";
     posture: PostureChoice;
-    onAreas: () => void;
-    onByKind: () => void;
+    onAreas?: () => void;
+    onByKind?: () => void;
   }
 ) {
   const t = useT(AGENT_ACCESS_CATALOGS);
@@ -248,8 +272,10 @@ function ChooserForm(
   const [customising, setCustomising] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const setGrants = useSetKeyGrants();
+  const changeAccess = useChangeAccess();
   const setPosture = useSetAgentPosture();
-  const pending = setGrants.isPending || setPosture.isPending;
+  const pending =
+    setGrants.isPending || changeAccess.isPending || setPosture.isPending;
 
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
@@ -306,8 +332,16 @@ function ChooserForm(
   async function save() {
     if (!changed || pending) return;
     setError(null);
+    let proposed = false;
     try {
-      if (writes.grants)
+      if (writes.grants && props.writeTo === "agent" && props.agentUserId) {
+        const out = await changeAccess.mutateAsync({
+          holder: { kind: "agent", id: props.agentUserId },
+          change: { kind: "grants", grants: writes.grants },
+        });
+        proposed =
+          (out as { status?: string } | undefined)?.status === "proposed";
+      } else if (writes.grants && props.keyId)
         await setGrants.mutateAsync({
           keyId: props.keyId,
           grants: writes.grants,
@@ -319,6 +353,13 @@ function ChooserForm(
         )
       )
         return;
+      // An older pod sets an agent by area only (before BE-3): its area
+      // editor, the existing door, and nothing else was sent.
+      if (props.writeTo === "agent" && isPresetRefusal(err) && props.onAreas) {
+        setError(t("chooser.agent.byArea"));
+        props.onAreas();
+        return;
+      }
       setError(t("chooser.failed"));
       return;
     }
@@ -348,7 +389,9 @@ function ChooserForm(
         });
     }
     addToast({
-      title: t("chooser.saved", { name: props.name }),
+      title: proposed
+        ? t("chooser.proposed")
+        : t("chooser.saved", { name: props.name }),
       color: "default",
     });
     props.onSaved?.();
@@ -364,33 +407,22 @@ function ChooserForm(
           : t("chooser.who.you")}
       </p>
 
-      <RadioGroup
+      <PresetRadio
         label={t("chooser.howMuch")}
-        size="sm"
-        value={pick ?? ""}
+        value={pick}
         isDisabled={pending}
-        onValueChange={(v) => {
+        customNote={t("chooser.custom")}
+        options={picks.map((p) => ({
+          id: p,
+          name: presetName(p),
+          line: t(`chooser.preset.${p}.line`),
+          recommended: p === "normal" ? t("chooser.recommended") : undefined,
+        }))}
+        onChange={(v) => {
           const next = picks.find((p) => p === v);
           if (next) setDraft(draftOfPick(next, draft.where));
         }}
-        description={pick === null ? t("chooser.custom") : undefined}
-        data-testid="chooser-presets"
-      >
-        {picks.map((p) => (
-          <Radio
-            key={p}
-            value={p}
-            description={t(`chooser.preset.${p}.line`)}
-          >
-            {presetName(p)}
-            {p === "normal" ? (
-              <span className="ml-1.5 text-tiny text-foreground/65">
-                {t("chooser.recommended")}
-              </span>
-            ) : null}
-          </Radio>
-        ))}
-      </RadioGroup>
+      />
 
       <div className="flex flex-col gap-1.5">
         <p className="text-small text-foreground/65">{t("chooser.where")}</p>
@@ -419,9 +451,7 @@ function ChooserForm(
               }
               onSelectionChange={(keys) => {
                 const selected =
-                  keys === "all"
-                    ? [ALL_KEY]
-                    : [...keys].map((k) => String(k));
+                  keys === "all" ? [ALL_KEY] : [...keys].map((k) => String(k));
                 setDraft((d) => ({
                   ...d,
                   where: whereOfSelection(d.where, selected, ALL_KEY),
@@ -479,9 +509,7 @@ function ChooserForm(
             className="px-0 text-[12.5px] text-foreground/75"
             data-testid="chooser-customise"
           >
-            {customising
-              ? t("chooser.customise.hide")
-              : t("chooser.customise")}
+            {customising ? t("chooser.customise.hide") : t("chooser.customise")}
           </Button>
         </div>
         {customising ? (
@@ -489,16 +517,20 @@ function ChooserForm(
             className="flex flex-col gap-3 border-l border-foreground/10 pl-3"
             data-testid="chooser-customise-body"
           >
-            <CustomiseDoor
-              label={t("chooser.customise.areas")}
-              line={t("chooser.customise.areas.line")}
-              onPress={props.onAreas}
-            />
-            <CustomiseDoor
-              label={t("chooser.customise.byKind")}
-              line={t("chooser.customise.byKind.line")}
-              onPress={props.onByKind}
-            />
+            {props.onAreas ? (
+              <CustomiseDoor
+                label={t("chooser.customise.areas")}
+                line={t("chooser.customise.areas.line")}
+                onPress={props.onAreas}
+              />
+            ) : null}
+            {props.onByKind ? (
+              <CustomiseDoor
+                label={t("chooser.customise.byKind")}
+                line={t("chooser.customise.byKind.line")}
+                onPress={props.onByKind}
+              />
+            ) : null}
             {props.agentUserId ? (
               <WriteModeChoice
                 label={t("chooser.customise.posture")}
@@ -561,7 +593,9 @@ function ChooserForm(
   return props.variant === "dialog" ? (
     <>
       <ModalBody className="gap-5">{content}</ModalBody>
-      <ModalFooter className="flex-col items-stretch gap-2">{footer}</ModalFooter>
+      <ModalFooter className="flex-col items-stretch gap-2">
+        {footer}
+      </ModalFooter>
     </>
   ) : (
     <div className="flex flex-col gap-5" data-testid="agent-access-chooser">
@@ -583,12 +617,7 @@ function CustomiseDoor({
 }) {
   return (
     <div className="flex flex-col items-start gap-0.5">
-      <Button
-        size="sm"
-        variant="flat"
-        radius="md"
-        onPress={onPress}
-      >
+      <Button size="sm" variant="flat" radius="md" onPress={onPress}>
         {label}
       </Button>
       <span className="text-[12px] text-foreground/65">{line}</span>

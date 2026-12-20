@@ -85,8 +85,8 @@ import { MOVE_ANCHOR } from "../agent-runs";
 import { focusAnchor } from "../fix-anchor";
 import { CommandLine } from "../../command-line";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
-import { AccessPanel } from "../../access/access-panel";
 import { SynapAiAccess } from "../../access/synap-ai-access";
+import { AgentAccess } from "../../access/agent-access";
 import { objectViewsT } from "./copy";
 import {
   AGENT_PAUSE_NOTE,
@@ -1042,8 +1042,9 @@ export function AgentObject({
         everyArea
       />
     ) : (
-      <AccessPanel
-        holder={{ kind: "agent", id }}
+      // Every other AI: the same chooser, saved as its one limit (its keys).
+      <AgentAccess
+        agentUserId={id}
         title={role?.title}
         lead={role?.lead}
         everyArea

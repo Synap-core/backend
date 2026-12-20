@@ -25,10 +25,15 @@ import {
   DEFAULT_AGENT_ACCESS_PRESET,
   agentAccessPreset,
   agentAccessPresetOf,
+  areaLevelsOfPermissions,
+  levelAbove,
   normalizeGrantPermissions,
   parsePlace,
+  permissionWithin,
   PlaceError,
+  type AccessAreaId,
   type AgentAccessPresetId,
+  type AreaLevel,
   type Place,
 } from "@synap-core/types/grants";
 import type { PodGovernanceMode } from "@synap-core/types/governance-rules";
@@ -237,9 +242,7 @@ export const ALWAYS_ASKS = [
   "members-keys",
 ] as const;
 export type AlwaysAskId =
-  | (typeof ALWAYS_ASKS)[number]
-  | "every-change"
-  | "structure";
+  (typeof ALWAYS_ASKS)[number] | "every-change" | "structure";
 
 export function alwaysAsks(args: {
   posture: PostureChoice;
@@ -333,4 +336,139 @@ export function defaultConnectGrants(): {
 }[] {
   const start = chooserStart([], null);
   return chooserWrites(start, start).grants!;
+}
+
+// ─── The same presets on every other screen ─────────────────────────────
+//
+// Each screen offers ONLY the presets it can store (founder, 19 Dec 2026:
+// one way for every AI): a device approval stores how each agent's writes
+// land, not its grant; an access request's "Allow less" stores area levels,
+// not a posture; an app stores a grant, never a posture. A preset a screen
+// cannot store whole is not offered there, never offered and half-saved.
+
+/** A key's or an agent's live keys, as `apiKeys.list` serves them. */
+export interface ListedKey {
+  readonly holderUserId: string;
+  readonly isActive: boolean;
+  readonly revokedAt?: string | Date | null;
+  readonly expiresAt?: string | Date | null;
+  readonly access?: string;
+  readonly grants: readonly LiveGrant[];
+}
+
+/**
+ * What an agent holds now, for the chooser: the live grants of its live keys
+ * (`apiKeys.list`, which lists the keys of the agents acting for the
+ * viewer). Null when the viewer's list holds no live key of it (another
+ * member's agent, read by a pod admin; an agent not connected yet): the
+ * chooser cannot start from what it has, so the screen keeps its area
+ * editor rather than guess a first connect.
+ */
+export function agentLiveGrants(
+  keys: readonly ListedKey[],
+  agentUserId: string,
+  now: number
+): LiveGrant[] | null {
+  const live = keys.filter(
+    (k) =>
+      k.holderUserId === agentUserId &&
+      k.isActive &&
+      !k.revokedAt &&
+      (!k.expiresAt || new Date(k.expiresAt).getTime() > now)
+  );
+  if (live.length === 0) return null;
+  return live.flatMap((k) => [...k.grants]);
+}
+
+/** Is this failure the pod saying it cannot set an AI by preset yet? */
+export function isPresetRefusal(err: unknown): boolean {
+  const e = err as { data?: { code?: string | null } | null } | null;
+  return e?.data?.code === "BAD_REQUEST";
+}
+
+// Device approval: one preset per agent row, stored as its write mode.
+
+/** A write mode as the device approval sends it. */
+export type DeviceWriteMode = "pod-default" | "create-with-undo" | "ask-first";
+
+/**
+ * The presets a device approval can store for an agent: those whose grant
+ * IS the grant the terminal asked for (`accessName`), since the approval
+ * stores only how its writes land. A request for Normal's grant offers
+ * Normal and Ask first; for Read & suggest's, Read & suggest; for any other
+ * access, none (the row keeps its write-mode choice).
+ */
+export function devicePicks(
+  accessRoleId: string | null | undefined
+): AgentAccessPresetId[] {
+  if (!accessRoleId) return [];
+  return AGENT_ACCESS_PRESETS.filter((p) => p.roleId === accessRoleId).map(
+    (p) => p.id
+  );
+}
+
+/** The write mode a preset is stored as on a device approval. */
+export function writeModeOfPick(pick: AgentAccessPresetId): DeviceWriteMode {
+  return agentAccessPreset(pick).posture ?? "pod-default";
+}
+
+/** The preset among these that a write mode stands for, or null (custom). */
+export function pickOfWriteMode(
+  picks: readonly AgentAccessPresetId[],
+  mode: DeviceWriteMode
+): AgentAccessPresetId | null {
+  const posture = mode === "pod-default" ? null : mode;
+  return (
+    picks.find((p) => (agentAccessPreset(p).posture ?? null) === posture) ??
+    null
+  );
+}
+
+// Apps (OAuth consent): what it asks for, or Read & suggest's share of it.
+
+/** The two choices of an app's consent, in the order a person meets them. */
+export const APP_PICKS = ["asks", "read-suggest"] as const;
+export type AppPick = (typeof APP_PICKS)[number];
+
+/** Read & suggest's grant: reads, creates and edits, nothing else. */
+function readSuggestGrant(): readonly string[] {
+  return agentAccessPreset("read-suggest").role.grant.permissions;
+}
+
+/**
+ * Is this permission inside Read & suggest's grant? An app's offer is
+ * narrowed to it, never widened: what the app did not ask stays out.
+ */
+export function withinReadSuggest(permission: string): boolean {
+  return permissionWithin(permission, readSuggestGrant());
+}
+
+// "Allow less" on an access request: area levels, capped by what Allow gives.
+
+/**
+ * Read & suggest as area levels, never above what Allow would give: each
+ * area at the lower of the two (an "Allow less" is never more).
+ */
+export function readSuggestLevels(
+  allow: Readonly<Record<AccessAreaId, AreaLevel>>
+): Record<AccessAreaId, AreaLevel> {
+  const rs = areaLevelsOfPermissions([...readSuggestGrant()]);
+  const out = {} as Record<AccessAreaId, AreaLevel>;
+  for (const id of Object.keys(allow) as AccessAreaId[]) {
+    const a = allow[id];
+    const r = rs[id] ?? "none";
+    out[id] = levelAbove(a, r) ? r : a;
+  }
+  return out;
+}
+
+/** Do two level maps say the same thing? */
+export function sameLevels(
+  a: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>,
+  b: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>
+): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every(
+    (k) => (a[k as AccessAreaId] ?? "none") === (b[k as AccessAreaId] ?? "none")
+  );
 }

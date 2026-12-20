@@ -78,6 +78,29 @@ export const en = {
   "chooser.loading": "Reading what it may do",
   "chooser.loadFailed": "Couldn’t read what it may do now.",
   "chooser.retry": "Try again",
+
+  "chooser.agent.byArea":
+    "This pod can’t set an AI’s access by preset yet. Set it by area instead.",
+  "chooser.proposed": "Sent for approval. Nothing has changed yet.",
+
+  "preset.label": "Access",
+  "preset.menu": "Access for {agent}",
+  "preset.custom": "{mode} (set by hand)",
+  "preset.duty": "Its duty suggests this.",
+  "preset.keeps": "Keeps its access: {preset}.",
+
+  "preset.asks.name": "What it asks for",
+  "preset.asks.line":
+    "Everything below, as the app asked. You can narrow any line.",
+  "preset.read-suggest.appLine":
+    "Only its reads, creates and edits: it never deletes, archives, runs or approves.",
+  "preset.allowLess.asks.line": "What Allow gives, area by area.",
+  "preset.allowLess.read-suggest.line":
+    "Its reads, creates and edits, never more than Allow gives.",
+  "preset.startFrom": "Start from",
+
+  "keyCard.presets":
+    "Starts on {normal}. {others} are one choice away on its page.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -148,6 +171,29 @@ export const fr: Catalog<typeof en> = {
   "chooser.loading": "Lecture de ce qu’elle peut faire",
   "chooser.loadFailed": "Impossible de lire ce qu’elle peut faire.",
   "chooser.retry": "Réessayer",
+
+  "chooser.agent.byArea":
+    "Ce pod ne peut pas encore régler l’accès d’une IA par préréglage. Réglez-le par domaine.",
+  "chooser.proposed": "Envoyé pour approbation. Rien n’a encore changé.",
+
+  "preset.label": "Accès",
+  "preset.menu": "Accès de {agent}",
+  "preset.custom": "{mode} (réglé à la main)",
+  "preset.duty": "Sa fonction le suggère.",
+  "preset.keeps": "Garde son accès : {preset}.",
+
+  "preset.asks.name": "Ce qu’elle demande",
+  "preset.asks.line":
+    "Tout ce qui suit, tel que l’app l’a demandé. Vous pouvez restreindre chaque ligne.",
+  "preset.read-suggest.appLine":
+    "Seulement ses lectures, créations et modifications : elle ne supprime, n’archive, n’exécute ni n’approuve jamais.",
+  "preset.allowLess.asks.line": "Ce que Autoriser donne, domaine par domaine.",
+  "preset.allowLess.read-suggest.line":
+    "Ses lectures, créations et modifications, jamais plus que ce que Autoriser donne.",
+  "preset.startFrom": "Partir de",
+
+  "keyCard.presets":
+    "Commence en {normal}. {others} se choisissent ensuite sur sa page.",
 };
 
 export const AGENT_ACCESS_CATALOGS = { en, fr };
