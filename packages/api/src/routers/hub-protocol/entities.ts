@@ -892,7 +892,10 @@ export const entitiesRouter = router({
           proposalId: purge.proposalId,
           subjectType: "entity",
           action: "purge",
-          data: { id: input.entityId },
+          data: {
+            id: input.entityId,
+            ...(purge.title ? { title: purge.title } : {}),
+          },
         });
         return {
           status: purge.status,
