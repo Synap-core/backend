@@ -36,6 +36,7 @@ import {
   findObservationCopy,
   recordObservationCopy,
   settleObservationKey,
+  lockLegacyObservationKey,
   supersedeObservationKey,
 } from "./services/observation-keys.js";
 
@@ -81,6 +82,10 @@ beforeAll(async () => {
   await pg.exec(M0372);
   await pg.exec(M0372);
   await pg.exec(M0500);
+  // A row of 0372 to 0554, written before 0555 ran.
+  await pg.exec(
+    `INSERT INTO "observation_keys" ("key", "event_id") VALUES ('k-pre-0555', '${EVENT_A}')`
+  );
   await pg.exec(M0555);
   await pg.exec(M0555);
   db = drizzle(pg);
@@ -101,8 +106,8 @@ describe("migration 0372", () => {
     );
     const keys = getTableConfig(observationKeys).columns.map((c) => c.name);
     expect(inbound.length).toBeGreaterThanOrEqual(13);
-    // 0372's three, and 0555's trust and two principal columns.
-    expect(keys.length).toBe(6);
+    // 0372's three, and 0555's trust, two principal columns and `legacy_key`.
+    expect(keys.length).toBe(7);
     expect(await columnsOf("inbound_deliveries")).toEqual([...inbound].sort());
     expect(await columnsOf("observation_keys")).toEqual([...keys].sort());
   });
@@ -252,6 +257,30 @@ describe("migration 0555 and the claim's trust", () => {
       `SELECT "trust", "principal_user_id" FROM "observation_keys" WHERE "key" = 'k-old'`
     );
     expect(r.rows[0]).toEqual({ trust: "keyed", principal_user_id: null });
+  });
+
+  it("`legacy_key` is TRUE for a row that existed before 0555 (and a re-run keeps it), FALSE for every row a writer makes after; the lookup locks only the first", async () => {
+    const flag = async (key: string) =>
+      (
+        await pg.query<{ legacy_key: boolean }>(
+          `SELECT "legacy_key" FROM "observation_keys" WHERE "key" = '${key}'`
+        )
+      ).rows[0]!.legacy_key;
+    expect(await flag("k-pre-0555")).toBe(true);
+    await claimObservationKey(db, "k-post-0555", {
+      trust: "keyed",
+      principal: ME,
+    });
+    expect(await flag("k-post-0555")).toBe(false);
+    expect(await lockLegacyObservationKey(db, "k-pre-0555")).toBe(true);
+    expect(await lockLegacyObservationKey(db, "k-post-0555")).toBe(false);
+    expect(await lockLegacyObservationKey(db, "k-nowhere")).toBe(false);
+    // A supersede of a legacy row keeps it legacy.
+    await supersedeObservationKey(db, "k-pre-0555", EVENT_A, {
+      trust: "system",
+      principal: ME,
+    });
+    expect(await flag("k-pre-0555")).toBe(true);
   });
 
   it("a weaker claim, then a stronger one: the stronger takes the key (supersedable, then replaced)", async () => {

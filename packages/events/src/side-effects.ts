@@ -156,6 +156,8 @@ export interface SideEffectPayload {
     waitRef: string | null;
     /** `system` > `keyed` > `asserted`; absent on a fact owed before 0555. */
     trust?: string;
+    /** The fact's key, when it has one: the trigger hop's fingerprint. */
+    factKey?: string;
   };
 }
 

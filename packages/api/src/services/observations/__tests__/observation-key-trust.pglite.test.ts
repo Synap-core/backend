@@ -14,8 +14,14 @@
  *  (e) a forged merge for a PR number, posted ahead of the real one, no longer
  *      blocks it;
  *  (f) the trust is the pod's stamp: a producer cannot choose it, and the
- *      trigger hop's data does not carry it (a supersede must not fire every
- *      automation twice).
+ *      trigger hop's data does not carry it;
+ *  (g) a supersede or a corroborating copy, whose payloads really differ
+ *      (source, sha, workspace, session, subject ref), claims the SAME
+ *      automation fingerprint as the first copy (the matcher's own
+ *      `resolveAutomationEventFingerprintId`), so no automation fires twice;
+ *  (h) an UNTIMED merge post cannot pre-claim the real timed merge;
+ *  (i) a second principal of another person, or of a displaced holder, is a
+ *      duplicate for that person, never a second event.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -121,6 +127,7 @@ import {
   recordObservation,
   registerObservationReactors,
 } from "../record-observation.js";
+import { resolveAutomationEventFingerprintId } from "@synap/jobs/workers/automation-trigger-matcher.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -248,6 +255,29 @@ const eventsOfKey = async (number: number) =>
     [String(number)]
   );
 
+/**
+ * The fingerprint the matcher claims for one trigger hop: the hop's job data,
+ * read the way `handleAutomationTrigger` reads it (the matcher's own function).
+ */
+const fingerprintOf = (hop: { data: Record<string, any> }) =>
+  resolveAutomationEventFingerprintId({
+    eventType: hop.data.eventType,
+    subjectId: hop.data.subjectId,
+    data: hop.data.data,
+    durableEventId:
+      hop.data.durable === true && typeof hop.data.eventId === "string"
+        ? hop.data.eventId
+        : null,
+    factKey: typeof hop.data.factKey === "string" ? hop.data.factKey : null,
+  });
+/** The same hop fingerprinted WITHOUT the fact key (the data hash it fell to). */
+const hashFingerprintOf = (hop: { data: Record<string, any> }) =>
+  resolveAutomationEventFingerprintId({
+    eventType: hop.data.eventType,
+    subjectId: hop.data.subjectId,
+    data: hop.data.data,
+  });
+
 const sentTo = (name: string, eventId?: string) =>
   h.sent.filter(
     (s) =>
@@ -259,19 +289,40 @@ const timed = (n: number, at = AT) => `${KEY(n)}@${at.toISOString()}`;
 
 describe("(a) a weaker claim, then a stronger copy", () => {
   it("records two events, re-attributes the key to the stronger principal, keeps the weak claim; the reactors hear each event once", async () => {
-    const weak = await observe("dev.pr_merged", merged(900), {
-      trust: "asserted",
-      occurredAt: AT,
-    });
+    // Real copies differ in source, sha, workspace, session and subject ref.
+    const wsStrong = randomUUID();
+    const weak = await observe(
+      "dev.pr_merged",
+      {
+        ...merged(900),
+        source: "github-webhook",
+        sha: "a".repeat(40),
+        sessionId: randomUUID(),
+      },
+      {
+        trust: "asserted",
+        occurredAt: AT,
+      }
+    );
     expect(weak.duplicate).toBeUndefined();
     expect((await keyRow(timed(900)))!.trust).toBe("asserted");
     expect(sentTo("dev-loop-observation", weak.id)).toHaveLength(1);
 
     const agent = randomUUID();
-    const strong = await keyed(merged(900), {
-      agentUserId: agent,
-      occurredAt: AT,
-    });
+    const strong = await keyed(
+      {
+        ...merged(900),
+        source: "github-actions",
+        sha: "b".repeat(40),
+        sessionId: randomUUID(),
+      },
+      {
+        agentUserId: agent,
+        occurredAt: AT,
+        workspaceId: wsStrong,
+        subjectRef: `${REPO}/pull/900`,
+      }
+    );
     expect(strong.duplicate).toBeUndefined();
     expect(strong.id).not.toBe(weak.id);
     expect(strong.supersedes).toBe(weak.id);
@@ -317,6 +368,15 @@ describe("(a) a weaker claim, then a stronger copy", () => {
       eventType: "dev.pr_merged",
       producerAgentUserId: agent,
     });
+    // The automations: the supersede claims the SAME fingerprint as the weak
+    // claim, though their payloads differ, so a rule fires once for the fact.
+    const hopWeak = sentTo("automation-trigger-match", weak.id)[0]!;
+    const hopStrong = sentTo("automation-trigger-match", strong.id)[0]!;
+    expect(hopWeak.data.data).not.toEqual(hopStrong.data.data);
+    expect(fingerprintOf(hopWeak)).toBe(`fact:${timed(900)}`);
+    expect(fingerprintOf(hopStrong)).toBe(fingerprintOf(hopWeak));
+    // The control: the data hash the matcher fell to tells the two apart.
+    expect(hashFingerprintOf(hopStrong)).not.toBe(hashFingerprintOf(hopWeak));
     const before = h.sent.length;
     await dispatchDueOwedEvents();
     expect(h.sent).toHaveLength(before);
@@ -422,6 +482,12 @@ describe("(c) another person's copy is kept as corroboration", () => {
       });
       expect(copy.duplicate).toBeUndefined();
       expect(copy.id).not.toBe(first.id);
+      // Same fact, so the same fingerprint: a workspace-scoped automation
+      // fires once per fact (a person-bound one fires for each person, as the
+      // claim is per automation).
+      expect(
+        fingerprintOf(sentTo("automation-trigger-match", copy.id)[0]!)
+      ).toBe(fingerprintOf(sentTo("automation-trigger-match", first.id)[0]!));
       expect((await eventsOfKey(903)).map((r) => [r.id, r.user_id])).toEqual([
         [first.id, USER],
         [copy.id, OTHER],
@@ -478,10 +544,11 @@ describe("(d) a merge is keyed on its time; a legacy row still dedupes", () => {
 
   it("a merge for a PR that already has a number-only key (0372 to 0554) is a duplicate of it", async () => {
     const legacyEvent = randomUUID();
-    await q(`insert into observation_keys (key, event_id) values ($1, $2)`, [
-      KEY(911),
-      legacyEvent,
-    ]);
+    // A row of 0372 to 0554: the migration marks it `legacy_key`.
+    await q(
+      `insert into observation_keys (key, event_id, legacy_key) values ($1, $2, true)`,
+      [KEY(911), legacyEvent]
+    );
     const sentBefore = h.sent.length;
     const post = await keyed(merged(911), { occurredAt: AT });
     expect(post).toEqual({ id: legacyEvent, duplicate: true });
@@ -496,6 +563,12 @@ describe("(d) a merge is keyed on its time; a legacy row still dedupes", () => {
     expect((await keyRow(KEY(911)))!).toMatchObject({
       event_id: sys.id,
       trust: "system",
+    });
+    // The supersede keeps the row a legacy key: a later timed copy of the same
+    // merge is still a duplicate of it, never a third event.
+    expect(await keyed(merged(911), { occurredAt: AT })).toEqual({
+      id: sys.id,
+      duplicate: true,
     });
   });
 
@@ -560,5 +633,128 @@ describe("(f) the trust is the pod's stamp", () => {
     );
     expect(row!.data.trust).toBe("system");
     expect((await owedRow(sys.id))!.payload.trust).toBe("system");
+  });
+});
+
+describe("(h) an untimed merge post cannot pre-claim the real timed merge", () => {
+  it("an untimed asserted post of #930, then the real keyed merge with its time: both recorded, the real one swept; the post is a legacy-shaped key but not a legacy row", async () => {
+    const forged = await observe("dev.pr_merged", merged(930), {
+      trust: "asserted",
+    });
+    expect(await keyRow(KEY(930))).toMatchObject({
+      event_id: forged.id,
+      principal_user_id: USER,
+    });
+    expect(
+      (
+        await q<{ legacy_key: boolean }>(
+          `select legacy_key from observation_keys where key = $1`,
+          [KEY(930)]
+        )
+      )[0]!.legacy_key
+    ).toBe(false);
+
+    const real = await keyed(merged(930), { occurredAt: AT });
+    expect(real.duplicate).toBeUndefined();
+    expect(real.id).not.toBe(forged.id);
+    expect(await keyRow(timed(930))).toMatchObject({
+      event_id: real.id,
+      trust: "keyed",
+    });
+    expect(sentTo("dev-loop-observation", real.id)).toHaveLength(1);
+    // A redelivery of the real merge is a duplicate of ITS key.
+    expect(await keyed(merged(930), { occurredAt: AT })).toEqual({
+      id: real.id,
+      duplicate: true,
+    });
+    // The untimed post keeps deduping as it always did.
+    expect(
+      await observe("dev.pr_merged", merged(930), { trust: "asserted" })
+    ).toEqual({ id: forged.id, duplicate: true });
+    // A real legacy row (marked by the migration) still pre-claims: the
+    // lookup is a locking read of the row, not a bare existence check.
+    const legacyEvent = randomUUID();
+    await q(
+      `insert into observation_keys (key, event_id, legacy_key) values ($1, $2, true)`,
+      [KEY(931), legacyEvent]
+    );
+    expect(await keyed(merged(931), { occurredAt: AT })).toEqual({
+      id: legacyEvent,
+      duplicate: true,
+    });
+  });
+});
+
+describe("(i) a second principal of another person, or of a displaced holder", () => {
+  it("another person's second agent, or their human key, after their own copy is a duplicate, not a second event for them", async () => {
+    const first = await keyed(merged(940), { occurredAt: AT });
+    const agentA = randomUUID();
+    const copy = await keyed(merged(940), {
+      userId: OTHER,
+      agentUserId: agentA,
+      occurredAt: AT,
+    });
+    expect(copy.duplicate).toBeUndefined();
+    // Their other agent, then their human key (no agent): both duplicates of
+    // THEIR copy.
+    expect(
+      await keyed(merged(940), {
+        userId: OTHER,
+        agentUserId: randomUUID(),
+        occurredAt: AT,
+      })
+    ).toEqual({ id: copy.id, duplicate: true });
+    expect(
+      await observe("dev.pr_merged", merged(940), {
+        userId: OTHER,
+        trust: "asserted",
+        occurredAt: AT,
+      })
+    ).toEqual({ id: copy.id, duplicate: true });
+    expect((await eventsOfKey(940)).map((r) => r.id)).toEqual([
+      first.id,
+      copy.id,
+    ]);
+  });
+
+  it("a person's agent after their own human copy, and a displaced holder's agent after a supersede, are duplicates", async () => {
+    const first = await keyed(merged(941), { occurredAt: AT });
+    // OTHER's human key corroborates (asserted: it does not outrank the key).
+    const human = await observe("dev.pr_merged", merged(941), {
+      userId: OTHER,
+      trust: "asserted",
+      occurredAt: AT,
+    });
+    expect(human.duplicate).toBeUndefined();
+    // OTHER's agent, after their own human copy: before, a SECOND event for
+    // them (the exact (user, agent) pair did not match).
+    expect(
+      await observe("dev.pr_merged", merged(941), {
+        userId: OTHER,
+        agentUserId: randomUUID(),
+        trust: "asserted",
+        occurredAt: AT,
+      })
+    ).toEqual({ id: human.id, duplicate: true });
+    expect((await eventsOfKey(941)).map((r) => r.id)).toEqual([
+      first.id,
+      human.id,
+    ]);
+
+    // A displaced holder: USER asserted, OTHER's system copy supersedes, USER's
+    // agent posts after: a duplicate for USER (their claim was kept as a copy).
+    const p1 = await observe("dev.pr_merged", merged(942), {
+      trust: "asserted",
+      occurredAt: AT,
+    });
+    const sys = await observe("dev.pr_merged", merged(942), {
+      userId: OTHER,
+      trust: "system",
+      occurredAt: AT,
+    });
+    expect(sys.supersedes).toBe(p1.id);
+    const again = await keyed(merged(942), { occurredAt: AT });
+    expect(again).toEqual({ id: p1.id, duplicate: true });
+    expect(await eventsOfKey(942)).toHaveLength(2);
   });
 });

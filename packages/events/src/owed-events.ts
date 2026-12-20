@@ -186,6 +186,8 @@ export interface OwedFact {
   waitRef?: string | null;
   /** An observation's trust (`OwedEventPayload.trust`). */
   trust?: string | null;
+  /** An observation's fact key (`OwedEventPayload.factKey`). */
+  factKey?: string | null;
   /**
    * The space the fan-out routes on when it is not the fact's own
    * (`OwedEventPayload.routeWorkspaceId`): never the read floor.
@@ -371,6 +373,7 @@ export async function oweEvents(
           : {}),
         ...(fact.waitRef ? { waitRef: fact.waitRef } : {}),
         ...(fact.trust ? { trust: fact.trust } : {}),
+        ...(fact.factKey ? { factKey: fact.factKey } : {}),
         ...(fact.routeWorkspaceId &&
         fact.routeWorkspaceId !== (fact.workspaceId ?? null)
           ? { routeWorkspaceId: fact.routeWorkspaceId }
@@ -494,6 +497,7 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
             // Named only when the writer stamped one: a row owed before 0555
             // has none, and a reader treats that as `keyed`.
             ...(p.trust ? { trust: p.trust } : {}),
+            ...(p.factKey ? { factKey: p.factKey } : {}),
           },
         }
       : {}),

@@ -13,10 +13,29 @@
 -- for a PR that has an un-timed legacy key (`dev.pr_merged:repo#n`) is read as
 -- a duplicate of it by the writer (record-observation), not by data here.
 
+SET LOCAL lock_timeout = '5s';
+
 ALTER TABLE "observation_keys"
   ADD COLUMN IF NOT EXISTS "trust" text NOT NULL DEFAULT 'keyed',
   ADD COLUMN IF NOT EXISTS "principal_user_id" text,
   ADD COLUMN IF NOT EXISTS "principal_agent_user_id" text;
+
+-- `legacy_key`: TRUE for every row that exists NOW (a constant default, so no
+-- rewrite), FALSE for every row a writer makes after. The writer reads a timed
+-- merge as a copy of a number-only key ONLY when that row is `legacy_key`: a
+-- post-0555 untimed merge post is never one, so it cannot pre-claim a timed
+-- merge. Guarded so a re-run does not flip a post-0555 row to TRUE.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'observation_keys' AND column_name = 'legacy_key'
+  ) THEN
+    ALTER TABLE "observation_keys"
+      ADD COLUMN "legacy_key" boolean NOT NULL DEFAULT true;
+    ALTER TABLE "observation_keys" ALTER COLUMN "legacy_key" SET DEFAULT false;
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS "observation_key_copies" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -2605,6 +2605,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     addedBy: "0555_observation_key_trust.sql",
   },
   {
+    table: "observation_keys",
+    column: "legacy_key",
+    addedBy: "0555_observation_key_trust.sql",
+  },
+  {
     table: "observation_key_copies",
     column: "trust",
     addedBy: "0555_observation_key_trust.sql",

@@ -33,9 +33,9 @@ import {
 import {
   claimObservationKey,
   db,
-  findObservationCopy,
+  findObservationCopyOfUser,
   getRequestGrant,
-  observationKeyExists,
+  lockLegacyObservationKey,
   recordObservationCopy,
   settleObservationKey,
   supersedeObservationKey,
@@ -268,7 +268,10 @@ async function decideCopy(
   const { principal } = claimant;
   // Another PERSON (the holder's principal is known and is not this one's).
   if (holder?.principalUserId && holder.principalUserId !== principal.userId) {
-    const kept = await findObservationCopy(tx, key, principal);
+    // Looked up by PERSON, whichever of their agents posted it: a person's
+    // fact is recorded once for them. This also catches a displaced holder
+    // (their claim was kept as a copy when a stronger copy took the key).
+    const kept = await findObservationCopyOfUser(tx, key, principal.userId);
     return kept
       ? { kind: "duplicate", eventId: kept.eventId ?? eventId }
       : { kind: "corroborate", eventId };
@@ -429,8 +432,13 @@ export async function recordObservation(
       // A merge posted with its time is a copy of one keyed the old way
       // (number only, before 0555): that row IS its key, so the same rules
       // (dedupe, supersede) apply to it, and no merge records twice.
+      // ONLY a row written before 0555 counts (`legacy_key`), read WITH its
+      // row lock, so no unlocked read decides a duplicate. A post-0555 row,
+      // an untimed merge post's included, is never one: an untimed post is
+      // keyed on the legacy shape (as before) but cannot pre-claim a timed
+      // merge, which always gets its own key and can supersede it.
       const factKey =
-        timedKey && legacyKey && (await observationKeyExists(tx, legacyKey))
+        timedKey && legacyKey && (await lockLegacyObservationKey(tx, legacyKey))
           ? legacyKey
           : timedKey;
       const decision: CopyDecision = factKey
@@ -473,6 +481,9 @@ export async function recordObservation(
         waitRef: holdDevFactOf(input.type, data),
         // How far the pod trusts it: reactors may require a level.
         trust,
+        // The fact's key: the trigger hop fingerprints on it, so a supersede
+        // or a corroborating copy does not fire an automation again.
+        factKey: factKey ?? null,
       });
       if (factKey && decision.kind === "own") {
         await settleObservationKey(tx, factKey, owed.id);
@@ -554,7 +565,13 @@ export async function recordObservation(
  * delivery the sweeper retries spends the WORKER's budget, and a retried
  * delivery spends a token again.
  *
- * EXACTLY-ONCE: the trigger's `data` leaves out `ingestedAt` (when WE heard
+ * EXACTLY-ONCE: a keyed fact is fingerprinted on its KEY (`factKey`, top
+ * level, as `durable` does), so every copy of one fact (a supersede, another
+ * person's copy, a re-post) claims the same fingerprint, whatever its source,
+ * sha, workspace or session. An automation fires once per fact: a
+ * workspace-scoped one once per fact in its workspace, a person-bound one once
+ * per person (the claim is per automation). A fact with no key falls back to
+ * the data hash below. The trigger's `data` leaves out `ingestedAt` (when WE heard
  * it, unique per delivery) and `trust` (the pod's stamp on the claim). The
  * matcher's claim fingerprint falls back to a hash of `data` (a PR fact has no
  * native id), so with either a re-run producer job re-posting the same fact,
@@ -596,6 +613,10 @@ export const observationTriggerReactor: Reactor = {
       userId: payload.userId,
       workspaceId: payload.workspaceId ?? null,
       data: triggerData,
+      // The fact's key, when it has one: the matcher fingerprints the hop on
+      // it (a copy's source, sha, workspace and session differ, so the data
+      // hash would fire every automation again for a supersede or a copy).
+      ...(producer?.factKey ? { factKey: producer.factKey } : {}),
       // PROVENANCE — the recorded observation's own row. Top-level, never
       // inside `data`: `resolveAutomationEventFingerprintId` reads
       // `data.eventId` first, and a unique id there would give every

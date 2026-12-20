@@ -107,6 +107,13 @@ export const observationKeys = pgTable("observation_keys", {
   /** 0555: who holds the claim. NULL on a row older than 0555 (unknown). */
   principalUserId: text("principal_user_id"),
   principalAgentUserId: text("principal_agent_user_id"),
+  /**
+   * 0555: TRUE only on a row that existed when 0555 ran (the number-only merge
+   * keys of 0372 to 0554), set by the migration, never by a writer. The
+   * legacy-key lookup reads it, so a post-0555 claim (an untimed merge post
+   * included) can never pre-claim a timed merge. A supersede keeps it.
+   */
+  legacyKey: boolean("legacy_key").notNull().default(false),
 });
 
 /**

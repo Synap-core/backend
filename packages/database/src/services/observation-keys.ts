@@ -165,20 +165,54 @@ export async function supersedeObservationKey(
   return rows.length > 0;
 }
 
-/** Whether a key has a row (claimed or recorded): the legacy-key lookup. */
-export async function observationKeyExists(
+/**
+ * Whether a key is a row written BEFORE 0555 (`legacy_key`, set by the
+ * migration for every row that existed then, never by a writer), and LOCKS it
+ * for the rest of the transaction: the legacy-key lookup. A row a post-0555
+ * writer made, an untimed merge post's included, is never one, so it cannot
+ * stand in for a timed merge's key. The lock serialises this read against a
+ * takeover or a supersede of the same row, so no unlocked read decides a
+ * duplicate.
+ */
+export async function lockLegacyObservationKey(
   db: Db | Tx,
   key: string
 ): Promise<boolean> {
   const [row] = await db
     .select({ key: observationKeys.key })
     .from(observationKeys)
-    .where(eq(observationKeys.key, key))
-    .limit(1);
+    .where(
+      and(eq(observationKeys.key, key), eq(observationKeys.legacyKey, true))
+    )
+    .limit(1)
+    .for("update");
   return Boolean(row);
 }
 
-/** The corroboration a principal already left on a key: its event, or none. */
+/**
+ * The corroboration a PERSON already left on a key, whichever of their agents
+ * posted it: a person's fact is recorded once for them. Its event, or none.
+ */
+export async function findObservationCopyOfUser(
+  db: Db | Tx,
+  key: string,
+  userId: string
+): Promise<{ eventId: string | null } | null> {
+  const [row] = await db
+    .select({ eventId: observationKeyCopies.eventId })
+    .from(observationKeyCopies)
+    .where(
+      and(
+        eq(observationKeyCopies.key, key),
+        eq(observationKeyCopies.userId, userId)
+      )
+    )
+    .orderBy(observationKeyCopies.createdAt)
+    .limit(1);
+  return row ?? null;
+}
+
+/** The corroboration an exact principal (person and agent) left on a key. */
 export async function findObservationCopy(
   db: Db | Tx,
   key: string,
