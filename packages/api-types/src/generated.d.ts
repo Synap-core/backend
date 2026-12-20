@@ -46253,6 +46253,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string;
 				status: "proposed";
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -46267,6 +46268,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					secret: string;
 				};
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -46281,6 +46283,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					secret?: undefined;
 				};
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
