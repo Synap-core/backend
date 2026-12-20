@@ -77,6 +77,7 @@ import {
   MessageCategory,
   MessageRole,
   messages,
+  observationKeys,
   or,
   proposals,
   readSessionStageHistory,
@@ -98,6 +99,7 @@ import {
   type PullRequestRef,
 } from "@synap-core/types";
 import type { ActivityActor } from "@synap-core/types/activity";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   readSessionPost,
   SESSION_POST_META_KEY,
@@ -122,7 +124,8 @@ import {
 } from "../activity/decision-events.js";
 import { readEvents, type EventsSource } from "@synap/database/read-events";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
-import { FOLLOW_UP_LEAD_MS, prFactsSinceFor } from "../dev-loop/pr-state.js";
+import { FOLLOW_UP_LEAD_MS, PR_FACT_LEAD_MS } from "../dev-loop/pr-state.js";
+import { observationFactKey } from "../observations/fact-key.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
@@ -1509,6 +1512,13 @@ async function readSessionTimeline(
   };
 }
 
+/**
+ * How far back a PR no observation key names is read (a PR that predates
+ * `observation_keys` or was never observed): a year, stated on the result
+ * (`windowLimited`).
+ */
+const PR_TIMELINE_UNANCHORED_LOOKBACK_MS = 365 * DAY_MS;
+
 async function readPullRequestTimeline(
   ref: PullRequestRef,
   actor: TimelineReader
@@ -1519,21 +1529,38 @@ async function readPullRequestTimeline(
     roster: false,
     lens: actor.lens,
   });
-  // The window opens where the PR's first fact can be: the earliest session
-  // that names the PR (a `/pull/<n>` in its expected outputs; the number only,
-  // so another repo's PR can only make the bound EARLIER, never later), less
-  // the lead a PR's first fact has on the session that records it. A PR no
-  // session names reads the unanchored lookback (`prFactsSinceUnanchored`):
-  // stated limit, a PR with no session whose facts are all older is not
-  // shown. The CI half opens `FOLLOW_UP_LEAD_MS` earlier still: a run on the
-  // head can precede the PR's first fact.
+  // The window opens where the PR's first fact can be: the earliest claim of
+  // one of the PR's own pod-global fact keys (`observation_keys`, a PRIMARY KEY
+  // lookup per exact key from `observationFactKey`), less the lead a PR's
+  // first fact has on its claim. The keys with a time suffix (`...@<iso>`)
+  // cannot be named exactly and a prefix match would not use the btree (default
+  // collation), so the merge key and the untimed keys anchor. A PR with no such
+  // key (it predates `observation_keys`, or was never observed; `repo_state`
+  // holds the newest snapshot per repo, no PR first-seen time) reads the
+  // `PR_TIMELINE_UNANCHORED_LOOKBACK_MS` window and says so (`windowLimited`):
+  // an empty page is then not "no such PR". The CI half opens
+  // `FOLLOW_UP_LEAD_MS` earlier still: a run on the head can precede the PR's
+  // first fact.
+  const factKeys = [
+    DEV_LOOP_EVENT_TYPES.prOpened,
+    DEV_LOOP_EVENT_TYPES.prMerged,
+    DEV_LOOP_EVENT_TYPES.prClosed,
+    DEV_LOOP_EVENT_TYPES.mergeQueued,
+  ].flatMap((type) => {
+    const key = observationFactKey(type, {
+      repo: ref.repo,
+      number: ref.number,
+    });
+    return key ? [key] : [];
+  });
   const [anchor] = await db
-    .select({ at: min(focusSessions.createdAt) })
-    .from(focusSessions)
-    .where(
-      drizzleSql`${focusSessions.expectedOutputs}::text ILIKE ${`%/pull/${ref.number}%`}`
-    );
-  const prSince = prFactsSinceFor([anchor?.at ?? null]);
+    .select({ at: min(observationKeys.claimedAt) })
+    .from(observationKeys)
+    .where(inArray(observationKeys.key, factKeys));
+  const windowLimited = !anchor?.at;
+  const prSince = anchor?.at
+    ? new Date(new Date(anchor.at).getTime() - PR_FACT_LEAD_MS)
+    : new Date(Date.now() - PR_TIMELINE_UNANCHORED_LOOKBACK_MS);
   const ciSince = new Date(prSince.getTime() - FOLLOW_UP_LEAD_MS);
   const repoIsOf = (ev: EventsSource) =>
     drizzleSql`lower(${ev.c.data}->>'repo') = ${ref.repo.toLowerCase()}`;
@@ -1622,5 +1649,6 @@ async function readPullRequestTimeline(
     },
     events: await finish(out, actor.userId),
     truncated: prRows.length > cap || ciRows.length > cap,
+    ...(windowLimited ? { windowLimited: true } : {}),
   };
 }

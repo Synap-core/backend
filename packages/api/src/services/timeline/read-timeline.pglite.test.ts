@@ -679,44 +679,58 @@ describe("a pull request's window opens where its first fact can be", () => {
       sha: "a".repeat(40),
       title,
     });
-  const kindsOf = async (number: number) => {
-    const t = await readTimeline(
-      { kind: "pull_request", ref: { repo: BE, number } },
-      { userId: USER, isHubProtocol: true }
-    );
-    return (t!.events as DevTimelineEvent[]).map((e) => e.kind);
-  };
-
-  it("a PR no session names reads the unanchored lookback: a fact older than it is not shown, a recent one is", async () => {
-    await prFact(48, 100, "too old");
-    await prFact(48, 10, "recent");
-    // Non-vacuity: the recent fact IS read.
-    expect(await kindsOf(48)).toEqual(["pr_opened"]);
-  });
-
-  it("a PR a session names opens from that session's creation less the lead, however old", async () => {
-    const created = new Date(NOW - 120 * DAY_MS);
-    await q(
-      `insert into focus_sessions (id, user_id, title, goal, status, origin, expected_outputs, metadata, started_at, created_at, updated_at)
-       values ($1, $2, 'Old work', 'g', 'active', 'user', $3::jsonb, '{}'::jsonb, $4, $4, $4)`,
+  const claimKey = (number: number, daysAgo: number, type = "dev.pr_merged") =>
+    q(
+      `insert into observation_keys (key, event_id, claimed_at) values ($1, $2, $3)`,
       [
+        `${type}:${BE.toLowerCase()}#${number}`,
         randomUUID(),
-        USER,
-        JSON.stringify([
-          {
-            key: "pr-backend-49",
-            kind: "pull_request",
-            label: "backend#49",
-            ref: { url: `https://github.com/${BE}/pull/49` },
-          },
-        ]),
-        created,
+        new Date(NOW - daysAgo * DAY_MS),
       ]
     );
-    // 3 days before the session: inside the lead. 30 days before: outside it.
-    await prFact(49, 123, "opened before its session");
-    await prFact(49, 150, "far before");
-    expect(await kindsOf(49)).toEqual(["pr_opened"]);
+  const read = (number: number) =>
+    readTimeline(
+      { kind: "pull_request", ref: { repo: BE, number } },
+      { userId: USER, isHubProtocol: true }
+    ) as Promise<{
+      events: DevTimelineEvent[];
+      windowLimited?: boolean;
+    } | null>;
+
+  it("a PR with an observation key 200 days old gets its full history, anchored by the key", async () => {
+    await claimKey(50, 200);
+    // 205 days: older than any 90-day fallback, inside the key's lead (7 days).
+    await prFact(50, 205, "opened before its key");
+    await prFact(50, 215, "before the lead");
+    const t = await read(50);
+    expect(t!.events.map((e) => e.kind)).toEqual(["pr_opened"]);
+    expect(t).not.toHaveProperty("windowLimited");
+  });
+
+  it("a PR no key names reads a 365-day window and says so", async () => {
+    await prFact(51, 300, "inside the year");
+    await prFact(51, 400, "past the year");
+    const t = await read(51);
+    expect(t!.events.map((e) => e.kind)).toEqual(["pr_opened"]);
+    expect(t!.windowLimited).toBe(true);
+  });
+
+  it("the CI half opens FOLLOW_UP_LEAD_MS earlier than the PR half", async () => {
+    await claimKey(52, 200, "dev.pr_opened"); // the untimed (legacy) key anchors too
+    const ci = (daysAgo: number, workflow: string) =>
+      devFact(USER, "ci.finished", -((daysAgo * DAY_MS) / 60_000), {
+        repo: BE,
+        sha: "b".repeat(40),
+        pr: 52,
+        status: "success",
+        workflow,
+      });
+    // The PR half opens at 207 days; the CI half at 207 + 7.
+    await prFact(52, 210, "before the PR window");
+    await ci(210, "in the CI lead");
+    await ci(220, "before the CI lead");
+    const t = await read(52);
+    expect(t!.events.map((e) => e.kind)).toEqual(["checks_finished"]);
   });
 });
 
