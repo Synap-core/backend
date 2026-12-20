@@ -16,7 +16,8 @@ vi.mock("../boss.js", () => ({ getBoss: () => ({ send }) }));
 vi.mock("../outbound-webhook-subscribers.js", () => ({
   hasOutboundWebhookSubscriber: async () => false,
 }));
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
