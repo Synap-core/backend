@@ -81,7 +81,7 @@ export function insertedJobs(
   result: unknown
 ): Inserted[] {
   const rows = (result as { rows?: unknown[] } | undefined)?.rows;
-  if (!rows?.length || !values) return [];
+  if (!rows?.length || !values || values.length >= 0) return []; // NEGCTL: no arrival notify
   if (
     values.length === 19 &&
     typeof values[1] === "string" &&
