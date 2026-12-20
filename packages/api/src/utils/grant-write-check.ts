@@ -117,6 +117,14 @@ export interface GrantWriteInput {
    * it from the row: a lens, a header or a provenance tag is never a place.
    */
   storedProjectIds?: readonly string[] | null;
+  /**
+   * The door files THIS write as a proposal when the grant refuses it (an
+   * agent on a `proposeBeyondGrant` door: a delete for good, a template
+   * update, a history import). The proposal IS the ask, so no access
+   * request is filed to widen the key: approving one would put the act
+   * (a purge, `workspace.update`) into the AI's one limit for good.
+   */
+  proposedBeyondGrant?: boolean;
 }
 
 /** A door's named permission (`<subject>.<action>`) and the space it lands in. */
@@ -527,15 +535,18 @@ export async function grantWriteDenial(
   // person a link instead of "I can't"; one shape, whatever the load, no
   // timer). A failed filing never fails the refusal: it resolves null (logged
   // in `noteAccessRefusal`), and the sentence still names the permission.
-  const requestId = grantHoldsAnywhere(grant, denied.key)
-    ? null
-    : await noteAccessRefusal({
-        // The calling key, read inside (`getRequestApiKeyId`).
-        keyId: undefined,
-        permissions: [denied.key],
-        door: "write",
-        app: !!grant.clientId,
-      });
+  // A write the door files as a proposal instead files no request: the
+  // proposal is the ask (`proposedBeyondGrant`).
+  const requestId =
+    input.proposedBeyondGrant || grantHoldsAnywhere(grant, denied.key)
+      ? null
+      : await noteAccessRefusal({
+          // The calling key, read inside (`getRequestApiKeyId`).
+          keyId: undefined,
+          permissions: [denied.key],
+          door: "write",
+          app: !!grant.clientId,
+        });
   const request = requestId ? refusalRequestOf(requestId) : null;
   const message = request ? `${base} ${filedRequestSentence(request)}` : base;
   recordGrantDenial(message, denied.key, {

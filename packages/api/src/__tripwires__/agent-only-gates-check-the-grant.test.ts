@@ -69,6 +69,17 @@ const EXEMPT = new Set<string>([
   // realtime.room-ticket.pglite.test.ts "presenceTicket refuses an agent, a
   // key, a Hub caller and a device session".
   "realtime.ts:presenceTicket",
+  // An app's or an outside AI's durable chat turn (decision 4). The agent
+  // branches are refusals (Synap AI's own key, a conversation someone else
+  // spoke in, the turn cap); every key's grant is checked for EVERY caller,
+  // agent or not, by `chatStreamPermitted` (`chat.stream` in the turn's
+  // workspace and in the conversation's own) before anything is written, and
+  // the turn itself runs under the person's Synap AI ceiling (∩ the outside
+  // AI's grant within its limit). Proven red without it:
+  // chat.turns.grant.test.ts "no chat.stream in the turn's workspace: 403,
+  // no gate, no turn" and "a grant without chat.stream in the turn's
+  // workspace: 403, as an app's".
+  "hub-protocol/rest/chat.ts:post /chat/turns",
 ]);
 
 function walk(dir: string): string[] {

@@ -6,6 +6,7 @@ import {
   agentHref,
   computerHref,
   consoleRedirects,
+  NAV_GROUPS,
   NAV_ITEMS,
   NAV_SECTIONS,
   navFor,
@@ -70,6 +71,26 @@ describe("navHref", () => {
   });
 });
 
+describe("Pages is a peer of Views and Building blocks (founder, 20 Dec 2026)", () => {
+  it("is its own section between Views and Building blocks (what a person looks at before the machinery), never a page of Data", () => {
+    const pod = NAV_GROUPS.find((g) => g.id === "pod");
+    expect(pod?.sections.map((s) => s.id)).toEqual([
+      "data",
+      "views",
+      "pages",
+      "buildingBlocks",
+      "engine",
+      "tools",
+      "knowhow",
+    ]);
+    const data = NAV_SECTIONS.find((s) => s.id === "data");
+    expect(data?.pages).not.toContain("pages");
+    const pages = NAV_SECTIONS.find((s) => s.id === "pages");
+    expect(pages?.landing).toBe("pages");
+    expect(pages?.href).toBe("/pages");
+  });
+});
+
 describe("navFor: sections in groups (decision 8ec6b558)", () => {
   const sections = (role: "admin" | "member") =>
     navFor(role).map((g) => [g.label, g.sections.map((s) => s.section.id)]);
@@ -81,7 +102,15 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
       ["Your work", ["spaces", "projects"]],
       [
         "Your pod",
-        ["data", "engine", "tools", "knowhow", "views", "buildingBlocks"],
+        [
+          "data",
+          "views",
+          "pages",
+          "buildingBlocks",
+          "engine",
+          "tools",
+          "knowhow",
+        ],
       ],
       ["Team", ["people", "agents", "permissions"]],
       ["Your network", ["apps", "devices", "sources", "aiProviders"]],
@@ -102,7 +131,15 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
       ["Your work", ["spaces", "projects"]],
       [
         "Your pod",
-        ["data", "engine", "tools", "knowhow", "views", "buildingBlocks"],
+        [
+          "data",
+          "views",
+          "pages",
+          "buildingBlocks",
+          "engine",
+          "tools",
+          "knowhow",
+        ],
       ],
       ["Team", ["people", "agents", "permissions"]],
       ["Your network", ["apps", "devices"]],
@@ -122,11 +159,11 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     // No dead doors: a section is drawn when a page under it is the
     // member's to open, and lists only those. Views, Building blocks,
     // Agents and Permissions hold none, so they are omitted; Data holds
-    // Documents and Pages; Apps and Devices lead to the member's own self-service pages.
+    // Documents, and Pages is a section of its own; Apps and Devices lead to the member's own self-service pages.
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["data", "engine", "tools", "knowhow"]],
+      ["Your pod", ["data", "pages", "engine", "tools", "knowhow"]],
       ["Team", ["people"]],
       ["Your network", ["apps", "devices"]],
     ]);
@@ -138,9 +175,10 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
       "automations",
     ]);
     // Data's own page (the data map) is an admin page: a member's Data
-    // row lands on Documents, its first page, and lists Pages after it.
+    // row lands on Documents, its first page; Pages is a peer section.
     expect(row("data")?.href).toBe("/documents");
-    expect(row("data")?.pages.map((p) => p.id)).toEqual(["documents", "pages"]);
+    expect(row("data")?.pages.map((p) => p.id)).toEqual(["documents"]);
+    expect(row("pages")?.href).toBe("/pages");
     expect(row("tools")?.href).toBe("/tools");
     expect(row("knowhow")?.href).toBe("/knowhow/skills");
     // Personalities is an admin page: not listed.
@@ -231,7 +269,7 @@ describe("activeSectionId", () => {
     expect(activeSectionId("/my-connections")).toBe("apps");
     expect(activeSectionId("/building-blocks/in-use")).toBe("buildingBlocks");
     expect(activeSectionId("/views")).toBe("views");
-    expect(activeSectionId("/pages")).toBe("data");
+    expect(activeSectionId("/pages")).toBe("pages");
     expect(activeSectionId("/members")).toBe("people");
     expect(activeSectionId("/agents/a1")).toBe("agents");
     expect(activeSectionId("/access")).toBe("permissions");
@@ -563,12 +601,11 @@ describe("Views and Building blocks (founder, 19-20 Dec 2026)", () => {
     expect(NAV_SECTIONS.map((s) => s.id)).not.toContain("display");
   });
 
-  it("puts Pages in Data, a member's page: the Documents list with an html preset", () => {
+  it("keeps Pages out of Data: a member's page, the Documents list with an html preset", () => {
     expect(navSection("data").pages).toEqual([
       "kinds",
       "entities",
       "documents",
-      "pages",
     ]);
     expect(navItem("pages").audience).toBe("member");
     expect(navItem("pages").href).toBe("/pages");

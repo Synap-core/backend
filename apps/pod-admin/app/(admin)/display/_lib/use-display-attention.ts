@@ -7,9 +7,8 @@
  * the hook order never changes (rules of hooks).
  */
 import { useRenderersAttention } from "../renderers/_lib/use-renderers-attention";
-import { useViewsAttention } from "../views/_lib/use-views-attention";
 import type { AttentionItem } from "./attention";
 
 export function useDisplayAttention(): AttentionItem[] {
-  return [...useViewsAttention(), ...useRenderersAttention()];
+  return useRenderersAttention();
 }

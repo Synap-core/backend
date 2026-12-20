@@ -1,9 +1,10 @@
 /**
  * The console's address, PURE: which item is open (`?open=`), where the
- * items live (`?space=`, shared by Looks, Cells and Pages: the space chip
+ * items live (`?space=`, shared by In use, Cells and Views: the space chip
  * keeps its value when the person moves between them), and the section's own
- * second filter. Everything is in the address, so the sidebar's tree, the
- * gallery and the open item read the same filters, and a link carries them.
+ * second filter. Everything is in the address, so the gallery, the item
+ * pages' sibling menu and the open item read the same filters, and a link
+ * carries them.
  */
 import { OPEN_PARAM, SPACE_PARAM } from "../display-tabs";
 import { SCOPE_PARAM } from "../../../components/scope-nav/scope";
@@ -46,8 +47,8 @@ export function filtersOf(
 
 /**
  * The query a link to ANOTHER section keeps: the shared Space, and the
- * scope a space's or a project's sidebar opened Display in (`?scope=`,
- * decision 573c6a88), so that sidebar stays.
+ * scope a space's or a project's page opened it in (`?scope=`,
+ * decision 573c6a88), so that scope stays.
  */
 export function sharedFilters(
   query: Record<string, string>

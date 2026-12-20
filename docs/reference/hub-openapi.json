@@ -2988,6 +2988,7 @@
           "documents",
           "views",
           "projects",
+          "channels",
           "chat_threads",
           "agents"
         ]
@@ -14985,7 +14986,7 @@
       "delete": {
         "tags": ["Entities"],
         "summary": "Delete an entity",
-        "description": "Deletes an entity by id via the canonical entities.delete procedure. For agent keys this is proposal-gated (returns { status: 'proposed', proposalId }); auto-approved contexts complete inline. Acting identity is bound to the principal.",
+        "description": "Deletes an entity by id via the canonical entities.delete procedure. For agent keys this is proposal-gated (returns { status: 'proposed', proposalId }); auto-approved contexts complete inline. Acting identity is bound to the principal. To delete it FOR GOOD, ask with POST /entities/{entityId}/purge-request.",
         "parameters": [
           {
             "schema": {
@@ -15053,6 +15054,103 @@
           },
           "404": {
             "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/entities/{entityId}/purge-request": {
+      "post": {
+        "tags": ["Entities"],
+        "summary": "Ask to delete an entity for good",
+        "description": "Files a request to delete the entity permanently (no undo once approved). Always `{ status: 'proposed', proposalId, reviewUrl }` for every caller, whatever the pod's mode or rules: nothing is deleted until a pod admin approves it. Works on a record already in the trash. 404 `{ error, code: 'NOT_FOUND' }` when no record the caller may write has this id.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": true,
+            "name": "entityId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reasoning": { "type": "string", "maxLength": 2000 },
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "userId": { "type": "string" },
+                  "agentUserId": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The request, filed — `{ status: 'proposed', proposalType: 'purge', permanent: true, proposalId, reviewUrl, summary }`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -16580,6 +16678,17 @@
             "schema": { "type": "string" },
             "required": false,
             "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["lean", "full"],
+              "description": "`full` (default): each hit carries the whole indexed document, `content` included (up to 64 KB). `lean`: `document.content` is left out."
+            },
+            "required": false,
+            "description": "`full` (default): each hit carries the whole indexed document, `content` included (up to 64 KB). `lean`: `document.content` is left out.",
+            "name": "detail",
             "in": "query"
           }
         ],

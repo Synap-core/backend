@@ -7,21 +7,22 @@
  * tone, `resolveObjectTone`); the thumbnail is honest about its state
  * (`resolvePreviewState`): a skeleton in the content's shape while a real
  * preview source is read (and for a few seconds only), the picture where a
- * source gave one, otherwise the type's large mark on its tint with
- * "No preview". The type word is always drawn with the mark: colour is never
- * the only cue.
+ * source gave one, otherwise NOTHING: a card with no preview source is the
+ * compact card its header already is (the type's glyph in its tone, the
+ * type's word, the name, where it lives), never an empty 128px tile with a
+ * phrase in it (founder, 20 Dec 2026). The type word is always drawn with the
+ * mark: colour is never the only cue.
  *
  * The preview is a picture, never a control: the box is hidden from
  * assistive tech (the card's name and its chip word are the door).
  */
-import type { LucideIcon } from "lucide-react";
+import { Presentation, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
   objectToneVars,
   resolveObjectTone,
   type ObjectTone,
 } from "@synap-core/types/vocabulary";
-import { useT } from "../../../lib/i18n/locale-provider";
 import { objectMark } from "../../_lib/object/kind-icon";
 import {
   PREVIEW_GIVE_UP_MS,
@@ -32,9 +33,6 @@ import {
   type PreviewState,
   type SkeletonShape,
 } from "./card-preview-model";
-import { en, fr } from "./copy";
-
-const CATALOGS = { en, fr };
 
 export interface TypeMark {
   Icon: LucideIcon;
@@ -59,7 +57,8 @@ export function typeMark(
   const mark = objectMark(kind, { subtype });
   const tone = resolveObjectTone(subtype);
   return {
-    Icon: mark.Icon,
+    // A page is not a text document: its own glyph, the Pages section's.
+    Icon: kind === "document" && subtype === "html" ? Presentation : mark.Icon,
     word: word ?? mark.label,
     tone,
     color: objectToneVars(tone).fill,
@@ -153,26 +152,26 @@ function Skeleton({ shape }: { shape: SkeletonShape }) {
   }
 }
 
-/** The thumbnail box for one state; pure, so each state is tested as drawn. */
+/**
+ * The thumbnail box for one state; pure, so each state is tested as drawn.
+ * `cant-draw` draws no box at all: the card stays compact.
+ */
 export function CardPreviewView({
   state,
   mark,
   drawn,
-  noPreview,
 }: {
   state: PreviewState;
   mark: TypeMark;
   /** The picture a real source gave (state `drawn` only). */
   drawn?: ReactNode;
-  noPreview: string;
 }) {
-  const { Icon, word, color } = mark;
+  if (state === "cant-draw") return null;
   return (
     <div
       aria-hidden
       data-card-preview={state}
       className="relative h-32 overflow-hidden rounded-xl ring-1 ring-inset ring-foreground/[0.06]"
-      style={state === "cant-draw" ? wash(color, 12) : undefined}
     >
       {state === "loading" && (
         <div className="h-full bg-foreground/[0.03] shimmer-pulse">
@@ -180,15 +179,6 @@ export function CardPreviewView({
         </div>
       )}
       {state === "drawn" && drawn}
-      {state === "cant-draw" && (
-        <div className="flex h-full flex-col items-center justify-center gap-1.5">
-          <Icon size={32} style={{ color }} aria-hidden />
-          <span className="text-[12px] font-medium text-foreground">
-            {word}
-          </span>
-          <span className="text-[11.5px] text-foreground">{noPreview}</span>
-        </div>
-      )}
     </div>
   );
 }
@@ -196,7 +186,7 @@ export function CardPreviewView({
 /**
  * A card's thumbnail. `source` is what the card's read gave for a preview:
  * absent (`null`/`undefined`) when the read returns none, which is every
- * Documents, Views and Pages read today; then the card says "No preview" at
+ * Documents, Views and Pages read today; then the card draws no preview at
  * once. A pending source shows the skeleton and gives up after
  * `PREVIEW_GIVE_UP_MS`.
  */
@@ -210,7 +200,6 @@ export function CardPreview({
   /** The picture, drawn only when `source` is `ready`. */
   drawn?: ReactNode;
 }) {
-  const t = useT(CATALOGS);
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
     if (source !== "pending") {
@@ -225,7 +214,6 @@ export function CardPreview({
       state={resolvePreviewState(source, gaveUp)}
       mark={mark}
       drawn={drawn}
-      noPreview={t("preview.none")}
     />
   );
 }

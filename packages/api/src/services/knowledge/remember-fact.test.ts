@@ -18,7 +18,7 @@ vi.mock("@synap/ai-embeddings", () => ({
 
 vi.mock("@synap/database", async (importOriginal) => {
   // The pod-purpose door reads `pod_settings` through the same `db`; every
-  // other select here is the fact dedup lookup.
+  // other select here is the recall-index lookup after a conflict.
   const { podSettings } = await import("@synap/database/schema");
   let table: unknown = null;
   const selectChain = {
@@ -102,82 +102,9 @@ describe("rememberFact — ack integrity", () => {
     expect(r.status).toBe("proposed");
   });
 
-  it("duplicate-ignored: a retry of the same fact returns the prior, no re-write", async () => {
-    state.priorFactRows = [{ id: "fact-prior", sourceEntityId: "e-prior" }];
-    const { caller, createEntity } = makeCaller({
-      status: "created",
-      id: "e2",
-    });
-    const r = await rememberFact({ caller, userId: "u1", fact: "likes async" });
-    expect(r.ackState).toBe("duplicate-ignored");
-    expect(r.entityId).toBe("e-prior");
-    expect(r.recallIndex.factId).toBe("fact-prior");
-    // No second governed write, no second recall row.
-    expect(createEntity).not.toHaveBeenCalled();
-  });
-
-  it("user-stated retry of a MATERIALIZED fact is deduped (scenario B — the common double-write)", async () => {
-    // A prior user-stated fact auto-approved → its recall row is sourceEntityId-linked.
-    // user_observation carries no identity signal, so entity-layer dedup can't catch
-    // this; the window guard MUST. A retry returns the prior, no second entity.
-    state.priorFactRows = [{ id: "fact-prior", sourceEntityId: "e-prior" }];
-    const { caller, createEntity } = makeCaller({
-      status: "created",
-      id: "e2",
-    });
-    const r = await rememberFact({
-      caller,
-      userId: "u1",
-      fact: "prefers dark mode",
-      userStated: true,
-    });
-    expect(r.ackState).toBe("duplicate-ignored");
-    expect(r.entityId).toBe("e-prior");
-    expect(createEntity).not.toHaveBeenCalled();
-  });
-
-  it("user-stated fact ESCALATES a still-pending AI-inferred row (scenario A — null prior does NOT suppress)", async () => {
-    // A prior AI-INFERRED proposal of the same text has NO materialized entity yet
-    // (sourceEntityId null). A user directly stating it must auto-approve — the null
-    // prior must NOT be treated as a duplicate, or the escalation would be lost.
-    state.priorFactRows = [{ id: "fact-pending", sourceEntityId: null }];
-    const { caller, createEntity } = makeCaller({
-      status: "created",
-      id: "e-new",
-    });
-    const r = await rememberFact({
-      caller,
-      userId: "u1",
-      fact: "prefers dark mode",
-      userStated: true,
-    });
-    expect(r.ackState).toBe("applied");
-    expect(r.entityId).toBe("e-new");
-    // The auto-approve governed write DID run.
-    expect(createEntity).toHaveBeenCalledTimes(1);
-  });
-
-  it("AI-inferred retry dedupes even against a still-pending prior (no second proposal)", async () => {
-    // Two identical inferences in the window: the second must not queue a SECOND
-    // proposal, even though the first has not materialized (sourceEntityId null).
-    state.priorFactRows = [{ id: "fact-pending", sourceEntityId: null }];
-    const { caller, createEntity } = makeCaller({
-      status: "proposed",
-      proposalId: "p1",
-    });
-    const r = await rememberFact({
-      caller,
-      userId: "u1",
-      fact: "prefers dark mode",
-    });
-    expect(r.ackState).toBe("duplicate-ignored");
-    expect(createEntity).not.toHaveBeenCalled();
-  });
-
   it("race backstop (0216): a concurrent 23505 on the recall-index insert is recovered, not thrown", async () => {
-    // Step-0 peek sees nothing — this IS the race (both callers peeked before
-    // either committed). The recall-index insert then loses the DB-level
-    // unique index to a concurrent winner.
+    // The recall-index insert loses the DB-level unique index to a concurrent
+    // winner.
     state.priorFactRows = [];
     const dup = Object.assign(new Error("duplicate key value"), {
       code: "23505",

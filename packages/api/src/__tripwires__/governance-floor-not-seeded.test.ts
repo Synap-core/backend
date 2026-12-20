@@ -156,6 +156,13 @@ describe("tripwire: DEFAULT_AUTO_APPROVE floor is never materialized as governan
         // `focus_session.assign_agent`, which is not a floor entry: there is
         // no action list to diff. createdBy = the person (`user:<id>`).
         "packages/api/src/services/governance/orchestrator-hand-off.ts",
+        // `writeNeedsRules` — a playbook approval's needs rows (plan D
+        // "approval rights"). Each row is `targetKind: "capability"` naming a
+        // verb id, principal `any`: the floor holds `action` patterns only, so
+        // there is no action list to diff. createdBy = the person
+        // (`needs-approval:<user>`), written inside `governanceRules.create`'s
+        // transaction. Classified 2026-12-20.
+        "packages/api/src/services/playbooks/needs-approval.ts",
       ].map((p) => p.split("/").join(sep))
     );
 

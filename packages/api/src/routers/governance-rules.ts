@@ -91,6 +91,11 @@ import {
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { preApprovalEligibility } from "../services/playbooks/pre-approved-run.js";
 import {
+  planPlaybookNeedsApproval,
+  revokeNeedsRules,
+  writeNeedsRules,
+} from "../services/playbooks/needs-approval.js";
+import {
   mayCarryHostSeed,
   revokeHostSeeds,
   seedHostRules,
@@ -436,6 +441,12 @@ const CreateInputSchema = z
      */
     targetSubjectId: z.string().uuid().optional(),
     targetSubjectVersion: z.number().int().positive().optional(),
+    /**
+     * An approval of a playbook (a rule naming it) also writes the verbs its
+     * runs need (`needs-approval.ts`). An OUTWARD verb is written only when
+     * named here; every other outward verb keeps asking each time.
+     */
+    tickedVerbIds: z.array(z.string().min(1)).max(100).optional(),
   })
   .refine((v) => !!v.targetSubjectId === (v.targetSubjectVersion != null), {
     message:
@@ -1257,6 +1268,31 @@ export const governanceRulesRouter = router({
         input.replacesRuleIds ?? []
       );
 
+      // A playbook's approval also writes what its runs need, from the one
+      // manifest (`needs-approval.ts`), read BEFORE anything is written. A
+      // tick must name a verb of that manifest.
+      const needsPlan =
+        input.targetSubjectId && input.targetSubjectVersion != null
+          ? await planPlaybookNeedsApproval({
+              playbookId: input.targetSubjectId,
+              userId: ctx.userId,
+              ticked: input.tickedVerbIds ?? [],
+            })
+          : null;
+      if (needsPlan) {
+        const named = new Set([
+          ...needsPlan.allowed,
+          ...needsPlan.asksEachTime.map((a) => a.verbId),
+        ]);
+        const stray = (input.tickedVerbIds ?? []).filter((v) => !named.has(v));
+        if (stray.length > 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Not something this playbook needs: ${stray.join(", ")}`,
+          });
+        }
+      }
+
       const insertRule = (handle: Pick<typeof db, "insert">) =>
         handle
           .insert(governanceRules)
@@ -1289,11 +1325,12 @@ export const governanceRulesRouter = router({
           })
           .returning();
       const [rule] =
-        replaced.length === 0
+        replaced.length === 0 && !needsPlan
           ? await insertRule(db)
           : await db.transaction(async (tx) => {
               const rows = await insertRule(tx);
               await revokeRulesIn(tx, replaced);
+              if (needsPlan) await writeNeedsRules(tx, needsPlan, ctx.userId);
               return rows;
             });
       // A newer approval of the same object by the same person, for the same
@@ -1308,7 +1345,19 @@ export const governanceRulesRouter = router({
       // (host-seed.ts). A seed that fails leaves the box asking: stricter.
       if (rule) await seedHostRules(db, [rule]);
 
-      return { rule };
+      return {
+        rule,
+        // What the approval covers: the verbs that run without asking and the
+        // ones that ask each time (and why); null for any other rule.
+        needs: needsPlan
+          ? {
+              allowed: needsPlan.allowed,
+              asksEachTime: needsPlan.asksEachTime,
+              changed: needsPlan.changed,
+              unresolved: needsPlan.unresolved,
+            }
+          : null,
+      };
     }),
 
   /**
@@ -1582,9 +1631,26 @@ export const governanceRulesRouter = router({
       // the box allowed, and a retry stops at `revokedAt` above. Several rules,
       // or one that carries a seed, go in one transaction; one that cannot
       // carry a seed is revoked alone.
+      // A playbook's approval ends with the rows it wrote from its needs.
+      const endsNeeds = rules.filter(
+        (r) =>
+          r.targetSubjectId &&
+          r.targetPattern === PLAYBOOK_RUN_ACTION &&
+          r.principalOwnerId
+      );
       const revoked =
-        rules.length > 1 || rules.some(mayCarryHostSeed)
-          ? await db.transaction((tx) => revokeRulesIn(tx, rules))
+        rules.length > 1 || endsNeeds.length > 0 || rules.some(mayCarryHostSeed)
+          ? await db.transaction(async (tx) => {
+              const done = await revokeRulesIn(tx, rules);
+              for (const r of endsNeeds) {
+                await revokeNeedsRules(
+                  tx,
+                  r.targetSubjectId!,
+                  r.principalOwnerId!
+                );
+              }
+              return done;
+            })
           : await revokeRulesIn(db, rules);
       // One rule: the row the update returned, as before; several: this id's.
       const rule =

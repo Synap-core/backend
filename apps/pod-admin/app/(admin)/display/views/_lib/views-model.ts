@@ -139,63 +139,8 @@ export function layoutOptions(typeCounts: readonly TypeCount[]): TypeCount[] {
     .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
 }
 
-/** "whiteboard 19, graph 11, sheet 9", with "N more" past `max`. */
-export function layoutsLine(
-  layouts: readonly TypeCount[],
-  label: (type: string) => string,
-  more: (n: number) => string,
-  max = 5
-): string {
-  const shown = layouts
-    .slice(0, max)
-    .map((c) => `${label(c.type).toLowerCase()} ${c.count}`);
-  const rest = layouts.slice(max).reduce((n, c) => n + c.count, 0);
-  return rest > 0 ? [...shown, more(rest)].join(", ") : shown.join(", ");
-}
-
-/** The census and the renderers, as the attention source reads them. */
+/** The census and the renderers, as the tab's one line reads them. */
 export type UndrawnRead =
   | { state: "loading" }
   | { state: "failed" }
   | { state: "ready"; summary: UndrawnSummary };
-
-export interface ViewsAttention {
-  key: string;
-  tone: "stale" | "unknown";
-  text: string;
-  mark: string;
-}
-
-/**
- * The Views tab's "Needs attention" items: one when views open only in the
- * app, one when it could not be checked (a failed read is never "nothing"),
- * none while loading or when every view is drawn here.
- */
-export function viewsAttention(
-  read: UndrawnRead,
-  words: {
-    undrawn: (n: number) => string;
-    undrawnMark: string;
-    unchecked: string;
-    uncheckedMark: string;
-  }
-): ViewsAttention[] {
-  if (read.state === "failed")
-    return [
-      {
-        key: "views.undrawn-unchecked",
-        tone: "unknown",
-        text: words.unchecked,
-        mark: words.uncheckedMark,
-      },
-    ];
-  if (read.state === "loading" || read.summary.count === 0) return [];
-  return [
-    {
-      key: "views.undrawn",
-      tone: "stale",
-      text: words.undrawn(read.summary.count),
-      mark: words.undrawnMark,
-    },
-  ];
-}

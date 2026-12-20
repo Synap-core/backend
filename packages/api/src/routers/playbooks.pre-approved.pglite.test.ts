@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   dispatched: [] as Array<{ ref: string }>,
   /** What the REAL governance gate answered the run door, last call. */
   perm: null as unknown,
+  /** What the stubbed capability registry lists. */
+  caps: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -119,7 +121,7 @@ vi.mock(
   "../services/capabilities/capability-registry.js",
   async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
-    listCapabilities: async () => [],
+    listCapabilities: async () => h.caps,
   })
 );
 
@@ -141,6 +143,8 @@ const WS = randomUUID();
 const PB = randomUUID();
 /** Declares a capability (`gmail`): never pre-approvable. */
 const PB_TOOLS = randomUUID();
+/** Names two verbs of one capability: one that reads, one that sends. */
+const PB_NEEDS = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -212,9 +216,13 @@ beforeAll(async () => {
     `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner'), ($1, $3, 'owner'), ($1, $4, 'editor'), ($1, $5, 'editor')`,
     [WS, PERSON, OTHER, AGENT, OTHER_AGENT]
   );
+  await q(
+    `insert into capability_intents (slug, effect, statement) values ('look.up', 'read', 'looks'), ('hand.over', 'act', 'hands')`
+  );
   for (const [id, name, tools] of [
     [PB, "Summarize the week", []],
     [PB_TOOLS, "Mail the week", ["gmail"]],
+    [PB_NEEDS, "Needs two verbs", ["lookup.verb", "handover.verb"]],
   ] as const) {
     await q(
       `insert into playbooks (id, workspace_id, created_by, name, goal_template, executor, status, metadata, params, input_strategy, channel_spec, expected_outputs, stages, criteria, tools, version)
@@ -226,6 +234,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   h.dispatched.length = 0;
+  h.caps = [];
   await h.client!.exec(
     "delete from focus_sessions; delete from playbook_runs; delete from channels; delete from proposals; delete from governance_rules;"
   );
@@ -290,5 +299,99 @@ describe("a person lets their agents run one playbook without asking", () => {
     expect(await triageOf(res.session!.id)).toEqual({
       heldBecause: "declares_tools",
     });
+  });
+});
+
+describe("an approval writes the playbook's needs below the floors", () => {
+  const needsRows = async () =>
+    (
+      await q<{
+        target_pattern: string;
+        target_subject_version: number;
+        verdict: string;
+        revoked_at: Date | null;
+      }>(
+        `select target_pattern, target_subject_version, verdict, revoked_at from governance_rules where target_kind = 'capability' and target_subject_id = $1 order by target_pattern`,
+        [PB_NEEDS]
+      )
+    ).rows;
+  const approve = (tickedVerbIds?: string[], version = 3) =>
+    asPerson().create({
+      ...playbookPreApprovalRule({
+        id: PB_NEEDS,
+        version,
+        workspaceId: WS,
+      }),
+      ...(tickedVerbIds ? { tickedVerbIds } : {}),
+    });
+
+  beforeEach(() => {
+    h.caps = [
+      {
+        kind: "skill",
+        id: "cap-1",
+        name: "desk",
+        verbs: [
+          { id: "lookup.verb", kind: "read", intent: "look.up" },
+          { id: "handover.verb", kind: "act", intent: "hand.over" },
+        ],
+      },
+    ];
+  });
+
+  it("writes the inward verb; the outward one keeps asking until ticked by name", async () => {
+    const { needs } = await approve();
+    expect(needs).toMatchObject({
+      allowed: ["lookup.verb"],
+      asksEachTime: [{ verbId: "handover.verb", reason: "outward" }],
+    });
+    expect(await needsRows()).toEqual([
+      expect.objectContaining({
+        target_pattern: "lookup.verb",
+        target_subject_version: 3,
+        verdict: "auto",
+        revoked_at: null,
+      }),
+    ]);
+  });
+
+  it("a tick by name writes the outward verb too", async () => {
+    await approve(["handover.verb"]);
+    expect((await needsRows()).map((r) => r.target_pattern)).toEqual([
+      "handover.verb",
+      "lookup.verb",
+    ]);
+  });
+
+  it("a tick naming a verb the playbook does not need is refused, nothing written", async () => {
+    await expect(approve(["nothing.here"])).rejects.toThrow(/Not something/);
+    expect(await needsRows()).toEqual([]);
+  });
+
+  it("approving again replaces the earlier rows and names what changed", async () => {
+    await approve(["handover.verb"]);
+    h.caps = [
+      {
+        kind: "skill",
+        id: "cap-1",
+        name: "desk",
+        verbs: [{ id: "lookup.verb", kind: "read", intent: "look.up" }],
+      },
+    ];
+    const { needs } = await approve(undefined, 3);
+    expect(needs?.changed).toMatchObject({
+      removed: { verbIds: ["handover.verb"] },
+      added: { verbIds: [] },
+    });
+    const live = (await needsRows()).filter((r) => r.revoked_at === null);
+    expect(live.map((r) => r.target_pattern)).toEqual(["lookup.verb"]);
+  });
+
+  it("revoking the playbook approval ends the rows it wrote", async () => {
+    const { rule } = await approve(["handover.verb"]);
+    await asPerson().revoke({ id: rule!.id });
+    expect((await needsRows()).filter((r) => r.revoked_at === null)).toEqual(
+      []
+    );
   });
 });

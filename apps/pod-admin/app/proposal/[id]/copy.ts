@@ -20,6 +20,8 @@ export const en = {
   "session.stage": "Moves to the step",
   "session.completes": "Marks done",
   "session.withdraws": "Withdraws",
+  // The agent's own words for a withdrawal (untrusted text, drawn plain).
+  "session.retireReason": "Why",
   "session.outputs": "Outputs",
   "session.criteria": "What counts as done",
   "session.goal": "Files it into the goal",
@@ -380,6 +382,7 @@ export const fr: Catalog<typeof en> = {
   "session.stage": "Passe à l’étape",
   "session.completes": "Marque comme fait",
   "session.withdraws": "Retire",
+  "session.retireReason": "Pourquoi",
   "session.outputs": "Livrables",
   "session.criteria": "Ce qui compte comme fini",
   "session.goal": "La classe dans l’objectif",

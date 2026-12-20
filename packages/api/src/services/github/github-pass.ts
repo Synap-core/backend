@@ -37,6 +37,7 @@ import {
   GITHUB_GRANT_MAX_REPOSITORIES,
   type AgentGithubPushGrant,
 } from "@synap-core/types/preferences/model";
+import type { PodCannotRunCode } from "@synap-core/types/vocabulary";
 import {
   and,
   count,
@@ -87,19 +88,8 @@ export function isGithubRepository(value: string): boolean {
 
 const CP_TIMEOUT_MS = 15_000;
 
-export type GithubPassRefusalCode =
-  | "GITHUB_PUSH_NOT_GRANTED"
-  | "GITHUB_REPOS_NOT_GRANTED"
-  | "GITHUB_REPOS_ONE_OWNER"
-  | "GITHUB_PASS_RATE_LIMITED"
-  | "RUN_SUPERSEDED"
-  | "RUN_NOT_CLAIMED"
-  | "RUN_NOT_LIVE"
-  | "SESSION_NOT_YOURS"
-  | "GITHUB_POD_NOT_ENROLLED"
-  | "GITHUB_NO_CONTROL_PLANE"
-  | "GITHUB_MINT_REFUSED"
-  | "GITHUB_MINT_FAILED";
+/** The pod's refusal codes come from the one cannot-run vocabulary (`@synap-core/types/vocabulary`). */
+export type GithubPassRefusalCode = PodCannotRunCode;
 
 export class GithubPassError extends Error {
   constructor(

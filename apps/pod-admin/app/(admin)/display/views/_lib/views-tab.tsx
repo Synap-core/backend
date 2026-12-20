@@ -58,7 +58,6 @@ import {
   DRAWN_PARAM,
   drawsViewHere,
   layoutOptions,
-  layoutsLine,
   readDrawnFilter,
   viewsFilter,
   type AdminViewRow,
@@ -167,29 +166,25 @@ export function ViewsTab() {
   });
 
   const label = (layout: string) => humanizeToken(layout);
-  const notice =
-    undrawn.state === "ready" && undrawn.summary.count > 0 ? (
-      <p className="mb-3 px-1 text-[12.5px] text-foreground/65">
-        {t("notice.undrawn", {
-          n: undrawn.summary.count,
-          layouts: layoutsLine(undrawn.summary.layouts, label, (n) =>
-            t("notice.more", { n })
-          ),
-        })}
-      </p>
-    ) : statusFailed ? (
-      <p className="mb-3 flex items-center gap-2 px-1 text-[12.5px] text-foreground/65">
-        {t("notice.statusFailed")}
-        <Button
-          size="sm"
-          variant="light"
-          radius="md"
-          onPress={() => void status.refetch()}
-        >
-          {t("notice.retry")}
-        </Button>
-      </p>
-    ) : null;
+  const undrawnCount = undrawn.state === "ready" ? undrawn.summary.count : 0;
+  const hasUndrawn = undrawnCount > 0;
+  const notice = hasUndrawn ? (
+    <p className="mb-3 px-1 text-[12.5px] text-foreground/65">
+      {t("notice.undrawn", { n: undrawnCount })}
+    </p>
+  ) : statusFailed ? (
+    <p className="mb-3 flex items-center gap-2 px-1 text-[12.5px] text-foreground/65">
+      {t("notice.statusFailed")}
+      <Button
+        size="sm"
+        variant="light"
+        radius="md"
+        onPress={() => void status.refetch()}
+      >
+        {t("notice.retry")}
+      </Button>
+    </p>
+  ) : null;
 
   return (
     <>
@@ -209,7 +204,7 @@ export function ViewsTab() {
             count: c.count,
           }))}
         />
-        {!statusFailed && (
+        {!statusFailed && (hasUndrawn || drawn !== null) && (
           <FilterChip<DrawnFilter>
             label={t("filter.drawn")}
             allLabel={t("filter.drawn.all")}
@@ -227,6 +222,7 @@ export function ViewsTab() {
 
       <ListCard
         variant="flat"
+        hideTitle
         title={t("list.title")}
         count={total}
         loading={page.isLoading || waitsForDrawn}
@@ -246,7 +242,7 @@ export function ViewsTab() {
         }}
       >
         {layout === "gallery" ? (
-          <div className={GALLERY_GRID}>
+          <ul className={GALLERY_GRID} aria-label={t("list.title")}>
             {rows.map((row) => (
               <ViewCard
                 key={row.id}
@@ -259,9 +255,12 @@ export function ViewsTab() {
                 onDelete={() => setDeleting(row)}
               />
             ))}
-          </div>
+          </ul>
         ) : (
-          <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
+          <ul
+            className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]"
+            aria-label={t("list.title")}
+          >
             {rows.map((row) => (
               <ViewRowView
                 key={row.id}
@@ -274,7 +273,7 @@ export function ViewsTab() {
                 onDelete={() => setDeleting(row)}
               />
             ))}
-          </div>
+          </ul>
         )}
       </ListCard>
 
@@ -315,14 +314,11 @@ function viewWhere(row: AdminViewRow, podWide: string): string | null {
   return row.workspaceName ?? (row.workspaceId ? null : podWide);
 }
 
+/** A state is a mark: only a view this console cannot show carries one. */
 function ViewMark({ drawn }: { drawn: boolean | null }) {
   const t = useT(CATALOGS);
-  if (drawn === null) return null;
-  return drawn ? (
-    <StatusPill kind="healthy" label={t("mark.drawn")} />
-  ) : (
-    <StatusPill kind="unknown" label={t("mark.app")} />
-  );
+  if (drawn !== false) return null;
+  return <StatusPill kind="unknown" label={t("mark.app")} />;
 }
 
 /** A view in the gallery: its identity card, one door to its page. */
@@ -342,7 +338,7 @@ function ViewCard({
   // The view's lens mark: its own icon and colour (kanban, calendar, …).
   const mark = typeMark("view", row.type, humanizeToken(row.type));
   return (
-    <div data-row-id={row.id} className="contents">
+    <li data-row-id={row.id} className="contents">
       <GalleryCard
         href={openIn({ kind: "object", objectKind: "view", id: row.id }).href}
         Icon={mark.Icon}
@@ -361,7 +357,7 @@ function ViewCard({
           <ViewMenu name={name} onRename={onRename} onDelete={onDelete} />
         }
       />
-    </div>
+    </li>
   );
 }
 
@@ -428,7 +424,7 @@ function ViewRowView({
   const href = openIn({ kind: "object", objectKind: "view", id: row.id }).href;
   const mark = typeMark("view", row.type, humanizeToken(row.type));
   return (
-    <div data-row-id={row.id}>
+    <li data-row-id={row.id}>
       <ResourceRow
         Icon={mark.Icon}
         color={mark.color}
@@ -441,11 +437,9 @@ function ViewRowView({
           .filter(Boolean)
           .join(" · ")}
         status={
-          drawn === null
-            ? undefined
-            : drawn
-              ? { kind: "healthy", label: t("mark.drawn") }
-              : { kind: "unknown", label: t("mark.app") }
+          drawn === false
+            ? { kind: "unknown", label: t("mark.app") }
+            : undefined
         }
         wrap
         actions={
@@ -465,7 +459,7 @@ function ViewRowView({
           </div>
         }
       />
-    </div>
+    </li>
   );
 }
 

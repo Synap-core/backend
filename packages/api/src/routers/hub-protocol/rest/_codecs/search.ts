@@ -11,6 +11,8 @@ export const SearchCollectionSchema = z
     "documents",
     "views",
     "projects",
+    "channels",
+    // The old name of `channels`: accepted as input, never answered.
     "chat_threads",
     "agents",
   ])
@@ -52,6 +54,12 @@ export const SearchQuerySchema = z
       ),
     limit: z.string().optional(),
     page: z.string().optional(),
+    detail: z
+      .enum(["lean", "full"])
+      .optional()
+      .describe(
+        "`full` (default): each hit carries the whole indexed document, `content` included (up to 64 KB). `lean`: `document.content` is left out."
+      ),
   })
   .openapi("SearchQuery");
 

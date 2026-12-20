@@ -79,6 +79,7 @@ export {
   emitSideEffects,
   fanOutSideEffects,
   enqueueDocumentPassages,
+  enqueueSearchIndex,
   type SideEffectPayload,
 } from "./side-effects.js";
 

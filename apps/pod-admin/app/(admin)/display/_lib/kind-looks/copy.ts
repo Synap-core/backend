@@ -19,19 +19,16 @@ export const en = {
   explain:
     "The nearest choice wins: yours, then the space's, then the pod's. A change you make here is sent for review when it is not yours to make.",
   "row.parts": "Card: {card} · Detail: {detail}",
-  "row.card": "Card: {name}",
-  "row.detail": "Detail: {name}",
   "row.failed": "Couldn't read how this kind looks.",
   "row.loading": "Reading its look…",
   "builtIn.card": "Synap default",
   "builtIn.page": "Synap default",
-  "action.change": "Change",
   "action.more": "More for {name}",
   "action.resetCard": "Reset card to default",
   "action.resetDetail": "Reset detail to default",
   "action.openRequest": "Open request",
   "state.sentForReview": "Sent for review",
-  "state.custom": "Custom look",
+  "state.custom": "Custom",
   "state.default": "Synap default",
   "state.failed": "Couldn’t read",
   "list.failed": "Couldn't load the pod's kinds.",
@@ -40,7 +37,7 @@ export const en = {
   "list.noMatch": "No kind matches these filters.",
   "list.retry": "Try again",
   "defaults.line":
-    "{n, plural, one {# kind uses Synap’s default look} other {# kinds use Synap’s default look}}",
+    "{n, plural, one {# kind uses Synap’s default} other {# kinds use Synap’s default}}",
   "list.noneChosen":
     "No kind has a look of its own yet: open one below to choose a cell for it.",
   "change.part.card": "Card",
@@ -62,11 +59,10 @@ export const en = {
   "toast.reset": "{name} is back to its default.",
   "use.title.cell": "Use {name} for",
   "use.title.kind": "Change how {kind} looks",
-  "use.open.kind": "Change its look…",
+  "use.open.kind": "Change its default view…",
   "dv.title": "Default view",
   "dv.hint": "How this kind is drawn everywhere it shows.",
-  "dv.default":
-    "Synap’s default look draws it. Choose a cell to draw it your way.",
+  "dv.default": "Synap’s default draws it. Choose a cell to draw it your way.",
   "use.where.part": "Which part",
   "use.where.cellFor":
     "{part, select, card {Which cell draws its card} other {Which cell draws its detail page}}",
@@ -145,19 +141,16 @@ export const fr: Catalog<typeof en> = {
   explain:
     "Le choix le plus proche l’emporte : le vôtre, puis celui de l’espace, puis celui du pod. Un changement fait ici part en relecture quand il ne vous revient pas.",
   "row.parts": "Carte : {card} · Détail : {detail}",
-  "row.card": "Carte : {name}",
-  "row.detail": "Détail : {name}",
   "row.failed": "Impossible de lire l’apparence de ce type.",
   "row.loading": "Lecture de son apparence…",
   "builtIn.card": "Par défaut de Synap",
   "builtIn.page": "Par défaut de Synap",
-  "action.change": "Changer",
   "action.more": "Plus pour {name}",
   "action.resetCard": "Remettre la carte par défaut",
   "action.resetDetail": "Remettre le détail par défaut",
   "action.openRequest": "Ouvrir la demande",
   "state.sentForReview": "Envoyé en relecture",
-  "state.custom": "Apparence personnalisée",
+  "state.custom": "Personnalisée",
   "state.default": "Par défaut de Synap",
   "state.failed": "Lecture impossible",
   "list.failed": "Impossible de charger les types du pod.",
@@ -166,7 +159,7 @@ export const fr: Catalog<typeof en> = {
   "list.noMatch": "Aucun type ne correspond à ces filtres.",
   "list.retry": "Réessayer",
   "defaults.line":
-    "{n, plural, one {# type utilise l’apparence par défaut de Synap} other {# types utilisent l’apparence par défaut de Synap}}",
+    "{n, plural, one {# type utilise la vue par défaut de Synap} other {# types utilisent la vue par défaut de Synap}}",
   "list.noneChosen":
     "Aucun type n’a encore sa propre apparence : ouvrez-en un ci-dessous pour lui choisir une cellule.",
   "change.part.card": "Carte",
@@ -185,14 +178,14 @@ export const fr: Catalog<typeof en> = {
   "reset.who.pod": "l’apparence intégrée",
   "toast.applied": "{name} a sa nouvelle apparence.",
   "toast.proposed": "Envoyé en relecture : {name}",
-  "toast.reset": "{name} a retrouvé son apparence par défaut.",
+  "toast.reset": "{name} a retrouvé sa vue par défaut.",
   "use.title.cell": "Utiliser {name} pour",
   "use.title.kind": "Changer l’apparence de {kind}",
-  "use.open.kind": "Changer son apparence…",
+  "use.open.kind": "Changer sa vue par défaut…",
   "dv.title": "Vue par défaut",
   "dv.hint": "La façon dont ce type est dessiné partout où il apparaît.",
   "dv.default":
-    "L’apparence par défaut de Synap le dessine. Choisissez une cellule pour le dessiner à votre façon.",
+    "La vue par défaut de Synap le dessine. Choisissez une cellule pour le dessiner à votre façon.",
   "use.where.part": "Quelle partie",
   "use.where.cellFor":
     "{part, select, card {Quelle cellule dessine sa carte} other {Quelle cellule dessine sa page détail}}",
@@ -233,7 +226,7 @@ export const fr: Catalog<typeof en> = {
   "use.chain.aSpace": "Un espace",
   "use.chain.line": "{name} · {who}",
   "use.adds":
-    "L’apparence par défaut de Synap le dessine aujourd’hui : rien n’est remplacé.",
+    "La vue par défaut de Synap le dessine aujourd’hui : rien n’est remplacé.",
   "use.keeps":
     "{who, select, you {Votre propre choix est plus proche : vous continuez à voir {name}.} space {Le choix propre d’un espace est plus proche : ses membres continuent à voir {name}.} other {{name} est plus proche et continue à s’afficher.}}",
   "use.nearer.workspace":
@@ -251,7 +244,7 @@ export const fr: Catalog<typeof en> = {
   "use.where.fits": "Où cette cellule peut servir",
   "use.now.chosen":
     "Aujourd’hui : {name}, choisi par {who, select, you {vous} space {un espace} pod {le pod} other {personne}}",
-  "use.now.default": "Aujourd’hui : l’apparence par défaut de Synap",
+  "use.now.default": "Aujourd’hui : la vue par défaut de Synap",
   "use.back": "Retour",
   "use.who.everyoneIn": "Tout le monde dans {space}",
   "use.mark.replacesFor":

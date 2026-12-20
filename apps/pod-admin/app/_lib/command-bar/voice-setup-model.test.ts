@@ -209,7 +209,11 @@ describe("what an admin is offered", () => {
       engine: "computer-tool",
       privacy: { key: "privacy.computer" },
       caveat: { key: "option.tool.notDictation" },
-      action: { kind: "open", href: "/marketplace/media-transcribe" },
+      action: {
+        kind: "open",
+        href: "/marketplace/media-transcribe",
+        market: { kind: "capability", slug: "media-transcribe" },
+      },
     });
   });
 

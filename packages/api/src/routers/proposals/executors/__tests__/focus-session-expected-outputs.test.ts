@@ -294,6 +294,27 @@ describe("focus_session/update — an agent's list never deletes (C6)", () => {
     expect(typeof slot!.retiredAt).toBe("string");
   });
 
+  it("a retireReason in the proposal data changes nothing in the replay", async () => {
+    const plain = await approve({ retireOutput: "Launch brief" });
+    const plainWritten = writtenOutputs();
+    const worded = await approve({
+      retireOutput: "Launch brief",
+      retireReason: "Superseded by the video",
+    });
+    expect(worded.success).toBe(plain.success);
+    const [slot] = writtenOutputs()!;
+    expect(slot).toMatchObject({
+      label: "Launch brief",
+      retiredReason: "withdrawn",
+      delegatedTo: "researcher",
+    });
+    // The words are the card's; the slot never stores them.
+    expect(JSON.stringify(writtenOutputs())).not.toContain("Superseded");
+    expect(Object.keys(slot!).sort()).toEqual(
+      Object.keys(plainWritten![0]!).sort()
+    );
+  });
+
   it("retireOutput never withdraws a delivered slot, and says so", async () => {
     lockedOutputs = [
       { kind: "document", label: "Launch brief", status: "done" },

@@ -10,8 +10,9 @@
  *               seconds (`PREVIEW_GIVE_UP_MS`): it never spins for ever.
  *   drawn       ONLY where a real preview source gave a picture (a cell
  *               thumb, a renderer thumbnail). Nothing here invents one.
- *   cant-draw   the type's large mark on its tint with "No preview". The
- *               state of every card whose read returns no preview source.
+ *   cant-draw   no tile: the card stays compact (its header carries the
+ *               type's mark and word). The state of every card whose read
+ *               returns no preview source.
  *
  * "Out of date" belongs to generated views, which do not exist yet: it is
  * not a state here.
