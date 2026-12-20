@@ -23727,6 +23727,20 @@ export interface Context {
 	 */
 	appTurn?: boolean;
 	/**
+	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+	 * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
+	 * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
+	 * persisted and sent fenced as untrusted data, and its grant
+	 * (`callerGrant`, null for a key with no grant) bounds the turn with the
+	 * ceiling (`caller_grant` on the IS delegation).
+	 */
+	outsideAgentTurn?: {
+		/** The agent as a person reads it (the fence's source line). */
+		agentName: string;
+		agentUserId: string;
+		callerGrant: KeyGrant | null;
+	};
+	/**
 	 * The authenticating API key's type (`user_pat` | `service` | `agent` | …) and
 	 * its workspace binding, threaded from api-key-auth middleware. They let the
 	 * hub-protocol tRPC surface apply the SAME service-key workspace confinement
@@ -54030,6 +54044,21 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: PromotePropertyToBodyResult;
+		}>;
+		requestPurge: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId?: string | undefined;
+				id: string;
+				reasoning?: string | undefined;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				proposalType: string;
+				reviewUrl: string;
+				status: "proposed";
+			};
 		}>;
 		restore: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
