@@ -52,9 +52,8 @@ import {
   min,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
+import { DAY_MS } from "@synap-core/types/time";
 import { SESSION_FACT_LEAD_DAYS } from "./session-changes.js";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "session-interactions" });
