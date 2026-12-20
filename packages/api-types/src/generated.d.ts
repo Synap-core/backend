@@ -8492,6 +8492,12 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"bucket",
 		"count"
 	];
+	readonly "palette.search": readonly [
+		"query",
+		"kinds",
+		"viewTypes",
+		"limit"
+	];
 	readonly "playbook.process": readonly [
 		"playbookId",
 		"playbookIds"
@@ -23727,6 +23733,20 @@ export interface Context {
 	 */
 	appTurn?: boolean;
 	/**
+	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+	 * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
+	 * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
+	 * persisted and sent fenced as untrusted data, and its grant
+	 * (`callerGrant`, null for a key with no grant) bounds the turn with the
+	 * ceiling (`caller_grant` on the IS delegation).
+	 */
+	outsideAgentTurn?: {
+		/** The agent as a person reads it (the fence's source line). */
+		agentName: string;
+		agentUserId: string;
+		callerGrant: KeyGrant | null;
+	};
+	/**
 	 * The authenticating API key's type (`user_pat` | `service` | `agent` | …) and
 	 * its workspace binding, threaded from api-key-auth middleware. They let the
 	 * hub-protocol tRPC surface apply the SAME service-key workspace confinement
@@ -25305,8 +25325,6 @@ export interface UpdateEntitiesResult {
 	batchId: string;
 	/** Present on a dry run: nothing was written. */
 	validated?: true;
-	/** Present when this answer is the receipt of an earlier identical call. */
-	replayed?: true;
 	/** Every item in request order, with the verdict it got (and why, when not executed). */
 	items: Array<{
 		id: string;
@@ -25436,38 +25454,21 @@ export interface AskCost {
 	perAgentPerDayCap: number;
 }
 /**
- * Acknowledgment integrity for the single-write MCP doors (C1).
+ * Acknowledgment integrity for the write doors: the shared pieces.
  *
- * THE BUG CLASS THIS CLOSES: a write LANDS on the server, but the CLIENT perceives
- * a failure (a dropped connection, a timeout, a torn response). The agent, seeing
- * "failure", RE-EMITS the same call — and a second row is written. Graph-capture
- * already closed this with a content-hash idempotency key
- * (`pending-capture-dedup.ts` `computeCaptureGraphIdempotencyKey`), and the
- * proposal SSOT hash-dedups identical AGENT proposals. But the single-write doors
- * (`post_message`, `remember_fact`, `create_document`, direct `run_capability`)
- * still duplicated on the AUTO-APPROVED / operator DIRECT-WRITE path — no proposal,
- * so no SSOT dedup — and no door told the caller "this was a replay, here's the
- * prior id" so it could stop retrying.
+ * A retried write is held by the ONE write wrapper (`routers/mcp/write-receipt.ts`,
+ * `routers/hub-protocol/_middleware/guarded-write.ts`,
+ * `services/write-receipts/write-requests.ts`; plan 7684aee5 A): the per-door
+ * lookups (remember_fact, create_document, create_entity, post_message's content
+ * window, the capture text key, `entities.updateMany`) are retired (PR 4).
+ * What stays here: (1) a canonical, order-independent content-hash derivation
+ * (the key stamped on a document or proposal, `computeWriteContentHash`),
+ * (2) the `WriteAckState` contract a door stamps on its receipt, and (3) the
+ * deterministic id an explicit key derives. The key is NEVER derived from a
+ * random id or a timestamp (a retry would mint a new one).
  *
- * This module is the shared half: (1) a canonical, order-independent content-hash
- * derivation — the SAME idiom as `computeCaptureGraphIdempotencyKey`, generalized
- * so every door folds every content field the same way; (2) the `WriteAckState`
- * contract each door stamps on its receipt so the client can tell `applied` from
- * `proposed` from `duplicate-ignored`. The STORAGE/lookup is per-door (each door
- * already has a queryable surface — the message row, the fact row, the document
- * row / proposal, all owner-floored) and lives in the door itself.
- *
- * TWO WRITES CAN'T COLLIDE: `computeWriteContentHash` folds every content-bearing
- * field through the recursive key-sort, so any difference in any field changes the
- * digest → a different key → a separate write. A byte-identical re-submit
- * reproduces the SAME key → the door's lookup returns the prior row instead of
- * writing again. The key is NEVER derived from a random id or a timestamp (a retry
- * would mint a new one → not idempotent) — that is the whole point.
- *
- * BEST-EFFORT: every door wraps its idempotency lookup so a lookup hiccup DEGRADES
- * to a normal write — it must never block a real write. Idempotency is orthogonal
- * to governance: a governed write still proposes; this is about the re-submit, not
- * about the approval.
+ * NEVER bind a JS Date into a DB predicate on the pod: postgres.js 3.4.8 crashes
+ * on it on the pod image; compute a cutoff in-DB (`now() - interval`).
  */
 /**
  * The client-vs-server truth of a write, stamped on every single-write door's
@@ -25592,6 +25593,15 @@ export interface SearchResponse {
 	results: SearchResult[];
 	found: number;
 	searchTimeMs: number;
+	/**
+	 * Collections the index refused to search (an `error` in its answer), so a
+	 * caller can tell "found nothing" from "could not search". Absent when all
+	 * were searched.
+	 */
+	failedCollections?: Array<{
+		collection: string;
+		error: string;
+	}>;
 	facetCounts?: Record<string, Record<string, number>>;
 }
 export type FeedQueryPlanFailure = "credential-read-failed" | "planner-failed" | "relay-credential-missing" | "relay-credential-unresolved";
@@ -36328,6 +36338,25 @@ export interface OrchestratorHandOffState {
 	/** The one sentence a surface shows beside the switch (en). */
 	line: string;
 }
+/** A declared entry that resolves to nothing, and why: never granted. */
+export interface UnresolvedNeed {
+	entry: string;
+	source: "grants" | "tools";
+	reason: string;
+}
+/** What the runs of a playbook need. Every list sorted, each entry once. */
+export interface NeedsManifest {
+	/** The IS tool names its runs are given (the class floor plus the declared run tools). */
+	permissions: string[];
+	/** The verb ids its declared needs, intents, capabilities and grants resolve to. */
+	verbIds: string[];
+	/** What it declares that nothing on this pod serves (offered nothing, so needs nothing). */
+	unresolved: UnresolvedNeed[];
+}
+/** The part of a manifest that grants something. */
+export type NeedsGrant = Pick<NeedsManifest, "permissions" | "verbIds">;
+/** Why a verb of the manifest got no row: it asks each time. */
+export type AsksEachTimeReason = "always_asks" | "outward";
 /** May a run of this playbook start on a person's pre-approval? */
 export type PreApprovalEligibility = {
 	eligible: true;
@@ -46268,6 +46297,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string;
 				status: "proposed";
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -46282,6 +46312,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					secret: string;
 				};
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -46296,6 +46327,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					secret?: undefined;
 				};
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -53441,7 +53473,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				ackState?: undefined;
 				deduplicated: boolean;
 				entity: {
 					checksum: string | null;
@@ -53476,7 +53507,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				message: string;
 				status: string;
 			} | {
-				ackState?: undefined;
 				contentDropped: boolean;
 				deduplicated: boolean;
 				entity: {
@@ -53532,49 +53562,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				status: string;
 			} | {
-				ackState: "duplicate-ignored";
-				deduplicated?: undefined;
-				entity: {
-					checksum: string | null;
-					createdAt: Date;
-					deletedAt: Date | null;
-					documentId: string | null;
-					facetSlugs?: string[] | undefined;
-					facets?: {
-						facetId: string;
-						properties: Record<string, unknown>;
-						slug: string;
-						status: string | null;
-					}[] | undefined;
-					filePath: string | null;
-					fileSize: number | null;
-					fileType: string | null;
-					fileUrl: string | null;
-					id: string;
-					preview: string | null;
-					profileId: string | null;
-					properties: Record<string, unknown>;
-					systemData?: Record<string, unknown> | undefined;
-					title: string | null;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					version: number;
-					workspaceId: string | null;
-				} | null;
-				facets: {
-					error?: string;
-					facetId?: string;
-					outcome: string;
-					proposalId?: string;
-					slug: string;
-					status: string;
-				}[];
-				id: string;
-				message: string;
-				status: string;
-			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				deferred?: true | undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
@@ -53598,7 +53585,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 				workspaceId: string | null;
 			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				deferred?: true | undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
@@ -53622,7 +53608,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 				workspaceId: string | null;
 			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
 				entity: {
@@ -53667,7 +53652,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 				unmodeled?: any;
 			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
 				entity: {
@@ -58951,11 +58935,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				targetProfile?: string | undefined;
 				targetSubjectId?: string | undefined;
 				targetSubjectVersion?: number | undefined;
+				tickedVerbIds?: string[] | undefined;
 				verdict: "auto" | "deny" | "propose";
 				workspaceId?: string | undefined;
 			};
 			meta: object;
 			output: {
+				needs: {
+					allowed: string[];
+					asksEachTime: {
+						reason: AsksEachTimeReason;
+						verbId: string;
+					}[];
+					changed: {
+						added: NeedsGrant;
+						removed: NeedsGrant;
+					} | null;
+					unresolved: UnresolvedNeed[];
+				} | null;
 				rule: {
 					agentUserId: string | null;
 					createdAt: Date;
