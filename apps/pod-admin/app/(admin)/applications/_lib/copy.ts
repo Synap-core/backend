@@ -80,6 +80,17 @@ export const en = {
   "podApps.approved.forEveryone": "Approve for everyone",
   "podApps.approved.done": "Approved for everyone",
   "podApps.approved.failed": "Couldn’t change it",
+  "podApps.trust.label": "Trust this app",
+  "podApps.trust.hint":
+    "It can send a member to Synap to confirm a change, and hear the answer. Only a member’s own tap approves; the app never can.",
+  "podApps.trust.on": "Trusted",
+  "podApps.trust.lapsed": "Changed since you trusted it",
+  "podApps.trust.lapsedHint":
+    "Trust is paused until you trust it again, or revoke it.",
+  "podApps.trust.revoke": "Revoke trust",
+  "podApps.trust.done": "App trusted",
+  "podApps.trust.ended": "Trust revoked",
+  "podApps.trust.title": "Trust {name}",
   "podApps.add.title": "Approve an app for everyone",
   "podApps.add.field": "Its address or client id",
   "podApps.add.fieldHint":
@@ -163,6 +174,17 @@ export const fr: Catalog<typeof en> = {
   "podApps.approved.forEveryone": "Approuver pour tout le monde",
   "podApps.approved.done": "Approuvée pour tout le monde",
   "podApps.approved.failed": "Impossible de faire ce changement",
+  "podApps.trust.label": "Faire confiance à cette app",
+  "podApps.trust.hint":
+    "Elle peut envoyer un membre sur Synap confirmer un changement, et en connaître la réponse. Seul le geste du membre approuve ; l’app ne le peut jamais.",
+  "podApps.trust.on": "De confiance",
+  "podApps.trust.lapsed": "Modifiée depuis que vous lui faites confiance",
+  "podApps.trust.lapsedHint":
+    "La confiance est suspendue jusqu’à ce que vous la redonniez, ou la retiriez.",
+  "podApps.trust.revoke": "Retirer la confiance",
+  "podApps.trust.done": "App de confiance",
+  "podApps.trust.ended": "Confiance retirée",
+  "podApps.trust.title": "Faire confiance à {name}",
   "podApps.add.title": "Approuver une app pour tout le monde",
   "podApps.add.field": "Son adresse ou son identifiant client",
   "podApps.add.fieldHint":

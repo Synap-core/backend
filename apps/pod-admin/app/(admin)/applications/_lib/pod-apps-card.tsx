@@ -19,13 +19,20 @@
  * card says how many unverified connections stay live under a stricter one.
  */
 
-import { Button, Input, Radio, RadioGroup, addToast } from "@heroui/react";
+import {
+  Button,
+  Input,
+  Radio,
+  RadioGroup,
+  Switch,
+  addToast,
+} from "@heroui/react";
 import Link from "next/link";
 import { useState } from "react";
 import { SquareCode } from "lucide-react";
 import { permissionLabel } from "@synap-core/types/grants";
 import { trpc } from "../../../../lib/trpc";
-import { useApprovePodApp } from "../../../_lib/presence/use-request-doors";
+import { useApprovePodApp, useTrustPodApp } from "../../../_lib/presence/use-request-doors";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { FormModal } from "../../components/form-modal";
@@ -111,6 +118,39 @@ export function PodAppsCard() {
       });
     },
   });
+  // Trust an app (a proof of presence, `pod_app_trust`) or end its trust.
+  const trust = useTrustPodApp(
+    (input) =>
+      t("podApps.trust.title", {
+        name: URL.canParse(input.clientId)
+          ? new URL(input.clientId).host
+          : input.clientId,
+      }),
+    {
+      onSuccess: (next) => {
+        utils.apps.adminPolicy.setData(undefined, next);
+        addToast({ title: t("podApps.trust.done"), color: "default" });
+      },
+      onError: (err) =>
+        addToast({
+          title: t("podApps.approved.failed"),
+          description: readableError(err.message),
+          color: "danger",
+        }),
+    }
+  );
+  const untrust = trpc.apps.adminUntrustApp.useMutation({
+    onSuccess: (next) => {
+      utils.apps.adminPolicy.setData(undefined, next);
+      addToast({ title: t("podApps.trust.ended"), color: "default" });
+    },
+    onError: (err) =>
+      addToast({
+        title: t("podApps.approved.failed"),
+        description: readableError(err.message),
+        color: "danger",
+      }),
+  });
   const [endingApproval, setEndingApproval] = useState<PodApprovalRow | null>(
     null
   );
@@ -166,6 +206,10 @@ export function PodAppsCard() {
   const approvedIds = new Set(
     approvals.flatMap((a) => (a.clientId ? [a.clientId] : []))
   );
+  const trustOf = new Map(
+    (policy.data?.trusted ?? []).map((tr) => [tr.clientId, tr])
+  );
+  const trustBusy = trust.isPending || untrust.isPending;
   const addTarget = adding === null ? null : podApprovalTarget(adding);
   // Under the radios: why the mode is what it is, and what it leaves live.
   const modeNotes = [
@@ -352,6 +396,36 @@ export function PodAppsCard() {
                   ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {!g.verified && policy.data ? (
+                    <Switch
+                      size="sm"
+                      aria-label={t("podApps.trust.label")}
+                      isSelected={
+                        trustOf.has(g.client_id) &&
+                        !trustOf.get(g.client_id)!.lapsed
+                      }
+                      isDisabled={trustBusy}
+                      onValueChange={(on) =>
+                        on
+                          ? trust.mutate({ clientId: g.client_id })
+                          : untrust.mutate({ clientId: g.client_id })
+                      }
+                    >
+                      {t("podApps.trust.label")}
+                    </Switch>
+                  ) : null}
+                  {trustOf.get(g.client_id)?.lapsed ? (
+                    <Button
+                      size="sm"
+                      variant="light"
+                      radius="md"
+                      className="min-h-10"
+                      isLoading={untrust.isPending}
+                      onPress={() => untrust.mutate({ clientId: g.client_id })}
+                    >
+                      {t("podApps.trust.revoke")}
+                    </Button>
+                  ) : null}
                   {!approvedIds.has(g.client_id) && policy.data ? (
                     <Button
                       size="sm"
@@ -388,6 +462,13 @@ export function PodAppsCard() {
                   ) : null}
                 </div>
               </div>
+              {trustOf.has(g.client_id) ? (
+                <p className="pl-6 text-xs leading-5 text-foreground/65">
+                  {trustOf.get(g.client_id)!.lapsed
+                    ? `${t("podApps.trust.lapsed")}. ${t("podApps.trust.lapsedHint")}`
+                    : t("podApps.trust.hint")}
+                </p>
+              ) : null}
               <ul className="flex flex-col gap-1 pl-6">
                 {g.members.map((m) => (
                   <li key={m.public_id} className="text-xs leading-5">

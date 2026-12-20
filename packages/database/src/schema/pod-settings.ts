@@ -259,9 +259,28 @@ export interface PodAppsPolicySetting {
   mode?: PodAppsMode;
   /** Apps a pod admin approved for the whole pod. */
   approved?: PodAppApproval[];
+  /**
+   * Apps a pod admin marked trusted (founder, 20 Dec 2026): a trusted app may
+   * send the person to the pod's own confirm sheet and hear the result. It
+   * never holds the approve verb; only a person's tap approves.
+   */
+  trusted?: PodAppTrust[];
   /** User id of the pod admin who last changed it. */
   changedBy: string;
   changedAt: string;
+}
+
+/**
+ * One app a pod admin marked trusted, per pod, revocable. Names the app by its
+ * exact OAuth `client_id` (never a redirect host). It holds only for the
+ * description document it was given on (`documentSha256`): a changed document
+ * makes trust lapse until an admin trusts it again.
+ */
+export interface PodAppTrust {
+  clientId: string;
+  documentSha256: string;
+  trustedBy: string;
+  trustedAt: string;
 }
 
 export type PodAppsMode = "all" | "synap_only" | "approved_only";

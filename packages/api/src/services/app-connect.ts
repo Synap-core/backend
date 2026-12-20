@@ -1961,6 +1961,8 @@ export interface AppOAuthAccessKey {
   /** The app's agent holding the key; null when the PERSON holds it. */
   agentUserId: string | null;
   publicId: string;
+  /** A pod admin marked this app trusted now (`podAppTrusted`); false for a Synap app. */
+  trusted: boolean;
   /**
    * The approved reach the key carries, with space names for the app's UI and
    * the space's template slug (`workspaces.package_slug`) when it was made
@@ -2079,6 +2081,7 @@ async function appOAuthAnswer(
       : []
     ).map((w) => [w.id, w])
   );
+  const { podAppTrusted } = await import("../routers/oauth/app-client.js");
   return {
     accessToken: key.accessToken,
     keyId: key.keyId,
@@ -2086,6 +2089,9 @@ async function appOAuthAnswer(
     actsAs,
     agentUserId: key.agentUserId,
     publicId: conn.app.publicId,
+    trusted: conn.app.oauthClientId
+      ? await podAppTrusted(conn.app.oauthClientId)
+      : false,
     // A pod-wide read answers `workspaceId: null, workspaceName: null`.
     grant: grant.map((r) => {
       const space = r.workspaceId ? spaces.get(r.workspaceId) : undefined;
