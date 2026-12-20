@@ -3862,8 +3862,10 @@ export function registerEntitiesRoutes(app: HubHono): void {
     },
     responses: {
       ...trpcErrorResponses,
-      200: {
-        description: "The request, filed",
+      // Always a proposal (`jsonGoverned` answers 202), never a 200.
+      202: {
+        description:
+          "The request, filed — `{ status: 'proposed', proposalType: 'purge', permanent: true, proposalId, reviewUrl, summary }`",
         content: { "application/json": { schema: z.object({}).passthrough() } },
       },
       400: {
