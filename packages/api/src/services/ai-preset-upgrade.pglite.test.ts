@@ -17,6 +17,10 @@
  *    a move that drops the place, which would widen where it acts);
  *  - a list a person narrowed by hand, a key with two grants: none moves
  *    (rules out silently widening what a person narrowed);
+ *  - an agent whose key equals an earlier preset but whose capabilities are
+ *    custom (a person widened them): neither moves (rules out a key and its
+ *    agent's capabilities drifting apart, which reads as a false "held" and
+ *    turns the always-ask acts into refusals);
  *  - a PERSON's own key and an APP's key on an earlier preset never move
  *    (review of #2225: the connect, share and member acts the latest
  *    widening adds ask only for an agent; governance's floors never judge a
@@ -96,6 +100,7 @@ const OWNER = randomUUID();
 const AGENT_DEFAULT = randomUUID(); // still on the previous preset
 const AGENT_NARROWED = randomUUID(); // a person took one verb away
 const COMPUTER = randomUUID();
+const AGENT_CUSTOM = randomUUID(); // capabilities a person widened
 const AGENT_LAST = randomUUID(); // on the version just before the current one
 const PERSON = randomUUID(); // a person, holding their own key
 const APP_AGENT = randomUUID(); // an app's own agent user
@@ -106,6 +111,7 @@ const KEY_AGENT = randomUUID(); // an agent key: agentKeyGrantPermissions of it
 const KEY_PINNED = randomUUID(); // the preset, pinned to one space
 const KEY_NARROWED = randomUUID(); // a person narrowed its verbs
 const KEY_TWO = randomUUID(); // two grants
+const KEY_CUSTOM = randomUUID(); // equals an earlier preset, agent's list is custom
 const KEY_LAST = randomUUID(); // the version just before the current one
 const KEY_PERSON = randomUUID(); // a person's own key on the oldest preset
 const KEY_PERSON_LAST = randomUUID(); // a person's own key, the version before
@@ -118,6 +124,7 @@ const OLD = VERSIONS[0]!;
 const LAST = VERSIONS[VERSIONS.length - 1]!;
 const NEW = aiDefaultCapabilities();
 const NARROWED = OLD.filter((p) => p !== "document.update");
+const WIDENED = [...OLD, "workspace.delete"];
 
 async function grant(
   apiKeyId: string,
@@ -188,6 +195,7 @@ beforeAll(async () => {
     [AGENT_NARROWED, "b@x", NARROWED],
     [COMPUTER, "c@x", OLD],
     [AGENT_LAST, "d@x", LAST],
+    [AGENT_CUSTOM, "e@x", WIDENED],
   ] as const)
     await q(
       `insert into users (id, email, user_type, created_by_user_id, agent_type, agent_metadata)
@@ -205,6 +213,7 @@ beforeAll(async () => {
   await grant(KEY_TWO, AGENT_DEFAULT, OLD);
   await grant(KEY_TWO, AGENT_DEFAULT, ["entity.*.read"]);
   await grant(KEY_LAST, AGENT_LAST, LAST);
+  await grant(KEY_CUSTOM, AGENT_CUSTOM, OLD);
   await q(
     `insert into users (id, email, user_type) values ($1, 'person@x', 'human')`,
     [PERSON]
@@ -322,6 +331,17 @@ describe("what a person touched never widens", () => {
       for (const row of await liveGrants(key))
         expect(row.permissions, key).not.toContain("entity.*.delete");
     }
+  });
+});
+
+describe("a key and its agent's capabilities move together or not at all", () => {
+  it("an agent with custom capabilities keeps them and keeps its key", async () => {
+    expect(WIDENED).not.toContain("share.create");
+    expect(asSet(await capabilitiesOf(AGENT_CUSTOM))).toEqual(asSet(WIDENED));
+    expect(await revokedCount(KEY_CUSTOM)).toBe(0);
+    const rows = await liveGrants(KEY_CUSTOM);
+    expect(rows).toHaveLength(1);
+    expect(asSet(rows[0]!.permissions)).toEqual(asSet(OLD));
   });
 });
 

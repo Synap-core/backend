@@ -119,6 +119,10 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
     versions.some((v) => sameSet(perms, v));
 
   let agents = 0;
+  // Agents whose capabilities equal the CURRENT preset once this pass is done
+  // (moved now, or already there): only their keys may move, so a key and its
+  // agent's capabilities move together or not at all.
+  const keyMayMove = new Set<string>();
   const agentRows = await db
     .select({ id: users.id, agentMetadata: users.agentMetadata })
     .from(users)
@@ -128,6 +132,10 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
       ?.capabilities;
     if (!Array.isArray(caps) || !caps.every((c) => typeof c === "string"))
       continue;
+    if (sameSet(caps as string[], current)) {
+      keyMayMove.add(row.id);
+      continue;
+    }
     if (!isEarlier(caps as string[], previous)) continue;
     await db
       .update(users)
@@ -136,6 +144,7 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
         updatedAt: new Date(),
       })
       .where(eq(users.id, row.id));
+    keyMayMove.add(row.id);
     agents++;
   }
 
@@ -151,13 +160,14 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
     if (row.expiresAt !== null && row.expiresAt.getTime() <= now) continue;
     byKey.set(row.apiKeyId, [...(byKey.get(row.apiKeyId) ?? []), row]);
   }
-  // The keys that may move: held by an agent the preset governs (the same
-  // set as above). A person's key, an app's key: never.
-  const agentPrincipals = new Set(agentRows.map((r) => r.id));
+  // The keys that may move: held by an agent the preset governs whose
+  // capabilities now equal the current preset (`keyMayMove`). An agent whose
+  // capabilities are custom keeps its key too: moving only the key would
+  // leave the two copies apart. A person's key, an app's key: never.
   for (const [apiKeyId, rows] of byKey) {
     if (rows.length !== 1) continue;
     const row = rows[0]!;
-    if (!agentPrincipals.has(row.principalUserId)) continue;
+    if (!keyMayMove.has(row.principalUserId)) continue;
     if (!placeReads(row)) continue;
     const next = isEarlier(row.permissions, previous)
       ? current
