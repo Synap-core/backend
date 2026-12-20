@@ -37,8 +37,9 @@ describe("accountsView", () => {
       answer: answer([
         { id: "google-mail", connected: true },
         {
+          // As the pod sends it: `connected: false` while the install waits.
           id: "slack",
-          connected: true,
+          connected: false,
           pendingInstall: { proposalIds: ["p1"] },
         },
         { id: "notion", connected: false },
@@ -51,6 +52,25 @@ describe("accountsView", () => {
         { id: "slack", waitsOnApproval: true },
       ],
       connectable: ["notion"],
+    });
+  });
+
+  it("an account whose install waits on an approval is connected (waiting), never offered again (M3)", () => {
+    const view = accountsView({
+      state: "read",
+      answer: answer([
+        {
+          id: "google-mail",
+          connected: false,
+          connectionId: "c1",
+          pendingInstall: { proposalIds: ["p1"] },
+        },
+      ]),
+    });
+    expect(view).toEqual({
+      kind: "read",
+      connected: [{ id: "google-mail", waitsOnApproval: true }],
+      connectable: [],
     });
   });
 });

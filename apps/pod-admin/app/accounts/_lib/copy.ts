@@ -58,20 +58,27 @@ export const en = {
     "{n, plural, one {# login} other {# logins}} without two-step sign-in.",
   // ── /accounts/connect ──
   "landing.title": "Connect {service}",
+  "landing.titleConnected": "{service}",
   "landing.titleNone": "Connect an account",
   "landing.noService": "This link doesn’t say which account to connect.",
   "landing.noServiceWhy":
     "Open your accounts to choose one, or ask Synap AI again.",
   "landing.openAccounts": "Open your accounts",
-  "landing.connected": "{service} is connected. Synap AI can use it now.",
-  "landing.connectedNoAsk": "{service} is connected.",
+  "landing.connected":
+    "{service} is connected. Go back to Synap AI to continue.",
+  "landing.connectedClose":
+    "{service} is connected. You can close this tab and go back to Synap AI.",
+  "landing.closeTab": "You can close this tab and go back to Synap AI.",
   "landing.back": "Back to Synap AI",
   "landing.backPlain": "Back",
   "landing.needsApproval": "Adding {service} needs your OK first.",
   "landing.needsApprovalWhy":
     "Approve it below, fill in what it asks for, and {service} is connected on the same card.",
+  "landing.needsApprovalMember":
+    "A pod admin has to OK adding {service} first. You can connect it here once they do.",
   "landing.declined":
     "Adding {service} was declined, so there is nothing to connect.",
+  "landing.declinedNext": "Ask Synap AI for another way, or ask a pod admin.",
   "landing.seeRequest": "See the request",
 };
 
@@ -124,20 +131,28 @@ export const fr: Catalog<typeof en> = {
   "attention.noTotp":
     "{n, plural, one {# connexion} other {# connexions}} sans validation en deux étapes.",
   "landing.title": "Connecter {service}",
+  "landing.titleConnected": "{service}",
   "landing.titleNone": "Connecter un compte",
   "landing.noService": "Ce lien n’indique pas quel compte connecter.",
   "landing.noServiceWhy":
     "Ouvrez vos comptes pour en choisir un, ou redemandez à Synap AI.",
   "landing.openAccounts": "Ouvrir vos comptes",
-  "landing.connected": "{service} est connecté. Synap AI peut l’utiliser.",
-  "landing.connectedNoAsk": "{service} est connecté.",
+  "landing.connected":
+    "{service} est connecté. Revenez à Synap AI pour continuer.",
+  "landing.connectedClose":
+    "{service} est connecté. Vous pouvez fermer cet onglet et revenir à Synap AI.",
+  "landing.closeTab": "Vous pouvez fermer cet onglet et revenir à Synap AI.",
   "landing.back": "Retour à Synap AI",
   "landing.backPlain": "Retour",
   "landing.needsApproval": "Ajouter {service} demande votre accord.",
   "landing.needsApprovalWhy":
     "Approuvez ci-dessous, renseignez ce qui est demandé, et {service} est connecté sur la même carte.",
+  "landing.needsApprovalMember":
+    "Un admin du pod doit d’abord accepter l’ajout de {service}. Vous pourrez ensuite le connecter ici.",
   "landing.declined":
     "L’ajout de {service} a été refusé : il n’y a rien à connecter.",
+  "landing.declinedNext":
+    "Demandez une autre solution à Synap AI, ou à un admin du pod.",
   "landing.seeRequest": "Voir la demande",
 };
 

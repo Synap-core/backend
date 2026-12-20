@@ -12,7 +12,11 @@
  *
  * `state.providers` is `connectors.providers`' answer (undefined = still
  * reading), `state.failed` a failed read; `state.sessionCalls` and
- * `state.disconnectCalls` record what the page sent.
+ * `state.disconnectCalls` record what the page sent. Optional answers (a
+ * call is only answered when one is set, so a test that never sets them
+ * sees a call that never returns): `sessionAnswer` (the pod hands a sign-in
+ * link), `sessionRefusal` / `disconnectRefusal` (the pod refuses, with its
+ * own English and a code).
  */
 
 export interface ConnectorsDoubleState {
@@ -20,6 +24,20 @@ export interface ConnectorsDoubleState {
   failed?: boolean;
   sessionCalls: unknown[];
   disconnectCalls: unknown[];
+  sessionAnswer?: { connectLink: string };
+  sessionRefusal?: DoubleRefusal;
+  disconnectRefusal?: DoubleRefusal;
+}
+
+/** A tRPC refusal as a page's `onError` receives it. */
+export interface DoubleRefusal {
+  message: string;
+  data: { code: string };
+}
+
+interface MutateOpts<T> {
+  onSuccess?: (data: T) => void;
+  onError?: (err: DoubleRefusal) => void;
 }
 
 export function connectorsDoubleState(): ConnectorsDoubleState {
@@ -51,13 +69,25 @@ export function connectorsTrpcDouble(
     },
     session: {
       useMutation: () => ({
-        mutate: (input: unknown) => read().sessionCalls.push(input),
+        mutate: (
+          input: unknown,
+          opts?: MutateOpts<{ connectLink: string }>
+        ) => {
+          const state = read();
+          state.sessionCalls.push(input);
+          if (state.sessionRefusal) opts?.onError?.(state.sessionRefusal);
+          else if (state.sessionAnswer) opts?.onSuccess?.(state.sessionAnswer);
+        },
         isPending: false,
       }),
     },
     disconnect: {
       useMutation: () => ({
-        mutate: (input: unknown) => read().disconnectCalls.push(input),
+        mutate: (input: unknown, opts?: MutateOpts<{ success: true }>) => {
+          const state = read();
+          state.disconnectCalls.push(input);
+          if (state.disconnectRefusal) opts?.onError?.(state.disconnectRefusal);
+        },
         isPending: false,
       }),
     },

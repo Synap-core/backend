@@ -30,7 +30,6 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
-import { readableError } from "../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { ConfirmModal } from "../../(admin)/components/confirm-modal";
 import {
@@ -43,8 +42,11 @@ import {
   CONNECT_WAIT_IDLE,
   connectActionOf,
   connectWaitReducer,
+  disconnectRefusalOf,
   disconnectableId,
+  findProviderRow,
   providerConnectView,
+  startRefusalOf,
   type CardConnectionState,
   type ConnectWait,
   type ProviderConnectView,
@@ -58,7 +60,7 @@ export interface ProviderConnect {
   service: string;
   view: ProviderConnectView;
   wait: ConnectWait;
-  /** Why the last start failed, in the pod's words when readable. */
+  /** Why the last start failed, in the catalog's words (by the pod's code). */
   startError: string | null;
   connect: () => void;
   stopWaiting: () => void;
@@ -100,7 +102,12 @@ export function useStartSignIn() {
   function start(
     input: { providerId: string; answerFor?: ConnectAnswerFor },
     on: {
-      opened: (p: { link: string; blocked: boolean }) => void;
+      /** `tab`: the sign-in tab, for the wait to notice it closed. */
+      opened: (p: {
+        link: string;
+        blocked: boolean;
+        tab: SignInTab | null;
+      }) => void;
       /** The pod answered with no web address to open. */
       noLink: () => void;
       /** The pod refused: its tRPC error (`message`, `data.code`). */
@@ -118,7 +125,7 @@ export function useStartSignIn() {
       {
         onSuccess: (data) => {
           const pointed = pointSignInTab(tab, data.connectLink);
-          if (pointed.ok) on.opened(pointed);
+          if (pointed.ok) on.opened({ ...pointed, tab });
           else on.noLink();
         },
         onError: (err) => {
@@ -164,6 +171,8 @@ export function useProviderConnect(
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
   const onChange = useRef(options.onChange);
   onChange.current = options.onChange;
+  /** The sign-in tab this page opened, read by the wait (`closed`). */
+  const signInTab = useRef<SignInTab | null>(null);
   const service = providerId ? resolveServiceName(providerId) : "";
 
   useEffect(() => {
@@ -188,14 +197,19 @@ export function useProviderConnect(
       if (stopped) return;
       // A failed re-read decides nothing but the wait's age: it ticks as not
       // connected, so a read that keeps failing still ends the wait in time.
-      const row = again.error
-        ? undefined
-        : again.data?.providers.find((p) => p.id === providerId);
+      const row =
+        again.error || !again.data
+          ? undefined
+          : findProviderRow(again.data.providers, providerId);
       dispatch({
         type: "tick",
         now: Date.now(),
         connected: Boolean(row?.connected),
         connectionId: row?.connectionId ?? null,
+        // Connected at the broker, its install waiting on an approval: the
+        // sign-in is done (the pod reads this row `connected: false`).
+        pendingInstall: (row?.pendingInstall?.proposalIds.length ?? 0) > 0,
+        tabClosed: signInTab.current?.closed === true,
       });
       timer = setTimeout(() => void tick(), CONNECT_POLL_MS);
     };
@@ -226,6 +240,12 @@ export function useProviderConnect(
     cardState: options.cardState ?? null,
   });
   const connectionId = disconnectableId(view);
+  // The row the pod lists for this service: its key is what the broker
+  // starts a sign-in for (`gmail` asked, `google-mail` listed).
+  const rowId =
+    (providers.data
+      ? findProviderRow(providers.data.providers, providerId)?.id
+      : undefined) ?? providerId;
 
   function connect() {
     if (!providerId || wait.phase === "starting" || wait.phase === "waiting")
@@ -234,13 +254,15 @@ export function useProviderConnect(
     const reconnect = view.kind === "reconnect";
     const baseline = reconnect ? view.connectionId : null;
     dispatch({ type: "start" });
+    signInTab.current = null;
     signIn.start(
       {
-        providerId,
+        providerId: rowId,
         ...(options.answerFor ? { answerFor: options.answerFor } : {}),
       },
       {
-        opened: ({ link, blocked }) =>
+        opened: ({ link, blocked, tab }) => {
+          signInTab.current = blocked ? null : tab;
           dispatch({
             type: "started",
             now: Date.now(),
@@ -248,7 +270,8 @@ export function useProviderConnect(
             blocked,
             reconnect,
             baseline,
-          }),
+          });
+        },
         noLink: () => {
           dispatch({ type: "start_failed" });
           setStartError(t("start.failed", { service }));
@@ -256,10 +279,12 @@ export function useProviderConnect(
         refused: (err) => {
           dispatch({ type: "start_failed" });
           if (redirectToLoginIfUnauthorized(err)) return;
-          // The pod's own sentence: "No connection broker is configured on
-          // this pod.", a plan's connector limit, an unready integration.
+          // The pod's code, never its English (i18n.md §8): a plan's limit,
+          // nothing set up to connect through, an ask that no longer holds.
           setStartError(
-            readableError(err.message) ?? t("start.failed", { service })
+            t(startRefusalOf(err.data?.code, Boolean(options.answerFor)), {
+              service,
+            })
           );
         },
       }
@@ -280,9 +305,10 @@ export function useProviderConnect(
         onError: (err) => {
           setConfirming(false);
           if (redirectToLoginIfUnauthorized(err)) return;
-          setDisconnectError(
-            readableError(err.message) ?? t("disconnect.failed")
-          );
+          const reason = disconnectRefusalOf(err.data?.code);
+          setDisconnectError(t(reason, { service }));
+          // Already gone: read the account again, so the page shows it so.
+          if (reason === "disconnect.gone") void providers.refetch();
         },
       }
     );
@@ -325,17 +351,21 @@ export function useProviderConnect(
  */
 export function ConnectProviderButton({
   connect,
+  size = "sm",
 }: {
   connect: ProviderConnect;
+  /** `md` where it is the page's one primary action (44px, beside Back). */
+  size?: "sm" | "md";
 }) {
   const t = connectT();
   const action = connectActionOf(connect.view);
   if (!action) return null;
   return (
     <Button
-      size="sm"
+      size={size}
       color="primary"
       radius="md"
+      className={size === "md" ? "min-h-11 self-start" : undefined}
       data-connect-provider={connect.providerId}
       isLoading={connect.wait.phase === "starting"}
       onPress={connect.connect}
@@ -387,10 +417,16 @@ export function ProviderConnectSection({
   connect,
   withAction = false,
   viewerIsPodAdmin = false,
+  withHeading = true,
+  actionSize = "sm",
 }: {
   connect: ProviderConnect;
   withAction?: boolean;
   viewerIsPodAdmin?: boolean;
+  /** False where the page's own title already names the account. */
+  withHeading?: boolean;
+  /** The Connect button's size (`md` where it is the page's primary). */
+  actionSize?: "sm" | "md";
 }) {
   const t = connectT();
   const { view, service } = connect;
@@ -402,15 +438,20 @@ export function ProviderConnectSection({
       aria-busy={view.kind === "loading" ? true : undefined}
       className="flex flex-col gap-2"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[13px] font-medium text-foreground">
-          {t("title")}
-        </h2>
-        {mark && <StatusPill kind={mark.kind} label={mark.label} />}
-      </div>
+      {(withHeading || mark) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {withHeading && (
+            <h2 className="text-[13px] font-medium text-foreground">
+              {t("title")}
+            </h2>
+          )}
+          {mark && <StatusPill kind={mark.kind} label={mark.label} />}
+        </div>
+      )}
       <SectionBody
         connect={connect}
         withAction={withAction}
+        actionSize={actionSize}
         viewerIsPodAdmin={viewerIsPodAdmin}
       />
       {connect.startError && view.kind !== "waiting" && (
@@ -423,6 +464,13 @@ export function ProviderConnectSection({
         view.kind !== "connected" && (
           <p className={WHY} role="status">
             {t("note.expired", { service })}
+          </p>
+        )}
+      {connect.wait.phase === "idle" &&
+        connect.wait.note === "closed" &&
+        view.kind !== "connected" && (
+          <p className={WHY} role="status">
+            {t("note.closed", { service })}
           </p>
         )}
       {connect.disconnect.error && (
@@ -446,16 +494,18 @@ export function ProviderConnectSection({
 function SectionBody({
   connect,
   withAction,
+  actionSize,
   viewerIsPodAdmin,
 }: {
   connect: ProviderConnect;
   withAction: boolean;
+  actionSize: "sm" | "md";
   viewerIsPodAdmin: boolean;
 }) {
   const t = connectT();
   const { view, service } = connect;
   const button = withAction ? (
-    <ConnectProviderButton connect={connect} />
+    <ConnectProviderButton connect={connect} size={actionSize} />
   ) : null;
   const disconnect = connect.disconnect.connectionId ? (
     <Button
@@ -547,10 +597,14 @@ function SectionBody({
                 <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
               </a>
             )}
+            {/* The Connect button that was pressed is gone: focus lands
+                here, not on the page body (S7). */}
             <Button
               size="sm"
               variant="flat"
               radius="md"
+              autoFocus
+              data-connect-stop=""
               onPress={connect.stopWaiting}
             >
               {t(view.reconnect ? "waiting.done" : "waiting.stop")}

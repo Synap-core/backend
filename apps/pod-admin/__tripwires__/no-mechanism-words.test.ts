@@ -8,8 +8,10 @@
  *
  * And the words of the one Connect surface (Accounts, its landing, the
  * account section, the new-secret field) never name the plumbing: no
- * "token", "connector", "integration" (en) or "jeton", "connecteur",
- * "intégration" (fr) in their catalogs.
+ * "token", "connector", "integration", "broker", "Nango", "control plane"
+ * (en) or "jeton", "connecteur", "intégration", "intermédiaire" (fr) in
+ * their catalogs. A catalog KEY may name it (`noBroker.mark`: one word,
+ * no boundary inside it); the words people read may not.
  *
  * The scanned set is DERIVED: every non-test source file of the app.
  */
@@ -51,7 +53,7 @@ const CONNECT_CATALOGS = [
   "app/_lib/secret/copy.ts",
 ];
 const PLUMBING =
-  /\b(tokens?|connectors?|integrations?|jetons?|connecteurs?|intégrations?)\b/i;
+  /\b(tokens?|connectors?|integrations?|brokers?|nango|control[ -]plane|jetons?|connecteurs?|intégrations?|intermédiaires?)\b/i;
 
 describe("no mechanism words in what people read", () => {
   const files = sourceFiles().map((f) => relative(APP_ROOT, f));
@@ -82,5 +84,24 @@ describe("no mechanism words in what people read", () => {
         )
     );
     expect(strays).toEqual([]);
+  });
+
+  it("the plumbing pattern catches each word it names (non-vacuity)", () => {
+    for (const said of [
+      "No connection broker is configured on this pod.",
+      "your own broker key (a Nango key, for example)",
+      "the Synap control plane",
+      "Aucun intermédiaire de connexion",
+      "a connector",
+      "une intégration",
+    ]) {
+      expect(PLUMBING.test(said), said).toBe(true);
+    }
+    for (const fine of [
+      '"noBroker.mark": "Not set up",',
+      "Accounts can’t be connected here yet.",
+    ]) {
+      expect(PLUMBING.test(fine), fine).toBe(false);
+    }
   });
 });

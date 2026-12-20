@@ -20,9 +20,8 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../../lib/trpc", async () => {
-  const { connectorsTrpcDouble } = await import(
-    "../../../_lib/connect/__tests__/trpc-double"
-  );
+  const { connectorsTrpcDouble } =
+    await import("../../../_lib/connect/__tests__/trpc-double");
   return {
     trpc: {
       useUtils: () => ({}),
@@ -82,13 +81,20 @@ const PROPOSAL = "6f1c2a3b-0000-4000-8000-000000000002";
 
 const params = (over: Partial<LandingParams> = {}): LandingParams => ({
   service: "google-mail",
+  askId: ASK.sessionId,
   ask: ASK,
   proposalId: null,
-  returnTo: "/chat/1",
+  returnTo: null,
   ...over,
 });
+/** Opened from Accounts: no ask. */
+const fromAccounts = (over: Partial<LandingParams> = {}) =>
+  params({ askId: null, ask: null, returnTo: "/accounts", ...over });
 
-const providers = (connected: boolean) => ({
+const providers = (
+  connected: boolean,
+  pendingInstall: { proposalIds: string[] } | null = null
+) => ({
   configured: true,
   nangoStatus: "ok",
   tier: "local",
@@ -99,13 +105,18 @@ const providers = (connected: boolean) => ({
       provider: "google-mail",
       displayName: "Gmail",
       connected,
-      ...(connected ? { connectionId: "c1" } : {}),
+      ...(connected || pendingInstall ? { connectionId: "c1" } : {}),
+      pendingInstall,
     },
   ],
 });
 
-const render = (p: LandingParams) =>
-  renderToStaticMarkup(<AccountsConnect params={p} />);
+const render = (p: LandingParams, viewerIsPodAdmin = true) =>
+  renderToStaticMarkup(
+    <AccountsConnect params={p} viewerIsPodAdmin={viewerIsPodAdmin} />
+  );
+const title = (html: string) =>
+  text(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html)?.[1] ?? "").trim();
 const landing = (html: string) =>
   /data-accounts-landing="([a-z_]+)"/.exec(html)?.[1];
 const text = (html: string) =>
@@ -130,17 +141,40 @@ describe("the Accounts landing, per state", () => {
     expect(h.pushed).toEqual(["/accounts"]);
   });
 
-  it("connected: says Synap AI can use it, and Back returns where the ask came from", () => {
+  it("connected, from Synap AI's link (ask, no return): says to go back to Synap AI, no Back into a 404 (M2)", () => {
     h.state.providers = providers(true);
     const html = render(params());
     expect(landing(html)).toBe("connected");
     expect(text(html)).toContain(
-      `${GMAIL} is connected. Synap AI can use it now.`
+      `${GMAIL} is connected. You can close this tab and go back to Synap AI.`
     );
-    const back = h.buttons.get("Back to Synap AI");
-    expect(back, "Back is drawn").toBeTypeOf("function");
-    back!();
-    expect(h.pushed).toEqual(["/chat/1"]);
+    expect(h.buttons.has("Back to Synap AI")).toBe(false);
+    expect(h.buttons.has("Back")).toBe(false);
+    expect(html).not.toContain("data-disconnect-provider");
+    // The title follows the state (S3).
+    expect(title(html)).toBe(GMAIL);
+  });
+
+  it("connected, from Synap AI with a return this console serves: Back to Synap AI goes there", () => {
+    h.state.providers = providers(true);
+    const html = render(params({ returnTo: "/review" }));
+    expect(text(html)).toContain(
+      `${GMAIL} is connected. Go back to Synap AI to continue.`
+    );
+    h.buttons.get("Back to Synap AI")!();
+    expect(h.pushed).toEqual(["/review"]);
+  });
+
+  it("connected, opened from Accounts: the account with Disconnect, and Back (M4)", () => {
+    h.state.providers = providers(true);
+    const html = render(fromAccounts());
+    expect(landing(html)).toBe("connected");
+    expect(html).toContain('data-disconnect-provider="google-mail"');
+    expect(text(html)).toContain(`Your ${GMAIL} account is connected.`);
+    expect(text(html)).not.toContain("go back to Synap AI");
+    expect(h.buttons.has("Disconnect")).toBe(true);
+    h.buttons.get("Back")!();
+    expect(h.pushed).toEqual(["/accounts"]);
   });
 
   it("not connected: the shared connect section, and Connect answers the ask through the pod", () => {
@@ -155,6 +189,32 @@ describe("the Accounts landing, per state", () => {
     expect(h.state.sessionCalls).toEqual([
       { providerId: "google-mail", answerFor: ASK },
     ]);
+  });
+
+  it("signed in, its install waiting (the pod's row, no ?proposal=): that approval inline, never 'waiting' (M1)", () => {
+    h.state.providers = providers(false, { proposalIds: [PROPOSAL] });
+    h.proposal = { status: "pending" };
+    const html = render(params());
+    expect(landing(html)).toBe("needs_approval");
+    expect(html).toContain("data-review-body");
+    expect(html).not.toContain('href="/proposal/');
+    expect(h.buttons.has(`Connect ${GMAIL}`)).toBe(false);
+  });
+
+  it("a member is not told to approve what only a pod admin can (S5)", () => {
+    h.state.providers = providers(false, { proposalIds: [PROPOSAL] });
+    h.proposal = { status: "pending" };
+    const html = render(params(), false);
+    expect(text(html)).toContain(
+      `A pod admin has to OK adding ${GMAIL} first. You can connect it here once they do.`
+    );
+    expect(text(html)).not.toContain("Approve it below");
+  });
+
+  it("Synap AI's `gmail` reads the pod's `google-mail` row", () => {
+    h.state.providers = providers(true);
+    const html = render(fromAccounts({ service: "gmail" }));
+    expect(landing(html)).toBe("connected");
   });
 
   it("an install still to decide: its review inline, and no Connect yet", () => {
@@ -175,11 +235,25 @@ describe("the Accounts landing, per state", () => {
     expect(html).not.toContain("data-review-body");
   });
 
-  it("a declined install offers nothing to connect", () => {
+  it("a declined install offers nothing to connect, and a way on (S6)", () => {
     h.state.providers = providers(false);
     h.proposal = { status: "rejected" };
     const html = render(params({ proposalId: PROPOSAL }));
     expect(landing(html)).toBe("install_declined");
     expect(h.buttons.has(`Connect ${GMAIL}`)).toBe(false);
+    expect(text(html)).toContain(
+      "Ask Synap AI for another way, or ask a pod admin."
+    );
+    expect(text(html)).toContain(
+      "You can close this tab and go back to Synap AI."
+    );
+  });
+
+  it("not connected: Connect is the page's one primary, 44px like Back (S4), under no extra heading (S3)", () => {
+    h.state.providers = providers(false);
+    const html = render(params());
+    const connect = /<button[^>]*data-connect-provider[^>]*>/.exec(html)?.[0];
+    expect(connect).toContain("min-h-11");
+    expect(html).not.toMatch(/<h2[^>]*>Account<\/h2>/);
   });
 });
