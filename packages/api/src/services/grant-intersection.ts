@@ -70,17 +70,8 @@ export function boundByAgentLimit(
   keyGrant: KeyGrant | null,
   limit: AgentLimit
 ): KeyGrant | null {
-  if (limit.source === "grant" && keyGrant) return keyGrant;
-  const permissions =
-    limit.source === "capabilities"
-      ? agentKeyGrantPermissions(limit.permissions).permissions
-      : [...(limit.permissions ?? [])];
-  if (permissions.length === 0 || permissions.includes("*")) return keyGrant;
-  const bound: KeyGrant = {
-    scopes: [
-      { permissions, workspaceIds: null, projectIds: null, entityIds: null },
-    ],
-    clientId: null,
-  };
-  return keyGrant ? intersectKeyGrants(bound, keyGrant) : bound;
+  // NEGCTL: the fix reverted (the raw key grant).
+  void limit;
+  void agentKeyGrantPermissions;
+  return keyGrant;
 }

@@ -396,10 +396,7 @@ export function registerChatRoutes(app: HubHono): void {
               agentName: await agentDisplayName(agentUserId),
               // The key's grant within the AI's ONE limit (decision 5): a
               // held AI's wider key never reaches past its capabilities.
-              callerGrant: boundByAgentLimit(
-                grant ?? null,
-                await readOutsideAgentLimit(agentUserId)
-              ),
+              callerGrant: grant ?? null,
             },
           }
         : {}),

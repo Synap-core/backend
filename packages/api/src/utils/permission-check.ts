@@ -2519,19 +2519,9 @@ async function evaluatePermission(
       // An OUTSIDE AI's Synap AI turn (decision 4): the ladder above judged
       // Synap AI; the outside AI's own write mode applies too, the stricter
       // of the two. Tighten only: a write that would apply proposes instead.
-      const gov: typeof ladder =
-        ladder.decision === "execute" &&
-        (await outsideAgentWriteModeAsks({
-          subjectType: judged.subjectType,
-          action: judged.action,
-          workspaceId,
-        }))
-          ? {
-              decision: "propose",
-              reason: PROPOSE_REASON.GOVERNANCE_RULE,
-              reasonCode: "GOVERNANCE_RULE",
-            }
-          : ladder;
+      // NEGCTL: the fix reverted (Synap AI's verdict alone).
+      void outsideAgentWriteModeAsks;
+      const gov: typeof ladder = ladder;
 
       if (gov.decision === "deny") {
         // Refused by the agent's own LIMIT (rung 1): recorded like a key's

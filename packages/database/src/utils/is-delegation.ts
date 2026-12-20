@@ -193,19 +193,11 @@ export function mintIsDelegationToken(
   }
   // The outside AI itself, for its write mode: as its grant, only on a
   // ceiling-bound turn (nothing else reads it).
-  if (grant.callerAgentUserId && !grant.ceilingRequired)
-    throw new PodIdentityError(
-      "POD_JWT_BAD_REQUEST",
-      "An outside AI is named only on a ceiling-bound turn."
-    );
   return signPodJwt(
     { audience, purpose: IS_DELEGATION_PURPOSE },
     {
       ...(appGrantClaim ?? {}),
       ...(callerGrantClaim ?? {}),
-      ...(grant.callerAgentUserId
-        ? { caller_agent: grant.callerAgentUserId }
-        : {}),
       sub: grant.operatorUserId,
       ...(grant.agentUserId ? { act: { sub: grant.agentUserId } } : {}),
       ...(grant.channelId ? { channel_id: grant.channelId } : {}),

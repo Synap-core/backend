@@ -47,7 +47,6 @@ import {
   runWithDelegatedTurnAgent,
   runWithGrant,
   runWithTurnChannel,
-  runWithTurnCallerAgent,
   clientKeyForApiKey,
   requestConversationId,
   CONVERSATION_HEADER,
@@ -448,9 +447,7 @@ async function authenticateIsDelegation(
           // beside Synap AI's (`outside-agent-write-mode.ts`, decision 4).
           () =>
             runWithTurnChannel(delegation.channelId, () =>
-              runWithTurnCallerAgent(delegation.callerAgentUserId, () =>
-                next()
-              )
+              next()
             )
         )
       )
