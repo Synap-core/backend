@@ -71,6 +71,7 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import type { DevTimelineEvent } from "@synap-core/types/units";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   readSessionTimelines,
   readTimeline,
@@ -666,6 +667,56 @@ describe("readTimeline on PGlite", () => {
     expect(
       events.flatMap((e) => (e.kind === "checks_finished" ? [e.checks.pr] : []))
     ).toEqual([47, 47, 47]);
+  });
+});
+
+describe("a pull request's window opens where its first fact can be", () => {
+  const prFact = (number: number, daysAgo: number, title: string) =>
+    devFact(USER, "dev.pr_opened", -((daysAgo * DAY_MS) / 60_000), {
+      repo: BE,
+      number,
+      url: `https://github.com/${BE}/pull/${number}`,
+      sha: "a".repeat(40),
+      title,
+    });
+  const kindsOf = async (number: number) => {
+    const t = await readTimeline(
+      { kind: "pull_request", ref: { repo: BE, number } },
+      { userId: USER, isHubProtocol: true }
+    );
+    return (t!.events as DevTimelineEvent[]).map((e) => e.kind);
+  };
+
+  it("a PR no session names reads the unanchored lookback: a fact older than it is not shown, a recent one is", async () => {
+    await prFact(48, 100, "too old");
+    await prFact(48, 10, "recent");
+    // Non-vacuity: the recent fact IS read.
+    expect(await kindsOf(48)).toEqual(["pr_opened"]);
+  });
+
+  it("a PR a session names opens from that session's creation less the lead, however old", async () => {
+    const created = new Date(NOW - 120 * DAY_MS);
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, origin, expected_outputs, metadata, started_at, created_at, updated_at)
+       values ($1, $2, 'Old work', 'g', 'active', 'user', $3::jsonb, '{}'::jsonb, $4, $4, $4)`,
+      [
+        randomUUID(),
+        USER,
+        JSON.stringify([
+          {
+            key: "pr-backend-49",
+            kind: "pull_request",
+            label: "backend#49",
+            ref: { url: `https://github.com/${BE}/pull/49` },
+          },
+        ]),
+        created,
+      ]
+    );
+    // 3 days before the session: inside the lead. 30 days before: outside it.
+    await prFact(49, 123, "opened before its session");
+    await prFact(49, 150, "far before");
+    expect(await kindsOf(49)).toEqual(["pr_opened"]);
   });
 });
 

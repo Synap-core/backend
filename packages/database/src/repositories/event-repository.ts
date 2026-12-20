@@ -21,7 +21,13 @@ import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { SynapEventSchema, type SynapEvent } from "@synap-core/core";
 import { reportedModelColumns } from "../utils/request-write-context.js";
+import { getTableName } from "drizzle-orm";
 import { DAY_MS } from "@synap-core/types/time";
+import {
+  EVENTS_EPOCH,
+  readEvents,
+  type EventsRead,
+} from "../events/read-events.js";
 
 /**
  * Event Hook Callback Type
@@ -124,19 +130,6 @@ export interface EventRecord {
   cursorAt?: string;
 }
 
-export interface EventStreamOptions {
-  fromVersion?: number;
-  toVersion?: number;
-  eventTypes?: string[];
-}
-
-export interface UserStreamOptions {
-  days?: number;
-  limit?: number;
-  eventTypes?: string[];
-  subjectTypes?: subjectType[];
-}
-
 // ============================================================================
 // EVENT REPOSITORY
 // ============================================================================
@@ -153,6 +146,32 @@ export const UNGOVERNED_INSTRUMENTATION_EPOCH = new Date(
 );
 
 const visibilityDialect = new PgDialect();
+
+/**
+ * The read door's source and window for a RAW SQL read: the table to select
+ * FROM, and the window's predicate as text whose `$n` placeholders start at
+ * `firstParam` (its values come back in `params`, in order). The columns are
+ * written bare, so the text works against an aliased or a plain `FROM`. A
+ * raw reader names no `events` table itself; it takes both from here.
+ */
+function doorRead(
+  read: EventsRead,
+  firstParam: number
+): { from: string; where: string; params: unknown[] } {
+  const door = readEvents(read, (ev) => ({
+    from: getTableName(ev.from),
+    where: ev.where,
+  }));
+  const compiled = visibilityDialect.sqlToQuery(door.where);
+  return {
+    from: door.from,
+    where: compiled.sql
+      .split('"events".')
+      .join("")
+      .replace(/\$(\d+)/g, (_m, n: string) => `$${Number(n) + firstParam - 1}`),
+    params: [...compiled.params],
+  };
+}
 
 /**
  * A SET of things and sessions an events read is narrowed to, resolved by the
@@ -314,12 +333,15 @@ export class EventRepository {
    * Get event by ID
    */
   async findById(id: string): Promise<EventRecord | null> {
+    // read-guard: a lookup by id alone; its callers (the event stream relay, a subscription's source) hold the id and no instant to bound it by.
+    const door = doorRead({ since: EVENTS_EPOCH }, 2);
     const result = await this.query(
       `
-      SELECT * FROM events
+      SELECT * FROM ${door.from}
       WHERE id = $1
+      AND ${door.where}
     `,
-      [id]
+      [id, ...door.params]
     );
 
     if (result.rows.length === 0) {
@@ -592,104 +614,6 @@ export class EventRepository {
   }
 
   /**
-   * Get all events for an aggregate (event replay)
-   */
-  async getAggregateStream(
-    subjectId: string,
-    options: EventStreamOptions = {}
-  ): Promise<EventRecord[]> {
-    const {
-      fromVersion: _fromVersion,
-      toVersion: _toVersion,
-      eventTypes,
-    } = options;
-
-    let query = `
-      SELECT * FROM events
-      WHERE subject_id = $1
-    `;
-
-    const params: unknown[] = [subjectId];
-    let paramIndex = 2;
-
-    /* Version filtering temporarily disabled for simplified schema
-    if (toVersion !== undefined) {
-      query += ` AND version <= $${paramIndex}`;
-      params.push(toVersion);
-      paramIndex++;
-    }
-    */
-
-    if (eventTypes && eventTypes.length > 0) {
-      query += ` AND type = ANY($${paramIndex})`;
-      params.push(eventTypes);
-      paramIndex++;
-    }
-
-    query += ` ORDER BY timestamp ASC`;
-
-    const result = await this.query(query, params);
-    return result.rows.map((row) => this.mapRow(row));
-  }
-
-  /**
-   * Get current version of aggregate (for optimistic locking)
-   */
-  async getAggregateVersion(subjectId: string): Promise<number | null> {
-    // Simplified version check using counting since we don't have version column in events table
-    const result = await this.query(
-      `
-      SELECT COUNT(*) as version
-      FROM events
-      WHERE subject_id = $1
-    `,
-      [subjectId]
-    );
-
-    return parseInt(result.rows[0]?.version) || null;
-  }
-
-  /**
-   * Get events by user (time range)
-   */
-  async getUserStream(
-    userId: string,
-    options: UserStreamOptions = {}
-  ): Promise<EventRecord[]> {
-    const { days = 7, limit = 1000, eventTypes, subjectTypes } = options;
-
-    let query = `
-      SELECT * FROM events
-      WHERE user_id = $1
-      AND timestamp >= $2::timestamptz
-    `;
-
-    // A constant instant, never the clock: `events` is a hypertable, and a
-    // `now()` bound plans every chunk (rule read-performance).
-    const since = new Date(Date.now() - Number(days) * DAY_MS).toISOString();
-    const params: unknown[] = [userId, since];
-    let paramIndex = 3;
-
-    if (eventTypes && eventTypes.length > 0) {
-      query += ` AND type = ANY($${paramIndex})`;
-      params.push(eventTypes);
-      paramIndex++;
-    }
-
-    if (subjectTypes && subjectTypes.length > 0) {
-      query += ` AND subject_type = ANY($${paramIndex})`;
-      params.push(subjectTypes);
-      paramIndex++;
-    }
-
-    query += ` ORDER BY timestamp DESC LIMIT $${paramIndex}`;
-    params.push(limit);
-
-    const result = await this.query(query, params);
-    return result.rows.map((row) => this.mapRow(row));
-  }
-
-  /**
    * Get events by correlation ID (workflow tracking).
    *
    * SECURITY: `correlation_id` is NOT unique per user — a single correlation id
@@ -704,6 +628,8 @@ export class EventRepository {
     // Select only the columns mapRow consumes (not SELECT * over a wide
     // JSONB-heavy hypertable) and cap the result so a pathological correlation
     // fan-out can't materialize an unbounded set.
+    // read-guard: its callers (the event trace, a subscription's chain) hold the anchor event, not yet passed here; until they hand its instant over this reads the whole log of the correlation.
+    const door = doorRead({ since: EVENTS_EPOCH }, 3);
     const result = await this.query(
       `
       SELECT id, timestamp, subject_id, subject_type, type, user_id,
@@ -711,13 +637,14 @@ export class EventRepository {
              is_agent, agent_user_id, agent_type, model, provider, cost_usd,
              tokens_in, tokens_out, tokens_total, latency_ms, tool_count,
              run_status, finish_reason, workspace_id
-      FROM events
+      FROM ${door.from}
       WHERE correlation_id = $1
       AND user_id = $2
+      AND ${door.where}
       ORDER BY timestamp ASC
       LIMIT 1000
     `,
-      [correlationId, userId]
+      [correlationId, userId, ...door.params]
     );
 
     return result.rows.map((row) => this.mapRow(row));
@@ -764,6 +691,7 @@ export class EventRepository {
     // JSONB-heavy hypertable). correlation_id is uuid[]; postgres.js casts the
     // string[] param via ::uuid[] so non-uuid ids are rejected loudly rather
     // than silently mismatching.
+    const door = doorRead({ since }, 4);
     const result = await this.query(
       `
       SELECT id, timestamp, subject_id, subject_type, type, user_id,
@@ -771,34 +699,14 @@ export class EventRepository {
              is_agent, agent_user_id, agent_type, model, provider, cost_usd,
              tokens_in, tokens_out, tokens_total, latency_ms, tool_count,
              run_status, finish_reason, workspace_id
-      FROM events
+      FROM ${door.from}
       WHERE correlation_id = ANY($1::uuid[])
       AND user_id = $2
-      AND timestamp >= $3
+      AND ${door.where}
       ORDER BY timestamp ASC
-      LIMIT $4
+      LIMIT $3
     `,
-      [correlationIds, userId, since.toISOString(), limit]
-    );
-
-    return result.rows.map((row) => this.mapRow(row));
-  }
-
-  /**
-   * Get events by event type (for debugging/analytics)
-   */
-  async getEventsByType(
-    eventType: string,
-    limit: number = 100
-  ): Promise<EventRecord[]> {
-    const result = await this.query(
-      `
-      SELECT * FROM events
-      WHERE type = $1
-      ORDER BY timestamp DESC
-      LIMIT $2
-    `,
-      [eventType, limit]
+      [correlationIds, userId, limit, ...door.params]
     );
 
     return result.rows.map((row) => this.mapRow(row));
@@ -987,10 +895,20 @@ export class EventRepository {
     if (filters.lean && !filters.fromDate) {
       throw new Error("searchEvents: a lean read needs fromDate (a window)");
     }
-    // read-guard: a lean read always carries `timestamp >= fromDate` (thrown above when it does not); the bound is appended at run time, where a static scan cannot see it.
-    const leanSelect = `SELECT ${LEAN_EVENT_COLUMNS} FROM events`;
+    // The window is the caller's `fromDate` (a lean read always has one,
+    // thrown above when it does not). Its predicate is numbered where it is
+    // appended below, so the door is read once per use, with its source.
+    const door = (firstParam: number) =>
+      doorRead(
+        {
+          // read-guard: a caller that asks for no `fromDate` asks for all history (the audit trail's "all time"); the routers that call this pass a window where they can.
+          since: filters.fromDate ?? EVENTS_EPOCH,
+        },
+        firstParam
+      );
+    const leanSelect = `SELECT ${LEAN_EVENT_COLUMNS} FROM ${door(1).from}`;
     const opened = openEventsWhere(
-      filters.lean ? leanSelect : "SELECT * FROM events",
+      filters.lean ? leanSelect : `SELECT * FROM ${door(1).from}`,
       filters.visibleWhere
     );
     let query = opened.query;
@@ -1182,10 +1100,11 @@ export class EventRepository {
       paramIndex++;
     }
 
-    if (filters.fromDate) {
-      query += ` AND timestamp >= $${paramIndex}`;
-      params.push(filters.fromDate.toISOString());
-      paramIndex++;
+    {
+      const window = door(paramIndex);
+      query += ` AND ${window.where}`;
+      params.push(...window.params);
+      paramIndex += window.params.length;
     }
 
     if (filters.toDate) {
@@ -1282,18 +1201,21 @@ export class EventRepository {
     limit?: number;
     cursor?: Date;
   }): Promise<EventRecord[]> {
+    // read-guard: a newest-first keyset page (order by timestamp desc, limit) has no honest lower bound of its own: the cursor is an upper bound only, and the read stops after one page.
+    const door = doorRead({ since: EVENTS_EPOCH }, 2);
     let query = `
       SELECT id, timestamp, subject_id, subject_type, type, user_id,
              data, metadata, source, correlation_id,
              is_agent, agent_user_id, agent_type, model, provider, cost_usd,
              tokens_in, tokens_out, tokens_total, latency_ms, tool_count,
              run_status, finish_reason, workspace_id
-      FROM events
+      FROM ${door.from}
       WHERE type = 'agentRun.create.completed'
       AND user_id = $1
+      AND ${door.where}
     `;
-    const params: unknown[] = [filters.userId];
-    let paramIndex = 2;
+    const params: unknown[] = [filters.userId, ...door.params];
+    let paramIndex = 2 + door.params.length;
 
     if (filters.workspaceId) {
       // Real column (0223) with JSONB fallback for un-backfilled rows.
@@ -1366,6 +1288,24 @@ export class EventRepository {
       wsClause = ` AND COALESCE(workspace_id, data->>'workspaceId') = $${params.length}`;
     }
 
+    // The window's lower bound as a constant instant: the first UTC day of
+    // the series, one day earlier still, so the clock the database reads
+    // (`now()` in the predicate below, which stays the authority) can never
+    // be ahead of this one and cut a day.
+    const windowClock = filters.now ?? new Date();
+    const seriesStart =
+      Date.UTC(
+        windowClock.getUTCFullYear(),
+        windowClock.getUTCMonth(),
+        windowClock.getUTCDate()
+      ) -
+      (filters.days - 1) * DAY_MS;
+    const door = doorRead(
+      { since: new Date(seriesStart - DAY_MS) },
+      params.length + 1
+    );
+    params.push(...door.params);
+
     // The UTC calendar day of each run. Repeated verbatim in GROUPING() and in
     // the GROUPING SETS list — Postgres matches grouping expressions
     // syntactically, so these three must stay identical.
@@ -1382,9 +1322,10 @@ export class EventRepository {
         COUNT(*) FILTER (WHERE run_status = 'failed') AS failed_count,
         COUNT(*) FILTER (WHERE cost_usd IS NOT NULL)  AS costed_run_count,
         COUNT(*) FILTER (WHERE cost_usd IS NULL)      AS uncosted_run_count
-      FROM events
+      FROM ${door.from}
       WHERE type = 'agentRun.create.completed'
         AND user_id = $1
+        AND ${door.where}
         AND timestamp >= ((date_trunc('day', now() AT TIME ZONE 'UTC')
                            - make_interval(days => $2::int - 1)) AT TIME ZONE 'UTC')${wsClause}
       GROUP BY GROUPING SETS ((${DAY}), ())
@@ -1413,8 +1354,16 @@ export class EventRepository {
       visibleWhere?: SQL;
     } = {}
   ): Promise<number> {
+    const door = (firstParam: number) =>
+      doorRead(
+        {
+          // read-guard: a caller that asks for no `fromDate` counts all history (the audit trail's total); the routers that call this pass a window where they can.
+          since: filters.fromDate ?? EVENTS_EPOCH,
+        },
+        firstParam
+      );
     const opened = openEventsWhere(
-      "SELECT COUNT(*) as count FROM events",
+      `SELECT COUNT(*) as count FROM ${door(1).from}`,
       filters.visibleWhere
     );
     let query = opened.query;
@@ -1446,10 +1395,11 @@ export class EventRepository {
       paramIndex++;
     }
 
-    if (filters.fromDate) {
-      query += ` AND timestamp >= $${paramIndex}`;
-      params.push(filters.fromDate.toISOString());
-      paramIndex++;
+    {
+      const window = door(paramIndex);
+      query += ` AND ${window.where}`;
+      params.push(...window.params);
+      paramIndex += window.params.length;
     }
 
     if (filters.toDate) {
@@ -1490,9 +1440,14 @@ export class EventRepository {
       params.push(value);
       return `$${params.length}`;
     };
+    // The window `[fromDate, toDate)` is the caller's, both required.
+    const window = doorRead(
+      { since: filters.fromDate, until: filters.toDate },
+      params.length + 1
+    );
+    params.push(...window.params);
     let where = `user_id = ${p(filters.userId)}
-      AND timestamp >= ${p(filters.fromDate.toISOString())}
-      AND timestamp < ${p(filters.toDate.toISOString())}`;
+      AND ${window.where}`;
     if (filters.workspaceId) {
       // Real column (0223) with JSONB fallback for un-backfilled rows.
       where += ` AND COALESCE(workspace_id, data->>'workspaceId') = ${p(filters.workspaceId)}`;
@@ -1510,10 +1465,9 @@ export class EventRepository {
       const slug = p(filters.profileSlug);
       where += ` AND (${profileSlugOfSql("data")} = ${slug} OR ${profileSlugOfSql("metadata")} = ${slug})`;
     }
-    // read-guard: the WHERE above always carries `timestamp >= fromDate AND timestamp < toDate` (both required); it is spliced in as text, where a static scan cannot see it.
     const statement = `SELECT (date_trunc($1, timestamp AT TIME ZONE $2) AT TIME ZONE $2) AS bucket,
               count(*)::int AS count
-       FROM events
+       FROM ${window.from}
        WHERE ${where}
        GROUP BY 1
        ORDER BY 1`;
@@ -1579,6 +1533,11 @@ export class EventRepository {
     const p: unknown[] = [params.userId];
     let paramIndex = 2;
 
+    // The window is the week: the widest of the two bounds it counts.
+    const door = doorRead({ since: params.weekSince }, 2);
+    p.push(...door.params);
+    paramIndex += door.params.length;
+
     // 3-state workspace clamp (mirrors searchEvents' COALESCE resolution).
     let wsClause = "";
     if (typeof params.workspaceId === "string") {
@@ -1624,7 +1583,7 @@ export class EventRepository {
       AND correlation_id IS NOT NULL
       AND EXISTS (
         SELECT 1 FROM proposals prop
-        WHERE prop.correlation_id = e.correlation_id
+        WHERE prop.correlation_id = ${door.from}.correlation_id
           AND prop.status = 'pending'
       )
     )`;
@@ -1639,9 +1598,9 @@ export class EventRepository {
         count(*) FILTER (WHERE ${week} AND ${AGENT})     AS week_agents,
         count(*) FILTER (WHERE ${week} AND ${EXTERNAL})  AS week_left,
         count(*) FILTER (WHERE ${week} AND ${FAILED})    AS week_look
-      FROM events e
+      FROM ${door.from}
       WHERE user_id = $1${wsClause}
-        AND ${week}
+        AND ${door.where}
         AND ${notPending}
     `;
 
