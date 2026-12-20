@@ -52,6 +52,7 @@ export interface SpaceNavShape {
 /** The pod's sections a scope's sidebar opens, filtered to the scope. */
 export const SPACE_NAV_SECTIONS = [
   "views",
+  "pages",
   "buildingBlocks",
   "data",
   "engine",
@@ -94,7 +95,7 @@ export interface SpaceNav {
   home: SpaceNavRow;
   /** Groups drawn between Home and the sections (a project's goals and spaces). */
   before: SpaceNavGroup[];
-  /** Views, Building blocks, Data, Engine, in that order. */
+  /** Views, Pages, Building blocks, Data, Engine, in that order. */
   sections: SpaceNavRow[];
   /** Groups drawn after the sections (a space's chats). */
   after: SpaceNavGroup[];

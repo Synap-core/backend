@@ -104,7 +104,7 @@ describe("the shell's side nav", () => {
 });
 
 describe("the scope's sidebar, by state", () => {
-  it("ready, a space: back to the pod, the name, Home, Views, Building blocks, Data, Engine, its chats, Settings", () => {
+  it("ready, a space: back to the pod, the name, Home, Views, Pages, Building blocks, Data, Engine, its chats, Settings", () => {
     at.path = `/workspaces/${WS}`;
     at.search = "";
     const html = draw(
@@ -115,6 +115,7 @@ describe("the scope's sidebar, by state", () => {
       "Sales",
       en["scope.row.home"],
       shell["nav.section.views"],
+      shell["nav.section.pages"],
       shell["nav.section.buildingBlocks"],
       shell["nav.section.data"],
       shell["nav.section.engine"],

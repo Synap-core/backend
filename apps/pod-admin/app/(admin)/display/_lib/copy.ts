@@ -49,8 +49,6 @@ export const en = {
   "console.tryAgain": "Try again",
   "console.clearFilters": "Clear filters",
   "preview.failed": "Couldn’t read this cell",
-  "preview.notHere": "No small preview",
-  "preview.nothing": "Nothing to show",
   "console.openPage": "Open as its own page",
   "state.empty.title": "Nothing to show here",
   "state.empty.body":
@@ -108,8 +106,6 @@ export const fr: Catalog<typeof en> = {
   "console.tryAgain": "Réessayer",
   "console.clearFilters": "Effacer les filtres",
   "preview.failed": "Impossible de lire cette cellule",
-  "preview.notHere": "Pas de petit aperçu",
-  "preview.nothing": "Rien à afficher",
   "console.openPage": "Ouvrir sur sa propre page",
   "state.empty.title": "Rien à afficher ici",
   "state.empty.body":

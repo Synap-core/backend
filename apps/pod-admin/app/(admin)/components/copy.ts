@@ -23,6 +23,7 @@ export const en = {
   "nav.group.running": "Running the pod",
   "nav.section.home": "Home",
   "nav.section.views": "Views",
+  "nav.section.pages": "Pages",
   "nav.section.buildingBlocks": "Building blocks",
   "nav.section.data": "Data",
   "nav.section.engine": "Engine",
@@ -103,7 +104,6 @@ export const en = {
   "user.signOutFailed.hint":
     "The pod didn’t confirm. You’re still signed in. Try again.",
   retry: "Retry",
-  "preview.none": "No preview",
   "listSearch.rules": "Search automations…",
   "rules.anyProcess": "In a process or not",
   "rules.outside": "Outside a process",
@@ -139,6 +139,7 @@ export const fr: Catalog<typeof en> = {
   "nav.group.running": "Faire tourner le pod",
   "nav.section.home": "Accueil",
   "nav.section.views": "Vues",
+  "nav.section.pages": "Pages",
   "nav.section.buildingBlocks": "Briques",
   "nav.section.data": "Données",
   "nav.section.engine": "Moteur",
@@ -221,7 +222,6 @@ export const fr: Catalog<typeof en> = {
   "user.signOutFailed.hint":
     "Le pod n’a pas confirmé. Vous êtes toujours connecté. Réessayez.",
   retry: "Réessayer",
-  "preview.none": "Aucun aperçu",
   "listSearch.rules": "Rechercher une automatisation…",
   "rules.anyProcess": "Dans un processus ou non",
   "rules.outside": "Hors de tout processus",

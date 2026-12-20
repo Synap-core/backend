@@ -265,7 +265,6 @@ function DefaultLooksLine({
  */
 export function LookThumb({ row }: { row: KindLookRow }) {
   const t = kindLooksT();
-  const shell = useT(CATALOGS);
   const mark = objectMark(row.slug);
   const box = (body: ReactNode) => (
     <div
@@ -297,11 +296,6 @@ export function LookThumb({ row }: { row: KindLookRow }) {
       cellKey={card.cellKey}
       Icon={mark.Icon}
       color={mark.color}
-      label={
-        card.source === "default" || card.source === null
-          ? t("state.default")
-          : shell("state.app.title")
-      }
       title={row.name}
     />
   );
