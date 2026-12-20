@@ -25,9 +25,10 @@
  * text document named "Untitled document", since the door requires a
  * title; in the chosen space when one is chosen) and opens it. It is drawn
  * only where the person may write: outside every space, or a space where
- * their role writes (`canCreateDocumentIn`). No "HTML
- * artifact" or "From a template" yet: a blank HTML page has nothing to edit
- * it here, and document templates do not exist yet.
+ * their role writes (`canCreateDocumentIn`). No "HTML page" or "From a
+ * template" yet: a blank HTML page has nothing to edit it here, and document
+ * templates do not exist yet. HTML pages are the Pages preset of this same
+ * component (`preset="pages"`, `/pages`).
  *
  * States: loading (a change of filters starts a new list, never showing the
  * old filters' rows), FAILED (Retry, never an empty list), partial (a
@@ -88,6 +89,7 @@ import {
   nextDocumentsCursor,
   type DocumentTypeFilter,
   type DocumentsFilters,
+  type DocumentsPreset,
   type SpacesRead,
 } from "./documents-model";
 
@@ -102,7 +104,20 @@ type DocumentRow = {
   updatedAt: Date | string;
 };
 
-export function DocumentsPage() {
+/**
+ * The ONE collection, two presets (founder, 19-20 Dec 2026): `documents`
+ * lists text and files, `pages` lists HTML pages. The preset fixes the
+ * formats the read asks for, the page's own words, whether the Type chip is
+ * drawn (a Pages list has one format) and whether the act "New document" is
+ * offered (nothing here can edit a blank web page: an empty Pages list
+ * invites the person to ask their AI).
+ */
+export function DocumentsPage({
+  preset = "documents",
+}: {
+  preset?: DocumentsPreset;
+}) {
+  const isPages = preset === "pages";
   const t = useT(CATALOGS);
   const hub = useT(HUB);
   const locale = useConsoleLocale();
@@ -114,13 +129,15 @@ export function DocumentsPage() {
   const filters: DocumentsFilters = {
     search: searchBox.query,
     ...documentsFiltersFrom(params),
+    // Pages has one format: a stale `?type=` narrows nothing there.
+    ...(isPages ? { type: null } : {}),
   };
   const filtered = hasDocumentsFilters(filters);
 
   // One list per set of filters: no placeholder, so a new filter never
   // draws the old filter's rows as its own (loading, then its answer).
   const list = trpc.documents.list.useInfiniteQuery(
-    documentsPageQuery(filters),
+    documentsPageQuery(filters, preset),
     {
       getNextPageParam: nextDocumentsCursor,
       staleTime: 15_000,
@@ -154,7 +171,7 @@ export function DocumentsPage() {
   const newDocument = () =>
     create.mutate({
       // `documents.create` requires a title; the row says the same words.
-      title: t("row.untitled"),
+      title: words.untitled,
       type: "markdown",
       ...(filters.space ? { workspaceId: filters.space } : {}),
     });
@@ -180,7 +197,7 @@ export function DocumentsPage() {
         }
       : { state: "loading" };
   // New document only where it can write: never a button that fails.
-  const canCreate = canCreateDocumentIn(filters.space, spacesRead);
+  const canCreate = !isPages && canCreateDocumentIn(filters.space, spacesRead);
   const why = readableError(list.error?.message);
   const spaceWord = (workspaceId: string | null) =>
     documentSpaceWord(workspaceId, spacesRead, {
@@ -188,6 +205,21 @@ export function DocumentsPage() {
       unknown: t("row.spaceUnknown"),
       failed: t("row.spaceFailed"),
     });
+
+  // A preset's own words, key by key (never a find-and-replace on the other's).
+  const words = {
+    search: isPages ? t("pages.search.label") : t("search.label"),
+    untitled: isPages ? t("pages.row.untitled") : t("row.untitled"),
+    failed: isPages ? t("pages.list.failed") : t("list.failed"),
+    partial: isPages ? t("pages.list.partial") : t("list.partial"),
+    moreFailed: isPages ? t("pages.list.moreFailed") : t("list.moreFailed"),
+    noMatch: isPages ? t("pages.list.noMatch") : t("list.noMatch"),
+    empty: isPages ? t("pages.list.empty") : t("list.empty"),
+    failedWhy: (why: string) =>
+      isPages
+        ? t("pages.list.failedWhy", { why })
+        : t("list.failedWhy", { why }),
+  };
 
   const clearFilters = () => {
     searchBox.setInput("");
@@ -197,7 +229,9 @@ export function DocumentsPage() {
     });
   };
 
-  const title = resolveObjectNounPlural("document", locale);
+  const title = isPages
+    ? t("pages.title")
+    : resolveObjectNounPlural("document", locale);
   const quiet = (label: string, onPress: () => void, disabled = false) => (
     <Button
       size="sm"
@@ -213,7 +247,10 @@ export function DocumentsPage() {
 
   return (
     <PageShell>
-      <PageHeader title={title} description={hub("page.documents")} />
+      <PageHeader
+        title={title}
+        description={hub(isPages ? "page.pages" : "page.documents")}
+      />
 
       <ListToolbar
         className="sticky top-0 z-10 -mx-1 mb-4 bg-background px-1 py-2"
@@ -221,7 +258,7 @@ export function DocumentsPage() {
           <ListSearch
             value={searchBox.input}
             onChange={searchBox.setInput}
-            label={t("search.label")}
+            label={words.search}
             className=""
           />
         }
@@ -253,17 +290,24 @@ export function DocumentsPage() {
                 }))}
               />
             ) : null}
-            <FilterChip<DocumentTypeFilter>
-              label={t("filter.type")}
-              allLabel={t("filter.type.all")}
-              param={TYPE_PARAM}
-              value={filters.type}
-              showCount={false}
-              options={DOCUMENT_TYPE_FILTERS.map((type) => ({
-                id: type,
-                label: resolveDocumentFormatLabel(type, locale),
-              }))}
-            />
+            {!isPages && (
+              <FilterChip<DocumentTypeFilter>
+                label={t("filter.type")}
+                allLabel={t("filter.type.all")}
+                param={TYPE_PARAM}
+                value={filters.type}
+                showCount={false}
+                options={DOCUMENT_TYPE_FILTERS.map((type) => ({
+                  id: type,
+                  // Text is the format we write and read; File is "any
+                  // other": a PDF, a Word document, a source file.
+                  label: resolveDocumentFormatLabel(
+                    type === "text" ? "markdown" : "other",
+                    locale
+                  ),
+                }))}
+              />
+            )}
           </>
         }
         tabs={<DisplayLayoutSwitch />}
@@ -289,11 +333,11 @@ export function DocumentsPage() {
         loading={state === "loading"}
         isError={state === "failed"}
         onRetry={() => void list.refetch()}
-        errorMessage={why ? t("list.failedWhy", { why }) : t("list.failed")}
+        errorMessage={why ? words.failedWhy(why) : words.failed}
         rowCount={rows.length}
         emptyMessage={
           <span className="flex flex-col items-center gap-2">
-            <span>{filtered ? t("list.noMatch") : t("list.empty")}</span>
+            <span>{filtered ? words.noMatch : words.empty}</span>
             {filtered
               ? quiet(t("list.clear"), clearFilters)
               : canCreate &&
@@ -308,7 +352,7 @@ export function DocumentsPage() {
               className="flex flex-wrap items-center gap-2 px-3 pt-3 text-[11.5px] text-foreground/65"
             >
               <span>
-                {state === "partial" ? t("list.partial") : t("list.moreFailed")}
+                {state === "partial" ? words.partial : words.moreFailed}
               </span>
               {quiet(t("list.retry"), () =>
                 state === "partial"
@@ -352,7 +396,7 @@ export function DocumentsPage() {
                     }
                     Icon={mark.Icon}
                     color={mark.color}
-                    title={row.title?.trim() || t("row.untitled")}
+                    title={row.title?.trim() || words.untitled}
                     chip={type}
                     preview={<CardPreview mark={mark} />}
                     foot={spaceName ? changed : [space, changed].join(" · ")}
@@ -412,7 +456,7 @@ export function DocumentsPage() {
                       <span className="truncate text-[12.5px] text-foreground">
                         {row.title?.trim() || (
                           <span className="italic text-foreground/65">
-                            {t("row.untitled")}
+                            {words.untitled}
                           </span>
                         )}
                       </span>

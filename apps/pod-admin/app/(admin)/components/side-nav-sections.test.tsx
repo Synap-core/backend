@@ -126,7 +126,8 @@ describe("the side nav's sections", () => {
       "/engine",
       "/tools",
       "/knowhow",
-      "/display",
+      "/views",
+      "/building-blocks",
       "/members",
       "/agents",
       "/permissions",
@@ -172,7 +173,8 @@ describe("the side nav's sections", () => {
       "/data",
       "/engine",
       "/knowhow",
-      "/display",
+      "/views",
+      "/building-blocks",
       "/agents",
       "/permissions",
       "/applications",
@@ -194,10 +196,13 @@ describe("the side nav's sections", () => {
     }
   });
 
-  it("marks Display's part, not Display's row, on a part's page", () => {
-    const html = draw("admin", "/display/views");
-    expect(link(html, "/display/views")).toContain('aria-current="page"');
-    expect(link(html, "/display")).not.toContain("aria-current");
+  it("marks Views on its page, and Building blocks on a part's page (never both)", () => {
+    const views = draw("admin", "/views");
+    expect(link(views, "/views")).toContain('aria-current="page"');
+    expect(link(views, "/building-blocks")).not.toContain("aria-current");
+    const blocks = draw("admin", "/building-blocks/cells");
+    expect(link(blocks, "/building-blocks")).toContain('aria-current="page"');
+    expect(link(blocks, "/views")).not.toContain("aria-current");
   });
 
   it("lights Requests on History, the past one step behind the present", () => {

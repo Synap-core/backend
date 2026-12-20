@@ -79,7 +79,10 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     expect(sections("admin")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["data", "engine", "tools", "knowhow", "display"]],
+      [
+        "Your pod",
+        ["data", "engine", "tools", "knowhow", "views", "buildingBlocks"],
+      ],
       ["Team", ["people", "agents", "permissions"]],
       ["Your network", ["apps", "devices", "sources", "aiProviders"]],
       ["Running the pod", ["marketplace", "status", "safety", "updates"]],
@@ -97,7 +100,10 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     ).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["data", "engine", "tools", "knowhow", "display"]],
+      [
+        "Your pod",
+        ["data", "engine", "tools", "knowhow", "views", "buildingBlocks"],
+      ],
       ["Team", ["people", "agents", "permissions"]],
       ["Your network", ["apps", "devices"]],
     ]);
@@ -114,9 +120,9 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
 
   it("shows a plain member the same console with only the doors they may open", () => {
     // No dead doors: a section is drawn when a page under it is the
-    // member's to open, and lists only those. Display, Agents and
-    // Permissions hold none, so they are omitted; Data holds Documents
-    // alone; Apps and Devices lead to the member's own self-service pages.
+    // member's to open, and lists only those. Views, Building blocks,
+    // Agents and Permissions hold none, so they are omitted; Data holds
+    // Documents and Pages; Apps and Devices lead to the member's own self-service pages.
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
@@ -132,9 +138,9 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
       "automations",
     ]);
     // Data's own page (the data map) is an admin page: a member's Data
-    // row lands on Documents, its one page.
+    // row lands on Documents, its first page, and lists Pages after it.
     expect(row("data")?.href).toBe("/documents");
-    expect(row("data")?.pages.map((p) => p.id)).toEqual(["documents"]);
+    expect(row("data")?.pages.map((p) => p.id)).toEqual(["documents", "pages"]);
     expect(row("tools")?.href).toBe("/tools");
     expect(row("knowhow")?.href).toBe("/knowhow/skills");
     // Personalities is an admin page: not listed.
@@ -223,7 +229,11 @@ describe("activeSectionId", () => {
     expect(activeSectionId("/devices/d1")).toBe("devices");
     expect(activeSectionId("/my-devices")).toBe("devices");
     expect(activeSectionId("/my-connections")).toBe("apps");
-    expect(activeSectionId("/display/looks/kinds")).toBe("display");
+    expect(activeSectionId("/building-blocks/looks/kinds")).toBe(
+      "buildingBlocks"
+    );
+    expect(activeSectionId("/views")).toBe("views");
+    expect(activeSectionId("/pages")).toBe("data");
     expect(activeSectionId("/members")).toBe("people");
     expect(activeSectionId("/agents/a1")).toBe("agents");
     expect(activeSectionId("/access")).toBe("permissions");
@@ -521,29 +531,51 @@ describe("Running the pod: Status, Safety and Updates (founder, 10–11 Dec 2026
   });
 });
 
-describe("Display (plan ed393d79 W2, decision D1)", () => {
-  const display = (role: "admin" | "member") =>
+describe("Views and Building blocks (founder, 19-20 Dec 2026)", () => {
+  const row = (id: string, role: "admin" | "member") =>
     navFor(role)
       .flatMap((g) => g.sections)
-      .find((s) => s.section.id === "display");
+      .find((s) => s.section.id === id);
 
-  it("is an admin's section with its four parts listed, never a member's yet", () => {
-    expect(display("admin")?.pages.map((p) => p.href)).toEqual([
-      "/display/views",
-      "/display/pages",
-      "/display/looks",
-      "/display/blocks",
-    ]);
-    expect(display("member")).toBeUndefined();
+  it("are two plain admin rows, each landing on its own page, never a member's", () => {
+    for (const [id, href] of [
+      ["views", "/views"],
+      ["buildingBlocks", "/building-blocks"],
+    ] as const) {
+      expect(row(id, "admin")?.href, id).toBe(href);
+      expect(row(id, "admin")?.pages, id).toEqual([]);
+      expect(row(id, "member"), id).toBeUndefined();
+    }
   });
 
-  it("opens /display and lights up its part, and the old tab addresses as Display", () => {
-    expect(navHref("display")).toBe("/display");
-    expect(navLabel("display")).toBe("Display");
-    expect(activeNavId("/display")).toBe("display");
-    expect(activeNavId("/display/views")).toBe("displayViews");
-    expect(activeNavId("/display/blocks/cells")).toBe("displayBlocks");
-    expect(activeNavId("/display/renderers")).toBe("display");
+  it("opens each and lights it up, its parts and the interim places too", () => {
+    expect(navLabel("views")).toBe("Views");
+    expect(navLabel("buildingBlocks")).toBe("Building blocks");
+    expect(activeNavId("/views")).toBe("views");
+    expect(activeNavId("/building-blocks")).toBe("buildingBlocks");
+    expect(activeNavId("/building-blocks/cells/cell%3Aa")).toBe(
+      "buildingBlocks"
+    );
+    expect(activeNavId("/building-blocks/renderers")).toBe("buildingBlocks");
+  });
+
+  it("is not named Display anywhere in the nav, and the old name is no address", () => {
+    const words = NAV_ITEMS.flatMap((i) => [i.id, i.label, i.href]);
+    expect(words.filter((w) => /display/i.test(w))).toEqual([]);
+    expect(NAV_SECTIONS.map((s) => s.id)).not.toContain("display");
+  });
+
+  it("puts Pages in Data, a member's page: the Documents list with an html preset", () => {
+    expect(navSection("data").pages).toEqual([
+      "kinds",
+      "entities",
+      "documents",
+      "pages",
+    ]);
+    expect(navItem("pages").audience).toBe("member");
+    expect(navItem("pages").href).toBe("/pages");
+    expect(navLabel("pages")).toBe("Pages");
+    expect(activeNavId("/pages")).toBe("pages");
   });
 });
 
@@ -645,6 +677,9 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
         "automations",
         // Data › Documents (founder, 17 Dec 2026): their own floor.
         "documents",
+        // Data › Pages (founder, 19-20 Dec 2026): the same floored door
+        // with the html preset.
+        "pages",
         "home",
         "members",
         "processes",

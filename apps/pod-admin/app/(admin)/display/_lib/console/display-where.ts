@@ -48,8 +48,8 @@ export type DisplayWhere =
 export function displayScopeOf(
   query: Record<string, string>
 ): SpaceNavScope | null {
-  // Display's own pages are never a scope's page: the scope is the query's.
-  return scopeOf("/display", new URLSearchParams(query));
+  // Views and Building blocks are never a scope's own page: the scope is the query's.
+  return scopeOf("/views", new URLSearchParams(query));
 }
 
 /**

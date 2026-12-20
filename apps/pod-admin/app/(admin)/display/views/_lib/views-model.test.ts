@@ -228,6 +228,31 @@ describe("viewsFilter — the Type and Drawn filters as the door's input", () =>
   });
 });
 
+describe("whiteboards and bentos are views like the rest (founder, 19-20 Dec 2026)", () => {
+  it("offers each layout the pod holds in the Type filter, whiteboards and bentos included", () => {
+    expect(layoutOptions(TYPES).map((c) => c.type)).toEqual([
+      "whiteboard",
+      "graph",
+      "calendar",
+      "kanban",
+      "bento",
+    ]);
+  });
+
+  it("narrows to one layout by name, the door's `types`", () => {
+    for (const type of ["whiteboard", "bento"]) {
+      expect(
+        viewsFilter({
+          type,
+          drawn: null,
+          status: null,
+          layoutCounts: null,
+        })
+      ).toEqual({ types: [type] });
+    }
+  });
+});
+
 describe("words", () => {
   it("layoutsLine caps the list and says how many more", () => {
     const line = layoutsLine(

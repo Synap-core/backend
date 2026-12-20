@@ -1,5 +1,5 @@
 /**
- * Display › Renderers words (`/display/renderers`), as catalogs
+ * Display › Renderers words (`/building-blocks/renderers`), as catalogs
  * (`@synap-core/types/i18n`): English is the source and the type. DRAFT
  * French ("vous"), awaiting the founder's review. Moved with the card from
  * Pod updates (one door). "Install", "Update" and "Undo" are the

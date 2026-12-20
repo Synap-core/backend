@@ -59,16 +59,20 @@ describe("the shell's catalogs", () => {
     }
   });
 
-  it("says Display's parts in Display's own words, in both languages", () => {
-    const parts = [
-      ["displayViews", "tab.views"],
-      ["displayPages", "tab.pages"],
-      ["displayLooks", "tab.looks"],
-      ["displayBlocks", "tab.blocks"],
-    ] as const;
-    for (const [id, tab] of parts) {
-      expect(en[`nav.page.${id}`], id).toBe(displayEn[tab]);
-      expect(fr[`nav.page.${id}`], id).toBe(displayFr[tab]);
+  it("says Views and Building blocks as the Views and Building blocks pages do, in both languages", () => {
+    // The pod sidebar's row and the page's own title are one word.
+    expect(en["nav.section.views"]).toBe(displayEn["tab.views"]);
+    expect(fr["nav.section.views"]).toBe(displayFr["tab.views"]);
+    expect(en["nav.section.buildingBlocks"]).toBe(displayEn["tab.blocks"]);
+    expect(fr["nav.section.buildingBlocks"]).toBe(displayFr["tab.blocks"]);
+  });
+
+  it("has no word 'Display' (or its French) left in the shell's catalogs", () => {
+    for (const [key, text] of Object.entries({ ...en })) {
+      expect(`${key} ${text}`, key).not.toMatch(/display/i);
+    }
+    for (const [key, text] of Object.entries({ ...fr })) {
+      expect(`${key} ${text}`, key).not.toMatch(/apparence|affichage/i);
     }
   });
 

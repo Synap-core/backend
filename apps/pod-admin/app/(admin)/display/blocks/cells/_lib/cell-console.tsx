@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One cell as its own page (`/display/blocks/cells/<key>`). Canvas: Preview
+ * One cell as its own page (`/building-blocks/cells/<key>`). Canvas: Preview
  * and Code. Inspector: Used in · N first (every place it is bound, each a
  * door: a kind's row opens that kind's look; design f1979d03 §2), then
  * Settings (its description, its name, its versions, where it

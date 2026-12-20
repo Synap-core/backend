@@ -75,7 +75,7 @@ export const en = {
 
   "renderers.title": "Renderers",
   "renderers.door":
-    "Synap’s renderers, their version and their updates are in Display.",
+    "Synap’s renderers, their version and their updates are in Building blocks.",
   "renderers.door.open": "Open Renderers",
 } as const;
 
@@ -151,6 +151,6 @@ export const fr: Catalog<typeof en> = {
 
   "renderers.title": "Affichages",
   "renderers.door":
-    "Les affichages de Synap, leur version et leurs mises à jour sont dans Apparence.",
+    "Les affichages de Synap, leur version et leurs mises à jour sont dans Briques.",
   "renderers.door.open": "Ouvrir les affichages",
 };

@@ -199,7 +199,7 @@ describe("/open/cell/<key>", () => {
     expect(out).toContain(`href="/open/view/${VIEW_ID}"`);
     expect(out).toContain("Sales board");
     // A kind's row opens THAT kind's Look page (design f1979d03 §2).
-    expect(out).toContain('href="/display/looks/kinds/deal"');
+    expect(out).toContain('href="/building-blocks/looks/kinds/deal"');
     expect(out).not.toContain("Not this one");
   });
 

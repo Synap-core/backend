@@ -10,7 +10,6 @@ import { describe, expect, it, vi } from "vitest";
 // The menu's entries read no pod data: the section hooks are the menu's own.
 vi.mock("../kind-looks/use-kind-looks", () => ({ useKindLooks: vi.fn() }));
 vi.mock("../../blocks/cells/_lib/use-cells", () => ({ useCells: vi.fn() }));
-vi.mock("../../pages/_lib/use-pages", () => ({ usePages: vi.fn() }));
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
 import { consoleItemHref } from "../display-tabs";
@@ -87,7 +86,7 @@ describe("the sibling menu", () => {
   it("says a failed read, with Try again, never an empty menu", () => {
     const out = siblingEntries(
       read({ failed: true, items: [] }),
-      "pages",
+      "kinds",
       {},
       null,
       WORDS

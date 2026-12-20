@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One kind's look, as its own page (`/display/looks/kinds/<slug>`): the canvas draws what each part of
+ * One kind's look, as its own page (`/building-blocks/looks/kinds/<slug>`): the canvas draws what each part of
  * the look draws (Preview: the cell of each part, as its own page draws it;
  * Real data: the kind's latest record drawn as every surface draws it, by
  * the one renderer resolution), and the inspector says which cell draws

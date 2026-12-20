@@ -222,12 +222,23 @@ describe("inside a space or a project, its pages first", () => {
     const scoped = pages.filter((p) => p.id.startsWith("scope:"));
     expect(scoped.map((p) => p.id)).toEqual(
       expect.arrayContaining([
+        "scope:section:views",
+        "scope:section:buildingBlocks",
         "scope:section:data",
         "scope:section:engine",
         "scope:page:processes",
         "scope:settings",
       ])
     );
+    // Views and Building blocks open inside the space too: Building blocks
+    // on its first part (its bare address redirects and drops the query).
+    const inSpace = `space=${SPACE}&scope=workspace%3A${SPACE}`;
+    expect(pages.find((p) => p.id === "scope:section:views")?.path).toBe(
+      `/views?${inSpace}`
+    );
+    expect(
+      pages.find((p) => p.id === "scope:section:buildingBlocks")?.path
+    ).toBe(`/building-blocks/cells?${inSpace}`);
     expect(pages.find((p) => p.id === "scope:section:data")?.path).toBe(
       `/data?scope=workspace%3A${SPACE}`
     );
@@ -261,6 +272,9 @@ describe("inside a space or a project, its pages first", () => {
       `/documents?space=${SPACE}&scope=workspace%3A${SPACE}`
     );
     for (const p of pages) expect(pathOnly(p.path), p.id).not.toBe("/data");
+    // Views and Building blocks are admin pages: never a member's door.
+    for (const id of ["scope:section:views", "scope:section:buildingBlocks"])
+      expect(pages.map((p) => p.id)).not.toContain(id);
   });
 
   it("a project: its Home, its sections, no Settings (a project has none yet)", () => {

@@ -174,6 +174,9 @@ describe("console nav", () => {
         "home",
         "marketplace",
         "members",
+        // Data › Pages (founder, 19-20 Dec 2026): the same floored
+        // `documents.list`, the html preset (route-policy).
+        "pages",
         "processes",
         "projects",
         "review",

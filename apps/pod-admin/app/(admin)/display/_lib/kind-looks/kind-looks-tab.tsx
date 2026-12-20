@@ -9,7 +9,7 @@
  * render of the cell that draws its card (or its mark: Synap's default
  * look, a look drawn by the app, a read that failed, each in its own words),
  * the kind's own icon and colour, its name (the door to the look's own page,
- * `LookItem`, `/display/looks/kinds/<slug>`), ONE state mark and
+ * `LookItem`, `/building-blocks/looks/kinds/<slug>`), ONE state mark and
  * "Card: … · Detail: …". An old address `?open=<slug>` lands on that page.
  *
  * Reads and filters: `use-kind-looks.ts` (one hook with the item page's
@@ -321,7 +321,7 @@ function LookThumb({ row }: { row: KindLookRow }) {
 }
 
 /**
- * One look as its own page (`/display/looks/kinds/<slug>`): the look console
+ * One look as its own page (`/building-blocks/looks/kinds/<slug>`): the look console
  * at full width, its trail back to Looks with the filters it was opened from.
  */
 export function LookItem({ slug }: { slug: string }) {
