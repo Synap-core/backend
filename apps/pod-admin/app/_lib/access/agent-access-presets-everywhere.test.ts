@@ -119,12 +119,21 @@ describe("Allow less: presets as area levels, never more than Allow", () => {
   });
 
   it("What it asks for first and pre-set; Read & suggest only when narrower; never Ask first", () => {
-    const wide = allowLessPresets(t, at("full"));
+    const wide = allowLessPresets(t, at("full"), { app: false });
     expect(wide.options.map((o) => o.id)).toEqual(["asks", "read-suggest"]);
     expect(wide.options[0]!.levels).toEqual(at("full"));
     expect(wide.options.map((o) => o.name)).not.toContain("Ask first");
     // Allow already gives no more than Read & suggest: nothing to narrow.
-    const narrow = allowLessPresets(t, readSuggestLevels(at("full")));
+    const narrow = allowLessPresets(t, readSuggestLevels(at("full")), {
+      app: false,
+    });
     expect(narrow.options.map((o) => o.id)).toEqual(["asks"]);
+  });
+
+  it("an app's key is never offered Read & suggest: What it asks for plus Customise, as at consent", () => {
+    const app = allowLessPresets(t, at("full"), { app: true });
+    expect(app.options.map((o) => o.id)).toEqual(["asks"]);
+    expect(app.options.map((o) => o.name)).not.toContain("Read & suggest");
+    expect(app.options[0]!.levels).toEqual(at("full"));
   });
 });

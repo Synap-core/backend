@@ -466,7 +466,12 @@ export function AccessRequestReview({
           initialLevels={{ ...data.preview.levels }}
           submit={(args) => allowWith(args)}
           onClose={() => setEditing(false)}
-          presets={allowLessPresets(ta, data.preview.levels)}
+          presets={allowLessPresets(ta, data.preview.levels, {
+            // An app's key (its reading says its access is changed on the
+            // app's page): What it asks for plus Customise only.
+            app:
+              (keyAccess.data as AccessReadingLike).changeDoor === "app-page",
+          })}
         />
       ) : null}
     </ReceiverShell>

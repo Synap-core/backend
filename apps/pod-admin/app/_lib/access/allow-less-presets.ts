@@ -8,6 +8,9 @@
  *    what Allow gives (an Allow less is never more). Offered only when it
  *    is narrower than what it asks for.
  * Ask first is a posture, which this door cannot store: never offered here.
+ * An app's key is never offered "Read & suggest" (lead default, 20 Dec
+ * 2026: an app cannot suggest, it holds no posture): What it asks for plus
+ * the area levels below (Customise), the same as an app's consent.
  * Pure, so the rule is tested without a browser.
  */
 import type { TFunction } from "@synap-core/types/i18n";
@@ -18,7 +21,8 @@ import { readSuggestLevels, sameLevels } from "./agent-access-model";
 
 export function allowLessPresets(
   t: TFunction<typeof en>,
-  allow: Readonly<Record<AccessAreaId, AreaLevel>>
+  allow: Readonly<Record<AccessAreaId, AreaLevel>>,
+  holder: { readonly app: boolean }
 ): {
   label: string;
   customNote: string;
@@ -34,16 +38,17 @@ export function allowLessPresets(
   return {
     label: t("preset.startFrom"),
     customNote: t("chooser.custom"),
-    options: sameLevels(rs, allow)
-      ? [asks]
-      : [
-          asks,
-          {
-            id: "read-suggest",
-            name: t("chooser.preset.read-suggest.name"),
-            line: t("preset.allowLess.read-suggest.line"),
-            levels: rs,
-          },
-        ],
+    options:
+      holder.app || sameLevels(rs, allow)
+        ? [asks]
+        : [
+            asks,
+            {
+              id: "read-suggest",
+              name: t("chooser.preset.read-suggest.name"),
+              line: t("preset.allowLess.read-suggest.line"),
+              levels: rs,
+            },
+          ],
   };
 }

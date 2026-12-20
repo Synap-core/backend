@@ -166,7 +166,7 @@ describe("one way to set what an AI may do", () => {
 
   it("an access request's Allow less leads with the presets it can store", () => {
     expect(read("app/access/requests/[id]/AccessRequestReview.tsx")).toMatch(
-      /presets=\{allowLessPresets\(/
+      /presets=\{allowLessPresets\([\s\S]*?app:/
     );
   });
 

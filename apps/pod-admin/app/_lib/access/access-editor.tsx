@@ -231,7 +231,7 @@ export function AccessEditor({
           {t("access.editor.title", { name: reading.holder.name })}
         </ModalHeader>
         <ModalBody className="gap-1">
-          {presets && presets.options.length > 1 ? (
+          {presets && presets.options.length > 0 ? (
             <div className="pb-3">
               <PresetRadio
                 label={presets.label}
