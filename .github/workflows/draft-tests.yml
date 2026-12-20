@@ -56,7 +56,7 @@ jobs:
 
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg16
+        image: mirror.gcr.io/timescale/timescaledb-ha:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -125,7 +125,7 @@ jobs:
 
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg16
+        image: mirror.gcr.io/timescale/timescaledb-ha:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

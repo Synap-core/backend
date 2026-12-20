@@ -336,7 +336,7 @@ jobs:
 
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg16
+        image: mirror.gcr.io/timescale/timescaledb-ha:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -699,7 +699,7 @@ jobs:
 
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg16
+        image: mirror.gcr.io/timescale/timescaledb-ha:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -861,7 +861,7 @@ jobs:
 
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg16
+        image: mirror.gcr.io/timescale/timescaledb-ha:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1180,7 +1180,7 @@ jobs:
 
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg16
+        image: mirror.gcr.io/timescale/timescaledb-ha:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1254,7 +1254,7 @@ jobs:
     # services context cannot read `env`, so the condition is RUN_WORK's.
     services:
       postgres:
-        image: ${{ needs.changes.outputs.hold == '' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.e2e != 'false') && 'timescale/timescaledb-ha:pg16' || '' }}
+        image: ${{ needs.changes.outputs.hold == '' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.e2e != 'false') && 'mirror.gcr.io/timescale/timescaledb-ha:pg16' || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
