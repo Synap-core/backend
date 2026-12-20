@@ -50,9 +50,11 @@ import {
   automationRuns,
   uuidFromTextSql,
   min,
-  SUBJECT_EVENT_LEAD_MS,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
+import { SESSION_FACT_LEAD_DAYS } from "./session-changes.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "session-interactions" });
@@ -106,18 +108,22 @@ export async function readSessionInteractions(
   // statement, the planner hashed every page session's events (~395 ms a
   // call on the live pod, 0 rows, finding cf5143ee).
   // THE TIME BOUND on `events`: both reads select events stamped with a
-  // session of the page (`events.session_id` IN page), and a session's event
-  // cannot precede the session (measured 14 Dec: 0 of 231,249 session events
-  // precede their subject's `created_at`; `SUBJECT_EVENT_LEAD_MS` of slack).
-  // So the OLDEST page session's `created_at` bounds both, with no day count:
-  // an interaction between two long-lived sessions is still found.
+  // session of the page (`events.session_id` IN page). A session's own write
+  // cannot precede the session (measured 14 Dec: 0 of 231,249), but a dev
+  // fact whose `session_id` the observation door DERIVED (a PR or CI event of
+  // the session's branch) can: up to 3.03 days measured. So the bound is the
+  // OLDEST page session's `created_at` less `SESSION_FACT_LEAD_DAYS`, the lead
+  // session-changes already reads those facts with: an interaction between
+  // two long-lived sessions is still found, and a derived fact is never hidden.
   const [oldest] = await database
     .select({ at: min(focusSessions.createdAt) })
     .from(focusSessions)
     .where(inArray(focusSessions.id, page));
   // No page session row (every one deleted): no event can be theirs to show.
   if (!oldest?.at) return [];
-  const since = new Date(new Date(oldest.at).getTime() - SUBJECT_EVENT_LEAD_MS);
+  const since = new Date(
+    new Date(oldest.at).getTime() - SESSION_FACT_LEAD_DAYS * DAY_MS
+  );
   const triggerEventText = drizzleSql<string>`coalesce(${automationRuns.triggerEventId}::text, ${focusSessions.metadata}->'automationChainContext'->>'triggerEventId')`;
   const triggerEvent = uuidFromTextSql(triggerEventText);
   const runIdText = drizzleSql<string>`${focusSessions.metadata}->>'automationRunId'`;
