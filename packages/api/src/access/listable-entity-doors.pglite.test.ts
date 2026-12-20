@@ -799,6 +799,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "one design, by id (design.read / design.apply, GET /designs/:id)",
   "services/diagnose/index.ts": "diagnose one object, by id",
   "services/diagnose/resolve-object-kind.ts": "resolves one id's kind",
+  "services/entities/request-purge.ts":
+    "write target: the ONE record a delete-for-good request names, by id, through the write floor (entityWriteVisibleWhere, the key's grant included): a record the caller cannot see is the same NOT_FOUND as an unknown id",
   "services/entities/update-entities.ts": "batch-update targets",
   "services/entity-body/body-replace-guard.ts": "write target",
   "services/entity-body/promote-property-to-body.ts": "row lock for a write",
