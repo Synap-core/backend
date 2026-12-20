@@ -208,7 +208,7 @@ export function DecisionBar({
       : null;
   const plan = perChange?.plan ?? null;
   const partial =
-    plan?.kind === "partial"
+    perChange && plan?.kind === "partial"
       ? revisedDocumentData(p.data, plan.ops, perChange.counts.total)
       : null;
   const rejectButton = (
