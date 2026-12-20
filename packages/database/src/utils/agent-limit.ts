@@ -353,22 +353,7 @@ export interface AgentLimitFoldResult {
   readonly skipped?: "already-folded";
   readonly folded: number;
   readonly heldByCapabilities: readonly string[];
-  /**
-   * Agents judged to read their key grant: by the fold, at their first live
-   * granted key since, or because a person set their access. An agent in
-   * neither list is judged the first time its limit is read with a key.
-   */
-  readonly judged: readonly string[];
 }
-
-/** Where the stamp puts one agent. */
-export type AgentLimitStanding =
-  /** The pod was never folded: capabilities, as before. */
-  | "not-folded"
-  | "held"
-  | "judged"
-  /** Not judged yet: no granted key at the fold, made later, or its keys ended. */
-  | "unjudged";
 
 /**
  * THE one-shot fold (boot, `startup-hooks.ts`): every agent whose key grant
@@ -420,7 +405,14 @@ export async function foldAgentLimitsIntoGrants(
       .where(eq(podSettings.id, pod.id));
   } else {
     await db.insert(podSettings).values({
-      settings: { [AGENT_LIMIT_FOLD_SETTING]: stamp },
+      settings: {
+        agentLimitFold: {
+          foldedAt: stamp.foldedAt,
+          folded,
+          heldByCapabilities: held,
+          judged,
+        },
+      },
     });
   }
   return { folded, heldByCapabilities: held };
