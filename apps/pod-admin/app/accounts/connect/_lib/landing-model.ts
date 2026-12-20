@@ -8,19 +8,27 @@
  *   service   the integration to connect (an id `connectors.providers` lists)
  *   ask       the session that owes the `provide` (connection) ask (its id);
  *             the cross-lane contract's name (the pod's `connectUrl`:
- *             `/accounts/connect?service=<id>&ask=<id>&return=<path>`)
+ *             `/accounts/connect?service=<id>&ask=<id>&return=<path>`).
+ *             `session` is read as the same id: the pod's builder
+ *             (`accountsConnectUrl`) writes that name when it has the slot.
+ *             Present, the person came from Synap AI: the end says so.
  *   label, fp with `ask`: the owed slot and `askFingerprint`. All three
  *             present, the sign-in starts with `answerFor`, so the POD
  *             answers the ask when the connection appears; `ask` alone (the
  *             pod's link) connects, and the asking AI reads the connection
  *   proposal  the install proposal that must be approved first, when the
  *             service's package is not installed yet
- *   return    where "Back" goes: a same-origin path, never another site
+ *   return    where "Back" goes: a same-origin path this console SERVES
+ *             (`isServedPath`), never another site; a path it does not serve
+ *             (Synap AI's `/chat/…` is the app's, not this console's) is
+ *             dropped, never a Back into a 404
  *
  * The view, in order (`landingView`):
  *   1. no service named: the link is broken, said plainly;
  *   2. an install still to decide: that proposal, inline (approve → its setup
- *      → connected, on one card); declined: said, with no connect offered;
+ *      → connected, on one card); declined: said, with no connect offered.
+ *      The proposal is the link's `proposal`, else the one the account's own
+ *      row names (`pendingInstall`): the pod's link never carries it;
  *   3. connected: said, with Back;
  *   4. anything else is the account's own connect view (connect, reconnect,
  *      signing in, a failed read, no broker, not offered, an install waiting).
@@ -41,42 +49,117 @@ export interface LandingAsk {
 
 export interface LandingParams {
   service: string | null;
+  /** The asking session's id: the person came from Synap AI. */
+  askId: string | null;
+  /** The whole owed slot, when the link names it: the pod answers it. */
   ask: LandingAsk | null;
   proposalId: string | null;
   returnTo: string | null;
 }
 
 type ParamSource =
-  | URLSearchParams
-  | Record<string, string | string[] | undefined>;
+  URLSearchParams | Record<string, string | string[] | undefined>;
 
 function one(source: ParamSource, key: string): string | null {
-  const raw =
-    source instanceof URLSearchParams ? source.get(key) : source[key];
+  const raw = source instanceof URLSearchParams ? source.get(key) : source[key];
   const value = Array.isArray(raw) ? raw[0] : raw;
   const text = value?.trim();
   return text ? text : null;
 }
 
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The first path segment of every page this console serves (route groups
+ * such as `(admin)` dropped; `api` is not a place to go back to). A tripwire
+ * (`landing-model.test.ts`) derives the same set from `app/` so it can't
+ * drift.
+ */
+export const SERVED_ROOTS: ReadonlySet<string> = new Set([
+  "access",
+  "accounts",
+  "agents",
+  "applications",
+  "approvals",
+  "approve-agent",
+  "approve-agents",
+  "apps",
+  "audit",
+  "automations",
+  "backups",
+  "connect",
+  "connection-requests",
+  "d",
+  "data",
+  "device",
+  "devices",
+  "disk",
+  "display",
+  "documents",
+  "engine",
+  "entities",
+  "errors",
+  "forbidden",
+  "health",
+  "history",
+  "home",
+  "intelligence",
+  "invite",
+  "keys",
+  "kinds",
+  "knowhow",
+  "link-cloud",
+  "login",
+  "marketplace",
+  "members",
+  "my-connections",
+  "my-devices",
+  "my-notifications",
+  "my-vault",
+  "oauth",
+  "open",
+  "permissions",
+  "processes",
+  "projects",
+  "proposal",
+  "recovery",
+  "review",
+  "safety",
+  "security",
+  "settings",
+  "setup",
+  "sources",
+  "start",
+  "status",
+  "tools",
+  "updates",
+  "workspaces",
+]);
+
+/** Whether this console serves `path` (its first segment; `/` is Home). */
+export function isServedPath(path: string): boolean {
+  const first = path.split(/[?#]/, 1)[0]!.split("/")[1] ?? "";
+  return first === "" || SERVED_ROOTS.has(first);
+}
 
 /**
  * Where Back may go: a path on this site, by the console's one rule
- * (`safeReturnTo`, which `/login?return=` reads with too). `//evil.example`
- * and `/\evil` are other sites to a browser; a full URL is never followed.
- * Null (no Back) where that rule would fall back to the root.
+ * (`safeReturnTo`, which `/login?return=` reads with too), that this console
+ * serves. `//evil.example` and `/\evil` are other sites to a browser; a full
+ * URL is never followed; `/chat/1` is the app's, a 404 here. Null (no Back)
+ * where that rule would fall back to the root.
  */
 export function safeReturnPath(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const path = safeReturnTo(raw);
-  return path === "/" && raw !== "/" ? null : path;
+  if (path === "/" && raw !== "/") return null;
+  return isServedPath(path) ? path : null;
 }
 
 /** The link's params, each checked; a malformed one is dropped, never guessed. */
 export function readLandingParams(source: ParamSource): LandingParams {
   const service = one(source, "service");
-  const sessionId = one(source, "ask");
+  const sessionId = one(source, "ask") ?? one(source, "session");
   const expectedLabel = one(source, "label");
   const askFingerprint = one(source, "fp");
   const proposalId = one(source, "proposal");
@@ -91,6 +174,7 @@ export function readLandingParams(source: ParamSource): LandingParams {
       : null;
   return {
     service: service && service.length <= 200 ? service : null,
+    askId: sessionId && UUID.test(sessionId) ? sessionId : null,
     ask,
     proposalId: proposalId && UUID.test(proposalId) ? proposalId : null,
     returnTo: safeReturnPath(one(source, "return")),
@@ -100,6 +184,8 @@ export function readLandingParams(source: ParamSource): LandingParams {
 /** The landing's link; the pod's `connectUrl` uses the same names. */
 export function accountsConnectPath(p: {
   service: string;
+  /** The asking session alone (the pod's link): no slot to answer. */
+  askId?: string | null;
   ask?: LandingAsk | null;
   proposalId?: string | null;
   returnTo?: string | null;
@@ -109,6 +195,8 @@ export function accountsConnectPath(p: {
     q.set("ask", p.ask.sessionId);
     q.set("label", p.ask.expectedLabel);
     q.set("fp", p.ask.askFingerprint);
+  } else if (p.askId) {
+    q.set("ask", p.askId);
   }
   if (p.proposalId) q.set("proposal", p.proposalId);
   const back = safeReturnPath(p.returnTo ?? null);
@@ -132,22 +220,49 @@ export type LandingView =
 
 const INSTALLED: readonly ProposalStatusValue[] = ["approved", "auto_approved"];
 
+/**
+ * The install proposal the landing follows: the link's, else the one the
+ * account's row names while it waits (`pending_install`), else the one this
+ * page already followed (`seen`: once decided the row no longer names it,
+ * and a declined install must still read declined, not "connect").
+ */
+export function installProposalOf(input: {
+  params: LandingParams;
+  connect: ProviderConnectView | null;
+  seen: string | null;
+}): string | null {
+  const { params, connect, seen } = input;
+  if (params.proposalId) return params.proposalId;
+  if (connect?.kind === "pending_install" && connect.proposalIds[0]) {
+    return connect.proposalIds[0];
+  }
+  return seen;
+}
+
 export function landingView(input: {
   params: LandingParams;
   install: InstallRead;
   connect: ProviderConnectView | null;
+  /** The install proposal followed (`installProposalOf`); the link's by default. */
+  proposalId?: string | null;
 }): LandingView {
   const { params, install, connect } = input;
+  const proposalId = input.proposalId ?? params.proposalId;
   if (!params.service || !connect) return { kind: "no_service" };
-  if (params.proposalId && install.state !== "none") {
+  if (proposalId && install.state !== "none") {
     // Reading, failed or undecided: the proposal's own review draws it (its
     // skeleton, its retry, its verbs). Only a decided install moves on.
     if (install.state !== "read" || isProposalUndecided(install.status)) {
-      return { kind: "needs_approval", proposalId: params.proposalId };
+      return { kind: "needs_approval", proposalId };
     }
     if (!(INSTALLED as readonly string[]).includes(install.status)) {
-      return { kind: "install_declined", proposalId: params.proposalId };
+      return { kind: "install_declined", proposalId };
     }
+  }
+  // The account is connected and its install waits on an approval: that
+  // approval, inline, is the next move (never a door off the landing).
+  if (connect.kind === "pending_install" && connect.proposalIds[0]) {
+    return { kind: "needs_approval", proposalId: connect.proposalIds[0] };
   }
   if (connect.kind === "connected") {
     return { kind: "connected", connectionId: connect.connectionId };

@@ -12,6 +12,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   calls: [] as unknown[],
+  /** The pod refuses the save, with its own English. */
+  fail: null as null | { message: string; data: { code: string } },
 }));
 
 vi.mock("../../../lib/trpc", () => ({
@@ -25,10 +27,15 @@ vi.mock("../../../lib/trpc", () => ({
             name: string;
             vaultRef: string;
           }) => void;
+          onError: (err: unknown) => void;
         }) => ({
           isPending: false,
           mutate: (input: { name: string }) => {
             h.calls.push(input);
+            if (h.fail) {
+              opts.onError(h.fail);
+              return;
+            }
             opts.onSuccess({
               id: "s1",
               name: input.name,
@@ -65,6 +72,7 @@ afterEach(() => {
   root = null;
   document.body.innerHTML = "";
   h.calls.length = 0;
+  h.fail = null;
 });
 
 function type(el: HTMLInputElement, value: string) {
@@ -125,5 +133,52 @@ describe("NewSecretForm", () => {
     expect(created).toEqual([
       { id: "s1", name: "GITHUB_TOKEN", vaultRef: "vault://s1" },
     ]);
+  });
+
+  function mount(props: Partial<Parameters<typeof NewSecretForm>[0]> = {}) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() => root!.render(<NewSecretForm onCreated={() => {}} {...props} />));
+  }
+
+  it("the masked field's visible label is ITS label (S8), not a loose caption", () => {
+    mount({ initialName: "GITHUB_TOKEN" });
+    const value = document.querySelector<HTMLInputElement>(
+      'input[type="password"]'
+    )!;
+    const labels = Array.from(value.labels ?? []).map((l) =>
+      l.textContent?.trim()
+    );
+    expect(labels).toEqual(["Secret"]);
+  });
+
+  it("opened from a button that is now gone, focus starts on the name (S7)", () => {
+    mount({ autoFocusName: true });
+    const name = document.querySelector<HTMLInputElement>(
+      "[data-new-secret-name] input, input[data-new-secret-name]"
+    );
+    expect(name, "the name field").not.toBeNull();
+    expect(document.activeElement).toBe(name);
+  });
+
+  it("a refused save says the catalog's words, never the pod's English (S2)", () => {
+    h.fail = {
+      message: "duplicate key value violates unique constraint",
+      data: { code: "INTERNAL_SERVER_ERROR" },
+    };
+    mount({ initialName: "GH" });
+    const value = document.querySelector<HTMLInputElement>(
+      'input[type="password"]'
+    )!;
+    type(value, "v");
+    act(() =>
+      document
+        .querySelector<HTMLButtonElement>("[data-new-secret-save]")!
+        .click()
+    );
+    const alert = document.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe("It wasn’t saved. Try again.");
+    expect(document.body.textContent).not.toContain("duplicate key");
   });
 });
