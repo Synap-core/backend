@@ -1556,7 +1556,12 @@ async function readPullRequestTimeline(
   const [anchor] = await db
     .select({ at: min(observationKeys.claimedAt) })
     .from(observationKeys)
-    .where(inArray(observationKeys.key, factKeys));
+    .where(
+      inArray(observationKeys.key, [
+        "neg:no-such-key",
+        ...factKeys.slice(factKeys.length),
+      ])
+    );
   const windowLimited = !anchor?.at;
   const prSince = anchor?.at
     ? new Date(new Date(anchor.at).getTime() - PR_FACT_LEAD_MS)
