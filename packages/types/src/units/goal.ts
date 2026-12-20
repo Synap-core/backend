@@ -1039,11 +1039,13 @@ export interface WaitingOnMark {
 
 /**
  * The waiting-on marks — one per reason present, in reason order. ONE wait
- * per thing named: two sources naming the same thing under one reason (a
+ * per SESSION named: two sources naming the same session under one reason (a
  * session that is both a `blocked_by` blocker and an open sub-session, a
  * blocker read twice) count and list it once, as the first source named it
- * (live 19 Dec 2026: a session's waitingOn listed its blocker twice). A
- * source that names nothing is always counted.
+ * (live 19 Dec 2026: a session's waitingOn listed its blocker twice). Only a
+ * `session` ref is one thing by its id: a `slot` ref carries the id of the
+ * session that OWES it (its label names the slot), so one session's many owed
+ * slots stay many waits. Every other source is counted as it comes.
  */
 export function deriveWaitingOn(
   sources: readonly WaitingOnSource[]
@@ -1054,8 +1056,8 @@ export function deriveWaitingOn(
   for (const s of sources) {
     const reason = waitingOnReasonOf(s);
     if (reason === null) continue;
-    if (s.ref?.id) {
-      const key = `${reason}\u0000${s.ref.kind}\u0000${s.ref.id}`;
+    if (s.ref?.kind === "session" && s.ref.id) {
+      const key = `${reason}\u0000${s.ref.id}`;
       if (named.has(key)) continue;
       named.add(key);
     }

@@ -4617,7 +4617,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
-    "releases-blocker-not-its-own": "Letting go of a wait it did not set",
+    "releases-blocker-not-its-own": "Releasing someone else's wait",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",

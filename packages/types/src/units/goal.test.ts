@@ -511,6 +511,15 @@ describe("waiting on (R4)", () => {
         ],
       },
     ]);
+    // A slot ref carries the id of the session that OWES it: two owed slots
+    // of one session are two waits (waiting-on.pglite.test.ts, 100 slots).
+    const slot = (label: string) => ({
+      kind: "owed_slot" as const,
+      ref: { kind: "slot" as const, id: "s1", label },
+    });
+    expect(deriveWaitingOn([slot("Plan"), slot("Review")])).toEqual([
+      expect.objectContaining({ reason: "input", count: 2 }),
+    ]);
   });
 });
 

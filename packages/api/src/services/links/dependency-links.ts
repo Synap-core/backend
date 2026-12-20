@@ -58,9 +58,6 @@ import {
   db,
   and,
   eq,
-  gte,
-  lte,
-  events,
   users,
   or,
   inArray,
@@ -110,6 +107,7 @@ import {
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
 import { isOwnSessionBookkeeping } from "@synap/database/agent-governance";
+import { readEvents } from "@synap/database/read-events";
 import {
   checkPermissionOrPropose,
   type IssuerTrust,
@@ -984,19 +982,26 @@ async function blockerSetByOwnAgent(
   if (!row) return true;
   if (releaseOnOf(row.metadata)) return false;
   const born = new Date(row.createdAt).getTime();
-  const [fact] = await db
-    .select({ agentUserId: events.agentUserId })
-    .from(events)
-    .where(
-      and(
-        eq(events.subjectType, "link"),
-        eq(events.subjectId, row.id),
-        eq(events.type, "link.create.completed"),
-        gte(events.timestamp, new Date(born - CREATE_FACT_WINDOW_MS)),
-        lte(events.timestamp, new Date(born + CREATE_FACT_WINDOW_MS))
-      )
-    )
-    .limit(1);
+  // THE events read door: its window is the link's own birth.
+  const [fact] = await readEvents(
+    {
+      types: ["link.create.completed"],
+      since: new Date(born - CREATE_FACT_WINDOW_MS),
+      until: new Date(born + CREATE_FACT_WINDOW_MS),
+    },
+    (ev) =>
+      db
+        .select({ agentUserId: ev.c.agentUserId })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, "link"),
+            eq(ev.c.subjectId, row.id)
+          )
+        )
+        .limit(1)
+  );
   const setter = fact?.agentUserId ?? null;
   if (!setter) return false;
   if (setter === agentUserId) return true;
