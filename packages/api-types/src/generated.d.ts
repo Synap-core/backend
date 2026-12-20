@@ -54045,22 +54045,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PromotePropertyToBodyResult;
 		}>;
-		requestPurge: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				agentUserId?: string | undefined;
-				id: string;
-				reasoning?: string | undefined;
-			};
-			meta: object;
-			output: {
-				message: string;
-				proposalId: string;
-				proposalType: "purge";
-				reviewUrl: string;
-				status: "proposed";
-				title: string | null;
-			};
-		}>;
 		restore: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | undefined;
