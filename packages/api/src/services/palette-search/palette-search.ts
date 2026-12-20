@@ -117,6 +117,18 @@ const COLLECTION_KIND: Record<string, string> = {
 /** How many hits a project's read takes from the index before it narrows. */
 const PROJECT_READ_MAX = 100;
 
+/**
+ * The space an index document sits in: its `workspaceId`, or null for a
+ * pod-wide row. The index stores a pod-wide row under a sentinel string
+ * (`POD_WIDE_WORKSPACE_SCOPE`), never null: that sentinel is no space, so
+ * everything that judges a hit by its space reads it through here.
+ */
+export function hitWorkspaceId(document: unknown): string | null {
+  const ws = (document as { workspaceId?: unknown } | null | undefined)
+    ?.workspaceId;
+  return typeof ws === "string" && ws !== POD_WIDE_WORKSPACE_SCOPE ? ws : null;
+}
+
 function errorText(err: unknown): string {
   const m = err instanceof Error ? err.message : String(err);
   return m.slice(0, 200);
@@ -149,11 +161,7 @@ function indexRows(hits: IndexHit[], terms: string[], browse: boolean) {
           ? doc.name
           : "";
     const snippet = snippetOf(hit);
-    const ws =
-      typeof doc.workspaceId === "string" &&
-      doc.workspaceId !== POD_WIDE_WORKSPACE_SCOPE
-        ? doc.workspaceId
-        : null;
+    const ws = hitWorkspaceId(doc);
     return {
       id: typeof doc.id === "string" ? doc.id : hit.id,
       kind: COLLECTION_KIND[hit.collection] ?? hit.collection,
@@ -242,11 +250,7 @@ export const defaultPaletteDeps: PaletteDeps = {
       const asItem = (h: IndexHit) => ({
         id: idOf(h),
         isRecord: h.collection === "entities",
-        workspaceId:
-          typeof (h.document as { workspaceId?: unknown })?.workspaceId ===
-          "string"
-            ? (h.document as { workspaceId: string }).workspaceId
-            : null,
+        workspaceId: hitWorkspaceId(h.document),
       });
       const keep = await objectScopeOf(kept.map(asItem), {
         workspaceIds: scope.spaceIds,
@@ -367,6 +371,8 @@ export async function paletteSearch(
       collections,
       ...(parsed.kinds.length > 0 ? { entityTypes: parsed.kinds } : {}),
       ...(parsed.viewTypes.length > 0 ? { viewTypes: parsed.viewTypes } : {}),
+      // Over-fetches (limit * 2) because the floor and the score floor drop
+      // rows: a floored page can still come back shorter than `limit`.
       limit: input.scope.kind === "project" ? PROJECT_READ_MAX : limit * 2,
     });
     const failed = res.failedCollections ?? [];

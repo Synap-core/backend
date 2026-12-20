@@ -50,6 +50,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
 const OWNER = randomUUID(); // reads A and B
 const MEMBER = randomUUID(); // reads A only
 const AGENT = randomUUID();
+const STRANGER = randomUUID(); // reads neither space
 const A = randomUUID();
 const B = randomUUID();
 const P = randomUUID(); // a project of OWNER, uses A
@@ -58,6 +59,13 @@ const E_A2 = randomUUID(); // record of A, not filed
 const E_B = randomUUID(); // record of B
 const DOC_A = randomUUID();
 const DOC_B = randomUUID();
+const DOC_POD = randomUUID(); // a pod-wide document of OWNER (no space)
+const VIEW_A = randomUUID();
+const VIEW_B = randomUUID();
+const CHAN_B = randomUUID(); // a room of B
+const CHAN_PERSONAL = randomUUID(); // STRANGER's own, no space
+
+const POD_WIDE = "__pod_wide__"; // how the index stores a row of no space
 
 const hit = (id: string, collection: string, workspaceId: string): IndexHit =>
   ({
@@ -72,6 +80,12 @@ const ALL = [
   hit(E_B, "entities", B),
   hit(DOC_A, "documents", A),
   hit(DOC_B, "documents", B),
+];
+const OTHERS = [
+  hit(VIEW_A, "views", A),
+  hit(VIEW_B, "views", B),
+  hit(CHAN_B, "channels", B),
+  hit(CHAN_PERSONAL, "channels", POD_WIDE),
 ];
 const ids = (hits: IndexHit[]) => hits.map((x) => x.id).sort();
 const sorted = (...x: string[]) => [...x].sort();
@@ -111,6 +125,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await h.client!.exec(
     `delete from relations; delete from documents; delete from entities;
+     delete from channel_members; delete from channels; delete from views;
      delete from projects; delete from grants; delete from workspace_members;
      delete from workspaces; delete from users;`
   );
@@ -118,6 +133,7 @@ beforeEach(async () => {
     [OWNER, "human"],
     [MEMBER, "human"],
     [AGENT, "agent"],
+    [STRANGER, "human"],
   ] as const) {
     await q(`insert into users (id, email, user_type) values ($1,$2,$3)`, [
       id,
@@ -161,6 +177,30 @@ beforeEach(async () => {
       [id, OWNER, ws]
     );
   }
+  await q(
+    `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,null,'Acme','markdown')`,
+    [DOC_POD, OWNER]
+  );
+  for (const [id, ws] of [
+    [VIEW_A, A],
+    [VIEW_B, B],
+  ] as const) {
+    await q(
+      `insert into views (id, workspace_id, user_id, type, category, name)
+       values ($1,$2,$3,'table','structured','Acme')`,
+      [id, ws, OWNER]
+    );
+  }
+  await q(
+    `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title)
+     values ($1,$2,$3,'group','workspace','active','Acme room')`,
+    [CHAN_B, OWNER, B]
+  );
+  await q(
+    `insert into channels (id, user_id, workspace_id, channel_type, status, title)
+     values ($1,$2,null,'group','active','Acme private')`,
+    [CHAN_PERSONAL, STRANGER]
+  );
   await q(
     `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Acme')`,
     [P, OWNER, A]
@@ -232,5 +272,51 @@ describe("palette.search's database floor", () => {
       pod
     );
     expect(ids(kept)).toEqual([E_A]);
+  });
+
+  it("views and channels: another space's room and a stranger's personal channel are dropped; each owner (control) keeps theirs", async () => {
+    const owner = await defaultPaletteDeps.floor(
+      userPrincipal(OWNER),
+      OTHERS,
+      pod
+    );
+    expect(ids(owner)).toEqual(sorted(VIEW_A, VIEW_B, CHAN_B));
+    const member = await defaultPaletteDeps.floor(
+      userPrincipal(MEMBER),
+      OTHERS,
+      pod
+    );
+    // MEMBER reads A only, and neither OWNER's views nor B's room.
+    expect(ids(member)).not.toContain(VIEW_B);
+    expect(ids(member)).not.toContain(CHAN_B);
+    expect(ids(member)).not.toContain(CHAN_PERSONAL);
+    const stranger = await defaultPaletteDeps.floor(
+      userPrincipal(STRANGER),
+      OTHERS,
+      pod
+    );
+    expect(ids(stranger)).toEqual([CHAN_PERSONAL]);
+  });
+
+  it("a pod-wide row (the index's sentinel) is in no space: a project scope drops it, even when the sentinel is in the space list; the pod scope keeps it", async () => {
+    const podDoc = hit(DOC_POD, "documents", POD_WIDE);
+    const inPod = await defaultPaletteDeps.floor(
+      userPrincipal(OWNER),
+      [podDoc],
+      pod
+    );
+    expect(ids(inPod)).toEqual([DOC_POD]);
+    const inProject = await defaultPaletteDeps.floor(
+      userPrincipal(OWNER),
+      [podDoc],
+      {
+        kind: "project",
+        projectId: P,
+        spaceIds: [A, POD_WIDE],
+        limited: false,
+        lens: A,
+      }
+    );
+    expect(ids(inProject)).toEqual([]);
   });
 });

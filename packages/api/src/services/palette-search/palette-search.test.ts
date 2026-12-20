@@ -19,6 +19,7 @@
 import { describe, expect, it } from "vitest";
 import type { Principal } from "../../access/door.js";
 import {
+  hitWorkspaceId,
   paletteSearch,
   type IndexHit,
   type PaletteDeps,
@@ -409,5 +410,30 @@ describe("the kind words", () => {
     const a = await paletteSearch(P, { query: "kanban", scope: space }, d);
     expect(a.sources.find((s) => s.source === "kinds")?.state).toBe("failed");
     expect(a.understood.viewTypes).toEqual(["kanban"]);
+  });
+});
+
+describe("an index hit's space", () => {
+  it("a pod-wide row is in no space, whatever the index stores for it", () => {
+    expect(hitWorkspaceId({ workspaceId: "__pod_wide__" })).toBeNull();
+    expect(hitWorkspaceId({ workspaceId: SPACE })).toBe(SPACE);
+    expect(hitWorkspaceId({})).toBeNull();
+    expect(hitWorkspaceId(undefined)).toBeNull();
+  });
+
+  it("the row shows no space for a pod-wide hit", async () => {
+    const { d } = deps({
+      index: async () => ({
+        results: [
+          hit("d1", "documents", "Acme memo", 100, {
+            workspaceId: "__pod_wide__",
+          }),
+        ],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(a.rows[0]!.workspaceId).toBeNull();
   });
 });
