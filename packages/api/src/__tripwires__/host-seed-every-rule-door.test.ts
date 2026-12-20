@@ -49,6 +49,8 @@ const EXEMPT: Record<string, string> = {
     "the pod default: an `any` rule, no agent",
   "api/src/services/governance/action-mode.ts":
     "a person's run mode for one action: an `any` rule, no agent (mayCarryHostSeed is false), so it has no seed to write or take back",
+  "api/src/services/playbooks/needs-approval.ts":
+    "a playbook approval's needs rows: `any` principal, `capability` target, no agent (mayCarryHostSeed is false), so there is no seed to write or take back; the call in writeNeedsRules is a no-op",
   "api/src/services/governance/orchestrator-hand-off.ts":
     "the person's orchestrator switch: a `class` rule, no agent (mayCarryHostSeed is false); the resolver's computer pass stands in for the proven orchestrator itself (orchestratorProofFor), so there is no seed to write or take back",
 };

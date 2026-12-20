@@ -36328,6 +36328,25 @@ export interface OrchestratorHandOffState {
 	/** The one sentence a surface shows beside the switch (en). */
 	line: string;
 }
+/** A declared entry that resolves to nothing, and why: never granted. */
+export interface UnresolvedNeed {
+	entry: string;
+	source: "grants" | "tools";
+	reason: string;
+}
+/** What the runs of a playbook need. Every list sorted, each entry once. */
+export interface NeedsManifest {
+	/** The IS tool names its runs are given (the class floor plus the declared run tools). */
+	permissions: string[];
+	/** The verb ids its declared needs, intents, capabilities and grants resolve to. */
+	verbIds: string[];
+	/** What it declares that nothing on this pod serves (offered nothing, so needs nothing). */
+	unresolved: UnresolvedNeed[];
+}
+/** The part of a manifest that grants something. */
+export type NeedsGrant = Pick<NeedsManifest, "permissions" | "verbIds">;
+/** Why a verb of the manifest got no row: it asks each time. */
+export type AsksEachTimeReason = "always_asks" | "outward";
 /** May a run of this playbook start on a person's pre-approval? */
 export type PreApprovalEligibility = {
 	eligible: true;
@@ -58954,11 +58973,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				targetProfile?: string | undefined;
 				targetSubjectId?: string | undefined;
 				targetSubjectVersion?: number | undefined;
+				tickedVerbIds?: string[] | undefined;
 				verdict: "auto" | "deny" | "propose";
 				workspaceId?: string | undefined;
 			};
 			meta: object;
 			output: {
+				needs: {
+					allowed: string[];
+					asksEachTime: {
+						reason: AsksEachTimeReason;
+						verbId: string;
+					}[];
+					changed: {
+						added: NeedsGrant;
+						removed: NeedsGrant;
+					} | null;
+					unresolved: UnresolvedNeed[];
+				} | null;
 				rule: {
 					agentUserId: string | null;
 					createdAt: Date;
