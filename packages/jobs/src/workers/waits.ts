@@ -124,7 +124,12 @@ import {
   type CurrentHold,
   type WaitsExecutor,
 } from "@synap/database";
-import { getBoss, registerReactor, type Reactor } from "@synap/events";
+import {
+  getBoss,
+  registerReactor,
+  wakeQueueWhenNextDue,
+  type Reactor,
+} from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
@@ -308,7 +313,7 @@ async function sendEach(
   }
 }
 
-// ── The minute tick ───────────────────────────────────────────────────────
+// ── The sweeper's tick ───────────────────────────────────────────────────────
 
 /**
  * Where each kind of the tick goes on from (keyset on `id`): a tick that
@@ -354,6 +359,26 @@ async function tick(now: Date): Promise<{ sent: number }> {
     drizzleSql`${waits.untilAt} IS NULL`,
     "sweep"
   );
+  // THE LOOK-AHEAD: the queue's wake timer covers only a job due within 5
+  // minutes (`DELAYED_WAKE_HORIZON_MS`), and a Wait's date is hours to months
+  // out when it is created. So every tick queues the exact-time job (the same
+  // keys the door uses, so it dedupes) of each Wait whose date or lapse falls
+  // before the next tick, and re-arms the queue's wake for the next due job.
+  // That also covers a Wait made before the door scheduled, and one made due
+  // at birth with no producer to judge it.
+  try {
+    await scheduleLookAhead(now);
+  } catch (err) {
+    logger.warn(
+      { err },
+      "waits tick: the look-ahead was not queued — the next tick queues it"
+    );
+  }
+  try {
+    wakeQueueWhenNextDue(getBoss(), WAITS_QUEUE);
+  } catch (err) {
+    logger.warn({ err }, "waits tick: the queue's next-due wake was not armed");
+  }
   // The holds no Wait serves (a bind refused or failed): hold-resume has no
   // schedule of its own any more, this is the one that runs it, and it
   // resumes only those (`waitless`), never a hold a Wait also judges.
@@ -373,14 +398,18 @@ async function tick(now: Date): Promise<{ sent: number }> {
 /**
  * THE DUE-TIME JOBS (push plan step 7): every Wait the one door creates gets
  * ONE job at its date and ONE at its lapse, each at its time (the queue's
- * arrival hook wakes the worker then). The key carries the time, so a
+ * arrival hook wakes the worker then, for a time within its 5-minute wake
+ * horizon: a farther one is re-queued by the tick's look-ahead, which also
+ * re-arms the wake, and is otherwise the idle poll's or the sweeper's). The key carries the time, so a
  * re-dated Wait schedules its own and the old one finds it not yet due. The
  * sweeper stays only as the net under a lost send. Registered by
  * {@link registerWaitsReactor} in every process role; never throws.
  */
 export async function scheduleWaitDueJobs(
   wait: WaitRecord,
-  now: Date
+  now: Date,
+  /** Only a time up to here is queued (the tick's look-ahead window). */
+  upTo?: Date
 ): Promise<void> {
   const jobs: Array<{ at: Date; why: "due" | "lapse" }> = [];
   if (
@@ -393,6 +422,7 @@ export async function scheduleWaitDueJobs(
   for (const { at, why } of jobs) {
     // Already due: its producer judges it (`judgeWaitNow`) or the sweeper.
     if (at.getTime() <= now.getTime()) continue;
+    if (upTo && at.getTime() > upTo.getTime()) continue;
     await getBoss().send(
       WAITS_QUEUE,
       { waitId: wait.id, eventId: null, why } satisfies WaitsJobData,
@@ -402,6 +432,30 @@ export async function scheduleWaitDueJobs(
         singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
       }
     );
+  }
+}
+
+/** The tick's period and the margin a look-ahead adds, so no time falls between two. */
+const TICK_PERIOD_MS = 5 * 60_000;
+const LOOK_AHEAD_MARGIN_MS = 60_000;
+
+/**
+ * Queue the exact-time job of every waiting Wait whose date or lapse comes
+ * before the next tick (plus a margin). Both reads are bounded in time and run
+ * on the partial indexes (`idx_waits_until_at`, `idx_waits_lapses_at`).
+ */
+async function scheduleLookAhead(now: Date): Promise<void> {
+  const upTo = new Date(now.getTime() + TICK_PERIOD_MS + LOOK_AHEAD_MARGIN_MS);
+  for (const col of [waits.untilAt, waits.lapsesAt]) {
+    const rows = await db
+      .select()
+      .from(waits)
+      .where(and(eq(waits.state, "waiting"), gt(col, now), lte(col, upTo)))
+      .orderBy(asc(col))
+      .limit(TICK_CAP);
+    for (const row of rows) {
+      await scheduleWaitDueJobs(waitRecordOf(row), now, upTo);
+    }
   }
 }
 
@@ -663,7 +717,7 @@ interface WaitEffectBase {
  * `{ status: "again", afterSeconds }` outside a transaction (keep waiting,
  * write nothing). THROW ONLY FOR A TRANSIENT FAULT (a lost connection, a
  * timeout): a throw leaves the Wait waiting, so the job's retry and the
- * 10-minute safety net try it again, forever. A handler that throws for a
+ * 5-minute sweeper try it again, forever. A handler that throws for a
  * permanent refusal is a Wait that never ends.
  */
 export interface WaitEffectInTransaction extends WaitEffectBase {
@@ -692,7 +746,7 @@ export type WaitRunResult =
  * Wait (`claimWait`: a compare-and-set no second runner wins, held
  * `leaseSeconds`), runs `run` once the claim committed, then ends the Wait
  * by its answer, or re-checks it later (`again`). A runner that dies leaves
- * the Wait waiting: the minute tick sends it again once the claim ran out.
+ * the Wait waiting: the sweeper's tick sends it again once the claim ran out.
  */
 export interface WaitEffectOutside extends WaitEffectBase {
   run(input: WaitEffectInput): Promise<WaitRunResult>;
@@ -845,8 +899,8 @@ export async function evaluateWait(
     wait.lapsesAt.getTime() <= now.getTime();
   if (!met && !lapsing) {
     // A claim that ran out on a Wait whose fact is not in (a re-grade that
-    // said "not yet", then AI went away): released, so the minute tick stops
-    // sending it every minute; its fact, or the 10-minute net, sends it.
+    // said "not yet", then AI went away): released, so the sweeper's tick stops
+    // sending it every tick; its fact, or the 5-minute net, sends it.
     if (
       wait.untilAt != null &&
       parseWaitUntil({ moves: wait.untilRef })?.kind !== "date" &&

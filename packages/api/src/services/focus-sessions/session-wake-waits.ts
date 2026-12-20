@@ -429,7 +429,7 @@ async function owedSlotNames(sessionId: string): Promise<string[]> {
  * one slot. Made, it is judged ONCE at once (the evaluator's own read and
  * rule, `untilMetNow`): an answer that landed after the slot was read owed
  * fires it now (its wake runs under its key, so the answer door's own wake
- * is not repeated), never only at the 10-minute safety net.
+ * is not repeated), never only at the 5-minute safety net.
  */
 export async function bindAnswerWake(
   sessionId: string,

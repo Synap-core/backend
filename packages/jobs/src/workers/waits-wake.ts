@@ -19,7 +19,7 @@ import type { TransitionCause } from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "waits-wake" });
 
-/** The Waits queue: fan-out, per-Wait evaluation, the minute tick, the backfill. */
+/** The Waits queue: fan-out, per-Wait evaluation, the sweeper's tick, the backfill. */
 export const WAITS_QUEUE = "waits";
 
 /**
@@ -71,8 +71,10 @@ export type WaitsJobData =
  * JUDGE ONE WAIT NOW (push plan step 7, "judge news when bound"): a Wait just
  * bound whose condition may already hold (a news wake waits on the instant the
  * news happened) is sent its birth check, instead of waiting for the sweeper.
- * One job per Wait (the birth key the reactor's pause path uses, so the two
- * never double up); best-effort, the sweeper recovers a lost send.
+ * One job per Wait under its own key (`wait:<id>:birth`; the reactor's pause
+ * path keys its birth check `wait:<id>:<transitionId>`, so both may run: the
+ * evaluator is idempotent, the second finds the Wait ended); best-effort, the
+ * sweeper recovers a lost send.
  */
 export async function judgeWaitNow(waitId: string): Promise<void> {
   try {
@@ -127,7 +129,7 @@ export async function wakeWaits(
   } catch (err) {
     logger.warn(
       { err, keys },
-      "waits wake not sent — the minute tick's safety net evaluates what waited on it"
+      "waits wake not sent — the sweeper's safety net (every 5 minutes) evaluates what waited on it"
     );
   }
 }

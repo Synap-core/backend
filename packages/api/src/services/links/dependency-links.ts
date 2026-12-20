@@ -190,7 +190,7 @@ export async function insertDependencyEdge(input: {
     await restampArmOption(edge, input.metadata);
   } else if (releaseOnOf(input.metadata)) {
     // Its BIRTH CHECK: a PR that merged (or closed) before the link was
-    // made is judged now, not at the 10-minute safety net (best-effort,
+    // made is judged now, not at the 5-minute safety net (best-effort,
     // never throws: the net finds it anyway).
     await wakeWaits(
       { subjects: [{ subjectType: "link", subjectId: linkId }] },

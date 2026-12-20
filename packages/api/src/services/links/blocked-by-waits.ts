@@ -32,7 +32,7 @@
  *     `not_yet` too, so its next end is judged. Never `lost`: an ended Wait
  *     would leave the link active for good, with no release and no history.
  *     A blocker that stands ended undelivered is judged again, read-only, by
- *     each 10-minute safety net until the dependent re-plans;
+ *     each 5-minute safety net until the dependent re-plans;
  *   - a REPLACEMENT still holds (`X --replaces--> blocker`, X open): the link
  *     stays; the Wait ends `held_by_replacement` (known limit: it does not
  *     follow the replacement, so that link stays active once X delivers; it

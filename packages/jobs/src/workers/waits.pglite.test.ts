@@ -37,6 +37,7 @@ const h = vi.hoisted(() => ({
   history: [] as Array<{ queue: string; data: unknown; options: unknown }>,
   latest: null as null | { availableSince: string | null; checkedAt: string },
   followUps: [] as Array<Record<string, unknown>>,
+  woken: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -72,6 +73,9 @@ vi.mock("@synap/events", () => ({
   dispatchLifecycleTransition: vi.fn(async () => true),
   emitSideEffects: vi.fn(async () => undefined),
   registerReactor: vi.fn(),
+  wakeQueueWhenNextDue: (...a: unknown[]) => {
+    h.woken.push(a[1] as string);
+  },
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -120,6 +124,7 @@ import {
   registerWaitEffect,
   regradeGateWaitEffect,
   scheduleWaitDueJobs,
+  registerWaitsReactor,
   waitsReactor,
   type WaitEffectInput,
   type WaitsJobData,
@@ -295,7 +300,7 @@ async function drain(
     const r = await handleWaits(job!.data as WaitsJobData, now);
     if (typeof r !== "string") continue;
     if (onlySubject) {
-      const waitId = (job!.data as WaitsJobData).waitId;
+      const waitId = "waitId" in job!.data ? job!.data.waitId : undefined;
       const row = waitId
         ? (
             await q<{ subject_id: string }>(
@@ -731,6 +736,61 @@ describe("a date Wait has its own job at its time", () => {
     } finally {
       registerWaitScheduler(null);
     }
+  });
+});
+
+describe("a date Wait through the real wiring", () => {
+  it("registerWaitsReactor registers the scheduler: createWait queues the delayed jobs with no hand registration", async () => {
+    registerWaitScheduler(null);
+    registerWaitsReactor();
+    try {
+      const waiter = await session();
+      const due = at(DAY);
+      h.sent = [];
+      await deliver(await pause(waiter, { date: due }));
+      expect(
+        h.sent.filter(
+          (x) =>
+            x.queue === WAITS_QUEUE &&
+            (x.data as { why?: string }).why === "due"
+        )
+      ).toHaveLength(1);
+    } finally {
+      registerWaitScheduler(null);
+    }
+  });
+
+  it("the tick's look-ahead queues the exact-time job of a Wait due before the next tick (none for one far out) and re-arms the queue's wake", async () => {
+    registerWaitScheduler(null);
+    const soon = await session();
+    const far = await session();
+    const now = new Date();
+    await pause(soon, {
+      date: new Date(now.getTime() + 4 * 60_000).toISOString(),
+    });
+    await pause(far, { date: new Date(now.getTime() + 3 * DAY).toISOString() });
+    h.sent = [];
+    h.woken = [];
+    await handleWaits({}, now);
+    const soonWait = (await waitsOf(soon))[0]!;
+    const farWait = (await waitsOf(far))[0]!;
+    const delayed = h.sent.filter(
+      (x) =>
+        x.queue === WAITS_QUEUE &&
+        (x.options as { startAfter?: unknown } | null)?.startAfter instanceof
+          Date
+    );
+    const ids = delayed.map((x) => (x.data as { waitId: string }).waitId);
+    expect(ids).toContain(soonWait.id);
+    expect(ids).not.toContain(farWait.id);
+    expect(
+      (
+        delayed.find(
+          (x) => (x.data as { waitId: string }).waitId === soonWait.id
+        )!.options as { singletonKey: string }
+      ).singletonKey
+    ).toMatch(/^wait:.+:due-at:\d+$/);
+    expect(h.woken).toContain(WAITS_QUEUE);
   });
 });
 
