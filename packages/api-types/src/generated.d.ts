@@ -52836,6 +52836,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				offset?: number | undefined;
 				search?: string | undefined;
 				type?: "code" | "docx" | "html" | "markdown" | "pdf" | "text" | undefined;
+				types?: ("code" | "docx" | "html" | "markdown" | "pdf" | "text")[] | undefined;
 				withTotal?: boolean | undefined;
 				workspaceId?: string | undefined;
 			};
