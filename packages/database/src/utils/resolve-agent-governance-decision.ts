@@ -83,7 +83,12 @@ import {
   resolveMostSpecificPosture,
 } from "./config-settings.js";
 import { getHeldWritesApprovedBy } from "./request-write-context.js";
-import { readAgentLimit, type AgentLimit } from "./agent-limit.js";
+import {
+  readAgentLimit,
+  readAgentLimitFold,
+  type AgentLimit,
+  type AgentLimitFoldMark,
+} from "./agent-limit.js";
 import { parsePermission } from "@synap-core/types/grants";
 import {
   HOST_SEED_CREATED_BY_PREFIX,
@@ -2731,8 +2736,10 @@ export async function resolveAgentGovernanceDecision(
   // F2: proven once, for the ACTING agent (the session's roster names it, not
   // its computer), and only when rung 2.56 would otherwise read the count.
   let ownBookkeeping: Promise<boolean> | undefined;
+  let agentLimitMark: Promise<AgentLimitFoldMark | null> | undefined;
   const principalInput: PrincipalInput = {
     ...input,
+    agentLimitMark: () => (agentLimitMark ??= readAgentLimitFold(input.db)),
     ownSessionBookkeeping: () =>
       (ownBookkeeping ??= isOwnSessionBookkeeping(input.db, {
         userId: input.userId,
@@ -2840,6 +2847,11 @@ async function asksFirst(
 /** The resolver's per-principal input: the proven F2 answer rides along. */
 type PrincipalInput = ResolveAgentGovernanceInput & {
   ownSessionBookkeeping?: () => Promise<boolean>;
+  /**
+   * The one-limit fold's stamp, read ONCE per decision and shared by both
+   * passes (`readAgentLimit` would otherwise read it per pass).
+   */
+  agentLimitMark?: () => Promise<AgentLimitFoldMark | null>;
   /** This pass judges the agent's computer (the engine's `hostPass`). */
   hostPass?: boolean;
   /** On the computer pass: the acting agent it stands in for. */
@@ -2853,7 +2865,8 @@ type PrincipalInput = ResolveAgentGovernanceInput & {
  */
 async function loadAgentPrincipal(
   db: DbHandle,
-  agentUserId: string
+  agentUserId: string,
+  agentLimitMark?: () => Promise<AgentLimitFoldMark | null>
 ): Promise<{
   agentMetadata: AgentMetadata | null;
   hostUserId: string | null;
@@ -2873,7 +2886,12 @@ async function loadAgentPrincipal(
   const agentMetadata = agentUser.agentMetadata as AgentMetadata | null;
   return {
     agentMetadata,
-    limit: await readAgentLimit(db, agentUserId, agentMetadata),
+    limit: await readAgentLimit(
+      db,
+      agentUserId,
+      agentMetadata,
+      agentLimitMark ? await agentLimitMark() : undefined
+    ),
     hostUserId:
       agentUser.hostUserId && agentUser.hostUserId !== agentUserId
         ? agentUser.hostUserId
@@ -2925,7 +2943,11 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
   const { db, agentUserId, workspaceId, subjectType, action } = input;
 
   // (b) Confirm the actor is an agent user (defence-in-depth) + load metadata.
-  const principal = await loadAgentPrincipal(db, agentUserId);
+  const principal = await loadAgentPrincipal(
+    db,
+    agentUserId,
+    input.agentLimitMark
+  );
   if (!principal) {
     return { resolution: { decision: "not-agent" }, hostUserId: null };
   }
@@ -3226,12 +3248,15 @@ export async function resolveEffectiveAgentVerdicts(
     hostUserId: string | null;
     candidates: GovernanceRuleCandidate[];
   };
+  // The one-limit fold's stamp: read once for both passes.
+  let agentLimitMark: Promise<AgentLimitFoldMark | null> | undefined;
+  const readMark = () => (agentLimitMark ??= readAgentLimitFold(db));
   const loadPass = async (
     principalId: string | null,
     hostPass = false
   ): Promise<Pass | null> => {
     const principal = principalId
-      ? await loadAgentPrincipal(db, principalId)
+      ? await loadAgentPrincipal(db, principalId, readMark)
       : null;
     if (principalId && !principal) return null;
     // The orchestrator row counts for THIS pass as it does at the gate
