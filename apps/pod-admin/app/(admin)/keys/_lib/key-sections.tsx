@@ -56,6 +56,7 @@ import {
   type KeyDraftValidation,
 } from "@synap-core/types/grants";
 import { resolveKeyUseLabel } from "@synap-core/types/vocabulary";
+import { AgentPresetsLine } from "../../../_lib/access/access-preset-radio";
 import {
   cellAllowed,
   lifetimeChoices,
@@ -255,6 +256,7 @@ function KeySectionsBody(props: KeySectionsProps) {
                 <span className="text-[11.5px] text-foreground/65">
                   {KEY_AGENT_DOOR.description}
                 </span>
+                <AgentPresetsLine />
               </Link>
             </li>
             <li>
