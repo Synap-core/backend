@@ -40,6 +40,12 @@
  *      rejected key names, clamped to the identifier charset — never values).
  *
  * Unrecognised ⇒ `"unknown"`. Never a guess dressed as a classification.
+ *
+ * A template install that stopped before its space existed (marked by
+ * `applyMarketInstall`, `utils/template-install-failure.ts`) stays `unknown`
+ * (no class's fix applies: the AI cannot revise a catalog package, a retry
+ * repeats it), but its SENTENCE names the template, the step and the kinds
+ * (report 7aed31fc), and its catalog text never yields `missingFields`.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -54,6 +60,11 @@ import {
   readKindMissing,
   type KindMissingDetail,
 } from "../../utils/kind-missing.js";
+import {
+  hasTemplateInstallContext,
+  readTemplateInstallFailure,
+  templateInstallFailureSentence,
+} from "../../utils/template-install-failure.js";
 import {
   nounInSentence,
   resolveObjectNoun,
@@ -420,8 +431,15 @@ export function classifyThrownFailure(err: unknown): ProposalFailureMeta {
   const trpcClass =
     err instanceof TRPCError ? TRPC_CODE_CLASS[err.code] : undefined;
 
-  // 4. regex fallback — only consulted when nothing above classified it
-  const regexMissing = missingFieldsFromMessage(message);
+  // 4. regex fallback — only consulted when nothing above classified it.
+  // Never over a template install's own failure: that text is the CATALOG's
+  // definition (and the create door's), not a parameter the request left out,
+  // so its "… is required" must not read as the AI's missing field (which
+  // would hand the request back to an AI that cannot change the package).
+  const regexMissing =
+    !(err instanceof TRPCError) && hasTemplateInstallContext(err)
+      ? []
+      : missingFieldsFromMessage(message);
 
   // 5. a handler's own Zod parse
   const zodClass: FailureErrorClass | undefined =
@@ -535,6 +553,15 @@ function rawFailureSentence(err: unknown, meta: ProposalFailureMeta): string {
   // Calendar ID." Recognised by SHAPE, never by import — the thrower lives in
   // another lane and the error may have crossed a serialization hop.
   if (isSetupRequiredLike(err) && err.message.length > 0) return err.message;
+
+  // A template install that stopped before its space existed: the template,
+  // the stage, the step and the kinds, read as identifiers from the layer-1
+  // error (`utils/template-install-failure.ts`), never its raw text. Only for
+  // an error nothing above classified: a declared class keeps its sentence.
+  if (meta.errorClass === "unknown") {
+    const install = readTemplateInstallFailure(err);
+    if (install) return templateInstallFailureSentence(install);
+  }
 
   switch (meta.errorClass) {
     case "missing_field": {

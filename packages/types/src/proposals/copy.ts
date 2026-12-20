@@ -72,6 +72,9 @@ export const en = {
   // A lifecycle move: where it goes, in the kind's word for the status. The
   // quotes are the title door's own (`vocabulary.title.verbOnly.named`).
   "proposals.reading.move.heading": '{verb} "{name}" to {status}',
+  // A workspace template's install request (`./readings/market-install.ts`):
+  // the space it makes, by the template's name ("Install the Finance space").
+  "proposals.reading.install.space": "Install the {name} space",
   // A document release an agent asks for (`document/release`): the version
   // becomes the document's next release once a person approves.
   "proposals.reading.release.heading": 'Release a version of "{name}"',
@@ -229,6 +232,7 @@ export const fr: Catalog<typeof en> = {
     "Une configuration est nécessaire avant de l’appliquer. Ajoutez ce qui est demandé.",
   "proposals.reading.toolRun.heading": "{action} · {tool}",
   "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
+  "proposals.reading.install.space": "Installer l’espace {name}",
   // "release" is "version publiée" in French (founder decision).
   "proposals.reading.release.heading":
     "Publier une version de «\u00a0{name}\u00a0»",
