@@ -177,6 +177,7 @@ import {
 } from "../services/cells/cell-live-rule.js";
 import {
   grantWriteDenial,
+  type GrantWriteInput,
   type NamedGrantPermission,
 } from "./grant-write-check.js";
 import {
@@ -1086,6 +1087,50 @@ export async function resolveChannelCapabilities(
 }
 
 /**
+ * A waiting session's blocker RELEASE (`releasesSessionBlocker` below): the
+ * session whose blocker stops holding, and the space the key's grant is
+ * checked in for it (`grantWorkspaceId`): the session update door's own,
+ * `sessionGrantWorkspaceId` (a project-only session counts in its project's
+ * spaces; one it does not count in leaves its own space, null, which a key
+ * pinned to spaces never covers).
+ */
+export interface SessionBlockerRelease {
+  sessionId: string;
+  grantWorkspaceId: string | null;
+}
+
+/**
+ * The write every rung judges for a gate call: the door's own pair, or, for a
+ * blocker release, the waiting session's update (see `releasesSessionBlocker`).
+ * ONE derivation, read by rung 0, the role check and the agent ladder.
+ */
+function judgedWriteOf(opts: {
+  subjectType: string;
+  action: string;
+  releasesSessionBlocker?: SessionBlockerRelease;
+}): {
+  subjectType: string;
+  action: string;
+  /** Rung 0's write for a release: the session update door's, exactly. */
+  grantWrite?: GrantWriteInput;
+  subjectEntityId?: string;
+} {
+  const release = opts.releasesSessionBlocker;
+  if (!release) return { subjectType: opts.subjectType, action: opts.action };
+  return {
+    subjectType: "focus_session",
+    action: "update",
+    grantWrite: {
+      subjectType: "focus_session",
+      action: "update",
+      workspaceId: release.grantWorkspaceId,
+      data: { id: release.sessionId },
+    },
+    subjectEntityId: release.sessionId,
+  };
+}
+
+/**
  * Everything the gate needs EXCEPT the governed-write door itself. The door —
  * the `(subjectType, action)` PAIR — is intersected in below as
  * {@link GovernedWritePair}, derived from `GATE_WRITE_DOORS` in
@@ -1136,6 +1181,24 @@ export interface PermissionCheckBaseOpts {
    * proposes (`grant-write-check.ts` `namedPermissionPermits`).
    */
   grantNamedPermission?: NamedGrantPermission;
+  /**
+   * This `link/delete` RELEASES a waiting session's blocker (a released link
+   * type, L5: the row stays, with who, when and why). Set ONLY from the one
+   * predicate `sessionBlockerRelease` (services/links/dependency-links.ts).
+   * A release is a write of the waiting SESSION, never a delete (founder,
+   * round 2, 18 Dec 2026: an agent re-plans its own blockers), so EVERY rung
+   * that judges the write reads it as that session's update:
+   *   - rung 0, the key's grant: the session update door's own check
+   *     (`focus_session.update` of that session, in `grantWorkspaceId`);
+   *   - the workspace role: `write`, not `delete`;
+   *   - the agent ladder (its capability limit, floors, rules, auto-approve
+   *     list, ceiling): `focus_session.update` of that session, so the
+   *     destructive and irreversible floors of a hard delete do not apply.
+   * What is FILED stays `link/delete` with the release's reason: a proposal
+   * is approved through the link executor, which releases (never deletes).
+   * Any other link type has no cover and is judged as the delete it is.
+   */
+  releasesSessionBlocker?: SessionBlockerRelease;
   /**
    * The workspace a proposal or auto-approve receipt is FILED in, when it is
    * not the governance home: a shared role's row names no space, so its write
@@ -1721,6 +1784,10 @@ async function evaluatePermission(
     nodeId,
     channelCapabilities,
   } = opts;
+  // The write every rung below JUDGES: the door's own pair, or a blocker
+  // release's session update (`releasesSessionBlocker`). What is filed
+  // (proposal, receipt) keeps the door's own pair.
+  const judged = judgedWriteOf(opts);
   // Where a proposal or receipt is filed. Record only: every rung below
   // decides on `workspaceId`.
   const filedWorkspaceId =
@@ -1794,19 +1861,25 @@ async function evaluatePermission(
   // The one exception is a door that asks for it (`proposeBeyondGrant`, a
   // template update) on an AGENT's write: it goes on to RBAC, then is filed
   // as a pending proposal below (`beyondGrant`) — never executed.
-  const grantDenied = await grantWriteDenial({
-    subjectType,
-    action,
-    workspaceId:
-      opts.grantWorkspaceId !== undefined ? opts.grantWorkspaceId : workspaceId,
-    projectId,
-    data: data as Record<string, unknown> | undefined,
-    namedPermission: opts.grantNamedPermission,
-    ...(opts.grantFilesIntoProject ? { filesIntoProject: true } : {}),
-    ...(opts.grantProjectIdIsStored
-      ? { storedProjectIds: projectId ? [projectId] : null }
-      : {}),
-  });
+  // A blocker release is checked as the session update door checks it
+  // (`judged.grantWrite`); every other write as its own door.
+  const grantDenied = await grantWriteDenial(
+    judged.grantWrite ?? {
+      subjectType,
+      action,
+      workspaceId:
+        opts.grantWorkspaceId !== undefined
+          ? opts.grantWorkspaceId
+          : workspaceId,
+      projectId,
+      data: data as Record<string, unknown> | undefined,
+      namedPermission: opts.grantNamedPermission,
+      ...(opts.grantFilesIntoProject ? { filesIntoProject: true } : {}),
+      ...(opts.grantProjectIdIsStored
+        ? { storedProjectIds: projectId ? [projectId] : null }
+        : {}),
+    }
+  );
   const beyondGrant =
     !!grantDenied && !!opts.proposeBeyondGrant && !!agentUserId;
   if (grantDenied && !beyondGrant) {
@@ -1861,7 +1934,9 @@ async function evaluatePermission(
   // owner/admin only (`review-authority.ts`).
   const cellLiveWrite = makesCellLive(subjectType, action);
   const requiredPermission =
-    cellLiveWrite && !agentUserId ? "manage" : requiredPermissionFor(action);
+    cellLiveWrite && !agentUserId
+      ? "manage"
+      : requiredPermissionFor(judged.action);
 
   // 3-4. Check workspace permission with the person's role: an agent is
   // never a member, it acts through its person's membership.
@@ -2397,16 +2472,18 @@ async function evaluatePermission(
         db,
         agentUserId,
         workspaceId,
-        subjectType,
-        action,
+        // A blocker release is judged as its session's update (`judged`).
+        subjectType: judged.subjectType,
+        action: judged.action,
         channelCapabilities,
         subjectProfileSlug,
         subjectEntityId:
-          typeof data?.id === "string"
+          judged.subjectEntityId ??
+          (typeof data?.id === "string"
             ? data.id
             : typeof data?.entityId === "string"
               ? data.entityId
-              : null,
+              : null),
         subjectUoValidated,
         forcePropose: effectiveForcePropose,
         ...(opts.forcedForMemberReason
@@ -2683,7 +2760,7 @@ async function evaluatePermission(
             data: data ?? {},
             autoApproved: {
               matchedPattern: findMatchingPattern(
-                `${subjectType}.${action}`,
+                `${judged.subjectType}.${judged.action}`,
                 (gov.decision === "execute"
                   ? gov.explicitAutoApproveFor
                   : undefined) ?? DEFAULT_AUTO_APPROVE
@@ -2789,7 +2866,9 @@ async function evaluatePermission(
                 ...(opts.reasoning ? { reasoning: opts.reasoning } : {}),
                 _autoApprove: {
                   matchedPattern: findMatchingPattern(
-                    eventKey,
+                    // The key the ladder judged (a release: its session's
+                    // update), so the pattern named is the one that matched.
+                    `${judged.subjectType}.${judged.action}`,
                     // This block is entered on `execute` OR `lifecycleCloseEscape`,
                     // so `gov` is NOT narrowed to the execute variant — read
                     // `explicitAutoApproveFor` only when it actually is one.
@@ -2960,10 +3039,11 @@ async function evaluatePermission(
       // an agent-scoped rule to, so only "any"-principal (workspace-authored)
       // rules are eligible.
       // Text tiers (b): the rule store is read on the lane the engine decides on.
+      // A blocker release is judged as its session's update (`judged`).
       const lane = await resolveGovernanceLane({
         db,
-        subjectType,
-        action,
+        subjectType: judged.subjectType,
+        action: judged.action,
         subjectDocumentId: subjectDocumentIdOf(subjectType, data),
       });
       const ruleMatch = await resolveGovernanceRule({
@@ -2989,8 +3069,8 @@ async function evaluatePermission(
 
       const gov = decideAgentPolicy(
         anonymousPolicyInput({
-          subjectType,
-          action,
+          subjectType: judged.subjectType,
+          action: judged.action,
           subjectProfileSlug,
           subjectUoValidated,
           forcePropose: effectiveForcePropose,
@@ -3080,7 +3160,8 @@ async function evaluatePermission(
             autoApproved: {
               principal: "anonymous",
               matchedPattern: findMatchingPattern(
-                eventKey,
+                // The key the ladder judged (a release: its session's update).
+                `${judged.subjectType}.${judged.action}`,
                 DEFAULT_AUTO_APPROVE
               ),
               ...(gov.verdict === "execute" && gov.governanceRuleId
@@ -3134,7 +3215,9 @@ async function evaluatePermission(
                   // Present only when rung 8 matched; absent when the legacy
                   // `aiAutoApprove` toggle is what granted the write.
                   matchedPattern: findMatchingPattern(
-                    eventKey,
+                    // The key the ladder judged (a release: its session's
+                    // update), as the agent path's receipt names it.
+                    `${judged.subjectType}.${judged.action}`,
                     DEFAULT_AUTO_APPROVE
                   ),
                   // Rung 2.8's rule, when it (not rung 8 / the toggle) decided.

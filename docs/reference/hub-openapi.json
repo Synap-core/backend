@@ -50059,7 +50059,10 @@
                           "skipped": { "type": "boolean", "enum": [true] },
                           "plannedFor": { "type": "string" },
                           "dueBy": { "type": "string" },
-                          "dueAt": { "type": "string" },
+                          "dueAt": {
+                            "type": "string",
+                            "description": "When `dueBy` falls due: the end of that day in the owner's time zone, as an ISO instant. Count down with it (read it as epoch ms: `Date.parse(dueAt)`). The day to SHOW is `dueBy`, never this instant formatted in the reader's zone."
+                          },
                           "closedAs": {
                             "type": "string",
                             "enum": ["done", "not_done"]
@@ -50160,7 +50163,10 @@
                           "sessionId": { "type": "string" },
                           "status": { "type": "string" },
                           "hold": {},
-                          "resumesAt": { "type": ["string", "null"] },
+                          "resumesAt": {
+                            "type": ["string", "null"],
+                            "description": "When a dated hold resumes: the start of that day in the owner's time zone, as an ISO instant; null = the hold has no date. Count down with it (read it as epoch ms: `Date.parse(resumesAt)`). The day to SHOW is `hold.until.date`, never this instant formatted in the reader's zone."
+                          },
                           "resumeDue": { "type": "boolean" },
                           "reviewDue": { "type": "boolean" }
                         },
@@ -50255,7 +50261,10 @@
                           "askSessionId": { "type": ["string", "null"] },
                           "sourceSessionId": { "type": ["string", "null"] },
                           "answerBy": { "type": "string" },
-                          "dueAt": { "type": "string" }
+                          "dueAt": {
+                            "type": "string",
+                            "description": "When `answerBy` falls due: the end of that day in the owner's time zone, as an ISO instant. Count down with it (read it as epoch ms: `Date.parse(dueAt)`). The day to SHOW is `answerBy`, never this instant formatted in the reader's zone."
+                          }
                         },
                         "required": [
                           "id",

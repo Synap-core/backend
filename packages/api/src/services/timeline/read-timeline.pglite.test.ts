@@ -1250,4 +1250,24 @@ describe("a session's own records, and who started it (live findings, wave 3)", 
     const started = t!.events.find((e) => e.kind === "session_started")!;
     expect(started.actor).toMatchObject({ kind: "agent", id: AGENT });
   });
+
+  it("a parent's child_started names the agent that started the child, not the person its link was written for", async () => {
+    const parent = randomUUID();
+    const child = randomUUID();
+    await agentSession(parent);
+    await agentSession(child);
+    // The spawn door writes the link as the person the agent acts for.
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at)
+       values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, $4, $5)`,
+      [randomUUID(), child, parent, USER, at(-59)]
+    );
+    const t = await readTimeline(
+      { kind: "session", id: parent },
+      { userId: USER, isHubProtocol: true }
+    );
+    const spawned = t!.events.find((e) => e.kind === "child_started")!;
+    // Main: { kind: "person", id: USER }.
+    expect(spawned.actor).toMatchObject({ kind: "agent", id: AGENT });
+  });
 });

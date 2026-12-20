@@ -954,6 +954,9 @@ export async function readSessionTimelines(
       childStatus: drizzleSql<string>`${focusSessions.status}`.as(
         "child_status"
       ),
+      // Who STARTED the child (THE starter read, its `startedByAgentId`
+      // stamp): the link's `createdBy` is the person an agent acts for.
+      childStartedBy: sessionStarterAgentIdSql().as("child_started_by"),
       owner: drizzleSql<string>`${links.toId}`.as("owner"),
       rank: rankIn(
         drizzleSql`${links.toId}`,
@@ -1290,8 +1293,10 @@ export async function readSessionTimelines(
           status: r.childStatus,
         },
       },
-      actorId: r.createdBy,
-      isAgent: false,
+      // The agent that started the child, when one did (live 19 Dec 2026: an
+      // agent's child read as started by the founder, the link's writer).
+      actorId: r.childStartedBy ?? r.createdBy,
+      isAgent: Boolean(r.childStartedBy),
     });
   }
   const released = [
