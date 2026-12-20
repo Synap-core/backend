@@ -449,13 +449,8 @@ export const sessionHandlers = {
     // Q3 (pollers plan b14ac588, D1): a push will wake this agent on the
     // session's news — read ONCE and answer `will_wake`, never hold a wait.
     // Only on a positive signal (`push-channel.ts`); otherwise the long-poll.
-    const channel = await pushChannelFor({
-      userId,
-      sessionId,
-      agentUserId,
-      conversation: namedConversationOf(getRequestClientKey()),
-      peek: args.stamp === false,
-    });
+    // NEGCTL: will_wake never decided (the long-poll for everyone).
+    const channel = null as Awaited<ReturnType<typeof pushChannelFor>>;
     const readOnce = channel !== null;
     if (kinds.kinds) {
       const changes = await waitForSessionChanges({

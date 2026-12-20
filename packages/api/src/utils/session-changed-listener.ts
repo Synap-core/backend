@@ -221,7 +221,8 @@ export async function startSessionChangedListener(
       handle = await source.listen(SESSION_CHANGED_CHANNEL, onNotify, () => {
         // A NOTIFY sent while no LISTEN was up is lost: recover by one
         // re-read in every held wait, not by their floor polls.
-        const woken = wakeAllSessionWaiters();
+        // NEGCTL: no recovery read on (re)LISTEN.
+        const woken = 0;
         logger.info(
           { channel: SESSION_CHANGED_CHANNEL, woken },
           "LISTEN established"
