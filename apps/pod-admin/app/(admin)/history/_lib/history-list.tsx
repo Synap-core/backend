@@ -61,6 +61,8 @@ export function HistoryList({
     {
       status: "all",
       limit: PAGE_SIZE,
+      // A row draws a heading and who decided, never a body (`historyRows`).
+      detail: "summary",
       ...(sessionId ? { sessionId } : {}),
     },
     {
