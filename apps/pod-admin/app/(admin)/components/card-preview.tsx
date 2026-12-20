@@ -16,7 +16,7 @@
  * The preview is a picture, never a control: the box is hidden from
  * assistive tech (the card's name and its chip word are the door).
  */
-import { Presentation, type LucideIcon } from "lucide-react";
+import { AppWindow, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
   objectToneVars,
@@ -58,7 +58,7 @@ export function typeMark(
   const tone = resolveObjectTone(subtype);
   return {
     // A page is not a text document: its own glyph, the Pages section's.
-    Icon: kind === "document" && subtype === "html" ? Presentation : mark.Icon,
+    Icon: kind === "document" && subtype === "html" ? AppWindow : mark.Icon,
     word: word ?? mark.label,
     tone,
     color: objectToneVars(tone).fill,

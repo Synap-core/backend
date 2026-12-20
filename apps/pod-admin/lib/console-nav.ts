@@ -54,7 +54,6 @@ export type NavIconName =
   | "Cog"
   | "BookOpen"
   | "FileText"
-  | "Presentation"
   | "GraduationCap"
   | "VenetianMask";
 
@@ -284,7 +283,7 @@ export const NAV_PAGES = [
     audience: "admin",
   },
   {
-    // Every view of the pod: tables, boards, calendars, whiteboards, bentos
+    // Every view of the pod: tables, boards, calendars, whiteboards
     // (founder, 19-20 Dec 2026: the sidebar says what the backend holds; the
     // old Display page is gone, this and Building blocks are its parts).
     id: "views",
@@ -334,7 +333,7 @@ export const NAV_PAGES = [
     id: "pages",
     href: "/pages",
     label: "Pages",
-    icon: "Presentation",
+    icon: "AppWindow",
     audience: "member",
     spaceFilter: true,
   },
@@ -843,6 +842,33 @@ export const NAV_GROUPS = [
         pages: ["kinds", "entities", "documents"],
       },
       {
+        id: "views",
+        label: "Views",
+        icon: "LayoutDashboard",
+        href: "/views",
+        landing: "views",
+        pages: [],
+      },
+      {
+        // The HTML pages of the pod: a peer of Views and Building blocks, not
+        // a part of Data (founder, 20 Dec 2026). A member's too: its page is
+        // the Documents collection with an html preset.
+        id: "pages",
+        label: "Pages",
+        icon: "AppWindow",
+        href: "/pages",
+        landing: "pages",
+        pages: [],
+      },
+      {
+        id: "buildingBlocks",
+        label: "Building blocks",
+        icon: "Grid3x3",
+        href: "/building-blocks",
+        landing: "buildingBlocks",
+        pages: [],
+      },
+      {
         id: "engine",
         label: "Engine",
         icon: "Cog",
@@ -867,33 +893,6 @@ export const NAV_GROUPS = [
         icon: "BookOpen",
         href: "/knowhow",
         pages: ["skills", "rules", "personalities"],
-      },
-      {
-        id: "views",
-        label: "Views",
-        icon: "LayoutDashboard",
-        href: "/views",
-        landing: "views",
-        pages: [],
-      },
-      {
-        // The HTML pages of the pod: a peer of Views and Building blocks, not
-        // a part of Data (founder, 20 Dec 2026). A member's too: its page is
-        // the Documents collection with an html preset.
-        id: "pages",
-        label: "Pages",
-        icon: "Presentation",
-        href: "/pages",
-        landing: "pages",
-        pages: [],
-      },
-      {
-        id: "buildingBlocks",
-        label: "Building blocks",
-        icon: "Grid3x3",
-        href: "/building-blocks",
-        landing: "buildingBlocks",
-        pages: [],
       },
     ],
   },

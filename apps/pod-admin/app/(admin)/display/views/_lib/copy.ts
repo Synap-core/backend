@@ -16,7 +16,7 @@ export const en = {
   "list.failed":
     "Couldn't read the views. The pod did not answer. Your views are not gone, and nothing was changed.",
   "list.empty":
-    "No views yet. Views are made in your apps: a board, a table, a bento. Each one shows here, to rename or delete.",
+    "No views yet. Views are made in your apps: a board, a table, a calendar, a whiteboard. Each one shows here, to rename or delete.",
   "list.emptyFiltered": "No views match these filters.",
   "notice.undrawn":
     "{n, plural, one {# view can't} other {# views can't}} be shown here yet.",
@@ -55,7 +55,7 @@ export const fr: Catalog<typeof en> = {
   "list.failed":
     "Impossible de lire les vues. Le pod n’a pas répondu. Vos vues ne sont pas perdues, et rien n’a été modifié.",
   "list.empty":
-    "Aucune vue pour l’instant. Les vues se créent dans vos apps : un tableau, une table, un bento. Chacune s’affiche ici, pour la renommer ou la supprimer.",
+    "Aucune vue pour l’instant. Les vues se créent dans vos apps : un tableau, une table, un calendrier, un tableau blanc. Chacune s’affiche ici, pour la renommer ou la supprimer.",
   "list.emptyFiltered": "Aucune vue ne correspond à ces filtres.",
   "notice.undrawn":
     "{n, plural, one {# vue ne peut pas être affichée} other {# vues ne peuvent pas être affichées}} ici pour l’instant.",

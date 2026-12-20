@@ -72,16 +72,16 @@ describe("navHref", () => {
 });
 
 describe("Pages is a peer of Views and Building blocks (founder, 20 Dec 2026)", () => {
-  it("is its own section between Views and Building blocks, never a page of Data", () => {
+  it("is its own section between Views and Building blocks (what a person looks at before the machinery), never a page of Data", () => {
     const pod = NAV_GROUPS.find((g) => g.id === "pod");
     expect(pod?.sections.map((s) => s.id)).toEqual([
       "data",
-      "engine",
-      "tools",
-      "knowhow",
       "views",
       "pages",
       "buildingBlocks",
+      "engine",
+      "tools",
+      "knowhow",
     ]);
     const data = NAV_SECTIONS.find((s) => s.id === "data");
     expect(data?.pages).not.toContain("pages");
@@ -104,12 +104,12 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
         "Your pod",
         [
           "data",
-          "engine",
-          "tools",
-          "knowhow",
           "views",
           "pages",
           "buildingBlocks",
+          "engine",
+          "tools",
+          "knowhow",
         ],
       ],
       ["Team", ["people", "agents", "permissions"]],
@@ -133,12 +133,12 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
         "Your pod",
         [
           "data",
-          "engine",
-          "tools",
-          "knowhow",
           "views",
           "pages",
           "buildingBlocks",
+          "engine",
+          "tools",
+          "knowhow",
         ],
       ],
       ["Team", ["people", "agents", "permissions"]],
@@ -163,7 +163,7 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["data", "engine", "tools", "knowhow", "pages"]],
+      ["Your pod", ["data", "pages", "engine", "tools", "knowhow"]],
       ["Team", ["people"]],
       ["Your network", ["apps", "devices"]],
     ]);

@@ -232,7 +232,7 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // which re-checks the write on the resolved space (`assertWorkspaceWrite`).
   // A row opens `/open/document/<id>`, which re-checks. No reach.
   "/documents",
-  // Data › Pages: the HTML documents of the same list, the same door
+  // Pages: the HTML documents of the same list, the same door
   // (`documents.list` with `type: "html"`, the caller's floor); a row opens
   // `/open/document/<id>`, which re-checks. No reach.
   "/pages",
