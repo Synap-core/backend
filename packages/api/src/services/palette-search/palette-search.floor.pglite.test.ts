@@ -63,7 +63,7 @@ const DOC_POD = randomUUID(); // a pod-wide document of OWNER (no space)
 const VIEW_A = randomUUID();
 const VIEW_B = randomUUID();
 const CHAN_B = randomUUID(); // a room of B
-const CHAN_PERSONAL = randomUUID(); // STRANGER's own, no space
+const CHAN_PERSONAL = randomUUID(); // STRANGER's own, no space (type personal: a NULL-space GROUP is pod-wide by design, branch 4)
 
 const POD_WIDE = "__pod_wide__"; // how the index stores a row of no space
 
@@ -198,7 +198,7 @@ beforeEach(async () => {
   );
   await q(
     `insert into channels (id, user_id, workspace_id, channel_type, status, title)
-     values ($1,$2,null,'group','active','Acme private')`,
+     values ($1,$2,null,'personal','active','Acme private')`,
     [CHAN_PERSONAL, STRANGER]
   );
   await q(
