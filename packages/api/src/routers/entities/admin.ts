@@ -8,6 +8,7 @@
 import { z } from "zod";
 import { archiveObjectChannels } from "../../services/comments/object-channel.js";
 import { reclaimableDocumentIds } from "../../utils/entity-reclaimable-documents.js";
+import { purgeEntityForGood } from "../../services/entities/purge-entity.js";
 import { podAdminProcedure } from "../../trpc.js";
 import {
   db,
@@ -155,41 +156,11 @@ export const adminProcs = {
   adminDelete: podAdminProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input }) => {
-      const database = await getDb();
-      const [deleted] = await database
-        .delete(entities)
-        .where(eq(entities.id, input.id))
-        .returning({
-          id: entities.id,
-          type: entities.type,
-          documentId: entities.documentId,
-          // Needed for the source-file half of the cascade — a provenance blob
-          // lives in `properties.sourceFileDocumentId`, NOT in `document_id`.
-          properties: entities.properties,
-          // …and the media-copy half (`systemData.media`), owner-locked.
-          userId: entities.userId,
-          systemData: entities.systemData,
-        });
+      // The one permanent-delete body, shared with the `entity/purge`
+      // approval (an AI's request to delete for good, founder decision 3).
+      const deleted = await purgeEntityForGood(input.id);
       if (!deleted) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
-      }
-      // Its conversation outlives it, archived (Documents v2).
-      await archiveObjectChannels("entity", [deleted.id]);
-      // B1: a HARD delete reclaims EVERY document row the entity owned + ALL
-      // their storage objects (current content + every version snapshot).
-      // Resolving only `entities.document_id` missed the source-file document
-      // whenever the entity already had a body — object AND `documents` row
-      // survived the entity permanently. `ownedDocumentIds` is the one reader
-      // of that key (it lives beside its writer). The entity row is already
-      // gone, so we pass the captured ids directly.
-      {
-        const bodyService = new EntityBodyService(database, eventRepository);
-        for (const documentId of await reclaimableDocumentIds(
-          database,
-          deleted
-        )) {
-          await bodyService.deleteBody({ documentId });
-        }
       }
       console.log(
         `[pod-admin] adminDelete: entity ${deleted.id} (type=${deleted.type}) permanently deleted`

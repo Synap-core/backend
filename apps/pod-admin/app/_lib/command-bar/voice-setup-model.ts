@@ -31,6 +31,10 @@ import {
 } from "@synap-core/types/dictation";
 
 import { aiProviderHref, navHref } from "../../../lib/console-nav";
+import {
+  isMarketKind,
+  type MarketEntryRef,
+} from "../../(admin)/marketplace/_lib/market-address";
 import type { VoiceSetupCopyKey } from "./voice-setup-copy";
 import type { VoiceDoorStatus } from "./voice-model";
 
@@ -151,8 +155,12 @@ export function enginesRead(
 }
 
 export type SetupAction =
-  /** Open the provider's page (turn it on, or give it a key). */
-  | { kind: "open"; href: string }
+  /**
+   * Open the provider's page (turn it on, or give it a key). `market`: the
+   * package to show in the Marketplace modal where there is one; `href` is
+   * its page, for where there is none.
+   */
+  | { kind: "open"; href: string; market?: MarketEntryRef }
   /** Open the add form, prefilled. */
   | { kind: "add"; preset: TranscribingPreset };
 
@@ -274,6 +282,9 @@ function catalogToolOption(tool: ToolMatchLike): SetupOption {
     action: {
       kind: "open",
       href: `${navHref("marketplace")}/${encodeURIComponent(tool.slug)}`,
+      ...(isMarketKind(tool.kind)
+        ? { market: { kind: tool.kind, slug: tool.slug } }
+        : {}),
     },
   };
 }

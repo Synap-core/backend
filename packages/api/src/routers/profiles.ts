@@ -2109,7 +2109,7 @@ export const profilesRouter = router({
   adminKindsOverview: podAdminProcedure.query(() => readAdminKindsOverview()),
 
   /**
-   * How a PAGE of kinds looks, for pod admin's Display › How kinds look (pod
+   * How a PAGE of kinds looks, for pod admin's Building blocks › In use (pod
    * admins only): each kind's card and detail renderer and where the choice
    * comes from (`user` › `workspace` › `pod` › `profile` › `default`), through
    * the ONE resolution `getEffectiveRenderers` uses

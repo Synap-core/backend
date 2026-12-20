@@ -12,17 +12,15 @@
  * fixture bounded against the rule), the turn's start for a turn's judgment.
  *
  * Rows, each ruling out a wrong outcome:
- *  - the page clocks bounded (the count's and the owed page's form): ONE
- *    events read, from the cutoff (rules out the old second arm, a session
- *    with no start read with an upper bound only);
+ *  - the page clocks, bounded or not: no events read at all, the projection
+ *    `session_agent_clock` (0550) instead, a bounded maximum older than the
+ *    cutoff read as none (rules out the per-page scan of the stopped window:
+ *    44 ms for 333 open sessions on the founder's pod, 19 Dec 2026, against
+ *    1.4 ms for the projection);
  *  - the class with no page clocks (per-row reads) and the reaper's Stopped
  *    arm: every events read from the cutoff (rules out a per-row
  *    `max(timestamp)` over all time);
- *  - a turn's judgment: from the turn's start, its microseconds kept;
- *  - the page clocks unbounded (the readers that SHOW the clock): no events
- *    read at all, the projection `session_agent_clock` (0550) instead
- *    (rules out the per-page scan of every chunk, plan 108 ms + exec 98 ms
- *    for one session on the founder's pod, 19 Dec 2026).
+ *  - a turn's judgment: from the turn's start, its microseconds kept.
  *
  * Cannot see: the plan on a real hypertable (no TimescaleDB here).
  */
@@ -68,23 +66,16 @@ function expectAllFrom(q: SQL, since: string) {
 }
 
 describe("the needs-you clock reads events from a constant instant", () => {
-  it("the page clocks, bounded: one events read, from the cutoff", () => {
-    const clocks = sessionAgentEventClocks(
-      "fs",
-      [SESSION],
-      needsYouClassSince(NOW)
-    );
-    expect(eventsReads(clocks.table)).toEqual([
-      { alias: "ny_ev_ee", since: CUTOFF },
-    ]);
-  });
-
-  it("the page clocks, unbounded: no events read, the projection instead", () => {
-    const clocks = sessionAgentEventClocks("fs", [SESSION]);
-    expect(eventsReads(clocks.table)).toEqual([]);
-    expect(dialect.sqlToQuery(clocks.table).sql).toMatch(
-      /\bFROM\s+session_agent_clock\s+\w+/
-    );
+  it("the page clocks, bounded or not: no events read, the projection instead", () => {
+    for (const clocks of [
+      sessionAgentEventClocks("fs", [SESSION], needsYouClassSince(NOW)),
+      sessionAgentEventClocks("fs", [SESSION]),
+    ]) {
+      expect(eventsReads(clocks.table)).toEqual([]);
+      expect(dialect.sqlToQuery(clocks.table).sql).toMatch(
+        /\bFROM\s+session_agent_clock\s+\w+/
+      );
+    }
   });
 
   it("the class with no page clocks: every per-row read from the cutoff", () => {

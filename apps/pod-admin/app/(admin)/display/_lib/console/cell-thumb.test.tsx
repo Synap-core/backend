@@ -58,7 +58,6 @@ function gallery(n: number): string {
           id={id}
           cellKey={`cell:${id}`}
           Icon={Box}
-          label="Built-in"
           title={id}
         />
       ))}
@@ -89,7 +88,7 @@ describe("a gallery's frame budget", () => {
 
   it("a tile outside a gallery never runs a frame", () => {
     const out = renderToStaticMarkup(
-      <CellThumb id="x" cellKey="cell:x" Icon={Box} label="L" title="x" />
+      <CellThumb id="x" cellKey="cell:x" Icon={Box} title="x" />
     );
     expect(runs(out)).toBe(0);
   });
@@ -99,21 +98,15 @@ describe("a preview's states", () => {
   const one = (cellKey: string | null = "cell:x") =>
     renderToStaticMarkup(
       <ThumbFrames order={["x"]}>
-        <CellThumb
-          id="x"
-          cellKey={cellKey}
-          Icon={Box}
-          label="Synap default"
-          title="x"
-        />
+        <CellThumb id="x" cellKey={cellKey} Icon={Box} title="x" />
       </ThumbFrames>
     );
 
-  it("a failed read says so, never the caller's word", () => {
+  it("a failed read says so and keeps its tile", () => {
     h.get = { data: undefined, isLoading: false, isError: true };
     const out = one();
     expect(out).toContain(en["preview.failed"]);
-    expect(out).not.toContain("Synap default");
+    expect(out).toContain("h-32");
     expect(runs(out)).toBe(0);
   });
 
@@ -121,24 +114,27 @@ describe("a preview's states", () => {
     h.get = { data: undefined, isLoading: true, isError: false };
     const out = one();
     expect(out).toContain("shimmer-pulse");
-    expect(out).not.toContain("Synap default");
   });
 
-  it("a cell with no small preview says so", () => {
+  it("a cell with no small preview draws no tile: the card stays compact", () => {
     h.get = { data: { source: "html" }, isLoading: false, isError: false };
     const out = one();
-    expect(out).toContain(en["preview.notHere"]);
+    expect(out).not.toContain("h-32");
+    expect(out).toContain('class="hidden"');
     expect(runs(out)).toBe(0);
+    // Non-vacuity: a module cell keeps its 128px tile.
+    h.get = { data: { source: "module" }, isLoading: false, isError: false };
+    expect(one()).toContain("h-32");
   });
 
-  it("a cell made for a subject has nothing to show, never runs bare", () => {
+  it("a cell made for a subject draws no tile and never runs bare", () => {
     h.get = {
       data: { source: "module", contentKind: "collection" },
       isLoading: false,
       isError: false,
     };
     const out = one();
-    expect(out).toContain(en["preview.nothing"]);
+    expect(out).not.toContain("h-32");
     expect(runs(out)).toBe(0);
     // Non-vacuity: the same module cell with no subject does run.
     h.get = {
@@ -149,7 +145,9 @@ describe("a preview's states", () => {
     expect(runs(one())).toBe(1);
   });
 
-  it("no cell to draw: the caller's word", () => {
-    expect(one(null)).toContain("Synap default");
+  it("no cell to draw: no tile, no phrase", () => {
+    const out = one(null);
+    expect(out).not.toContain("h-32");
+    expect(out).toContain('class="hidden"');
   });
 });

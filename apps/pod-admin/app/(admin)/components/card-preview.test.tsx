@@ -1,6 +1,6 @@
 /**
- * Each thumbnail state renders, and "can't draw" says the type word and
- * "No preview" (colour is never the only cue).
+ * Each thumbnail state renders; "can't draw" draws no tile (the card's own
+ * header carries the type's glyph, tone and word).
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -16,7 +16,7 @@ const mark = typeMark("view", "kanban", "Kanban");
 describe("CardPreviewView", () => {
   it("loading: a skeleton, no words", () => {
     const html = renderToStaticMarkup(
-      <CardPreviewView state="loading" mark={mark} noPreview="No preview" />
+      <CardPreviewView state="loading" mark={mark} />
     );
     expect(html).toContain('data-card-preview="loading"');
     expect(html).toContain("shimmer-pulse");
@@ -28,30 +28,29 @@ describe("CardPreviewView", () => {
         state="drawn"
         mark={mark}
         drawn={<img alt="" src="/t.png" />}
-        noPreview="No preview"
       />
     );
     expect(html).toContain('data-card-preview="drawn"');
     expect(html).toContain("/t.png");
     expect(html).not.toContain("No preview");
   });
-  it("can't draw: the mark on its tint, the type word and No preview", () => {
+  it("can't draw: no tile at all, the card stays compact", () => {
     const html = renderToStaticMarkup(
-      <CardPreviewView state="cant-draw" mark={mark} noPreview="No preview" />
+      <CardPreviewView state="cant-draw" mark={mark} />
     );
-    expect(html).toContain('data-card-preview="cant-draw"');
-    expect(html).toContain("No preview");
-    expect(html).toContain("Kanban");
-    expect(html).toContain("--synap-tone-info-fill");
-    expect(html).not.toContain("shimmer-pulse");
+    expect(html).toBe("");
   });
 });
 
 describe("CardPreview", () => {
-  it("a card whose read gives no preview source says No preview", () => {
+  it("a card whose read gives no preview source draws no 128px tile", () => {
     const html = renderToStaticMarkup(<CardPreview mark={mark} />);
-    expect(html).toContain('data-card-preview="cant-draw"');
-    expect(html).toContain("No preview");
+    expect(html).toBe("");
+    expect(html).not.toContain("h-32");
+    // Non-vacuity: a pending source does draw the tile.
+    expect(
+      renderToStaticMarkup(<CardPreview mark={mark} source="pending" />)
+    ).toContain("h-32");
   });
   it("a pending source shows the skeleton first", () => {
     const html = renderToStaticMarkup(

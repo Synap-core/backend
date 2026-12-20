@@ -1751,6 +1751,9 @@ export async function applyMarketInstall(
         layerTwoBody: postBody,
         actor: { userId: input.userId, scopes: [] },
         source: "market.install",
+        // Its dependencies resolve from the official catalog, then from the
+        // source this package came from (never the other way round).
+        ...(source.official ? {} : { catalogSource: source.id }),
         // A body the pod resolved from a catalog carries that catalog's
         // version — an added source's verified listing included (its bytes
         // were checked against the listed sha256 and content version). Only a

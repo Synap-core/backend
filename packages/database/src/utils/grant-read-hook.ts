@@ -21,6 +21,12 @@ import { getRequestGrant, isFullAccessGrant } from "./request-write-context.js";
  * mocks the `@synap/database` barrel still gets the real reader.
  */
 export { getTurnChannelId } from "./request-write-context.js";
+/**
+ * The outside AI that started this AI-service turn (`caller_agent`), through
+ * this subpath for the same reason: the write gate reads it on every agent
+ * write, and many tests mock the barrel without it.
+ */
+export { getTurnCallerAgentUserId } from "./request-write-context.js";
 
 /**
  * `userId`: the person the read is FOR, when the caller knows it. A clause that

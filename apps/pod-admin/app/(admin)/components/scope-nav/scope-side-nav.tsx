@@ -11,11 +11,11 @@
  *   <name>
  *   Home
  *   Goals ›  Spaces ›  (a project; empty ones omitted)
- *   Views · Building blocks · Data › · Engine ›   the pod's sections, filtered to the scope
+ *   Views · Pages · Building blocks · Data › · Engine ›   the pod's sections, filtered to the scope
  *   Chats ›            (a space; always shown)
  *   Settings           (a space)
  *
- * Views, Building blocks, Data and Engine ARE the pod sidebar's sections (founder, 9 Dec
+ * Views, Pages, Building blocks, Data and Engine ARE the pod sidebar's sections (founder, 9 Dec
  * 2026: "reuse the same capabilities already done by the main product
  * sidebar"): the same section views (`sectionFor`, console-nav), the same
  * row and arrow (`SidebarSection`, `DrawerSection`), the same words and

@@ -5,16 +5,18 @@
  * person can read, in one list. This screen renders ONE list of documents
  * so the reader can find a document and open it.
  *
- * Collection template on a column: the header, ONE sticky row (search, the
- * Space and Type chips, the one filled act "New document"), then the rows
- * and "Load more" (an infinite list, page-grammar §1). Each row, or card, is
+ * Collection template on the wide column Views and Building blocks use
+ * (founder, 20 Dec 2026: one frame for the four collection pages): the
+ * header, ONE row of controls (search, the Space and Type chips, the one
+ * filled act "New document"), then a flat list (no card in a card, no second
+ * heading under the H1) and "Load more" (an infinite list, page-grammar §1). Each row, or card, is
  * ONE door to the document's page (`/open/document/<id>`).
  *
  * Grid or list (founder, 18 Dec 2026): the person's ONE gallery / list
  * choice, the very switch and preference Display's lists use
  * (`useDisplayLayout`, `DisplayLayoutSwitch`: `uiPreferences.viewModes`
  * context `display`, so the choice follows the person); it sits in the
- * sticky row, between the filters and the primary. A card shows the title,
+ * row, between the filters and the primary. A card shows the title,
  * the type's mark and word, the space (a door to it) and when it changed. The read is
  * `documents.list`, the person's own floor (the documents of their spaces
  * and their own), never a pod-wide admin read, so a member opens it too
@@ -92,6 +94,19 @@ import {
   type DocumentsPreset,
   type SpacesRead,
 } from "./documents-model";
+
+/**
+ * The list's columns (Pages has no Type: every row is a page). Whole class
+ * names, so Tailwind sees them.
+ */
+const listColumns = (isPages: boolean) =>
+  isPages
+    ? "grid-cols-[auto_2fr_1fr_7rem]"
+    : "grid-cols-[auto_2fr_1fr_7rem_7rem]";
+const rowColumns = (isPages: boolean) =>
+  isPages
+    ? "sm:grid-cols-[auto_2fr_1fr_7rem]"
+    : "sm:grid-cols-[auto_2fr_1fr_7rem_7rem]";
 
 /** The Data page's line for Documents is this page's description: one sentence. */
 const HUB = { en: hubEn, fr: hubFr };
@@ -246,14 +261,15 @@ export function DocumentsPage({
   );
 
   return (
-    <PageShell>
+    <PageShell width="wide">
       <PageHeader
         title={title}
-        description={hub(isPages ? "page.pages" : "page.documents")}
+        description={isPages ? t("pages.description") : hub("page.documents")}
       />
 
       <ListToolbar
-        className="sticky top-0 z-10 -mx-1 mb-4 bg-background px-1 py-2"
+        className="mb-4"
+        wrap
         search={
           <ListSearch
             value={searchBox.input}
@@ -328,6 +344,8 @@ export function DocumentsPage({
       />
 
       <ListCard
+        variant="flat"
+        hideTitle
         title={title}
         count={total}
         loading={state === "loading"}
@@ -373,7 +391,11 @@ export function DocumentsPage({
           <ul className={GALLERY_GRID} aria-label={title}>
             {rows.map((row) => {
               const type = resolveDocumentFormatLabel(row.type, locale);
-              const mark = typeMark("document", row.type, type);
+              const mark = typeMark(
+                "document",
+                row.type,
+                isPages ? t("pages.type") : type
+              );
               const space = spaceWord(row.workspaceId);
               const changed = t("row.changed", {
                 when: formatRelative(row.updatedAt),
@@ -397,7 +419,7 @@ export function DocumentsPage({
                     Icon={mark.Icon}
                     color={mark.color}
                     title={row.title?.trim() || words.untitled}
-                    chip={type}
+                    chip={isPages ? undefined : type}
                     preview={<CardPreview mark={mark} />}
                     foot={spaceName ? changed : [space, changed].join(" · ")}
                     actions={
@@ -426,12 +448,12 @@ export function DocumentsPage({
           <>
             <div
               aria-hidden
-              className="hidden grid-cols-[auto_2fr_1fr_7rem_7rem] gap-x-3 border-b border-foreground/[0.06] px-3 pb-2 pt-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65 sm:grid"
+              className={`hidden ${listColumns(isPages)} gap-x-3 border-b border-foreground/[0.06] px-3 pb-2 pt-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65 sm:grid`}
             >
               <span className="w-6" />
               <span>{t("col.title")}</span>
               <span>{t("col.space")}</span>
-              <span>{t("col.type")}</span>
+              {!isPages && <span>{t("col.type")}</span>}
               <span>{t("col.changed")}</span>
             </div>
             <ul className="flex flex-col" aria-label={title}>
@@ -439,7 +461,11 @@ export function DocumentsPage({
                 const where = spaceWord(row.workspaceId);
                 const type = resolveDocumentFormatLabel(row.type, locale);
                 const changed = formatRelative(row.updatedAt);
-                const mark = typeMark("document", row.type, type);
+                const mark = typeMark(
+                  "document",
+                  row.type,
+                  isPages ? t("pages.type") : type
+                );
                 return (
                   <li key={row.id}>
                     <Link
@@ -450,7 +476,7 @@ export function DocumentsPage({
                           id: row.id,
                         }).href
                       }
-                      className={`grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5 rounded-md px-3 py-2 hover:bg-content2/30 sm:grid-cols-[auto_2fr_1fr_7rem_7rem] ${FOCUS_OUTLINE}`}
+                      className={`grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5 rounded-md px-3 py-2 hover:bg-content2/30 ${rowColumns(isPages)} ${FOCUS_OUTLINE}`}
                     >
                       <TypeGlyph Icon={mark.Icon} color={mark.color} />
                       <span className="truncate text-[12.5px] text-foreground">
@@ -462,16 +488,22 @@ export function DocumentsPage({
                       </span>
                       {/* Phone: one quiet line under the title. */}
                       <span className="col-start-2 truncate text-[11px] text-foreground/65 sm:hidden">
-                        {[where, type, t("row.changed", { when: changed })]
+                        {[
+                          where,
+                          isPages ? null : type,
+                          t("row.changed", { when: changed }),
+                        ]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
                       <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
                         {where}
                       </span>
-                      <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
-                        {type}
-                      </span>
+                      {!isPages && (
+                        <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
+                          {type}
+                        </span>
+                      )}
                       <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
                         {changed}
                       </span>

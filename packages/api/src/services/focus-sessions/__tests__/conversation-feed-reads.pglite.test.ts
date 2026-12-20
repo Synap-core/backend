@@ -426,7 +426,7 @@ describe("the earlier settled run of a key: bounded, on the whole subject index"
     expect(shas.some((s) => s && near.startsWith(s))).toBe(false);
 
     const read = h.sent.filter(
-      (s) => /from "events"/.test(s.sql) && /events prior/.test(s.sql)
+      (s) => /from "events"/.test(s.sql) && /events"? prior/.test(s.sql)
     );
     expect(read).toHaveLength(1);
     const r = await q<{ "QUERY PLAN": string }>(
@@ -504,7 +504,7 @@ describe("the first read of a session's dev facts: bounded by the session's star
     expect(numbers).not.toContain(7802);
 
     const read = h.sent.filter(
-      (s) => /from "events"/.test(s.sql) && /events prior/.test(s.sql)
+      (s) => /from "events"/.test(s.sql) && /events"? prior/.test(s.sql)
     );
     expect(read).toHaveLength(1);
     expect(read[0]!.sql).toMatch(/"events"\."timestamp" > \$\d+::timestamptz/);

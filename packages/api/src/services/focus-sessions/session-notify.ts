@@ -26,11 +26,10 @@ import {
   desc,
   drizzleSql,
   eq,
-  events,
-  gte,
   isNull,
   notificationPreferences,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import {
   DEV_LOOP_EVENT_TYPES,
   ciVerdictOf,
@@ -192,31 +191,35 @@ export async function readSessionDevboxJobs(
   const from = new Date(
     new Date(row.createdAt).getTime() - DEVBOX_JOBS_BEFORE_START_MS
   );
-  const heardAt = drizzleSql`coalesce((${events.data}->>'ingestedAt')::timestamptz, ${events.timestamp})`;
-  const rows = await database
-    .select({
-      data: events.data,
-      at: drizzleSql<string>`to_char(${heardAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, DEV_LOOP_EVENT_TYPES.ciFinished),
-        gte(events.timestamp, from),
-        drizzleSql`${events.data}->>'workflow' LIKE 'devbox %'`,
-        sessionDevFactWhere(
-          row.id,
-          sessionPullRequestRefs(row.expectedOutputs)
-        ),
-        eventVisibleWhere({
-          userId: reader.userId,
-          roster: reader.roster ?? false,
-          lens: reader.lens,
+  const rows = await readEvents(
+    { types: [DEV_LOOP_EVENT_TYPES.ciFinished], since: from },
+    (ev) => {
+      const heardAt = drizzleSql`coalesce((${ev.c.data}->>'ingestedAt')::timestamptz, ${ev.c.timestamp})`;
+      return database
+        .select({
+          data: ev.c.data,
+          at: drizzleSql<string>`to_char(${heardAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
         })
-      )
-    )
-    .orderBy(desc(events.timestamp))
-    .limit(DEVBOX_JOB_RUNS_CAP);
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            drizzleSql`${ev.c.data}->>'workflow' LIKE 'devbox %'`,
+            sessionDevFactWhere(
+              row.id,
+              sessionPullRequestRefs(row.expectedOutputs)
+            ),
+            eventVisibleWhere({
+              userId: reader.userId,
+              roster: reader.roster ?? false,
+              lens: reader.lens,
+            })
+          )
+        )
+        .orderBy(desc(ev.c.timestamp))
+        .limit(DEVBOX_JOB_RUNS_CAP);
+    }
+  );
   const jobs = foldDevboxJobs(rows);
   return {
     total: jobs.length,

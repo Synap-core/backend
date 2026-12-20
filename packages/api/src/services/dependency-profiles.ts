@@ -39,7 +39,12 @@ const isWorkspaceDependency = (d: DeclaredDependency): boolean =>
 
 export async function resolveDependencyProfiles(
   /** A definition carrying its `dependencies` (Hub body, catalog template). */
-  definition: unknown
+  definition: unknown,
+  /**
+   * The catalog source the definition was installed from (an added source's
+   * id): a dependency the official catalog does not have is read from it.
+   */
+  opts: { source?: string | null } = {}
 ): Promise<DependencyProfileDeclaration[]> {
   const def = definition as WorkspaceDefinitionInput & {
     dependencies?: DeclaredDependency[];
@@ -52,7 +57,9 @@ export async function resolveDependencyProfiles(
     for (const dep of (deps ?? []).filter(isWorkspaceDependency)) {
       if (seen.has(dep.slug)) continue;
       seen.add(dep.slug);
-      const tpl = await resolveWorkspaceTemplate(dep.slug);
+      const tpl = await resolveWorkspaceTemplate(dep.slug, {
+        source: opts.source,
+      });
       if (!tpl) continue; // unresolvable: the dependency step surfaces it
       out.push(
         ...((tpl.workspaceDefinition.profiles ??

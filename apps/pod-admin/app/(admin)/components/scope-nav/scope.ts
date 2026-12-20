@@ -104,6 +104,13 @@ export function sectionHref(
   scope: SpaceNavScope,
   section: SpaceNavSection
 ): string {
+  if (section === "pages") {
+    return withScope(
+      "/pages",
+      scope,
+      scope.kind === "workspace" ? { space: scope.id } : {}
+    );
+  }
   if (section === "views" || section === "buildingBlocks") {
     // Building blocks opens its first part directly: `/building-blocks`
     // redirects and would drop the query.

@@ -103,6 +103,7 @@ function CellsInner() {
       {chips}
       <ListCard
         variant="flat"
+        hideTitle
         title={t("cells.title")}
         hint={t("cells.hint")}
         count={shown.length}
@@ -181,7 +182,6 @@ function CellsInner() {
                       cellKey={row.origin === "custom" ? row.key : null}
                       Icon={CELL_MARK.Icon}
                       color={CELL_MARK.color}
-                      label={t(`cells.origin.${row.origin}`)}
                       title={row.name}
                     />
                   }

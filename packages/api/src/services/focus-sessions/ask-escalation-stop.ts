@@ -35,7 +35,8 @@
  * person's own are never stopped: only an agent asks too often.
  */
 
-import { db, events, and, eq, gte, drizzleSql } from "@synap/database";
+import { db, and, drizzleSql } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import type { ExpectedOutput, SlotAnswer } from "@synap/playbooks";
 import { isDeclinedAnswer } from "@synap-core/types/ask";
 import { ASK_ESCALATION_STOP_AFTER } from "@synap-core/types/ask/envelope";
@@ -134,22 +135,24 @@ async function readPosedAsks(
   now: Date
 ): Promise<PosedAsk[]> {
   const since = new Date(now.getTime() - ASK_ESCALATION_WINDOW_DAYS * DAY_MS);
-  const rows = await db
-    .select({
-      label: drizzleSql<string | null>`${events.data} ->> 'expectedLabel'`,
-      askedBy: drizzleSql<
-        string | null
-      >`${events.data} ->> 'askedByAgentUserId'`,
-      at: events.timestamp,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE),
-        gte(events.timestamp, since),
-        drizzleSql`${events.data} ->> 'sessionId' = ${sessionId}`
-      )
-    );
+  // The ask cannot precede its session, but the session start is not in hand
+  // here and a wider bound would change what counts: the documented window.
+  const rows = await readEvents(
+    { types: [FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE], since },
+    (ev) =>
+      db
+        .select({
+          label: drizzleSql<string | null>`${ev.c.data} ->> 'expectedLabel'`,
+          askedBy: drizzleSql<
+            string | null
+          >`${ev.c.data} ->> 'askedByAgentUserId'`,
+          at: ev.c.timestamp,
+        })
+        .from(ev.from)
+        .where(
+          and(ev.where, drizzleSql`${ev.c.data} ->> 'sessionId' = ${sessionId}`)
+        )
+  );
   return rows.flatMap((r) => {
     const label = normalizeExpectedLabel(r.label);
     const at = r.at instanceof Date ? r.at.getTime() : Date.parse(String(r.at));

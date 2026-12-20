@@ -92,6 +92,7 @@ export function KindPage() {
         id: string;
         slug: string;
         displayName: string;
+        workspaceId?: string | null;
         profileKind?: string | null;
         uiHints?: unknown;
       }
@@ -312,7 +313,17 @@ export function KindPage() {
           )}
         </SectionCard>
 
-        {!role && <DefaultViewSection slug={profile.slug} />}
+        {!role && (
+          <DefaultViewSection
+            profile={{
+              id: profile.id,
+              slug: profile.slug,
+              displayName: profile.displayName,
+              workspaceId: profile.workspaceId ?? null,
+              profileKind: profile.profileKind ?? null,
+            }}
+          />
+        )}
 
         <SectionCard
           title={t("section.links")}

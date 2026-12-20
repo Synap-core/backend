@@ -52,6 +52,7 @@ import {
   type BesidePageWindow,
 } from "./beside-frame";
 import { rememberBesideReturn } from "../object/views/page-window";
+import { markFullScreen } from "./room-arrival-model";
 import { BesideHost, useBeside } from "./beside-host";
 import { CATALOGS } from "./copy";
 import { BesidePanel, type BesidePlacement } from "./beside-panel-view";
@@ -146,6 +147,12 @@ function LiveBesidePanel({
       );
     } catch {
       // No storage: Side panel opens it beside Home instead.
+    }
+    // Asked for: the room's full page stays full (`room-arrival.ts`).
+    try {
+      markFullScreen(window.sessionStorage, about.kind, about.id);
+    } catch {
+      // No storage: the page may open beside again.
     }
     router.push(page);
   }, [about.kind, about.id, page, router]);

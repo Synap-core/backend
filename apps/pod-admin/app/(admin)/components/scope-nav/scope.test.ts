@@ -101,6 +101,12 @@ describe("scopeHref", () => {
     expect(q(href.split("?")[1]).get("space")).toBe(WS);
   });
 
+  it("opens Pages with the scope, filtered to a space", () => {
+    const href = scopeHref(ws, { kind: "section", section: "pages" });
+    expect(href.split("?")[0]).toBe("/pages");
+    expect(q(href.split("?")[1]).get("space")).toBe(WS);
+  });
+
   it("opens goals and chats at their /open pages, and a project's space as that space", () => {
     expect(scopeHref(ws, { kind: "goal", id: "g1" })).toBe("/open/track/g1");
     expect(scopeHref(ws, { kind: "chat", id: "c1" })).toBe("/open/channel/c1");
@@ -143,6 +149,7 @@ describe("activeRowKey", () => {
       "section:buildingBlocks"
     );
     expect(activeRowKey(nav, "/views", scoped)).toBe("section:views");
+    expect(activeRowKey(nav, "/pages", scoped)).toBe("section:pages");
     expect(sectionOfPath("/database")).toBeNull();
   });
 });
@@ -160,21 +167,20 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
       expect(view.pages.map((p) => p.id)).toEqual(
         pod(id).pages.map((p) => p.id)
       );
-      // Views and Building blocks are plain rows: a landing, no pages.
-      if (id === "views" || id === "buildingBlocks") {
+      // Views, Pages and Building blocks are plain rows: a landing, no pages.
+      if (id === "views" || id === "pages" || id === "buildingBlocks") {
         expect(view.pages, id).toEqual([]);
       } else {
         expect(view.pages.length, id).toBeGreaterThan(0);
       }
     }
     // What the founder named: Data › Kinds, Entities, Documents (17 Dec
-    // 2026, plan v4), Pages (19-20 Dec 2026); Engine › Processes,
+    // 2026, plan v4); Engine › Processes,
     // Automations (Tools is a row of its own since 10–11 Dec 2026).
     expect(pod("data").pages.map((p) => p.id)).toEqual([
       "kinds",
       "entities",
       "documents",
-      "pages",
     ]);
     expect(pod("engine").pages.map((p) => p.id)).toEqual([
       "processes",
@@ -211,7 +217,6 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
       kinds: null,
       entities: WS,
       documents: WS,
-      pages: WS,
     });
     expect(space(ws, "engine")).toEqual({
       processes: WS,
