@@ -34,6 +34,12 @@ const h = vi.hoisted(() => ({
   proposals: [] as Array<Record<string, unknown>>,
   rule: null as null | { verdict: "auto" },
   purposes: [] as string[],
+  /** The pod's enrollment record exists (readPodEnrollment). */
+  enrolled: true,
+  /** What podCpAuthHeaders answers: a pod-signed token, or a legacy key. */
+  authVia: "pod-jwt" as "pod-jwt" | "internal-key",
+  /** The Control Plane URL the pod is configured with. */
+  cp: "https://cp.test" as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -60,25 +66,32 @@ vi.mock("@synap/database", async (importOriginal) => {
     eventRepository: events,
     knowledgeRepository: { saveFact: async () => undefined },
     findCapabilityGrant: async () => ({ ok: false }),
-    readPodEnrollment: () => ({
-      podId: "pod-1",
-      kid: "k",
-      issuer: null,
-      controlPlaneUrl: null,
-      enrolledAt: null,
-    }),
+    readPodEnrollment: () =>
+      h.enrolled
+        ? {
+            podId: "pod-1",
+            kid: "k",
+            issuer: null,
+            controlPlaneUrl: null,
+            enrolledAt: null,
+          }
+        : null,
+    // Answers independently of the enrollment knob, so each guard is seen
+    // alone: a missing enrollment with a token in hand, a legacy credential.
     podCpAuthHeaders: async (o: { purpose: string }) => {
       h.purposes.push(o.purpose);
-      return {
-        via: "pod-jwt",
-        headers: { Authorization: "Bearer pod-signed" },
-        bearer: "pod-signed",
-      };
+      return h.authVia === "pod-jwt"
+        ? {
+            via: "pod-jwt",
+            headers: { Authorization: "Bearer pod-signed" },
+            bearer: "pod-signed",
+          }
+        : { via: "internal-key", headers: { "X-Internal-Key": "fleet" } };
     },
   };
 });
 vi.mock("@synap-core/core/control-plane-url", () => ({
-  controlPlaneBaseUrl: () => "https://cp.test",
+  controlPlaneBaseUrl: () => h.cp,
 }));
 vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -137,6 +150,14 @@ let cpCalls: Array<{
 }> = [];
 /** When set, the CP does not answer: fetch throws this. */
 let cpThrows: Error | null = null;
+
+/** A session working `subject`, with these expected outputs. */
+function sessionFor(subject: string, outputs: unknown[]) {
+  return q(
+    `insert into focus_sessions (id, user_id, title, subject_entity_id, expected_outputs) values ($1,$2,'Fix it',$3,$4::jsonb)`,
+    [randomUUID(), OWNER, subject, JSON.stringify(outputs)]
+  );
+}
 
 /** A record of `kind` carrying `props`; its id. */
 async function recordWith(
@@ -240,6 +261,9 @@ beforeEach(() => {
   h.proposals.length = 0;
   h.rule = null;
   h.purposes = [];
+  h.enrolled = true;
+  h.authVia = "pod-jwt";
+  h.cp = "https://cp.test";
   cpCalls = [];
   cpThrows = null;
   cpAnswer = {
@@ -353,9 +377,11 @@ describe("agent_report.mark_fixed: what the pod's records must hold", () => {
     expect(cpCalls).toHaveLength(0);
   });
 
-  it("refuses a PR not recorded on a session of this finding", async () => {
+  it("recorded PR: refuses when the finding's session records no PR at all", async () => {
+    const finding = await recordWith({ cpTicketId: TICKET });
+    await sessionFor(finding, [{ key: "notes", label: "Notes" }]);
     const out = await refusal(
-      handler()({ findingId: UNRECORDED_FINDING, pr: PR }, asOwner)
+      handler()({ findingId: finding, pr: PR }, asOwner)
     );
     expect(out).toMatchObject({
       errorClass: "missing_field",
@@ -365,17 +391,83 @@ describe("agent_report.mark_fixed: what the pod's records must hold", () => {
     expect(cpCalls).toHaveLength(0);
   });
 
-  it("refuses a PR number that is not the recorded one (a retired slot does not count)", async () => {
-    for (const pr of [PR + 1, 2299]) {
-      const out = await refusal(handler()({ findingId: FINDING, pr }, asOwner));
-      expect(out).toMatchObject({
-        errorClass: "validation",
-        code: "PR_MISMATCH",
-      });
-      expect(out).toMatchObject({
-        message: expect.stringContaining(`recorded: #${PR})`),
-      });
-    }
+  it("recorded PR: another repo's PR with the same number does not count", async () => {
+    const out = await refusal(
+      handler()({ findingId: UNRECORDED_FINDING, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "missing_field",
+      code: "PR_NOT_RECORDED",
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("recorded PR: a PR recorded on ANOTHER finding's session does not count", async () => {
+    // FINDING's session records backend#PR; this finding has no session.
+    const finding = await recordWith({ cpTicketId: TICKET });
+    const out = await refusal(
+      handler()({ findingId: finding, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "missing_field",
+      code: "PR_NOT_RECORDED",
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("PR number: refuses a number that is not the recorded one", async () => {
+    const out = await refusal(
+      handler()({ findingId: FINDING, pr: PR + 1 }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "validation",
+      code: "PR_MISMATCH",
+    });
+    expect(out).toMatchObject({
+      message: expect.stringContaining(`recorded: #${PR})`),
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("retired slot: a PR on a retired output is not a recorded fix", async () => {
+    const out = await refusal(
+      handler()({ findingId: FINDING, pr: 2299 }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "validation",
+      code: "PR_MISMATCH",
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("finding: refuses an id that names no record", async () => {
+    const out = await refusal(
+      handler()({ findingId: randomUUID(), pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "target_missing",
+      code: "FINDING_NOT_FOUND",
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("finding: refuses a deleted finding, even with its PR recorded", async () => {
+    const finding = await recordWith({ cpTicketId: TICKET });
+    await sessionFor(finding, [
+      {
+        key: "pull-request",
+        label: "The PR",
+        ref: { url: `https://github.com/Synap-core/backend/pull/${PR}` },
+      },
+    ]);
+    await q(`update entities set deleted_at = now() where id = $1`, [finding]);
+    const out = await refusal(
+      handler()({ findingId: finding, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "target_missing",
+      code: "FINDING_NOT_FOUND",
+    });
     expect(cpCalls).toHaveLength(0);
   });
 });
@@ -521,4 +613,107 @@ describe("agent_report.mark_fixed: what a refusal says about the CP", () => {
     expect("message" in out && out.message).toContain("x".repeat(200));
     expect("message" in out && out.message).not.toContain("x".repeat(201));
   });
+});
+
+describe("agent_report.mark_fixed: the pod's own CP credential", () => {
+  it("enrollment: a pod with no enrollment record is refused, nothing sent", async () => {
+    h.enrolled = false;
+    const out = await refusal(
+      handler()({ findingId: FINDING, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "provider_setup",
+      code: "POD_NOT_ENROLLED",
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it("pod-signed token: a legacy credential (not a pod JWT) is refused, nothing sent", async () => {
+    h.authVia = "internal-key";
+    const out = await refusal(
+      handler()({ findingId: FINDING, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "provider_setup",
+      code: "POD_NOT_ENROLLED",
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it.each([
+    ["no CP URL", null],
+    ["a plain-http CP URL", "http://cp.example.org"],
+  ])("secure CP: %s is refused, nothing sent", async (_label, cp) => {
+    h.cp = cp;
+    const out = await refusal(
+      handler()({ findingId: FINDING, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      name: "VerbRefusal",
+      errorClass: "provider_setup",
+      code: "NO_CONTROL_PLANE",
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+});
+
+describe("agent_report.mark_fixed: every CP answer is checked", () => {
+  it("CP answer: a 200 naming another PR is refused, not read as done", async () => {
+    cpAnswer = {
+      status: 200,
+      body: {
+        reportId: TICKET,
+        pr: PR + 1,
+        resolved: [TICKET],
+        repliedOnly: [],
+      },
+    };
+    const out = await refusal(
+      handler()({ findingId: FINDING, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "provider",
+      code: "CP_BAD_ANSWER",
+    });
+  });
+
+  it("CP 401: refused as a permission refusal with its own sentence", async () => {
+    cpAnswer = {
+      status: 401,
+      body: { error: "No pod token", code: "UNAUTHENTICATED" },
+    };
+    const out = await refusal(
+      handler()({ findingId: FINDING, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      name: "VerbRefusal",
+      errorClass: "permission",
+      code: "UNAUTHENTICATED",
+    });
+    expect(out).toMatchObject({
+      message: expect.stringContaining("refused this pod (401"),
+    });
+  });
+
+  it.each([400, 500, 503])(
+    "CP fallback: a %i is refused with the status named, never a success",
+    async (status) => {
+      cpAnswer = {
+        status,
+        // A body that would read as done if the status were ignored.
+        body: { reportId: TICKET, pr: PR, resolved: [TICKET], repliedOnly: [] },
+      };
+      const out = await refusal(
+        handler()({ findingId: FINDING, pr: PR }, asOwner)
+      );
+      expect(out).toMatchObject({
+        name: "VerbRefusal",
+        errorClass: "provider",
+        code: `CP_${status}`,
+      });
+      expect(out).toMatchObject({
+        message: expect.stringContaining(`answered ${status}`),
+      });
+    }
+  );
 });
