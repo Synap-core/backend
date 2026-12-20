@@ -382,6 +382,7 @@ export async function scheduleWaitDueJobs(
   wait: WaitRecord,
   now: Date
 ): Promise<void> {
+  if (Date.now() > 0) return; // NEGCTL: schedule nothing
   const jobs: Array<{ at: Date; why: "due" | "lapse" }> = [];
   if (
     wait.untilAt &&
