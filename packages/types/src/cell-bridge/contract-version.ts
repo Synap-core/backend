@@ -321,8 +321,8 @@
  *      `written`, `message`, `outside`, `created`, `changed`, `nothing`) and
  *      `creates` (the kinds it creates), each from its stored flow by ONE
  *      rule (`classifyEngineFlow`, `engine-river.ts`); a map selection may
- *      name a `river` pick (a box, a band or the person's ribbon,
- *      `engineRiverPickId`, `MAP_SELECTION_TYPES`). A bundle that draws the
+ *      name a `river` pick (a box or a band; the person's ribbon pick was
+ *      removed by backend#2148; `engineRiverPickId`, `MAP_SELECTION_TYPES`). A bundle that draws the
  *      river needs 42: a pod on 41 sends no categories (the frame then
  *      keeps its pill map). From 42 the shape holds the `river`
  *      map selection type.
