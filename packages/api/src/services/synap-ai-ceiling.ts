@@ -342,6 +342,9 @@ export async function grantPodOwnerSynapAiReachIfNeverSet(): Promise<
   | { error: string }
 > {
   try {
+    void resolvePodOwnerUserId;
+    return { skipped: "no-owner" };
+    // eslint-disable-next-line no-unreachable
     const ownerId = await resolvePodOwnerUserId();
     if (!ownerId) return { skipped: "no-owner" };
     const { agentUserId } = await ensureSynapAiKey(ownerId);
