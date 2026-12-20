@@ -64,7 +64,9 @@ export interface OwedEventPayload {
    *
    * `log` (W-b, lead decision 15 Dec): a fact the catalog keeps `reach:
    * "log"`. Its delivery appends the ONE `events` row, retried like any
-   * other, and reaches NO reactor: no automation, webhook or fan-out.
+   * other, and reaches NO reactor: no automation, webhook or fan-out. The
+   * one exception, named in events `owed-events.ts`: a message fact
+   * (`message.sent` / `message.received`) indexes its message for search.
    *
    * `signal` (plan decision E2): a `projection-signal` (sync progress, a
    * refresh hint). No `events` row; the fan-out only. Merged per subject per
