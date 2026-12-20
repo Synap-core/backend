@@ -808,7 +808,7 @@ function unfilteredWebhookNote(
   if (triggerType !== "webhook") return "";
   const read = readWebhookFilter(triggerConfig);
   return read.ok && read.filter === null
-    ? ' Warning: it lists no triggerConfig.webhookEvents, so EVERY delivery of its source starts a run; list the events it acts on (e.g. ["pull_request"]).'
+    ? ' Warning: it lists no triggerConfig.webhookEvents, so EVERY delivery of its source starts a run; list the events it acts on (e.g. ["order.created"]).'
     : "";
 }
 

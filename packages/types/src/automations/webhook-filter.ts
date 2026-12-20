@@ -11,9 +11,9 @@
  * `triggerConfig` of a `webhook` automation, both optional:
  *   - `webhookEvents`  the sender's event types it answers to (the header
  *                      the ingress forwards: `X-GitHub-Event`, `X-Synap-Event`),
- *                      e.g. `["pull_request", "check_suite"]`;
+ *                      e.g. `["order", "invoice"]`;
  *   - `webhookActions` per listed event, the body `action`s it answers to,
- *                      e.g. `{ "pull_request": ["opened", "closed"] }`. An
+ *                      e.g. `{ "order": ["created", "paid"] }`. An
  *                      event listed without actions answers to any action.
  * Neither set: every delivery (the behaviour before, kept for back-compat; a
  * pod-health finding names such an automation, D8). A filter set: a delivery
@@ -74,7 +74,7 @@ export function readWebhookFilter(triggerConfig: unknown): WebhookFilterRead {
       return { ok: true, filter: null };
     return {
       ok: false,
-      error: `triggerConfig.${WEBHOOK_ACTIONS_KEY} needs triggerConfig.${WEBHOOK_EVENTS_KEY}: list the events first, e.g. ["pull_request"].`,
+      error: `triggerConfig.${WEBHOOK_ACTIONS_KEY} needs triggerConfig.${WEBHOOK_EVENTS_KEY}: list the events first, e.g. ["order.created"].`,
     };
   }
   const events = readNames(rawEvents, `triggerConfig.${WEBHOOK_EVENTS_KEY}`);
@@ -84,7 +84,7 @@ export function readWebhookFilter(triggerConfig: unknown): WebhookFilterRead {
     if (typeof rawActions !== "object" || Array.isArray(rawActions))
       return {
         ok: false,
-        error: `triggerConfig.${WEBHOOK_ACTIONS_KEY} must map an event to its actions, e.g. {"pull_request": ["opened", "closed"]}.`,
+        error: `triggerConfig.${WEBHOOK_ACTIONS_KEY} must map an event to its actions, e.g. {"order": ["created", "paid"]}.`,
       };
     for (const [event, list] of Object.entries(rawActions)) {
       if (!events.includes(event))
