@@ -39,24 +39,25 @@ import {
 import { SectionCard } from "../../../components/section-card";
 import { StatusPill } from "../../../components/status-pill";
 import { consoleItemHref } from "../display-tabs";
-import { FOCUS_OUTLINE } from "../focus";
+import { LINK_UNDERLINE } from "../focus";
 import { kindLooksT } from "./copy";
-import { LookThumb } from "./kind-looks-tab";
+import { LookThumb } from "./look-thumb";
 import {
   canResetFrom,
   resetScopeOf,
   type LookPart,
   type LookSource,
   type PartLook,
+  type ProfileLike,
 } from "./kind-looks-model";
 import { lookBadge } from "./look-badge";
 import { UseItForSheet, useItForTitle } from "./use-it-for";
-import { useKindLookRows } from "./use-kind-looks";
+import { useKindLookRow } from "./use-kind-look-row";
 import { useLookStates, useLookWrite } from "./use-look-write";
 
-export function DefaultViewSection({ slug }: { slug: string }) {
+export function DefaultViewSection({ profile }: { profile: ProfileLike }) {
   const t = kindLooksT();
-  const looks = useKindLookRows();
+  const { row, retry } = useKindLookRow(profile);
   const states = useLookStates();
   const { send, isPending } = useLookWrite();
   const [changing, setChanging] = useState(false);
@@ -64,13 +65,12 @@ export function DefaultViewSection({ slug }: { slug: string }) {
     part: LookPart;
     source: LookSource;
   } | null>(null);
-  const row = looks.rows.find((r) => r.slug === slug) ?? null;
-  const state = states.get(slug);
+  const state = states.get(profile.slug);
   const partWord = (part: LookPart) =>
     part === "card" ? t("change.part.card") : t("change.part.detail");
 
-  // Not a kind that draws records (a role, or not on this pod): no section.
-  if (!looks.profiles.isLoading && !looks.profiles.isError && !row) return null;
+  // The page leaves the section out for a role; a kind always has a row.
+  if (!row) return null;
 
   const look = row?.look ?? null;
   const proposed = state?.kind === "proposed";
@@ -93,7 +93,7 @@ export function DefaultViewSection({ slug }: { slug: string }) {
     p.cellKey ? (
       <Link
         href={consoleItemHref("cells", p.cellKey)}
-        className={`rounded-sm underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
+        className={LINK_UNDERLINE}
       >
         {p.name}
       </Link>
@@ -146,15 +146,9 @@ export function DefaultViewSection({ slug }: { slug: string }) {
   return (
     <>
       <SectionCard title={t("dv.title")} hint={t("dv.hint")} actions={actions}>
-        {looks.profiles.isError || look === "failed" ? (
-          <ResourceRowError
-            message={t("row.failed")}
-            onRetry={() => {
-              if (looks.profiles.isError) void looks.profiles.refetch();
-              else looks.retryPages();
-            }}
-          />
-        ) : looks.profiles.isLoading || look === null ? (
+        {look === "failed" ? (
+          <ResourceRowError message={t("row.failed")} onRetry={retry} />
+        ) : look === null ? (
           <ResourceRowSkeleton count={2} />
         ) : (
           <div className="flex flex-col gap-4 sm:flex-row">

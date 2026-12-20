@@ -246,7 +246,7 @@ export function ViewsTab() {
         }}
       >
         {layout === "gallery" ? (
-          <div className={GALLERY_GRID}>
+          <ul className={GALLERY_GRID} aria-label={t("list.title")}>
             {rows.map((row) => (
               <ViewCard
                 key={row.id}
@@ -259,9 +259,12 @@ export function ViewsTab() {
                 onDelete={() => setDeleting(row)}
               />
             ))}
-          </div>
+          </ul>
         ) : (
-          <div className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]">
+          <ul
+            className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]"
+            aria-label={t("list.title")}
+          >
             {rows.map((row) => (
               <ViewRowView
                 key={row.id}
@@ -274,7 +277,7 @@ export function ViewsTab() {
                 onDelete={() => setDeleting(row)}
               />
             ))}
-          </div>
+          </ul>
         )}
       </ListCard>
 
@@ -342,7 +345,7 @@ function ViewCard({
   // The view's lens mark: its own icon and colour (kanban, calendar, …).
   const mark = typeMark("view", row.type, humanizeToken(row.type));
   return (
-    <div data-row-id={row.id} className="contents">
+    <li data-row-id={row.id} className="contents">
       <GalleryCard
         href={openIn({ kind: "object", objectKind: "view", id: row.id }).href}
         Icon={mark.Icon}
@@ -361,7 +364,7 @@ function ViewCard({
           <ViewMenu name={name} onRename={onRename} onDelete={onDelete} />
         }
       />
-    </div>
+    </li>
   );
 }
 
@@ -428,7 +431,7 @@ function ViewRowView({
   const href = openIn({ kind: "object", objectKind: "view", id: row.id }).href;
   const mark = typeMark("view", row.type, humanizeToken(row.type));
   return (
-    <div data-row-id={row.id}>
+    <li data-row-id={row.id}>
       <ResourceRow
         Icon={mark.Icon}
         color={mark.color}
@@ -465,7 +468,7 @@ function ViewRowView({
           </div>
         }
       />
-    </div>
+    </li>
   );
 }
 
