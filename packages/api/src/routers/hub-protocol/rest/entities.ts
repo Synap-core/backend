@@ -3909,7 +3909,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
   // own route, never a flag on DELETE: an older pod would strip an unknown
   // flag and file a soft delete instead, while this path answers a plain 404
   // there. It never deletes: it files one `entity/purge` proposal (hub
-  // `entities.deleteEntity` with `permanent` → `entities.requestPurge`),
+  // `entities.deleteEntity` with `permanent` → `requestEntityPurge`),
   // whoever calls, whatever the pod mode or rules; approving it (a pod admin)
   // removes the record and its documents with no undo. Not a teardown door
   // (`GRANT_DESTRUCTIVE_REST_WRITES`): nothing is removed here, and the path

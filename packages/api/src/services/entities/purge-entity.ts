@@ -5,7 +5,7 @@
  * One body, two doors:
  *  - `entities.adminDelete` (pod admin, at their own controls);
  *  - the `entity/purge` approval (founder decision 3, 19 Dec 2026): an AI asks
- *    to delete something for good (`entities.requestPurge`), and the person's
+ *    to delete something for good (`requestEntityPurge`), and the person's
  *    approval runs this, as them (`routers/proposals/executors/entity.ts`).
  *
  * Who may run it is each door's question (both: a pod admin). Nothing here

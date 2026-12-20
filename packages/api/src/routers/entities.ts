@@ -251,7 +251,6 @@ export const entitiesRouter = router({
   restore: mutateProcs.restore,
   // Delete for good, by approval only (founder decision 3): files an
   // `entity/purge` proposal, never deletes (hub `deleteEntity` `permanent`).
-  requestPurge: mutateProcs.requestPurge,
   moveToWorkspace: mutateProcs.moveToWorkspace,
   setEntityViewMode: mutateProcs.setEntityViewMode,
   setEntityRenderer: mutateProcs.setEntityRenderer,

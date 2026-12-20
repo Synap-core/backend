@@ -3511,7 +3511,7 @@ export const GATE_WRITE_DOORS = {
   "entity/create": "gate+automation",
   "entity/delete": "gate",
   // Delete for good, by approval only (founder decision 3, 19 Dec 2026): an
-  // AI asks (`entities.requestPurge`, reached through the delete door with
+  // AI asks (`requestEntityPurge`, reached through the delete door with
   // `permanent`); the door files a pending proposal whoever calls it, and
   // approving it runs the pod admin's permanent delete (`purgeEntityForGood`)
   // as the approver. Executor: `entity/purge`.

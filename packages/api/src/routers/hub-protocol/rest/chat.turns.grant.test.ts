@@ -276,7 +276,9 @@ beforeEach(() => {
   h.createThread.mockClear();
   h.ownConversation.mockReset().mockResolvedValue(true);
   h.recentTurns.mockReset().mockResolvedValue(0);
-  h.limit.mockReset().mockResolvedValue({ source: "grant", permissions: ["*"] });
+  h.limit
+    .mockReset()
+    .mockResolvedValue({ source: "grant", permissions: ["*"] });
   h.target
     .mockReset()
     .mockResolvedValue({ ok: true, workspaceId: WS_A, channelId: CHANNEL });

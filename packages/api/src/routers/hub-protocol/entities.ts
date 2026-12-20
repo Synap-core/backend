@@ -860,7 +860,7 @@ export const entitiesRouter = router({
         /**
          * Delete for GOOD instead of to the trash (founder decision 3, 19 Dec
          * 2026). Never applies here: it files an `entity/purge` request
-         * (`entities.requestPurge`) that only the person's approval runs.
+         * (`requestEntityPurge`) that only the person's approval runs.
          */
         permanent: z.boolean().optional(),
       })
@@ -881,8 +881,11 @@ export const entitiesRouter = router({
 
       if (input.permanent === true) {
         // Always a pending proposal (or a refusal): never a delete here.
-        const purge = await caller.requestPurge({
-          id: input.entityId,
+        const { requestEntityPurge } =
+          await import("../../services/entities/request-purge.js");
+        const purge = await requestEntityPurge({
+          userId: input.userId,
+          entityId: input.entityId,
           ...(input.reasoning ? { reasoning: input.reasoning } : {}),
           ...(agentUserId ? { agentUserId } : {}),
         });

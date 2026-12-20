@@ -1026,7 +1026,7 @@ export function registerEntityExecutors(): void {
 
   // ── entity / purge ───────────────────────────────────────────────────────
   // Delete for good, approved (founder decision 3, 19 Dec 2026). An AI asked
-  // (`entities.requestPurge`); this is the only way its request applies. It
+  // (`requestEntityPurge`); this is the only way its request applies. It
   // runs the pod admin's permanent delete (`purgeEntityForGood`, the body of
   // `entities.adminDelete`) AS THE APPROVER, with the same authority that door
   // requires: a pod admin. An agent credential never reaches here

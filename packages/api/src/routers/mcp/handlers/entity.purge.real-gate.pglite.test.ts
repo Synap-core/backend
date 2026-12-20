@@ -3,7 +3,7 @@
  * the REAL gate and the REAL approval executor.
  *
  * Path: `synap_delete_entity {permanent: true}` → the real hub caller →
- * hub `entities.deleteEntity` → `entities.requestPurge` →
+ * hub `entities.deleteEntity` → `requestEntityPurge` →
  * `checkPermissionOrPropose` (every rung, on PGlite with every table) → the
  * pending `entity/purge` proposal; then the `entity/purge` executor as the
  * approving person → `purgeEntityForGood` (the body of `adminDelete`). Only
