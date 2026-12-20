@@ -13,6 +13,11 @@
  *  - its install answers `proposed`, and the installer was asked by the agent
  *    with `mustPropose` (rules out an agent's install running, or the door
  *    reaching the installer as the person);
+ *  - a PERSON's limited key and an APP's limited key holding
+ *    `market.install` answer `proposed` too, the installer asked to propose
+ *    (review of #2225: rules out the owner bypass installing as the person
+ *    when the key is not an agent's, the capability gate's
+ *    LIMITED_KEY_INSTALL floor);
  *  - a key holding `market.search` only is refused the install by the write
  *    gate's grant rung, naming `market.install` (rules out the route
  *    admitting any fenced key once the fence lets it in);
@@ -98,6 +103,15 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
   isSubTokenFeatureEnabled: () => false,
   resolveExternalUserMapping: vi.fn(),
 }));
+// An app's "Sign in with Synap" token acting as the person: its own tests
+// (app-person-token) cover telling it apart; here it is one, with its grant.
+vi.mock("../../../services/app-person-token.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  classifyAppPersonKey: async (args: { grant: unknown }) => ({
+    kind: "person",
+    grant: args.grant,
+  }),
+}));
 vi.mock(
   "../../../services/capabilities/marketplace-install.js",
   async (importOriginal) => ({
@@ -106,7 +120,7 @@ vi.mock(
     // (the self-gated builtin's own proposal). Anything else "installs".
     runMarketInstall: async (input: Record<string, unknown>) => {
       h.installs.push(input);
-      return input.mustPropose === true && input.agentUserId
+      return input.mustPropose === true
         ? {
             status: "proposed",
             proposalId: globalThis.crypto.randomUUID(),
@@ -160,7 +174,17 @@ const WS = randomUUID(); // the person's space
 /** The Standard AI preset, as an agent's key grant is minted from it. */
 const STANDARD = agentKeyGrantPermissions(aiDefaultCapabilities()).permissions;
 
-const KEYS = {
+const KEYS: Record<
+  string,
+  {
+    id: string;
+    permissions: readonly string[];
+    /** The key's holder: the AI unless said. */
+    holder?: "person";
+    /** The app the grant names (`grants.client_id`), for an app's key. */
+    clientId?: string;
+  }
+> = {
   /** The Synap AI key on the Standard preset (fenced: a limited grant). */
   standard: { id: randomUUID(), permissions: STANDARD },
   /** A key that may search the marketplace and nothing more of it. */
@@ -170,8 +194,24 @@ const KEYS = {
   },
   /** A limited key holding no marketplace verb and no tool run. */
   reader: { id: randomUUID(), permissions: ["entity.*.read"] },
-} as const;
+  /** A person's OWN limited key that may install from the marketplace. */
+  personInstall: {
+    id: randomUUID(),
+    permissions: ["entity.*.read", "market.search", "market.install"],
+    holder: "person",
+  },
+  /** An app's person token ("Sign in with Synap": it acts as the person,
+   *  within its grant) that may install. */
+  appInstall: {
+    id: randomUUID(),
+    permissions: ["entity.*.read", "market.search", "market.install"],
+    holder: "person",
+    clientId: "app_" + randomUUID(),
+  },
+};
 type KeyName = keyof typeof KEYS;
+const holderOf = (k: (typeof KEYS)[string]) =>
+  k.holder === "person" ? OWNER : AI;
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -214,12 +254,19 @@ beforeAll(async () => {
   for (const k of Object.values(KEYS)) {
     await q(
       `insert into api_keys (id, user_id, linked_user_id, is_active) values ($1,$2,$3,true)`,
-      [k.id, AI, OWNER]
+      [k.id, holderOf(k), k.holder === "person" ? null : OWNER]
     );
     await q(
-      `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, created_by)
-       values ($1,$2,$3,$4,$5::text[],$4)`,
-      [randomUUID(), k.id, AI, OWNER, `{${k.permissions.join(",")}}`]
+      `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, client_id, created_by)
+       values ($1,$2,$3,$4,$5::text[],$6,$4)`,
+      [
+        randomUUID(),
+        k.id,
+        holderOf(k),
+        OWNER,
+        `{${k.permissions.join(",")}}`,
+        k.clientId ?? null,
+      ]
     );
   }
 }, 120_000);
@@ -227,13 +274,13 @@ beforeAll(async () => {
 beforeEach(() => {
   h.installs = [];
   h.getApiKeyStatus.mockImplementation(async (bearer: string) => {
-    const key = KEYS[bearer.replace(/^synap_/, "") as KeyName];
+    const key = KEYS[bearer.replace(/^synap_/, "") as KeyName]!;
     return {
       status: "valid",
       record: {
         id: key.id,
-        userId: AI,
-        linkedUserId: OWNER,
+        userId: holderOf(key),
+        linkedUserId: key.holder === "person" ? null : OWNER,
         parentKeyId: null,
         scope: ["hub-protocol.read", "hub-protocol.write"],
         keyType: "hub_inbound",
@@ -307,6 +354,27 @@ describe("a Standard Synap AI key grows the pod through /capabilities/execute", 
       mustPropose: true,
     });
   });
+});
+
+describe("an install through ANY limited key is a proposal (review of #2225)", () => {
+  for (const name of ["personInstall", "appInstall"] as const)
+    it(`${name}: answers proposed, the installer asked to propose as the person`, async () => {
+      const r = await run(name, {
+        verbId: "market.install",
+        parameters: { slug: "gmail", kind: "capability" },
+        workspaceId: WS,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(202);
+      expect(r.body.status).toBe("proposed");
+      expect(h.installs).toHaveLength(1);
+      expect(h.installs[0]).toMatchObject({
+        slug: "gmail",
+        kind: "capability",
+        userId: OWNER,
+        mustPropose: true,
+      });
+      expect(h.installs[0]!.agentUserId ?? null).toBeNull();
+    });
 });
 
 describe("the door opens only what the key holds", () => {
