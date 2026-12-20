@@ -34,7 +34,12 @@ import { afterDecisionShown } from "./proposal-session-model";
 import { proposalPageT } from "./copy";
 import { requestReadFailure } from "./request-read-failure";
 import { RequestUnreadable } from "./RequestUnreadable";
-import { performHandoff, sheetState, type SheetParams } from "./sheet-model";
+import {
+  performHandoff,
+  revisionChanged,
+  sheetState,
+  type SheetParams,
+} from "./sheet-model";
 
 /** Sends the reader to the object the request is about (its own component: the router is read only when it redirects). */
 function OpenOnObject({ path }: { path: string }) {
