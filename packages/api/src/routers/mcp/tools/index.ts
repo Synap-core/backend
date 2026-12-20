@@ -7317,7 +7317,7 @@ export function toolDefinitions() {
           .enum(SESSION_POST_INTENTS)
           .optional()
           .describe(
-            "With toSessionId: what the message is. blocked_on_you = you cannot go on until that session does something; handoff = you pass it work; done = what it waited on is finished; fyi (default) = good to know. Only blocked_on_you and handoff may wake its agent."
+            "With toSessionId: blocked_on_you = you wait on it; handoff = you pass it work; done = what it waited on is done; fyi (default) = good to know; reply (default with cause) answers it. blocked_on_you, handoff and a reply to its asker may wake it."
           ),
         fromSessionId: z
           .string()

@@ -13405,8 +13405,8 @@
           "name": "intent",
           "type": "enum",
           "required": false,
-          "description": "With toSessionId: what the message is. blocked_on_you = you cannot go on until that session does something; handoff = you pass it work; done = what it waited on is finished; fyi (default) = good to know. Only blocked_on_you and handoff may wake its agent.",
-          "enum": ["blocked_on_you", "handoff", "done", "fyi"]
+          "description": "With toSessionId: blocked_on_you = you wait on it; handoff = you pass it work; done = what it waited on is done; fyi (default) = good to know; reply (default with cause) answers it. blocked_on_you, handoff and a reply to its asker may wake it.",
+          "enum": ["blocked_on_you", "handoff", "done", "fyi", "reply"]
         },
         {
           "name": "fromSessionId",
@@ -13553,9 +13553,9 @@
             "type": "string"
           },
           "intent": {
-            "description": "With toSessionId: what the message is. blocked_on_you = you cannot go on until that session does something; handoff = you pass it work; done = what it waited on is finished; fyi (default) = good to know. Only blocked_on_you and handoff may wake its agent.",
+            "description": "With toSessionId: blocked_on_you = you wait on it; handoff = you pass it work; done = what it waited on is done; fyi (default) = good to know; reply (default with cause) answers it. blocked_on_you, handoff and a reply to its asker may wake it.",
             "type": "string",
-            "enum": ["blocked_on_you", "handoff", "done", "fyi"]
+            "enum": ["blocked_on_you", "handoff", "done", "fyi", "reply"]
           },
           "fromSessionId": {
             "description": "With toSessionId: YOUR session, when it is not the one this conversation started or is bound to. It must be yours.",

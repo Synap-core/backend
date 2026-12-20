@@ -1347,6 +1347,7 @@ export function registerThreadsRoutes(app: HubHono): void {
       if (
         c.get("agentUserId") &&
         body.intent === undefined &&
+        body.cause === undefined &&
         body.kind === "question"
       ) {
         const refusal = roomQuestionSlotRefusal(
@@ -1405,12 +1406,12 @@ export function registerThreadsRoutes(app: HubHono): void {
       // already attributable to the session through the channel.
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
 
-      // A COORDINATION POST (`intent`): an agent's typed message to ANOTHER
-      // session — the one whose room this thread is. The ONE codec the MCP
+      // A COORDINATION POST (`intent`, or a `cause`: a reply): an agent's
+      // typed message to ANOTHER session — the one whose room this thread is. The ONE codec the MCP
       // door uses (`session-post.ts`) derives the sender, the target and the
       // wake; it never notifies the person and never starts a turn.
       let sessionPost: ResolvedSessionPost | undefined;
-      if (body.intent !== undefined) {
+      if (body.intent !== undefined || body.cause !== undefined) {
         if (
           body.kind === "question" ||
           body.slotLabel !== undefined ||
