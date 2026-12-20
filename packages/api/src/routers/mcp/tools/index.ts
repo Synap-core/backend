@@ -2651,6 +2651,13 @@ export function toolDefinitions() {
                 .describe(
                   "Existing date field: when records happen; null clears."
                 ),
+              role: z
+                .string()
+                .nullable()
+                .optional()
+                .describe(
+                  "Existing field's role: at|start|end|due|amount|reference|title|identifier; null clears."
+                ),
             })
           )
           .optional()

@@ -236,6 +236,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_entities.properties.window": TIME_WINDOW,
   "synap_define_kind.properties.properties.items.properties.temporalRole":
     "a date field's temporal role is declared through the kind door (backend#1900, time dimension plan 298c8e20), after the manifest was frozen",
+  "synap_define_kind.properties.properties.items.properties.role":
+    "a field's property role (amount, reference, title, identifier, the date roles) is declared through the kind door (founder decision D1, pod session 171ed5f8), after the manifest was frozen",
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026), then document (Look picker slice 3, backend#1890): RENDERER_TARGET_KINDS, after the manifest was frozen",
   // Every door that names an anchor reads ONE list (`ANCHOR_KINDS`): the

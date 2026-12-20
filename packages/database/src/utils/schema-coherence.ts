@@ -2545,6 +2545,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "temporal_role",
     addedBy: "0477_temporal_role.sql",
   },
+  // The property role's semantic half (0551). Absence 500s every
+  // effective-property read (the link is selected whole).
+  {
+    table: "profile_properties",
+    column: "semantic_role",
+    addedBy: "0551_property_semantic_role.sql",
+  },
   // The day of an all-day date (0479): the index trigger writes it on every
   // entity write; absence fails every entity write.
   {

@@ -5,6 +5,7 @@
  */
 import { entities } from "@synap/database/schema";
 import { accessScopeWhere } from "../utils/project-scope.js";
+import { entityReadFloorArgs } from "./entity-read-floor-args.js";
 
 // READ variant of the entity floor — the SAME resolver as `entityWriteVisibleWhere`
 // (`routers/entities/helpers.ts`) PLUS the
@@ -14,13 +15,7 @@ import { accessScopeWhere } from "../utils/project-scope.js";
 // facetLens) so that widening what a member can SEE never widens what they can
 // TARGET for a write — write-targetability stays exactly as before.
 export function entityReadVisibleWhere(userId: string) {
-  return accessScopeWhere({
-    workspaceIdColumn: entities.workspaceId,
-    entityIdColumn: entities.id,
-    ownerColumn: entities.userId,
-    userId,
-    facetLens: true,
-  });
+  return accessScopeWhere(entityReadFloorArgs(userId));
 }
 
 // The read floor UNDER a workspace/pod lens. Routed through the one door so the

@@ -1712,6 +1712,10 @@
                   "type": ["string", "null"],
                   "enum": ["at", "start", "end", "due", null],
                   "description": "Existing date field: when records happen; null clears."
+                },
+                "role": {
+                  "description": "Existing field's role: at|start|end|due|amount|reference|title|identifier; null clears.",
+                  "type": ["string", "null"]
                 }
               },
               "required": ["slug", "valueType"]

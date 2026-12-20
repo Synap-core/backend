@@ -16,7 +16,9 @@
  *    (the partial unique index `profile_properties_one_temporal_role_uniq`
  *    makes a second one a database refusal);
  *  - no ancestor may declare the SAME role on a DIFFERENT property (a child
- *    never adds a second `due` through inheritance), as for the lifecycle.
+ *    never adds a second `due` through inheritance), as for the lifecycle;
+ *  - a link that already holds a semantic role (amount, title, reference,
+ *    identifier: `utils/property-role.ts`) is refused: one role per link.
  *
  * `keepExisting` (a template or the system seeder applying onto a profile a
  * person may have changed): fill-only — never replaces a role the property or
@@ -67,6 +69,7 @@ export async function declareTemporalRole(
     .select({
       propertyDefId: profileProperties.propertyDefId,
       temporalRole: profileProperties.temporalRole,
+      semanticRole: profileProperties.semanticRole,
       slug: propertyDefs.slug,
       valueType: propertyDefs.valueType,
     })
@@ -126,6 +129,18 @@ export async function declareTemporalRole(
         indexRows: await reindexSubtree(t, input.profileId, link.propertyDefId),
       };
     });
+  }
+
+  // One role per link (`utils/property-role.ts`): a field that is already the
+  // kind's amount, title, reference or identifier is not also its date.
+  if (link.semanticRole) {
+    if (input.keepExisting) {
+      return { status: "kept", existing: `${link.slug}:${link.semanticRole}` };
+    }
+    return {
+      status: "refused",
+      reason: `"${input.propertySlug}" is already this kind's ${link.semanticRole}; clear that role first`,
+    };
   }
 
   if (link.valueType !== "date") {

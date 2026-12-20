@@ -1155,7 +1155,8 @@ export function accessScopeWhere(args: {
   // from its id column). Narrow-only: grant ∩ floor. The same clause scopedDb
   // applies, so a door that reads through this seam directly is bounded too.
   const grantNarrow = grantReadPredicate(
-    (entityIdColumn as unknown as { table: object }).table
+    (entityIdColumn as unknown as { table: object }).table,
+    userId
   );
 
   return and(

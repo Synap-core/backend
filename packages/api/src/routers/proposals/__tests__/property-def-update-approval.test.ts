@@ -130,6 +130,28 @@ describe("property_def/update approval", () => {
     );
   });
 
+  it("applies a stored role (founder decision D1), and drops one that is not a role", async () => {
+    const role = { profileId: "kind-1", role: "reference" };
+    await run({ propertyDefId: "def-1", role });
+    expect(applyUpdate).toHaveBeenLastCalledWith({
+      userId: APPROVER,
+      workspaceId: "ws-1",
+      propertyDefId: "def-1",
+      role,
+    });
+    await run({
+      propertyDefId: "def-1",
+      role: { profileId: "kind-1", role: "price" },
+      constraints: { min: 0 },
+    });
+    expect(applyUpdate).toHaveBeenLastCalledWith({
+      userId: APPROVER,
+      workspaceId: "ws-1",
+      propertyDefId: "def-1",
+      constraints: { min: 0 },
+    });
+  });
+
   it("falls back to the proposal's own workspace when the payload names none", async () => {
     await run({ propertyDefId: "def-1", uiHints: { displayName: "EK" } });
     expect(applyUpdate).toHaveBeenCalledWith(

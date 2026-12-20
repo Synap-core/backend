@@ -12806,6 +12806,13 @@ declare const TEMPORAL_ROLES: readonly [
 	"due"
 ];
 export type TemporalRole = (typeof TEMPORAL_ROLES)[number];
+declare const SEMANTIC_ROLES: readonly [
+	"amount",
+	"reference",
+	"title",
+	"identifier"
+];
+export type SemanticRole = (typeof SEMANTIC_ROLES)[number];
 export interface EffectiveProperty extends PropertyDef {
 	required: boolean;
 	defaultValue: unknown;
@@ -12824,6 +12831,13 @@ export interface EffectiveProperty extends PropertyDef {
 	 * compiling; `getEffectiveProperties` always sets it.
 	 */
 	temporalRole?: TemporalRole | null;
+	/**
+	 * The property role's semantic half (`amount | reference | title |
+	 * identifier`, 0551, `utils/property-role.ts`), from the link that declares
+	 * it — the NEAREST profile wins, as above. Null = none. Read the ONE role a
+	 * property holds with `propertyRoleOf` (lifecycle, temporal, semantic).
+	 */
+	semanticRole?: SemanticRole | null;
 }
 /**
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
@@ -17508,6 +17522,26 @@ export interface PropertyRelationResolutionReport {
 		reason: PropertyRelationRefusedReason;
 	}>;
 }
+export interface TemplatePropertyRolesReport {
+	declared: Array<{
+		profile: string;
+		property: string;
+		role: string;
+	}>;
+	refused: Array<{
+		profile: string;
+		property: string;
+		reason: string;
+		role: string;
+	}>;
+	/** A reused profile kept a role a person (or another template) set. */
+	kept: Array<{
+		existing: string;
+		profile: string;
+		property: string;
+		role: string;
+	}>;
+}
 declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"purpose",
 	"goal",
@@ -17732,6 +17766,12 @@ export interface ReconcileReport {
 		 * `resolve-property-relation-defs.ts`.
 		 */
 		relations?: PropertyRelationResolutionReport;
+		/**
+		 * The fields' property roles (founder decision D1,
+		 * `applyTemplatePropertyRoles`): declared, refused with why, or kept (a
+		 * reused profile's own). Absent when the definition declares none.
+		 */
+		roles?: TemplatePropertyRolesReport;
 		/** Already present (same slug, same type) — left as-is. */
 		skipped: Array<{
 			profile: string;
@@ -69607,6 +69647,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					semanticRole: "amount" | "identifier" | "reference" | "title" | null;
 					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
@@ -69638,6 +69679,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					semanticRole: "amount" | "identifier" | "reference" | "title" | null;
 					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
@@ -71190,6 +71232,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				constraints?: Record<string, unknown> | undefined;
 				id: string;
 				initialStatus?: string | null | undefined;
+				role?: {
+					profileId: string;
+					role: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | null;
+				} | undefined;
 				slug?: string | undefined;
 				temporalRole?: {
 					profileId: string;
@@ -71213,6 +71259,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					valueType: PropertyValueType;
 					workspaceId: string | null;
 				};
+				role?: DeclareTemporalRoleResult | undefined;
 				temporalRole?: DeclareTemporalRoleResult | undefined;
 			};
 		}>;
@@ -72809,6 +72856,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				limit?: number | undefined;
 				offset?: number | undefined;
 				sourceIds?: string[] | undefined;
+				targetIds?: string[] | undefined;
 				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -79439,6 +79487,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							label?: string | undefined;
 							placeholder?: string | undefined;
 							relation?: string | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -79449,6 +79498,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								enum?: string[] | undefined;
 							} | undefined;
 							required?: boolean | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							uiHints?: {
 								inputType?: string | undefined;
@@ -79665,6 +79715,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							label?: string | undefined;
 							placeholder?: string | undefined;
 							relation?: string | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -79675,6 +79726,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								enum?: string[] | undefined;
 							} | undefined;
 							required?: boolean | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							uiHints?: {
 								inputType?: string | undefined;
@@ -81048,6 +81100,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							label?: string | undefined;
 							placeholder?: string | undefined;
 							relation?: string | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -81057,6 +81110,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								[x: string]: unknown;
 								enum?: string[] | undefined;
 							} | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							uiHints?: {
 								inputType?: string | undefined;
