@@ -84,7 +84,7 @@ export function DictationSection() {
     },
     onError: (err, input) => {
       addToast({
-        title: t(input.order ? "engines.saveFailed" : "cloud.saveFailed"),
+        title: input.order ? t("engines.saveFailed") : t("cloud.saveFailed"),
         description: readableError(err.message),
         color: "danger",
       });
