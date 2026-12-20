@@ -20,7 +20,8 @@
  *  - two Enters in one frame file once;
  *  - a process that asks: its Run is the filled control, the send button is
  *    not, and Esc goes back to the list with the words kept;
- *  - the pod is asked about dictation only once the pill had the focus; Esc
+ *  - the pod is asked about dictation as soon as the pill is drawn, once,
+ *    so the microphone shows at rest (founder dogfood, 20 Dec 2026); Esc
  *    while listening drops the recording; cancel while the pod writes it
  *    down aborts the request.
  *
@@ -608,15 +609,15 @@ describe("dictation", () => {
     await answer();
   }
 
-  it("the pod is asked whether it can write a recording down only once the pill had the focus", async () => {
+  it("the pod is asked whether it can write a recording down as soon as the pill is drawn: the microphone shows at rest", async () => {
     await draw();
-    await answer();
-    expect(asked("GET")).toEqual([]);
-    expect(control("start")).toBeNull();
-    await act(async () => pill().focus());
     await answer();
     expect(asked("GET")).toHaveLength(1);
     expect(control("start")).not.toBeNull();
+    // The focus asks nothing more: the answer is kept.
+    await act(async () => pill().focus());
+    await answer();
+    expect(asked("GET")).toHaveLength(1);
   });
 
   it("Esc while listening drops the recording: nothing is sent to be written down", async () => {

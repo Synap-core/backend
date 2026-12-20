@@ -13,9 +13,11 @@ import { en } from "./voice-setup-copy";
 import {
   computerTools,
   setupDoorShown,
+  toolOnComputers,
   transcribes,
   TRANSCRIBE_INTENT,
   voiceSetupView,
+  type ComputerInstallLike,
   type FindAnswerLike,
   type SetupProviderLike,
   type VoiceSetupView,
@@ -49,6 +51,20 @@ const FOUND_TOOL: FindAnswerLike = {
 };
 
 const NO_TOOL: FindAnswerLike = { intents: { matches: [] } };
+
+type VoiceSetupInstalls = Parameters<typeof voiceSetupView>[0]["installs"];
+
+const NO_INSTALL: VoiceSetupInstalls = read<readonly ComputerInstallLike[]>([]);
+
+const install = (
+  over: Partial<ComputerInstallLike> = {}
+): ComputerInstallLike => ({
+  computerId: "mac-1",
+  computerName: "MacBook",
+  capabilityKey: "media-transcribe",
+  status: "installed",
+  ...over,
+});
 
 function options(view: VoiceSetupView) {
   if (view.state !== "options") throw new Error(`no options: ${view.state}`);
@@ -112,6 +128,7 @@ describe("what an admin is offered", () => {
       voiceSetupView({
         managesProviders: true,
         providers: read([]),
+        installs: NO_INSTALL,
         tools: read(NO_TOOL),
       })
     );
@@ -128,6 +145,7 @@ describe("what an admin is offered", () => {
       voiceSetupView({
         managesProviders: true,
         providers: read([provider({ enabled: false })]),
+        installs: NO_INSTALL,
         tools: read(NO_TOOL),
       })
     );
@@ -144,6 +162,7 @@ describe("what an admin is offered", () => {
       voiceSetupView({
         managesProviders: true,
         providers: read([provider({ hasApiKey: false })]),
+        installs: NO_INSTALL,
         tools: read(NO_TOOL),
       })
     );
@@ -159,6 +178,7 @@ describe("what an admin is offered", () => {
       voiceSetupView({
         managesProviders: true,
         providers: read([provider()]),
+        installs: NO_INSTALL,
         tools: read(NO_TOOL),
       })
     );
@@ -173,6 +193,7 @@ describe("what an admin is offered", () => {
       voiceSetupView({
         managesProviders: true,
         providers: read([provider({ enabled: false })]),
+        installs: NO_INSTALL,
         tools: read(NO_TOOL),
       })
     ).map((o) => o.id);
@@ -186,6 +207,7 @@ describe("what an admin is offered", () => {
         providers: read([
           provider({ providerId: "anthropic", name: "Anthropic" }),
         ]),
+        installs: NO_INSTALL,
         tools: read(NO_TOOL),
       })
     ).map((o) => o.id);
@@ -197,6 +219,7 @@ describe("what an admin is offered", () => {
       voiceSetupView({
         managesProviders: true,
         providers: read([]),
+        installs: NO_INSTALL,
         tools: read(FOUND_TOOL),
       })
     );
@@ -214,6 +237,7 @@ describe("what an admin is offered", () => {
     const view = voiceSetupView({
       managesProviders: true,
       providers: read([]),
+      installs: NO_INSTALL,
       tools: { state: "failed" },
     });
     expect(options(view).length).toBe(2);
@@ -224,6 +248,7 @@ describe("what an admin is offered", () => {
       voiceSetupView({
         managesProviders: true,
         providers: { state: "failed" },
+        installs: NO_INSTALL,
         tools: read(FOUND_TOOL),
       })
     ).toEqual({ state: "failed" });
@@ -236,6 +261,7 @@ describe("what a member is offered", () => {
       voiceSetupView({
         managesProviders: false,
         providers: { state: "loading" },
+        installs: NO_INSTALL,
         tools: read(FOUND_TOOL),
       })
     );
@@ -247,6 +273,7 @@ describe("what a member is offered", () => {
       voiceSetupView({
         managesProviders: false,
         providers: { state: "loading" },
+        installs: NO_INSTALL,
         tools: read(NO_TOOL),
       })
     ).toEqual({ state: "none", installHref: "/marketplace" });
@@ -257,6 +284,7 @@ describe("what a member is offered", () => {
       voiceSetupView({
         managesProviders: false,
         providers: { state: "loading" },
+        installs: NO_INSTALL,
         tools: { state: "failed" },
       })
     ).toEqual({ state: "failed" });
@@ -267,6 +295,7 @@ describe("what a member is offered", () => {
       voiceSetupView({
         managesProviders: false,
         providers: { state: "loading" },
+        installs: NO_INSTALL,
         tools: { state: "loading" },
       })
     ).toEqual({ state: "loading" });
@@ -311,6 +340,7 @@ describe("the computer tools found for the intent", () => {
       voiceSetupView({
         managesProviders: false,
         providers: { state: "loading" },
+        installs: NO_INSTALL,
         tools: read({
           ...FOUND_TOOL,
           marketplace: {
@@ -328,6 +358,121 @@ describe("the computer tools found for the intent", () => {
       })
     );
     expect(tool!.next.key).toBe("option.tool.noComputer");
+  });
+});
+
+describe("a computer tool already on the viewer's computers", () => {
+  const member = (installs: readonly ComputerInstallLike[]) =>
+    options(
+      voiceSetupView({
+        managesProviders: false,
+        providers: { state: "loading" },
+        tools: read(FOUND_TOOL),
+        installs: read(installs),
+      })
+    )[0]!;
+
+  it("installed: marked Connected, its computer is the door, never the Marketplace entry", () => {
+    expect(member([install()])).toMatchObject({
+      id: "tool:media-transcribe",
+      mark: "connected",
+      next: { key: "option.tool.connected", vars: { computer: "MacBook" } },
+      privacy: { key: "privacy.computer" },
+      action: { kind: "open", href: "/my-devices/mac-1" },
+    });
+  });
+
+  it("connected still says the microphone does not use it: dictation goes through the AI service only", () => {
+    const tool = member([install()]);
+    expect(tool.caveat?.key).toBe("option.tool.notDictation");
+    expect(en["option.tool.notDictation"]).toMatch(/AI service only/);
+  });
+
+  it("the founder's pod: failed on one computer, installed on another, reads Connected on the one that has it", () => {
+    const tool = member([
+      install({
+        computerId: "devbox",
+        computerName: "devbox",
+        status: "failed",
+      }),
+      install(),
+    ]);
+    expect(tool.mark).toBe("connected");
+    expect(tool.next.vars).toEqual({ computer: "MacBook" });
+  });
+
+  it("on its way: marked installing; failed alone: marked failed, the computer says why", () => {
+    expect(member([install({ status: "planned" })]).mark).toBe("installing");
+    expect(member([install({ status: "updating" })]).mark).toBe("installing");
+    const failed = member([install({ status: "failed" })]);
+    expect(failed.mark).toBe("failed");
+    expect(failed.action).toEqual({ kind: "open", href: "/my-devices/mac-1" });
+  });
+
+  it("another tool's installation, or one being removed, does not count", () => {
+    const tool = member([
+      install({ capabilityKey: "media-ffmpeg" }),
+      install({ status: "removing" }),
+    ]);
+    expect(tool.mark).toBeUndefined();
+    expect(tool.action).toEqual({
+      kind: "open",
+      href: "/marketplace/media-transcribe",
+    });
+  });
+
+  it("toolOnComputers: null when it is on none", () => {
+    expect(toolOnComputers("media-transcribe", [])).toBeNull();
+  });
+
+  it("a failed installations read is a failed tools read, never 'not installed'", () => {
+    expect(
+      voiceSetupView({
+        managesProviders: false,
+        providers: { state: "loading" },
+        tools: read(FOUND_TOOL),
+        installs: { state: "failed" },
+      })
+    ).toEqual({ state: "failed" });
+  });
+});
+
+describe("the list does not wait on the slow read", () => {
+  it("an admin's provider options are drawn while the tools are still read", () => {
+    const view = voiceSetupView({
+      managesProviders: true,
+      providers: read([]),
+      tools: { state: "loading" },
+      installs: NO_INSTALL,
+    });
+    expect(view).toMatchObject({ state: "options", toolsPending: true });
+    expect(options(view).map((o) => o.id)).toEqual(["add:groq", "add:openai"]);
+  });
+
+  it("once the tools are read, nothing is pending", () => {
+    expect(
+      voiceSetupView({
+        managesProviders: true,
+        providers: read([]),
+        tools: read(FOUND_TOOL),
+        installs: NO_INSTALL,
+      })
+    ).toMatchObject({ state: "options", toolsPending: false });
+  });
+
+  it("a member waits for the installations too, then sees the empty answer with its Marketplace door", () => {
+    const member = (installs: VoiceSetupInstalls) =>
+      voiceSetupView({
+        managesProviders: false,
+        providers: { state: "loading" },
+        tools: read(NO_TOOL),
+        installs,
+      });
+    expect(member({ state: "loading" })).toEqual({ state: "loading" });
+    expect(member(NO_INSTALL)).toEqual({
+      state: "none",
+      installHref: "/marketplace",
+    });
   });
 });
 
