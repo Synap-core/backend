@@ -52,7 +52,7 @@ import {
   min,
   SUBJECT_EVENT_LEAD_MS,
 } from "@synap/database";
-import { EVENTS_EPOCH, readEvents } from "@synap/database/read-events";
+import { readEvents } from "@synap/database/read-events";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "session-interactions" });
@@ -115,10 +115,9 @@ export async function readSessionInteractions(
     .select({ at: min(focusSessions.createdAt) })
     .from(focusSessions)
     .where(inArray(focusSessions.id, page));
-  const since = oldest?.at
-    ? new Date(new Date(oldest.at).getTime() - SUBJECT_EVENT_LEAD_MS)
-    : // read-guard: no page session row (deleted): nothing bounds its events
-      EVENTS_EPOCH;
+  // No page session row (every one deleted): no event can be theirs to show.
+  if (!oldest?.at) return [];
+  const since = new Date(new Date(oldest.at).getTime() - SUBJECT_EVENT_LEAD_MS);
   const triggerEventText = drizzleSql<string>`coalesce(${automationRuns.triggerEventId}::text, ${focusSessions.metadata}->'automationChainContext'->>'triggerEventId')`;
   const triggerEvent = uuidFromTextSql(triggerEventText);
   const runIdText = drizzleSql<string>`${focusSessions.metadata}->>'automationRunId'`;
@@ -146,8 +145,8 @@ export async function readSessionInteractions(
         .from(ev.from)
         .where(
           and(
-            ev.where,
             inArray(ev.c.id, [...new Set(runs.map((r) => r.trigger))]),
+            ev.where,
             inArray(ev.c.sessionId, page)
           )
         )
