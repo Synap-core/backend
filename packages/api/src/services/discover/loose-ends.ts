@@ -274,7 +274,7 @@ export function owedAsks(raw: unknown): Array<{
 
 /** The call that withdraws one ask (Q-B2: withdraw, or hand it over). */
 function withdrawAskCall(sessionId: string, key: string): string {
-  return `synap_update_session {"sessionId":"${sessionId}","retireOutput":"${key}"} to withdraw it (the person confirms), or tell them in its room it is theirs now.`;
+  return `synap_update_session {"sessionId":"${sessionId}","retireOutput":"${key}"} to withdraw it, adding a "reason" the person reads (the person confirms), or tell them in its room it is theirs now.`;
 }
 
 /**
@@ -315,7 +315,7 @@ export function sessionCloseCall(s: {
   if (s.owedByPerson > 0) {
     return (
       `It still owes the person ${s.owedByPerson} ask${s.owedByPerson === 1 ? "" : "s"}: ` +
-      `withdraw each one you no longer need (synap_update_session {"sessionId":"${s.id}","retireOutput":"<key>"} — the person confirms), ` +
+      `withdraw each one you no longer need (synap_update_session {"sessionId":"${s.id}","retireOutput":"<key>"} plus a "reason" — the person confirms), ` +
       `or tell them in its room it is theirs now; then synap_complete_session {"sessionId":"${s.id}"}.`
     );
   }
