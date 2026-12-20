@@ -49,6 +49,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { windowMs } from "@synap-core/types/time";
 import {
   listSessionAnswers,
   type SessionAnswersPage,
@@ -79,16 +80,24 @@ export const WAIT_DEFAULT_SECONDS = 50;
  * timeout is 60s — Codex callers pass ≤55 (said on the tool).
  */
 export const WAIT_MAX_SECONDS = 90;
-/** The floor poll when no NOTIFY arrives — a hint wake usually comes first. */
-export const WAIT_FALLBACK_POLL_MS = 5_000;
+/**
+ * The floor poll when no NOTIFY arrives: a SAFETY NET, not the recovery path.
+ * The row NOTIFY wakes a wait at once, and every (re)LISTEN wakes every
+ * waiter once (`wakeAllSessionWaiters`), so a NOTIFY lost while the listener
+ * was down is re-read at reconnect. Left for this net: a change no NOTIFY
+ * announces, and a process where the listener is not running.
+ */
+export const WAIT_FALLBACK_POLL_MS = windowMs("sessionWaitFallbackPoll");
 /**
  * The conversation wait's floor poll. One read covers every session of the
- * conversation (up to 25, several queries each), so it polls three times less
- * often; a NOTIFY on any of them still wakes it at once. Cost: a change no
- * NOTIFY announces (a proposal decision) reaches a held wait within 15 s, and
- * every new wait reads at once.
+ * conversation (up to 25, several queries each), so it polls twice less often
+ * than a session wait; a NOTIFY on any of them still wakes it at once, and a
+ * reconnect wakes it too. Cost: a change no NOTIFY announces (a proposal
+ * decision) reaches a held wait within 60 s, and every new wait reads at once.
  */
-export const CONVERSATION_FALLBACK_POLL_MS = 15_000;
+export const CONVERSATION_FALLBACK_POLL_MS = windowMs(
+  "conversationWaitFallbackPoll"
+);
 /**
  * The computer wait's floor poll: the waker's poll interval before it
  * long-polled (synap-cli `WAKER_INTERVAL_MS`). One read is the whole wake
