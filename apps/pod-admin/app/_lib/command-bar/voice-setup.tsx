@@ -30,11 +30,21 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Cpu, Laptop, Mic, Plus, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { type DOMAttributes, useEffect, useRef, useState } from "react";
+import {
+  type DOMAttributes,
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleGate } from "../../(admin)/components/side-nav-role";
+import {
+  useMarketplaceModal,
+  type MarketplaceModalRequest,
+} from "../../(admin)/marketplace/_lib/marketplace-modal";
 import { AddProviderModal } from "../../(admin)/intelligence/_lib/add-provider-modal";
 import {
   StatusPill,
@@ -57,6 +67,7 @@ import {
   type ToolMark,
   type TranscribingPreset,
   type VoiceSetupView,
+  TRANSCRIBE_INTENT,
 } from "./voice-setup-model";
 
 interface QueryLike<T> {
@@ -260,6 +271,23 @@ export function VoiceSetupPopover({
   );
 }
 
+/**
+ * The Marketplace in the modal where the page has one: the link stays what
+ * it is (new tab, copy address) and the plain click opens the modal, then
+ * reads the door again once a tool was added. Without the modal (the ⌘K
+ * cell sits outside it) the link goes to the Marketplace page.
+ */
+function useShowInModal(onLeave: () => void) {
+  const market = useMarketplaceModal();
+  return (e: ReactMouseEvent, request: MarketplaceModalRequest) => {
+    if (!market || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)
+      return;
+    e.preventDefault();
+    onLeave();
+    market.open({ ...request, invalidate: [VOICE_DOOR_QUERY_KEY] });
+  };
+}
+
 function SetupList({
   titleProps,
   view,
@@ -277,6 +305,7 @@ function SetupList({
   const t = useT(VOICE_SETUP_CATALOGS);
   const words = t as (key: string, vars?: Record<string, string>) => string;
   const say = (w: SetupWords) => words(w.key, w.vars);
+  const showInModal = useShowInModal(onLeave);
   return (
     <div className="flex flex-col gap-3" data-voice-setup={view.state}>
       <div className="flex flex-col gap-0.5 px-1">
@@ -312,6 +341,9 @@ function SetupList({
             size="sm"
             radius="md"
             variant="flat"
+            onClick={(e: ReactMouseEvent) =>
+              showInModal(e, { filter: { intent: TRANSCRIBE_INTENT } })
+            }
             onPress={onLeave}
           >
             {t("setup.noneDoor")}
@@ -360,6 +392,7 @@ function OptionDoor({
   onLeave: () => void;
 }) {
   const Icon = ENGINE_ICON[option.engine];
+  const showInModal = useShowInModal(onLeave);
   const className =
     "flex w-full items-start gap-3 rounded-medium px-2 py-2.5 text-left transition-colors hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
   const body = (
@@ -412,7 +445,9 @@ function OptionDoor({
       href={action.href}
       data-voice-setup-option={option.id}
       className={className}
-      onClick={onLeave}
+      onClick={(e) =>
+        action.market ? showInModal(e, { entry: action.market }) : onLeave()
+      }
     >
       {body}
     </Link>
