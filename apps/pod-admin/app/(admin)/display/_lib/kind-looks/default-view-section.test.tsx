@@ -73,7 +73,12 @@ const DEFAULT: KindLookRow = {
   },
   chosenBy: "builtIn",
 };
-const draw = () => renderToStaticMarkup(<DefaultViewSection slug="account" />);
+// The markup escapes an apostrophe (&#x27;): compare against the words.
+const draw = () =>
+  renderToStaticMarkup(<DefaultViewSection slug="account" />).replace(
+    /&#x27;/g,
+    "'"
+  );
 
 beforeEach(() => {
   h.rows = [];
