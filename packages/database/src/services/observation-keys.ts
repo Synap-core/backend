@@ -128,9 +128,7 @@ export async function claimObservationKey(
       principalUserId: held.principalUserId,
       principalAgentUserId: held.principalAgentUserId,
     },
-    supersedable:
-      eventId !== null &&
-      observationTrustRank(claimant.trust) > observationTrustRank(held.trust),
+    supersedable: false,
   };
 }
 
