@@ -3,8 +3,8 @@
  * rung 1 reads the agent's KEY GRANT, not `agent_metadata.capabilities`, once
  * the pod is folded (`foldAgentLimitsIntoGrants`, the one-shot migration).
  *
- * Real `resolveAgentGovernanceDecision` and the real fold on PGlite, minimal
- * DDL for the tables they read. Rows, each ruling out a wrong outcome:
+ * Real `resolveAgentGovernanceDecision` and the real fold on PGlite, every
+ * table derived from the Drizzle schema (`pgliteAllTablesDdl`). Rows, each ruling out a wrong outcome:
  *  - before the fold every agent reads its capabilities (rules out a deploy
  *    that widens anyone before the fold has judged them);
  *  - the fold changes NO agent's decision on any write of the matrix where it
@@ -29,6 +29,7 @@ import {
   agentKeyGrantPermissions,
   aiDefaultCapabilities,
 } from "@synap-core/types/grants";
+import { pgliteAllTablesDdl } from "../../../api/src/__tests__/pglite-ddl.js";
 import { resolveAgentGovernanceDecision } from "./resolve-agent-governance-decision.js";
 import {
   foldAgentLimitsIntoGrants,
@@ -83,97 +84,12 @@ async function grant(apiKeyId: string, permissions: readonly string[]) {
 
 beforeAll(async () => {
   pg = new PGlite();
-  await pg.exec(`
-    CREATE TABLE users (
-      id text PRIMARY KEY,
-      user_type text NOT NULL DEFAULT 'human',
-      agent_metadata jsonb,
-      agent_type text,
-      host_user_id text
-    );
-    CREATE TABLE entities (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id text NOT NULL,
-      type text,
-      profile_id uuid,
-      document_id uuid,
-      deleted_at timestamptz
-    );
-    CREATE TABLE profiles (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      slug text NOT NULL
-    );
-    CREATE TYPE governance_principal AS ENUM ('agent','any','class');
-    CREATE TYPE governance_scope AS ENUM ('workspace','pod');
-    CREATE TYPE governance_target AS ENUM ('action','profile','capability','connection');
-    CREATE TYPE governance_verdict AS ENUM ('auto','propose','deny');
-    CREATE TABLE governance_rules (
-      posture text,
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      principal_kind governance_principal NOT NULL,
-      agent_user_id text,
-      principal_class text,
-      scope_kind governance_scope NOT NULL,
-      workspace_id uuid,
-      target_kind governance_target NOT NULL,
-      target_pattern text NOT NULL,
-      target_profile text,
-      verdict governance_verdict NOT NULL,
-      source_proposal_id uuid,
-      created_by text NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now(),
-      revoked_at timestamptz,
-      expires_at timestamptz,
-      revoked_reason text,
-      target_subject_id uuid,
-      target_subject_version integer,
-      principal_owner_id text
-    );
-    CREATE TABLE governance_ceilings (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      principal_kind text NOT NULL,
-      agent_user_id text,
-      principal_class text,
-      scope_kind text NOT NULL,
-      workspace_id uuid,
-      axis text NOT NULL,
-      limit_value integer NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now(),
-      revoked_at timestamptz,
-      expires_at timestamptz,
-      subject_type text,
-      subject_id text
-    );
-    CREATE TABLE events (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      agent_user_id text,
-      is_agent boolean,
-      ceiling_exempt boolean,
-      proposal_id uuid,
-      timestamp timestamptz NOT NULL DEFAULT now()
-    );
-    CREATE TABLE api_keys (
-      id uuid PRIMARY KEY,
-      user_id text NOT NULL,
-      is_active boolean NOT NULL DEFAULT true,
-      revoked_at timestamptz,
-      expires_at timestamptz
-    );
-    CREATE TABLE grants (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      api_key_id uuid NOT NULL,
-      permissions text[] NOT NULL,
-      revoked_at timestamptz,
-      expires_at timestamptz
-    );
-    CREATE TABLE pod_settings (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      settings jsonb NOT NULL DEFAULT '{}'::jsonb,
-      created_at timestamptz NOT NULL DEFAULT now(),
-      updated_at timestamptz NOT NULL DEFAULT now()
-    );
-    INSERT INTO pod_settings (settings) VALUES ('{"other":true}');
-  `);
+  // Every table, derived from the Drizzle schema (the DDL ratchet: never a
+  // hand-written `create table`).
+  await pg.exec(pgliteAllTablesDdl());
+  await pg.query(
+    `INSERT INTO pod_settings (settings) VALUES ('{"other":true}')`
+  );
   const caps = (list: readonly string[]) =>
     JSON.stringify({ capabilities: list });
   await pg.query(
