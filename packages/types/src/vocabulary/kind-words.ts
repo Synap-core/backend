@@ -22,7 +22,10 @@
  * kind.
  */
 
-import { VIEW_TYPE_KEYS } from "../renderables/types.js";
+import {
+  VIEW_TYPE_COMMON_WORDS,
+  VIEW_TYPE_KEYS,
+} from "../renderables/types.js";
 
 /** A kind as the parser needs it: the words people use for it. */
 export interface KindWordEntry {
@@ -47,14 +50,10 @@ export interface KindWordsParse {
   >;
 }
 
-/** View-type words that are also common words: only their plural counts. */
-const PLURAL_ONLY_VIEW_WORDS: ReadonlySet<string> = new Set([
-  "list",
-  "map",
-  "graph",
-  "flow",
-  "grid",
-]);
+/** View-type words that are also common words: only their plural counts (the catalog declares them). */
+const PLURAL_ONLY_VIEW_WORDS: ReadonlySet<string> = new Set<string>(
+  VIEW_TYPE_COMMON_WORDS
+);
 
 /** The most words one kind word may span ("action items"). */
 const MAX_PHRASE_WORDS = 3;
