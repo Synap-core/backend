@@ -8492,6 +8492,12 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"bucket",
 		"count"
 	];
+	readonly "palette.search": readonly [
+		"query",
+		"kinds",
+		"viewTypes",
+		"limit"
+	];
 	readonly "playbook.process": readonly [
 		"playbookId",
 		"playbookIds"
@@ -25587,6 +25593,15 @@ export interface SearchResponse {
 	results: SearchResult[];
 	found: number;
 	searchTimeMs: number;
+	/**
+	 * Collections the index refused to search (an `error` in its answer), so a
+	 * caller can tell "found nothing" from "could not search". Absent when all
+	 * were searched.
+	 */
+	failedCollections?: Array<{
+		collection: string;
+		error: string;
+	}>;
 	facetCounts?: Record<string, Record<string, number>>;
 }
 export type FeedQueryPlanFailure = "credential-read-failed" | "planner-failed" | "relay-credential-missing" | "relay-credential-unresolved";

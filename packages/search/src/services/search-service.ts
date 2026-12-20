@@ -32,6 +32,13 @@ export interface UnifiedSearchOptions {
   query: string;
   userId: string;
   workspaceId?: string;
+  /**
+   * Several spaces (a project's): the NON-entity collections keep only rows of
+   * these spaces, inside the index query, so the page is drawn from them. An
+   * entity is narrowed by the caller (a record is filed in a project by a
+   * relation the index does not hold). Ignored when `workspaceId` is set.
+   */
+  workspaceIds?: string[];
   collections?: string[];
   limit?: number;
   page?: number;
@@ -72,6 +79,12 @@ export interface SearchResponse {
   results: SearchResult[];
   found: number;
   searchTimeMs: number;
+  /**
+   * Collections the index refused to search (an `error` in its answer), so a
+   * caller can tell "found nothing" from "could not search". Absent when all
+   * were searched.
+   */
+  failedCollections?: Array<{ collection: string; error: string }>;
   facetCounts?: Record<string, Record<string, number>>;
 }
 
@@ -237,6 +250,7 @@ export class SearchService {
     const allResults: SearchResult[] = [];
     let totalFound = 0;
     let totalSearchTime = 0;
+    const failedCollections: Array<{ collection: string; error: string }> = [];
 
     response.results.forEach((result: any, index: number) => {
       // A collection Typesense refused to search (an unknown field, a missing
@@ -246,6 +260,10 @@ export class SearchService {
         console.warn(
           `[search] ${collections[index]} was not searched: ${result.error}`
         );
+        failedCollections.push({
+          collection: collections[index]!,
+          error: String(result.error).slice(0, 200),
+        });
       }
       if ("hits" in result && result.hits) {
         totalFound += result.found || 0;
@@ -288,6 +306,7 @@ export class SearchService {
       results: allResults.slice(0, options.limit || 20),
       found: totalFound,
       searchTimeMs: totalSearchTime,
+      ...(failedCollections.length > 0 ? { failedCollections } : {}),
       facetCounts:
         Object.keys(facetCounts).length > 0 ? facetCounts : undefined,
     };
@@ -513,6 +532,7 @@ export class SearchService {
   private buildFilter(options: {
     userId: string;
     workspaceId?: string;
+    workspaceIds?: string[];
     channelId?: string;
     collection?: string;
     visibleWorkspaceIds?: string[];
@@ -543,6 +563,21 @@ export class SearchService {
     }
 
     const collection = options.collection;
+    // A project's spaces (never with a single space): non-entity rows of those
+    // spaces only. A pod-wide row (its own scope value) is not a space's.
+    if (
+      !options.workspaceId &&
+      options.workspaceIds &&
+      collection !== "entities"
+    ) {
+      filters.push(
+        options.workspaceIds.length > 0
+          ? `workspaceId:=[${options.workspaceIds
+              .map((w) => filterLiteral(w, "workspaceIds"))
+              .join(",")}]`
+          : "workspaceId:=`__no_space__`"
+      );
+    }
     const anyOf = (values: string[], field: string) =>
       `(${values.map((v) => filterLiteral(v, field)).join("|")})`;
 

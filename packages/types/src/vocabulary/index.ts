@@ -131,6 +131,9 @@ export * from "./package-words.js";
 /** A draft decided in place: its state from the proposal's status, approve / discard (`./draft-words.ts`). */
 export * from "./draft-words.js";
 
+/** Which words of a search name a kind or a view type, and the words left (`./kind-words.ts`). */
+export * from "./kind-words.js";
+
 /**
  * Words a sentence-cased token must still spell the way people write them —
  * the casing of a NAME (a product, a format), not of a sentence. Deliberately

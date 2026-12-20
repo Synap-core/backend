@@ -186,6 +186,20 @@ export const VIEW_TYPE_KEYS = [
 /** A structured view type — derived from {@link VIEW_TYPE_KEYS}. */
 export type ViewTypeKey = (typeof VIEW_TYPE_KEYS)[number];
 
+/**
+ * View types whose key is also an everyday word ("a list of tasks", "map the
+ * risks"): a search names one of them only in its plural ("maps"). Read by
+ * the kind-word parser (`vocabulary/kind-words.ts`); declared here, typed
+ * against {@link VIEW_TYPE_KEYS}, so it never drifts from the catalog.
+ */
+export const VIEW_TYPE_COMMON_WORDS = [
+  "list",
+  "map",
+  "graph",
+  "flow",
+  "grid",
+] as const satisfies readonly ViewTypeKey[];
+
 // ─── Widget config interfaces ─────────────────────────────────────────────────
 
 export interface GreetingConfig {

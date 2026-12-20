@@ -108,6 +108,22 @@ export {
   type FrameCommandBarDismissMessage,
 } from "./command-bar.js";
 export {
+  PALETTE_BROWSE_SCORE,
+  PALETTE_DEFAULT_LIMIT,
+  PALETTE_MAX_LIMIT,
+  PALETTE_SCORE_FLOOR,
+  PALETTE_SOURCES,
+  PALETTE_SOURCE_STATES,
+  PALETTE_TOP_FLOOR,
+  paletteSearchAnswer,
+  type PaletteKindRow,
+  type PaletteRow,
+  type PaletteSearchAnswer,
+  type PaletteSourceName,
+  type PaletteSourceState,
+  type PaletteSourceStatus,
+} from "./palette-search.js";
+export {
   POD_BRIDGE_CONTRACT,
   unmetRendererBundleRequirements,
 } from "./bundle-requirements.js";
