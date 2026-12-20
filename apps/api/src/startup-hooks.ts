@@ -925,10 +925,12 @@ async function runStartupHooksInner(): Promise<void> {
   }
 
   // THE AI PRESET'S INSIDE CLASS (founder, 17 Dec 2026; finding af8320f0):
-  // agents and keys still carrying the untouched previous preset move to the
-  // new one, so a connected AI's key stops refusing what the pod's mode
-  // applies. A list or key a person narrowed never matches, so never widens.
-  // Idempotent without a marker; non-fatal.
+  // an AGENT whose capabilities still equal an untouched earlier preset moves
+  // to the new one, and its keys only together with them (never a person's
+  // or an app's key), so a connected AI's key stops refusing what the pod's
+  // mode applies. A list or key a person narrowed never matches, so never
+  // widens; an agent the one-limit fold holds (below) never moves. Idempotent
+  // without a marker; non-fatal.
   try {
     const { upgradeUntouchedAiPreset } = await import("@synap/api");
     const moved = await upgradeUntouchedAiPreset();
@@ -1024,8 +1026,8 @@ async function runStartupHooksInner(): Promise<void> {
 
   // ONE LIMIT PER AI (founder decision 5, 19 Dec 2026): from this stamp on,
   // an agent's rung-1 limit is its key grant, not `agent_metadata.capabilities`.
-  // ONCE per pod, after the preset upgrade (both of its copies moved
-  // together) AND after the managed-pod Synap AI backfill above, so the keys
+  // ONCE per pod, after the preset upgrade (an agent's key moves only with
+  // its capabilities, so the two copies agree) AND after the managed-pod Synap AI backfill above, so the keys
   // that backfill mints are judged here with the rest. Rewrites no key and no
   // capability: an agent whose key reaches a write its capabilities refuse
   // stays on them (listed in the stamp). An agent with no granted key yet is
