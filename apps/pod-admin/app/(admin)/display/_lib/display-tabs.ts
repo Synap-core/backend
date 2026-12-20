@@ -46,6 +46,7 @@ export type DisplayTabKey = (typeof DISPLAY_TABS)[number]["key"];
  * The tabs the Building blocks switch does not list: their places keep
  * their pages (a kind's look, the attached surfaces) and every link to them
  * keeps working, until the looks lane gives them their final home.
+ * LANE 3 (looks) REMOVES THIS CONSTANT when it moves them.
  */
 export const INTERIM_UNLISTED_TABS = [
   "looks",

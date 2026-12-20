@@ -269,7 +269,9 @@ describe("DocumentsPage", () => {
 
   it("offers Text and File on the Type chip, and no html option", () => {
     const html = draw();
-    expect(html).toContain(en["filter.type"]);
+    expect(html).toContain(
+      `aria-label="${en["filter.type"]}: ${en["filter.type.all"]}"`
+    );
     expect(html).not.toContain(">HTML artifact<");
   });
 
@@ -434,7 +436,11 @@ describe("Pages: the same list with the html preset", () => {
     for (const list of [answered(ROWS), answered([]), failedFirst]) {
       h.list = list;
       const html = drawPages();
-      expect(html).not.toContain(en["filter.type"]);
+      // The Type COLUMN stays (a page row still says what it is); only the
+      // Type filter chip, whose label reads "Type: All types", is absent.
+      expect(html).not.toContain(
+        `aria-label="${en["filter.type"]}: ${en["filter.type.all"]}"`
+      );
       expect(html).not.toContain(`>${en["new.label"]}<`);
       expect(html).not.toContain(`>${en["list.emptyAct"]}<`);
       expect(html).not.toContain("bg-primary");
