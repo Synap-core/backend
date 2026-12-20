@@ -1,23 +1,17 @@
 "use client";
 
 /**
- * The automation as a sentence, edited in place: the left of its Overview
- * (founder, 18 Dec 2026, decision proposal 010b4e32; plan f051d7d0, option A).
+ * The automation as a sentence, edited in place: the left of its Overview.
  *
  * At rest every clause is a line, and a line the person may change is itself
- * the door to change it (ui-composition §12: the current choice and ONE door).
- * One edit is open at a time; it folds back to its line on Save or Cancel.
- * Saving goes through the governed door (`automations.update`): a person's
- * change applies at once and says what changed (the way to act "do it and
- * show me"); an agent's key gets "proposed", said as sent for review.
+ * the door to change it. One edit is open at a time; it folds back to its
+ * line on Save or Cancel. Saving goes through the governed door
+ * (`automations.update`): a person's change applies at once and says what
+ * changed; an agent's key gets "proposed", said as sent for review.
  *
- * The Then is the whole graph as an outline, read-only: "If" / "Otherwise",
- * one line per case, each followed by its steps one level in
- * (`readAutomationSentence`'s `outline`). A step that starts a process names
- * it, and the name is the door to the process. Only the steps of one straight
- * line are changed in place, as before. What the outline cannot show (past
- * its cap, or a step nothing reaches) is never hidden: ONE line says so, with
- * a door to the Map tab (`?tab=map`).
+ * The Then is the whole graph as a read-only outline; only the steps of one
+ * straight line are changed in place. What the outline cannot show is never
+ * hidden: ONE line says so, with a door to the Map tab (`?tab=map`).
  */
 
 import {
