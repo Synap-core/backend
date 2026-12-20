@@ -38,7 +38,10 @@
  * Two frames draw it (`frame`): the package's page (`[slug]/page.tsx`, in
  * the page shell with its trail) and the Marketplace modal
  * (`marketplace-modal.tsx`, founder 20 Dec 2026: no shell, no trail, the
- * modal's own back and close; Ready gains a Done that closes it).
+ * modal's own back and close; Ready gains a Done that closes it). A tool
+ * that goes on a computer is placed on one as part of the install: Ready
+ * carries the one computer install (`InstallOnComputer`, decision 8023c577;
+ * founder ruling 2 of 20 Dec 2026), in both frames.
  */
 
 import { Button, Checkbox, Input, Select, SelectItem } from "@heroui/react";
@@ -122,6 +125,7 @@ import { confirmItems, installMode, type ConfirmKey } from "./sources-model";
 import { StepPosition, StepRail, type RailStep } from "./step-rail";
 import { TrustChip } from "./sources-tab";
 import { InstalledState, UpdatePromise } from "../updates/_lib/installed-state";
+import { InstallOnComputer } from "../../../_lib/tool-install/tool-installer";
 import type {
   CatalogDetail,
   CatalogEntry,
@@ -1418,6 +1422,12 @@ function ReadyTool({
         >
           {t("truth.retry")}
         </Button>
+      )}
+      {/* A tool that goes on a computer is placed on one as part of the
+          install (founder, 20 Dec 2026). It draws nothing when the pod has
+          nothing to put on a computer for it. */}
+      {pkg.runsOn?.includes("computer") && (
+        <InstallOnComputer capabilityKey={toolKey ?? pkg.slug} />
       )}
       {catalog.isLoading ? (
         <div className="h-4 w-40 rounded bg-foreground/[0.06] shimmer-pulse" />
