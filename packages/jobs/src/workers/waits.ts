@@ -369,6 +369,38 @@ async function tick(now: Date): Promise<{ sent: number }> {
   return { sent };
 }
 
+/**
+ * THE DATE'S OWN JOB: a waiting Wait on a `date:` whose time is still to
+ * come is sent ONE delayed job that runs when it is due (the queue's arrival
+ * hook wakes the worker then). The sweeper stays as the net under a lost
+ * send. Best-effort: never throws.
+ */
+async function scheduleDueJob(wait: WaitRecord, now: Date): Promise<void> {
+  const at = wait.untilAt;
+  if (!at || at.getTime() <= now.getTime()) return;
+  if (parseWaitUntil({ moves: wait.untilRef })?.kind !== "date") return;
+  try {
+    await getBoss().send(
+      WAITS_QUEUE,
+      {
+        waitId: wait.id,
+        eventId: null,
+        why: "due",
+      } satisfies WaitsJobData,
+      {
+        startAfter: at,
+        singletonKey: `wait:${wait.id}:at:${at.getTime()}`,
+        singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+      }
+    );
+  } catch (err) {
+    logger.warn(
+      { err, waitId: wait.id },
+      "wait due job not sent — the sweeper fires it at its next tick"
+    );
+  }
+}
+
 // ── One Wait ──────────────────────────────────────────────────────────────
 
 /** What one Wait's `until` names, read for THE evaluator (`WaitFacts`). */
@@ -822,6 +854,11 @@ export async function evaluateWait(
         now
       );
     }
+    // A date Wait is time-driven: ONE job at its due time (push plan step 7),
+    // so it fires at its time and not at the sweeper's next tick. The key
+    // carries the date: a changed date schedules its own job, and the old
+    // one finds the Wait not yet due.
+    if (input.why === "birth") await scheduleDueJob(wait, now);
     return log("waiting");
   }
 
@@ -1602,6 +1639,25 @@ export const waitsReactor: Reactor = {
       );
     }
     const waitId = (d.hold as { waitId?: unknown } | null | undefined)?.waitId;
+    const reviewWaitId = (
+      d.hold as { reviewWaitId?: unknown } | null | undefined
+    )?.reviewWaitId;
+    if (d.category === "paused" && typeof reviewWaitId === "string") {
+      // The review date's own job, as the resume Wait's.
+      await boss.send(
+        WAITS_QUEUE,
+        {
+          waitId: reviewWaitId,
+          eventId: transitionId,
+          cause,
+          why: "birth",
+        } satisfies WaitsJobData,
+        {
+          singletonKey: `wait:${reviewWaitId}:${transitionId ?? "birth"}`,
+          singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+        }
+      );
+    }
     if (d.category === "paused" && typeof waitId === "string") {
       await boss.send(
         WAITS_QUEUE,

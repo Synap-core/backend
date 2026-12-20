@@ -271,7 +271,17 @@ async function deliver(t: AnyTransitionPayload): Promise<void> {
 async function drain(now = new Date()): Promise<string[]> {
   const out: string[] = [];
   for (let i = 0; i < 500; i++) {
-    const next = h.sent.findIndex((s) => s.queue === WAITS_QUEUE);
+    // A job delayed to a date still ahead is not run yet (a real queue holds it).
+    const next = h.sent.findIndex(
+      (s) =>
+        s.queue === WAITS_QUEUE &&
+        !(
+          (s.options as { startAfter?: unknown } | null)?.startAfter instanceof
+            Date &&
+          (s.options as { startAfter: Date }).startAfter.getTime() >
+            now.getTime()
+        )
+    );
     if (next < 0) return out;
     const [job] = h.sent.splice(next, 1);
     const r = await handleWaits(job!.data as WaitsJobData, now);
@@ -667,6 +677,29 @@ describe("a date hold is ONE wait (hold-resume's duplicate run is retired)", () 
     expect(
       (await movesOf(waiter)).filter((m) => m.from === "paused")
     ).toHaveLength(1);
+  });
+});
+
+describe("a date Wait has its own job at its time", () => {
+  it("is sent ONE delayed job at bind, which fires it at its time with no sweeper tick", async () => {
+    const waiter = await session();
+    const due = at(DAY);
+    h.sent = [];
+    await deliver(await pause(waiter, { date: due }));
+    expect(await drain()).toEqual(["waiting"]);
+    const delayed = h.sent.filter(
+      (x) =>
+        x.queue === WAITS_QUEUE && (x.data as { why?: string }).why === "due"
+    );
+    expect(delayed).toHaveLength(1);
+    expect(delayed[0]!.options).toMatchObject({
+      startAfter: new Date(due),
+      singletonKey: expect.stringMatching(/^wait:.+:at:\d+$/),
+    });
+    // The queue runs it at its time; no tick, no sweep.
+    const atDue = new Date(new Date(due).getTime() + 1_000);
+    expect(await drain(atDue)).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
   });
 });
 
