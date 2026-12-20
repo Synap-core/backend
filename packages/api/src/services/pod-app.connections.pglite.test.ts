@@ -1334,7 +1334,10 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
       expect(await podAppTrusted(TRUSTED)).toBe(false);
       expect(await isTrustedPodApp(TRUSTED, "changed")).toBe(false);
       const admin = await caller(ADMIN).adminPolicy();
-      expect(admin.trusted[0]).toMatchObject({ clientId: TRUSTED, lapsed: true });
+      expect(admin.trusted[0]).toMatchObject({
+        clientId: TRUSTED,
+        lapsed: true,
+      });
     } finally {
       await q(
         `update oauth_clients set metadata_sha256 = $2 where client_id = $1`,

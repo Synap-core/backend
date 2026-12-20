@@ -44,10 +44,7 @@ import {
 
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
-import {
-  readPodAppPolicy,
-  trustHolds,
-} from "../../services/pod-app-policy.js";
+import { readPodAppPolicy, trustHolds } from "../../services/pod-app-policy.js";
 import { isSynapApp, oauthKeyInstanceId } from "./config.js";
 import type { AppGrantRequest, StoredClient } from "./store.js";
 

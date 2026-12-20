@@ -32,7 +32,10 @@ import { useState } from "react";
 import { SquareCode } from "lucide-react";
 import { permissionLabel } from "@synap-core/types/grants";
 import { trpc } from "../../../../lib/trpc";
-import { useApprovePodApp, useTrustPodApp } from "../../../_lib/presence/use-request-doors";
+import {
+  useApprovePodApp,
+  useTrustPodApp,
+} from "../../../_lib/presence/use-request-doors";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { FormModal } from "../../components/form-modal";
