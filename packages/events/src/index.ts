@@ -112,12 +112,19 @@ export {
   oweAndDispatch,
   dispatchOwed,
   dispatchDueOwedEvents,
+  dispatchFreshOwedEvents,
   MESSAGE_FACT_DOOR,
   WAIT_FACT_DOOR,
   type OwedFact,
   type OwedEvent,
   type OweExecutor,
 } from "./owed-events.js";
+export {
+  startOutboxOwedListener,
+  OUTBOX_OWED_CHANNEL,
+  type NotifySource as OutboxNotifySource,
+  type OutboxOwedListenerOptions,
+} from "./outbox-owed-listener.js";
 
 // Reactor registry — a new reaction = registerReactor(...), never an edit to
 // emitSideEffects. getReactors() is exposed for tests/introspection.

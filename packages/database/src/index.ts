@@ -516,6 +516,7 @@ export {
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
+  listFreshOwedEvents,
   orderOwedEvents,
   listUndeliveredOwedOf,
   pruneOwedEvents,
