@@ -1868,6 +1868,12 @@ export function toolDefinitions() {
           .describe(
             "Why it should go, in the person's words — shown to the human who reviews it. One line."
           ),
+        permanent: z
+          .boolean()
+          .optional()
+          .describe(
+            "true: ask to delete it for good (no undo), only when the person asked; they approve it."
+          ),
       }),
     }),
     defineTool({
