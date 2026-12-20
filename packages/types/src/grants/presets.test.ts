@@ -444,3 +444,28 @@ describe("a person's key on Normal (review of #2225)", () => {
     expect(preset.description).toMatch(/asks you before it shares/);
   });
 });
+
+describe("Read & suggest holds what always proposes (review of #2216, fx-2225)", () => {
+  const rs = () => agentAccessPreset("read-suggest").role.grant.permissions;
+
+  it("holds the marketplace verbs and every act that always asks, so each is a proposal, never a refusal", () => {
+    for (const v of AI_MARKET_VERBS) expect(rs(), v).toContain(v);
+    for (const act of Object.keys(AI_PRESET_ALWAYS_ASKS))
+      expect(rs(), act).toContain(act);
+  });
+
+  it("still never deletes, archives or runs", () => {
+    expect(rs()).not.toContain("playbook.run");
+    expect(rs().some((p) => /\.(delete|archive)$/.test(p))).toBe(false);
+  });
+
+  it("a person's own key on Normal (its always-ask acts left out) still reads as Normal", async () => {
+    const { withoutAlwaysAsks } = await import("./presets.js");
+    const personNormal = withoutAlwaysAsks(
+      agentAccessPreset("normal").role.grant.permissions
+    );
+    expect(agentAccessPresetOf(personNormal, null)).toBe("normal");
+    // CONTROL: one more act taken away is custom.
+    expect(agentAccessPresetOf(personNormal.slice(1), null)).toBeNull();
+  });
+});

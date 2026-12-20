@@ -353,9 +353,12 @@ export const AI_READ_PROPOSE_ROLE_ID = "agent-read-propose";
 
 /**
  * "Read & suggest" (founder, 19 Dec 2026, decision 1): reads, plus the
- * create and update writes the AI preset holds, and nothing else: no gate
- * verb (no run, no transition), no inside-class act (no delete, archive or
- * new space). Paired with the ask-first posture (`AGENT_ACCESS_PRESETS`),
+ * create and update writes the AI preset holds, the marketplace verbs
+ * (AI_MARKET_VERBS: search it, ask to install) and the acts that always ask
+ * (AI_PRESET_ALWAYS_ASKS: connect, share, members), and nothing else: no
+ * other gate verb (no run, no transition), no inside-class act (no delete,
+ * archive or new space). The last two are held so they become proposals,
+ * never refusals (decision 2; an install from the market always proposes). Paired with the ask-first posture (`AGENT_ACCESS_PRESETS`),
  * so every change it makes is a proposal the person approves.
  * Its CONTENT is the backend lane's to tune (AI_PRESET_EXCLUSIONS still
  * applies: it is built from the same lists).
@@ -368,6 +371,8 @@ const AI_READ_SUGGEST_PERMISSIONS: readonly string[] =
     ...Object.entries(AI_WRITE_SUBJECTS).flatMap(([s, actions]) =>
       actions.map((a) => `${s}.${a}`)
     ),
+    ...AI_MARKET_VERBS,
+    ...Object.keys(AI_PRESET_ALWAYS_ASKS),
   ]);
 
 export interface GrantRole {
@@ -411,7 +416,7 @@ export const GRANT_PRESETS: readonly GrantRole[] = [
     id: AI_READ_SUGGEST_ROLE_ID,
     name: "Read & suggest",
     description:
-      "Reads everything and suggests new or changed records, documents, sessions, links, views and kinds: each one waits for your approval. Never deletes, archives, runs or approves.",
+      "Reads everything and suggests new or changed records, documents, sessions, links, views and kinds; may search the marketplace and ask to install from it, and asks before it shares, changes members or connects an account. Each one waits for your approval. Never deletes, archives, runs or approves.",
     grant: { permissions: AI_READ_SUGGEST_PERMISSIONS },
   },
   {
