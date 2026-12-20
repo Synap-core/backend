@@ -84,7 +84,7 @@ export const DURATIONS = {
   sessionWaitFallbackPoll: { seconds: 30 },
   /**
    * How often an IDLE pg-boss worker polls its queue. A safety net only: a
-   * job's arrival is pushed (`pgboss_job_arrived`, packages/events
+   * job's arrival is pushed (`pgboss_job_arrival`, packages/events
    * job-arrival.ts), so a lost NOTIFY, a delayed job or a retry waits at most
    * this long (pollers plan b14ac588, step 6, D5).
    */

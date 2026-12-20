@@ -17,6 +17,9 @@ const logger = createLogger({ module: "pg-boss" });
 // pnpm can create multiple copies of @synap/events when packages resolve
 // peer dependencies differently, giving each copy its own module-level
 // _boss variable. Storing on globalThis ensures all copies share one instance.
+/** The schema pg-boss keeps its tables in. */
+export const PGBOSS_SCHEMA = "pgboss";
+
 const GLOBAL_KEY = "__synap_pg_boss__";
 
 function getGlobal(): PgBoss | null {
@@ -56,7 +59,7 @@ function createBoss(): PgBoss {
     // because the instance is built at import (`boss` below), before any boot
     // code could pass options; an invalid role throws, as the boot does.
     ...pgBossProcessOptions(parseProcessRole()),
-    schema: "pgboss",
+    schema: PGBOSS_SCHEMA,
     // No state monitor (finding 95a2b0fb): `monitorStateIntervalSeconds` only
     // makes pg-boss run `SELECT … FROM pgboss.job GROUP BY rollup(name),
     // rollup(state)` (a scan of every job row, 246 ms on the live pod, 13k

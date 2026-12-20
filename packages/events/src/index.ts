@@ -64,7 +64,7 @@ export {
 // JOB QUEUE & SIDE EFFECTS (moved from @synap/jobs to break circular dependency)
 // ============================================================================
 
-export { getBoss, startBoss, stopBoss, boss } from "./boss.js";
+export { getBoss, startBoss, stopBoss, boss, PGBOSS_SCHEMA } from "./boss.js";
 export {
   PROCESS_ROLES,
   PROCESS_ROLE_ENV,
@@ -164,5 +164,6 @@ export {
   applyArrivalNotify,
   startJobArrivalListener,
   JOB_ARRIVAL_CHANNEL,
+  DELAYED_WAKE_HORIZON_MS,
   type JobArrivalListenerOptions,
 } from "./job-arrival.js";

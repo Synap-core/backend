@@ -38,6 +38,8 @@
 import type PgBoss from "pg-boss";
 import { DURATIONS } from "@synap-core/types/time";
 import {
+  DELAYED_WAKE_HORIZON_MS,
+  PGBOSS_SCHEMA,
   startJobArrivalListener,
   type JobArrivalListenerOptions,
 } from "@synap/events";
@@ -187,8 +189,38 @@ export async function startArrivalWakeups(
   });
 }
 
-/** A failed job is retried after pg-boss's retry delay (5 s, then backing off). */
-const RETRY_WAKE_MS = 5_000;
+/**
+ * A failed job goes to `retry` with a start_after that pg-boss computes (retry
+ * delay, with backoff and jitter, plans.js `failJobs`): 5-10 s the first time,
+ * longer after. pg-boss records the failure AFTER the handler throws, so the
+ * wake reads the row: the soonest retry of this queue, as seconds from the
+ * database's own now(), and wakes the worker then. Past the horizon, or when
+ * the read fails, the idle poll is the floor.
+ */
+async function wakeAtRetryDue(boss: PgBoss, name: string, wake: () => void) {
+  try {
+    const db = boss.getDb() as unknown as {
+      executeSql(
+        sql: string,
+        values: unknown[]
+      ): Promise<{ rows: { seconds: string | number | null }[] }>;
+    };
+    const { rows } = await db.executeSql(
+      `SELECT extract(epoch FROM (min(start_after) - now())) AS seconds
+         FROM ${PGBOSS_SCHEMA}.job WHERE name = $1 AND state = 'retry'`,
+      [name]
+    );
+    const seconds = Number(rows[0]?.seconds);
+    if (!Number.isFinite(seconds)) return;
+    const ms = Math.max(0, seconds * 1000) + 100;
+    if (ms <= DELAYED_WAKE_HORIZON_MS) setTimeout(wake, ms).unref?.();
+  } catch {
+    // The idle poll is the floor.
+  }
+}
+
+/** pg-boss records a failure just after the handler throws; read it after. */
+const RETRY_READ_DELAY_MS = 250;
 
 /**
  * Make every later `boss.work(name, [options], handler)` on this instance
@@ -235,7 +267,10 @@ export function applyWorkPolicy(
         return await handler(jobs);
       } catch (err) {
         // The retry becomes due after its delay: wake for it then.
-        setTimeout(wake, RETRY_WAKE_MS).unref?.();
+        setTimeout(
+          () => void wakeAtRetryDue(boss, name, wake),
+          RETRY_READ_DELAY_MS
+        ).unref?.();
         throw err;
       } finally {
         wake();

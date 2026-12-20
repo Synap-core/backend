@@ -6,7 +6,9 @@
  * 1. A sent job is worked at once although the idle poll is 30 s.
  * 2. A lost NOTIFY still waits only for the slow poll (the floor).
  * 3. A burst of sends is a bounded number of wakes (no thundering herd).
- * 4. A rolled-back/skipped send (null id) notifies nobody.
+ * 4. The cron path (manager.insert, no `send`) and a retry are woken too.
+ * 5. A send in the caller's transaction notifies inside it, under a savepoint.
+ * 6. The listener retries a failed LISTEN and wakes every queue on each LISTEN.
  */
 import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -24,7 +26,7 @@ import {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function world(opts: { dropNotify?: boolean } = {}) {
+function world(opts: { dropNotify?: boolean; retryInSeconds?: number } = {}) {
   const queues: Record<string, { id: string; name: string }[]> = {};
   const listeners: Array<(payload: string) => void> = [];
   let notifies = 0;
@@ -43,11 +45,28 @@ function world(opts: { dropNotify?: boolean } = {}) {
         rows: job ? [{ ...job, data: {}, expireInSeconds: 60 }] : [],
       };
     }
+    if (sql.includes("min(start_after)")) {
+      if (!opts.retryInSeconds) return { rows: [{ seconds: null }] };
+      const name = values[0] as string;
+      setTimeout(
+        () => (queues[name] ??= []).push({ id: randomUUID(), name }),
+        opts.retryInSeconds * 1000
+      );
+      return { rows: [{ seconds: opts.retryInSeconds }] };
+    }
     if (sql.includes("INSERT INTO")) {
-      const name = values[1] as string; // createJob's second param is the queue
-      const job = { id: randomUUID(), name };
-      (queues[name] ??= []).push(job);
-      return { rows: [{ id: job.id }] };
+      // insertJobs (the cron path): a JSON array first; insertJob: name second.
+      const names = sql.includes("WITH defaults as")
+        ? (JSON.parse(values[0] as string) as { name: string }[]).map(
+            (j) => j.name
+          )
+        : [values[1] as string];
+      const rows = names.map((name) => {
+        const job = { id: randomUUID(), name };
+        (queues[name] ??= []).push(job);
+        return { id: job.id };
+      });
+      return { rows };
     }
     return { rows: [{ count: 1 }] };
   };
@@ -152,6 +171,106 @@ describe("job arrival push", () => {
     await sleep(1_000);
     try {
       expect(wakes).toEqual(["search-index"]);
+    } finally {
+      await listener.stop();
+    }
+  });
+
+  it("a cron-fed queue (manager.insert, never send) is worked at once", async () => {
+    const w = world();
+    const worked: string[] = [];
+    const listener = await startArrivalWakeups(w.boss, w.source);
+    await w.boss.work("waits", async () => {
+      worked.push("waits");
+    });
+    await sleep(100);
+    // pg-boss's Timekeeper inserts due cron jobs through the manager.
+    await w.boss.insert([{ name: "waits", data: {} }]);
+    await sleep(500);
+    try {
+      expect(worked).toEqual(["waits"]);
+    } finally {
+      await w.boss.offWork("waits");
+      await listener.stop();
+    }
+  });
+
+  it("a failed job's retry is woken at its due time, not at the 30 s poll", async () => {
+    const w = world({ retryInSeconds: 0.8 });
+    let calls = 0;
+    const listener = await startArrivalWakeups(w.boss, w.source);
+    await w.boss.work("search-index", async () => {
+      calls++;
+      if (calls === 1) throw new Error("boom");
+    });
+    await sleep(100);
+    await w.boss.send("search-index", {});
+    await sleep(2_000);
+    try {
+      expect(calls).toBe(2);
+    } finally {
+      await w.boss.offWork("search-index");
+      await listener.stop();
+    }
+  });
+
+  it("a send in the caller's transaction notifies inside it, under a savepoint", async () => {
+    const w = world();
+    const seen: string[] = [];
+    const tx = {
+      executeSql: async (sql: string) => {
+        seen.push(sql.trim().slice(0, 24));
+        return { rows: sql.includes("INSERT INTO") ? [{ id: "x" }] : [] };
+      },
+    };
+    await w.boss.send("search-index", {}, { db: tx } as never);
+    expect(seen.filter((q) => !q.startsWith("INSERT"))).toEqual([
+      "SAVEPOINT job_arrival_no",
+      "SELECT pg_notify($1, $2)",
+      "RELEASE SAVEPOINT job_ar",
+    ]);
+    expect(w.notifies()).toBe(0); // nothing went out on the autocommit connection
+
+    // A NOTIFY that fails rolls back to the savepoint; the send still stands.
+    const rolled: string[] = [];
+    const bad = {
+      executeSql: async (sql: string) => {
+        rolled.push(sql.slice(0, 12));
+        if (sql.startsWith("SELECT pg_notify")) throw new Error("notify");
+        return { rows: sql.includes("INSERT INTO") ? [{ id: "y" }] : [] };
+      },
+    };
+    await expect(
+      w.boss.send("search-index", {}, { db: bad } as never)
+    ).resolves.not.toBeNull();
+    expect(rolled).toContain("ROLLBACK TO ");
+  });
+
+  it("the listener retries a failed LISTEN and wakes every queue on each LISTEN", async () => {
+    let attempts = 0;
+    let wakeAlls = 0;
+    const source = {
+      listen: async (
+        _c: string,
+        _n: (p: string) => void,
+        onListen?: () => void
+      ) => {
+        if (++attempts === 1) throw new Error("down");
+        onListen?.();
+        return { unlisten: async () => undefined };
+      },
+      notify: async () => undefined,
+    };
+    const listener = await startJobArrivalListener({
+      source,
+      wake: () => undefined,
+      wakeAll: () => void wakeAlls++,
+      heartbeatMs: 20,
+    });
+    await sleep(150);
+    try {
+      expect(attempts).toBeGreaterThanOrEqual(2);
+      expect(wakeAlls).toBeGreaterThanOrEqual(1);
     } finally {
       await listener.stop();
     }
