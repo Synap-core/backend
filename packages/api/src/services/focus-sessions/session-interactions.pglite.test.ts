@@ -176,6 +176,10 @@ beforeAll(async () => {
   await session(S.editor);
   await event({ sessionId: S.editor, subjectId: ENTITY, minutesAgo: 10 });
   await event({ sessionId: S.editor, subjectId: ENTITY, minutesAgo: 5 });
+  // THE TIME BOUND: 3 h before any page session began (the bound is the oldest
+  // session's `created_at` less one hour), so it cannot be theirs: the count
+  // below stays at the two writes above, never three.
+  await event({ sessionId: S.editor, subjectId: ENTITY, minutesAgo: 180 });
 
   // editor also touched an entity whose producer is OFF the page.
   await session(S.offPageProducer);

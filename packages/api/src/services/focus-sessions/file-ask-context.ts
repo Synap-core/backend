@@ -25,7 +25,6 @@
 
 import {
   db,
-  events,
   entities,
   focusSessions,
   and,
@@ -48,6 +47,7 @@ import {
   type AskCost,
 } from "@synap-core/types/ask/envelope";
 import { questionCountsOf } from "./question-counts.js";
+import { readEvents } from "@synap/database/read-events";
 import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "./lifecycle-events.js";
 import { deriveSlotKeys } from "@synap-core/types/units";
 import { posedBy } from "./slot-asked-event.js";
@@ -450,23 +450,26 @@ async function countAskedToday(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
   );
   const owedIds = [...new Set(owed)];
-  const [row] = await db
-    .select({
-      n: drizzleSql<number>`count(*)::int`,
-      delivered:
-        owedIds.length > 0
-          ? drizzleSql<number>`(count(*) filter (where ${inArray(events.id, owedIds)}))::int`
-          : drizzleSql<number>`0`,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE),
-        gte(events.timestamp, dayStart),
-        drizzleSql`${events.data} ->> 'askedByAgentUserId' = ${agentUserId}`,
-        // A re-pose (new words on a question already open) is not a question.
-        drizzleSql`${events.data} ->> 'repose' IS DISTINCT FROM 'true'`
-      )
-    );
+  const [row] = await readEvents(
+    { types: [FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE], since: dayStart },
+    (ev) =>
+      db
+        .select({
+          n: drizzleSql<number>`count(*)::int`,
+          delivered:
+            owedIds.length > 0
+              ? drizzleSql<number>`(count(*) filter (where ${inArray(ev.c.id, owedIds)}))::int`
+              : drizzleSql<number>`0`,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            drizzleSql`${ev.c.data} ->> 'askedByAgentUserId' = ${agentUserId}`,
+            // A re-pose (new words on a question already open) is not a question.
+            drizzleSql`${ev.c.data} ->> 'repose' IS DISTINCT FROM 'true'`
+          )
+        )
+  );
   return Number(row?.n ?? 0) + owedIds.length - Number(row?.delivered ?? 0);
 }
