@@ -162,6 +162,11 @@ function doorRead(
     from: getTableName(ev.from),
     where: ev.where,
   }));
+  // A window from the epoch with no end and no selector cuts nothing: no
+  // predicate (and no parameter) rather than `timestamp >= 1970-01-01`.
+  if (!read.until && !read.types && !read.streams && +read.since === 0) {
+    return { from: door.from, where: "true", params: [] };
+  }
   const compiled = visibilityDialect.sqlToQuery(door.where);
   return {
     from: door.from,
@@ -333,7 +338,7 @@ export class EventRepository {
    * Get event by ID
    */
   async findById(id: string): Promise<EventRecord | null> {
-    // read-guard: a lookup by id alone; its callers (the event stream relay, a subscription's source) hold the id and no instant to bound it by.
+    /* read-guard: a lookup by id alone; its callers (the event stream relay, a subscription's source) hold the id and no instant to bound it by. */
     const door = doorRead({ since: EVENTS_EPOCH }, 2);
     const result = await this.query(
       `
@@ -628,7 +633,7 @@ export class EventRepository {
     // Select only the columns mapRow consumes (not SELECT * over a wide
     // JSONB-heavy hypertable) and cap the result so a pathological correlation
     // fan-out can't materialize an unbounded set.
-    // read-guard: its callers (the event trace, a subscription's chain) hold the anchor event, not yet passed here; until they hand its instant over this reads the whole log of the correlation.
+    /* read-guard: its callers (the event trace, a subscription's chain) hold the anchor event, not yet passed here; until they hand its instant over this reads the whole log of the correlation. */
     const door = doorRead({ since: EVENTS_EPOCH }, 3);
     const result = await this.query(
       `
@@ -901,7 +906,7 @@ export class EventRepository {
     const door = (firstParam: number) =>
       doorRead(
         {
-          // read-guard: a caller that asks for no `fromDate` asks for all history (the audit trail's "all time"); the routers that call this pass a window where they can.
+          /* read-guard: a caller that asks for no `fromDate` asks for all history (the audit trail's "all time"); the routers that call this pass a window where they can. */
           since: filters.fromDate ?? EVENTS_EPOCH,
         },
         firstParam
@@ -1201,7 +1206,7 @@ export class EventRepository {
     limit?: number;
     cursor?: Date;
   }): Promise<EventRecord[]> {
-    // read-guard: a newest-first keyset page (order by timestamp desc, limit) has no honest lower bound of its own: the cursor is an upper bound only, and the read stops after one page.
+    /* read-guard: a newest-first keyset page (order by timestamp desc, limit) has no honest lower bound of its own: the cursor is an upper bound only, and the read stops after one page. */
     const door = doorRead({ since: EVENTS_EPOCH }, 2);
     let query = `
       SELECT id, timestamp, subject_id, subject_type, type, user_id,
@@ -1357,7 +1362,7 @@ export class EventRepository {
     const door = (firstParam: number) =>
       doorRead(
         {
-          // read-guard: a caller that asks for no `fromDate` counts all history (the audit trail's total); the routers that call this pass a window where they can.
+          /* read-guard: a caller that asks for no `fromDate` counts all history (the audit trail's total); the routers that call this pass a window where they can. */
           since: filters.fromDate ?? EVENTS_EPOCH,
         },
         firstParam
@@ -1533,11 +1538,6 @@ export class EventRepository {
     const p: unknown[] = [params.userId];
     let paramIndex = 2;
 
-    // The window is the week: the widest of the two bounds it counts.
-    const door = doorRead({ since: params.weekSince }, 2);
-    p.push(...door.params);
-    paramIndex += door.params.length;
-
     // 3-state workspace clamp (mirrors searchEvents' COALESCE resolution).
     let wsClause = "";
     if (typeof params.workspaceId === "string") {
@@ -1554,6 +1554,11 @@ export class EventRepository {
     const todayIdx = paramIndex;
     p.push(params.todaySince.toISOString());
     paramIndex++;
+
+    // The window is the week: the widest of the two bounds it counts.
+    const door = doorRead({ since: params.weekSince }, paramIndex);
+    p.push(...door.params);
+    paramIndex += door.params.length;
 
     // ── SQL translations of the router's TS category mappers (keep in sync) ──
     // deriveActorAI: source/data AI attribution. NULLIF('') matches JS truthiness
@@ -1583,7 +1588,7 @@ export class EventRepository {
       AND correlation_id IS NOT NULL
       AND EXISTS (
         SELECT 1 FROM proposals prop
-        WHERE prop.correlation_id = ${door.from}.correlation_id
+        WHERE prop.correlation_id = e.correlation_id
           AND prop.status = 'pending'
       )
     )`;
@@ -1598,7 +1603,7 @@ export class EventRepository {
         count(*) FILTER (WHERE ${week} AND ${AGENT})     AS week_agents,
         count(*) FILTER (WHERE ${week} AND ${EXTERNAL})  AS week_left,
         count(*) FILTER (WHERE ${week} AND ${FAILED})    AS week_look
-      FROM ${door.from}
+      FROM ${door.from} e
       WHERE user_id = $1${wsClause}
         AND ${door.where}
         AND ${notPending}
