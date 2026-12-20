@@ -134,8 +134,8 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
       "file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. " +
       "Such a key may also name `market.search` or `market.install` as a " +
       "plain { verbId, parameters, workspaceId? } body when its grant holds " +
-      "that permission (the AI preset does): an agent's install always " +
-      "files a proposal. " +
+      "that permission (the AI preset does): an install through such a " +
+      "key always files a proposal. " +
       "Any other key (an agent drafting for the person) may send the same " +
       "intent body (it is told apart by `actionId`): it is resolved the same " +
       "way, and an outward intent files a proposal for it too.",

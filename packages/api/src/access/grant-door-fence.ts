@@ -130,9 +130,10 @@ export const NARROWED = (
  * The capability verbs a key the fence bounds may still ask for BY NAME at
  * `POST /capabilities/execute`, outside the intent form (F2, permission wave
  * 19 Dec 2026: "Synap AI agents ask for permission instead of saying I
- * can't"): `market.search` (a read of the catalog) and `market.install` (an
- * agent's install ALWAYS files a `capability.install` proposal,
- * `runMarketInstall`). The permission IS the verb id: the AI preset holds
+ * can't"): `market.search` (a read of the catalog) and `market.install`
+ * (an install through a limited key ALWAYS files a `capability.install`
+ * proposal: an agent's past the approval rows, a person's or an app's by
+ * the capability gate's LIMITED_KEY_INSTALL floor, `runMarketInstall`). The permission IS the verb id: the AI preset holds
  * both (`AI_GATE_VERBS`), and the route checks it through the write gate's
  * grant rung (`grantWriteDenial`), which files the key's access request when
  * it is missing. Every other verb stays intent-only for such a key.
@@ -1812,7 +1813,8 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // is admitted for a key holding some `capability … run`, or one of the
   // marketplace verbs it may ask for by name (F2, 19 Dec 2026): searching
   // the marketplace (a read of the public catalog) and installing from it
-  // (an agent's install is ALWAYS a proposal, `runMarketInstall`). The route
+  // (an install through a limited key is ALWAYS a proposal, the capability
+  // gate's LIMITED_KEY_INSTALL floor and `runMarketInstall`). The route
   // checks that named permission again (`fencedRawVerb`).
   [
     /^\/capabilities\/execute\/?$/,
