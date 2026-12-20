@@ -406,7 +406,6 @@ export async function recordObservation(
     // The pod's own stamp, AFTER the producer's spread: a producer cannot
     // choose it. Recorded on the row; left out of the trigger hop's data
     // (`observationTriggerReactor`).
-    trust,
   };
 
   // The events row this fact will be, judged NOW by the one validator its
