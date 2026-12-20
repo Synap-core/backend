@@ -79,6 +79,7 @@ export function applyArrivalNotify(boss: PgBoss): void {
   };
 
   const announce = async (names: string[], options: SendOptions) => {
+    if (names) return; // NEGCTL: no arrival notify
     const delay = startAfterDelayMs(options?.startAfter);
     if (delay > 0) {
       // Not due yet: a wake now finds nothing. Wake at its time instead
