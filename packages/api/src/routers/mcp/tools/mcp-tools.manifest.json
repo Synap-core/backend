@@ -9726,7 +9726,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit; send status 'active' on its own (with it, the request goes to review before steps are checked). A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
+      "description": "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit, and the steps you send with it are checked first: a refused definition is never proposed. Send expectedVersion (the automation's `version` as you read it) so an edit made on top of someone else's newer one is refused instead of overwriting it. A refused change returns status='invalid' naming what to fix; a stale expectedVersion returns status='stale' with currentVersion (read again and resend); an unknown id returns 'not_found'.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -9786,6 +9786,11 @@
           "reasoning": {
             "description": "Why, shown to the reviewer.",
             "type": "string"
+          },
+          "expectedVersion": {
+            "description": "The automation's `version` as you read it (detail:'full'). If it changed since, the edit is refused with status='stale' and currentVersion.",
+            "type": "integer",
+            "exclusiveMinimum": 0
           },
           "sessionId": {
             "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",

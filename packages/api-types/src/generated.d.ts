@@ -46673,6 +46673,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				description?: string | undefined;
+				expectedVersion?: number | undefined;
 				flowDefinition?: {
 					edges: Record<string, unknown>[];
 					nodes: Record<string, unknown>[];
