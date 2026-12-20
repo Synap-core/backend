@@ -63,7 +63,7 @@ describe("readLandingParams", () => {
     const p = readLandingParams(
       new URLSearchParams({
         service: "google-mail",
-        ask: SESSION,
+        session: SESSION,
         label: "Gmail account",
         fp: "fp1",
         proposal: PROPOSAL,
@@ -99,11 +99,11 @@ describe("readLandingParams", () => {
 
   it("an ask needs all three parts", () => {
     expect(
-      readLandingParams({ service: "s", ask: SESSION, label: "L" }).ask
+      readLandingParams({ service: "s", session: SESSION, label: "L" }).ask
     ).toBeNull();
   });
 
-  it("reads the pod's connectUrl (service, ask, return: the fixed contract)", () => {
+  it("reads a link built to the lanes' first contract (`ask=`), the same as `session=`", () => {
     // BE-1's `connectNeedsPerson` link: no slot label or fingerprint, so
     // nothing is answered from here, but the person came from Synap AI
     // (`askId`, M2). `/chat/1` is the app's, not this console's: no Back.
@@ -121,7 +121,7 @@ describe("readLandingParams", () => {
     });
   });
 
-  it("reads `session` as the asking session too (the pod's builder writes that name)", () => {
+  it("reads the pod's connectUrl (`session`, `label`, `fp`: the builder's names)", () => {
     const p = readLandingParams(
       new URLSearchParams(
         `service=gmail&session=${SESSION}&label=Gmail%20account&fp=fp1`
@@ -323,5 +323,15 @@ describe("SERVED_ROOTS is the console's own route table (drift tripwire)", () =>
     expect(derived.length).toBeGreaterThan(30);
     expect([...SERVED_ROOTS].sort()).toEqual(derived.sort());
     expect(isServedPath("/")).toBe(true);
+  });
+});
+
+describe("the landing writes the pod builder's names", () => {
+  it("`session`, never `ask`", () => {
+    const q = new URLSearchParams(
+      accountsConnectPath({ service: "gmail", askId: SESSION }).split("?")[1]
+    );
+    expect(q.get("session")).toBe(SESSION);
+    expect(q.has("ask")).toBe(false);
   });
 });

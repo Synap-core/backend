@@ -6,16 +6,16 @@
  *
  * The link (`accountsConnectPath`; the pod builds the same names):
  *   service   the integration to connect (an id `connectors.providers` lists)
- *   ask       the session that owes the `provide` (connection) ask (its id);
- *             the cross-lane contract's name (the pod's `connectUrl`:
- *             `/accounts/connect?service=<id>&ask=<id>&return=<path>`).
- *             `session` is read as the same id: the pod's builder
- *             (`accountsConnectUrl`) writes that name when it has the slot.
+ *   session   the session that owes the `provide` (connection) ask (its id):
+ *             the contract's name, as the pod's builder writes it
+ *             (`accountsConnectUrl`, `utils/pod-admin-origin.ts`). `ask` is
+ *             still read as the same id: the lanes' first contract named it
+ *             so, and a link built to it must not lose "from Synap AI".
  *             Present, the person came from Synap AI: the end says so.
- *   label, fp with `ask`: the owed slot and `askFingerprint`. All three
+ *   label, fp with `session`: the owed slot and `askFingerprint`. All three
  *             present, the sign-in starts with `answerFor`, so the POD
- *             answers the ask when the connection appears; `ask` alone (the
- *             pod's link) connects, and the asking AI reads the connection
+ *             answers the ask when the connection appears; the session alone
+ *             connects, and the asking AI reads the connection
  *   proposal  the install proposal that must be approved first, when the
  *             service's package is not installed yet
  *   return    where "Back" goes: a same-origin path this console SERVES
@@ -159,7 +159,7 @@ export function safeReturnPath(raw: string | null | undefined): string | null {
 /** The link's params, each checked; a malformed one is dropped, never guessed. */
 export function readLandingParams(source: ParamSource): LandingParams {
   const service = one(source, "service");
-  const sessionId = one(source, "ask") ?? one(source, "session");
+  const sessionId = one(source, "session") ?? one(source, "ask");
   const expectedLabel = one(source, "label");
   const askFingerprint = one(source, "fp");
   const proposalId = one(source, "proposal");
@@ -192,11 +192,11 @@ export function accountsConnectPath(p: {
 }): string {
   const q = new URLSearchParams({ service: p.service });
   if (p.ask) {
-    q.set("ask", p.ask.sessionId);
+    q.set("session", p.ask.sessionId);
     q.set("label", p.ask.expectedLabel);
     q.set("fp", p.ask.askFingerprint);
   } else if (p.askId) {
-    q.set("ask", p.askId);
+    q.set("session", p.askId);
   }
   if (p.proposalId) q.set("proposal", p.proposalId);
   const back = safeReturnPath(p.returnTo ?? null);
