@@ -2124,6 +2124,37 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_propose_release",
+      group: "data",
+      // Files the person's `document/release` proposal: an agent never
+      // promotes (the promote door is person-only), it asks.
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose a release",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Ask the person to make a saved version of a document its next RELEASE: the agreed text people and links read, numbered 1, 2, 3. You never release it yourself: this files ONE proposal, drawn on the document's page; only a person who manages its space approves it, and approving gives it the next number. `proposed` is success, never retry. Without `versionId` it is the last saved version (read the text first with synap_get_document). Asking again for the same document replaces your earlier ask. Refused (`status: refused`, `code`, `error`): a version already released, a version of another document, or a document you may not edit.",
+      input: z.object({
+        documentId: z.string().describe("Document UUID"),
+        versionId: z
+          .string()
+          .optional()
+          .describe("A saved version of it (UUID). Default: the last saved."),
+        label: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("Shown beside the number, e.g. 'Pricing agreed'."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why it is ready, shown to the reviewer. One line."),
+      }),
+    }),
+    defineTool({
       name: "synap_request_upload",
       repeatable: "each upload of a same-named file needs its own URL",
       group: "data",
