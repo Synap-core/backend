@@ -71610,7 +71610,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				classifyNeedsYou?: boolean | undefined;
 				correlationId?: string | undefined;
 				cursor?: string | undefined;
-				detail?: "full" | "lean" | undefined;
+				detail?: "full" | "lean" | "summary" | undefined;
 				excludeBookkeeping?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
