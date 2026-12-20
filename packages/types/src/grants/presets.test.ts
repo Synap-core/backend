@@ -349,3 +349,26 @@ describe("matchGrantRole — the role a list equals, by value", () => {
     );
   });
 });
+
+describe("a person's key on Normal (review of #2225)", () => {
+  it("withoutAlwaysAsks leaves out exactly the acts that always ask", async () => {
+    const { withoutAlwaysAsks } = await import("./presets.js");
+    const asks = Object.keys(AI_PRESET_ALWAYS_ASKS);
+    const kept = withoutAlwaysAsks(perms);
+    expect(kept).toHaveLength(perms.length - asks.length);
+    for (const act of asks) expect(kept).not.toContain(act);
+    // A wildcard is not an act named exactly: kept.
+    expect(withoutAlwaysAsks(["*", "share.*"])).toEqual(["*", "share.*"]);
+  });
+
+  it("is still recognised as Normal, so the key reads as its preset", async () => {
+    const { matchGrantRole, withoutAlwaysAsks } = await import("./presets.js");
+    expect(matchGrantRole({ permissions: withoutAlwaysAsks(perms) })?.id).toBe(
+      AI_READ_PROPOSE_ROLE_ID
+    );
+    // CONTROL: one more act taken away is a custom list.
+    expect(
+      matchGrantRole({ permissions: withoutAlwaysAsks(perms).slice(1) })
+    ).toBeUndefined();
+  });
+});
