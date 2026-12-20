@@ -1,0 +1,156 @@
+/**
+ * `palette.search` (frame contract 51, search plan f3ddf5ae, phase 1): ONE
+ * read per keystroke for the command palette and Home. The pod runs the
+ * index and the database finds in parallel, scores every hit on one 0..1
+ * scale, re-checks each through the database floor, and answers:
+ *  - `kinds`: the kind rows the words name ("Findings" opens the kind's page);
+ *  - `rows`: things, best first, each with one score and its kind;
+ *  - `top`: the best row when it is good enough to pin above the sections;
+ *  - `nothingMatched`: no row passed the score floor AND every source read
+ *    (a failed engine is never an empty answer);
+ *  - `sources`: each source's state.
+ */
+
+/** A row scoring under this is not an answer (it is dropped, never shown). */
+export const PALETTE_SCORE_FLOOR = 0.3;
+/** The best row is pinned as `top` only from this score up. */
+export const PALETTE_TOP_FLOOR = 0.5;
+/** The score of every row of a browse ("whiteboards": a kind or type, no words). */
+export const PALETTE_BROWSE_SCORE = 0.6;
+export const PALETTE_DEFAULT_LIMIT = 20;
+export const PALETTE_MAX_LIMIT = 50;
+
+export const PALETTE_SOURCES = ["index", "find", "kinds"] as const;
+export type PaletteSourceName = (typeof PALETTE_SOURCES)[number];
+
+/** `ok` read; `partial` some of its parts failed; `failed`; `skipped` not asked. */
+export const PALETTE_SOURCE_STATES = [
+  "ok",
+  "partial",
+  "failed",
+  "skipped",
+] as const;
+export type PaletteSourceState = (typeof PALETTE_SOURCE_STATES)[number];
+
+export interface PaletteSourceStatus {
+  source: PaletteSourceName;
+  state: PaletteSourceState;
+  /** Why it failed (short, never a stack); absent when it did not. */
+  error?: string;
+}
+
+export interface PaletteKindRow {
+  slug: string;
+  name: string;
+  /** 1 = a word named it, 0.8 = the typed word starts its name. */
+  score: number;
+}
+
+export interface PaletteRow {
+  id: string;
+  /** entity | document | view | channel | skill | rule | automation | session | goal | project */
+  kind: string;
+  title: string;
+  /** A record's kind slug. */
+  profileSlug: string | null;
+  /** A view's type. */
+  viewType: string | null;
+  workspaceId: string | null;
+  snippet: string | null;
+  /** 0..1, one scale for every source. */
+  score: number;
+  from: "index" | "find";
+}
+
+export interface PaletteSearchAnswer {
+  kinds: PaletteKindRow[];
+  rows: PaletteRow[];
+  top: PaletteRow | null;
+  nothingMatched: boolean;
+  sources: PaletteSourceStatus[];
+  /** What the words named: the kinds and view types taken out of the search. */
+  understood: { kinds: string[]; viewTypes: string[]; rest: string };
+}
+
+function record(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+}
+function text(v: unknown, max: number): string | null {
+  return typeof v === "string" && v.length > 0 ? v.slice(0, max) : null;
+}
+function list(answer: unknown, key: string): unknown[] {
+  const v = record(answer)[key];
+  if (!Array.isArray(v))
+    throw new Error("The palette search could not be read.");
+  return v;
+}
+function score(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.min(1, Math.max(0, Math.round(v * 100) / 100))
+    : 0;
+}
+
+function rowOf(v: unknown): PaletteRow | null {
+  const r = record(v);
+  if (typeof r.id !== "string" || typeof r.kind !== "string") return null;
+  return {
+    id: r.id,
+    kind: r.kind.slice(0, 32),
+    title: text(r.title, 200) ?? "",
+    profileSlug: text(r.profileSlug, 120),
+    viewType: text(r.viewType, 64),
+    workspaceId: text(r.workspaceId, 64),
+    snippet: text(r.snippet, 240),
+    score: score(r.score),
+    from: r.from === "find" ? "find" : "index",
+  };
+}
+
+/**
+ * The lean `palette.search` answer for a frame: rows and kinds trimmed to
+ * their fields and held to the door's cap. An answer with no `rows` or no
+ * `sources` was not a search: it throws (a failed read is never "nothing
+ * matched").
+ */
+export function paletteSearchAnswer(answer: unknown): PaletteSearchAnswer {
+  const rows = list(answer, "rows")
+    .map(rowOf)
+    .filter((r): r is PaletteRow => r !== null)
+    .slice(0, PALETTE_MAX_LIMIT);
+  const kinds = list(answer, "kinds")
+    .map(record)
+    .filter((k) => typeof k.slug === "string")
+    .slice(0, 8)
+    .map((k) => ({
+      slug: String(k.slug).slice(0, 120),
+      name: text(k.name, 120) ?? String(k.slug),
+      score: score(k.score),
+    }));
+  const sources = list(answer, "sources")
+    .map(record)
+    .filter(
+      (s) =>
+        (PALETTE_SOURCES as readonly unknown[]).includes(s.source) &&
+        (PALETTE_SOURCE_STATES as readonly unknown[]).includes(s.state)
+    )
+    .map((s) => ({
+      source: s.source as PaletteSourceName,
+      state: s.state as PaletteSourceState,
+      ...(text(s.error, 200) ? { error: text(s.error, 200)! } : {}),
+    }));
+  const understood = record(record(answer).understood);
+  const strings = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  return {
+    kinds,
+    rows,
+    top: rowOf(record(answer).top),
+    nothingMatched: record(answer).nothingMatched === true,
+    sources,
+    understood: {
+      kinds: strings(understood.kinds),
+      viewTypes: strings(understood.viewTypes),
+      rest: text(understood.rest, 500) ?? "",
+    },
+  };
+}

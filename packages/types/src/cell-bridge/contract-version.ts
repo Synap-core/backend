@@ -404,6 +404,15 @@
  *      the pod's upload door; a frame may open a `run` or an `agent`
  *      (`FRAME_OPEN_KINDS`); the block action `attest-ask`
  *      (`focusSessions.attestOutput`, an `act` ask's "I did this"). A bundle
- *      that reads, sends or declares any of these needs 50; a pod on 49 refuses them, so it holds the bundle.
+ *      that reads, sends or declares any of these needs 50; a pod on 49 refuses them, so it holds the bundle. *  51  the palette door (search plan f3ddf5ae, phase 1; `palette-search.ts`):
+ *      the read `palette.search` (`query`, `kinds` and `viewTypes` as list
+ *      params, `limit`): one read per keystroke, the index and the database
+ *      finds together on the viewer's floor, every row on one 0..1 score, and
+ *      the kinds, the best row (`top`), `nothingMatched` and each source's
+ *      state in the answer (`paletteSearchAnswer`). It is one of the reads a
+ *      command bar's host may stamp pod-wide (`CELL_BRIDGE_POD_LENS_OPS`) and
+ *      one a project's page reads once (`CELL_BRIDGE_PROJECT_MERGED_OPS`). A
+ *      bundle that reads it needs 51; a pod on 50 refuses it, so it holds
+ *      the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 50;
+export const CELL_BRIDGE_CONTRACT_VERSION = 51;
