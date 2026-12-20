@@ -1741,7 +1741,7 @@ export async function applyMarketInstall(
       // out after the earlier ones landed.
       const { assertPackInstallPlan } = await import("./pack-install-plan.js");
       await assertPackInstallPlan({
-        definition,
+        definition: definition as unknown as { dependencies?: [] },
         userId: input.userId,
         source: source.official ? undefined : source.id,
         workspaceId: input.workspaceId,

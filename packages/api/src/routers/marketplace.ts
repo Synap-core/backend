@@ -377,6 +377,8 @@ export interface MarketplacePreflight extends MarketInstallSummary {
   blockers: string[];
   /** Template only: the write-free workspace plan (profiles, links, views). */
   report: WorkspacePreflightReport | null;
+  /** Template only: the install order, each part and what it would do. */
+  plan: PlanMember[];
   /** What the package brings: code, network reach, connectors. */
   risks: MarketRisks;
   /** The extra confirms the install will ask for (a trusted source only). */

@@ -259,23 +259,16 @@ export async function planPackInstall(
       !(await resolveWorkspaceTemplate(slug)) &&
       (await sourceListsDependency("template", slug, sourceId))
     ) {
-      const listed = await checkSourceMember(
-        "template",
-        slug,
-        sourceId,
-        null
-      );
+      const listed = await checkSourceMember("template", slug, sourceId, null);
       const ownDeps = (listed?.dependencies ?? []) as Dep[];
       // Dependencies first: its own come before it.
       await walk(ownDeps, sourceId, slug);
       plan.push({
         slug,
         kind: "workspace",
-        action:
-          relation === "compose" ||
-          ownDeps.some((d) => (d.relation ?? "require") === "compose")
-            ? "compose"
-            : "install",
+        action: ownDeps.some((d) => (d.relation ?? "require") === "compose")
+          ? "compose"
+          : "install",
         source: sourceId,
       });
       return;
@@ -287,7 +280,9 @@ export async function planPackInstall(
     );
     const tpl = await resolveWorkspaceTemplate(slug);
     const ownDeps = (tpl?.dependencies ?? []) as Dep[];
-    const composes = ownDeps.some((d) => (d.relation ?? "require") === "compose");
+    const composes = ownDeps.some(
+      (d) => (d.relation ?? "require") === "compose"
+    );
     const isOverlay = !!existing && relation === "require" && composes;
     if (existing && !isOverlay) {
       plan.push({
@@ -314,7 +309,7 @@ export async function planPackInstall(
     plan.push({
       slug,
       kind: "workspace",
-      action: relation === "compose" || composes ? "compose" : "install",
+      action: composes ? "compose" : "install",
       source: "synap",
     });
   };
@@ -406,17 +401,13 @@ export async function planPackInstall(
     );
   };
 
-  await walk(
-    input.definition.dependencies,
-    input.source ?? undefined,
-    root
-  );
+  await walk(input.definition.dependencies, input.source ?? undefined, root);
 
   // A cycle in the workspace graph: the shared composition engine breaks and
   // reports it (the walk above visits every member once, so it cannot loop).
   const graph = layerTemplateGraph({
     roots: [root],
-    edgesOf: (slug) => edges.get(slug) ?? [],
+    edgesOf: (slug) => (edges.get(slug) ?? []) as never,
   });
   for (const [from, to] of graph.cycles) {
     fail(to ?? from, "workspace", `depends on itself through "${from}".`);

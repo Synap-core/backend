@@ -59,7 +59,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     getDb: async () => h.init(),
     preflightWorkspaceFromDefinition: async () => ({
       ok: h.preflightOk,
-      validationErrors: h.preflightOk ? [] : ["a link points at a missing kind"],
+      validationErrors: h.preflightOk
+        ? []
+        : ["a link points at a missing kind"],
       profiles: { conflicts: [] },
     }),
   };
@@ -224,9 +226,10 @@ beforeEach(async () => {
 /** A pod-wide `meeting` kind with a `platform` field, owned by ANOTHER package. */
 async function podMeetingKind() {
   const ws = randomUUID();
-  await q(`insert into workspaces (id, package_slug) values ($1, 'acme/other')`, [
-    ws,
-  ]);
+  await q(
+    `insert into workspaces (id, package_slug) values ($1, 'acme/other')`,
+    [ws]
+  );
   const [p] = (
     await q<{ id: string }>(
       `insert into profiles (slug, scope, owner_kind, owner_id)
@@ -387,7 +390,9 @@ describe("plan[]", () => {
   });
 
   it("marks a dependency in no catalog absent, and fatal only from a source", async () => {
-    const dependencies = [{ slug: "ghost", kind: "skill", relation: "require" }];
+    const dependencies = [
+      { slug: "ghost", kind: "skill", relation: "require" },
+    ];
     const official = await planPackInstall({
       definition: { dependencies },
       userId: USER,
