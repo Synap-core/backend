@@ -9002,6 +9002,18 @@ export interface CatalogSyncStamp {
 	 */
 	retirementsUnreported?: true;
 }
+/**
+ * One app a pod admin marked trusted, per pod, revocable. Names the app by its
+ * exact OAuth `client_id` (never a redirect host). It holds only for the
+ * description document it was given on (`documentSha256`): a changed document
+ * makes trust lapse until an admin trusts it again.
+ */
+export interface PodAppTrust {
+	clientId: string;
+	documentSha256: string;
+	trustedBy: string;
+	trustedAt: string;
+}
 export type PodAppsMode = "all" | "approved_only" | "synap_only";
 /**
  * One app approved for the whole pod: every member connects it with no
@@ -28309,6 +28321,12 @@ export interface AdminPodApproval extends PodAppApproval {
 	 */
 	lapsed: boolean;
 }
+/** A trust as the pod admin reads it. */
+export interface AdminPodTrust extends PodAppTrust {
+	domain: string | null;
+	/** The app's description changed since it was trusted: trust is paused until trusted again. */
+	lapsed: boolean;
+}
 /** An app the company uses, as every member reads it (`apps.podApproved`). */
 export interface PodApprovedApp {
 	/** Its OAuth client id, or null for an app approved by redirect host. */
@@ -45193,6 +45211,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -45302,6 +45321,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -45348,6 +45368,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -45366,6 +45387,71 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
+			};
+		}>;
+		adminTrustApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
+			};
+		}>;
+		adminUntrustApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId: string;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -68942,7 +69028,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				request: {
 					id: string;
-					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
+					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
 				};
 			} | {
 				action: {
