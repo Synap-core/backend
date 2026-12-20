@@ -343,13 +343,35 @@ describe("the client link contract (@synap-core/types/console)", () => {
     // Jobs and Runs (`WORK_MOVED_TO_APP`): a client link to one would only
     // ever reach a redirect. Their pages are gone, too.
     const moved = WORK_MOVED_TO_APP.filter((r) => !r.has).map((r) => r.source);
-    expect(moved).toEqual(expect.arrayContaining(["/sessions", "/runs"]));
+    expect(moved).toEqual(expect.arrayContaining(["/runs"]));
     expect(pages.filter(([, p]) => moved.includes(p.path))).toEqual([]);
     for (const path of moved.filter((m) => !m.includes(":"))) {
       expect(existsSync(join(appDir, "(admin)", path, "page.tsx")), path).toBe(
         false
       );
     }
+  });
+
+  it("serves /sessions?root= as a page and sends a bare /sessions Home through it", () => {
+    // Decision proposal 5dc0467e (founder, 20 Dec 2026) overrides the 16 Nov
+    // removal of the Jobs list for ONE page: a session's branches. No bare
+    // redirect may shadow it (Next applies redirects before pages); the old
+    // `?focus=` bookmark still lands on its object, and the page itself
+    // answers a missing root with Home.
+    const redirects = consoleRedirects();
+    expect(redirects.filter((r) => r.source === "/sessions" && !r.has)).toEqual(
+      []
+    );
+    expect(
+      redirects.find((r) => r.source === "/sessions" && r.has)?.destination
+    ).toBe("/open/session/:id");
+    const page = readFileSync(
+      join(appDir, "(admin)", "sessions", "page.tsx"),
+      "utf8"
+    );
+    expect(page).toMatch(/redirect\("\/home"\)/);
+    expect(page).toMatch(/searchParams/);
+    expect(page).toMatch(/\broot\b/);
   });
 
   /** The source directory of a console route (nav pages live in `(admin)`). */

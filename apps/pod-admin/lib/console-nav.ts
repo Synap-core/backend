@@ -1295,7 +1295,8 @@ const FOCUS_ID = {
  * The Jobs and Runs list pages left the console (founder, 16 Nov 2026). One
  * job, or the flow a Runs link focused, lands on its `/open` page; a list
  * lands on Home. An old bookmark (`/sessions?focus=<id>`) keeps landing on
- * its object.
+ * its object. A bare `/sessions` has no rule: its page (`?root=<id>`, a
+ * session's branches) sends it Home itself.
  */
 export const WORK_MOVED_TO_APP: readonly ConsoleRedirect[] = [
   {
@@ -1317,7 +1318,6 @@ export const WORK_MOVED_TO_APP: readonly ConsoleRedirect[] = [
     destination: "/open/session/:id",
     permanent: false,
   },
-  { source: "/sessions", destination: "/home", permanent: false },
   { source: "/runs", destination: "/home", permanent: false },
 ];
 
