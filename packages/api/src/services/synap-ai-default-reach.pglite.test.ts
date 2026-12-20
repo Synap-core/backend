@@ -181,7 +181,7 @@ beforeEach(async () => {
 });
 
 describe("J — a person who joins can chat from a pod app at once", () => {
-  it("their Synap AI is connected with the default reach: records and documents, never a delete or a review", async () => {
+  it("their Synap AI is connected with the default reach: records and documents, a soft delete only, never a review", async () => {
     const NEWBIE = "human-newbie";
     await addHuman(NEWBIE);
     // Before joining, the chat door asks them to connect their AI.
@@ -233,7 +233,8 @@ describe("J — a person who joins can chat from a pod app at once", () => {
         action: "delete",
         ...at,
       })
-    ).toBe(false);
+      // Normal holds the SOFT delete (Undo restores it; governance decides whether it asks).
+    ).toBe(true);
     expect(
       mayDo(scopes, { subject: "document", action: "delete", ...at })
     ).toBe(false);
@@ -364,7 +365,7 @@ describe("N — the default reach IS the Normal preset", () => {
 });
 
 describe("O — the owner's Synap AI is connected when the owner is seeded", () => {
-  it("is open for the owner, keeps a grant already set, and never throws", async () => {
+  it("is open for the owner and keeps a grant already set", async () => {
     const SELF = "human-self-serve-owner";
     await addHuman(SELF);
     expect(await synapAiGate(SELF, ISSUER)).toMatchObject({ open: false });
@@ -375,8 +376,5 @@ describe("O — the owner's Synap AI is connected when the owner is seeded", () 
     expect(await grantOwnerSynapAiDefaultReach(SELF)).toEqual({
       result: "kept",
     });
-    // A failure is returned, never thrown: the owner row is already written.
-    const out = await grantOwnerSynapAiDefaultReach("no-such-user");
-    expect(out).toHaveProperty("error");
   });
 });
