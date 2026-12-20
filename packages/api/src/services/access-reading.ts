@@ -53,7 +53,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import {
-  agentLimitFrom,
+  agentLimitSourceOf,
   readAgentLimitFold,
   type AgentLimitFoldMark,
 } from "@synap/database/agent-governance";
@@ -246,10 +246,10 @@ type ReachOf = (keyId: string) => KeyReach;
 type Ceiling = { source: AccessSource; grants: KeyAccessGrant[] };
 
 /**
- * The agent's limit as the gate's rung 1 reads it, from the rows already
- * loaded: the same decision (`agentLimitFrom`, behind `readAgentLimit`) on
- * the union of its live keys' live grants. An agent not judged yet is shown
- * as the gate's next read will judge it; this read stamps nothing. Pure.
+ * The agent's limit as the gate's rung 1 reads it (`readAgentLimit`, one limit
+ * per AI, decision 5), from the rows already loaded: the union of its live
+ * keys' live grants, unless the fold left it on its stored capabilities, or
+ * it holds no live granted key. Pure.
  */
 function agentLimitOf(
   agent: UserRow,
@@ -258,20 +258,17 @@ function agentLimitOf(
   mark: AgentLimitFoldMark | null,
   now: number
 ): string[] | null {
-  const live = new Set<string>();
-  for (const k of keys) {
-    if (!keyIsLive(k, now)) continue;
-    const r = reach(k.id);
-    if (r.access !== "granted") continue;
-    for (const g of r.grants) for (const p of g.permissions) live.add(p);
+  if (agentLimitSourceOf(mark, agent.id) === "grant") {
+    const held = new Set<string>();
+    for (const k of keys) {
+      if (!keyIsLive(k, now)) continue;
+      const r = reach(k.id);
+      if (r.access !== "granted") continue;
+      for (const g of r.grants) for (const p of g.permissions) held.add(p);
+    }
+    if (held.size > 0) return [...held];
   }
-  const limit = agentLimitFrom({
-    mark,
-    agentUserId: agent.id,
-    capabilities: capabilitiesOf(agent),
-    live: live.size > 0 ? [...live] : null,
-  });
-  return limit.permissions ? [...limit.permissions] : null;
+  return capabilitiesOf(agent);
 }
 
 /** An agent's reading from its loaded keys and its computer's limit (pure). */

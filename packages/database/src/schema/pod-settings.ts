@@ -461,8 +461,6 @@ export interface PodSettingsBlob {
     foldedAt: string;
     folded: number;
     heldByCapabilities: string[];
-    /** Agents whose rung 1 reads their key grant (judged; see agent-limit.ts). */
-    judged?: string[];
   };
   intelligenceDefaults?: PodIntelligenceDefaults;
   proactiveDefaults?: PodProactiveDefaults;

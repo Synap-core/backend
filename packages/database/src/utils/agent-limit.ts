@@ -27,17 +27,6 @@
  * The fold rewrites NO key and NO capability: it only decides, per agent,
  * whether reading the grant can widen nothing. Pure decision
  * (`grantWithinCapabilities`) + one stamp in `pod_settings`.
- *
- * An agent the fold could not judge (it held no granted key then: a Synap AI
- * before its default reach, an agent made later) is judged the FIRST time
- * its limit is read while it holds a live granted key, by the same decision,
- * in `readAgentLimit`. Every read of the limit comes through it, so every way
- * a key appears is covered (the managed-pod backfill, an invite, a device
- * approval, a key moved to it) without each minting door having to remember.
- * The verdict is stamped: `judged` (its grant is its limit) or
- * `heldByCapabilities`. A judged agent left with no live granted key leaves
- * `judged`, so its next key is judged again: a key is never consent by
- * itself; only a person setting its access (`releaseAgentLimitHold`) is.
  */
 import { and, asc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import {
@@ -67,22 +56,7 @@ export interface AgentLimitFoldMark {
    * limited by their capabilities until a person sets their access.
    */
   readonly heldByCapabilities: readonly string[];
-  /**
-   * Agents judged to read their key grant: by the fold, at their first live
-   * granted key since, or because a person set their access. An agent in
-   * neither list is judged the first time its limit is read with a key.
-   */
-  readonly judged: readonly string[];
 }
-
-/** Where the stamp puts one agent. */
-export type AgentLimitStanding =
-  /** The pod was never folded: capabilities, as before. */
-  | "not-folded"
-  | "held"
-  | "judged"
-  /** Not judged yet: no granted key at the fold, made later, or its keys ended. */
-  | "unjudged";
 
 /** Where an agent's rung-1 limit comes from. */
 export type AgentLimitSource = "grant" | "capabilities";
@@ -137,57 +111,23 @@ export async function readAgentLimitFold(
   return {
     foldedAt: mark.foldedAt,
     folded: typeof mark.folded === "number" ? mark.folded : 0,
-    heldByCapabilities: stringsOf(mark.heldByCapabilities),
-    // A stamp written before `judged` existed lists none: every agent is
-    // judged again at its next read (the same decision; fail closed).
-    judged: stringsOf(mark.judged),
+    heldByCapabilities: Array.isArray(mark.heldByCapabilities)
+      ? mark.heldByCapabilities.filter(
+          (x): x is string => typeof x === "string"
+        )
+      : [],
   };
 }
 
-function stringsOf(list: unknown): string[] {
-  return Array.isArray(list)
-    ? list.filter((x): x is string => typeof x === "string")
-    : [];
-}
-
-/** Where the fold's stamp puts this agent. */
-export function agentLimitStandingOf(
+/** Which limit this agent's rung 1 reads, given the fold's stamp. */
+export function agentLimitSourceOf(
   mark: AgentLimitFoldMark | null,
   agentUserId: string
-): AgentLimitStanding {
-  if (!mark) return "not-folded";
-  if (mark.heldByCapabilities.includes(agentUserId)) return "held";
-  return mark.judged.includes(agentUserId) ? "judged" : "unjudged";
-}
-
-/**
- * The limit rung 1 reads, from what is already loaded (pure): the stamp, the
- * stored capabilities, the union of its live keys' live grants (`live`, null
- * = none) and, for an agent not judged yet, the grant to judge (`judgeOn`:
- * every grant not revoked on every key not revoked; `live` when the caller
- * has no wider read). `readAgentLimit` is this plus its reads and the stamp
- * of a first judgement; the access page reads it from its own rows.
- */
-export function agentLimitFrom(args: {
-  mark: AgentLimitFoldMark | null;
-  agentUserId: string;
-  capabilities: readonly string[] | null | undefined;
-  live: readonly string[] | null;
-  judgeOn?: readonly string[] | null;
-}): AgentLimit {
-  const capabilities: AgentLimit = {
-    source: "capabilities",
-    permissions: args.capabilities,
-  };
-  const standing = agentLimitStandingOf(args.mark, args.agentUserId);
-  if (standing === "not-folded" || standing === "held" || !args.live)
-    return capabilities;
-  if (
-    standing === "unjudged" &&
-    !grantWithinCapabilities(args.judgeOn ?? args.live, args.capabilities)
-  )
-    return capabilities;
-  return { source: "grant", permissions: args.live };
+): AgentLimitSource {
+  if (!mark) return "capabilities";
+  return mark.heldByCapabilities.includes(agentUserId)
+    ? "capabilities"
+    : "grant";
 }
 
 /**
@@ -220,17 +160,9 @@ export async function liveKeyGrantPermissions(
 }
 
 /**
- * THE read of an agent's one limit (rung 1, both passes, the access-request
- * gap, `access.change`). `mark` may be passed when the caller already read it
- * (the governance decision reads it once for both passes); otherwise it is
- * read here.
- *
- * Also THE door of a first judgement: an agent not judged yet that now holds
- * a live granted key is judged here (`grantWithinCapabilities` on every grant
- * it holds, pending keys included) and the verdict stamped; a judged agent
- * that holds none any more leaves `judged`. Those stamps never wait
- * (`recordAgentLimitStanding`, skip-locked): the verdict of THIS read stands
- * either way, and one not stamped is reached again at the next read.
+ * THE read of an agent's one limit (rung 1, both passes, the effective view,
+ * the access-request gap). `mark` may be passed when the caller already read
+ * it; otherwise it is read here.
  */
 export async function readAgentLimit(
   db: DbHandle,
@@ -238,31 +170,15 @@ export async function readAgentLimit(
   agentMetadata: Pick<AgentMetadata, "capabilities"> | null | undefined,
   mark?: AgentLimitFoldMark | null
 ): Promise<AgentLimit> {
-  const capabilities = agentMetadata?.capabilities;
+  const capabilities: AgentLimit = {
+    source: "capabilities",
+    permissions: agentMetadata?.capabilities,
+  };
   const stamp = mark === undefined ? await readAgentLimitFold(db) : mark;
-  const standing = agentLimitStandingOf(stamp, agentUserId);
-  if (standing === "not-folded" || standing === "held")
-    return { source: "capabilities", permissions: capabilities };
-  const live = await liveKeyGrantPermissions(db, agentUserId);
-  if (!live) {
-    if (standing === "judged")
-      await recordAgentLimitStanding(db, agentUserId, "unjudged");
-    return { source: "capabilities", permissions: capabilities };
-  }
-  if (standing === "judged") return { source: "grant", permissions: live };
-  const limit = agentLimitFrom({
-    mark: stamp,
-    agentUserId,
-    capabilities,
-    live,
-    judgeOn: (await heldKeyGrantPermissions(db, agentUserId)) ?? live,
-  });
-  await recordAgentLimitStanding(
-    db,
-    agentUserId,
-    limit.source === "grant" ? "judged" : "held"
-  );
-  return limit;
+  if (agentLimitSourceOf(stamp, agentUserId) === "capabilities")
+    return capabilities;
+  const held = await liveKeyGrantPermissions(db, agentUserId);
+  return held ? { source: "grant", permissions: held } : capabilities;
 }
 
 /** Stored capabilities that bound nothing (the engine's "unrestricted"). */
@@ -353,22 +269,7 @@ export interface AgentLimitFoldResult {
   readonly skipped?: "already-folded";
   readonly folded: number;
   readonly heldByCapabilities: readonly string[];
-  /**
-   * Agents judged to read their key grant: by the fold, at their first live
-   * granted key since, or because a person set their access. An agent in
-   * neither list is judged the first time its limit is read with a key.
-   */
-  readonly judged: readonly string[];
 }
-
-/** Where the stamp puts one agent. */
-export type AgentLimitStanding =
-  /** The pod was never folded: capabilities, as before. */
-  | "not-folded"
-  | "held"
-  | "judged"
-  /** Not judged yet: no granted key at the fold, made later, or its keys ended. */
-  | "unjudged";
 
 /**
  * THE one-shot fold (boot, `startup-hooks.ts`): every agent whose key grant
@@ -392,23 +293,20 @@ export async function foldAgentLimitsIntoGrants(
     .from(users)
     .where(eq(users.userType, "agent"));
   const held: string[] = [];
-  const judged: string[] = [];
+  let folded = 0;
   const now = new Date();
   for (const agent of agents) {
     const caps = (agent.agentMetadata as AgentMetadata | null)?.capabilities;
     const grant = await heldKeyGrantPermissions(db, agent.id);
-    // Keyless: rung 1 keeps reading its capabilities (case 3); it is judged
-    // at its first live granted key (`readAgentLimit`).
+    // Keyless: rung 1 keeps reading its capabilities (case 3), nothing to hold.
     if (!grant) continue;
-    if (grantWithinCapabilities(grant, caps)) judged.push(agent.id);
+    if (grantWithinCapabilities(grant, caps)) folded++;
     else held.push(agent.id);
   }
-  const folded = judged.length;
   const stamp: AgentLimitFoldMark = {
     foldedAt: now.toISOString(),
     folded,
     heldByCapabilities: held,
-    judged,
   };
   if (pod) {
     await db
@@ -420,7 +318,13 @@ export async function foldAgentLimitsIntoGrants(
       .where(eq(podSettings.id, pod.id));
   } else {
     await db.insert(podSettings).values({
-      settings: { [AGENT_LIMIT_FOLD_SETTING]: stamp },
+      settings: {
+        agentLimitFold: {
+          foldedAt: stamp.foldedAt,
+          folded,
+          heldByCapabilities: held,
+        },
+      },
     });
   }
   return { folded, heldByCapabilities: held };
@@ -434,84 +338,40 @@ function sqlMerge(stamp: AgentLimitFoldMark) {
   )}::jsonb`;
 }
 
-/** The stamp's `list` without one agent (a jsonb array). */
-function listWithout(
-  list: "heldByCapabilities" | "judged",
-  agentUserId: string
-) {
-  return sql`coalesce(
-    (select jsonb_agg(member) from jsonb_array_elements(
-      coalesce(${podSettings.settings} -> ${AGENT_LIMIT_FOLD_SETTING}::text -> ${list}::text, '[]'::jsonb)
-    ) as t(member) where member <> to_jsonb(${agentUserId}::text)),
-    '[]'::jsonb
-  )`;
-}
-
-/**
- * Stamp where one agent stands, in ONE statement: it leaves both lists and
- * joins `heldByCapabilities` or `judged` (or neither: `unjudged`), so two
- * agents stamped at once both land. Only on a folded pod. Without `wait` (a
- * read of the limit, maybe inside the caller's write) it never waits for the
- * row: when another transaction holds it, nothing is written (`false`) and
- * the next read stamps it. A person's decision (`releaseAgentLimitHold`)
- * waits.
- */
-export async function recordAgentLimitStanding(
-  db: DbHandle,
-  agentUserId: string,
-  standing: "held" | "judged" | "unjudged",
-  opts: { wait?: boolean } = {}
-): Promise<boolean> {
-  const [pod] = await db
-    .select({ id: podSettings.id })
-    .from(podSettings)
-    .orderBy(asc(podSettings.createdAt))
-    .limit(1);
-  if (!pod) return false;
-  const into = (list: "heldByCapabilities" | "judged") =>
-    standing === (list === "judged" ? "judged" : "held")
-      ? sql`${listWithout(list, agentUserId)} || jsonb_build_array(${agentUserId}::text)`
-      : listWithout(list, agentUserId);
-  const row = opts.wait
-    ? sql`${pod.id}::uuid`
-    : sql`(select ps.id from pod_settings ps where ps.id = ${pod.id}::uuid for update skip locked)`;
-  const written = await db
-    .update(podSettings)
-    .set({
-      settings: sql`jsonb_set(
-        jsonb_set(
-          ${podSettings.settings},
-          ${`{${AGENT_LIMIT_FOLD_SETTING},heldByCapabilities}`}::text[],
-          ${into("heldByCapabilities")}
-        ),
-        ${`{${AGENT_LIMIT_FOLD_SETTING},judged}`}::text[],
-        ${into("judged")}
-      )`,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        sql`${podSettings.id} = ${row}`,
-        sql`${podSettings.settings} ? ${AGENT_LIMIT_FOLD_SETTING}::text`
-      )
-    )
-    .returning({ id: podSettings.id });
-  return written.length > 0;
-}
-
 /**
  * A person set this agent's access (a preset written as its key grant, the
  * one write door `access.change` {kind: "grants"} on an agent): it is no
- * longer held by its stored capabilities, and its key grant is its limit
- * from now on (`judged`: that write is the consent a key alone never is).
- * Returns whether it was held. Atomic (`recordAgentLimitStanding`).
+ * longer held by its stored capabilities. Its limit is its key grant from now
+ * on. Returns whether it was held. Atomic: the id is removed from the stamp's
+ * list in one statement, so two releases at once both land.
  */
 export async function releaseAgentLimitHold(
   db: DbHandle,
   agentUserId: string
 ): Promise<boolean> {
   const mark = await readAgentLimitFold(db);
-  if (!mark) return false;
-  await recordAgentLimitStanding(db, agentUserId, "judged", { wait: true });
-  return mark.heldByCapabilities.includes(agentUserId);
+  if (!mark || !mark.heldByCapabilities.includes(agentUserId)) return false;
+  const [pod] = await db
+    .select({ id: podSettings.id })
+    .from(podSettings)
+    .orderBy(asc(podSettings.createdAt))
+    .limit(1);
+  if (!pod) return false;
+  await db
+    .update(podSettings)
+    .set({
+      settings: sql`jsonb_set(
+        ${podSettings.settings},
+        '{agentLimitFold,heldByCapabilities}',
+        coalesce(
+          (select jsonb_agg(held) from jsonb_array_elements(
+            ${podSettings.settings} -> 'agentLimitFold' -> 'heldByCapabilities'
+          ) as t(held) where held <> to_jsonb(${agentUserId}::text)),
+          '[]'::jsonb
+        )
+      )`,
+      updatedAt: new Date(),
+    })
+    .where(eq(podSettings.id, pod.id));
+  return true;
 }
