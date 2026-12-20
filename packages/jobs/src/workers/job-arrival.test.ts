@@ -16,6 +16,8 @@ import PgBoss from "pg-boss";
 import {
   applyArrivalNotify,
   startJobArrivalListener,
+  wakeQueueWhenNextDue,
+  insertedJobs,
   JOB_ARRIVAL_CHANNEL,
 } from "@synap/events";
 import {
@@ -30,6 +32,9 @@ function world(opts: { dropNotify?: boolean; retryInSeconds?: number } = {}) {
   const queues: Record<string, { id: string; name: string }[]> = {};
   const listeners: Array<(payload: string) => void> = [];
   let notifies = 0;
+  let reads = 0;
+  let retryQueued = false;
+  const inserts: { sql: string; values: unknown[] }[] = [];
   const executeSql = async (sql: string, values: unknown[] = []) => {
     if (sql.startsWith("SELECT pg_notify")) {
       notifies++;
@@ -46,7 +51,10 @@ function world(opts: { dropNotify?: boolean; retryInSeconds?: number } = {}) {
       };
     }
     if (sql.includes("min(start_after)")) {
-      if (!opts.retryInSeconds) return { rows: [{ seconds: null }] };
+      reads++;
+      if (!opts.retryInSeconds || retryQueued)
+        return { rows: [{ seconds: null }] };
+      retryQueued = true;
       const name = values[0] as string;
       setTimeout(
         () => (queues[name] ??= []).push({ id: randomUUID(), name }),
@@ -55,6 +63,7 @@ function world(opts: { dropNotify?: boolean; retryInSeconds?: number } = {}) {
       return { rows: [{ seconds: opts.retryInSeconds }] };
     }
     if (sql.includes("INSERT INTO")) {
+      inserts.push({ sql, values });
       // insertJobs (the cron path): a JSON array first; insertJob: name second.
       const names = sql.includes("WITH defaults as")
         ? (JSON.parse(values[0] as string) as { name: string }[]).map(
@@ -88,7 +97,14 @@ function world(opts: { dropNotify?: boolean; retryInSeconds?: number } = {}) {
     },
     notify: async () => undefined,
   };
-  return { boss, source, queues, notifies: () => notifies };
+  return {
+    boss,
+    source,
+    queues,
+    inserts,
+    notifies: () => notifies,
+    reads: () => reads,
+  };
 }
 
 describe("job arrival push", () => {
@@ -274,6 +290,45 @@ describe("job arrival push", () => {
     } finally {
       await listener.stop();
     }
+  });
+
+  it("recognises pg-boss's REAL insert statements (an upgrade that changes them fails here)", async () => {
+    const w = world();
+    await w.boss.send("search-index", {}, { startAfter: 7 });
+    await w.boss.insert([{ name: "waits", data: {} }]);
+    expect(w.inserts).toHaveLength(2);
+    const [one, many] = w.inserts;
+    const row = { rows: [{ id: "x" }] };
+    expect(insertedJobs(one.sql, one.values, row)).toEqual([
+      { name: "search-index", startAfter: "7" },
+    ]);
+    expect(insertedJobs(many.sql, many.values, row).map((j) => j.name)).toEqual(
+      ["waits"]
+    );
+    // No row written (a singleton conflict): nothing announced.
+    expect(insertedJobs(one.sql, one.values, { rows: [] })).toEqual([]);
+  });
+
+  it("a bulk insert of delayed jobs is one timer and one notify per queue", async () => {
+    const w = world();
+    await w.boss.insert(
+      Array.from({ length: 50 }, () => ({
+        name: "search-index",
+        data: {},
+        startAfter: "1",
+      }))
+    );
+    expect(w.notifies()).toBe(0);
+    await sleep(1_400);
+    expect(w.notifies()).toBe(1);
+    expect(w.reads()).toBe(1); // the one read of the next due time
+  });
+
+  it("a burst of failures is one coalesced read per queue", async () => {
+    const w = world();
+    for (let i = 0; i < 25; i++) wakeQueueWhenNextDue(w.boss, "search-index");
+    await sleep(500);
+    expect(w.reads()).toBe(1);
   });
 
   it("startArrivalWakeups is exported for the jobs boot", () => {

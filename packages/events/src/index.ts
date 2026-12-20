@@ -64,7 +64,8 @@ export {
 // JOB QUEUE & SIDE EFFECTS (moved from @synap/jobs to break circular dependency)
 // ============================================================================
 
-export { getBoss, startBoss, stopBoss, boss, PGBOSS_SCHEMA } from "./boss.js";
+export { getBoss, startBoss, stopBoss, boss } from "./boss.js";
+export { PGBOSS_SCHEMA } from "./boss-schema.js";
 export {
   PROCESS_ROLES,
   PROCESS_ROLE_ENV,
@@ -162,6 +163,8 @@ export type { ImportFileProgressEvent } from "@synap-core/types/events";
 // A job's ARRIVAL pushed to its worker (pollers plan step 6, D5).
 export {
   applyArrivalNotify,
+  wakeQueueWhenNextDue,
+  insertedJobs,
   startJobArrivalListener,
   JOB_ARRIVAL_CHANNEL,
   DELAYED_WAKE_HORIZON_MS,

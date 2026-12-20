@@ -33,6 +33,7 @@
  */
 import type PgBoss from "pg-boss";
 import { createLogger } from "@synap-core/core";
+import { PGBOSS_SCHEMA } from "./boss-schema.js";
 import {
   listenWithHeartbeat,
   postgresSource,
@@ -48,6 +49,10 @@ export const JOB_ARRIVAL_CHANNEL = "pgboss_job_arrival";
 export const DELAYED_WAKE_HORIZON_MS = 5 * 60_000;
 
 const APPLIED = Symbol.for("synap.pgboss.arrivalNotify");
+const NEXT_DUE = Symbol.for("synap.pgboss.arrivalNextDue");
+
+/** pg-boss records a failure just after the handler throws; read it after. */
+const NEXT_DUE_READ_DELAY_MS = 250;
 
 type Executor = {
   executeSql(sql: string, values?: unknown[]): Promise<unknown>;
@@ -100,6 +105,26 @@ export function insertedJobs(
   return [];
 }
 
+/** A statement that wrote job rows but did not match {@link insertedJobs}. */
+function looksLikeJobInsert(sql: string, result: unknown): boolean {
+  const rows = (result as { rows?: unknown[] } | undefined)?.rows;
+  return (
+    !!rows?.length &&
+    /^\s*(INSERT INTO\s+\S+\.job\s*\(|WITH defaults as)/.test(sql)
+  );
+}
+
+/**
+ * After a failure: wake the queue's worker when its soonest retry (or delayed
+ * job) is due. One coalesced read and one timer per queue.
+ */
+export function wakeQueueWhenNextDue(boss: PgBoss, name: string): void {
+  (
+    (boss as unknown as Record<symbol, unknown>)[NEXT_DUE] as
+      ((n: string) => void) | undefined
+  )?.(name);
+}
+
 export function applyArrivalNotify(boss: PgBoss): void {
   const target = boss as unknown as Record<string | symbol, unknown>;
   if (target[APPLIED]) return;
@@ -117,26 +142,83 @@ export function applyArrivalNotify(boss: PgBoss): void {
     }
   };
 
-  /** Immediately when due, else at its time (best effort, this process). */
-  const announce = (job: Inserted) => {
-    const delay = startAfterDelayMs(job.startAfter);
-    if (delay <= 0) return notifyNow(job.name);
-    if (delay <= DELAYED_WAKE_HORIZON_MS) {
-      setTimeout(() => void notifyNow(job.name), delay + 50).unref?.();
-    }
-    return Promise.resolve();
+  // ONE timer per queue, at its earliest due time. When it fires it
+  // announces the queue and reads the next due time from the table, so a bulk
+  // insert of N delayed jobs, or a burst of failures, is one timer and one
+  // read per queue, never one per job.
+  const timers = new Map<string, { at: number; timer: NodeJS.Timeout }>();
+
+  const arm = (name: string, delayMs: number) => {
+    if (delayMs > DELAYED_WAKE_HORIZON_MS) return; // the idle poll is the floor
+    const at = Date.now() + delayMs;
+    const current = timers.get(name);
+    if (current && current.at <= at) return;
+    if (current) clearTimeout(current.timer);
+    const timer = setTimeout(
+      () => {
+        timers.delete(name);
+        void notifyNow(name).then(() => armNext(name));
+      },
+      Math.max(0, delayMs) + 50
+    );
+    timer.unref?.();
+    timers.set(name, { at, timer });
   };
 
+  /** The soonest FUTURE due time among the queue's delayed and retry jobs. */
+  const armNext = async (name: string) => {
+    try {
+      const { rows } = (await rawExecute(
+        `SELECT extract(epoch FROM (min(start_after) - now())) AS seconds
+           FROM ${PGBOSS_SCHEMA}.job
+          WHERE name = $1 AND state IN ('created', 'retry') AND start_after > now()`,
+        [name]
+      )) as { rows: { seconds: string | number | null }[] };
+      const seconds = Number(rows[0]?.seconds);
+      if (Number.isFinite(seconds)) arm(name, seconds * 1000);
+    } catch {
+      // The idle poll is the floor.
+    }
+  };
+
+  // A failed job's retry is a delayed job pg-boss computes AFTER the handler
+  // throws: one coalesced read per queue finds the soonest one.
+  const reading = new Set<string>();
+  target[NEXT_DUE] = (name: string) => {
+    if (reading.has(name)) return;
+    reading.add(name);
+    setTimeout(() => {
+      reading.delete(name);
+      void armNext(name);
+    }, NEXT_DUE_READ_DELAY_MS).unref?.();
+  };
+
+  let warned = false;
   db.executeSql = async (sql: string, values?: unknown[]) => {
     const result = await rawExecute(sql, values);
     try {
       const jobs = insertedJobs(sql, values, result);
-      const names = new Set<string>();
-      for (const job of jobs) {
-        if (startAfterDelayMs(job.startAfter) > 0) void announce(job);
-        else names.add(job.name);
+      if (!jobs.length && !warned && looksLikeJobInsert(sql, result)) {
+        // pg-boss rewrote its insert statements: every wake is lost until
+        // this module is updated (job-arrival.test.ts fails on the upgrade).
+        warned = true;
+        logger.warn(
+          "pg-boss inserted job rows in a shape job arrival does not recognise; workers fall back to the idle poll"
+        );
       }
-      await Promise.all([...names].map(notifyNow));
+      const now = new Set<string>();
+      const soonest = new Map<string, number>();
+      for (const job of jobs) {
+        const delay = startAfterDelayMs(job.startAfter);
+        if (delay <= 0) now.add(job.name);
+        else
+          soonest.set(
+            job.name,
+            Math.min(delay, soonest.get(job.name) ?? delay)
+          );
+      }
+      for (const [name, delay] of soonest) arm(name, delay);
+      await Promise.all([...now].map(notifyNow));
     } catch (err) {
       logger.debug({ err }, "job arrival hook failed");
     }
