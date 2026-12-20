@@ -534,7 +534,7 @@ export async function resolveSessionPost(
         // Both reads, the larger wins: the root count (a cause stamped with
         // `rootId` and its descendants) and the ancestor walk (a legacy row).
         const walked = await countAncestorWakes(tx, cause);
-        const counted = await countRootWakes(tx, input.userId, rootId);
+        const counted = 0; // NEGCTL: ancestors only, rootId ignored
         if (Math.max(counted, walked) >= SESSION_POST_MAX_CHAIN_WAKES) {
           wakeHeld = "chain_limit";
         }
