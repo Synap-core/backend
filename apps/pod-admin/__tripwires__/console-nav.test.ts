@@ -352,6 +352,28 @@ describe("the client link contract (@synap-core/types/console)", () => {
     }
   });
 
+  it("serves /sessions?root= as a page and sends a bare /sessions Home through it", () => {
+    // Decision proposal 5dc0467e (founder, 20 Dec 2026) overrides the 16 Nov
+    // removal of the Jobs list for ONE page: a session's branches. No bare
+    // redirect may shadow it (Next applies redirects before pages); the old
+    // `?focus=` bookmark still lands on its object, and the page itself
+    // answers a missing root with Home.
+    const redirects = consoleRedirects();
+    expect(redirects.filter((r) => r.source === "/sessions" && !r.has)).toEqual(
+      []
+    );
+    expect(
+      redirects.find((r) => r.source === "/sessions" && r.has)?.destination
+    ).toBe("/open/session/:id");
+    const page = readFileSync(
+      join(appDir, "(admin)", "sessions", "page.tsx"),
+      "utf8"
+    );
+    expect(page).toMatch(/redirect\("\/home"\)/);
+    expect(page).toMatch(/searchParams/);
+    expect(page).toMatch(/\broot\b/);
+  });
+
   /** The source directory of a console route (nav pages live in `(admin)`). */
   function routeDir(path: string): string {
     return navByHref.has(path)

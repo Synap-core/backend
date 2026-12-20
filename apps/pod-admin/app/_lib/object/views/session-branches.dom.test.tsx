@@ -150,7 +150,8 @@ describe("BranchLevel", () => {
     ).toBe(true);
   });
 
-  it("seeded from the packet, reads nothing until Show all", () => {
+  it("seeded from the packet only while the level loads: every first-level row shows its agent", () => {
+    h.table[ROOT] = { items: [item(A, "Seeded lane")], more: true };
     mount(
       <BranchLevel
         parentId={ROOT}
@@ -170,8 +171,9 @@ describe("BranchLevel", () => {
         }}
       />
     );
-    expect(document.body.textContent).toContain("Seeded lane");
-    expect(h.calls).toEqual([]);
+    // The first level reads its own page (the agent is not on the packet row).
+    expect(h.calls).toEqual([{ parentSessionId: ROOT, limit: 10 }]);
+    expect(document.body.textContent).toContain("by Claude Code");
     const showAll = [...document.querySelectorAll("button")].find((b) =>
       /Show all 3 sub-sessions/.test(b.textContent ?? "")
     )!;

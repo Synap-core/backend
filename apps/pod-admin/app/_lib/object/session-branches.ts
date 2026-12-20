@@ -20,6 +20,21 @@ export const BRANCH_ALL = 100;
 /** Levels a row may disclose; deeper, a row is only a door to its own page. */
 export const BRANCH_MAX_DEPTH = 6;
 
+/**
+ * The ONE input of a level's read: the session page starts the first level's
+ * read beside its packet read, and `BranchLevel` reads the same key, so the
+ * two share one request (React Query dedups on the input).
+ */
+export function branchInput(parentId: string, all: boolean) {
+  return {
+    parentSessionId: parentId,
+    kind: "all" as const,
+    lens: "all" as const,
+    status: "all" as const,
+    limit: all ? BRANCH_ALL : BRANCH_PAGE,
+  };
+}
+
 export interface BranchRow extends LineageRow {
   /** The agent that opened it; null when a person, an automation or unknown. */
   agent: string | null;

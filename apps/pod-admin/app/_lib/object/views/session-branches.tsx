@@ -21,9 +21,8 @@ import { trpc } from "../../../../lib/trpc";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import {
-  BRANCH_ALL,
   BRANCH_MAX_DEPTH,
-  BRANCH_PAGE,
+  branchInput,
   branchRow,
   type BranchRow,
 } from "../session-branches";
@@ -51,7 +50,7 @@ export function BranchLevel({
 }: {
   parentId: string;
   hrefFor: (id: string) => string | null;
-  /** The packet's first rows; without it the level reads its own first page. */
+  /** The packet's first rows, drawn only while the level's own read loads. */
   seed?: BranchSeed;
   /** The parent's outputs: a lane's row names the one it fills. */
   deliverables?: DeliverableRow[];
@@ -59,17 +58,9 @@ export function BranchLevel({
 }) {
   const t = objectViewsT();
   const [all, setAll] = useState(false);
-  const seededAll = seed ? seed.total <= seed.rows.length : false;
-  const query = trpc.focusSessions.browse.useQuery(
-    {
-      parentSessionId: parentId,
-      kind: "all",
-      lens: "all",
-      status: "all",
-      limit: all ? BRANCH_ALL : BRANCH_PAGE,
-    },
-    { enabled: seed ? all && !seededAll : true, retry: false }
-  );
+  const query = trpc.focusSessions.browse.useQuery(branchInput(parentId, all), {
+    retry: false,
+  });
   const lanes = new Map((seed?.rows ?? []).map((r) => [r.id, r]));
   const rows: BranchRow[] = query.data
     ? query.data.items.map((item) => branchRow(item, lanes.get(item.id)))
@@ -95,7 +86,7 @@ export function BranchLevel({
   const more = query.data
     ? !all && query.data.pagination.hasMore
     : seed
-      ? !seededAll
+      ? !all && seed.total > seed.rows.length
       : false;
   return (
     <>
@@ -110,13 +101,13 @@ export function BranchLevel({
           />
         ))}
       </ul>
-      {all && seed && query.error && (
+      {seed && query.error && (
         <ResourceRowError
           message={t("session.subSessions.restFailed")}
           onRetry={() => void query.refetch()}
         />
       )}
-      {more && !(all && seed && query.error) && (
+      {more && !query.error && (
         <button
           type="button"
           onClick={() => setAll(true)}

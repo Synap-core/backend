@@ -146,6 +146,7 @@ import {
 } from "../session-status";
 import { objectViewsT } from "./copy";
 import { BranchLevel } from "./session-branches";
+import { branchInput } from "../session-branches";
 import {
   RUN_LINE_REFETCH_MS,
   SessionRunSection,
@@ -247,6 +248,10 @@ export function SessionBody({
           : false,
     }
   );
+  // The branches' first level starts WITH the packet, not after it: the
+  // Sub-sessions section reads the same key (`branchInput`), so it finds the
+  // answer (and each row's agent) already there.
+  trpc.focusSessions.browse.useQuery(branchInput(id, false), { retry: false });
   const report = trpc.focusSessions.document.useQuery(
     { sessionId: id },
     { enabled: Boolean(query.data), retry: false }
