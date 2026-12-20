@@ -7219,7 +7219,8 @@
               "connected",
               "setup_required",
               "provider_required",
-              "provider_unavailable"
+              "provider_unavailable",
+              "needs_person"
             ]
           },
           "provider": { "type": "string" },
@@ -7239,6 +7240,22 @@
           "connectionId": { "type": "string" },
           "redirectUrl": { "type": "string" },
           "sessionToken": { "type": "string" },
+          "connectUrl": { "type": ["string", "null"] },
+          "ask": {
+            "type": "object",
+            "properties": {
+              "mode": { "type": "string", "enum": ["provide"] },
+              "provide": {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "enum": ["connection"] },
+                  "service": { "type": "string" }
+                },
+                "required": ["kind", "service"]
+              }
+            },
+            "required": ["mode", "provide"]
+          },
           "providers": {
             "type": "array",
             "items": {
@@ -7293,6 +7310,31 @@
           "sessionToken": { "type": "string" }
         },
         "required": ["redirectUrl", "sessionToken"]
+      },
+      "ConnectorNeedsPerson": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["needs_person"] },
+          "provider": { "type": "string" },
+          "connectUrl": { "type": ["string", "null"] },
+          "ask": {
+            "type": "object",
+            "properties": {
+              "mode": { "type": "string", "enum": ["provide"] },
+              "provide": {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "enum": ["connection"] },
+                  "service": { "type": "string" }
+                },
+                "required": ["kind", "service"]
+              }
+            },
+            "required": ["mode", "provide"]
+          },
+          "message": { "type": "string" }
+        },
+        "required": ["status", "provider", "connectUrl", "ask", "message"]
       },
       "ConnectorSessionRequest": {
         "type": "object",
@@ -24408,7 +24450,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Execute a registered capability (agnostic capability launcher)",
-        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
+        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -43910,7 +43952,7 @@
         },
         "responses": {
           "200": {
-            "description": "Connection status: connected | setup_required | provider_required | provider_unavailable",
+            "description": "Connection status: connected | setup_required | provider_required | provider_unavailable | needs_person (an agent or a limited key: the person connects it, nothing was started)",
             "content": {
               "application/json": {
                 "schema": {
@@ -43993,11 +44035,14 @@
         },
         "responses": {
           "200": {
-            "description": "Session URL",
+            "description": "Session URL; for an agent or a limited key, needs_person (the person connects it, nothing was started)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConnectorSessionResult"
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/ConnectorSessionResult" },
+                    { "$ref": "#/components/schemas/ConnectorNeedsPerson" }
+                  ]
                 }
               }
             }
