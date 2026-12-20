@@ -77,7 +77,9 @@ export function rememberLastPage(
   storage: ArrivalStorage | null,
   href: string
 ): void {
-  const path = consolePathOf(href);
+  // A path of this console only: `consolePathOf` drops another site's
+  // origin and keeps its path, which is not a page of this console.
+  const path = href.startsWith("/") ? consolePathOf(href) : null;
   if (!storage || !path || !isRememberable(path)) return;
   try {
     storage.setItem(LAST_PAGE_KEY, path);

@@ -41,6 +41,7 @@ export function useRoomLinksOpenBeside(door: BesideDoor): void {
 export function useRecordLastPage(): void {
   const pathname = usePathname();
   useEffect(() => {
-    rememberLastPage(sessionStore(), window.location.href);
+    const { pathname: path, search, hash } = window.location;
+    rememberLastPage(sessionStore(), `${path}${search}${hash}`);
   }, [pathname]);
 }

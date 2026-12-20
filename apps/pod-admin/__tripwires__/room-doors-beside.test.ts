@@ -211,7 +211,7 @@ describe("every room opens beside the page first", () => {
       /useRoomLinksOpenBeside\(\s*door\s*\)/
     );
     expect(read("app/_lib/beside/room-host-hooks.ts")).toMatch(
-      /addEventListener\(\s*"click"[\s\S]*\.open\(\s*"channel"/
+      /\.open\(\s*"channel"[\s\S]*addEventListener\(\s*"click"/
     );
   });
 });
