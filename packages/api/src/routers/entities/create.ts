@@ -1429,6 +1429,9 @@ export const createProcs = {
         explicitProjectId: input.projectId,
         sessionId: ctx.sessionId,
         focusProjectId: declaredFocusProjectId,
+        // An import graph's records file only into the projects their ops name
+        // (server-only ctx flag, set by the import doors).
+        explicitOnly: ctx.projectPlacementExplicitOnly === true,
       });
       const resolvedProjectId = projectPlacement.projectId;
 
