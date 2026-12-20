@@ -36761,6 +36761,8 @@ export type ImportQualityReport = {
 		extractedEmpty?: number;
 		/** Of those: no body and no description. */
 		extractedWithoutBody?: number;
+		/** Of those: no passage of their note was quoted and found in it (hollow). */
+		extractedWithoutExcerpt?: number;
 		/** Empty files: nothing to import, skipped and named. */
 		filesEmpty?: number;
 		filesFailed?: number;
@@ -36768,6 +36770,8 @@ export type ImportQualityReport = {
 		filesNotStructured?: number;
 		filesProcessed?: number;
 		foldedFiles?: number;
+		/** Fields dropped as invented: a status the note never states, "Other". */
+		inventedFieldsDropped?: number;
 		linkedExisting: number;
 		/**
 		 * What the run would lose or blur, counted so a high score cannot hide
@@ -36778,6 +36782,8 @@ export type ImportQualityReport = {
 		pathTwins?: number;
 		/** Files whose text is proposed as an update of a name-matched record. */
 		proposedUpdates?: number;
+		/** Records folded into their file note because they restated it. */
+		restatementsFolded?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
