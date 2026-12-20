@@ -80,7 +80,10 @@ function sourceFiles(path: string): string[] {
   for (const entry of readdirSync(abs, { withFileTypes: true })) {
     const p = join(abs, entry.name);
     if (entry.isDirectory()) out.push(...sourceFiles(relative(APP_ROOT, p)));
-    else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name))
+    else if (
+      /\.(ts|tsx)$/.test(entry.name) &&
+      !/\.test\.tsx?$/.test(entry.name)
+    )
       out.push(p);
   }
   return out;
@@ -112,9 +115,7 @@ describe("no raw error words on connect, key and consent screens", () => {
   });
 
   it("says no raw error.message to a person outside the ledger", () => {
-    const strays = files
-      .filter((f) => !(f in NOT_YET))
-      .flatMap(rawSites);
+    const strays = files.filter((f) => !(f in NOT_YET)).flatMap(rawSites);
     expect(strays).toEqual([]);
   });
 

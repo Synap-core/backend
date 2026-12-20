@@ -104,9 +104,7 @@ export function AccountsSection() {
       )}
       {view.kind === "read" && view.connected.length === 0 && (
         <div data-accounts-empty="" className="flex flex-col gap-1 px-3 py-6">
-          <p className="text-[13.5px] text-foreground">
-            {t("accounts.empty")}
-          </p>
+          <p className="text-[13.5px] text-foreground">{t("accounts.empty")}</p>
           <p className="text-[12.5px] text-foreground/65">
             {t("accounts.emptyWhy")}
           </p>

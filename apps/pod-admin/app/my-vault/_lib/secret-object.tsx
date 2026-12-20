@@ -21,7 +21,11 @@ import { useMemo, useState } from "react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { SecretGrantView } from "@synap-core/types/vault";
 import { trpc } from "../../../lib/trpc";
-import { formatRelative, formatTimestamp, readableError } from "../../../lib/format";
+import {
+  formatRelative,
+  formatTimestamp,
+  readableError,
+} from "../../../lib/format";
 import { openIn } from "../../../lib/open-in";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../(admin)/components/confirm-modal";

@@ -38,6 +38,7 @@ import {
   isProposalUndecided,
   type ProposalStatusValue,
 } from "@synap-core/types/proposals/attention";
+import { isUuid } from "@synap-core/types/property-render";
 import type { ProviderConnectView } from "../../../_lib/connect/provider-connect-model";
 import { safeReturnTo } from "../../../../lib/safe-return-to";
 
@@ -66,8 +67,6 @@ function one(source: ParamSource, key: string): string | null {
   const text = value?.trim();
   return text ? text : null;
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The first path segment of every page this console serves (route groups
@@ -126,6 +125,7 @@ export const SERVED_ROOTS: ReadonlySet<string> = new Set([
   "review",
   "safety",
   "security",
+  "sessions",
   "settings",
   "setup",
   "sources",
@@ -165,7 +165,7 @@ export function readLandingParams(source: ParamSource): LandingParams {
   const proposalId = one(source, "proposal");
   const ask =
     sessionId &&
-    UUID.test(sessionId) &&
+    isUuid(sessionId) &&
     expectedLabel &&
     expectedLabel.length <= 500 &&
     askFingerprint &&
@@ -174,9 +174,9 @@ export function readLandingParams(source: ParamSource): LandingParams {
       : null;
   return {
     service: service && service.length <= 200 ? service : null,
-    askId: sessionId && UUID.test(sessionId) ? sessionId : null,
+    askId: sessionId && isUuid(sessionId) ? sessionId : null,
     ask,
-    proposalId: proposalId && UUID.test(proposalId) ? proposalId : null,
+    proposalId: proposalId && isUuid(proposalId) ? proposalId : null,
     returnTo: safeReturnPath(one(source, "return")),
   };
 }

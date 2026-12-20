@@ -32,8 +32,7 @@ export function openSignInTab(open: OpenTab): SignInTab | null {
 }
 
 export type PointedSignIn =
-  | { ok: true; link: string; blocked: boolean }
-  | { ok: false };
+  { ok: true; link: string; blocked: boolean } | { ok: false };
 
 /**
  * Point the tab at the pod's sign-in link. A link that is not a web address is

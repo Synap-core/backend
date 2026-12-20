@@ -148,9 +148,10 @@ export function categoryLabel(category: KeyCategory): string {
     case "agent":
       return resolveObjectNoun("agent");
     default:
-      return createT(ambientCatalogLocale(), KEYS_CATALOGS)(
-        `category.${category}` as const
-      );
+      return createT(
+        ambientCatalogLocale(),
+        KEYS_CATALOGS
+      )(`category.${category}` as const);
   }
 }
 

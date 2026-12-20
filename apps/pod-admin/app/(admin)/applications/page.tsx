@@ -240,9 +240,8 @@ function ApplicationsInner() {
           )}
           {!loading && !allFailed && failed.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 px-1 pt-3 text-[12px] text-status-down">
-              Couldn&apos;t load{" "}
-              {failed.map(([v]) => viaLabel(v)).join(" or ")} apps, so they are
-              missing here.
+              Couldn&apos;t load {failed.map(([v]) => viaLabel(v)).join(" or ")}{" "}
+              apps, so they are missing here.
               <Button
                 size="sm"
                 variant="light"
