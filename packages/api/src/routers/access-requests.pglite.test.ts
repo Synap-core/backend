@@ -1215,6 +1215,41 @@ describe("one limit per AI (founder decision 5): on a folded pod, Allow widens O
     ).toContain(held.mac);
   });
 
+  it("setting an AI's access writes its pending key too: approved later, it holds the preset, never more", async () => {
+    const w = await world();
+    // A second key waiting for an approval (switched off), granted wider.
+    const pending = await addKey(w.agent, "claude-code@Mac (pending)");
+    await grant(pending, w.agent, [
+      "entity.read",
+      "entity.create",
+      "document.update",
+    ]);
+    await h.client!.query(
+      `update api_keys set is_active = false where id = $1`,
+      [pending]
+    );
+    const res = await as(OWNER).change({
+      holder: { kind: "agent", id: w.agent },
+      change: {
+        kind: "grants",
+        grants: [{ permissions: ["entity.read", "entity.create"] }],
+      },
+    });
+    expect(res.status).toBe("applied");
+    expect((await livePerms(pending)).sort()).toEqual([
+      "entity.create",
+      "entity.read",
+    ]);
+    // The approval comes: the key is live, and the AI (judged at the
+    // release) reads what the person chose, not the key's old grant.
+    await h.client!.query(
+      `update api_keys set is_active = true where id = $1`,
+      [pending]
+    );
+    expect((await gate(w.agent, "document", "update")).verdict).toBe("deny");
+    expect((await gate(w.agent, "entity", "create")).verdict).not.toBe("deny");
+  });
+
   it("an AI with no working key has no grant to set: refused, nothing written", async () => {
     const lone = `agent-${randomUUID()}`;
     await addUser(lone, {
