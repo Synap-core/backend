@@ -460,7 +460,11 @@ describe("N — a narrowed Synap AI is never widened by its default reach (one l
     const create = await gate(agentUserId, "entity", "create");
     expect(create.limit.source).toBe("grant");
     expect(create.verdict).not.toBe("deny");
-    expect((await gate(agentUserId, "entity", "delete")).verdict).toBe("deny");
+    // Normal holds the soft delete (it proposes); an act the preset leaves out is refused.
+    expect((await gate(agentUserId, "entity", "delete")).verdict).not.toBe(
+      "deny"
+    );
+    expect((await gate(agentUserId, "entity", "merge")).verdict).toBe("deny");
     const mark = await readAgentLimitFold(h.db as Db);
     expect(mark?.judged).toContain(agentUserId);
     expect(mark?.heldByCapabilities).not.toContain(agentUserId);
