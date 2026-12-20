@@ -292,6 +292,8 @@ describe("a coordination post — the stamp", () => {
       to: { sessionId: b.id },
       refs: [{ kind: "session", id: a.id }],
       hop: 0,
+      // No cause: the post is its own conversation root.
+      rootId: res.messageId,
       wake: true,
     });
   });
@@ -922,6 +924,7 @@ describe("the loop guards: one root, one fresh cap, one lock", () => {
     // same old message, so an ancestors-only count stays at 2 forever.
     const wakes: unknown[] = [wakeOf(ask!), wakeOf(answer!)];
     let last: Json = answer!;
+    const stale: string[] = [];
     for (let i = 0; i < 8; i++) {
       await ageOut();
       last = await post({
@@ -930,6 +933,7 @@ describe("the loop guards: one root, one fresh cap, one lock", () => {
         content: `stale ${i}`,
       });
       wakes.push(wakeOf(last));
+      stale.push(String(last.messageId));
     }
     expect(wakes).toEqual([
       true, // ask
@@ -949,7 +953,8 @@ describe("the loop guards: one root, one fresh cap, one lock", () => {
     });
     // Every post shares the root: the first message's own id.
     const roots = await q<{ root: string }>(
-      `select distinct metadata->'sessionPost'->>'rootId' as root from messages where metadata->'sessionPost' is not null`
+      `select distinct metadata->'sessionPost'->>'rootId' as root from messages where id = any($1::uuid[])`,
+      [[ask!.messageId, answer!.messageId, ...stale]]
     );
     expect(roots.rows.map((r) => r.root)).toEqual([ask!.messageId]);
   });
@@ -1011,7 +1016,8 @@ describe("the loop guards: one root, one fresh cap, one lock", () => {
     expect(posts.map(wakeOf)).toEqual([...Array(8).fill(true), false]);
     expect(posts[8]!.sessionPost).toMatchObject({ wakeHeld: "chain_limit" });
     const roots = await q<{ root: string }>(
-      `select distinct metadata->'sessionPost'->>'rootId' as root from messages where metadata->'sessionPost' is not null`
+      `select distinct metadata->'sessionPost'->>'rootId' as root from messages where id = any($1::uuid[])`,
+      [posts.map((p) => p.messageId)]
     );
     expect(roots.rows.map((r) => r.root)).toEqual([posts[0]!.messageId]);
   });
@@ -1075,7 +1081,8 @@ describe("the loop guards: one root, one fresh cap, one lock", () => {
     const held = [x, y].find((r) => !wakeOf(r))!;
     expect(held.sessionPost).toMatchObject({ wakeHeld: "chain_limit" });
     const total = await q<{ n: number }>(
-      `select count(*)::int as n from messages where metadata->'sessionPost'->>'wake' = 'true'`
+      `select count(*)::int as n from messages where metadata->'sessionPost'->>'rootId' = $1 and metadata->'sessionPost'->>'wake' = 'true'`,
+      [seven[0]!.messageId]
     );
     expect(total.rows[0]!.n).toBe(8);
   });
