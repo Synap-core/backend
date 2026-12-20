@@ -81,7 +81,7 @@
 import type { CatalogPlacement } from "../installations/request-installation.js";
 import type { InstalledRecipes } from "../host-jobs/hosted-verbs.js";
 import { listIntentRows, type IntentRow } from "./intent-registry.js";
-import { intentText, rankIntentRows } from "./intent-ranking.js";
+import { catalogRowsServingIntent, rankIntentRows } from "./intent-ranking.js";
 
 import {
   rankByTerms,
@@ -437,30 +437,6 @@ function marketplaceSlugFor(
 }
 
 /**
- * Does this catalog row serve the intent? FIRST by what it declares
- * (`provides`, the fact: media-transcribe provides `transcribe_media`), then,
- * for a row that declares nothing, by its words: catalog search is per word,
- * so "post" alone hits unrelated packages, and a row is kept only when its
- * slug, name, or description contains the raw slug or the full spaced phrase.
- * Fields are not joined. No survivor means `matches: []`, never the loose hits.
- */
-function marketplaceEntryServesIntent(
-  entry: { slug: string; name: string; description: string | null },
-  slug: string,
-  declared: ReadonlySet<string>
-): boolean {
-  if (declared.has(slug)) return true;
-  const needles = [...new Set([slug, intentText(slug)])]
-    .map((needle) => needle.toLowerCase())
-    .filter((needle) => needle.length > 0);
-  if (needles.length === 0) return false;
-  return [entry.slug, entry.name, entry.description ?? ""].some((field) => {
-    const haystack = field.toLowerCase();
-    return needles.some((needle) => haystack.includes(needle));
-  });
-}
-
-/**
  * Catalog-cache read. A throw becomes `error` and does not fail the find —
  * the intent matches are already on the result.
  */
@@ -482,22 +458,12 @@ async function lookupMarketplace(
     // never "transcribe media"). The official catalog is a few dozen
     // capability rows; filtering them in memory is the whole cost.
     const entries = await queryCatalogCache({ kind: "capability" });
-    const serving = entries
-      .map((entry) => ({
-        entry,
-        // The ONE reader of a cached definition's `provides` (the gap
-        // installer's); a definition that declares none is a word match only.
-        declared: new Set(declaredProvides(entry) ?? []),
-      }))
-      .filter(({ entry, declared }) =>
-        marketplaceEntryServesIntent(entry, slug, declared)
-      )
-      // A declared provider first: the fact outranks a word match.
-      .sort(
-        (a, b) => Number(b.declared.has(slug)) - Number(a.declared.has(slug))
-      );
+    // The ONE reader of a cached definition's `provides` (the gap
+    // installer's); a definition that declares none is a word match only.
+    // A declared provider comes first: the fact outranks a word match.
+    const serving = catalogRowsServingIntent(entries, slug, declaredProvides);
     const matches = await Promise.all(
-      serving.map(async ({ entry }) => ({
+      serving.map(async (entry) => ({
         slug: entry.slug,
         name: entry.name,
         description: entry.description,

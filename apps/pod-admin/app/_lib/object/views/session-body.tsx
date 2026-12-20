@@ -22,7 +22,9 @@
  *     and its plan is the confirm's impact preview; `replace`
  *     (revert-then-rerun) stays in the app.
  *   • Revert — undo what this session applied. Secondary: in the danger zone.
- * The Intake Room (`?view=room`) is the app's; links to it keep bouncing.
+ * A door asking for the session's room (`?view=room`, `objectDoorExit`)
+ * opens its room beside the session on arrival (`RoomSection`'s
+ * `openOnArrival`, `useOpenBesideOnArrival`).
  *
  * Layout A (founder, 2026-10-28): the body at a document's width with a rail
  * beside it, in both frames (`ObjectPage`'s `rail`). The main column, top →
@@ -120,11 +122,9 @@ import {
   criterionRows,
   deliverableRows,
   draftSummary,
-  fillsOutputLabel,
   madeSection,
   outputLanes,
   holdsRun,
-  lineageRow,
   sessionChildren,
   sessionParent,
   railGradedKeys,
@@ -145,6 +145,8 @@ import {
   primaryMoveFilled,
 } from "../session-status";
 import { objectViewsT } from "./copy";
+import { BranchLevel } from "./session-branches";
+import { branchInput } from "../session-branches";
 import {
   RUN_LINE_REFETCH_MS,
   SessionRunSection,
@@ -156,8 +158,14 @@ import {
   CriterionGrade,
   NeedsYouSection,
   ProposedChangesSection,
+  useSessionAsksWait,
 } from "./session-needs-you";
-import { BesideFirstLink, useOpenBesideFirst } from "../../beside/beside-door";
+import {
+  BesideFirstLink,
+  ObjectPageLink,
+  useOpenBesideFirst,
+  useOpenBesideOnArrival,
+} from "../../beside/beside-door";
 import { HandBackCard, useSessionHandBack } from "./hand-back-card";
 import { firstMadePage, MadePage, MadeRow } from "./session-made";
 import { useWorkRead, WorkSection } from "./work-section";
@@ -214,7 +222,16 @@ const MOVE_ICON: Record<SessionMoveKey, LucideIcon> = {
   cancel: Ban,
 };
 
-export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
+export function SessionBody({
+  id,
+  frame,
+  openRoom = false,
+}: {
+  id: string;
+  frame: ObjectFrame;
+  /** The page was asked for its room (`?view=room`): open it beside on arrival. */
+  openRoom?: boolean;
+}) {
   const router = useRouter();
   const t = objectViewsT();
   const utils = trpc.useUtils();
@@ -231,6 +248,10 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           : false,
     }
   );
+  // The branches' first level starts WITH the packet, not after it: the
+  // Sub-sessions section reads the same key (`branchInput`), so it finds the
+  // answer (and each row's agent) already there.
+  trpc.focusSessions.browse.useQuery(branchInput(id, false), { retry: false });
   const report = trpc.focusSessions.document.useQuery(
     { sessionId: id },
     { enabled: Boolean(query.data), retry: false }
@@ -309,6 +330,8 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
     id,
     query.data?.viewerRole === "owner"
   );
+  // Only the owner is asked (Needs you is the owner's): the same read.
+  const asksWait = useSessionAsksWait(id, query.data?.viewerRole === "owner");
 
   useReauthOnUnauthorized(
     query.error,
@@ -464,12 +487,13 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             // next move (Who runs it), reviewing an import run's items is,
             // or an open change's Approve is, so the status move steps back.
             variant={
-              !reviewButton &&
               !homeLeads &&
               primaryMoveFilled({
                 runIsTheNextMove,
                 changeOpen: proposed.open,
                 handBackOpen,
+                reviewIsTheNextMove: !!reviewButton,
+                askWaits: owner && asksWait,
               })
                 ? "solid"
                 : "flat"
@@ -760,6 +784,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           room={room}
           name={channel.data?.channel.title?.trim() || null}
           onRetry={() => void query.refetch()}
+          openOnArrival={openRoom}
         />
         {[...moves.errors, rerunPreview.error, rerun.error, revert.error].map(
           (err, i) =>
@@ -1103,15 +1128,20 @@ export function RoomSection({
   room,
   name,
   onRetry,
+  openOnArrival = false,
 }: {
   room: SessionRoom;
   name: string | null;
   onRetry: () => void;
+  /** The page was asked for its room (`?view=room`): open it on arrival. */
+  openOnArrival?: boolean;
 }) {
   const openBesideFirst = useOpenBesideFirst();
-  if (room.state === "none") return null;
-  const channelId = room.channelId;
+  const channelId = room.state === "none" ? null : room.channelId;
   const href = channelId ? objectPage("channel", channelId) : null;
+  // Asked for on arrival: beside first, as the "Open room" door below.
+  useOpenBesideOnArrival(openOnArrival, "channel", channelId, href);
+  if (room.state === "none") return null;
   const RoomIcon = kindIcon("channel");
   const label = name ?? resolveObjectNoun("channel");
   // Side panel first: beside the session, else its page.
@@ -1182,15 +1212,13 @@ export function RoomSection({
   );
 }
 
-/** The most children "Show all" reads in one page (`browse`'s ceiling). */
-const CHILDREN_PAGE = 100;
-
 /**
- * The sessions this one spawned, each a door to its page with its status
- * mark. The packet carries the first few and the exact total; "Show all N"
- * reads the rest through `focusSessions.browse` (`parentSessionId`, every
- * kind, lens and status: the population the total counts). OMITTED when it
- * spawned nothing; a failed read says so, with a retry.
+ * The sessions this one spawned, as a tree: each row a door to its page with
+ * its status mark and the agent that opened it, and able to disclose its own
+ * sub-sessions (`BranchLevel`, `focusSessions.browse` per level). The first
+ * level is the packet's first few and the exact total; "Show all N" reads the
+ * rest. OMITTED when it spawned nothing; a failed read says so, with a retry.
+ * "Open all branches" leads to the Sessions page rooted here.
  */
 function SubSessionsSection({
   sessionId,
@@ -1207,18 +1235,6 @@ function SubSessionsSection({
   onRetry: () => void;
 }) {
   const t = objectViewsT();
-  const [all, setAll] = useState(false);
-  const more = view.state === "ok" && view.total > view.rows.length;
-  const rest = trpc.focusSessions.browse.useQuery(
-    {
-      parentSessionId: sessionId,
-      kind: "all",
-      lens: "all",
-      status: "all",
-      limit: CHILDREN_PAGE,
-    },
-    { enabled: all && more, retry: false }
-  );
   if (view.state === "none") return null;
   const title = t("session.subSessions.title");
   if (view.state === "failed") {
@@ -1231,73 +1247,26 @@ function SubSessionsSection({
       </SectionCard>
     );
   }
-  // `browse` rows carry no edge: a lane's output comes from the packet's rows.
-  const packetRow = new Map(
-    view.state === "ok" ? view.rows.map((r) => [r.id, r]) : []
-  );
-  const rows: LineageRow[] =
-    all && rest.data
-      ? rest.data.items.map((row) =>
-          lineageRow({
-            id: row.id,
-            title: resolveSessionTitle(row),
-            status: row.status,
-            forOutput: packetRow.get(row.id)?.forOutput ?? null,
-            forOutputLabel: packetRow.get(row.id)?.forOutputLabel ?? null,
-          })
-        )
-      : view.rows;
   return (
-    <SectionCard variant="flat" title={title} count={view.total}>
-      <ul className="flex flex-col">
-        {rows.map((row) => {
-          const href = hrefFor(row.id);
-          const fills = fillsOutputLabel(row, deliverables);
-          return (
-            <li
-              key={row.key}
-              className="flex flex-wrap items-center gap-2 border-b border-foreground/[0.05] py-2 last:border-b-0"
-            >
-              {row.mark && (
-                <StatusPill kind={row.mark.kind} label={row.mark.label} />
-              )}
-              {href ? (
-                <Link
-                  href={href}
-                  className="min-w-0 flex-1 break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  {row.title}
-                </Link>
-              ) : (
-                <span className="min-w-0 flex-1 break-words text-[13px] text-foreground/85">
-                  {row.title}
-                </span>
-              )}
-              {fills && (
-                <span className="shrink-0 text-[12px] text-foreground/65">
-                  {t("session.subSessions.fills", { output: fills })}
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {all && rest.error && (
-        <ResourceRowError
-          message={t("session.subSessions.restFailed")}
-          onRetry={() => void rest.refetch()}
-        />
-      )}
-      {more && !(all && rest.data) && !(all && rest.error) && (
-        <button
-          type="button"
-          onClick={() => setAll(true)}
-          disabled={rest.isFetching}
+    <SectionCard
+      variant="flat"
+      title={title}
+      count={view.total}
+      actions={
+        <Link
+          href={`/sessions?root=${encodeURIComponent(sessionId)}`}
           className={DOOR}
         >
-          {t("session.subSessions.showAll", { n: view.total })}
-        </button>
-      )}
+          {t("session.branches.open")}
+        </Link>
+      }
+    >
+      <BranchLevel
+        parentId={sessionId}
+        hrefFor={hrefFor}
+        seed={{ rows: view.rows, total: view.total }}
+        deliverables={deliverables}
+      />
     </SectionCard>
   );
 }
@@ -1421,12 +1390,12 @@ function DeliverableLabel({ row }: { row: DeliverableRow }) {
     const href = objectPage(door.kind, door.id);
     if (href) {
       return (
-        <Link
+        <ObjectPageLink
           href={href}
           className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {row.label}
-        </Link>
+        </ObjectPageLink>
       );
     }
   }

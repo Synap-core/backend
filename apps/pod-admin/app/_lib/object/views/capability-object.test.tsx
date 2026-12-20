@@ -539,9 +539,7 @@ describe("a capability whose provider account is not connected", () => {
     };
     const html = render();
     expect(html).toContain('data-provider-connect="no_broker"');
-    expect(text(html)).toContain(
-      "No connection broker is configured on this pod."
-    );
+    expect(text(html)).toContain("Accounts can’t be connected here yet.");
     expect(html).not.toContain("data-connect-provider");
   });
 

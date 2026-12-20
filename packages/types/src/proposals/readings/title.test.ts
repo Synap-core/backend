@@ -259,6 +259,43 @@ describe("the heading names the object once", () => {
   });
 });
 
+describe("a package install names the package it installs (finding bc420849)", () => {
+  /** The row `market.install` files for an agent (`marketplace-install.ts`). */
+  const installRow = {
+    targetType: "capability",
+    targetId: "market:renderer-bundle:synap-renderers",
+    targetName: null,
+    proposalType: "capability.install",
+  };
+
+  it("a renderer pack reads as one, by its slug, never 'Install Tool'", () => {
+    const h = proposalHeading(installRow, {
+      slug: "synap-renderers",
+      kind: "renderer-bundle",
+      version: "h-63d10edd06dd",
+      installReach: "pod",
+    });
+    expect(h.heading).toBe('Install Renderer pack "synap-renderers"');
+    expect(h.title).toBe('Install "synap-renderers"');
+    expect(h.heading).not.toMatch(/Tool/);
+  });
+
+  it("a catalog package reads its kind and the name the filing door stored", () => {
+    // The stored `data.targetName` reaches the reader as the request's
+    // `targetName` (`buildRequestFromProposal`).
+    const h = proposalHeading(
+      {
+        ...installRow,
+        targetId: "market:automation:weekly-digest",
+        targetName: "Weekly digest",
+      },
+      { slug: "weekly-digest", kind: "automation", installReach: "workspace" }
+    );
+    expect(h.heading).toBe('Install Automation "Weekly digest"');
+    expect(h.title).toBe('Install "Weekly digest"');
+  });
+});
+
 describe("a lifecycle move names where it goes", () => {
   it('reads `Move "X" to Merged`, in the kind\'s own word for the status', () => {
     const h = proposalHeading(

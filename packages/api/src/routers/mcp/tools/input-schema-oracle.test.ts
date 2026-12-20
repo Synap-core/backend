@@ -39,6 +39,9 @@ const BRIEF_READ =
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
+const NEEDS_YOU_PAGING =
+  "synap_needs_you pages one fold (fold, offset, detail: lean; findings 40df8ee6, c918009d), after the manifest was frozen";
+
 const HOME_ANY_SURFACE =
   "a Home is any surface: synap_set_start_page takes a document (`documentId`) and names a space OR a project (`projectId`), so `workspaceId` is optional, after the manifest was frozen";
 
@@ -115,10 +118,28 @@ const DOCUMENT_AT =
 const RELAY_ANY_OWNER =
   "synap_relay_answer relays a pod question from any owner agent, named by its id or `Q-<id8>` (plan b4e8769a A8, backend#2027), after the manifest was frozen";
 
+const ROUND_TWO =
+  "round 2 of the wave 2 dogfood (18 Dec 2026): a relations read may include the links let go (`includeReleased`), and a blocker removal says why (`removeBlockedByReason`), after the manifest was frozen";
+
 const RELEASE_ON_PR =
   "a session blocker can be released by a PR's merge (`<id>:pr:<owner/name>#<n>`; wave One wake door, D6a), after the manifest was frozen";
 
+const REPLY_WAKES_ASKER =
+  "a reply wakes the session that asked (finding 1c64219e, plan ee2121e6 A): SESSION_POST_INTENTS gains `reply`, the default with a `cause`, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_post_message.properties.intent.enum": REPLY_WAKES_ASKER,
+  "synap_post_message.properties.intent.description": REPLY_WAKES_ASKER,
+  ...Object.fromEntries(
+    [
+      "synap_needs_you.properties.fold",
+      "synap_needs_you.properties.offset",
+      "synap_needs_you.properties.detail",
+      "synap_needs_you.properties.limit.description",
+    ].map((p) => [p, NEEDS_YOU_PAGING])
+  ),
+  "synap_get_relations.properties.includeReleased": ROUND_TWO,
+  "synap_update_session.properties.removeBlockedByReason": ROUND_TWO,
   "synap_get_document.properties.at": DOCUMENT_AT,
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
@@ -215,6 +236,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_entities.properties.window": TIME_WINDOW,
   "synap_define_kind.properties.properties.items.properties.temporalRole":
     "a date field's temporal role is declared through the kind door (backend#1900, time dimension plan 298c8e20), after the manifest was frozen",
+  "synap_define_kind.properties.properties.items.properties.role":
+    "a field's property role (amount, reference, title, identifier, the date roles) is declared through the kind door (founder decision D1, pod session 171ed5f8), after the manifest was frozen",
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026), then document (Look picker slice 3, backend#1890): RENDERER_TARGET_KINDS, after the manifest was frozen",
   // Every door that names an anchor reads ONE list (`ANCHOR_KINDS`): the

@@ -8,7 +8,9 @@
  *   chat.proposals  the viewer reads the ONE channel (`canUserSeeChannel`,
  *                   the read gate of the room), then `proposals.list`
  *                   narrowed to the requests filed from it (`threadId`),
- *                   every visibility predicate of the list still applied;
+ *                   every visibility predicate of the list still applied,
+ *                   each row with no person named by an email
+ *                   (`frameProposalRow`);
  *   chat.slashables the four sources of the `/` menu read together, each on
  *                   its own floor; a source that fails is named, never
  *                   folded into "nothing to launch" (`chatSlashablesAnswer`);
@@ -60,7 +62,7 @@ export async function readChatProposals(
     });
   }
   const { proposalsRouter } = await import("../../routers/proposals.js");
-  return proposalsRouter.createCaller(ctx).list({
+  const answer = await proposalsRouter.createCaller(ctx).list({
     // No space filter: the channel narrows, and the list's visibility
     // predicates floor what the viewer sees of it.
     threadId: p.channelId,
@@ -71,6 +73,51 @@ export async function readChatProposals(
     ),
     offset: 0,
   });
+  return { ...answer, items: answer.items.map(frameProposalRow) };
+}
+
+/**
+ * The people named on a `proposals.list` row (who filed it, the agent, whom
+ * it acts for, who decided it). The list names a person with no display
+ * name by their EMAIL (`displayNameForUser`), which never reaches a frame.
+ */
+const PERSON_NAME_KEYS = [
+  "authorName",
+  "agentActorName",
+  "onBehalfOfName",
+  "approverName",
+] as const;
+
+/** A name a frame may show: a display name, never an email (the card's rule, `proposalCardAnswer`). */
+function frameName(v: unknown): string | undefined {
+  return typeof v === "string" && v.trim() && !v.includes("@") ? v : undefined;
+}
+
+/**
+ * One room request as a frame receives it: the row the room's own chip
+ * reads whole (`InlineMessageProposals` draws its presentation from the
+ * request's data and review), with every person's name that is an email
+ * taken off: absent, as the list says a role it cannot name.
+ */
+export function frameProposalRow<T extends object>(row: T): T {
+  const out: Record<string, unknown> = { ...(row as Record<string, unknown>) };
+  for (const key of PERSON_NAME_KEYS) {
+    if (key in out) {
+      const name = frameName(out[key]);
+      if (name === undefined) delete out[key];
+    }
+  }
+  const principal = out.principal as Record<string, unknown> | undefined;
+  if (principal && "name" in principal && !frameName(principal.name)) {
+    const { name: _email, ...rest } = principal;
+    out.principal = rest;
+  }
+  const review = out.review as Record<string, unknown> | undefined;
+  if (review && "actorName" in review && !frameName(review.actorName)) {
+    const { actorName: _email, ...rest } = review;
+    out.review = rest;
+  }
+  return out as T;
 }
 
 /**

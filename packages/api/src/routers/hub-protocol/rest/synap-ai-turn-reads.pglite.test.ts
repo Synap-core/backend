@@ -686,9 +686,14 @@ describe("the turn's other doors, under the founder's REAL grants", () => {
       setCeiling(["entity.*.read", "entity.*.create", "entity.*.update"], null)
     );
 
-    it("the kinds catalog is refused (its counts would reach space B)", async () => {
-      const body = await refused(await call("GET", "/discover?summary=true"));
-      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    // Founder decision D3 (pod session 171ed5f8): the schema door is admitted
+    // to a fenced grant and the ROUTE narrows what it answers to the space the
+    // grant reaches (`discoverGrantReach`: its kinds, counted over its floor,
+    // never space B's). This probe stubs the route, so it can only show the
+    // door admits; the narrowing is `discover-schema.pglite.test.ts`'s.
+    it("the kinds catalog is admitted; the route narrows it to space A", async () => {
+      const res = await call("GET", "/discover?summary=true");
+      expect(res.status, await res.text()).toBe(200);
     });
 
     it("the provider credentials still ride the turn", async () => {

@@ -93,6 +93,7 @@ import type { PlanStepOutcome } from "../proposals/index.js";
 import { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export * from "./object-kinds.js";
+export * from "./object-tones.js";
 
 /** AI tool name → label, in three moods (`resolveToolLabel`). */
 export * from "./tool-labels.js";
@@ -114,6 +115,9 @@ export * from "./event-family-words.js";
 
 /** Where a grant reaches: "Everywhere in your pod", "Sales and Finance" (`resolvePlaceLabel`). */
 export * from "./place-words.js";
+
+/** What a document's format is called: "Text", "HTML artifact" (`resolveDocumentFormatLabel`). */
+export * from "./document-format-words.js";
 
 /** The MCP OAuth scopes in words (`resolveOAuthScopeLabel`), for consent. */
 export * from "./oauth-scope-words.js";
@@ -1044,6 +1048,11 @@ const OBJECT_NOUN_ROWS = {
   // A card bound to a kind's slot (a renderer binding) is a "Display" (N2).
   // Renderer stays an engine word.
   renderer: "Display",
+  // A renderer BUNDLE as a package (`RENDERER_BUNDLE_KIND`, decision
+  // d69849d3: a pod holds several "packs"): what a `market.install` of one
+  // asks the person to install. Humanized it read "Renderer bundle", and its
+  // install request read "Install Tool" (finding bc420849).
+  "renderer-bundle": "Renderer pack",
   // "Room" is the conversation only; the intake review is a "Review" (DP8,
   // plan appendix e7308ad5).
   room: "Room",
@@ -1138,6 +1147,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   connection: "Accounts",
   profile: "Kinds",
   renderer: "Displays",
+  "renderer-bundle": "Renderer packs",
   room: "Rooms",
   review: "Reviews",
   test_run: "Test runs",
@@ -4614,6 +4624,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
+    "releases-blocker-not-its-own": "Releasing someone else's wait",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",
@@ -4986,6 +4997,7 @@ export const SESSION_POST_INTENT_LABELS = {
   handoff: "Handoff",
   done: "Done",
   fyi: "FYI",
+  reply: "Reply",
 } as const;
 
 /** An intent's words; an unknown intent humanizes rather than leaks. */

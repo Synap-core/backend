@@ -65,6 +65,7 @@ vi.mock("../../../services/focus-sessions/work-graph.js", async (orig) => {
           sessionId: `s${i}`,
           status: "paused",
           hold: { on: "person", reason: "waits" },
+          resumesAt: null,
           resumeDue: false,
           reviewDue: false,
         })),

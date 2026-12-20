@@ -241,7 +241,7 @@ describe("joinedDoors — where a person who just joined goes next", () => {
   it("not signed in, the console door is its sign-in", () => {
     expect(
       joinedDoors({ podUrl: POD, signedIn: false, onPhone: false }).at(-1)
-    ).toEqual({ kind: "console", href: "/login?return=/", signIn: true });
+    ).toEqual({ kind: "console", href: "/login?return=%2F", signIn: true });
   });
 
   it("an app with no https page is not a door; one door per page", () => {

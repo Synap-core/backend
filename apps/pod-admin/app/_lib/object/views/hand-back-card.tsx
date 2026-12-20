@@ -21,7 +21,7 @@
  */
 
 import { useState } from "react";
-import Link from "next/link";
+import { ObjectPageLink } from "../../beside/beside-door";
 import { AskAnswer } from "../../../(admin)/review/_lib/ask-answer";
 import { liveAskSlot } from "../../../(admin)/review/_lib/review-rows";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
@@ -135,9 +135,9 @@ function RefDoor({ item }: { item: HandBackRef }) {
     <span className="flex min-h-6 min-w-0 items-center gap-2">
       <Icon aria-hidden className="h-4 w-4 shrink-0 text-foreground/50" />
       {href ? (
-        <Link href={href} className={DOOR}>
+        <ObjectPageLink href={href} className={DOOR}>
           {name}
-        </Link>
+        </ObjectPageLink>
       ) : (
         <span className="text-[13px] text-foreground/80">{name}</span>
       )}

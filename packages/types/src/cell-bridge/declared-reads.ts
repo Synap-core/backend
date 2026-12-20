@@ -69,6 +69,22 @@ export type CellBridgeDeclaredWrites = CellBridgeDeclaredWrite[];
 /** The most entries one declaration may hold. */
 export const CELL_BRIDGE_DECLARED_MAX = 50;
 
+/**
+ * The most reads a RENDERER BUNDLE's cells declare: the size of the read
+ * ceiling (`CELL_BRIDGE_READ_OPS`), derived, never a literal. A bundle's
+ * declaration is the set of read ops its cells and kit call
+ * (`bundleDeclaredReads`: each op once, each checked against the ceiling),
+ * so it can never hold more than the ceiling does; the 50 of
+ * `CELL_BRIDGE_DECLARED_MAX` bounds a declaration a person or an agent
+ * writes by hand (finding cc552a04: Synap's own bundle reached 62 read ops
+ * and every pod refused it). Only the renderer-bundle install passes it
+ * (`DefineCellInput.bundleReads`), and the frame read door reads a stored
+ * declaration with it (`storedDeclaredReads`): every hand-written one was
+ * already held to 50 when it was written.
+ */
+export const RENDERER_BUNDLE_DECLARED_READS_MAX =
+  Object.keys(CELL_BRIDGE_READ_OPS).length;
+
 /** Machine code of a read the server refuses because it was not declared. */
 export const FRAME_READ_UNDECLARED = "FRAME_READ_UNDECLARED" as const;
 
@@ -80,19 +96,23 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 /**
  * A caller's declared reads, checked against the ceiling: every op in
  * `CELL_BRIDGE_READ_OPS`, every param in that op's list, every value a
- * non-empty string of at most 200 characters (or `"*"`). The first problem
- * is the error; nothing is dropped silently.
+ * non-empty string of at most 200 characters (or `"*"`), and at most `max`
+ * entries (`CELL_BRIDGE_DECLARED_MAX` by default; a renderer bundle's
+ * install passes `RENDERER_BUNDLE_DECLARED_READS_MAX`). The first problem is
+ * the error; nothing is dropped silently.
  */
 export function parseDeclaredReads(
-  raw: unknown
+  raw: unknown,
+  options: { max?: number } = {}
 ): Parsed<CellBridgeDeclaredReads> {
+  const max = options.max ?? CELL_BRIDGE_DECLARED_MAX;
   if (!Array.isArray(raw)) {
     return { ok: false, error: "`reads` must be a list of { op, params? }." };
   }
-  if (raw.length > CELL_BRIDGE_DECLARED_MAX) {
+  if (raw.length > max) {
     return {
       ok: false,
-      error: `\`reads\` holds at most ${CELL_BRIDGE_DECLARED_MAX} entries.`,
+      error: `\`reads\` holds at most ${max} entries.`,
     };
   }
   const out: CellBridgeDeclaredReads = [];
@@ -205,7 +225,12 @@ export function storedDeclaredReads(
   stored: unknown
 ): CellBridgeDeclaredReads | null {
   if (stored === null || stored === undefined) return null;
-  const parsed = parseDeclaredReads(stored);
+  // A stored list is read with the larger cap: a renderer bundle's cells are
+  // stored with up to `RENDERER_BUNDLE_DECLARED_READS_MAX`, and every other
+  // declaration was held to `CELL_BRIDGE_DECLARED_MAX` when it was written.
+  const parsed = parseDeclaredReads(stored, {
+    max: RENDERER_BUNDLE_DECLARED_READS_MAX,
+  });
   return parsed.ok ? parsed.value : [];
 }
 

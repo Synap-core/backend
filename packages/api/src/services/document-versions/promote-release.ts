@@ -122,7 +122,14 @@ async function releaseRefusal(
   );
 }
 
-function normalizeLabel(label: string | null | undefined): string | null {
+/**
+ * A release label as it is kept: trimmed, blank = none, at most
+ * {@link RELEASE_LABEL_MAX} characters (BAD_REQUEST beyond). Shared with the
+ * agent's release proposal door, so a label it files is one this core keeps.
+ */
+export function normalizeReleaseLabel(
+  label: string | null | undefined
+): string | null {
   const trimmed = (label ?? "").trim();
   if (!trimmed) return null;
   if (trimmed.length > RELEASE_LABEL_MAX) {
@@ -144,7 +151,7 @@ export async function promoteDocumentVersion(
   if (input.agentUserId || getActingAgentUserId()) {
     throw new DocumentReleaseError("FORBIDDEN", AGENT_RELEASE_REFUSAL);
   }
-  const label = normalizeLabel(input.label);
+  const label = normalizeReleaseLabel(input.label);
   const doc = await loadEditableDocument(input.userId, input.documentId);
   const refusal = await releaseRefusal(input.userId, doc);
   if (refusal) throw new DocumentReleaseError("FORBIDDEN", refusal);

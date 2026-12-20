@@ -20,7 +20,13 @@
  * the full screen's Side panel comes back to it (`page-window.ts`).
  */
 
-import { Suspense, useCallback, useMemo, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { addToast } from "@heroui/react";
 import { LG_UP, SM_UP, useMediaQuery } from "../../../lib/use-media-query";
@@ -46,7 +52,7 @@ import {
   type BesidePageWindow,
 } from "./beside-frame";
 import { rememberBesideReturn } from "../object/views/page-window";
-import { useBeside } from "./beside-host";
+import { BesideHost, useBeside } from "./beside-host";
 import { CATALOGS } from "./copy";
 import { BesidePanel, type BesidePlacement } from "./beside-panel-view";
 import { useBesideToggle } from "./beside-switch";
@@ -57,6 +63,32 @@ export type { BesidePlacement } from "./beside-panel-view";
  * The panel's slot. `useSearchParams` sits under Suspense (Next renders the
  * page without it until the address is known): nothing shows until then.
  */
+/**
+ * A receiver page (`/open/*`, `/proposal/*`: outside the console shell)
+ * with its beside host and panel: a room one of its doors opens reads
+ * beside it, as in the console. Turning the switch off is offered only to a
+ * reader with the console (`canSwitchOff`): its side nav turns it back on
+ * (the same choice, per person).
+ */
+export function ReceiverBeside({
+  email,
+  canSwitchOff,
+  children,
+}: {
+  email: string | undefined;
+  canSwitchOff: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <BesideHost email={email} canSwitchOff={canSwitchOff}>
+      <div className="flex">
+        <div className="min-w-0 flex-1">{children}</div>
+        <BesideSlot placement="page" />
+      </div>
+    </BesideHost>
+  );
+}
+
 export function BesideSlot({ placement }: { placement: BesidePlacement }) {
   return (
     <Suspense fallback={null}>

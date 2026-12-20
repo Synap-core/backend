@@ -260,19 +260,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/database/src/utils/needs-you-predicate.ts": {
-        "count": 1,
-        "reason": "the page clocks (sessionAgentEventClocks) with no `since`: the exact read of the readers that SHOW the agent's clock value (readSessionAgentWorkAt: the runs feed's lastActivityAt, the liveness card's lastAgentWorkAt), which no constant bound leaves exact. Every compared clock is bounded since wt/alpha-reads (16 Dec 2026): the class reads from the Stopped cutoff (needsYouClassSince), a turn's judgment from its turn's start, and the dead no-start arm is gone (started_at is NOT NULL). The measured cost below is the three sites' before that change, the remaining one is a fraction of it: measure again after the release",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 219585,
-          "meanMs": 79.8,
-          "totalS": 17532.2,
-          "sharePct": 5.916
-        },
-        "reviewBy": "2027-01-15"
-      },
       "packages/jobs/src/workers/hold-resume.ts": {
         "count": 1,
         "reason": "cheap on the founder's pod, kept; readFactRows prRows",

@@ -80,6 +80,7 @@ import {
   listHolds,
   listSubjectMoves,
   proposals,
+  repoState,
   resolveStatusMoveTarget,
   setRunStatus,
   setSessionStatus,
@@ -87,6 +88,7 @@ import {
   waitingResumeWaitsOf,
   type CurrentHold,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import {
   dispatchLifecycleTransition,
   dispatchOwed,
@@ -345,20 +347,45 @@ export async function readFactRows(
             )
           )
       : Promise.resolve([] as Row[]),
+    // A main: the newest snapshot per owner and repo, off its projection
+    // (`repo_state`, 0548: the newest per repo, writer, space and session)
+    // joined to its event by (id, timestamp) after the earliest pause: the
+    // newest of an owner's keys is the owner's newest snapshot, as the log
+    // answers (MEASURED on the founder's pod, 19 Dec 2026, read-only, two
+    // repos over 3 days: the log scan 177-441 ms, the join 0.16 ms).
     mains.length
-      ? db
-          .selectDistinctOn([events.userId, repoOf], select)
-          .from(events)
-          .where(
-            and(
-              eq(events.type, DEV_LOOP_EVENT_TYPES.repoSnapshot),
-              drizzleSql`(${events.userId}, ${repoOf}) in (${tuples(
-                mains.map((m) => [m.user, m.repo])
-              )})`,
-              gt(events.timestamp, earliest(mains))
-            )
-          )
-          .orderBy(events.userId, repoOf, desc(events.timestamp))
+      ? readEvents(
+          {
+            types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
+            since: earliest(mains),
+          },
+          (ev) =>
+            db
+              .selectDistinctOn([repoState.userId, repoState.repo], select)
+              .from(repoState)
+              .innerJoin(
+                ev.from,
+                and(
+                  eq(ev.c.id, repoState.eventId),
+                  eq(ev.c.timestamp, repoState.eventAt)
+                )
+              )
+              .where(
+                and(
+                  ev.where,
+                  drizzleSql`(${repoState.userId}, ${repoState.repo}) in (${tuples(
+                    mains.map((m) => [m.user, m.repo])
+                  )})`,
+                  gt(ev.c.timestamp, earliest(mains))
+                )
+              )
+              .orderBy(
+                repoState.userId,
+                repoState.repo,
+                desc(ev.c.timestamp),
+                desc(ev.c.id)
+              )
+        )
       : Promise.resolve([] as Row[]),
     jobs.length
       ? db
@@ -685,6 +712,13 @@ const SWITCH_CACHE_MS = windowMs("holdResumeSwitchCache");
 
 export interface HoldResumeSwitch {
   off: boolean;
+  /**
+   * Why, as a code a screen words in its own language: `not_asked`;
+   * `too_young` (the metric has no reading before the clean window);
+   * `gap` (a silence longer than the allowed gap); `not_zero` (a reading
+   * in the window was not 0, or could not be measured); `clean` (off).
+   */
+  code: "clean" | "gap" | "not_asked" | "not_zero" | "too_young";
   /** Why, in words (logged when the switch-off was asked and refused). */
   reason: string;
 }
@@ -747,7 +781,11 @@ export async function holdResumeSwitch(
   const asked =
     setting === undefined ? await readHoldResumeEvaluation() : setting;
   if (!holdResumeOffAsked(asked)) {
-    return { off: false, reason: "the switch-off was not asked" };
+    return {
+      off: false,
+      code: "not_asked",
+      reason: "the switch-off was not asked",
+    };
   }
   const since = new Date(now.getTime() - HOLD_RESUME_OFF_CLEAN_DAYS * DAY_MS);
   const maxGapMs = HOLD_RESUME_OFF_MAX_GAP_HOURS * HOUR_MS;
@@ -766,6 +804,7 @@ export async function holdResumeSwitch(
   if (!before) {
     return {
       off: false,
+      code: "too_young",
       reason: `${HOLDS_WITHOUT_WAIT_METRIC} has not been read for ${HOLD_RESUME_OFF_CLEAN_DAYS} days yet`,
     };
   }
@@ -787,6 +826,7 @@ export async function holdResumeSwitch(
     if (times[i]! - times[i - 1]! > maxGapMs) {
       return {
         off: false,
+        code: "gap",
         reason: `${HOLDS_WITHOUT_WAIT_METRIC} was not read for more than ${HOLD_RESUME_OFF_MAX_GAP_HOURS} hours in the last ${HOLD_RESUME_OFF_CLEAN_DAYS} days (a gap is not a 0)`,
       };
     }
@@ -795,11 +835,13 @@ export async function holdResumeSwitch(
   if (notZero > 0) {
     return {
       off: false,
+      code: "not_zero",
       reason: `${notZero} reading(s) of ${HOLDS_WITHOUT_WAIT_METRIC} in ${HOLD_RESUME_OFF_CLEAN_DAYS} days were not 0`,
     };
   }
   return {
     off: true,
+    code: "clean",
     reason: `no paused thing lacked a Wait for ${HOLD_RESUME_OFF_CLEAN_DAYS} days`,
   };
 }

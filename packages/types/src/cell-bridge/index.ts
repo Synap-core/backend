@@ -52,7 +52,8 @@
  *   7. Tokens, when a host hands them in (the `tokens` option of
  *      `wrapHtmlForFrame`, built by `frameTokensCss`): the host's `--synap-*`
  *      values in the reader's theme, as the frame's first style; then the
- *      project's brand (the `brand` option, `frameTokensWithBrand`). A page
+ *      person's theme (the `themeCss` option, `themeFrameCss`); then the
+ *      project's brand (the `brand` option), all by `frameTokensWithBrand`. A page
  *      that draws with the tokens also gets the themed base
  *      (`CELL_FRAME_THEMED_BASE`: the reader's surface, text colour and body
  *      font, at zero specificity so the author's own styles win).
@@ -225,6 +226,7 @@ export {
 export {
   CELL_BRIDGE_ANY_VALUE,
   CELL_BRIDGE_DECLARED_MAX,
+  RENDERER_BUNDLE_DECLARED_READS_MAX,
   CELL_BRIDGE_PUBLISHABLE_READ_OPS,
   FRAME_READ_UNDECLARED,
   cellBridgeOpsNamedIn,
@@ -406,6 +408,12 @@ export {
 } from "./work-graph.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
+  ROOM_SURFACE_CHANNEL_READS,
+  ROOM_SURFACE_OTHER_READS,
+  ROOM_SURFACE_READ_OPS,
+  roomFrameReads,
+} from "./room-surface-reads.js";
+export {
   CELL_BRIDGE_WRITE_REFUSED,
   cellBridgeUnknownOp,
   parseCellBridgeMessage,
@@ -505,6 +513,7 @@ export {
   frameTokensWithBrand,
   parseSurfaceContext,
   surfaceContextInitFields,
+  themeFrameCss,
   type BrandFrameDeclarations,
   type SurfaceContext,
   type SurfaceContextAnchor,

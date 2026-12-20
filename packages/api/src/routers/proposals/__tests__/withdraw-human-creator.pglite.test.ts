@@ -88,6 +88,16 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodReadOnly: vi.fn(async () => false),
 }));
+// The transition's delivery (live finding, wave 3): recorded, so the
+// withdrawal is seen handing its owed move over at once, after its commit.
+const delivered = vi.hoisted(() => [] as string[]);
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchLifecycleTransition: vi.fn(async (id: string) => {
+    delivered.push(id);
+    return true;
+  }),
+}));
 vi.mock("../apply-approval.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitProposalReviewed: vi.fn(),
@@ -182,6 +192,10 @@ describe("proposals.withdraw — the human creator of an agent-less proposal", (
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The outbox's own default (0324): the delivery reads its owed rows by time.
+    await h.client!.exec(
+      "alter table lifecycle_transition_outbox alter column created_at set default now()"
+    );
   });
   beforeEach(async () => {
     await h.client!.exec(
@@ -217,6 +231,19 @@ describe("proposals.withdraw — the human creator of an agent-less proposal", (
       withdraw_reason: null,
       rejection_reason: null,
     });
+  });
+
+  it("the withdrawal's owed transition is delivered at once, after the commit, never left to the sweeper", async () => {
+    const id = await pending({ createdBy: USER });
+    delivered.length = 0;
+    await callerFor(USER).withdraw({ proposalId: id });
+    const { rows: owed } = await q<{ id: string }>(
+      `select transition_id as id from lifecycle_transition_outbox
+        where transition->>'subjectId' = $1 and transition->>'to' = 'withdrawn'`,
+      [id]
+    );
+    expect(owed).toHaveLength(1);
+    expect(delivered).toEqual([owed[0]!.id]);
   });
 
   it("a different user is refused, and the proposal stays pending", async () => {

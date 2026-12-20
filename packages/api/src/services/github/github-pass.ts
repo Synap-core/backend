@@ -33,7 +33,10 @@
 
 import { createLogger } from "@synap-core/core";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
-import type { AgentGithubPushGrant } from "@synap-core/types/preferences/model";
+import {
+  GITHUB_GRANT_MAX_REPOSITORIES,
+  type AgentGithubPushGrant,
+} from "@synap-core/types/preferences/model";
 import {
   and,
   count,
@@ -61,7 +64,8 @@ type Database = typeof db;
 /** The event every pass writes (catalogued: `GITHUB_PASS_MINTED`). */
 export const GITHUB_PASS_MINTED_EVENT_TYPE = "github.pass_minted";
 
-export const GITHUB_GRANT_MAX_REPOSITORIES = 20;
+/** One home: `@synap-core/types/preferences/model` (pod admin reads it too). */
+export { GITHUB_GRANT_MAX_REPOSITORIES };
 
 /** At most this many passes per run (session, epoch) per window (a token lives ≤ 1 h). */
 export const GITHUB_PASSES_PER_RUN_WINDOW = 3;

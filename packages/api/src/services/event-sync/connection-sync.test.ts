@@ -3352,3 +3352,144 @@ describe("a rate limit mid-mail never loses a thread, and holds the connection's
     wait.mockRestore();
   });
 });
+
+/**
+ * Sources dogfood round 3 (live, 19 Dec 2026, Google connection 8848af0b):
+ * mail hit Google's 429 every 30-minute tick before contacts, the quota held
+ * contacts each time, and contacts had not run for nine hours. A 429 that named
+ * no time left the failure with no `retryAt`, so nothing paced the next run.
+ */
+describe("kinds of one connection take turns under a shared quota, and a rate limit paces the next run", () => {
+  const CURSOR = "2026-09-10T00:00:00.000Z";
+  const LIVE_429 = () => ({
+    kind: "error",
+    message: "callProvider failed: provider call failed (status 429)",
+  });
+  const contactsRead = () => callsOf("contacts_list").length;
+
+  beforeEach(async () => {
+    const { detailReadClock } = await import("./declared-sync-kind.js");
+    vi.spyOn(detailReadClock, "wait").mockResolvedValue();
+    h.sync.kinds = { event: { enabled: false } };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+  });
+
+  /** The kind's wait has passed (the scheduler would run it on this tick). */
+  const waitPassed = (kind: string) => {
+    const f = h.state[kind]!.failure as { retryAt?: string } | undefined;
+    if (f?.retryAt) f.retryAt = new Date(Date.now() - 1_000).toISOString();
+  };
+
+  it("mail rate-limited on every tick: contacts, held on the first, read on the next", async () => {
+    // Mail read last before contacts did: on the first tick it goes first.
+    h.state["email.thread"] = {
+      phase: "synced",
+      cursor: CURSOR,
+      recordsSince: null,
+      lastRunAt: "2026-12-19T02:30:00.000Z",
+    };
+    h.state.contact = {
+      phase: "synced",
+      cursor: CURSOR,
+      lastRunAt: "2026-12-19T03:00:00.000Z",
+    };
+    scriptVerbs({ gmail_get_thread: LIVE_429 });
+
+    const first = await runConnectionSync({
+      provider: "google",
+      reason: "cron",
+    });
+    expect(first.connections?.[0]?.kinds.contact).toEqual({
+      skipped: true,
+      reason: "rate_limited",
+    });
+    expect(contactsRead()).toBe(0);
+
+    // Next tick, mail's wait over and still refused: the held kind goes first.
+    waitPassed("email.thread");
+    h.executeCapability.mockClear();
+    const second = await runConnectionSync({
+      provider: "google",
+      reason: "cron",
+    });
+    expect(contactsRead()).toBe(1);
+    expect(second.connections?.[0]?.kinds.contact).toMatchObject({
+      phase: "synced",
+    });
+    expect(h.state["email.thread"]).toMatchObject({
+      phase: "failed",
+      failure: { errorClass: "rate_limited" },
+    });
+  });
+
+  it("a held kind waiting in the steady group goes before a first import", async () => {
+    // Mail has no cursor yet (its first import), contacts are steady: the
+    // first-import group used to run first on every tick.
+    h.state["email.thread"] = {
+      phase: "failed",
+      lastRunAt: "2026-12-19T12:00:00.000Z",
+    };
+    h.state.contact = {
+      phase: "synced",
+      cursor: CURSOR,
+      lastRunAt: "2026-12-19T03:00:00.000Z",
+    };
+    scriptVerbs({ gmail_list_threads: LIVE_429 });
+    await runConnectionSync({ provider: "google", reason: "cron" });
+    expect(contactsRead()).toBe(1);
+    expect(h.state.contact).toMatchObject({ phase: "synced" });
+  });
+
+  it("a 429 that named no time waits 2 min, then 4, 8…, reads fewer at once; a clean run resets both", async () => {
+    h.state["email.thread"] = {
+      phase: "synced",
+      cursor: CURSOR,
+      recordsSince: null,
+    };
+    h.sync.kinds = { event: { enabled: false }, contact: { enabled: false } };
+    scriptVerbs({ gmail_get_thread: LIVE_429 });
+
+    const waitOf = () => {
+      const f = h.state["email.thread"]!.failure as { retryAt?: string };
+      return Date.parse(f.retryAt!) - Date.now();
+    };
+    const expected = [2, 4, 8].map((m) => m * 60_000);
+    const widths = [2, 1, 1];
+    for (let i = 0; i < expected.length; i += 1) {
+      await runConnectionSync({ provider: "google", reason: "manual" });
+      expect(h.state["email.thread"]).toMatchObject({
+        phase: "failed",
+        failure: { errorClass: "rate_limited", remedy: "rate_limit" },
+        pace: { rateLimitStreak: i + 1, detailConcurrency: widths[i] },
+      });
+      const wait = waitOf();
+      expect(wait).toBeGreaterThan(expected[i]! - 5_000);
+      expect(wait).toBeLessThanOrEqual(expected[i]!);
+    }
+
+    // The scheduler waits until then: a cron tick reads nothing.
+    h.executeCapability.mockClear();
+    const tick = await runConnectionSync({
+      provider: "google",
+      reason: "cron",
+    });
+    expect(tick.connections?.[0]?.kinds["email.thread"]).toEqual({
+      skipped: true,
+      reason: "rate_limited",
+    });
+    expect(h.executeCapability).not.toHaveBeenCalled();
+
+    // The provider answers again: the streak resets, one more read at once.
+    scriptVerbs();
+    await runConnectionSync({ provider: "google", reason: "manual" });
+    expect(h.state["email.thread"]).toMatchObject({
+      phase: "synced",
+      pace: { rateLimitStreak: 0, detailConcurrency: 2 },
+    });
+    expect(h.state["email.thread"]!.failure ?? null).toBeNull();
+  });
+});

@@ -31,8 +31,13 @@
 import { z } from "@hono/zod-openapi";
 import {
   getDb,
+  getRequestGrant,
+  isTemporalRole,
+  PROPERTY_ROLES,
+  propertyRoleOf,
   resolvePropertyLabel,
   resolvePropertyOptions,
+  TEMPORAL_ROLES,
 } from "@synap/database";
 import { listEffectiveRelationTypes } from "../../../utils/relation-types.js";
 
@@ -55,7 +60,18 @@ import {
   resolveProfileIcon,
 } from "../../../utils/profile-presentation.js";
 import { rankProfilesByUsage } from "../../../services/discover/profile-ranking.js";
+import {
+  loadKindLinks,
+  type DiscoverKindLink,
+} from "../../../services/discover/kind-links.js";
 import { PROFILE_ORIGINS } from "@synap/database/schema";
+import {
+  discoverGrantReach,
+  grantBoundsDoor,
+  grantHoldsAction,
+  isFencedGrant,
+  READS,
+} from "../../../access/grant-door-fence.js";
 
 const DiscoverPropertySchema = z.object({
   slug: z.string(),
@@ -88,6 +104,24 @@ const DiscoverPropertySchema = z.object({
     .optional()
     .describe(
       "The stored `uiHints` blob (PropertyUIHints): placeholder, inputType, displayAs, format, includeTime, linkedProfileSlug, helpText, description, readOnly, … Emitted whole rather than cherry-picked — a per-key allowlist is exactly how `displayOrder` and most of this object went missing. Labels and options are NOT read from here; they come from the shared resolvers."
+    ),
+  isLifecycle: z
+    .boolean()
+    .optional()
+    .describe(
+      "`true` = this property IS the kind's lifecycle (its options are the kind's statuses, in order): the same answer as the flow read (`nearestLifecycleLink`). Read it; never guess from a select's name."
+    ),
+  temporalRole: z
+    .enum(TEMPORAL_ROLES)
+    .optional()
+    .describe(
+      "When this DATE property says the kind's records happen: `at`, `start`, `end` or `due` (the nearest declaration in the kind's hierarchy wins). Absent = no temporal role."
+    ),
+  role: z
+    .enum(PROPERTY_ROLES)
+    .optional()
+    .describe(
+      "What this property MEANS for the kind, declared once per kind (founder decision D1): `at` / `start` / `end` / `due` (= `temporalRole`), `status` (= `isLifecycle`), `amount`, `reference`, `title` or `identifier`. At most one property per role per kind; the nearest declaration in the kind's hierarchy wins. Read a record by its roles; never guess from property names. Absent = no role."
     ),
   fill: z
     .object({
@@ -146,6 +180,11 @@ export function toDiscoverProperty(
       ? (d.uiHints as Record<string, unknown>)
       : undefined;
   const options = resolvePropertyOptions(d);
+  const role = propertyRoleOf({
+    isLifecycle: d.isLifecycle === true,
+    temporalRole: typeof d.temporalRole === "string" ? d.temporalRole : null,
+    semanticRole: typeof d.semanticRole === "string" ? d.semanticRole : null,
+  });
   return {
     slug: String(d.slug),
     displayName: resolvePropertyLabel(d),
@@ -173,6 +212,14 @@ export function toDiscoverProperty(
       ? { displayOrder: d.displayOrder }
       : {}),
     ...(uiHints && Object.keys(uiHints).length > 0 ? { uiHints } : {}),
+    // The work model's declarations on the link (0319, 0477), as
+    // `getEffectiveProperties` resolves them: an app reads a kind's lifecycle
+    // and its dates from here instead of guessing from names.
+    isLifecycle: d.isLifecycle === true,
+    ...(isTemporalRole(d.temporalRole) ? { temporalRole: d.temporalRole } : {}),
+    // The ONE role the property holds, from its three stores (lifecycle,
+    // temporal role, semantic role: `utils/property-role.ts`).
+    ...(role ? { role } : {}),
     ...(fill ? { fill } : {}),
   };
 }
@@ -417,6 +464,34 @@ export const DiscoverProfileSummarySchema = z.object({
   applicableKinds: ApplicableKindsSchema,
 });
 
+/**
+ * One declared link of a kind (`profile_relations`, founder decision D2): which
+ * kind it may link to, by which relation type, in which direction.
+ */
+const DiscoverKindLinkSchema = z.object({
+  relationType: z
+    .string()
+    .describe(
+      "The relation type's slug (one of `relationTypes[].slug`): what `create relation --type` takes."
+    ),
+  direction: z
+    .enum(["outgoing", "incoming"])
+    .describe(
+      "`outgoing` = this kind is the link's source; `incoming` = its target."
+    ),
+  kind: z.string().describe("The kind at the other end (its slug)."),
+  property: z
+    .string()
+    .optional()
+    .describe(
+      "The source kind's property whose value creates this link, when one backs it."
+    ),
+  cardinality: z
+    .string()
+    .optional()
+    .describe("The declared cardinality (e.g. `many-to-one`), when declared."),
+});
+
 /** Full tier — includes property schemas + create command. */
 const DiscoverProfileSchema = z.object({
   id: z
@@ -442,6 +517,12 @@ const DiscoverProfileSchema = z.object({
   profileKind: ProfileKindSchema.optional(),
   applicableKinds: ApplicableKindsSchema,
   properties: z.array(DiscoverPropertySchema),
+  links: z
+    .array(DiscoverKindLinkSchema)
+    .optional()
+    .describe(
+      "Which kinds this kind may link to, by which relation type, both directions (its declared `profile_relations`, founder decision D2). Only links whose relation type resolves at this lens and whose other kind the caller sees (for a key bounded by a grant: reads). Absent = withheld or unreadable (see `linksError` / `relationTypesWithheld`); [] = none declared."
+    ),
   schemaUnavailable: z
     .object({
       reason: z.literal("slug-resolves-to-another-row"),
@@ -498,12 +579,20 @@ const DiscoverRelationTypeFields = {
   relationTypes: z.array(DiscoverRelationTypeSchema).optional(),
   /** Present INSTEAD of `relationTypes` when the read failed — never an empty list. */
   relationTypesError: z.string().optional(),
+  /**
+   * Present INSTEAD of `relationTypes` (and every kind's `links`) when the
+   * caller's grant does not read the relation vocabulary in this space
+   * (`relation.read` or `relation_def.read`): withheld, never an empty list.
+   */
+  relationTypesWithheld: z.string().optional(),
 };
 
 const DiscoverResponseSchema = z
   .object({
     ...DiscoverRelationTypeFields,
     profiles: z.array(DiscoverProfileSchema),
+    /** Present INSTEAD of every profile's `links` when their read failed. */
+    linksError: z.string().optional(),
     commands: z.record(z.string(), z.string()),
     hint: z.string(),
   })
@@ -525,6 +614,18 @@ export const DiscoverSummaryResponseSchema = z
     hint: z.string(),
   })
   .openapi("DiscoverSummaryResponse");
+
+/**
+ * THE one refusal a key bounded by a grant gets from this door, whatever the
+ * cause: a space its grant does not reach, a space the person cannot read, no
+ * space named and no pod-wide read. Constant text: never the asked id, never
+ * the read's own error (security review S3).
+ */
+export const DISCOVER_GRANT_REFUSAL = {
+  error:
+    "This key's grant does not let it read the schema here. Nothing was read: this is a refusal, not an empty schema. Name a space the grant reaches (`workspaceId`); the person can widen this access in pod admin.",
+  code: "GRANT_SCHEMA_NOT_REACHED",
+} as const;
 
 export function registerDiscoverRoutes(app: HubHono): void {
   registerOpenApi(app, {
@@ -578,6 +679,99 @@ export function registerDiscoverRoutes(app: HubHono): void {
       ? [...new Set(profileSlugs.split(",").map((slug) => slug.trim()))]
       : undefined;
 
+    // ── The grant (founder decision D3) ────────────────────────────────────
+    // A key that reads every kind unbounded gets the whole answer, as before.
+    // Any other fenced key (a pod app pinned to spaces, a kind-limited key)
+    // is answered only what it reads: in the space it names (its spaces
+    // scopes reaching it, plus its pod-wide reads there), or with no space the
+    // base lens (its pod-wide reads only). Never a pod-wide list or count.
+    // Every refusal says the SAME thing (security review S3: no oracle on
+    // whether a space exists or the person belongs to it).
+    const grant = getRequestGrant();
+    const fenced = isFencedGrant(grant);
+    const narrowed = fenced && !grantBoundsDoor(READS("entity"), grant!);
+    let reach: ReturnType<typeof discoverGrantReach> | undefined;
+    if (narrowed) {
+      reach = discoverGrantReach(grant!, workspaceId ?? null);
+      if (!reach.reachesSpace) return c.json(DISCOVER_GRANT_REFUSAL, 403);
+      // A grant never reads past its person: a space they cannot read (left,
+      // never joined) is refused with the SAME answer as one the grant does
+      // not reach, so the refusal tells nothing about the space (S3).
+      if (
+        workspaceId &&
+        !(
+          await getUserAccessibleWorkspaceIds(c.get("userId") as string)
+        ).includes(workspaceId)
+      )
+        return c.json(DISCOVER_GRANT_REFUSAL, 403);
+    }
+    /**
+     * A kind (or role) this caller may be shown. Under a grant, a person's own
+     * kind (`scope: user`) only when the grant names it: `entity.read` reads
+     * the space's kinds, never the person's private ones (review N2).
+     */
+    const kindReadable = (p: {
+      slug: string;
+      profileKind?: string | null;
+      scope?: string | null;
+    }) =>
+      !reach ||
+      ((p.profileKind ?? "kind") === "role"
+        ? reach.roles
+        : reach.kinds === "all"
+          ? p.scope !== "user"
+          : reach.kinds.has(p.slug));
+    /** A kind slug named INSIDE a readable row (a target, a role's kinds). */
+    const slugReadable = (slug: unknown) =>
+      !reach ||
+      (typeof slug === "string" &&
+        (reach.kinds === "all" || reach.kinds.has(slug)));
+    /**
+     * Under a grant, a property never names a kind the grant does not read
+     * (review S1): its target, in the projection, its `uiHints` and its
+     * `constraints`, is dropped instead.
+     */
+    const hideUnreadableTargets = <
+      P extends {
+        targetProfileSlug?: string;
+        uiHints?: Record<string, unknown>;
+        constraints?: Record<string, unknown>;
+      },
+    >(
+      prop: P
+    ): P => {
+      if (!reach) return prop;
+      const out = { ...prop };
+      if (out.targetProfileSlug && !slugReadable(out.targetProfileSlug))
+        delete out.targetProfileSlug;
+      if (
+        out.uiHints?.linkedProfileSlug !== undefined &&
+        !slugReadable(out.uiHints.linkedProfileSlug)
+      ) {
+        const { linkedProfileSlug: _hidden, ...rest } = out.uiHints;
+        out.uiHints = rest;
+      }
+      if (
+        out.constraints?.targetProfileSlug !== undefined &&
+        !slugReadable(out.constraints.targetProfileSlug)
+      ) {
+        const { targetProfileSlug: _hidden, ...rest } = out.constraints;
+        out.constraints = rest;
+      }
+      return out;
+    };
+    /** A role's applicable kinds, under a grant only the ones it reads. */
+    const readableKinds = (kinds: string[] | null | undefined) =>
+      kinds && reach ? kinds.filter(slugReadable) : (kinds ?? null);
+    // The relation vocabulary (and each kind's links): a fenced key needs
+    // `relation.read` or `relation_def.read` (in the space, when narrowed).
+    const relationsReadable = !fenced
+      ? true
+      : reach
+        ? reach.relations
+        : grantHoldsAction(grant!, "relation", "read") ||
+          grantHoldsAction(grant!, "relation_def", "read");
+
     try {
       const caller = await getCaller(c, { userId, workspaceId });
 
@@ -610,25 +804,38 @@ export function registerDiscoverRoutes(app: HubHono): void {
         applicableKinds?: string[] | null;
       }[];
 
-      const selectedProfiles = selectedSlugs
-        ? profiles.filter((profile) => selectedSlugs.includes(profile.slug))
-        : profiles;
+      // Under a grant, only the kinds it reads: everything below (schemas,
+      // counts, fill, links) is computed over this list, never the full one.
+      const selectedProfiles = (
+        selectedSlugs
+          ? profiles.filter((profile) => selectedSlugs.includes(profile.slug))
+          : profiles
+      ).filter(kindReadable);
 
       // Relation vocabulary for this lens. A failed read is surfaced as
       // `relationTypesError`, never folded into an empty list.
-      const relationTypes = await getDb()
-        .then((database) =>
-          listEffectiveRelationTypes(database, workspaceId ?? null)
-        )
-        .then(
-          (types) => ({ relationTypes: types }),
-          (err: unknown) => {
-            logger.error({ err }, "discover: relation types read failed");
-            return {
-              relationTypesError: `Relation types could not be read: ${err instanceof Error ? err.message : String(err)}`,
-            };
+      const relationTypes: {
+        relationTypes?: Awaited<ReturnType<typeof listEffectiveRelationTypes>>;
+        relationTypesError?: string;
+        relationTypesWithheld?: string;
+      } = !relationsReadable
+        ? {
+            relationTypesWithheld:
+              "This key's grant does not read relations in this space (relation.read or relation_def.read): the relation types and each kind's links are withheld.",
           }
-        );
+        : await getDb()
+            .then((database) =>
+              listEffectiveRelationTypes(database, workspaceId ?? null)
+            )
+            .then(
+              (types) => ({ relationTypes: types }),
+              (err: unknown) => {
+                logger.error({ err }, "discover: relation types read failed");
+                return {
+                  relationTypesError: `Relation types could not be read: ${err instanceof Error ? err.message : String(err)}`,
+                };
+              }
+            );
 
       // ── Summary tier: slugs + displayNames + scopes + description + icon +
       // usage (entityCount / lastActivityAt / rank) + origin, no property
@@ -646,7 +853,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
           description: resolveProfileDescription(p),
           icon: resolveProfileIcon(p),
           profileKind: p.profileKind ?? "kind",
-          applicableKinds: p.applicableKinds ?? null,
+          applicableKinds: readableKinds(p.applicableKinds),
         });
         const byName = (
           a: { displayName: string },
@@ -673,6 +880,30 @@ export function registerDiscoverRoutes(app: HubHono): void {
           usageError = "Usage could not be read; rows are in name order.";
         }
 
+        /** Under a grant, an origin never names a space it does not reach. */
+        const reachedOrigin = <
+          O extends {
+            workspaceId?: string;
+            templateId?: string;
+            packageSlug?: string;
+          },
+        >(
+          origin: O
+        ): O => {
+          if (
+            !reach ||
+            !origin?.workspaceId ||
+            origin.workspaceId === workspaceId
+          )
+            return origin;
+          const {
+            workspaceId: _ws,
+            templateId: _t,
+            packageSlug: _p,
+            ...rest
+          } = origin;
+          return rest as O;
+        };
         const summaryProfiles = ranking
           ? ranking.ranked.map((r) => ({
               ...baseRow(r.profile as (typeof selectedProfiles)[number]),
@@ -680,7 +911,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
               // Compact: omitted when the kind has no activity at all.
               ...(r.lastActivityAt ? { lastActivityAt: r.lastActivityAt } : {}),
               rank: r.rank,
-              origin: r.origin,
+              origin: reachedOrigin(r.origin),
             }))
           : selectedProfiles.map(baseRow);
         if (!ranking || sort === "name") summaryProfiles.sort(byName);
@@ -691,7 +922,17 @@ export function registerDiscoverRoutes(app: HubHono): void {
           ...(!ranking
             ? { usageError }
             : query.data.groups === "origin"
-              ? { groups: ranking.groups }
+              ? {
+                  // Under a grant, never a group naming a space it does not
+                  // reach (review N1).
+                  groups: reach
+                    ? ranking.groups.filter(
+                        (g) =>
+                          !g.key.startsWith("workspace:") ||
+                          g.key === `workspace:${workspaceId}`
+                      )
+                    : ranking.groups,
+                }
               : {}),
           ...relationTypes,
           commands: {
@@ -731,7 +972,11 @@ export function registerDiscoverRoutes(app: HubHono): void {
       // carry no `fill` key at all — unmeasured, never a fabricated zero.
       const fillByProfileId = new Map<string, ProfileFill>();
       if (wantsFill) {
-        const accessible = await getUserAccessibleWorkspaceIds(userId);
+        // The AUTHENTICATED owner, as the usage read below, never the query's
+        // legacy `userId` (security review B2: a key could otherwise measure
+        // another user's floor and spaces).
+        const authUserId = c.get("userId") as string;
+        const accessible = await getUserAccessibleWorkspaceIds(authUserId);
         const lens = workspaceId
           ? accessible.filter((id) => id === workspaceId)
           : accessible;
@@ -741,7 +986,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
               fillByProfileId.set(
                 p.id,
                 await loadProfileFill({
-                  userId,
+                  userId: authUserId,
                   profileId: p.id,
                   ...(workspaceId ? { workspaceId } : {}),
                   workspaceIds: lens,
@@ -757,12 +1002,32 @@ export function registerDiscoverRoutes(app: HubHono): void {
         );
       }
 
+      // Each kind's declared links (founder decision D2), in ONE batched
+      // read. A failed read is `linksError`, never an empty list per kind.
+      // Under a grant: only with the relation vocabulary, and only links whose
+      // other kind it reads (a kind it may not read is never named here).
+      let linksByProfileId: Map<string, DiscoverKindLink[]> | undefined;
+      let linksError: string | undefined;
+      if (relationsReadable) {
+        try {
+          linksByProfileId = await loadKindLinks({
+            userId: c.get("userId") as string,
+            workspaceId: workspaceId ?? null,
+            profileIds: selectedProfiles.map((p) => p.id),
+            ...(reach ? { otherEndReadable: kindReadable } : {}),
+          });
+        } catch (err) {
+          logger.error({ err }, "discover: kind links read failed");
+          linksError = "Links could not be read.";
+        }
+      }
+
       const discoveredProfiles = selectedProfiles.map((p) => {
         const rowSchema = schemaByProfileId.get(p.id);
         const defs =
           rowSchema?.status === "resolved" ? rowSchema.effectiveProperties : [];
         const profileFill = fillByProfileId.get(p.id);
-        const properties = defs.map((d) =>
+        const projected = defs.map((d) =>
           toDiscoverProperty(
             d,
             profileFill
@@ -775,6 +1040,8 @@ export function registerDiscoverRoutes(app: HubHono): void {
               : undefined
           )
         );
+        // Under a grant, never a slug of a kind it does not read (review S1).
+        const properties = projected.map(hideUnreadableTargets);
 
         const propExample =
           properties.length > 0
@@ -795,8 +1062,11 @@ export function registerDiscoverRoutes(app: HubHono): void {
           description: resolveProfileDescription(p),
           icon: resolveProfileIcon(p),
           profileKind: p.profileKind ?? "kind",
-          applicableKinds: p.applicableKinds ?? null,
+          applicableKinds: readableKinds(p.applicableKinds),
           properties,
+          ...(linksByProfileId
+            ? { links: linksByProfileId.get(p.id) ?? [] }
+            : {}),
           ...(rowSchema?.status === "unavailable"
             ? {
                 schemaUnavailable: {
@@ -828,6 +1098,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
 
       return c.json({
         profiles: discoveredProfiles,
+        ...(linksError ? { linksError } : {}),
         ...relationTypes,
         commands: {
           discover: "synap discover --json",
@@ -854,9 +1125,14 @@ export function registerDiscoverRoutes(app: HubHono): void {
       });
     } catch (err) {
       logger.error({ err }, "discover failed");
+      const status = httpStatusForTrpcError(err);
+      // Under a grant, a refusal from the reads (a space the person is not a
+      // member of, a profile not found) is THE refusal: same body.
+      if (reach && (status === 403 || status === 404))
+        return c.json(DISCOVER_GRANT_REFUSAL, 403);
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err)
+        status
       );
     }
   });

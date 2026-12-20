@@ -689,6 +689,57 @@ describe("a request a floor routed", () => {
   });
 });
 
+/* Review 8a3cf0d7 must-fix 1: the object page dropped the bar over a change
+   it could not draw, but its door led here, where Approve and Reject were
+   still offered over nothing. The request's own page keeps the same rule. */
+describe("the request's own page over a change nothing draws", () => {
+  /** An automation's field set to a machine key: no view draws it. */
+  function machineKeySet() {
+    const payload = { properties: { ownerId: ids.AGENT } };
+    return {
+      ...personCreate(null),
+      proposalType: "update",
+      targetName: null,
+      data: { data: payload, changeType: "update", targetType: "entity" },
+      request: {
+        targetType: "entity",
+        targetId: ids.NEW,
+        changeType: "update",
+        data: payload,
+      },
+      review: {
+        changes: [
+          {
+            path: "properties.ownerId",
+            label: "Owner",
+            operation: "update",
+            after: ids.AGENT,
+          },
+        ],
+      },
+    };
+  }
+
+  it("no bar, no Approve: the fields it changes by name, and no door back to itself", () => {
+    state.proposal = machineKeySet();
+    const html = render();
+    expect(html).not.toContain("data-review-decision");
+    expect(presses.has("Approve")).toBe(false);
+    expect(html).toContain("data-empty-change");
+    expect(text(html)).toContain("It changes: Owner");
+    // On its own page, the door would lead here.
+    expect(html).not.toContain("data-empty-change-door");
+  });
+
+  it("anti-vacuity: a change the page draws keeps its bar", () => {
+    state.proposal = personCreate(null);
+    const html = render();
+    expect(html).toContain("data-review-decision");
+    expect(html).not.toContain("data-empty-change");
+    expect(presses.has("Approve")).toBe(true);
+  });
+});
+
 describe("a proposal whose moment passed", () => {
   it("is history: Expired, and no Approve", () => {
     state.proposal = { ...personCreate(null), lifetimeHours: 1 };

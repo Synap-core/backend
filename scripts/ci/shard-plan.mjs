@@ -34,6 +34,8 @@
  * 670-830 s for ~600 s modelled. So the additive model is a ceiling, and its
  * error is largest for the shard holding packages/database (840 s alone): the
  * plan's real balance is read from the CI run, not from `predictedSeconds`.
+ * `predictedSeconds` is a shard job's wall: the modelled load plus
+ * SHARD_SETUP_SECONDS (a constant per shard, so it moves no assignment).
  * Deterministic: same reports, same plan.
  * The repo-root tripwires stay in shard 1 (1 s).
  *
@@ -70,6 +72,20 @@ import { COMMITTED_SHARDS, shardPlanPath } from "../test-ratchet-shards.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 const API_DIR = "packages/api";
+
+/**
+ * What every shard job spends outside its Test step, in seconds: checkout,
+ * the dependency install and turbo build (the "Monorepo layout +
+ * dependencies" step alone is a median 197 s, the build ~148 s of it),
+ * containers, the test-database migrate, the report upload. Measured
+ * 2026-12-19 as job wall minus the Test step, median of 52 shard jobs of 8
+ * main push runs (4-shard runs 50152756670, 50172621914, 50177966962 and
+ * 8-shard runs 50281027382, 50290546956, 50294726739, 50364340596,
+ * 50439093455): 261 s (min 104, a warm cache; max 731). A shard's wall is
+ * this plus its modelled test time, so `predictedSeconds` adds it: without it
+ * the plan promised ~375 s shards that took 1.7-2.8x as long.
+ */
+export const SHARD_SETUP_SECONDS = 261;
 
 export const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b);
@@ -241,7 +257,8 @@ export function buildPlan(runs, { shards, packageDirs, apiRoot }) {
   return {
     shards,
     apiWorkers: W,
-    predictedSeconds: loads.map((l) => Math.round(l)),
+    setupSeconds: SHARD_SETUP_SECONDS,
+    predictedSeconds: loads.map((l) => Math.round(l + SHARD_SETUP_SECONDS)),
     packages,
     packageSeconds,
     api,

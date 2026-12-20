@@ -17,6 +17,7 @@ import {
   en as REQUEST_EN,
   jobNoun,
 } from "../../../_lib/request/copy";
+import { en as SECRET_EN } from "../../../_lib/secret/copy";
 
 const t = createT("en", REQUEST_CATALOGS);
 const GIVE_SESSION = t("secret.giveSession", jobNoun("en"));
@@ -73,6 +74,28 @@ describe("SecretProvide", () => {
     expect(html).toContain("data-secret-none");
     expect(html).toContain(REQUEST_EN["secret.none"]);
     expect(html).not.toContain(GIVE_SESSION);
+  });
+
+  it("an empty vault offers to add a new secret right here (P2 slice 5)", () => {
+    const html = render(SHEET);
+    expect(html).toContain("data-secret-add");
+    expect(html).toContain(SECRET_EN["new.open"]);
+  });
+
+  it("with a saved one picked, Add stays behind Change (one door)", () => {
+    const html = render({
+      ...SHEET,
+      choices: [
+        {
+          ref: "vault://s1",
+          name: "GITHUB_TOKEN",
+          type: "api_key",
+          standingGrant: null,
+        },
+      ],
+      initialRef: "vault://s1",
+    } as SecretSheet);
+    expect(html).not.toContain("data-secret-add");
   });
 
   it("a secret to pick: the verb names how long, and no empty-vault line", () => {

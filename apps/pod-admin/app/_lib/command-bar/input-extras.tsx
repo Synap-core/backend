@@ -7,18 +7,21 @@
  * file holds the file, records, asks the pod and draws the controls.
  *
  * None of these controls is filled: the send button stays the one filled
- * control. The microphone is not drawn until the pod says it can write down
- * a recording (`useVoiceDoor`); when it says it cannot, the setup door is
- * drawn in its place (`voice-setup.tsx`).
+ * control. Each is icon-only, so each is named twice: its `aria-label`, and
+ * the same words in a tooltip (rule ui-composition §10; `ICON_TIP`). The
+ * microphone is not drawn until the pod says it can write down a recording
+ * (`useVoiceDoor`); when it says it cannot, the setup door is drawn in its
+ * place (`voice-setup.tsx`).
  */
 
-import { Button, Spinner } from "@heroui/react";
+import { Button, Spinner, Tooltip } from "@heroui/react";
 import { Mic, Paperclip, Plus, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
 import { podUrl } from "../../../lib/pod-address";
 import { attachmentProblem, type Words } from "./attach-model";
+import { ICON_TIP } from "./command-bar-model";
 import { COMMAND_BAR_CATALOGS } from "./copy";
 import {
   recordingFileName,
@@ -83,19 +86,21 @@ export function AttachControl({
           e.target.value = "";
         }}
       />
-      <Button
-        isIconOnly
-        radius="full"
-        variant="light"
-        size={size}
-        aria-label={t("attach.add")}
-        data-attach-control
-        isDisabled={isDisabled}
-        onPress={() => input.current?.click()}
-        className="shrink-0 text-foreground/70"
-      >
-        <Plus className="h-4 w-4" strokeWidth={2} aria-hidden />
-      </Button>
+      <Tooltip content={t("attach.add")} {...ICON_TIP}>
+        <Button
+          isIconOnly
+          radius="full"
+          variant="light"
+          size={size}
+          aria-label={t("attach.add")}
+          data-attach-control
+          isDisabled={isDisabled}
+          onPress={() => input.current?.click()}
+          className="shrink-0 text-foreground/70"
+        >
+          <Plus className="h-4 w-4" strokeWidth={2} aria-hidden />
+        </Button>
+      </Tooltip>
     </>
   );
 }
@@ -309,40 +314,44 @@ export function VoiceControl({
     ) : null;
   if (voice.phase === "listening") {
     return (
-      <Button
-        isIconOnly
-        radius="full"
-        variant="flat"
-        size={size}
-        aria-label={t("voice.stop")}
-        data-voice-control="stop"
-        onPress={voice.stop}
-        className="shrink-0 text-status-down"
-      >
-        <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
-      </Button>
+      <Tooltip content={t("voice.stop")} {...ICON_TIP}>
+        <Button
+          isIconOnly
+          radius="full"
+          variant="flat"
+          size={size}
+          aria-label={t("voice.stop")}
+          data-voice-control="stop"
+          onPress={voice.stop}
+          className="shrink-0 text-status-down"
+        >
+          <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+        </Button>
+      </Tooltip>
     );
   }
   return (
-    <Button
-      isIconOnly
-      radius="full"
-      variant="light"
-      size={size}
-      aria-label={t("voice.start")}
-      data-voice-control="start"
-      isDisabled={
-        isDisabled || voice.phase === "writing" || voice.phase === "starting"
-      }
-      onPress={voice.start}
-      className="shrink-0 text-foreground/70"
-    >
-      {voice.phase === "writing" ? (
-        <Spinner size="sm" color="current" />
-      ) : (
-        <Mic className="h-4 w-4" strokeWidth={2} aria-hidden />
-      )}
-    </Button>
+    <Tooltip content={t("voice.start")} {...ICON_TIP}>
+      <Button
+        isIconOnly
+        radius="full"
+        variant="light"
+        size={size}
+        aria-label={t("voice.start")}
+        data-voice-control="start"
+        isDisabled={
+          isDisabled || voice.phase === "writing" || voice.phase === "starting"
+        }
+        onPress={voice.start}
+        className="shrink-0 text-foreground/70"
+      >
+        {voice.phase === "writing" ? (
+          <Spinner size="sm" color="current" />
+        ) : (
+          <Mic className="h-4 w-4" strokeWidth={2} aria-hidden />
+        )}
+      </Button>
+    </Tooltip>
   );
 }
 

@@ -31,10 +31,9 @@ import { PresenceDeclined } from "../../_lib/presence/presence-model";
 import { useConfirmTotp } from "../../_lib/presence/use-factor-doors";
 import { en, fr } from "./two-factor-copy";
 import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
+import { signInHref } from "../../../lib/sign-in-href";
 
 const CATALOGS = { en, fr };
-
-const REAUTH_HREF = `/login?refresh=1&return=${encodeURIComponent(`/settings/security#${TWO_FACTOR_ANCHOR}`)}`;
 
 interface Refusal {
   message: string;
@@ -50,7 +49,12 @@ function refusalOf(err: unknown): Refusal {
   };
 }
 
-export function TwoFactorCard() {
+export function TwoFactorCard({
+  returnTo,
+}: {
+  /** Where "Sign in again" brings the person back (`WaysInSection`). */
+  returnTo: string;
+}) {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
   const app = trpc.presence.totp.get.useQuery(undefined, { retry: false });
@@ -267,7 +271,7 @@ export function TwoFactorCard() {
                 {refused.reauth && (
                   <Button
                     as="a"
-                    href={REAUTH_HREF}
+                    href={signInHref(returnTo, { refresh: true })}
                     size="sm"
                     variant="flat"
                     radius="md"

@@ -52,7 +52,11 @@ import { StatusPill } from "../components/status-pill";
 import { useFocusRow } from "../components/use-focus-row";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { FactsGrid } from "../../_lib/object/facts-grid";
-import { formatRelative, formatTimestamp } from "../../../lib/format";
+import {
+  formatRelative,
+  formatTimestamp,
+  readableError,
+} from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import { SourceConfigDrawer } from "./_lib/source-config-drawer";
@@ -501,8 +505,8 @@ function PerWorkspaceGridSection() {
                           <Td>
                             <span className="flex flex-col items-start gap-0.5">
                               <StatusPill
-                                kind={feedStatusKind(row.status)}
-                                label={resolveStatusLabel(row.status)}
+                                kind={feedStatusKind(view.status)}
+                                label={resolveStatusLabel(view.status)}
                               />
                               {/* An error always says why (defect 8). */}
                               {view.remedy && (
@@ -573,7 +577,8 @@ function PerWorkspaceGridSection() {
               },
               onError: (err) =>
                 addToast({
-                  title: `Couldn't remove it: ${err.message}`,
+                  title: "Couldn't remove it",
+                  description: readableError(err.message),
                   color: "danger",
                 }),
             }

@@ -11,6 +11,7 @@ import { chainDepthMetric } from "./chain-depth.js";
 import { deadRulesMetric } from "./dead-rules.js";
 import { neverRanMetric } from "./never-ran.js";
 import { ruleOutcomesMetric } from "./rule-outcomes.js";
+import { unfilteredWebhooksMetric } from "./unfiltered-webhooks.js";
 
 export const REACTION_METRICS: readonly MetricDefinition[] = [
   ruleOutcomesMetric,
@@ -19,4 +20,5 @@ export const REACTION_METRICS: readonly MetricDefinition[] = [
   automationSuccessMetric,
   neverRanMetric,
   aiCapsMetric,
+  unfilteredWebhooksMetric,
 ];

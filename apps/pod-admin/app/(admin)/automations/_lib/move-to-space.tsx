@@ -90,7 +90,7 @@ export function MoveToSpaceSheet({
     onClose();
   };
 
-  async function confirm() {
+  async function moveNow() {
     if (!moving || !to) return;
     setError(null);
     const space = options.find((s) => s.id === to)?.name ?? "";
@@ -120,7 +120,7 @@ export function MoveToSpaceSheet({
     <ConfirmModal
       isOpen={moving !== null}
       onClose={close}
-      onConfirm={() => void confirm()}
+      onConfirm={() => void moveNow()}
       title={t("move.title", { name: moving?.name ?? "" })}
       consequence={<>{t("move.body")}</>}
       confirmLabel={t("move.confirm")}
