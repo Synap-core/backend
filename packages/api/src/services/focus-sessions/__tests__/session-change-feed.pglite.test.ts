@@ -1984,3 +1984,109 @@ describe("a run's end is an owed fact (focus_session.run_ended)", () => {
     expect(await facts(sessionId)).toHaveLength(1);
   });
 });
+
+// Pollers-vs-push plan b14ac588 Q3 (decision D1): an agent a push will wake
+// is never held — the wait reads once and answers `will_wake`. Only on a
+// positive signal: every other caller keeps the long-poll.
+describe("will_wake: the wait is not held when a push reaches the agent", () => {
+  const feed = (sessionId: string, timeoutSeconds: number) =>
+    runWithClientKey(CLIENT_KEY, () =>
+      sessionHandlers.synap_wait_for_answer!({
+        toolName: "synap_wait_for_answer",
+        args: {
+          scope: "conversation",
+          sessionId,
+          events: ["all"],
+          stamp: false,
+          timeoutSeconds,
+        },
+        userId: OWNER,
+        apiKeyScopes: ["mcp.read"],
+        agentUserId: AGENT,
+      } as never)
+    );
+  /** A session THIS conversation started, with the bridge's feed held on it. */
+  async function bridged(opts: { answer?: boolean } = {}) {
+    const s = await seed(opts);
+    await q(
+      `update focus_sessions set metadata = jsonb_build_object('clientKey', $2::text) where id = $1`,
+      [s.sessionId, CLIENT_KEY]
+    );
+    const held = feed(s.sessionId, 2);
+    // The feed's first read has run (it marks the feed held).
+    await new Promise((r) => setTimeout(r, 400));
+    return { ...s, held };
+  }
+  const agentWait = (args: Record<string, unknown>, clientKey = CLIENT_KEY) =>
+    runWithClientKey(clientKey, () => mcpWait(args));
+
+  it("bridge: the agent's own conversation holds the feed bound to this session — answers at once, no answer read away", async () => {
+    const { sessionId, held } = await bridged();
+    const started = Date.now();
+    const res = await agentWait({ sessionId, timeoutSeconds: 30 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(res.status).toBe("will_wake");
+    expect(res.channel).toBe("bridge");
+    expect(res.nextSince).toBeDefined();
+    expect(String(res.next)).toMatch(/END YOUR TURN/);
+    // The events form too.
+    const changes = await agentWait({
+      sessionId,
+      events: ["answer"],
+      timeoutSeconds: 30,
+    });
+    expect(changes.status).toBe("will_wake");
+    await held;
+  });
+
+  it("an answer already there is returned, never hidden behind will_wake", async () => {
+    const { sessionId, held } = await bridged({ answer: true });
+    const res = await agentWait({ sessionId, timeoutSeconds: 30 });
+    expect(res.status).toBe("answered");
+    expect(res.answers).toHaveLength(1);
+    expect(await pickedUpAt(sessionId)).toBeTruthy();
+    await held;
+  });
+
+  it("no positive signal keeps the long-poll: a peek, another conversation, a session the feed is not bound to", async () => {
+    const { sessionId, held } = await bridged();
+    const peek = await agentWait({
+      sessionId,
+      stamp: false,
+      events: ["answer"],
+      timeoutSeconds: 1,
+    });
+    expect(peek.status).toBe("timeout");
+    const elsewhere = await agentWait(
+      { sessionId, timeoutSeconds: 1 },
+      `key:${KEY_ID}|conv:claude-code:another-conversation`
+    );
+    expect(elsewhere.status).toBe("timeout");
+    const { sessionId: unbound } = await seed();
+    const notBound = await agentWait({
+      sessionId: unbound,
+      timeoutSeconds: 1,
+    });
+    expect(notBound.status).toBe("timeout");
+    expect(String(notBound.next)).toMatch(/nothing pushes to you here/);
+    await held;
+  });
+
+  it("dispatch: an agent with a dispatch binding is told will_wake, without a conversation", async () => {
+    const bound = randomUUID();
+    await q(
+      `insert into users (id, email, name, timezone, user_type, agent_type, host_user_id)
+       values ($1, 'd@example.test', 'Routine', 'UTC', 'agent', 'claude-code-routine', null)`,
+      [bound]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, state, metadata, created_at)
+       values (gen_random_uuid(), 'participant', $1, 'tool', gen_random_uuid()::text, 'dispatched_via', 'active', '{}'::jsonb, now())`,
+      [bound]
+    );
+    const { sessionId } = await seed();
+    const res = await mcpWait({ sessionId, timeoutSeconds: 30 }, bound);
+    expect(res.status).toBe("will_wake");
+    expect(res.channel).toBe("dispatch");
+  });
+});
