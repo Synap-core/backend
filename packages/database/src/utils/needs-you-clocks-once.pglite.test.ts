@@ -267,6 +267,14 @@ beforeAll(async () => {
       );
     await ev(BEFORE_SINCE);
     if (both) await ev(30);
+    // A person's proposal, recent: never the agent's clock. On the session
+    // whose only agent event predates `since`, its bounded clocks read none,
+    // so a pass that counted a person's proposal would answer it here.
+    if (!both)
+      await client.query(
+        `insert into proposals (id, session_id, agent_user_id, created_at) values ($1, $2, NULL, $3)`,
+        [randomUUID(), id, ago(20)]
+      );
   }
   await client.exec(`analyze;`);
 }, 60_000);
