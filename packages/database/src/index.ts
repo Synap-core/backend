@@ -423,6 +423,9 @@ export { findUserDefaultWorkspaceId } from "./utils/user-default-workspace.js";
 export {
   ensureGeneralSpace,
   generalSpaceName,
+  GENERAL_SPACE_NAMES,
+  GENERAL_SPACE_TYPE,
+  GENERAL_SPACE_VISIBILITY,
   podHasDomainSpace,
 } from "./utils/ensure-general-space.js";
 export {

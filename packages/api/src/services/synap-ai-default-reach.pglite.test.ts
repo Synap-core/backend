@@ -69,11 +69,18 @@ vi.mock("@synap/events", async (importOriginal) => ({
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { permits, type GrantRequest } from "@synap-core/types/grants";
+import {
+  AI_PRESET_ALWAYS_ASKS,
+  aiDefaultCapabilities,
+  matchGrantRole,
+  permits,
+  type GrantRequest,
+} from "@synap-core/types/grants";
 import { acceptInviteFor } from "../routers/workspaces/accept-invite-for.js";
 import {
   backfillManagedPodSynapAiReach,
   ensureSynapAiKey,
+  grantOwnerSynapAiDefaultReach,
   grantSynapAiDefaultReach,
   resolveSynapAiCeiling,
   SYNAP_AI_DEFAULT_PERMISSIONS,
@@ -323,5 +330,53 @@ describe("B — a managed pod gives every member the default once", () => {
       skipped: "already-ran",
     });
     expect((await ceilingOf(EARLY)).status).toBe("none");
+  });
+});
+
+describe("N — the default reach IS the Normal preset", () => {
+  it("is the AI preset itself, not a second list", () => {
+    expect([...SYNAP_AI_DEFAULT_PERMISSIONS]).toEqual(aiDefaultCapabilities());
+    expect(SYNAP_AI_DEFAULT_PERMISSIONS).toContain("market.search");
+    expect(SYNAP_AI_DEFAULT_PERMISSIONS).toContain("market.install");
+  });
+
+  it("a new AI holds the market verbs by name and the acts that always ask, and never a purge or an approval", async () => {
+    const NORMAL = "human-normal";
+    await addHuman(NORMAL);
+    expect(await grantSynapAiDefaultReach(NORMAL)).toBe("granted");
+    const ceiling = await ceilingOf(NORMAL);
+    const scopes = ceiling.status === "ok" ? ceiling.grant.scopes : [];
+    const held = scopes.flatMap((s) => [...s.permissions]);
+    for (const verb of [
+      "market.search",
+      "market.install",
+      ...Object.keys(AI_PRESET_ALWAYS_ASKS),
+    ])
+      expect(held).toContain(verb);
+    expect(held).not.toContain("*");
+    expect(held).not.toContain("proposal.approve");
+    expect(held.some((p) => p.endsWith(".purge"))).toBe(false);
+    // The stored grant reads back as the AI preset.
+    expect(matchGrantRole({ permissions: held } as never)?.id).toBe(
+      "agent-read-propose"
+    );
+  });
+});
+
+describe("O — the owner's Synap AI is connected when the owner is seeded", () => {
+  it("is open for the owner, keeps a grant already set, and never throws", async () => {
+    const SELF = "human-self-serve-owner";
+    await addHuman(SELF);
+    expect(await synapAiGate(SELF, ISSUER)).toMatchObject({ open: false });
+    expect(await grantOwnerSynapAiDefaultReach(SELF)).toEqual({
+      result: "granted",
+    });
+    expect(await synapAiGate(SELF, ISSUER)).toEqual({ open: true });
+    expect(await grantOwnerSynapAiDefaultReach(SELF)).toEqual({
+      result: "kept",
+    });
+    // A failure is returned, never thrown: the owner row is already written.
+    const out = await grantOwnerSynapAiDefaultReach("no-such-user");
+    expect(out).toHaveProperty("error");
   });
 });
