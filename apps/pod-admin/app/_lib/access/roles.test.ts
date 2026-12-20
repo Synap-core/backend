@@ -209,9 +209,7 @@ describe("who holds a role", () => {
 
   it("names a built-in role plainly (a value match is how it is held); Same access as only for a custom one", () => {
     const standard = roles.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!;
-    expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe(
-      "Normal"
-    );
+    expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe("Normal");
     const writer = roles.find((r) => r.id === "r1")!;
     // Made from it: its name.
     expect(heldRoleLabel(t, roleOfAgent(READ, "a2")!, writer)).toBe(
