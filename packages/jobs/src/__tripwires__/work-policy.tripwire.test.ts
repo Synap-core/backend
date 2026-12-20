@@ -160,7 +160,8 @@ describe("work policy", () => {
     expect(FILES.length).toBeGreaterThan(500);
     expect(scheduled.size).toBeGreaterThan(40);
     expect(sent.get("hold-resume")?.length ?? 0).toBeGreaterThan(0);
-    expect(scheduled.has("hold-resume")).toBe(true);
+    // Its cron is retired (push plan step 7): the waits sweeper sends it.
+    expect(scheduled.has("hold-resume")).toBe(false);
     expect(SCHEDULED_ONLY_QUEUES.has("hold-resume")).toBe(false);
     // The comment strip drops a documented manual trigger, keeps real code.
     const sample = stripComments(

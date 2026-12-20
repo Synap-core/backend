@@ -37,6 +37,7 @@ const h = vi.hoisted(() => ({
   history: [] as Array<{ queue: string; data: unknown; options: unknown }>,
   latest: null as null | { availableSince: string | null; checkedAt: string },
   followUps: [] as Array<Record<string, unknown>>,
+  woken: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -72,6 +73,9 @@ vi.mock("@synap/events", () => ({
   dispatchLifecycleTransition: vi.fn(async () => true),
   emitSideEffects: vi.fn(async () => undefined),
   registerReactor: vi.fn(),
+  wakeQueueWhenNextDue: (...a: unknown[]) => {
+    h.woken.push(a[1] as string);
+  },
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -97,12 +101,16 @@ import {
 } from "@synap/database";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
-import { HOLD_RESUME_SAFETY_LAPSE_DAYS } from "@synap/database";
+import {
+  HOLD_RESUME_SAFETY_LAPSE_DAYS,
+  registerWaitScheduler,
+} from "@synap/database";
 import {
   AI_HOLD_RETRY_AFTER_S,
   HOLD_RESUME_EVALUATION_SETTING,
   HOLD_RESUME_OFF_CLEAN_DAYS,
   HOLDS_WITHOUT_WAIT_METRIC,
+  HOLD_RESUME_QUEUE,
   handleHoldResume,
   holdResumeSwitch,
   registerAiHeldGateRegrader,
@@ -111,16 +119,17 @@ import {
 } from "./hold-resume.js";
 import {
   WAITS_QUEUE,
-  WAITS_SWEEP_MINUTE,
   evaluateWait,
   handleWaits,
   registerWaitEffect,
   regradeGateWaitEffect,
+  scheduleWaitDueJobs,
+  registerWaitsReactor,
   waitsReactor,
   type WaitEffectInput,
   type WaitsJobData,
 } from "./waits.js";
-import { wakeWaits } from "./waits-wake.js";
+import { judgeWaitNow, wakeWaits } from "./waits-wake.js";
 import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -143,6 +152,9 @@ function ddlFor(table: PgTable): string {
   });
   return `create table "${cfg.name}" (${cols.join(", ")});`;
 }
+
+/** A minute the sweeper may run on (it sweeps on every tick now). */
+const WAITS_SWEEP_MINUTE = 7;
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -265,19 +277,52 @@ async function deliver(t: AnyTransitionPayload): Promise<void> {
  * order. Returns what each ONE-WAIT job decided (a fan-out's or a tick's own
  * count is not an outcome).
  */
-async function drain(now = new Date()): Promise<string[]> {
+async function drain(
+  now = new Date(),
+  /** Only this subject's Waits' outcomes are returned (every job still runs). */
+  onlySubject?: string
+): Promise<string[]> {
   const out: string[] = [];
   for (let i = 0; i < 500; i++) {
-    const next = h.sent.findIndex((s) => s.queue === WAITS_QUEUE);
+    // A job delayed to a date still ahead is not run yet (a real queue holds it).
+    const next = h.sent.findIndex(
+      (s) =>
+        s.queue === WAITS_QUEUE &&
+        !(
+          (s.options as { startAfter?: unknown } | null)?.startAfter instanceof
+            Date &&
+          (s.options as { startAfter: Date }).startAfter.getTime() >
+            now.getTime()
+        )
+    );
     if (next < 0) return out;
     const [job] = h.sent.splice(next, 1);
-    const r = await handleWaits(job!.data as WaitsJobData, now);
-    if (typeof r === "string") out.push(r);
+    const data = job!.data as WaitsJobData;
+    const r = await handleWaits(data, now);
+    if (typeof r !== "string") continue;
+    if (onlySubject) {
+      const waitId = "waitId" in data ? data.waitId : undefined;
+      const row = waitId
+        ? (
+            await q<{ subject_id: string }>(
+              `select subject_id from waits where id = $1`,
+              [waitId]
+            )
+          ).rows[0]
+        : undefined;
+      if (row?.subject_id !== onlySubject) continue;
+    }
+    out.push(r);
   }
   throw new Error("drain: the Waits queue never emptied");
 }
 
-/** A tick time whose minute is not the safety net's (a test reads one path). */
+/**
+ * The sweeper now sweeps on EVERY tick (step 7), so a tick also judges the
+ * Waits earlier cases left waiting in this shared database: a test that reads
+ * ONE Wait's outcome asks `drain(now, subject)`. (This keeps a time off the
+ * old sweep minute; harmless now.)
+ */
 function offSweep(d: Date): Date {
   if (d.getUTCMinutes() % 10 === WAITS_SWEEP_MINUTE) {
     d.setUTCMinutes(d.getUTCMinutes() + 1);
@@ -636,14 +681,117 @@ describe("each ref kind fires its Wait through the effect's door", () => {
 
     const now = offSweep(new Date());
     await handleWaits({}, now);
-    expect(await drain(now)).toEqual([]);
+    expect(await drain(now, waiter)).toEqual([]);
     const later = offSweep(new Date(Date.now() + 2 * DAY));
     await handleWaits({}, later);
-    expect(await drain(later)).toEqual(["fired"]);
+    expect(await drain(later, waiter)).toEqual(["fired"]);
     expect(await statusOf(waiter)).toBe("active");
     expect((await movesOf(waiter)).at(-1)!.reason).toBe(
       `Its hold ran until ${new Date(due).toISOString()}.`
     );
+  });
+});
+
+describe("a date hold is ONE wait (hold-resume's duplicate run is retired)", () => {
+  it("resumes exactly once at its time: the Wait fires it, the waitless sweep and a second tick find nothing", async () => {
+    const waiter = await session();
+    const due = at(DAY);
+    await deliver(await pause(waiter, { date: due }));
+    expect(await drain()).toEqual(["waiting"]);
+    const later = new Date(Date.now() + 2 * DAY);
+    await handleWaits({}, later);
+    expect(await drain(later, waiter)).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+    // What the sweeper sends hold-resume: nothing left to do.
+    expect((await handleHoldResume({ waitless: true }, later)).resumed).toBe(0);
+    await handleWaits({}, later);
+    expect(await drain(later, waiter)).toEqual([]);
+    expect(
+      (await movesOf(waiter)).filter((m) => m.from === "paused")
+    ).toHaveLength(1);
+  });
+});
+
+describe("a date Wait has its own job at its time", () => {
+  it("the door schedules ONE delayed job at its date, which fires it at its time with no sweeper tick", async () => {
+    registerWaitScheduler(scheduleWaitDueJobs);
+    try {
+      const waiter = await session();
+      const due = at(DAY);
+      h.sent = [];
+      await deliver(await pause(waiter, { date: due }));
+      expect(await drain()).toEqual(["waiting"]);
+      const delayed = h.sent.filter(
+        (x) =>
+          x.queue === WAITS_QUEUE && (x.data as { why?: string }).why === "due"
+      );
+      expect(delayed).toHaveLength(1);
+      expect(delayed[0]!.options).toMatchObject({
+        startAfter: new Date(due),
+        singletonKey: expect.stringMatching(/^wait:.+:due-at:\d+$/),
+      });
+      // The queue runs it at its time; no tick, no sweep.
+      const atDue = new Date(new Date(due).getTime() + 1_000);
+      expect(await drain(atDue)).toEqual(["fired"]);
+      expect(await statusOf(waiter)).toBe("active");
+    } finally {
+      registerWaitScheduler(null);
+    }
+  });
+});
+
+describe("a date Wait through the real wiring", () => {
+  it("registerWaitsReactor registers the scheduler: createWait queues the delayed jobs with no hand registration", async () => {
+    registerWaitScheduler(null);
+    registerWaitsReactor();
+    try {
+      const waiter = await session();
+      const due = at(DAY);
+      h.sent = [];
+      await deliver(await pause(waiter, { date: due }));
+      expect(
+        h.sent.filter(
+          (x) =>
+            x.queue === WAITS_QUEUE &&
+            (x.data as { why?: string }).why === "due"
+        )
+      ).toHaveLength(1);
+    } finally {
+      registerWaitScheduler(null);
+    }
+  });
+
+  it("the tick's look-ahead queues the exact-time job of a Wait due before the next tick (none for one far out) and re-arms the queue's wake", async () => {
+    registerWaitScheduler(null);
+    const soon = await session();
+    const far = await session();
+    const now = new Date();
+    await pause(soon, {
+      date: new Date(now.getTime() + 4 * 60_000).toISOString(),
+    });
+    await pause(far, { date: new Date(now.getTime() + 3 * DAY).toISOString() });
+    h.sent = [];
+    h.woken = [];
+    await handleWaits({}, now);
+    const soonWait = (await waitsOf(soon))[0]!;
+    const farWait = (await waitsOf(far))[0]!;
+    const delayed = h.sent.filter(
+      (x) =>
+        x.queue === WAITS_QUEUE &&
+        (x.options as { startAfter?: unknown } | null)?.startAfter instanceof
+          Date
+    );
+    const ids = delayed.map((x) => (x.data as { waitId: string }).waitId);
+    expect(ids).toContain(soonWait.id);
+    expect(ids).not.toContain(farWait.id);
+    expect(
+      (
+        delayed.find(
+          (x) => (x.data as { waitId: string }).waitId === soonWait.id
+        )!.options as { singletonKey: string }
+      ).singletonKey
+    ).toMatch(/^wait:.+:due-at:\d+$/);
+    expect(h.woken).toContain(WAITS_QUEUE);
   });
 });
 
@@ -791,7 +939,11 @@ describe("the guards", () => {
     );
     const later = offSweep(new Date(Date.now() + 2 * DAY));
     await handleWaits({}, later);
-    expect(await drain(later)).toEqual(["fired"]);
+    // The tick also judges the resume Wait (a fact Wait: it stays waiting,
+    // asserted below); only the review fires.
+    expect((await drain(later, waiter)).filter((o) => o !== "waiting")).toEqual(
+      ["fired"]
+    );
     const review = await reviewWaitOf(waiter);
     expect(review).toMatchObject({ state: "fired" });
     expect(await waitEvents(review!.id)).toEqual([
@@ -849,7 +1001,7 @@ describe("the guards", () => {
     expect((await resumeWaitOf(waiter))!.state).toBe("waiting");
   });
 
-  it("the safety net (every 10 minutes) evaluates a waiting Wait whose wake was lost", async () => {
+  it("the sweeper ALONE recovers a waiting Wait whose wake was lost, on any tick (every 5 minutes, never a rarer minute)", async () => {
     const thing = await session();
     const waiter = await session();
     await pause(waiter, { moves: `focus_session:${thing}` });
@@ -860,15 +1012,45 @@ describe("the guards", () => {
       to: "closed",
       actor: HUMAN,
     });
-    const offMinute = new Date();
-    offMinute.setUTCMinutes(WAITS_SWEEP_MINUTE + 1);
-    await handleWaits({}, offMinute);
-    expect(await drain(offMinute)).toEqual([]);
-    const sweepMinute = new Date();
-    sweepMinute.setUTCMinutes(WAITS_SWEEP_MINUTE);
-    await handleWaits({}, sweepMinute);
-    expect(await drain(sweepMinute)).toContain("fired");
+    const anyTick = new Date();
+    anyTick.setUTCMinutes(WAITS_SWEEP_MINUTE + 1);
+    await handleWaits({}, anyTick);
+    expect(await drain(anyTick)).toContain("fired");
     expect(await statusOf(waiter)).toBe("active");
+  });
+
+  it("a wait bound to a subject is judged on the change, with no sweeper: its birth check alone fires it", async () => {
+    const thing = await session();
+    const waiter = await session();
+    await pause(waiter, { moves: `focus_session:${thing}` });
+    await setSessionStatus(db, {
+      sessionId: thing,
+      from: "active",
+      to: "closed",
+      actor: HUMAN,
+    });
+    const wait = (await resumeWaitOf(waiter))!;
+    h.sent = [];
+    await judgeWaitNow(wait.id);
+    // One birth job for that Wait, and no tick ran.
+    expect(
+      h.sent.filter((x) => x.queue === WAITS_QUEUE).map((x) => x.data)
+    ).toEqual([{ waitId: wait.id, eventId: null, cause: null, why: "birth" }]);
+    expect(await drain()).toEqual(["fired"]);
+    expect(await statusOf(waiter)).toBe("active");
+  });
+
+  it("the sweeper's tick sends the waitless-holds sweep, and that sweep never resumes a hold a Wait serves", async () => {
+    const waiter = await session();
+    await pause(waiter, { date: at(DAY) });
+    const later = new Date(Date.now() + 2 * DAY);
+    h.sent = [];
+    await handleWaits({}, later);
+    expect(
+      h.sent.filter((x) => x.queue === HOLD_RESUME_QUEUE).map((x) => x.data)
+    ).toEqual([{ waitless: true }]);
+    expect((await handleHoldResume({ waitless: true }, later)).resumed).toBe(0);
+    expect(await statusOf(waiter)).toBe("paused");
   });
 });
 
@@ -879,7 +1061,7 @@ describe("the dual-run with hold-resume", () => {
     const later = offSweep(new Date(Date.now() + 2 * DAY));
     expect((await handleHoldResume({}, later)).resumed).toBeGreaterThan(0);
     await handleWaits({}, later);
-    expect(await drain(later)).toEqual(["superseded"]);
+    expect(await drain(later, waiter)).toEqual(["superseded"]);
     expect(
       (await movesOf(waiter)).filter((m) => m.from === "paused")
     ).toHaveLength(1);

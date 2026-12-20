@@ -660,6 +660,7 @@ export {
   fireWait,
   lapseWait,
   registerWaitFactDoor,
+  registerWaitScheduler,
   settleWait,
   supersedeWait,
   waitRecordOf,
@@ -671,6 +672,7 @@ export {
   type WaitFact,
   type WaitFactDoor,
   type WaitFactTx,
+  type WaitScheduler,
   type WaitsExecutor,
 } from "./services/waits/waits-service.js";
 // A hold's condition is a Wait (Waits plan W2): bound by every pause door

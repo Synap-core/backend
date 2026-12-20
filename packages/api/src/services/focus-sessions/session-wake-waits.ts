@@ -46,8 +46,9 @@
  * and the one `until` grammar names no link and no run end (a link is never a
  * hold's subject, `subject-lifecycles.test.ts`): a news Wait waits on the
  * moment the news happened (`until { date }`, an instant), met at once and
- * fired by the evaluator's minute tick, durably (no `afterCommit`, which is at
- * most once). An answer Wait waits on the answer itself.
+ * JUDGED WHEN IT IS BOUND (push plan step 7: {@link judgeWaitNow} sends its
+ * birth check once the bind has committed); the one sweeper is only the net
+ * under a lost send, so it stays durable. An answer Wait waits on the answer itself.
  *
  * ONCE. Each Wait carries the key its wake runs under: per (dependent, link)
  * for a blocker, per (lead, lane, fact) for a lane's news, per (session,
@@ -103,6 +104,7 @@ import {
   FOCUS_SESSION_SUBJECT_TYPE,
 } from "./close-event.js";
 import { FOCUS_SESSION_RUN_END_ACTION } from "./lifecycle-events.js";
+import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
 import { newestRunOf } from "../runs/newest-run.js";
 import { runWorkerOf } from "../runs/run-holder.js";
 
@@ -263,7 +265,17 @@ export async function bindBlockerReleasedWake(
     toType: string;
     toId: string;
   },
-  p: { reason: string; cause?: TransitionCause | null; now: Date }
+  p: {
+    reason: string;
+    cause?: TransitionCause | null;
+    now: Date;
+    /**
+     * Filled with the id of the Wait this bind made: the caller judges it
+     * once its transaction has committed (`judgeWaitNow`), a Wait not yet
+     * committed being invisible to the job.
+     */
+    bound?: string[];
+  }
 ): Promise<"bound" | "skipped"> {
   if (link.fromType !== "session") return "skipped";
   const dependent = await sessionOf(tx, link.fromId);
@@ -291,6 +303,7 @@ export async function bindBlockerReleasedWake(
       },
       p.now
     );
+    if (r?.status === "created") p.bound?.push(r.wait.id);
     return r ? "bound" : "skipped";
   } catch (err) {
     logger.error(
@@ -368,7 +381,7 @@ async function bindLaneWake(
   ) {
     return;
   }
-  await bindSessionWake(
+  const bound = await bindSessionWake(
     db,
     {
       sessionId: parentId,
@@ -384,6 +397,8 @@ async function bindLaneWake(
     },
     now
   );
+  // Committed (the bind ran on `db`): judged now, not at the sweeper.
+  if (bound?.status === "created") await judgeWaitNow(bound.wait.id);
 }
 
 /** The owed slots of a session, by the name a wait on its answer gives them. */
@@ -414,7 +429,7 @@ async function owedSlotNames(sessionId: string): Promise<string[]> {
  * one slot. Made, it is judged ONCE at once (the evaluator's own read and
  * rule, `untilMetNow`): an answer that landed after the slot was read owed
  * fires it now (its wake runs under its key, so the answer door's own wake
- * is not repeated), never only at the 10-minute safety net.
+ * is not repeated), never only at the 5-minute safety net.
  */
 export async function bindAnswerWake(
   sessionId: string,
