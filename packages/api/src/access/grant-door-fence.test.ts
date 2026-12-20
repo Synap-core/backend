@@ -759,7 +759,11 @@ describe("the intent actions doors admit a key that runs an intent", () => {
     expect(restDoorAllowed("POST", "/diagnose", POSTER)).toBe(false);
   });
   it("a refused run names the run it needs, not a read", () => {
-    const r = restDoorRefusal("POST", "/capabilities/execute", AI_WITHOUT_MARKET);
+    const r = restDoorRefusal(
+      "POST",
+      "/capabilities/execute",
+      AI_WITHOUT_MARKET
+    );
     expect(r.missing).toEqual(["capability.run"]);
     expect(r.error).toContain("does not let it run this");
     expect(r.error).toContain("'capability.run'");
