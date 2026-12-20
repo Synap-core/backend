@@ -14,6 +14,7 @@
  *  - a ceiling that exists is the whole authority: a read that fails THROWS, it never reads as "none".
  */
 import { randomBytes } from "node:crypto";
+import { aiDefaultCapabilities } from "@synap-core/types/grants";
 import {
   and,
   ApiKeyRepository,
@@ -283,19 +284,15 @@ export async function synapAiGate(
 }
 
 /**
- * What a person's Synap AI may do from the day they join (founder, 15 Dec 2026, C5: "AI that reaches the member's
- * spaces, without deletes"): read, create and update records and documents in every space the person can reach
- * (`workspaceIds` left out = null, which follows their memberships), and nothing else. No `*`, no delete, no review verb
- * (`proposal.approve` / `reject`), no secret, key or governance subject. Its writes still follow the review rules.
+ * What a person's Synap AI may do from the day they join: THE "Normal" preset every new AI starts on (founder, 19 Dec
+ * 2026: "the default preset is Normal, pre-selected for every AI"): `aiDefaultCapabilities()`, the AI preset of
+ * `@synap-core/types/grants` (`GRANT_PRESETS` `agent-read-propose`). Derived, never a second hand-written list, so a
+ * widening of the preset reaches the default too. It holds the market verbs (`market.search`, `market.install`: an
+ * install is always a proposal) and the acts that always ask (connect, share, members: governance floors each into a
+ * proposal for an agent principal), and no purge, no approve, no key or secret.
  */
-export const SYNAP_AI_DEFAULT_PERMISSIONS = [
-  "entity.*.read",
-  "entity.*.create",
-  "entity.*.update",
-  "document.read",
-  "document.create",
-  "document.update",
-] as const;
+export const SYNAP_AI_DEFAULT_PERMISSIONS: readonly string[] =
+  aiDefaultCapabilities();
 
 /**
  * Give a person's Synap AI its default reach (`SYNAP_AI_DEFAULT_PERMISSIONS`), so chat from a pod app works without a
@@ -314,6 +311,23 @@ export async function grantSynapAiDefaultReach(
     actorId: personUserId,
   });
   return "granted";
+}
+
+/**
+ * The pod owner's Synap AI gets its default reach when the owner is seeded (a fresh self-serve pod), so app chat is not
+ * refused with SYNAP_AI_NOT_CONNECTED on day one. Called by the claim doors right after `seedAdminUser`, the only
+ * moments an owner appears (the grant lives in api: `@synap/database` cannot import it). Not a backfill: an existing pod
+ * is not touched, a grant someone set is kept (`grantSynapAiDefaultReach`). Never throws: the owner row is written, so a
+ * failure is returned for the caller to log and the owner connects on "Your AI".
+ */
+export async function grantOwnerSynapAiDefaultReach(
+  ownerUserId: string
+): Promise<{ result: "granted" | "kept" } | { error: string }> {
+  try {
+    return { result: await grantSynapAiDefaultReach(ownerUserId) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /** `pod_settings.settings` key stamped once the managed-pod backfill ran. */
