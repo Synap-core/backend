@@ -9,7 +9,6 @@
  *    asked for: Normal's grant offers Normal and Ask first, never Read &
  *    suggest (a different grant) or Full access; another access offers none;
  *  - a mode no preset says is custom, never shown as Normal;
- *  - an app's Read & suggest narrows to reads, creates and edits;
  *  - "Allow less" never offers more than Allow, and offers Read & suggest
  *    only when it is narrower.
  */
@@ -29,7 +28,6 @@ import {
   isPresetRefusal,
   pickOfWriteMode,
   readSuggestLevels,
-  withinReadSuggest,
   writeModeOfPick,
 } from "./agent-access-model";
 import { allowLessPresets } from "./allow-less-presets";
@@ -101,21 +99,6 @@ describe("device approval: one chip per row, only what it can store", () => {
     expect(pickOfWriteMode(picks, "ask-first")).toBe("ask-first");
     // Create with undo is no preset: custom, never Normal.
     expect(pickOfWriteMode(picks, "create-with-undo")).toBe(null);
-  });
-});
-
-describe("an app's Read & suggest", () => {
-  it("keeps reads, creates and edits; drops deletes, archives, runs and approvals", () => {
-    for (const p of ["entity.read", "entity.post.create", "document.update"])
-      expect(withinReadSuggest(p), p).toBe(true);
-    for (const p of [
-      "entity.post.delete",
-      "entity.*.archive",
-      "playbook.run",
-      "proposal.approve",
-      "*",
-    ])
-      expect(withinReadSuggest(p), p).toBe(false);
   });
 });
 

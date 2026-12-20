@@ -6,8 +6,9 @@
  * the chat gate's own read: a failed or loading read draws nothing here, the
  * agent's page says it). Its action gives the AI's key Normal (the preset
  * every new AI starts with, the chooser's own default: `defaultConnectGrants`)
- * through the one key-grant writer (`apiKeys.setGrants`, with the proof of
- * presence); Customise opens the ONE access chooser (`AgentAccessChooser`).
+ * through the one writer of an AI's grant (`useAgentGrants`: the agent door
+ * `access.change`, with the proof of presence); Customise opens the ONE
+ * access chooser (`AgentAccessChooser`).
  */
 
 import { addToast, Button } from "@heroui/react";
@@ -17,7 +18,7 @@ import { readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
-import { useSetKeyGrants } from "../../../_lib/presence/use-sensitive-actions";
+import { useAgentGrants } from "../../../_lib/access/use-agent-grants";
 import { AgentAccessChooser } from "../../../_lib/access/agent-access-chooser";
 import { defaultConnectGrants } from "../../../_lib/access/agent-access-model";
 import { PERMISSIONS_CATALOGS } from "./copy";
@@ -27,21 +28,29 @@ export function SynapAiBanner() {
   const utils = trpc.useUtils();
   const [choosing, setChoosing] = useState(false);
   const status = trpc.synapAi.status.useQuery(undefined, { staleTime: 30_000 });
-  const connect = useSetKeyGrants({
-    onSuccess: () => {
+  const writer = useAgentGrants();
+  async function connect(keyId: string, agentUserId: string) {
+    try {
+      await writer.save({
+        agentUserId,
+        keyId,
+        grants: defaultConnectGrants(),
+      });
       addToast({ title: t("banner.connected"), color: "default" });
-      void utils.synapAi.status.invalidate();
-      void utils.access.list.invalidate();
-    },
-    onError: (e) => {
+    } catch (err) {
+      const e = err as { message?: string; data?: { code?: string | null } };
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
         title: t("banner.failed"),
-        description: readableError(e.message) ?? undefined,
+        description: readableError(e.message ?? "") ?? undefined,
         color: "danger",
       });
-    },
-  });
+    } finally {
+      void utils.synapAi.status.invalidate();
+      void utils.access.list.invalidate();
+      void utils.signals.invalidate();
+    }
+  }
   const s = status.data;
   // Connected, paused (its page says so) or not read: nothing to say here.
   if (!s || s.connected || s.paused) return null;
@@ -67,13 +76,8 @@ export function SynapAiBanner() {
           size="sm"
           radius="md"
           variant="flat"
-          isLoading={connect.isPending}
-          onPress={() =>
-            connect.mutate({
-              keyId: s.keyId,
-              grants: defaultConnectGrants(),
-            })
-          }
+          isLoading={writer.isPending}
+          onPress={() => void connect(s.keyId, s.agentUserId)}
         >
           {t("banner.connect")}
         </Button>

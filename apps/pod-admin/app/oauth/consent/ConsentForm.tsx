@@ -67,9 +67,7 @@ import {
   contractDraft,
   contractOf,
   appPickOf,
-  appPicks,
   firstDraft,
-  readSuggestDraft,
   heldOfContract,
   namesOfNamed,
   offerOfContract,
@@ -1033,10 +1031,10 @@ export function useConsentModel(app: ConsentApp, spaceHint?: string) {
 /**
  * The one preset row on an app's first consent (founder, 19 Dec 2026: the
  * same chooser shell on every screen that sets an AI's access): "What it
- * asks for", pre-selected, bounded by the offer; "Read & suggest", its
- * reads, creates and edits only, when that is narrower. The lines below stay
- * the Customise (AppAccess v2): a change there leaves no preset on. Absent
- * when the app asks for nothing Read & suggest would narrow.
+ * asks for", pre-selected, bounded by the offer. An app is never offered
+ * "Read & suggest" (lead default, 20 Dec 2026: an app cannot suggest, it
+ * holds no posture). The three lines below are its Customise: a change
+ * there leaves the preset off, and picking it again puts the draft back.
  */
 export function AppPresetRow({
   asked,
@@ -1050,8 +1048,6 @@ export function AppPresetRow({
   isDisabled?: boolean;
 }) {
   const t = useT(AGENT_ACCESS_CATALOGS);
-  const picks = appPicks(asked);
-  if (picks.length < 2) return null;
   return (
     <PresetRadio
       label={t("chooser.howMuch")}
@@ -1059,23 +1055,15 @@ export function AppPresetRow({
       isDisabled={isDisabled}
       customNote={t("chooser.custom")}
       testId="consent-presets"
-      options={picks.map((p) =>
-        p === "asks"
-          ? {
-              id: p,
-              name: t("preset.asks.name"),
-              line: t("preset.asks.line"),
-              recommended: t("chooser.recommended"),
-            }
-          : {
-              id: p,
-              name: t("chooser.preset.read-suggest.name"),
-              line: t("preset.read-suggest.appLine"),
-            }
-      )}
-      onChange={(id) =>
-        onDraft(id === "read-suggest" ? readSuggestDraft(asked) : asked)
-      }
+      options={[
+        {
+          id: "asks",
+          name: t("preset.asks.name"),
+          line: t("preset.asks.line"),
+          recommended: t("chooser.recommended"),
+        },
+      ]}
+      onChange={() => onDraft(asked)}
     />
   );
 }
@@ -1107,8 +1095,8 @@ export function AppConsent({
   app: ConsentApp;
   /**
    * What it asks for (the draft the screen started on): with it, a first
-   * consent leads with the one preset row ("What it asks for", pre-selected,
-   * then "Read & suggest" when narrower; `AppPresetRow`). The three lines
+   * consent leads with the one preset row ("What it asks for", pre-selected;
+   * `AppPresetRow`). The three lines
    * below are its Customise.
    */
   asked?: ConsentDraft | null;

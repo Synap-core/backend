@@ -22,6 +22,7 @@
 
 import {
   AGENT_ACCESS_PRESETS,
+  AI_PRESET_ALWAYS_ASKS,
   DEFAULT_AGENT_ACCESS_PRESET,
   agentAccessPreset,
   agentAccessPresetOf,
@@ -29,8 +30,8 @@ import {
   levelAbove,
   normalizeGrantPermissions,
   parsePlace,
-  permissionWithin,
   PlaceError,
+  withoutAlwaysAsks,
   type AccessAreaId,
   type AgentAccessPresetId,
   type AreaLevel,
@@ -228,22 +229,46 @@ export function chooserWrites(
 
 // ─── What always asks you ───────────────────────────────────────────────
 
-/**
- * Each act that asks the person in every mode (founder, 19 Dec 2026,
- * decisions 2 and 3: connect, share, member and key acts, and deleting for
- * good, are always a proposal the person approves; anything sent outside
- * always asks, `mode.optimistic.line`), then what this AI's own posture or
- * the pod's Careful mode adds.
- */
-export const ALWAYS_ASKS = [
-  "outside",
-  "purge",
-  "connect",
-  "members-keys",
-] as const;
-export type AlwaysAskId =
-  (typeof ALWAYS_ASKS)[number] | "every-change" | "structure";
+/** The kinds of act an AI holds only to ask, as the chooser names them. */
+export type AlwaysAskKind = "connect" | "sharing" | "members";
 
+/**
+ * Which kind an always-ask act is (`AI_PRESET_ALWAYS_ASKS`, keyed
+ * `<subject>.<action>`): connecting the pod to an app or a service, sharing a
+ * record or a kind, or a membership. Null for an act no kind names: a test
+ * fails on it, so a new always-ask act gets its words before it ships.
+ */
+export function alwaysAskKindOf(act: string): AlwaysAskKind | null {
+  const subject = act.split(".")[0] ?? "";
+  if (subject === "app" || subject === "channel") return "connect";
+  if (subject === "share" || subject === "relation" || subject === "profile")
+    return "sharing";
+  if (subject.endsWith("_member")) return "members";
+  return null;
+}
+
+/**
+ * What asks the person in every mode, from the ONE source: the acts the AI
+ * preset holds only so they ask (`AI_PRESET_ALWAYS_ASKS`, founder decision
+ * 2: connect, share and member acts are a proposal the person approves,
+ * pinned by the api tripwire `ai-preset.tripwire`), by kind, in the order
+ * they come. Never "keys" (an AI is refused keys, it never asks) and never
+ * deleting for good (a refusal until the purge-as-proposal verb lands).
+ */
+export const ALWAYS_ASKS: readonly AlwaysAskKind[] = [
+  ...new Set(
+    Object.keys(AI_PRESET_ALWAYS_ASKS).flatMap((act) => {
+      const kind = alwaysAskKindOf(act);
+      return kind ? [kind] : [];
+    })
+  ),
+];
+export type AlwaysAskId = AlwaysAskKind | "every-change" | "structure";
+
+/**
+ * What always asks you, then what this AI's own posture or the pod's
+ * Careful mode adds.
+ */
 export function alwaysAsks(args: {
   posture: PostureChoice;
   /** The pod's mode; null while it is unread or failed (the floors still hold). */
@@ -424,23 +449,17 @@ export function pickOfWriteMode(
   );
 }
 
-// Apps (OAuth consent): what it asks for, or Read & suggest's share of it.
-
-/** The two choices of an app's consent, in the order a person meets them. */
-export const APP_PICKS = ["asks", "read-suggest"] as const;
-export type AppPick = (typeof APP_PICKS)[number];
-
-/** Read & suggest's grant: reads, creates and edits, nothing else. */
-function readSuggestGrant(): readonly string[] {
-  return agentAccessPreset("read-suggest").role.grant.permissions;
-}
-
 /**
- * Is this permission inside Read & suggest's grant? An app's offer is
- * narrowed to it, never widened: what the app did not ask stays out.
+ * Read & suggest's grant as a key that is no agent's may hold it: without
+ * the acts that always ask (`withoutAlwaysAsks`). They ask only because
+ * governance floors an AGENT's write into a proposal; an app's or a person's
+ * key would RUN them (#2225 review). Used where the holder may be no agent:
+ * an app's consent, an access request's "Allow less".
  */
-export function withinReadSuggest(permission: string): boolean {
-  return permissionWithin(permission, readSuggestGrant());
+function readSuggestGrant(): readonly string[] {
+  return withoutAlwaysAsks(
+    agentAccessPreset("read-suggest").role.grant.permissions
+  );
 }
 
 // "Allow less" on an access request: area levels, capped by what Allow gives.

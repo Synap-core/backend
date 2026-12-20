@@ -33,7 +33,6 @@ import {
   canRows,
   draftBlockedReason,
   firstDraft,
-  readSuggestDraft,
   heldAccessOf,
   offerOf,
   reconsentDraft,
@@ -496,7 +495,7 @@ describe("the one preset row (founder, 19 Dec 2026: the same presets for every A
     );
   }
 
-  it("leads with What it asks for, pre-selected, then Read & suggest; the three lines stay below as its Customise", () => {
+  it("leads with What it asks for, pre-selected; never Read & suggest for an app; the three lines stay below as its Customise", () => {
     const out = first(DELETER);
     expect(out).toContain('data-testid="consent-presets"');
     const t = out
@@ -504,26 +503,28 @@ describe("the one preset row (founder, 19 Dec 2026: the same presets for every A
       .replace(/&amp;/g, "&")
       .replace(/\s+/g, " ");
     expect(t).toContain("What it asks for");
-    expect(t).toContain("Read & suggest");
+    expect(t).not.toContain("Read & suggest");
     expect(t).not.toContain("Full access");
     expect(out).toMatch(/value="asks"[^>]*checked|checked[^>]*value="asks"/);
     expect(out.match(/data-line="(can|in|write)"/g)).toHaveLength(3);
   });
 
-  it("Read & suggest drops what it asks beyond reads, creates and edits, and is on when that is the draft", () => {
+  it("a line narrowed under Customise leaves the preset off", () => {
     const asked = firstDraft(offerOf(DELETER), { verified: true });
-    const rs = readSuggestDraft(asked);
-    expect(rs.permissions.has("entity.post.delete")).toBe(false);
-    expect(rs.permissions.has("entity.post.create")).toBe(true);
-    expect(rs.permissions.has("document.read")).toBe(true);
-    const out = first(DELETER, rs);
-    expect(out).toMatch(
-      /value="read-suggest"[^>]*checked|checked[^>]*value="read-suggest"/
+    const narrowed = {
+      ...asked,
+      permissions: new Set(
+        [...asked.permissions].filter((p) => p !== "entity.post.delete")
+      ),
+    };
+    const out = first(DELETER, narrowed);
+    expect(out).toContain('data-testid="consent-presets"');
+    expect(out).not.toMatch(
+      /value="asks"[^>]*checked|checked[^>]*value="asks"/
     );
   });
 
-  it("no row when Read & suggest would narrow nothing, and none on a re-consent", () => {
-    expect(first(STUDIO)).not.toContain('data-testid="consent-presets"');
+  it("no row on a re-consent", () => {
     expect(consent(CHAT)).not.toContain('data-testid="consent-presets"');
   });
 });

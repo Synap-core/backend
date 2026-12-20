@@ -48,11 +48,6 @@ import {
   type OfferedSpace,
 } from "./consent-model";
 import { consentT } from "./copy";
-import {
-  APP_PICKS,
-  withinReadSuggest,
-  type AppPick,
-} from "../../_lib/access/agent-access-model";
 
 // ─── The offer ───────────────────────────────────────────────────────────────
 
@@ -1530,38 +1525,16 @@ export function sameDraft(a: ConsentDraft, b: ConsentDraft): boolean {
 }
 
 /**
- * "Read & suggest" over what an app asks for (founder, 19 Dec 2026: the same
- * presets on every screen that sets an AI's access): its asked permissions
- * narrowed to Read & suggest's grant (reads, creates and edits;
- * `withinReadSuggest`), never widened, the same places. With no write left,
- * it changes things nowhere, so Allow never asks for a place it cannot use.
- * An app holds no posture: this preset is its grant only.
+ * Is the draft what the app asks for (the one preset an app is offered,
+ * lead default 20 Dec 2026: an app cannot suggest, so never "Read &
+ * suggest"; the three lines below are its Customise)? "asks", or null once
+ * a line narrowed it.
  */
-export function readSuggestDraft(draft: ConsentDraft): ConsentDraft {
-  const permissions = new Set(
-    [...draft.permissions].filter((p) => withinReadSuggest(p))
-  );
-  const writes = [...permissions].some(isWriteTier);
-  return {
-    ...draft,
-    permissions,
-    write: writes ? draft.write : { spaces: [], projects: [] },
-  };
-}
-
-/** Which preset a draft is: what it asks for, Read & suggest, or neither (null). */
 export function appPickOf(
   draft: ConsentDraft,
   asked: ConsentDraft
-): AppPick | null {
-  if (sameDraft(draft, asked)) return "asks";
-  if (sameDraft(draft, readSuggestDraft(asked))) return "read-suggest";
-  return null;
-}
-
-/** The presets an app's first consent offers: Read & suggest only when it is narrower. */
-export function appPicks(asked: ConsentDraft): AppPick[] {
-  return sameDraft(readSuggestDraft(asked), asked) ? ["asks"] : [...APP_PICKS];
+): "asks" | null {
+  return sameDraft(draft, asked) ? "asks" : null;
 }
 
 // ─── The W3d consent contract (pod document be6caecc, v1.2) ──────────────────

@@ -67,7 +67,6 @@ export function AgentAccess({
       {chooses ? (
         <AgentAccessChooser
           isOpen={choosing}
-          writeTo="agent"
           agentUserId={agentUserId}
           name={name}
           grants={grants}

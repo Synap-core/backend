@@ -52,6 +52,7 @@ import { navHref, navSection } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { personModelWords } from "../../../(admin)/intelligence/_lib/overrides-model";
 import { AgentAccessChooser } from "../../access/agent-access-chooser";
+import type { LiveGrant } from "../../access/agent-access-model";
 import {
   ResourceRowError,
   ResourceRowSkeleton,
@@ -781,16 +782,22 @@ function PersonalityMenu({
  * cannot chat with it): the ONE access chooser, inline (`AgentAccessChooser`,
  * founder 19 Dec 2026): Normal pre-selected (the declared AI default,
  * ui-composition §12), Ask first, Read & suggest; never Full access for an
- * AI. Connect saves the preset on its key (`apiKeys.setGrants`) and its
+ * AI. Connect saves the preset as its one limit (`useAgentGrants`) and its
  * posture, with the proof of presence. The area levels and the
  * kind-by-kind rows are one step away, under Customise.
  */
 export function SynapAiConnect({
   keyId,
   agentUserId,
+  grants,
 }: {
   keyId: string;
   agentUserId: string;
+  /**
+   * What its key holds now (`synapAi.status`): never assumed empty, so a
+   * grant set under Customise reads back and Connect cannot overwrite it.
+   */
+  grants: readonly LiveGrant[];
 }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
@@ -804,7 +811,7 @@ export function SynapAiConnect({
         keyId={keyId}
         agentUserId={agentUserId}
         name={t("agent.synapAi.title")}
-        grants={[]}
+        grants={grants}
         onSaved={() => {
           void utils.synapAi.status.invalidate();
           void utils.access.forHolder.invalidate({ kind: "key", id: keyId });

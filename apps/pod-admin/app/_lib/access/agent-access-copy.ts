@@ -21,13 +21,13 @@ export const en = {
   "chooser.recommended": "Recommended",
   "chooser.preset.normal.name": "Normal",
   "chooser.preset.normal.line":
-    "Does the work inside your pod, each change listed with Undo. Your pod’s mode decides what asks you first.",
+    "Does the work inside your pod, each change listed with Undo. It asks you before it shares, changes members or connects an account; your pod’s mode decides what else asks first.",
   "chooser.preset.ask-first.name": "Ask first",
   "chooser.preset.ask-first.line":
-    "The same reach as Normal, and every change asks you first.",
+    "Can do everything Normal can, but asks you before each change.",
   "chooser.preset.read-suggest.name": "Read & suggest",
   "chooser.preset.read-suggest.line":
-    "Reads everything and suggests changes. Each one waits for your approval.",
+    "Only adds and edits. Never deletes, archives or runs anything. Each suggestion waits for your approval.",
   "chooser.preset.full-access.name": "Full access",
   "chooser.preset.full-access.line":
     "Everything you can do yourself, deleting and approving included.",
@@ -42,18 +42,17 @@ export const en = {
   "chooser.where.failed": "Couldn’t load your spaces.",
 
   "chooser.asks": "Always asks you",
-  "chooser.asks.outside": "Sending anything outside your pod",
-  "chooser.asks.purge": "Deleting for good",
   "chooser.asks.connect": "Connecting accounts and apps",
-  "chooser.asks.members-keys": "Members, sharing and keys",
+  "chooser.asks.sharing": "Sharing records and kinds",
+  "chooser.asks.members": "Adding, removing or changing members",
   "chooser.asks.every-change": "Every change it makes",
   "chooser.asks.structure":
-    "Kinds, automations, processes, rules and archiving (your pod is Careful)",
-  "chooser.asks.mode": "Your pod’s mode: {mode}",
-  "chooser.asks.modeUnread": "Your pod’s mode",
+    "Kinds, automations, processes, rules and archiving (your pod is {mode})",
+  "chooser.asks.mode": "Your pod’s mode: {mode} · Change in Settings",
+  "chooser.asks.modeUnread": "Your pod’s mode · Change in Settings",
 
   "chooser.change.none": "Nothing changes yet.",
-  "chooser.change.preset": "{name} will have {preset} access in {where}.",
+  "chooser.change.preset": "After saving: {preset}, in {where}.",
   "chooser.change.custom": "{name} will have the access you set, in {where}.",
   "chooser.change.posture": "{name}’s changes will land as: {mode}.",
   "chooser.change.allSpaces": "all spaces",
@@ -62,17 +61,19 @@ export const en = {
   "chooser.customise.hide": "Hide Customise",
   "chooser.customise.areas": "By area…",
   "chooser.customise.areas.line":
-    "None, See, Change or Full for each area. Saved at once.",
+    "None, See, Change or Full for each area. Has its own Save.",
   "chooser.customise.byKind": "By kind…",
   "chooser.customise.byKind.line":
-    "Read, create and edit, kind by kind. Saved at once.",
+    "Read, create and edit, kind by kind. Has its own Save.",
   "chooser.customise.posture": "How its changes land",
 
   "chooser.save": "Save",
   "chooser.connect": "Connect",
   "chooser.cancel": "Cancel",
   "chooser.saved": "{name} now has the access you chose.",
-  "chooser.failed": "Nothing was changed. Try again.",
+  "chooser.connected": "{name} is connected.",
+  "chooser.back": "Back",
+  "chooser.failed": "Couldn’t change what {name} may do. Nothing was changed.",
   "chooser.postureFailed":
     "Its access was saved, but how its changes land was not. Try again.",
   "chooser.loading": "Reading what it may do",
@@ -92,8 +93,6 @@ export const en = {
   "preset.asks.name": "What it asks for",
   "preset.asks.line":
     "Everything below, as the app asked. You can narrow any line.",
-  "preset.read-suggest.appLine":
-    "Only its reads, creates and edits: it never deletes, archives, runs or approves.",
   "preset.allowLess.asks.line": "What Allow gives, area by area.",
   "preset.allowLess.read-suggest.line":
     "Its reads, creates and edits, never more than Allow gives.",
@@ -108,17 +107,17 @@ export const fr: Catalog<typeof en> = {
   "chooser.who": "Agit pour {person}",
   "chooser.who.you": "Agit pour vous",
 
-  "chooser.howMuch": "Dans quelle mesure",
+  "chooser.howMuch": "Niveau d’accès",
   "chooser.recommended": "Recommandé",
   "chooser.preset.normal.name": "Normal",
   "chooser.preset.normal.line":
-    "Fait le travail dans votre pod, chaque modification listée avec annulation. Le mode de votre pod décide de ce qui vous est demandé d’abord.",
+    "Fait le travail dans votre pod, chaque modification peut être annulée. Elle vous demande avant de partager, de changer les membres ou de connecter un compte ; le mode de votre pod décide du reste.",
   "chooser.preset.ask-first.name": "Demander d’abord",
   "chooser.preset.ask-first.line":
-    "La même portée que Normal, et chaque modification vous est demandée d’abord.",
+    "Peut tout ce que fait Normal, mais vous demande avant chaque modification.",
   "chooser.preset.read-suggest.name": "Lecture et suggestions",
   "chooser.preset.read-suggest.line":
-    "Lit tout et suggère des modifications. Chacune attend votre approbation.",
+    "Ajoute et modifie seulement. Ne supprime, n’archive et ne lance rien. Chaque suggestion attend votre approbation.",
   "chooser.preset.full-access.name": "Accès total",
   "chooser.preset.full-access.line":
     "Tout ce que vous pouvez faire vous-même, suppression et approbation comprises.",
@@ -133,18 +132,17 @@ export const fr: Catalog<typeof en> = {
   "chooser.where.failed": "Impossible de charger vos espaces.",
 
   "chooser.asks": "Vous est toujours demandé",
-  "chooser.asks.outside": "Envoyer quoi que ce soit hors de votre pod",
-  "chooser.asks.purge": "Supprimer définitivement",
   "chooser.asks.connect": "Connecter des comptes et des apps",
-  "chooser.asks.members-keys": "Membres, partage et clés",
+  "chooser.asks.sharing": "Partager des éléments et des types",
+  "chooser.asks.members": "Ajouter, retirer ou modifier des membres",
   "chooser.asks.every-change": "Chaque modification qu’elle fait",
   "chooser.asks.structure":
-    "Types, automatisations, processus, règles et archivage (votre pod est Prudent)",
-  "chooser.asks.mode": "Mode de votre pod : {mode}",
-  "chooser.asks.modeUnread": "Mode de votre pod",
+    "Types, automatisations, processus, règles et archivage (votre pod est en mode {mode})",
+  "chooser.asks.mode": "Mode de votre pod : {mode} · Modifier dans Réglages",
+  "chooser.asks.modeUnread": "Mode de votre pod · Modifier dans Réglages",
 
   "chooser.change.none": "Rien ne change pour l’instant.",
-  "chooser.change.preset": "{name} aura l’accès {preset} dans {where}.",
+  "chooser.change.preset": "Après enregistrement : {preset}, dans {where}.",
   "chooser.change.custom":
     "{name} aura l’accès que vous avez réglé, dans {where}.",
   "chooser.change.posture":
@@ -155,17 +153,20 @@ export const fr: Catalog<typeof en> = {
   "chooser.customise.hide": "Masquer Personnaliser",
   "chooser.customise.areas": "Par domaine…",
   "chooser.customise.areas.line":
-    "Aucun, Voir, Modifier ou Total pour chaque domaine. Enregistré aussitôt.",
+    "Aucun, Voir, Modifier ou Total pour chaque domaine. Avec son propre bouton Enregistrer.",
   "chooser.customise.byKind": "Par type…",
   "chooser.customise.byKind.line":
-    "Lire, créer et modifier, type par type. Enregistré aussitôt.",
+    "Lire, créer et modifier, type par type. Avec son propre bouton Enregistrer.",
   "chooser.customise.posture": "Comment ses modifications s’appliquent",
 
   "chooser.save": "Enregistrer",
   "chooser.connect": "Connecter",
   "chooser.cancel": "Annuler",
   "chooser.saved": "{name} a maintenant l’accès que vous avez choisi.",
-  "chooser.failed": "Rien n’a été modifié. Réessayez.",
+  "chooser.connected": "{name} est connectée.",
+  "chooser.back": "Retour",
+  "chooser.failed":
+    "Impossible de modifier ce que {name} peut faire. Rien n’a été modifié.",
   "chooser.postureFailed":
     "Son accès a été enregistré, mais pas la façon dont ses modifications s’appliquent. Réessayez.",
   "chooser.loading": "Lecture de ce qu’elle peut faire",
@@ -185,8 +186,6 @@ export const fr: Catalog<typeof en> = {
   "preset.asks.name": "Ce qu’elle demande",
   "preset.asks.line":
     "Tout ce qui suit, tel que l’app l’a demandé. Vous pouvez restreindre chaque ligne.",
-  "preset.read-suggest.appLine":
-    "Seulement ses lectures, créations et modifications : elle ne supprime, n’archive, n’exécute ni n’approuve jamais.",
   "preset.allowLess.asks.line": "Ce que Autoriser donne, domaine par domaine.",
   "preset.allowLess.read-suggest.line":
     "Ses lectures, créations et modifications, jamais plus que ce que Autoriser donne.",

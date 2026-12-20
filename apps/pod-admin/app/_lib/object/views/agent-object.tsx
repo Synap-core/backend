@@ -1376,6 +1376,7 @@ export function AgentObject({
               <SynapAiConnect
                 keyId={synapAi.keyId}
                 agentUserId={synapAi.agentUserId}
+                grants={synapAi.grants}
               />
             ) : (
               accessSection(

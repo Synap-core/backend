@@ -17,6 +17,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AGENT_ACCESS_PRESETS,
+  AI_PRESET_ALWAYS_ASKS,
   AI_READ_PROPOSE_ROLE_ID,
   AI_READ_SUGGEST_ROLE_ID,
   GRANT_PRESETS,
@@ -29,6 +30,8 @@ import {
 import {
   ALL_SPACES,
   FULL_ACCESS_PICK,
+  ALWAYS_ASKS,
+  alwaysAskKindOf,
   alwaysAsks,
   chooserChange,
   chooserPicks,
@@ -95,7 +98,10 @@ describe("the presets, by name and list", () => {
       "ask-first"
     );
     expect(
-      agentAccessPresetOf(role(AI_READ_SUGGEST_ROLE_ID).grant.permissions, "ask-first")
+      agentAccessPresetOf(
+        role(AI_READ_SUGGEST_ROLE_ID).grant.permissions,
+        "ask-first"
+      )
     ).toBe("read-suggest");
     expect(agentAccessPresetOf(NORMAL, "create-with-undo")).toBeNull();
     expect(agentAccessPresetOf(["entity.*.read"], null)).toBeNull();
@@ -185,7 +191,9 @@ describe("what Save sends", () => {
       ...start,
       where: { kind: "spaces", ids: ["w2"] },
     });
-    expect(w.grants).toEqual([{ permissions: [...NORMAL], workspaceIds: ["w2"] }]);
+    expect(w.grants).toEqual([
+      { permissions: [...NORMAL], workspaceIds: ["w2"] },
+    ]);
     expect(w.posture).toBeNull();
   });
 
@@ -211,9 +219,9 @@ describe("the sentence above Save", () => {
   it("says nothing changes, the preset it will have and where, or the posture alone", () => {
     const start = chooserStart([{ permissions: NORMAL }], null);
     expect(chooserSentence(start, start)).toEqual({ kind: "none" });
-    expect(chooserSentence(start, draftOfPick("ask-first", ALL_SPACES))).toEqual(
-      { kind: "preset", pick: "ask-first", where: ALL_SPACES }
-    );
+    expect(
+      chooserSentence(start, draftOfPick("ask-first", ALL_SPACES))
+    ).toEqual({ kind: "preset", pick: "ask-first", where: ALL_SPACES });
     const custom = chooserStart([{ permissions: ["view.read"] }], null);
     expect(
       chooserSentence(custom, { ...custom, posture: "ask-first" })
@@ -245,24 +253,36 @@ describe("Where", () => {
     expect(whereWords({ kind: "spaces", ids: ["w1"] }, words, name)).toBe(
       "Brand"
     );
-    expect(
-      whereWords({ kind: "spaces", ids: ["w1", "w9"] }, words, name)
-    ).toBe("2 spaces");
+    expect(whereWords({ kind: "spaces", ids: ["w1", "w9"] }, words, name)).toBe(
+      "2 spaces"
+    );
   });
 });
 
 describe("what always asks you", () => {
-  it("lists the four floors in every mode, and never fewer", () => {
+  it("lists the kinds of act the AI preset holds only to ask, in every mode, and never fewer", () => {
     for (const podMode of ["optimistic", "careful", "custom", null] as const)
       expect(alwaysAsks({ posture: null, podMode })).toEqual(
-        expect.arrayContaining(["outside", "purge", "connect", "members-keys"])
+        expect.arrayContaining(["connect", "sharing", "members"])
       );
   });
 
+  it("reads them from AI_PRESET_ALWAYS_ASKS: every act has its words, and nothing else is claimed", () => {
+    const acts = Object.keys(AI_PRESET_ALWAYS_ASKS);
+    expect(acts.length).toBeGreaterThan(0);
+    for (const act of acts) expect(alwaysAskKindOf(act), act).not.toBeNull();
+    expect([...ALWAYS_ASKS].sort()).toEqual(["connect", "members", "sharing"]);
+    // An AI is refused keys and (until the purge verb) deleting for good:
+    // the chooser never says they ask.
+    expect(ALWAYS_ASKS as readonly string[]).not.toContain("members-keys");
+    expect(ALWAYS_ASKS as readonly string[]).not.toContain("purge");
+    expect(alwaysAskKindOf("api_key.create")).toBeNull();
+  });
+
   it("adds every change for an ask-first posture, and structure for a Careful pod", () => {
-    expect(alwaysAsks({ posture: "ask-first", podMode: "optimistic" })).toContain(
-      "every-change"
-    );
+    expect(
+      alwaysAsks({ posture: "ask-first", podMode: "optimistic" })
+    ).toContain("every-change");
     expect(alwaysAsks({ posture: null, podMode: "careful" })).toContain(
       "structure"
     );

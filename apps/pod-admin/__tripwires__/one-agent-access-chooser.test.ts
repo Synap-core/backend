@@ -59,8 +59,8 @@ const PRESET_SCREENS: Record<string, RegExp> = {
   [CHOOSER]: /<PresetRadio\b/,
   // Device approval: one chip per agent row, only presets it can store.
   "app/device/DeviceViews.tsx": /devicePicks\(/,
-  // OAuth consent: What it asks for, then Read & suggest when narrower.
-  "app/oauth/consent/ConsentForm.tsx": /appPicks\(/,
+  // OAuth consent: What it asks for (never Read & suggest for an app).
+  "app/oauth/consent/ConsentForm.tsx": /appPickOf\(/,
   // An access request's "Allow less": presets as area levels.
   "app/_lib/access/access-editor.tsx": /<PresetRadio\b/,
   // The New key page's agent card: what an agent starts on.
@@ -159,7 +159,9 @@ describe("one way to set what an AI may do", () => {
     const page = read("app/_lib/object/views/agent-object.tsx");
     expect(page).toMatch(/<AgentAccess\b/);
     expect(page).not.toMatch(/<AccessPanel\b/);
-    expect(read("app/_lib/access/agent-access.tsx")).toMatch(/writeTo="agent"/);
+    expect(read("app/_lib/access/agent-access.tsx")).toMatch(
+      /<AgentAccessChooser\b[\s\S]*agentUserId=\{agentUserId\}/
+    );
   });
 
   it("an access request's Allow less leads with the presets it can store", () => {
@@ -174,5 +176,41 @@ describe("one way to set what an AI may do", () => {
         /\.tsx$/.test(f) && /["'`>]\s*Read & suggest\s*["'`<]/.test(code(f))
     );
     expect(spelled).toEqual([]);
+  });
+
+  it("every agent's grant is written through the one agent door (#2226), Synap AI included", () => {
+    // Only the writer (with its older-pod fallback) and a person's own key
+    // editor may write a key's grant directly.
+    const KEY_WRITERS = new Set([
+      "app/_lib/access/use-agent-grants.ts",
+      "app/(admin)/keys/_lib/key-permissions-modal.tsx",
+      "app/_lib/presence/use-sensitive-actions.ts",
+    ]);
+    const strays = files.filter(
+      (f) =>
+        !KEY_WRITERS.has(f) &&
+        /useSetKeyGrants\b|apiKeys\.setGrants\.useMutation/.test(code(f))
+    );
+    expect(strays).toEqual([]);
+    const writer = code("app/_lib/access/use-agent-grants.ts");
+    expect(writer).toMatch(/holder:\s*\{\s*kind:\s*"agent"/);
+    expect(writer).toMatch(/kind:\s*"grants"/);
+    for (const f of [
+      CHOOSER,
+      "app/(admin)/permissions/_lib/synap-ai-banner.tsx",
+    ])
+      expect(code(f), f).toMatch(/useAgentGrants\(\)/);
+  });
+
+  it("the inline connect reads what the key holds, never an assumed empty grant", () => {
+    expect(code("app/_lib/object/views/agent-tabs.tsx")).not.toMatch(
+      /grants=\{\[\]\}/
+    );
+  });
+
+  it("an app is never offered Read & suggest (an app cannot suggest): What it asks for plus Customise", () => {
+    expect(code("app/oauth/consent/ConsentForm.tsx")).not.toMatch(
+      /read-suggest/
+    );
   });
 });
