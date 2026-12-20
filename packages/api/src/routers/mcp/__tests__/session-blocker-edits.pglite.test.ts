@@ -103,7 +103,13 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { eventOutbox, focusSessions, links, proposals } from "@synap/database";
+import {
+  eventOutbox,
+  focusSessions,
+  lifecycleTransitionOutbox,
+  links,
+  proposals,
+} from "@synap/database";
 
 const { sessionHandlers } = await import("../handlers/session.js");
 
@@ -120,7 +126,12 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  return `create table "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -141,7 +152,7 @@ async function seedSession(
 
 const blockersOf = (sessionId: string) =>
   q<{ to_id: string }>(
-    `select to_id from links where link_type = 'blocked_by' and from_type = 'session' and from_id = $1 order by to_id`,
+    `select to_id from links where link_type = 'blocked_by' and state = 'active' and from_type = 'session' and from_id = $1 order by to_id`,
     [sessionId]
   ).then((r) => r.rows.map((x) => x.to_id));
 
@@ -162,12 +173,21 @@ async function call(
 
 describe("synap_update_session — blockers on a running session", () => {
   beforeAll(async () => {
-    for (const t of [eventOutbox, focusSessions, links, proposals]) {
+    for (const t of [
+      eventOutbox,
+      focusSessions,
+      links,
+      proposals,
+      // A dropped blocker is RELEASED (L5): its state move is owed here.
+      lifecycleTransitionOutbox,
+    ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
-    // `insertDependencyEdge`'s ON CONFLICT target needs its unique index.
+    // `insertDependencyEdge`'s ON CONFLICT target needs its unique index:
+    // partial on ACTIVE links (0535), as on a pod, so a released edge can be
+    // made again.
     await h.client!.exec(
-      `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type);`
+      `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active';`
     );
   }, 120_000);
 
@@ -238,7 +258,12 @@ describe("synap_update_session — blockers on a running session", () => {
       removeBlockedBySessionIds: [dropped],
     });
     expect(first.blockerRemovals).toEqual([
-      { blockerSessionId: dropped, status: "removed" },
+      // No reason on the MCP removal: released, and said so (D6).
+      {
+        blockerSessionId: dropped,
+        status: "removed",
+        warning: expect.stringContaining("no reason given"),
+      },
     ]);
     expect(await blockersOf(work)).toEqual([]);
     const again = await call({
@@ -248,6 +273,99 @@ describe("synap_update_session — blockers on a running session", () => {
     expect(again.blockerRemovals).toEqual([
       { blockerSessionId: dropped, status: "absent" },
     ]);
+  });
+
+  it("round 2: an agent's removal says WHY — kept on the released row — and is gated as a write of its own session, not a link delete", async () => {
+    const work = await seedSession(USER);
+    const dropped = await seedSession(USER);
+    await call({ sessionId: work, addBlockedBySessionIds: [dropped] });
+    h.permCalls.length = 0;
+    const out = await call(
+      {
+        sessionId: work,
+        removeBlockedBySessionIds: [dropped],
+        removeBlockedByReason: "  Re-planned: the deploy moved  ",
+      },
+      AGENT
+    );
+    // A reason given: no no-reason warning.
+    expect(out.blockerRemovals).toEqual([
+      { blockerSessionId: dropped, status: "removed" },
+    ]);
+    const rows = await q<{
+      state: string;
+      release_reason: string | null;
+      released_by: string | null;
+    }>(
+      `select state, release_reason, released_by from links where link_type = 'blocked_by' and from_id = $1`,
+      [work]
+    );
+    expect(rows.rows).toEqual([
+      {
+        state: "released",
+        release_reason: "Re-planned: the deploy moved",
+        released_by: AGENT,
+      },
+    ]);
+    // Filed as link/delete, judged at every rung as a write of the WAITING
+    // session (the release cover): an agent holding no delete can re-plan.
+    // The real gate chain: services/links/__tests__/
+    // session-blocker-release-gate.pglite.test.ts.
+    expect(h.permCalls).toEqual([
+      expect.objectContaining({
+        subjectType: "link",
+        action: "delete",
+        agentUserId: AGENT,
+        releasesSessionBlocker: { sessionId: work, grantWorkspaceId: null },
+        // This agent is not on the session's roster: not its own, it asks.
+        forcePropose: true,
+        forcedForMemberReason: "RELEASES_BLOCKER_NOT_ITS_OWN",
+        data: expect.objectContaining({
+          reason: "Re-planned: the deploy moved",
+        }),
+      }),
+    ]);
+  });
+
+  it("the session-write cover is a RELEASE only: removing a `serves` edge (a hard delete) gets none", async () => {
+    const { governedRemoveDependencyLink } =
+      await import("../../../services/links/dependency-links.js");
+    const work = await seedSession(USER);
+    h.permCalls.length = 0;
+    await governedRemoveDependencyLink({
+      userId: USER,
+      agentUserId: AGENT,
+      edge: {
+        fromType: "session",
+        fromId: work,
+        toType: "track",
+        toId: randomUUID(),
+        linkType: "serves",
+      },
+      door: "test",
+    });
+    expect(h.permCalls).toHaveLength(1);
+    expect(h.permCalls[0]).toMatchObject({
+      subjectType: "link",
+      action: "delete",
+    });
+    expect(h.permCalls[0]).not.toHaveProperty("releasesSessionBlocker");
+    expect(h.permCalls[0]).not.toHaveProperty("grantNamedPermission");
+  });
+
+  it("removeBlockedByReason with nothing removed, or not text, is refused whole — NOTHING WAS CHANGED", async () => {
+    const work = await seedSession(USER);
+    const kept = await seedSession(USER);
+    await call({ sessionId: work, addBlockedBySessionIds: [kept] });
+    for (const args of [
+      { addBlockedBySessionIds: [], removeBlockedByReason: "why" },
+      { removeBlockedBySessionIds: [kept], removeBlockedByReason: 42 },
+    ]) {
+      const out = await call({ sessionId: work, ...args });
+      expect(String(out.error)).toContain("NOTHING WAS CHANGED");
+    }
+    expect(await blockersOf(work)).toEqual([kept]);
+    expect(h.updates).toHaveLength(0);
   });
 
   it("re-plans onto a retry in ONE call: removes the dropped blocker and adds the new one", async () => {
@@ -262,7 +380,11 @@ describe("synap_update_session — blockers on a running session", () => {
     });
     expect(out.blockerLinks).toMatchObject([{ status: "linked" }]);
     expect(out.blockerRemovals).toEqual([
-      { blockerSessionId: dropped, status: "removed" },
+      {
+        blockerSessionId: dropped,
+        status: "removed",
+        warning: expect.stringContaining("no reason given"),
+      },
     ]);
     expect(await blockersOf(work)).toEqual([retry]);
   });
@@ -343,6 +465,122 @@ describe("synap_update_session — blockers on a running session", () => {
         removeBlockedBySessionIds: [prereq],
       })
     ).toMatchObject({ error: expect.stringMatching(/in both/) });
+    expect(await blockersOf(work)).toEqual([]);
+  });
+
+  it("a PR release rides the session id (`<id>:pr:<owner/name>#<n>`): the edge stores it in its one spelling, reported under the bare id", async () => {
+    const work = await seedSession(USER);
+    const owner = await seedSession(USER);
+    const out = await call({
+      sessionId: work,
+      addBlockedBySessionIds: [`${owner}:pr:Synap-core/Backend#12`],
+    });
+    expect(out.blockerLinks).toEqual([
+      { blockerSessionId: owner, status: "linked", inserted: 1 },
+    ]);
+    const rows = await q<{ to_id: string; metadata: unknown }>(
+      `select to_id, metadata from links where link_type = 'blocked_by' and state = 'active' and from_id = $1`,
+      [work]
+    );
+    expect(rows.rows).toEqual([
+      { to_id: owner, metadata: { releaseOn: "pr:synap-core/backend#12" } },
+    ]);
+  });
+
+  it("an existing link keeps its release: the same PR again is idempotent; another PR, or a PR on a plain link, is refused with its reason", async () => {
+    const work = await seedSession(USER);
+    const owner = await seedSession(USER);
+    const plain = await seedSession(USER);
+    const pr = (n: number) => `${owner}:pr:Synap-core/backend#${n}`;
+    await call({ sessionId: work, addBlockedBySessionIds: [pr(12)] });
+    await call({ sessionId: work, addBlockedBySessionIds: [plain] });
+
+    const again = await call({
+      sessionId: work,
+      addBlockedBySessionIds: [pr(12), owner],
+    });
+    expect(again.blockerLinks).toEqual([
+      { blockerSessionId: owner, status: "linked", inserted: 0 },
+      { blockerSessionId: owner, status: "linked", inserted: 0 },
+    ]);
+    const other = await call({
+      sessionId: work,
+      addBlockedBySessionIds: [pr(13), `${plain}:pr:Synap-core/backend#14`],
+    });
+    expect(other.blockerLinks).toEqual([
+      {
+        blockerSessionId: owner,
+        status: "failed",
+        reason: "release_differs",
+        message: expect.stringContaining("already waits on that session"),
+      },
+      {
+        blockerSessionId: plain,
+        status: "failed",
+        reason: "release_differs",
+        message: expect.stringContaining("already waits on that session"),
+      },
+    ]);
+    // Nothing was rewritten: each link keeps the release it was made with.
+    const rows = await q<{ to_id: string; metadata: unknown }>(
+      `select to_id, metadata from links where link_type = 'blocked_by' and state = 'active' and from_id = $1`,
+      [work]
+    );
+    expect(
+      Object.fromEntries(rows.rows.map((r) => [r.to_id, r.metadata]))
+    ).toEqual({
+      [owner]: { releaseOn: "pr:synap-core/backend#12" },
+      [plain]: {},
+    });
+  });
+
+  it("refuses a malformed PR release at the door, whole — NOTHING WAS CHANGED", async () => {
+    const work = await seedSession(USER);
+    const owner = await seedSession(USER);
+    for (const bad of [
+      `${owner}:pr:backend#12`,
+      `${owner}:pr:Synap-core/backend#0`,
+      `${owner}:main:Synap-core/backend`,
+      `${owner}:`,
+    ]) {
+      expect(
+        await call({ sessionId: work, addBlockedBySessionIds: [bad] })
+      ).toMatchObject({
+        error: expect.stringMatching(
+          /pr:<owner\/name>#<n>.*NOTHING WAS CHANGED/
+        ),
+      });
+    }
+    // A removal names the session alone.
+    expect(
+      await call({
+        sessionId: work,
+        removeBlockedBySessionIds: [`${owner}:pr:Synap-core/backend#12`],
+      })
+    ).toMatchObject({ error: expect.stringMatching(/NOTHING WAS CHANGED/) });
+    expect(await blockersOf(work)).toEqual([]);
+  });
+
+  it("an AGENT's deferred PR release files the PR with the proposal (`metadata.releaseOn`)", async () => {
+    const work = await seedSession(USER);
+    const owner = await seedSession(USER);
+    h.perm = async () => ({ granted: false, proposalId: "prop-pr" });
+    const out = await call(
+      {
+        sessionId: work,
+        addBlockedBySessionIds: [`${owner}:pr:Synap-core/backend#12`],
+      },
+      AGENT
+    );
+    expect(out.blockerLinks).toEqual([
+      { blockerSessionId: owner, status: "proposed", proposalId: "prop-pr" },
+    ]);
+    expect(h.permCalls[0]!.data).toMatchObject({
+      fromId: work,
+      toId: owner,
+      linkType: "blocked_by",
+      metadata: { releaseOn: "pr:synap-core/backend#12" },
+    });
     expect(await blockersOf(work)).toEqual([]);
   });
 

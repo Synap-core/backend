@@ -153,6 +153,12 @@ const CorpusJobOutputSchema = z
      * of the changed, moved, deleted and missing files. Absent otherwise.
      */
     reimport: z.record(z.string(), z.unknown()).optional(),
+    /**
+     * True when the run filed nothing because the same read already waits
+     * for review: `proposalId` is that proposal, and no file was read again
+     * (no counts). Absent otherwise.
+     */
+    deduplicated: z.literal(true).optional(),
   })
   .nullable();
 
@@ -957,8 +963,10 @@ export function registerCaptureRoutes(app: HubHono): void {
             ? { duplicateCheck: graph.duplicateCheck }
             : {}),
           ...(graph.requiredLinks
-            ? { requiredLinks: graph.requiredLinks, warnings: graph.warnings }
+            ? { requiredLinks: graph.requiredLinks }
             : {}),
+          // Near-twin refusals and missing required links, one sentence each.
+          ...(graph.warnings ? { warnings: graph.warnings } : {}),
           ...(graph.relationsFailed
             ? { relationsFailed: graph.relationsFailed }
             : {}),
@@ -1676,6 +1684,8 @@ export function registerCaptureRoutes(app: HubHono): void {
         content?: string;
         properties?: Record<string, unknown>;
         existingEntityId?: string;
+        /** Records this item is not the same as (near-twin refusal, `aiPosture.nearTwin`). */
+        distinctFrom?: string[];
         facets?: Array<{
           profileSlug: string;
           status?: string;

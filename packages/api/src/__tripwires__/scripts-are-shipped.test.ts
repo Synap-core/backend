@@ -23,7 +23,8 @@ import {
  * first operator to run it got "Cannot find module". The second bug of that
  * script (same day): its bundle died at load, "Dynamic require of "os" is not
  * supported", because it imports `@synap-core/core` (pino, CommonJS) and the
- * bundle is ESM. The last test builds the config and RUNS that bundle.
+ * bundle is ESM. The last test builds the config and RUNS that bundle and the
+ * embedding repair's (`enqueue-entity-embeddings`).
  *
  * Two rules, both derived from the tree (the scanned set is every file, never
  * a list):
@@ -108,6 +109,15 @@ describe("tripwire: operator CLIs are shipped in the image", () => {
       expect(r.stderr).not.toMatch(/Dynamic require/);
       expect(r.stderr).toMatch(/usage: backfill-fal-bookmarks/);
       expect(r.status).toBe(2);
+      // The embedding repair imports a `@synap/jobs` subpath (an external):
+      // an unknown argument prints its usage and exits 2 before any work.
+      const e = spawnSync(
+        "node",
+        [join(out, "scripts", "enqueue-entity-embeddings.js"), "--help"],
+        { encoding: "utf8", timeout: 60_000 }
+      );
+      expect(e.stderr).toMatch(/usage: enqueue-entity-embeddings/);
+      expect(e.status).toBe(2);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

@@ -9,7 +9,6 @@
 
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
-import { humanizeToken } from "@synap-core/types/vocabulary";
 
 export {
   humanizePrincipal,
@@ -29,21 +28,21 @@ export type GovernanceRuleRow =
 /** One row of `trpc.connectors.allConnections` — only the fields this file reads. */
 export interface AllConnectionsRow {
   registryConnectionId: string;
-  capabilityName: string | null;
-  providerId: string | null;
+  /** The ONE name of the connection, computed by the pod (`sourceDisplayName`). */
+  sourceName: string;
 }
 
 /**
- * THE name of a connection, for every page that names one: the tool it
- * connects (its capability). Its broker provider only when the tool's row is
- * gone; null when neither is known (a token or vault-key connection has no
- * broker provider, finding 7151b9ac: its row once rendered blank).
+ * THE name of a connection, for every page that names one: the service the
+ * person knows ("Google", never "Nango — Google Workspace"), as the pod names
+ * it (`sourceName`, Sources wave 9783abbc, defect 6). Never empty: a
+ * connection whose tool was removed is named from its own credential (finding
+ * 7151b9ac: such a row once rendered blank, then "Unnamed connection").
  */
 export function connectionName(
-  row: Pick<AllConnectionsRow, "capabilityName" | "providerId">
-): string | null {
-  if (row.capabilityName) return row.capabilityName;
-  return row.providerId ? humanizeToken(row.providerId) : null;
+  row: Pick<AllConnectionsRow, "sourceName">
+): string {
+  return row.sourceName;
 }
 
 /**
@@ -56,9 +55,6 @@ export function buildConnectionLabelLookup(
   rows: readonly AllConnectionsRow[]
 ): (connectionId: string) => string | undefined {
   const map = new Map<string, string>();
-  for (const r of rows) {
-    const name = connectionName(r);
-    if (name) map.set(r.registryConnectionId, name);
-  }
+  for (const r of rows) map.set(r.registryConnectionId, connectionName(r));
   return (connectionId: string) => map.get(connectionId);
 }

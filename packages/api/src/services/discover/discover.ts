@@ -26,6 +26,7 @@
  * what makes the subtraction safe rather than lossy.
  */
 
+import type { PodScopeText } from "@synap-core/types/pod-purpose";
 import type { OwedByPerson } from "./owed-by-person.js";
 import type { LooseEnds } from "./loose-ends.js";
 import type { LibraryHealth } from "@synap-core/types/imports";
@@ -124,6 +125,12 @@ export interface StartHereUnavailable {
  * pending review FIRST.
  */
 export interface StartHere {
+  /**
+   * What this pod is FOR (R4, `podScopeText`): personal, or a team pod for
+   * one company. FIRST, because it decides what belongs here at all, and a
+   * client that drops the MCP `instructions` reads it only here.
+   */
+  pod: PodScopeText | StartHereUnavailable;
   pendingReview:
     | {
         count: number;
@@ -270,6 +277,15 @@ export interface StartHere {
            * patch that keeps it never moves it. Absent on an older pod.
            */
           handedAt?: string;
+          /**
+           * When the newest INPUT for this agent reached the session (ISO, pod
+           * clock): an answer of the person (in Synap, or relayed by another
+           * of their agents), their words in its room, a hand-off post from
+           * another session, a decided proposal filed under it. Null when
+           * none. A worker whose run of it ended before this starts it again
+           * (`session-signal-at.ts`). Absent on an older pod.
+           */
+          signalAt?: string | null;
           /**
            * The ROLE this agent was handed the work in (a personality the
            * person can wear, `hand-role.ts`): wear its instructions and load

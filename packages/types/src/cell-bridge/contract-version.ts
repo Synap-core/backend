@@ -211,8 +211,8 @@
  *      (`RENDERER_BUNDLE_MAX_PACK_BYTES`, 256 MB), where 33 held the whole
  *      bundle to 16 MB. A pod on 33 would refuse a pack past 16 MB, so it
  *      holds it; from 34 the shape also holds both limits.
- *  35  taken by backend#2016 (words handed to ⌘K, `synap:command-bar`
- *      `query`): recorded by that change, never by this one.
+ *  35  never released: reserved for backend#2016 (words handed to ⌘K),
+ *      which landed after 37 and is 38.
  *  36  a proposal card (`proposals/card.ts`, founder 16 Dec 2026: the ask
  *      card's in-place answer, for requests): the read `proposals.get`
  *      (`id`: the viewer's own `proposals.get`, lean through
@@ -253,5 +253,157 @@
  *      bundle that declares `presentation: page` needs 37 too (a pod on 36
  *      refuses the value as invalid, so it holds the bundle). An older cell
  *      ignores the two init fields.
+ *  38  words handed to ⌘K (founder, 16 Dec 2026, finding 8ecd9ad8): the
+ *      command bar's show message `synap:command-bar` gains `query`, the
+ *      words an opening was handed (Home's pill), at most
+ *      `COMMAND_BAR_QUERY_MAX` characters (`parseCommandBarMessage`); the
+ *      cell opens with them typed instead of empty, so pod admin opens the
+ *      cell for a handed opening too. A bundle built for 38 reads it; a pod
+ *      on 37 would never send it (the cell would open empty and drop the
+ *      words), so it holds the bundle. From 38 the shape also holds the
+ *      message's fields (`COMMAND_BAR_MESSAGE_FIELDS`).
+ *  39  the palette brain (wave 6f5b924c, lane W1b: what the browser's
+ *      palette reads and writes directly, through the bridge): the read
+ *      `search.records` takes `viewTypes` (a list param, the views it reads
+ *      by type); the reads `query.understand` (`query`: what the pod
+ *      understands of the words, `knowledge.search` `parseOnly`, lean through
+ *      `queryUnderstandAnswer`) and `intelligence.commands` (`limit`: the
+ *      viewer's AI commands, `intelligence.listCommands`, lean through
+ *      `intelligenceCommandsAnswer`); the write ops `start_session`
+ *      (`focusSessions.create`), `create_rule` (`skills.createRule`, its
+ *      scope `createRuleFrameScope`) and `run_command`
+ *      (`intelligence.runCommand`, `commandArgumentValues`), each with the
+ *      frame's identity, its trust resolved by the pod (an untrusted cell's
+ *      session or rule proposes; its command is refused), and the field rule
+ *      `text!`; a frame may open a `channel` or a `project`
+ *      (`FRAME_OPEN_KINDS`) and a kind's page by its slug
+ *      (`FRAME_OPEN_SLUG_KINDS`, `kind`); and the host-stamped POD-WIDE lens
+ *      (`podWide` on the frame read door): a frame asks with `lens: "pod"`
+ *      on `find.things` or `search.records` (`CELL_BRIDGE_POD_LENS_OPS`,
+ *      `frameAsksPodLens`), only the command bar's host honours the ask
+ *      (`CellFrameHostOptions.podLens`; any other host drops it) and stamps
+ *      `podWide`, and the pod refuses it for any other surface or op, a
+ *      project lens or filter, and a key bound to one space. A bundle that
+ *      reads or writes any of these needs 39; a pod on 38 refuses them, so
+ *      it holds the bundle. From 39 the shape also holds the pod lens ops and
+ *      the slug kinds.
+ *  40  the Data map's bubbles (founder, 17 Dec 2026; POC 866da89d round 2,
+ *      document 9adbdc3e): the read `data.spaces` (every space the caller
+ *      reads, the empty ones too, with its kinds and their counts, and how
+ *      many links join the things of two spaces; lean through
+ *      `dataSpacesAnswer`, read by a frame with `parseDataSpaces`; on a
+ *      project, the project's spaces the caller reads, read once,
+ *      `CELL_BRIDGE_PROJECT_MERGED_OPS`); the param `space` on `data.kinds`
+ *      and `data.map` (`CELL_BRIDGE_SPACE_NARROW_OPS`), which narrows a
+ *      pod-wide frame's read to ONE space the caller reads (a space opened in
+ *      place on the pod-wide map), refused with a project lens or filter, the
+ *      pod-wide stamp or another host-named space; and a map selection may
+ *      name a `space` (`MAP_SELECTION_TYPES`). A bundle that reads any of
+ *      these needs 40; a pod on 39 refuses the op and drops the param, so it
+ *      holds the bundle. From 40 the shape also holds the narrowable ops and
+ *      the map selection's types.
+ *  41  the host's command pack (wave "one input for all of Synap", lane
+ *      W1c): the command bar's show message `synap:command-bar` gains
+ *      `pages`, the host's own pages the viewer may open (pod admin: its
+ *      navigation, and inside a space or a project that scope's pages), each
+ *      `{ id, title, path, subtitle?, keywords? }` with `path` on the host,
+ *      at most `COMMAND_BAR_PAGES_MAX` of them and each field within
+ *      `COMMAND_BAR_PAGE_LIMITS` (`parseCommandBarMessage` refuses anything
+ *      else whole). The cell finds them by their words and opens one through
+ *      the frame link door. A bundle built for 41 lists them; a pod on 40
+ *      never sends them (the cell would find no page), so it holds the
+ *      bundle. From 41 the shape also holds a page's fields and the most
+ *      pages a show carries.
+ *  42  the Engine's river (founder, 17 Dec 2026, direction C and its
+ *      categories "Set 2", document 9adbdc3e): each automation of
+ *      `engine.map` carries `autonomy` (how far it goes alone: `run`,
+ *      `tell`, `propose`, `alone`, `agent`), `produces` (`process`,
+ *      `written`, `message`, `outside`, `created`, `changed`, `nothing`) and
+ *      `creates` (the kinds it creates), each from its stored flow by ONE
+ *      rule (`classifyEngineFlow`, `engine-river.ts`); a map selection may
+ *      name a `river` pick (a box, a band or the person's ribbon,
+ *      `engineRiverPickId`, `MAP_SELECTION_TYPES`). A bundle that draws the
+ *      river needs 42: a pod on 41 sends no categories (the frame then
+ *      keeps its pill map). From 42 the shape holds the `river`
+ *      map selection type.
+ *  43  a playbook's run, drawable (finding bb3d3374): `sessions.get` answers
+ *      the lean session read AND `process`, the process its run follows
+ *      (`sessionGetAnswer`, `SessionProcessFrame`: its playbook and its
+ *      stages, the session's own first, else the run's frozen definition,
+ *      else its playbook's; `unavailable` when that read failed, never an
+ *      empty process). The lean
+ *      read names no step and no playbook, so a run cell built for 42 had
+ *      nothing to draw. A bundle that draws a run needs 43: a pod on 42 sends
+ *      no process, so it holds the bundle. The op tables are unchanged: the
+ *      recorded shape is 42's.
+ *  44  (lane E of the room wave, the room's orchestration cards) and
+ *  45  (lane R1, the room's doors through the frame): numbers held for those
+ *      lanes (plan 6491f645), never released: 46 landed first, so each lane
+ *      takes the next free number when it lands (lane E: 49, lane R1: 50).
+ *  46  the live room in a frame (room wave lane R2, plan 6491f645, gap 2):
+ *      the host relays what happens in the channel its page shows to the
+ *      room cell's frame as ONE host message, `synap:room-event`
+ *      (`room-events.ts`: `FrameRoomEventMessage`, built by
+ *      `frameRoomEventOf`, read by `parseFrameRoomEventMessage`): a new
+ *      message, a message changed (edited, deleted, a reaction, a pin), an
+ *      agent answering, a branch decision, a route to a room, and `resync`
+ *      after the host's socket was away. Only that channel's events, only
+ *      what the pod sends the person, only to a frame whose cell may talk in
+ *      the channel (`cellMaySendChat`). A bundle that draws a live room needs
+ *      46: a pod on 45 sends nothing (the room is live only on the frame's
+ *      own turns, as before). From 46 the shape also holds the room-event
+ *      message, its version and its kinds (`roomEvent`).
+ *  48  the BASE KIT through the module door (lane room-r5 of the room wave
+ *      9efd9627): a frame may ask for `kit` (`FRAME_MODULE_BASE_KIT`,
+ *      `isFrameModuleName`) besides a `kit:<layer>`. The document and room
+ *      frames carry no kit (their layers are self-contained); a
+ *      `:::synap-view` or `:::synap-cell` in a document or a message loads
+ *      it on demand and draws the view or the cell live. A bundle built for
+ *      48 asks for it; a pod on an older contract drops the ask (the embed
+ *      shows its failed state after the module timeout), so it holds the
+ *      bundle. The shared frame host (`createCellFrameHost`) stamps
+ *      `hostContract` (this version) on every `synap:init`, so a frame
+ *      reads whether its host serves the kit before it asks (absent = a
+ *      host before 48: the embed says the pod must be updated, at once).
+ *      From 48 the shape also holds the base kit's module name, its first
+ *      contract and the init field.
+ *      (47 was never released: it was held for lane E of the wave,
+ *      #2075, which landed after 48 and takes 49.)
+ *  49  a session's room carries its orchestration (lane E of the channel
+ *      wave, founder 16 Dec 2026, plan b70cb81c; `session-room/index.ts`):
+ *      the read `sessions.room` (`channelId`: `focusSessions.room`'s answer,
+ *      `SessionRoomAnswer`, the cards of the session that channel belongs
+ *      to, from `roomCards`: a plan to approve, the child work, the results,
+ *      the other proposals; read only by a renderer bundle from Synap,
+ *      `CELL_BRIDGE_SYNAP_ONLY_READ_OPS`), and the block action
+ *      `stop-session` (`focusSessions.detachAgent` with `removeAs: "stop"`,
+ *      bound to the agent the child card showed). A bundle that declares the
+ *      read, or sends the action, needs 49; a pod on 48 would refuse both, so
+ *      it holds the bundle.
+ *  50  the room's doors (founder, 18 Dec 2026, the room wave, plan
+ *      6491f645, lane R1; `room-doors.ts`): pod admin's room frame makes
+ *      every door the browser's room makes. The reads `chat.reactions`
+ *      (`messageIds`, a list param: `chat.getChannelReactions`' answer),
+ *      `chat.branches` (`channelId`: `chat.getBranchTree`'s answer),
+ *      `chat.pins` (`channelId`: `chat.listPinnedMessages`' answer),
+ *      `chat.proposals` (`channelId`, `status`, `limit`: `proposals.list` of
+ *      that one channel), `chat.slashables` (`limit`: the `/` menu,
+ *      `chatSlashablesAnswer`), `users.me` (`usersMeAnswer`) and
+ *      `files.image` (`id`: one stored image's bytes, `FileImageAnswer`, its
+ *      own answer cap), `sessions.outputs` (`id`: `focusSessions.outputs`'
+ *      answer) and `chat.memberCandidates` (`channelId`:
+ *      `chat.listRoomMemberCandidates`' answer), all read only by a renderer bundle from Synap
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`); `chat.channel` takes
+ *      `includeBranches`; the room's block actions (`react-to-message`,
+ *      `pin-message`, `unpin-message`, `edit-message`, `delete-message`,
+ *      `start-thread`, `answer-route-choice`, `settle-relayed-answer`,
+ *      `trigger-automation`, `add-room-member`, `remove-room-member`,
+ *      `bind-room`), `reject-proposal` takes `reasonCode`, an applied act's `data.id` (the thread or run
+ *      it made); and the person-gesture write `attach_file` (`fileName`,
+ *      `mimeType`, `data` under the field rule `base64!`), stored through
+ *      the pod's upload door; a frame may open a `run` or an `agent`
+ *      (`FRAME_OPEN_KINDS`); the block action `attest-ask`
+ *      (`focusSessions.attestOutput`, an `act` ask's "I did this"). A bundle
+ *      that reads, sends or declares any of these needs 50; a pod on 49 refuses them, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 37;
+export const CELL_BRIDGE_CONTRACT_VERSION = 50;

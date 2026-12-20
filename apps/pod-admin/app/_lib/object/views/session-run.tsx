@@ -17,7 +17,11 @@
  *     "Details");
  *   • nobody runs it (`agent_not_running`): ONE line, the mark, why its
  *     agent can't start (the reason's words, never a second mark) and the
- *     agent; for the owner the fix as one sentence and ONE filled act: hand
+ *     agent; under it what really ran: its last run's verdict, when and the
+ *     run's own reason ("Last run · Blocked · 5 min ago · …"), or, only when
+ *     no run of it ever was and no fix sentence says more, "Nothing has
+ *     picked it up" (finding 86dca58d);
+ *     for the owner the fix as one sentence and ONE filled act: hand
  *     it to another agent that takes the person's work AND this session's
  *     (`agentUsers.roster` `allowedWork` ∋ `sessionWorkProtocol`) through
  *     `focusSessions.attachAgent` with `removeAgentId` (one act, with Undo),
@@ -81,6 +85,7 @@ import {
   noTakerDoor,
   notRunningActs,
   notRunningFixOf,
+  type LastRun,
   type NotRunningAct,
   type WakeFixDoorKind,
   type RosterAgentLike,
@@ -116,6 +121,7 @@ export function SessionRunSection({
   view,
   owner,
   onRetry,
+  quiet = false,
 }: {
   sessionId: string;
   /** Its work protocol (the session read's `work`, what its playbook declares): who else may take it. */
@@ -125,6 +131,11 @@ export function SessionRunSection({
   /** The owner acts; a member reads (decision C). */
   owner: boolean;
   onRetry: () => void;
+  /**
+   * Another section holds the page's ONE filled button (an agent's hand-back,
+   * answered above): this section's acts are drawn flat.
+   */
+  quiet?: boolean;
 }) {
   const t = objectViewsT();
   const locale = useConsoleLocale();
@@ -182,11 +193,12 @@ export function SessionRunSection({
           work={work}
           view={view}
           locale={locale}
+          quiet={quiet}
         />
       ) : (
         <div className="flex flex-col gap-2" data-run="not-running">
           <NotRunningLine view={view} why={null} locale={locale} />
-          <p className="text-[12.5px] text-foreground/65">{t("run.nobody")}</p>
+          <SinceHanded view={view} locale={locale} />
         </div>
       );
       break;
@@ -252,6 +264,62 @@ function NotRunningLine({
   );
 }
 
+/**
+ * "Last run · Blocked · 5 min ago · <its reason>": how a run ended, its
+ * verdict the mark, the run's own reason as it wrote it (content, never
+ * translated).
+ */
+function LastRunWords({ run, locale }: { run: LastRun; locale: Locale }) {
+  const t = objectViewsT();
+  const pill = statusPillFor(run.verdict ?? "ended");
+  const when = run.endedAt
+    ? formatRelative(run.endedAt, Date.now(), { locale })
+    : "";
+  return (
+    <>
+      <span>{t("run.lastRun")}</span>
+      {pill && <StatusPill kind={pill.kind} label={pill.label} />}
+      {when && (
+        <time dateTime={run.endedAt ?? undefined} className="tabular-nums">
+          {when}
+        </time>
+      )}
+      {run.reason && (
+        <>
+          <Sep />
+          <span>{run.reason}</span>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * Under a not-running line, what happened since the hand-over: its agent's
+ * last run when one ran, else "Nothing has picked it up".
+ */
+function SinceHanded({
+  view,
+  locale,
+}: {
+  view: Extract<SessionRunView, { kind: "not_running" }>;
+  locale: Locale;
+}) {
+  const t = objectViewsT();
+  if (!view.lastRun)
+    return (
+      <p className="text-[12.5px] text-foreground/65">{t("run.nobody")}</p>
+    );
+  return (
+    <p
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-foreground/65"
+      data-run="last-run"
+    >
+      <LastRunWords run={view.lastRun} locale={locale} />
+    </p>
+  );
+}
+
 /** An ended run: its verdict is the mark; who ran it and its exit code one rung down. */
 function EndedRun({
   view,
@@ -261,20 +329,10 @@ function EndedRun({
   locale: Locale;
 }) {
   const t = objectViewsT();
-  const pill = statusPillFor(view.verdict ?? "ended");
-  const when = view.endedAt
-    ? formatRelative(view.endedAt, Date.now(), { locale })
-    : "";
   return (
     <details className="text-[12.5px] text-foreground/65" data-run="ended">
-      <summary className="flex cursor-pointer select-none items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-        <span>{t("run.lastRun")}</span>
-        {pill && <StatusPill kind={pill.kind} label={pill.label} />}
-        {when && (
-          <time dateTime={view.endedAt ?? undefined} className="tabular-nums">
-            {when}
-          </time>
-        )}
+      <summary className="flex cursor-pointer select-none flex-wrap items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+        <LastRunWords run={view} locale={locale} />
       </summary>
       <div className="mt-1.5 flex flex-col gap-1 pl-3">
         <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -413,11 +471,13 @@ function NotRunning({
   work,
   view,
   locale,
+  quiet,
 }: {
   sessionId: string;
   work: WorkProtocol;
   view: Extract<SessionRunView, { kind: "not_running" }>;
   locale: Locale;
+  quiet: boolean;
 }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
@@ -632,6 +692,7 @@ function NotRunning({
     return (
       <div className="flex flex-col items-start gap-2" data-run="explain">
         <NotRunningLine view={view} why={why} locale={locale} />
+        {view.lastRun && <SinceHanded view={view} locale={locale} />}
         {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
         <p className="text-[12.5px] text-foreground/75">
           {t("run.noTaker", {
@@ -649,7 +710,7 @@ function NotRunning({
           size="sm"
           radius="md"
           color="primary"
-          variant="solid"
+          variant={quiet ? "flat" : "solid"}
         >
           {to.kind === "takes"
             ? t("run.door.takes", { computer: to.computerName })
@@ -662,12 +723,12 @@ function NotRunning({
   return (
     <div className="flex flex-col gap-2" data-run="not-running">
       <NotRunningLine view={view} why={why} locale={locale} />
-      <p className="text-[12.5px] text-foreground/65">
-        {fix ?? t("run.nobody")}
-      </p>
+      {/* What ran, then what to do; "nothing picked it up" only without a fix. */}
+      {(view.lastRun || !fix) && <SinceHanded view={view} locale={locale} />}
+      {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
       {refusalNode}
       <div className="flex flex-wrap items-center gap-2">
-        {act(acts.primary, true)}
+        {act(acts.primary, !quiet)}
         {acts.secondary && act(acts.secondary, false)}
       </div>
     </div>

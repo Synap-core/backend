@@ -49,8 +49,10 @@
  * entity`). The status door's `entity.transition` carries the kind's own move
  * (`to`, `category`); when it moves the entity into a DONE category (a
  * decision accepted), the same "last open blocker" rule runs and the waiting
- * session gets `session.unblocked`. Notification only: nothing is moved or
- * woken. An entity that ends LOST (a decision rejected) did not deliver: it
+ * session gets `session.unblocked`. Notification only: nothing is moved here.
+ * An ACTIVE dependent's agent is woken by its link's own Wait, not here: the
+ * `release_link` effect that releases the link binds its wake
+ * (`bindBlockerReleasedWake`, `session-wake-waits.ts`). An entity that ends LOST (a decision rejected) did not deliver: it
  * holds the session until its owner re-plans, which the session's own reads
  * already say (`blocker_dropped`); no notification type says it for an
  * entity yet, so none is sent. A role's move never matches (the dependency
@@ -107,6 +109,7 @@ import {
   entities,
   isLifecycleCategory,
   links,
+  liveLinkWhere,
   notifications,
   projectTracks,
   projects,
@@ -196,7 +199,7 @@ export function blockerEndedGroupKey(
 export function blockerEndedOutcome(delivered: boolean): string {
   return delivered
     ? "nothing else holds it up."
-    : "it waits until you re-plan: remove the wait, or point it at other work.";
+    : "it waits until you re-plan: let the wait go, or point it at other work.";
 }
 
 /** A status move that ENDS a goal — the only `track.update` this reacts to. */
@@ -539,6 +542,7 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.linkType, REPLACES_LINK_TYPE),
           eq(links.fromType, "track"),
           eq(links.fromId, goal.id),
@@ -551,6 +555,7 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.toType, "track"),
         inArray(links.toId, [goal.id, ...replaced])
@@ -772,6 +777,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.linkType, REPLACES_LINK_TYPE),
           eq(links.fromType, "entity"),
           eq(links.fromId, entity.id),
@@ -784,6 +790,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.fromType, "session"),
         eq(links.toType, "entity"),

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   AI_GATE_VERBS,
+  AI_INSIDE_VERBS,
+  AI_MARKET_VERBS,
+  AI_PRESET_ALWAYS_ASKS,
   AI_PRESET_EXCLUSIONS,
+  AI_PRESET_WIDENINGS,
   AI_READ_PROPOSE_ROLE_ID,
   AI_READ_SUBJECTS,
   AI_WRITE_SUBJECTS,
@@ -48,14 +52,42 @@ describe("AI — read & propose", () => {
         ).toBe(true);
   });
 
-  it("never deletes, never names a gate verb, never touches an exclusion", () => {
-    // The two gate verbs it does hold: rejecting a proposal (an agent withdraws
-    // its own work) and a lifecycle status move — reversible, the move an
-    // entity.update used to carry before the status door split it out, with
-    // done/lost and humanOnly options still floored at the door.
+  it("holds the inside class: soft delete, restore, archive, spaces, activation, rules", () => {
+    // Founder, 17 Dec 2026: the AI does everything inside the pod; the pod's
+    // mode (governance), never the key, decides whether it asks first.
+    for (const [subject, action] of [
+      ["entity", "delete"],
+      ["entity", "restore"],
+      ["automation", "activate"],
+      ["automation", "archive"],
+      ["playbook", "archive"],
+      ["rule", "create"],
+      ["rule", "update"],
+      ["workspace", "archive"],
+      ["workspace", "create"],
+    ] as const) {
+      expect(
+        allows(perms, { subject, qualifier: "note", action }),
+        `${subject}.${action}`
+      ).toBe(true);
+      expect(Object.keys(AI_PRESET_EXCLUSIONS)).not.toContain(
+        `${subject}.${action}`
+      );
+    }
+    for (const v of AI_INSIDE_VERBS) expect(perms, v).toContain(v);
+  });
+
+  it("never purges, merges or approves, never deletes outside the soft entity delete, never touches an exclusion", () => {
+    // The gate verbs it holds: rejecting a proposal (an agent withdraws its own
+    // work), a lifecycle status move (reversible; done/lost and humanOnly
+    // options floored at the door), and the inside class's restore and
+    // archive (the row stays, Undo brings it back).
     const held = (subject: string, action: string) =>
       (subject === "proposal" && action === "reject") ||
-      (subject === "entity" && action === "transition");
+      (subject === "entity" &&
+        (action === "transition" || action === "restore")) ||
+      (["automation", "playbook", "workspace"].includes(subject) &&
+        action === "archive");
     const subjects = [
       ...AI_READ_SUBJECTS,
       ...Object.keys(AI_WRITE_SUBJECTS),
@@ -64,7 +96,9 @@ describe("AI — read & propose", () => {
       "rule",
     ];
     for (const subject of subjects) {
-      expect(allows(perms, { subject, action: "delete" }), subject).toBe(false);
+      expect(allows(perms, { subject, action: "delete" }), subject).toBe(
+        subject === "entity"
+      );
       for (const action of GRANT_GATE_ACTIONS)
         expect(allows(perms, { subject, action }), `${subject}.${action}`).toBe(
           held(subject, action)
@@ -74,6 +108,36 @@ describe("AI — read & propose", () => {
       const [subject, action] = key.split(".");
       expect(allows(perms, { subject, action }), key).toBe(false);
     }
+  });
+});
+
+describe("the permission wave (19 Dec 2026): it asks instead of being refused", () => {
+  it("holds the marketplace verbs and every connect, share and member act", () => {
+    for (const p of [
+      ...AI_MARKET_VERBS,
+      ...Object.keys(AI_PRESET_ALWAYS_ASKS),
+    ]) {
+      const [subject, action] = p.split(".");
+      expect(allows(perms, { subject: subject!, action: action! }), p).toBe(
+        true
+      );
+      expect(Object.keys(AI_PRESET_EXCLUSIONS), p).not.toContain(p);
+    }
+    // Keys and secrets stay refused.
+    for (const p of ["api_key.create", "vault.read"]) {
+      const [subject, action] = p.split(".");
+      expect(allows(perms, { subject: subject!, action: action! }), p).toBe(
+        false
+      );
+    }
+  });
+
+  it("the latest widening names exactly what this wave added", () => {
+    expect(AI_PRESET_WIDENINGS.at(-1)).toEqual([
+      ...AI_MARKET_VERBS,
+      ...Object.keys(AI_PRESET_ALWAYS_ASKS),
+    ]);
+    expect(AI_PRESET_WIDENINGS[0]).toBe(AI_INSIDE_VERBS);
   });
 });
 
@@ -283,5 +347,33 @@ describe("matchGrantRole — the role a list equals, by value", () => {
     expect(matchGrantRole({ permissions: reversed.slice(1) })?.id).not.toBe(
       AI_READ_PROPOSE_ROLE_ID
     );
+  });
+});
+
+describe("a person's key on Normal (review of #2225)", () => {
+  it("withoutAlwaysAsks leaves out exactly the acts that always ask", async () => {
+    const { withoutAlwaysAsks } = await import("./presets.js");
+    const asks = Object.keys(AI_PRESET_ALWAYS_ASKS);
+    const kept = withoutAlwaysAsks(perms);
+    expect(kept).toHaveLength(perms.length - asks.length);
+    for (const act of asks) expect(kept).not.toContain(act);
+    // A wildcard is not an act named exactly: kept.
+    expect(withoutAlwaysAsks(["*", "share.*"])).toEqual(["*", "share.*"]);
+  });
+
+  it("is still recognised as Normal, so the key reads as its preset", async () => {
+    const { matchGrantRole, withoutAlwaysAsks } = await import("./presets.js");
+    expect(matchGrantRole({ permissions: withoutAlwaysAsks(perms) })?.id).toBe(
+      AI_READ_PROPOSE_ROLE_ID
+    );
+    // CONTROL: one more act taken away is a custom list.
+    expect(
+      matchGrantRole({ permissions: withoutAlwaysAsks(perms).slice(1) })
+    ).toBeUndefined();
+  });
+
+  it("Normal's description no longer says it has no sharing", () => {
+    expect(preset.description).not.toMatch(/no keys, sharing/);
+    expect(preset.description).toMatch(/asks you before it shares/);
   });
 });

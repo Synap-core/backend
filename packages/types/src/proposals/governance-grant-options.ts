@@ -77,6 +77,7 @@ export const NON_WIDENABLE_GOVERNANCE_REASONS = [
   "AGENT_SCHEMA_DEFINITION",
   "AGENT_STRUCTURE_WRITE",
   "DESTRUCTIVE_HARD_FLOOR",
+  "IRREVERSIBLE_ACT",
 ] as const;
 
 /** Did the engine route this proposal to review through a floor no

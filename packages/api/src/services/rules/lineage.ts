@@ -33,7 +33,15 @@
  * than the rule.
  */
 
-import { and, automations, db, eq, inArray, links } from "@synap/database";
+import {
+  and,
+  automations,
+  db,
+  eq,
+  inArray,
+  links,
+  liveLinkWhere,
+} from "@synap/database";
 
 /** `skill(rule) --activates--> automation(behaviour)`. */
 const ACTIVATES = "activates" as const;
@@ -58,7 +66,8 @@ export async function readRuleAutomationIds(
         eq(links.fromType, "skill"),
         eq(links.fromId, ruleSkillId),
         eq(links.toType, "automation"),
-        eq(links.linkType, ACTIVATES)
+        eq(links.linkType, ACTIVATES),
+        liveLinkWhere()
       )
     );
   return rows
@@ -105,7 +114,8 @@ async function readRuleAutomationIdsBulk(
         eq(links.fromType, "skill"),
         inArray(links.fromId, ruleSkillIds),
         eq(links.toType, "automation"),
-        eq(links.linkType, ACTIVATES)
+        eq(links.linkType, ACTIVATES),
+        liveLinkWhere()
       )
     );
 
@@ -231,7 +241,8 @@ export async function readRuleFactSkillId(
         eq(links.fromType, "skill"),
         eq(links.toType, "skill"),
         eq(links.toId, ruleSkillId),
-        eq(links.linkType, DOCUMENTS)
+        eq(links.linkType, DOCUMENTS),
+        liveLinkWhere()
       )
     );
   if (rows.length === 0) return null;
@@ -263,7 +274,8 @@ export async function readRuleFactSkillIdsBulk(
         eq(links.fromType, "skill"),
         eq(links.toType, "skill"),
         inArray(links.toId, [...ruleSkillIds]),
-        eq(links.linkType, DOCUMENTS)
+        eq(links.linkType, DOCUMENTS),
+        liveLinkWhere()
       )
     );
   const sorted = rows

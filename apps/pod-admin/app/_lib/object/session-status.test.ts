@@ -628,16 +628,26 @@ describe("madeSection — what it made: nothing and a failed read are two facts"
 });
 
 describe("primaryMoveFilled: one filled button on the session page", () => {
+  const rest = {
+    runIsTheNextMove: false,
+    changeOpen: false,
+    reviewIsTheNextMove: false,
+    askWaits: false,
+  };
   it("the status move is filled only when nothing else is the next move", () => {
-    expect(
-      primaryMoveFilled({ runIsTheNextMove: false, changeOpen: false })
-    ).toBe(true);
+    expect(primaryMoveFilled(rest)).toBe(true);
     // Review 0d30741a: with a change open, Close and Approve were both filled.
-    expect(
-      primaryMoveFilled({ runIsTheNextMove: false, changeOpen: true })
-    ).toBe(false);
-    expect(
-      primaryMoveFilled({ runIsTheNextMove: true, changeOpen: false })
-    ).toBe(false);
+    expect(primaryMoveFilled({ ...rest, changeOpen: true })).toBe(false);
+    expect(primaryMoveFilled({ ...rest, runIsTheNextMove: true })).toBe(false);
+    expect(primaryMoveFilled({ ...rest, reviewIsTheNextMove: true })).toBe(
+      false
+    );
+    // Decision 79eb0b7b: an agent's hand-back leads; its answer is the move.
+    expect(primaryMoveFilled({ ...rest, handBackOpen: true })).toBe(false);
+  });
+
+  it("steps back while a question waits on the person (review 8a3cf0d7)", () => {
+    // Close and three "Send answer" were filled at rest: the answer leads.
+    expect(primaryMoveFilled({ ...rest, askWaits: true })).toBe(false);
   });
 });

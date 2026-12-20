@@ -21,6 +21,8 @@
  *   the session's last-added roster agent, by the live rule
  *     (`isSessionWorkingNow` on the agent's own clock, `lastAgentWorkAt`)
  *     working → agent_work · not working → agent_stopped
+ *     (the live rule's "working", with no turn in flight, yields to a
+ *     person's lead wait: a guess never outranks a move the person owes)
  *   not at work, and the lead wait (`leadWaitKind` over `readWaitingOn`) is
  *     the person's (ball `me`): that wait kind → person (handed back)
  *   no agent anywhere, nothing on the person → nobody (no_agent)
@@ -149,6 +151,11 @@ export interface HolderRunner {
   exitCode: string | null;
   verdict: string | null;
   /**
+   * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's own
+   * one-line reason, as it wrote it. `null` = it said none, or no verdict.
+   */
+  verdictReason: string | null;
+  /**
    * This run TOOK OVER from an earlier run of the session that was replaced
    * by its claim (0510, the run fence): its own epoch, and where the replaced
    * run ran and when it was last heard from. Absent = it replaced no run.
@@ -216,6 +223,7 @@ export type HolderFactRunner = Pick<
       | "processHost"
       | "exitCode"
       | "verdict"
+      | "verdictReason"
       | "processId"
       | "epoch"
       | "fenced"
@@ -237,6 +245,7 @@ function holderRunnerOf(r: HolderFactRunner): HolderRunner {
     live: r.live,
     exitCode: r.exitCode ?? null,
     verdict: r.verdict ?? null,
+    verdictReason: r.verdictReason ?? null,
   };
 }
 
@@ -295,32 +304,52 @@ export function deriveSessionHolder(
   const { runner: from, ...verdict } = deriveHolderWord({ ...f, runners });
   // Where it runs: the runner the word came from, else the agent's newest
   // (the runners are read most recently seen first).
-  const runner =
-    from ??
-    (verdict.agentUserId
-      ? runners.find((r) => r.agentUserId === verdict.agentUserId)
-      : undefined);
-  if (!runner) return { ...verdict, runner: null };
-  // The run it replaced by its claim, the most recently seen (0510).
+  return {
+    ...verdict,
+    runner: from
+      ? holderRunnerIn(from, runners)
+      : agentRunnerOf(runners, verdict.agentUserId),
+  };
+}
+
+/**
+ * Where an agent runs: its most recently seen runner on the session (the
+ * runners are read most recently seen first; a subagent's never counts),
+ * else none.
+ */
+function agentRunnerOf(
+  runners: ReadonlyArray<HolderFactRunner>,
+  agentUserId: string | null
+): HolderRunner | null {
+  const own = runners.filter((r) => !isSubagentHarness(r.harness));
+  const runner = agentUserId
+    ? own.find((r) => r.agentUserId === agentUserId)
+    : undefined;
+  return runner ? holderRunnerIn(runner, own) : null;
+}
+
+/** The {@link HolderRunner} of one runner, with the run it replaced by its claim (0510). */
+function holderRunnerIn(
+  runner: HolderFactRunner,
+  runners: ReadonlyArray<HolderFactRunner>
+): HolderRunner {
+  // The run it replaced by its claim, the most recently seen.
   const replaced = runner.processId
     ? runners.find((r) => r.fenced?.by === runner.processId)
     : undefined;
   return {
-    ...verdict,
-    runner: {
-      ...holderRunnerOf(runner),
-      ...(replaced
-        ? {
-            tookOver: {
-              epoch: runner.epoch ?? null,
-              from: {
-                computer: replaced.computer ?? null,
-                lastSeenAt: replaced.lastSeenAt,
-              },
+    ...holderRunnerOf(runner),
+    ...(replaced
+      ? {
+          tookOver: {
+            epoch: runner.epoch ?? null,
+            from: {
+              computer: replaced.computer ?? null,
+              lastSeenAt: replaced.lastSeenAt,
             },
-          }
-        : {}),
-    },
+          },
+        }
+      : {}),
   };
 }
 
@@ -341,10 +370,12 @@ function deriveHolderWord(
   }
 
   // The agent's own clock: a person's act or the agent's question is not work.
+  // A run that ended wins over it (the one rule): never "at work" after it.
   const working = isSessionWorkingNow(
     {
       turnInFlight: f.live.turnInFlight,
       lastAt: f.live.lastAgentWorkAt ?? null,
+      runner: f.live.runner,
     },
     f.now
   );
@@ -418,12 +449,19 @@ function deriveHolderWord(
   if (candidate && WAIT_KIND_BALL[candidate.waitKind] === "me") {
     return { kind: "person", ...candidate };
   }
-  if (candidate?.waitKind === "agent_work") {
+  const lead = leadWaitKind(f.waitingOn);
+  const personLeads = !!lead && WAIT_KIND_BALL[lead] === "me";
+  // At work, unless that is only the live rule's guess (the agent acted a
+  // moment ago, no turn in flight, no runner or outside agent saying so)
+  // while the person owes the next move: then it is the person's (an import
+  // run whose proposal waits for review read "Agent at work", finding
+  // 63bc678d).
+  const guessed = candidate?.source.from === "live" && !f.live.turnInFlight;
+  if (candidate?.waitKind === "agent_work" && !(guessed && personLeads)) {
     return { kind: "agent", ...candidate };
   }
   // Not at work: handed back when the lead wait is the person's.
-  const lead = leadWaitKind(f.waitingOn);
-  if (lead && WAIT_KIND_BALL[lead] === "me") {
+  if (lead && personLeads) {
     return {
       kind: "person",
       waitKind: lead,
@@ -529,7 +567,9 @@ export function nameHolder(
  * the agent THE rule names: the latest handed agent that could be waited on,
  * which is the one Needs-you names. The derivation's roster agent may be
  * another one (the starter, or a later hand that cannot be waited on); its
- * runner is then dropped: it is not where the named agent runs. Only those
+ * runner is then replaced by the NAMED agent's newest runner on the session
+ * (`ctx.runners`, the rows the derivation read), so a run that agent did
+ * finish is still told (finding 86dca58d), or none when it never ran. Only those
  * rows are read, per owner; a verdict the rule leaves is kept as derived.
  * THROWS on a failed read: the caller makes those rows `unavailable`, never
  * "stopped".
@@ -537,7 +577,12 @@ export function nameHolder(
 export async function withNobodyRunning(
   verdicts: ReadonlyMap<string, SessionHolderVerdict>,
   ownerOf: ReadonlyMap<string, string>,
-  ctx: { now: Date; database?: typeof db }
+  ctx: {
+    now: Date;
+    /** Each session's runners, as the derivation read them (most recently seen first). */
+    runners: ReadonlyMap<string, ReadonlyArray<HolderFactRunner>>;
+    database?: typeof db;
+  }
 ): Promise<Map<string, SessionHolderVerdict>> {
   const out = new Map(verdicts);
   const byOwner = new Map<string, string[]>();
@@ -568,7 +613,10 @@ export async function withNobodyRunning(
       if (!v) continue;
       out.set(s.id, {
         ...v,
-        runner: v.agentUserId === s.agentUserId ? v.runner : null,
+        runner:
+          v.agentUserId === s.agentUserId
+            ? v.runner
+            : agentRunnerOf(ctx.runners.get(s.id) ?? [], s.agentUserId),
         kind: "person",
         waitKind: "agent_not_running",
         agentUserId: s.agentUserId,
@@ -747,7 +795,7 @@ export async function readSessionHolders(
     const moved = await withNobodyRunning(
       verdicts,
       new Map(open.map((r) => [r.id, r.userId])),
-      { now, database }
+      { now, database, runners: facts.runners }
     );
     for (const [id, v] of moved) verdicts.set(id, v);
   } catch (err) {

@@ -34,6 +34,21 @@ export function focusSessionColumnSql(column: { name: string }): SQL {
 /** `focus_sessions.metadata` key: the agent user that started the session. */
 export const SESSION_STARTED_BY_AGENT_KEY = "startedByAgentId";
 
+/**
+ * SQL text: the agent that started the `focus_sessions` row in scope, else
+ * NULL. THE read of the stamp above, for every reader that names who
+ * started a session (the session timeline's `session_started`, a goal's
+ * history, the activity feed). They read `metadata.agentUserId`, a key no
+ * session writer stamps, so an agent's session read as started by nobody
+ * (an actor with no id). The legacy key is still read second.
+ */
+export function sessionStarterAgentIdSql(): SQL<string | null> {
+  const meta = focusSessionColumnSql(focusSessions.metadata);
+  return drizzleSql<
+    string | null
+  >`coalesce(${meta} ->> ${SESSION_STARTED_BY_AGENT_KEY}, ${meta} ->> 'agentUserId')`;
+}
+
 /** The metadata stamp for a session `agentUserId` starts (`{}` for a person). */
 export function startedByAgentPatch(
   agentUserId: string | null | undefined
@@ -243,6 +258,23 @@ export function safeTimestamptzSql(text: SQL): SQL<Date | string | null> {
   return drizzleSql<
     Date | string | null
   >`(CASE WHEN ${text} ~ ${ISO_INSTANT_PATTERN}::text THEN CASE WHEN substr(${text}, 9, 2)::int <= extract(day from make_date(substr(${text}, 1, 4)::int, substr(${text}, 6, 2)::int, 1) + interval '1 month' - interval '1 day')::int THEN (${text})::timestamptz END END)`;
+}
+
+/** A stored calendar day (`2026-12-20`): every field in its range. */
+const ISO_DAY_PATTERN =
+  "^[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$";
+
+/**
+ * SQL timestamptz: `text` read as a calendar day (`2026-12-20`), at its UTC
+ * start, or NULL when it is not one. As {@link safeTimestamptzSql}: never
+ * throws on a bad value (31 April is NULL). Where the day starts for a person
+ * is their zone's business (`@synap-core/types/time`); a SQL net that must
+ * not miss any zone widens by the zones' spread itself.
+ */
+export function safeCalendarDaySql(text: SQL): SQL<Date | string | null> {
+  return drizzleSql<
+    Date | string | null
+  >`(CASE WHEN ${text} ~ ${ISO_DAY_PATTERN}::text THEN CASE WHEN substr(${text}, 9, 2)::int <= extract(day from make_date(substr(${text}, 1, 4)::int, substr(${text}, 6, 2)::int, 1) + interval '1 month' - interval '1 day')::int THEN ((${text}) || 'T00:00:00Z')::timestamptz END END)`;
 }
 
 /**

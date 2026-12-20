@@ -20,12 +20,10 @@ import {
   db,
   and,
   eq,
-  gte,
-  lt,
   drizzleSql,
-  events,
   REACTION_LOG_SUBJECT_TYPE,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import type { ReactionDeclaration } from "@synap/jobs/utils/reactions.js";
 
 /** One group of the log: a rule's outcomes of one kind, with one code. */
@@ -58,27 +56,23 @@ export async function readReactionLogCounts(
   since: Date,
   until: Date
 ): Promise<ReactionLogCount[]> {
-  const outcome = drizzleSql<string>`${events.data}->>'outcome'`;
-  const code = drizzleSql<string>`coalesce(${events.data}->>'code', '')`;
-  const rows = await db
-    .select({
-      reactionId: events.subjectId,
-      outcome,
-      code,
-      n: drizzleSql<number>`count(*)::int`,
-      maxDepth: drizzleSql<
-        number | string | null
-      >`max(case when jsonb_typeof(${events.data}->'depth') = 'number' then (${events.data}->>'depth')::numeric end)`,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.subjectType, REACTION_LOG_SUBJECT_TYPE),
-        gte(events.timestamp, since),
-        lt(events.timestamp, until)
-      )
-    )
-    .groupBy(events.subjectId, outcome, code);
+  const rows = await readEvents({ since, until }, (ev) => {
+    const outcome = drizzleSql<string>`${ev.c.data}->>'outcome'`;
+    const code = drizzleSql<string>`coalesce(${ev.c.data}->>'code', '')`;
+    return db
+      .select({
+        reactionId: ev.c.subjectId,
+        outcome,
+        code,
+        n: drizzleSql<number>`count(*)::int`,
+        maxDepth: drizzleSql<
+          number | string | null
+        >`max(case when jsonb_typeof(${ev.c.data}->'depth') = 'number' then (${ev.c.data}->>'depth')::numeric end)`,
+      })
+      .from(ev.from)
+      .where(and(ev.where, eq(ev.c.subjectType, REACTION_LOG_SUBJECT_TYPE)))
+      .groupBy(ev.c.subjectId, outcome, code);
+  });
   return rows.map((r) => ({
     reactionId: r.reactionId,
     outcome: r.outcome ?? "",

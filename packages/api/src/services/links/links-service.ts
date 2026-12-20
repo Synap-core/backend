@@ -293,11 +293,8 @@ export type LinkInsert = LinkInput & { createdBy?: string | null };
  * an edge already active is skipped. Owes `link.create.completed` per row
  * actually inserted.
  *
- * A RELEASED pair is linked again as a new row only once
- * `idx_links_unique_edge` is partial on `state = 'active'` (the contract step
- * of 0495, held until 0495 ships in a release tag). Until then the full index
- * skips that insert, and nothing is owed. No caller releases a link before
- * then: L5 (the first) depends on it.
+ * A RELEASED pair is linked again as a new row: `idx_links_unique_edge` is
+ * partial on `state = 'active'` (0535, the contract step of 0495).
  */
 export async function insertLinks(
   tx: LinkExecutor,
@@ -672,8 +669,12 @@ export async function getLinksFor(
 // `utils/project-subject.ts`, which gate on the project and the automation
 // before calling. Any new caller owes the same check.
 /** @deprecated No actor, no reason, no event: use {@link deleteLinks} or {@link releaseLinks}. */
-export async function deleteLink(id: string): Promise<void> {
-  const db = await getDb();
+export async function deleteLink(
+  id: string,
+  /** The caller's transaction, when the delete commits with its other writes. */
+  writer?: Pick<Awaited<ReturnType<typeof getDb>>, "delete">
+): Promise<void> {
+  const db = writer ?? (await getDb());
   await db.delete(links).where(eq(links.id, id));
 }
 

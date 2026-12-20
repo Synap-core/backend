@@ -286,6 +286,11 @@ export const RELATION_EDGE_ROLES = {
   deal_for: RELATED,
   deal_with_company: RELATED,
   advances: { outgoing: "servesAndBlocks", incoming: "work" },
+  // finding|decision|issue --affects--> app|component|goal: the source is ABOUT
+  // the target (or changes it). Read like `concerns`/`references`: a plain tie
+  // both ways, never work or a wait. A finding that affects a goal does not
+  // serve it (`advances`/`serves`) and does not block it (`blocks`).
+  affects: RELATED,
   met_at: RELATED,
   // person --works_on--> X: a PERSON is not a worker kind, but this edge says
   // outright that they work on it.
@@ -458,7 +463,7 @@ export interface NodeNeighbourItem {
    * {@link hiddenNeighbourTitle}, and status / state are withheld (a hidden
    * blocker never reveals whether it is done). It still counts where it sits —
    * a hidden blocker still blocks — and the owner of the waiting end may
-   * remove the edge (the pod floors that delete on the waiting end only).
+   * release the edge (the pod floors that release on the waiting end only).
    */
   hidden?: true;
 }

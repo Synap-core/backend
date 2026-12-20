@@ -72,6 +72,9 @@ export const en = {
   // A lifecycle move: where it goes, in the kind's word for the status. The
   // quotes are the title door's own (`vocabulary.title.verbOnly.named`).
   "proposals.reading.move.heading": '{verb} "{name}" to {status}',
+  // A document release an agent asks for (`document/release`): the version
+  // becomes the document's next release once a person approves.
+  "proposals.reading.release.heading": 'Release a version of "{name}"',
   // MOVED SINCE (founder, 4 Dec 2026): the thing moved after the move was
   // asked. Forward along its steps, approving still moves it, from now;
   // otherwise the line says why it cannot and what the person can do.
@@ -98,6 +101,9 @@ export const en = {
   "proposals.reading.capture.twoKinds": "{verb} {first} and {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# item} other {# items}}",
+  // An import (`./readings/import.ts`): the files it brings in.
+  "proposals.reading.import.files":
+    "{verb} {n, plural, one {# file} other {# files}}",
   // AN ACTION ON THE OUTSIDE WORLD (`./readings/outbound.ts`), drawn as a
   // flow: what leaves, where it lands, what comes back.
   "proposals.reading.outbound.message.sends": "Message",
@@ -223,6 +229,9 @@ export const fr: Catalog<typeof en> = {
     "Une configuration est nécessaire avant de l’appliquer. Ajoutez ce qui est demandé.",
   "proposals.reading.toolRun.heading": "{action} · {tool}",
   "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
+  // "release" is "version publiée" in French (founder decision).
+  "proposals.reading.release.heading":
+    "Publier une version de «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":
@@ -242,6 +251,8 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.capture.twoKinds": "{verb} {first} et {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# élément} many {# d’éléments} other {# éléments}}",
+  "proposals.reading.import.files":
+    "{verb} {n, plural, one {# fichier} many {# de fichiers} other {# fichiers}}",
   "proposals.reading.outbound.message.sends": "Message",
   "proposals.reading.outbound.message.sentenceTo":
     "Envoie ce message à {who} sur {service}.",

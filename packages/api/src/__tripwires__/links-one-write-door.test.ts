@@ -51,13 +51,18 @@ import { describe, expect, it } from "vitest";
  *   safe-revert) write through the door; what they still write raw is below.
  *   Raw deletes that EXPRESS A CHANGE (each becomes a release in its link
  *   type's PR, L5–L8), marked "CHANGE" on their allowance line.
+ * - L-β (L7a/L7b/L8): `assigned_to` (assign, run choice), `dispatched_via`
+ *   (agent rebind), `feeds` (a re-declared provider) and `activates` (a rule
+ *   that stops owning an automation) are RELEASED through the door; the
+ *   undo of a failed goal birth (reason `undo`) and a conversion's revert
+ *   (reason `revert`) delete through it. RAW 30 -> 24 files, LEGACY 23 -> 20,
+ *   DOOR DELETES 4 -> 6 (the two honest deletes above, each looked at).
  */
 const PACKAGES = join(__dirname, "..", "..", "..");
 const DOOR = "api/src/services/links/links-service.ts";
 
 /** Raw writes outside the door, per file (relative to `packages/`). */
 const RAW_WRITE_ALLOWANCE: Record<string, number> = {
-  "api/src/routers/agent-users.ts": 1, // CHANGE :1262 (dispatched_via rebind, L7a)
   "api/src/routers/capability-containers.ts": 2,
   "api/src/routers/capture.ts": 1,
   "api/src/routers/entities/create.ts": 1,
@@ -65,19 +70,14 @@ const RAW_WRITE_ALLOWANCE: Record<string, number> = {
   "api/src/routers/playbooks.ts": 1, // CHANGE :1074 (automation member_of playbook, L8)
   "api/src/routers/proposals/apply-approval.ts": 1,
   "api/src/routers/proposals/executors/entity.ts": 1,
-  "api/src/services/agent-dispatch/agent-assignment.ts": 2, // CHANGE :168, :465 (assigned_to, L7a)
   "api/src/services/capabilities/addon.ts": 1,
   "api/src/services/capabilities/capability-shadows.ts": 1,
   "api/src/services/capabilities/uninstall-capability.ts": 1,
-  "api/src/services/focus-sessions/session-conversion.ts": 1,
   "api/src/services/focus-sessions/session-targets.ts": 1,
   "api/src/services/focus-sessions/start-orchestrator.ts": 1,
   "api/src/services/links/dependency-links.ts": 2,
   "api/src/services/proposals/stamp-materialized.ts": 1,
-  "api/src/services/rules/index.ts": 1, // CHANGE :718 (activates, L8)
   "api/src/services/surfaces/attach.ts": 2,
-  "api/src/services/tracks/tracks-service.ts": 1,
-  "api/src/services/workspace-edge-service.ts": 1, // CHANGE :147 (feeds, L7b)
   "api/src/utils/project-workspace.ts": 1,
   "database/scripts/repair-duplicate-config-rows.ts": 3,
   "database/src/conversions/engine.ts": 8,
@@ -91,13 +91,11 @@ const RAW_WRITE_ALLOWANCE: Record<string, number> = {
 
 /** Calls of the actor-less entry points, per file. */
 const LEGACY_CALL_ALLOWANCE: Record<string, number> = {
-  "api/src/routers/agent-users.ts": 1,
   "api/src/routers/focus-sessions.ts": 1,
   "api/src/routers/hub-protocol/rest/focus-sessions.ts": 1,
   "api/src/routers/hub-protocol/rest/links.ts": 1,
   "api/src/routers/playbooks.ts": 1,
   "api/src/routers/skills.ts": 2,
-  "api/src/services/agent-dispatch/agent-assignment.ts": 2,
   "api/src/services/channels/channel-origin.ts": 1,
   "api/src/services/decisions/file-answer-decision.ts": 1,
   "api/src/services/focus-sessions/follow-playbook.ts": 1,
@@ -111,7 +109,6 @@ const LEGACY_CALL_ALLOWANCE: Record<string, number> = {
   "api/src/services/runs/apply-run-capture.ts": 2,
   "api/src/services/tracks/goal-source-entity.ts": 1,
   "api/src/services/tracks/tracks-service.ts": 2,
-  "api/src/services/workspace-edge-service.ts": 1,
   "api/src/utils/project-subject.ts": 4,
   "api/src/utils/project-workspace.ts": 1,
 };
@@ -126,8 +123,10 @@ const CHANGE_DELETE_ALLOWANCE: Record<string, number> = {
 /** `deleteLinks(` calls outside the door, per file (any reason). */
 const DOOR_DELETE_ALLOWANCE: Record<string, number> = {
   "api/src/services/links/dependency-links.ts": 1,
+  "api/src/services/focus-sessions/session-conversion.ts": 1, // revert: promoted_to
   "api/src/services/reversibility/safe-revert.ts": 2,
   "api/src/services/surfaces/attach.ts": 1,
+  "api/src/services/tracks/tracks-service.ts": 1, // undo: a failed goal birth
   "api/src/utils/project-workspace.ts": 2,
 };
 

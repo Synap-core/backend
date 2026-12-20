@@ -12,6 +12,7 @@ import {
   HOLD_WAKE_NOT_A_SESSION_MESSAGE,
   decideMoveHold,
   holdProblem,
+  holdResumesAt,
   holdWaitSlotMatches,
   holdWokenBy,
   parseHoldDevRef,
@@ -85,19 +86,53 @@ describe("decideMoveHold", () => {
   });
 
   it("takes an agent's hold; a dated resume needs no review date", () => {
-    const until = { date: "2026-11-10T00:00:00.000Z" };
     const d = decideMoveHold({
       ...pause,
       actorKind: "agent",
-      given: { on: "external", ref: "company:acme", until },
+      given: {
+        on: "external",
+        ref: "company:acme",
+        until: { date: "2026-11-10T00:00:00.000Z" },
+      },
     });
     expect(d.ok && d.hold).toMatchObject({
       on: "external",
       ref: "company:acme",
-      until,
+      // A whole day is stored as the day (round 2), never midnight UTC.
+      until: { date: "2026-11-10" },
       reviewBy: null,
       resumeTo: "active",
     });
+  });
+
+  it("round 2: a whole day is recorded as the day, a time as its instant; each says when it resumes in the owner's zone", () => {
+    const record = (date: string) => {
+      const d = decideMoveHold({
+        ...pause,
+        actorKind: "agent",
+        given: { on: "date", until: { date } },
+      });
+      return d.ok ? d.hold : null;
+    };
+    const day = record("2026-12-18")!;
+    expect(day.until).toEqual({ date: "2026-12-18" });
+    // The start of the 18th in Paris (CET, +01:00) is 23:00 UTC the 17th.
+    expect(holdResumesAt(day, "Europe/Paris")).toBe("2026-12-17T23:00:00.000Z");
+    expect(holdResumesAt(day)).toBe("2026-12-18T00:00:00.000Z");
+    const time = record("2026-12-18T09:30:00+01:00")!;
+    expect(time.until).toEqual({ date: "2026-12-18T08:30:00.000Z" });
+    expect(holdResumesAt(time, "Europe/Paris")).toBe(
+      "2026-12-18T08:30:00.000Z"
+    );
+    // An old row (a day stored at midnight UTC) still reads as that day.
+    expect(
+      holdResumesAt(
+        { until: { date: "2026-12-18T00:00:00.000Z" } },
+        "Europe/Paris"
+      )
+    ).toBe("2026-12-17T23:00:00.000Z");
+    expect(holdResumesAt({ until: { moves: "pr:a/b#1" } }, "UTC")).toBeNull();
+    expect(holdResumesAt({ until: null })).toBeNull();
   });
 
   it("refuses a hold whose date has passed, and a moves ref naming no subject", () => {
@@ -190,7 +225,8 @@ describe("decideMoveHold — review fixes", () => {
     });
     expect(d.ok && d.hold).toMatchObject({
       on: "external",
-      until: passed.until,
+      // A whole day (even spelled at midnight UTC) is stored as the day.
+      until: { date: "2026-10-20" },
     });
     // A malformed one is still refused.
     expect(

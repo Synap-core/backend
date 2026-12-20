@@ -51,8 +51,10 @@ import {
   type SessionClosedAs,
 } from "../focus-sessions/statuses.js";
 import { classifyDependencyBlocker } from "../connections/dependency.js";
+import { addCalendarDays, dueAtIn } from "../time/zone.js";
 import {
   isSessionWorkingNow,
+  sessionRunEnded,
   type SessionLiveFacts,
 } from "../run-activity/live.js";
 import { needsYouAgentWorking } from "../needs-you/rule.js";
@@ -174,6 +176,12 @@ function agentAtWork(
         {
           turnInFlight: live.turnInFlight,
           lastAgentWorkAt: live.lastAgentWorkAt,
+          // A run that ended wins over the work clock, as it does over the
+          // activity window (finding 6a5973e9). Runners not read (an older
+          // pod) or a failed read: not measured, the clock stands.
+          ...(live.runner != null
+            ? { runEnded: sessionRunEnded(live) !== null }
+            : {}),
         },
         now
       );
@@ -509,6 +517,32 @@ export function stepTimeOf(metadata: unknown): {
     plannedFor: read(m[STEP_PLANNED_FOR_KEY]),
     dueBy: read(m[STEP_DUE_BY_KEY]),
   };
+}
+
+/**
+ * When the step's `dueBy` falls due, as an instant (ISO): THE DEADLINE rule
+ * (`dueAtIn`), so a day is due at the END of that day in the owner's zone
+ * `tz` (UTC when none is known), a month at the end of its last day, a
+ * date-time at its instant. Null when there is no valid `dueBy`.
+ */
+export function stepDueAt(
+  dueBy: string | null | undefined,
+  tz?: string | null
+): string | null {
+  if (!isStepDate(dueBy)) return null;
+  const month = MONTH.exec(dueBy);
+  // A month's last day: the day before the next month's first (the time
+  // home's calendar arithmetic, never a hand cut of a date).
+  const last = month
+    ? addCalendarDays(
+        Number(month[2]) === 12
+          ? `${Number(month[1]) + 1}-01-01`
+          : `${month[1]}-${String(Number(month[2]) + 1).padStart(2, "0")}-01`,
+        -1
+      )
+    : dueBy;
+  const at = dueAtIn(last, tz || undefined);
+  return at === null ? null : new Date(at).toISOString();
 }
 
 /**

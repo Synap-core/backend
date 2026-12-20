@@ -43,13 +43,13 @@ import { trpc } from "../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../lib/auth-redirect";
 import {
   categorize,
-  CATEGORY_LABEL,
+  categoryLabel,
   holderName,
   keyStatus,
   managedKeys,
   type UnifiedKey,
 } from "../(admin)/keys/_lib/key-model";
-import { formatRelative } from "../../lib/format";
+import { formatRelative, readableError } from "../../lib/format";
 import {
   FULL_ACCESS_ACCESSIBLE_NAME,
   FULL_ACCESS_LABEL,
@@ -263,7 +263,7 @@ export default function MyConnectionsPage() {
       setPendingRevoke(null);
       addToast({
         title: "Couldn't revoke",
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       });
     },
@@ -557,7 +557,7 @@ function KeyCard({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Chip size="sm" variant="flat" color="default">
-              {CATEGORY_LABEL[category]}
+              {categoryLabel(category)}
             </Chip>
             <Chip size="sm" variant="dot" color={statusColor}>
               {status.label}

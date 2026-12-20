@@ -17,12 +17,14 @@ import { startDeviceSocketSweep, trackDeviceSocket } from "./device-sockets.js";
 import {
   startTicketSocketSweep,
   trackPresenceTicketSocket,
+  trackTicketSocket,
 } from "./ticket-sockets.js";
 import type { RealtimePrincipal } from "./room-authz.js";
 import { handshakeRooms } from "./presence-rooms.js";
 import {
   admitPresenceHandshake,
   mayJoinPresenceRoom,
+  selfRoomsOf,
 } from "./presence-auth.js";
 import { startPresenceSweep, type SweptSocket } from "./presence-sweep.js";
 import { isAllowedRealtimeOrigin } from "./realtime-origin.js";
@@ -133,6 +135,9 @@ presenceNamespace.use(async (socket, next) => {
   // at its max age (a sign-out is not seen: the client asks a fresh ticket).
   if (admitted.sessionTicket)
     trackPresenceTicketSocket(socket, admitted.sessionTicket);
+  // A pod app's presence ticket's socket ends with its connection key (0552).
+  if (admitted.appTicket)
+    trackTicketSocket(socket, admitted.appTicket.apiKeyId);
   return next();
 });
 
@@ -181,7 +186,9 @@ presenceNamespace.on("connection", (socket) => {
   // Join user-specific room so bridge emissions to user:${userId} reach this client.
   // Service accounts get their own user room too — keeps direct-to-key
   // emits possible in the future without a special-case branch.
-  socket.join(`user:${userId}`);
+  // A pod app's presence ticket (0552) joins its one channel's room instead
+  // (`selfRoomsOf`): never its person's own room.
+  for (const room of selfRoomsOf(principal)) socket.join(room);
 
   // POD ALTITUDE. The Browser boots with NO active Space (SynapProvider clears
   // the remembered workspace on first membership resolution), so `workspaceId`
@@ -311,7 +318,7 @@ presenceNamespace.on("connection", (socket) => {
     if (typeof roomId !== "string" || roomId.length === 0) return;
     // Every principal must be authorized for the room — otherwise any socket
     // could join channel:<id>/workspace:<id> and read its stream. A presence
-    // ticket's socket joins nothing beyond its own room.
+    // ticket's socket joins only a channel's room the gate admits it to.
     if (await mayJoinPresenceRoom(roomId, principal)) {
       socket.join(roomId);
     } else {

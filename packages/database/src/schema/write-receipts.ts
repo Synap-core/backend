@@ -17,6 +17,7 @@
  * purge is the `write-receipts-retention` job.
  */
 
+import { sql } from "drizzle-orm";
 import {
   index,
   integer,
@@ -44,10 +45,13 @@ export const writeReceipts = pgTable(
     /** sha256 of the canonical request body or tool arguments. */
     requestHash: text("request_hash").notNull(),
     /**
-     * 'writing' (claimed, the write executes) → 'written' (answer stored).
-     * Its own words, never a run's ('running'/'done'): a receipt is not a run.
+     * 'writing' (claimed, the write executes) → 'written' (answer stored), or
+     * 'failed' (0543: it ended in an error after its caller was answered
+     * `pending`; the answer is kept for the operation read, a retry runs
+     * again). Its own words, never a run's ('running'/'done'): a receipt is
+     * not a run.
      */
-    status: text("status", { enum: ["writing", "written"] })
+    status: text("status", { enum: ["writing", "written", "failed"] })
       .notNull()
       .default("writing"),
     responseStatus: integer("response_status"),
@@ -62,6 +66,20 @@ export const writeReceipts = pgTable(
       mode: "date",
       withTimezone: true,
     }),
+    /**
+     * 0543: the operation a `pending` answer named (`GET /operations/:id`,
+     * `synap_get_operation`). NULL on a row that never answered `pending`.
+     */
+    operationId: uuid("operation_id"),
+    /**
+     * 0543: when a content-keyed write's stored answer reached its caller (a
+     * retry replayed it, or its operation was read). After that an identical
+     * call is a new write. An explicit key's row ignores it (24 h replay).
+     */
+    deliveredAt: timestamp("delivered_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
   },
   (table) => ({
     claimUq: uniqueIndex("write_receipts_claim_uq").on(
@@ -71,6 +89,9 @@ export const writeReceipts = pgTable(
       table.requestHash
     ),
     createdAtIdx: index("write_receipts_created_at_idx").on(table.createdAt),
+    operationUq: uniqueIndex("write_receipts_operation_uq")
+      .on(table.operationId)
+      .where(sql`${table.operationId} IS NOT NULL`),
   })
 );
 

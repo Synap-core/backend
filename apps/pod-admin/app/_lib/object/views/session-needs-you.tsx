@@ -42,6 +42,7 @@ import { Button, Input, Textarea, addToast } from "@heroui/react";
 import { Check, X } from "lucide-react";
 import { ASK_COPY, classifyAskRefusal } from "@synap-core/types/ask";
 import Link from "next/link";
+import { BesideFirstLink } from "../../beside/beside-door";
 import {
   resolveActionLabel,
   resolveStatusLabel,
@@ -95,6 +96,7 @@ import { reviewRowView } from "../../../(admin)/review/_lib/review-row-view";
 import { usePodSensitivity } from "../../presence/use-sensitivity";
 import { objectViewsT } from "./copy";
 import { owedActOf, openRoomQuestion, type OwedAct } from "./owed-act";
+import { sessionHandBack } from "../hand-back-model";
 import { NotRunningReason } from "./session-run";
 import type { SessionMove, SessionMoveKey } from "../session-status";
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
@@ -127,7 +129,7 @@ const BOX =
 type SessionSignals = Parameters<typeof reviewRows>[0];
 
 /** This session's asks, in the server's order — Review's rows, narrowed. */
-function sessionAskRows(signals: SessionSignals): ReviewRow[] {
+export function sessionAskRows(signals: SessionSignals): ReviewRow[] {
   return reviewRows(signals, new Map()).filter((r) => r.group === "asks");
 }
 
@@ -158,12 +160,39 @@ export function criterionGradeSignals(
   return out;
 }
 
-/** The one needs-you read of a session; Needs you and each grade share it. */
-function useSessionSignals(sessionId: string) {
+/**
+ * The one needs-you read of a session; Needs you, each grade and the
+ * hand-back card share it (one query key, one request).
+ */
+export function useSessionSignals(
+  sessionId: string,
+  { enabled = true }: { enabled?: boolean } = {}
+) {
   return trpc.signals.list.useQuery(
     { lens: "needs-you", sessionId, limit: NEEDS_YOU_LIMIT },
     // Live through `useAttentionLive` in the console; the poll is the fallback.
-    { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS, retry: false }
+    {
+      staleTime: 15_000,
+      refetchInterval: NEEDS_YOU_POLL_MS,
+      retry: false,
+      enabled,
+    }
+  );
+}
+
+/**
+ * Does a question wait on the person on this session's page (an ask Needs
+ * you draws with its answer)? The header's status move then steps back, so
+ * the answer is the page's one filled button (`primaryMoveFilled`). The SAME
+ * read Needs you draws from (cached, never a second request).
+ */
+export function useSessionAsksWait(
+  sessionId: string,
+  enabled: boolean
+): boolean {
+  const signals = useSessionSignals(sessionId, { enabled });
+  return sessionAskRows(signals.data?.signals ?? []).some(
+    (r) => r.detail?.kind === "ask"
   );
 }
 
@@ -220,8 +249,14 @@ export function NeedsYouSection({
       .filter(([criterionKey]) => gradedInRail?.has(criterionKey))
       .map(([, signalId]) => signalId)
   );
+  // The hand-back leads the page (`HandBackCard`): its question is answered
+  // there, never drawn a second time here.
+  const handBackKey = sessionHandBack(rows)?.row.key ?? null;
   const owed = rows.filter(
-    (r) => !inRail.has(r.key) && (answeredAt.get(r.key) ?? -1) < readAt
+    (r) =>
+      r.key !== handBackKey &&
+      !inRail.has(r.key) &&
+      (answeredAt.get(r.key) ?? -1) < readAt
   );
   if (owed.length === 0) {
     return failure ? (
@@ -230,6 +265,7 @@ export function NeedsYouSection({
       </SectionCard>
     ) : null;
   }
+  const firstAsk = owed.find((r) => r.detail?.kind === "ask")?.key ?? null;
   const settle = (key: string) =>
     setAnsweredAt((prev) => new Map(prev).set(key, Date.now()));
   const shown = all ? owed : owed.slice(0, ASKS_SHOWN);
@@ -257,6 +293,10 @@ export function NeedsYouSection({
                 onSettled={() => settle(row.key)}
                 onClose={() => settle(row.key)}
                 sessionDoor={false}
+                roomId={channelId}
+                // Only the first question's answer is filled (one filled
+                // button at rest, review 8a3cf0d7); the rest are flat.
+                lead={row.key === firstAsk}
               />
             ) : (
               <OwedRow
@@ -713,19 +753,24 @@ function CriterionVerdict({
 
 /**
  * A capture that needs an answer to finish filing: what it is, and its
- * conversation's own page in pod admin. Its structured answer
- * (`capture.answerFollowUp`) is not drawn here yet.
+ * conversation, beside the page first, else its own page in pod admin. Its
+ * structured answer (`capture.answerFollowUp`) is not drawn here yet.
  */
-function RoomDoor({ channelId }: { channelId: string | null }) {
+export function RoomDoor({ channelId }: { channelId: string | null }) {
   const t = objectViewsT();
   const href = channelId ? objectPage("channel", channelId) : null;
   return (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
       <ActLine text={t("act.room")} />
-      {href && (
-        <Link href={href} className={DOOR}>
+      {href && channelId && (
+        <BesideFirstLink
+          kind="channel"
+          id={channelId}
+          href={href}
+          className={DOOR}
+        >
           {t("act.room.open")}
-        </Link>
+        </BesideFirstLink>
       )}
     </div>
   );
@@ -837,7 +882,9 @@ export function ProposedChangesSection({
           <ApproveAllButton
             plan={plan}
             needsInput={
-              plan.apart.filter((a) => a.reason === "needs_input").length
+              plan.apart.filter(
+                (a) => a.reason === "needs_input" || a.reason === "unnamed"
+              ).length
             }
             titleOf={(id) => headingOf.get(id) ?? id}
             onDone={(failed) => {

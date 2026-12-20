@@ -140,6 +140,7 @@ describe("publicCopyLocale: the reader's language from Accept-Language", () => {
 });
 
 describe("the page's metadata", () => {
+  // A cold import of a Next page under a loaded full-suite shard exceeds the 5s default.
   it("never indexed, never followed, never a referrer; the title in the reader's language", async () => {
     const { generateMetadata } = await import("../app/d/[token]/page");
     h.acceptLanguage = "fr-FR,fr;q=0.9,en;q=0.8";
@@ -149,5 +150,5 @@ describe("the page's metadata", () => {
     expect(fr.title).toBe("Copie partagée");
     h.acceptLanguage = "de-DE";
     expect((await generateMetadata()).title).toBe("Shared copy");
-  });
+  }, 30_000);
 });

@@ -155,6 +155,11 @@ beforeAll(async () => {
   for (const t of Object.values(schema)) {
     if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
   }
+  // The column's default (`state = 'active'`): the fixture's DDL emits
+  // none, and every reader of these links reads live rows only (L7a).
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'o@x.test', 'Owner', 'human'), ($2, 't@x.test', 'Teammate', 'human')`,
     [OWNER, TEAMMATE]

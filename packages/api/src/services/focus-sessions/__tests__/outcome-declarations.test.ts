@@ -311,3 +311,45 @@ describe("a fact outcome names the output it checks: outputKey (finding 09ba3d2d
     expect(criteria[0]).not.toHaveProperty("outputKey");
   });
 });
+
+describe("round 2: a question's resolvesWhen on an outcome (the current field, not only the deprecated expectedOutputs)", () => {
+  const question = {
+    key: "deploy-go",
+    label: "Deploy go",
+    owner: "human",
+    blockedReason: "decision",
+    why: "The release waits on it",
+    ask: { mode: "confirm", prompt: "Deploy the release?" },
+    resolvesWhen: { moves: "pr:synap-core/backend#12" },
+  };
+
+  it("parses beside its ask and lands on the slot the update door vets and stamps", () => {
+    const outcomes = outcomeDeclarationsSchema.parse([question]);
+    const { expectedOutputs } = upsertOutcomes(
+      { expectedOutputs: [], criteria: [] },
+      outcomes
+    );
+    expect(expectedOutputs).toEqual([
+      expect.objectContaining({
+        key: "deploy-go",
+        owner: "human",
+        resolvesWhen: { moves: "pr:synap-core/backend#12" },
+      }),
+    ]);
+  });
+
+  it("a malformed one is refused, never dropped", () => {
+    expect(
+      outcomeDeclarationsSchema.safeParse([
+        { ...question, resolvesWhen: { to: "merged" } },
+      ]).success
+    ).toBe(false);
+  });
+
+  it("a fact outcome says it cannot keep one", () => {
+    const outcomes = outcomeDeclarationsSchema.parse([
+      { ...question, kind: "fact" },
+    ]);
+    expect(factOutcomeWarnings(outcomes)[0]).toContain("`resolvesWhen`");
+  });
+});

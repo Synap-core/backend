@@ -37,9 +37,11 @@ import {
   buildObjectActionTitle,
   resolveObjectNoun,
   resolveRunnerStateLabel,
+  resolveStatusLabel,
   resolveWaitKindLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import { releaseOnWords } from "@synap-core/types/connections";
 import {
   ASK_COPY,
   isAskReviewLater,
@@ -169,6 +171,9 @@ export type SignalKind =
    * `waitKind` (`approval` / `answer`, the one runner order). Also a session
    * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
    * kind `agent_not_running`, the person starts it or picks another runner.
+   * Also an open session whose dependency was DROPPED, its PR closed without
+   * merging (c556973e, `permission-sessions.ts`): wait kind `decide`, the
+   * person re-plans.
    */
   | "session-permission"
   /**
@@ -470,6 +475,19 @@ export interface Signal {
    */
   source?: SignalSource;
   /**
+   * The GOAL (track) the row's session works toward (plan 25a50ba4 L2): what
+   * the question is for. Read once per page (`readSessionGoals`) for the rows
+   * a session holds; absent when the session serves no goal, or the row has
+   * no session.
+   */
+  goal?: SignalGoal;
+  /**
+   * `owed-slot`: the picture its ask shows (`show[0]`, decision 79eb0b7b),
+   * when the pod holds one to preview. Read once per page
+   * (`readHeroMedia`); absent otherwise.
+   */
+  hero?: SignalHero;
+  /**
    * WHO asked — the ONE agent that filed it, as a door to the agent's page
    * ("from Claude Code"). On a `proposal-cluster` only when EVERY member
    * came from that agent (`ProposalCluster.agent`); several agents, or a
@@ -653,6 +671,8 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "blockerKey",
   "clearedBy",
   "notRunningAgent",
+  "goal",
+  "hero",
 ] as const satisfies ReadonlyArray<keyof Signal>;
 
 type _SignalFieldsClassified =
@@ -703,6 +723,28 @@ export interface SignalSource {
   kind: "workspace" | "project" | "track" | "session";
   id: string;
   label: string;
+}
+
+/** The goal (track) a row's session serves: its id and its name. */
+export interface SignalGoal {
+  id: string;
+  name: string;
+}
+
+/**
+ * The picture a row leads with: its ask's hand-back `show[0]` (a file entity
+ * or a document), named for the reader, with the preview's two facts
+ * (`SessionOutput.media`'s projection).
+ */
+export interface SignalHero {
+  kind: "entity" | "document";
+  id: string;
+  title?: string;
+  media: {
+    mimeType: string | null;
+    documentId: string | null;
+    documentType?: string;
+  };
 }
 
 /** The session source of a row, when its session is named. */
@@ -1063,6 +1105,28 @@ export function foldNotifications(
     }
   }
   return [...folds.values()];
+}
+
+/**
+ * A session's pointer row SAYS the question it stands for (plan 25a50ba4 L2,
+ * finding 49e4efca): a pointer row still counting means its session has an
+ * open room question and no owed slot, so the row's title is that question's
+ * words (`openQuestionsOfSessions`), never "Needs you: <session title>". The
+ * session stays the row's source and door. Only on a row whose session the
+ * reader can read (its container names it); any other row is returned as is.
+ * Pure.
+ */
+export function withOpenQuestion(
+  signal: Signal,
+  row: NotificationSignalInput,
+  container: NotificationContainer | undefined,
+  questions: ReadonlyMap<string, { text: string }> | undefined
+): Signal {
+  const sessionId = container?.sessionId;
+  if (!sessionId || row.sourceId !== sessionId) return signal;
+  if (needsYouRole(row.type) !== "session-pointer") return signal;
+  const text = questions?.get(sessionId)?.text?.trim();
+  return text ? { ...signal, title: text } : signal;
 }
 
 /** The pointer type that names the session's need itself ("Needs you: …"). */
@@ -1639,8 +1703,10 @@ export function signalFromReviewSession(
 
 /**
  * One session waiting for the person at the terminal
- * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
- * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ * (`listSessionsWaitingForPermission`), handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`), or
+ * whose dependency was dropped (`listSessionsWithDroppedDependency`, then
+ * `runnerState: null` and `droppedDependency`).
  */
 export interface PermissionSessionSignalInput {
   id: string;
@@ -1650,7 +1716,18 @@ export interface PermissionSessionSignalInput {
   runnerState: LiveRunnerState | null;
   /** Nobody runs the agent it was handed to (0497): that agent. */
   notRunning?: { agentUserId: string; agentName: string | null };
-  /** When its longest-waiting live runner began to wait. */
+  /**
+   * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
+   * nobody runs it because the work is done. The row reads ready to review,
+   * never "Agent not running" (plan 25a50ba4 L2, finding 78c71db2).
+   */
+  finished?: { agentUserId: string; agentName: string | null };
+  /**
+   * A dependency it waits on was DROPPED: that PR was closed without merging
+   * (`listSessionsWithDroppedDependency`); the person re-plans.
+   */
+  droppedDependency?: { kind: string; id: string; releaseOn: string };
+  /** When its longest-waiting live runner began to wait (a dropped dependency: when its PR closed). */
   since: Date;
   projectId?: string | null;
   /** The session's space (the per-space split reads it). */
@@ -1671,12 +1748,21 @@ export function signalFromPermissionSession(
   now: Date = new Date()
 ): Signal {
   const title = resolveSessionTitle(row);
+  // A finished run is a result to look at: the judgement a session review
+  // waits on (`try_it`), in the status words "Ready to review".
+  const finished = !row.runnerState && !!row.finished;
+  // A dropped dependency is the person's call: re-plan (`decide`).
+  const dropped = row.runnerState ? undefined : row.droppedDependency;
   return {
     id: `permission:${row.id}`,
     kind: "session-permission",
     waitKind: row.runnerState
       ? RUNNER_STATE_WAIT_KIND[row.runnerState]
-      : "agent_not_running",
+      : dropped
+        ? "decide"
+        : finished
+          ? "try_it"
+          : "agent_not_running",
     title,
     count: 1,
     occurredAt: row.since,
@@ -1684,7 +1770,11 @@ export function signalFromPermissionSession(
     category: "ai",
     why: row.runnerState
       ? resolveRunnerStateLabel(row.runnerState)
-      : resolveWaitKindLabel("agent_not_running"),
+      : dropped
+        ? `${releaseOnWords(dropped.releaseOn, true)}; re-plan`
+        : finished
+          ? resolveStatusLabel("review_ready")
+          : resolveWaitKindLabel("agent_not_running"),
     needsYouClass: "needs_you",
     ...(row.notRunning
       ? {
@@ -2357,6 +2447,12 @@ export function unionNeedsYou(args: {
   /** See {@link SessionLiveNeeds.openQuestionSessionIds}. Absent = unmeasured. */
   openQuestionSessionIds?: ReadonlySet<string>;
   /**
+   * What each of those open questions asks (`openQuestionsOfSessions`): a
+   * pointer row says its session's question ({@link withOpenQuestion}).
+   * Absent = not read: the row keeps its stored title.
+   */
+  openQuestions?: ReadonlyMap<string, { text: string }>;
+  /**
    * Pointer sessions measured to hold an owed slot, independent of the owed
    * page's cap (`sessionsWithOwedSlot`). See {@link SessionLiveNeeds}.
    */
@@ -2417,14 +2513,15 @@ export function unionNeedsYou(args: {
           ? { ...signal, blocksOpenPr: true as const }
           : signal;
       }),
-      ...notifications.map((f) =>
-        signalFromNotification(
+      ...notifications.map((f) => {
+        const container = args.notificationContainers?.get(f.row.id);
+        return withOpenQuestion(
+          signalFromNotification(f.row, now, f.repeatCount, container),
           f.row,
-          now,
-          f.repeatCount,
-          args.notificationContainers?.get(f.row.id)
-        )
-      ),
+          container,
+          args.openQuestions
+        );
+      }),
       // No real asker: drawn in the rule's From the system fold.
       ...fromSystem.map((f) => ({
         ...signalFromNotification(

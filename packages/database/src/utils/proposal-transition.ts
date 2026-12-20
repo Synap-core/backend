@@ -23,8 +23,17 @@
  * one `WITH … UPDATE`, atomic on any executor, with no transaction or savepoint
  * of its own (see {@link transitionProposal}). The call keeps the builder's
  * contract (await it, or chain `.returning(…)`), so its ~150 call sites are
- * unchanged. The sweeper delivers the transition (the old `proposal.approved` /
- * `.rejected` events stay, emitted by `emitProposalReviewed`, as dual emits).
+ * unchanged. The sweeper delivers the transition.
+ *
+ * THE REVIEW FACT (durable events W-d, E-β2): a move INTO `approved` or
+ * `rejected` of a proposal in a space also owes `proposal.approved.completed`
+ * / `proposal.rejected.completed` in that same statement (an `event_outbox`
+ * row, delivery `full`): the review and its fact commit together. Before, the
+ * fact was a fire-and-forget emit in `emitProposalReviewed`, after the commit,
+ * which a crash or a queue outage lost. `emitProposalReviewed` now only hands
+ * the owed row to the delivery (`deliverOwedReview`); the outbox sweeper is
+ * the floor. A self-move (`rejected → rejected`) owes nothing, as it moves
+ * nothing; a pod-wide proposal owes none, as the emit never fired for one.
  */
 import { and, inArray, is, sql, SQL } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
@@ -49,7 +58,13 @@ import { proposals, ProposalStatus } from "../schema/proposals.js";
 import { lifecycleTransitionOutbox } from "../schema/lifecycle-transition-outbox.js";
 import type { WorkUnitActor } from "../services/lifecycle/work-unit-transition.js";
 import { transitionStamp } from "../services/lifecycle/transition-stamp.js";
-import { getActingAgentUserId } from "./request-write-context.js";
+import { eventOutbox } from "../schema/event-outbox.js";
+import {
+  getActingAgentUserId,
+  isInsideAutomationRun,
+  isProbeWriteContext,
+} from "./request-write-context.js";
+import { uuidFromTextSql } from "./uuid-from-text.js";
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -194,6 +209,22 @@ export const APPLIED_PROPOSAL_STATUSES: readonly ProposalStatus[] = [
 const LOCKED_CTE = "proposal_transition_locked";
 /** The CTE that owes their transitions (the outbox insert). */
 const OWED_CTE = "proposal_transition_owed";
+/** The CTE that owes a review's fact (`proposal.approved` / `.rejected`). */
+const REVIEWED_CTE = "proposal_transition_reviewed";
+
+/**
+ * The moves that owe a review fact, and its action: the catalog types
+ * `proposal.approved.completed` and `proposal.rejected.completed`
+ * (`OperationalEventTypes.PROPOSAL_APPROVED` / `PROPOSAL_REJECTED`).
+ */
+export const PROPOSAL_REVIEW_FACT_ACTIONS: Readonly<
+  Partial<Record<ProposalStatus, "approved" | "rejected">>
+> = { [APPROVED]: "approved", [REJECTED]: "rejected" };
+
+/** The catalog type a review fact is owed as. */
+export function proposalReviewFactType(action: "approved" | "rejected") {
+  return `proposal.${action}.completed` as const;
+}
 
 /** `CASE <expr> WHEN '<status>' THEN '<category>' … END`, from the declaration. */
 function categoryCaseSql(expr: SQL): SQL {
@@ -358,6 +389,42 @@ export function transitionProposal(
         RETURNING transition_id`
   );
 
+  // The review fact, owed in the same statement (see THE REVIEW FACT above):
+  // the fan-out `emitProposalReviewed` used to emit, now one outbox row.
+  const reviewAction = PROPOSAL_REVIEW_FACT_ACTIONS[args.to] ?? null;
+  const workspaceUuid = uuidFromTextSql(sql`p.workspace_id`);
+  const reviewed = reviewAction
+    ? ex.$with(REVIEWED_CTE, { id: sql<string>`id` }).as(
+        sql`INSERT INTO ${eventOutbox} (id, type, subject_key, payload, user_id, workspace_id, cause)
+            SELECT gen_random_uuid(), ${proposalReviewFactType(reviewAction)}::text,
+                   'proposal:' || p.id::text,
+                   jsonb_build_object(
+                     'subjectType', 'proposal',
+                     'subjectId', p.id::text,
+                     'action', ${reviewAction}::text,
+                     'data', jsonb_build_object('proposalStatus', ${reviewAction}::text),
+                     'agentUserId', ${actor.agentUserId ?? getActingAgentUserId() ?? null}::text,
+                     'sessionId', p.session_id,
+                     'source', NULL::text,
+                     'delivery', 'full'
+                   ) || ${JSON.stringify({
+                     ...(isProbeWriteContext() ? { probe: true } : {}),
+                     ...(isInsideAutomationRun()
+                       ? { automationRun: true }
+                       : {}),
+                   })}::jsonb,
+                   COALESCE(${actor.userId ?? null}::text, p.proposed_by_user_id,
+                            p.subject_user_id, p.created_by, p.agent_user_id, 'system'),
+                   ${workspaceUuid},
+                   ${args.cause ? JSON.stringify(args.cause) : null}::jsonb
+              FROM ${sql.raw(LOCKED_CTE)} l
+              JOIN ${proposals} p ON p.id = l.id
+             WHERE l.prior_status <> ${args.to}::text
+               AND ${workspaceUuid} IS NOT NULL
+            RETURNING id`
+      )
+    : null;
+
   const endedData = END_STATUSES.has(args.to)
     ? endedDataSql(args.set?.data, {
         ...(args.ended ?? {
@@ -369,7 +436,7 @@ export function transitionProposal(
     : null;
 
   return ex
-    .with(locked, owed)
+    .with(locked, owed, ...(reviewed ? [reviewed] : []))
     .update(proposals)
     .set({
       ...(args.set ?? {}),

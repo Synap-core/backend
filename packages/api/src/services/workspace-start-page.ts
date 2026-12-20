@@ -39,7 +39,11 @@ import type { WorkspacePrimarySurfaceDefinition } from "@synap/database";
 import type { SurfaceRow } from "@synap-core/types/surfaces";
 import type { WorkspaceStartPage } from "@synap-core/types/workspaces";
 
-import { setScopeHome, type ScopeHomeChoice } from "./surfaces/scope-home.js";
+import {
+  setScopeHome,
+  type ScopeHomeChoice,
+  type SetScopeHomeInput,
+} from "./surfaces/scope-home.js";
 
 /**
  * The Home a start page puts in the space's `detail` slot; null clears it.
@@ -106,6 +110,8 @@ export async function applyWorkspaceStartPage(input: {
   /** The agent that acted, when one did: the Home is stamped as its act. */
   agentUserId?: string | null;
   sourceProposalId?: string | null;
+  /** The caller's write on the Home change's own transaction (its owed fact). */
+  alsoInTx?: SetScopeHomeInput["alsoInTx"];
 }): Promise<void> {
   const { workspaceId, primarySurface, userId } = input;
   await setScopeHome({
@@ -115,6 +121,7 @@ export async function applyWorkspaceStartPage(input: {
     workspaceId,
     agentUserId: input.agentUserId ?? null,
     proposalId: input.sourceProposalId ?? null,
+    alsoInTx: input.alsoInTx,
   });
   const db = await getDb();
   await new WorkspaceRepository(db, eventRepository).dropPrimarySurfaceMirror(

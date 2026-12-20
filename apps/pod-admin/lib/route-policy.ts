@@ -69,6 +69,14 @@ export function isSelfService(path: string): boolean {
     // reach — it only stops `pod_admin` being required to manage secrets that
     // are already yours.
     path === "/my-vault" ||
+    // Your OWN accounts and secrets (`/accounts`) and the landing every
+    // "connect your <service>" ends on (`/accounts/connect`). `connectors.*`
+    // run as the signed-in person (their own connections), `secretsVault.*`
+    // are scoped to `ctx.userId`, and `proposals.get`/`.approve` re-check the
+    // reviewer, so this grants no reach — it only stops a member being 403'd
+    // on connecting their own Gmail from Synap AI's ask.
+    path === "/accounts" ||
+    path === "/accounts/connect" ||
     // The page of ONE of your secrets: `secretsVault.getDetailBundle`,
     // `revokeGrant` and `markCompromised` all filter on `ctx.userId` (a
     // secret that is not yours is NOT_FOUND), so the sub-path grants no reach.
@@ -197,7 +205,8 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // and `skills.listReactionRules` (caller's userId), `playbooks.processes`
   // are floored; space names from `workspaces.list`. Its writes are the
   // member's own acts, re-checked on the loaded row
-  // (`automations.pause` / `activate` / `trigger`: `assertWorkspaceWrite`);
+  // (`automations.pause` / `activate` / `trigger`: `assertWorkspaceWrite`;
+  // `automations.move`: `moveToSpace` checks the home and the destination);
   // the pod's own rules (`skills.setReactionRule`) are not switchable by a
   // member here. A row opens `/open/automation/<id>`, which re-checks. No
   // reach.
@@ -212,6 +221,17 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // for a member, and a member's install is a request
   // (`personInstallsDirectly`, decided by the install rung). No reach.
   "/marketplace",
+  // Data › Documents (founder, 17 Dec 2026, plan v4 D5): every document the
+  // member can read. `documents.list` is floored on the caller
+  // (`accessScopeWhere`: their spaces and their own pod-wide documents;
+  // `filedDocumentWhere`: filed documents only), and its filters only
+  // narrow that floor (documents.list-filters.pglite.test: a viewer, a
+  // stranger and a member naming a space they are not in list none of
+  // another's). Space names come from `workspaces.list` (their
+  // memberships), never `adminListAll`. New document is `documents.create`,
+  // which re-checks the write on the resolved space (`assertWorkspaceWrite`).
+  // A row opens `/open/document/<id>`, which re-checks. No reach.
+  "/documents",
 ]);
 
 /**

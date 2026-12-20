@@ -309,7 +309,8 @@ export async function listProjectAutomations(
  * deletes nothing.
  */
 export async function setProjectAutomationMembership(input: {
-  db: Awaited<ReturnType<typeof getDb>>;
+  /** The pool, or the caller's transaction (the edge then commits with its fact). */
+  db: Pick<Awaited<ReturnType<typeof getDb>>, "select" | "insert" | "delete">;
   projectId: string;
   automationId: string;
   workspaceId: string | null;
@@ -332,14 +333,17 @@ export async function setProjectAutomationMembership(input: {
   if (!automation) return { ok: false, reason: "Automation not found" };
 
   if (member) {
-    await createLink({
-      workspaceId: input.workspaceId,
-      fromType: "automation",
-      fromId: automationId,
-      toType: "project",
-      toId: projectId,
-      linkType: "member_of",
-    });
+    await createLink(
+      {
+        workspaceId: input.workspaceId,
+        fromType: "automation",
+        fromId: automationId,
+        toType: "project",
+        toId: projectId,
+        linkType: "member_of",
+      },
+      db
+    );
     return { ok: true };
   }
 
@@ -356,7 +360,7 @@ export async function setProjectAutomationMembership(input: {
       )
     );
   for (const edge of existing) {
-    await deleteLink(edge.id);
+    await deleteLink(edge.id, db);
   }
   return { ok: true };
 }

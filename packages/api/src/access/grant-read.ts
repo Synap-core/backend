@@ -125,6 +125,7 @@ import {
 } from "@synap/governance-policy/grants";
 import { grantRequestKey } from "@synap/governance-policy";
 import {
+  accessScopeWhere,
   homeSpaceDocumentInSpacesWhere,
   homeSpaceInSpacesMemberWhere,
   podSharedDocumentInSpacesWhere,
@@ -138,6 +139,7 @@ import {
   sessionRoomInProjectsWhere,
 } from "./session-counted-spaces.js";
 import { proposalTargetInProjectsWhere } from "./proposal-target-place.js";
+import { entityReadFloorArgs } from "./entity-read-floor-args.js";
 
 export interface GrantReadSpec {
   /** The grant subject (governance spelling): `entity`, `document`, … */
@@ -160,7 +162,7 @@ export interface GrantReadSpec {
    * grant scope being read, for a row that follows ANOTHER table's grant
    * (a channel follows its person).
    */
-  spaceReach?: (spaces: string[], scope: GrantScope) => SQL;
+  spaceReach?: (spaces: string[], scope: GrantScope, userId?: string) => SQL;
 }
 
 /** `subject` is folded to the grammar spelling (`relationDef` → `relation_def`). */
@@ -236,13 +238,15 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
     }),
   ],
   // An edge between a space entity and a pod-wide one is stamped with that
-  // space (lib/relation-workspace-inherit.ts). Beyond it, ONE pod-wide edge:
-  // `works_at` from or to a record wearing a role in a granted space, both
-  // ends read by the same scope (`worksAtRoleLinkWhere`, CRM G17).
+  // space (lib/relation-workspace-inherit.ts). Beyond it, a pod-wide edge
+  // (no space to stamp) of ANY type whose BOTH ends the same scope reads in
+  // the same space (`podWideLinkWhere`: CRM G17's works_at, generalized by
+  // founder decision D4).
   [
     relations,
     spec("relation", relations, {
-      spaceReach: (spaces, scope) => worksAtRoleLinkWhere(spaces, scope),
+      spaceReach: (spaces, scope, userId) =>
+        podWideLinkWhere(spaces, scope, userId),
       // An edge follows its entities: BOTH ends in one of the projects (the
       // project itself is in it, so an entity's `belongs_to_project` edge to
       // P is read with P). One end outside would name a record the project
@@ -486,58 +490,69 @@ export function channelFollowsEntityWhere(scope: GrantScope): SQL {
 }
 
 /**
- * The pod-wide `works_at` edges a scope limited to `spaces` reads: a person's
- * link to the company they work at when either end wears a live role in one
- * of the spaces (`roleInSpacesWhere`, the role rule the member lenses and the
- * conversations door's company-lead contacts read, backend #871), and BOTH
- * ends are records this same scope reads (`grantReadClause(entities, scope)`:
- * its kinds, its spaces and their reach). Two pod-wide records have no space
- * to stamp the edge with, so without this an app granted the space of the
- * company's lead role never saw who works there (CRM G17). Nothing else is
- * widened: another edge type, an edge stamped in a space, or an end the scope
- * does not read stays out.
+ * The POD-WIDE edges a scope limited to `spaces` reads (founder decision D4,
+ * pod session 171ed5f8, generalizing CRM G17's `works_at` rule, b7b7b6d6cf):
+ * an edge with no space (`workspace_id` NULL: two pod-wide records have none
+ * to stamp it with) of ANY relation type, when BOTH its ends are live records
+ * this same scope reads (`grantReadClause(entities, scope)`: its kinds, its
+ * spaces and their reach: a role worn there, a record filed for it). The edge
+ * tells the app nothing about a record it may not read: an end it does not
+ * read (another kind, another space, no role and no home there, trashed)
+ * keeps the edge out. An edge stamped in a space stays the stamped rule's; a
+ * cell edge (no entity end) never matches.
+ *
+ * The owner floor is not touched (registry.ts: a pod-wide edge stays private
+ * to its author): this clause only NARROWS what that floor already gives, so
+ * an edge another person wrote never reaches the app either. Each end must
+ * also be one the PERSON reads under their own floor (`entityReadVisibleWhere`,
+ * security review N3): a grant naming a space they no longer belong to never
+ * names a record through an edge. Without the person (`userId`: the seams
+ * pass it, scopedDb and the owner floor) no pod-wide edge is read.
+ *
+ * Before D4 only `works_at`, and only with one end wearing a role in the
+ * space: an app granted a space never saw how two of its records (a client
+ * and their company, two people it reads) were linked.
  *
  * PER SPACE (W3d, review finding 3 of #1196, pod knowledge 0245b542): a scope
- * naming several spaces is read as one scope per space, so the role and BOTH
- * ends are read in the SAME space. Read once over the merged list, an edge
- * whose role is in A and whose ends are read only through B's reach was
- * revealed, which per-space scopes (every app grant before W2) never did.
+ * naming several spaces is read as one scope per space, so BOTH ends are read
+ * in the SAME space. Read once over the merged list, an edge between a record
+ * read only through A and one read only through B was revealed, which
+ * per-space scopes (every app grant before W2) never did.
  */
-export function worksAtRoleLinkWhere(spaces: string[], scope: GrantScope): SQL {
+export function podWideLinkWhere(
+  spaces: string[],
+  scope: GrantScope,
+  userId?: string
+): SQL {
+  // No person to read the ends under: no pod-wide edge (fail closed).
+  if (!userId) return NONE;
   if (spaces.length > 1) {
     return or(
       ...spaces.map((space) =>
-        worksAtRoleLinkWhere([space], { ...scope, workspaceIds: [space] })
+        podWideLinkWhere([space], { ...scope, workspaceIds: [space] }, userId)
       )
     )!;
   }
-  const entityClause = grantReadClause(entities, scope);
-  const readable = (endColumn: AnyPgColumn) =>
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(entities)
-        .where(
-          and(
-            eq(entities.id, endColumn),
-            isNull(entities.deletedAt),
-            entityClause
-          )
-        )
-    );
-  const roleWearers = db
+  // The ends this scope reads in this space AND the person reads under their
+  // own floor (N3: a grant never reads past its person, e.g. a record of a
+  // space they left). ONE uncorrelated set per space, hashed once by the
+  // planner (S2), never an EXISTS per edge.
+  const ends = db
     .select({ id: entities.id })
     .from(entities)
-    .where(roleInSpacesWhere(entities.workspaceId, entities.id, spaces));
+    .where(
+      and(
+        isNull(entities.deletedAt),
+        grantReadClause(entities, scope),
+        // = entityReadVisibleWhere(userId), built without importing it (see
+        // entity-read-floor-args.ts).
+        accessScopeWhere(entityReadFloorArgs(userId))
+      )
+    );
   return and(
     isNull(relations.workspaceId),
-    eq(relations.type, "works_at"),
-    or(
-      inArray(relations.sourceEntityId, roleWearers),
-      inArray(relations.targetEntityId, roleWearers)
-    ),
-    readable(relations.sourceEntityId),
-    readable(relations.targetEntityId)
+    inArray(relations.sourceEntityId, ends),
+    inArray(relations.targetEntityId, ends)
   )!;
 }
 
@@ -564,7 +579,8 @@ function kindClause(
 /** The grant clause for one table, or undefined when it adds no restriction. */
 export function grantReadClause(
   table: object,
-  grant: GrantScope
+  grant: GrantScope,
+  userId?: string
 ): SQL | undefined {
   const s = GRANT_READ_SPECS.get(table);
   // No spec → no column a space/project/object limit could narrow: only an
@@ -591,7 +607,7 @@ export function grantReadClause(
     const spaces = [...grant.workspaceIds];
     const stamped = inArray(s.workspaceColumn, spaces);
     parts.push(
-      s.spaceReach ? or(stamped, s.spaceReach(spaces, grant)) : stamped
+      s.spaceReach ? or(stamped, s.spaceReach(spaces, grant, userId)) : stamped
     );
   }
   if (grant.entityIds) {
@@ -615,11 +631,12 @@ export function grantReadClause(
  */
 export function keyGrantReadClause(
   table: object,
-  grant: KeyGrant
+  grant: KeyGrant,
+  userId?: string
 ): SQL | undefined {
   const clauses: SQL[] = [];
   for (const scope of grant.scopes) {
-    const clause = grantReadClause(table, scope);
+    const clause = grantReadClause(table, scope, userId);
     if (clause === undefined) return undefined;
     clauses.push(clause);
   }
@@ -637,10 +654,13 @@ export function keyGrantReadClause(
  * the fence admits it (`isDelegationDoorAllowed`). Only that channel's row is
  * added; every caller ANDs this with the person's own channel floor.
  */
-export function grantReadPredicate(table: object): SQL | undefined {
+export function grantReadPredicate(
+  table: object,
+  userId?: string
+): SQL | undefined {
   const grant = getRequestGrant();
   if (!grant) return undefined;
-  const clause = keyGrantReadClause(table, grant);
+  const clause = keyGrantReadClause(table, grant, userId);
   const turnChannel =
     table === channels && clause ? getTurnChannelId() : undefined;
   return turnChannel ? or(clause, eq(channels.id, turnChannel)) : clause;

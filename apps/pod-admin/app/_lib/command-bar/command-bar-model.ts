@@ -33,6 +33,12 @@ export function commandBarRole(
   return reported ?? fallback;
 }
 
+/**
+ * The tooltip of the input's icon-only controls (`input-extras.tsx`, the
+ * dictation setup door): the side nav's timing, shown soon and gone at once.
+ */
+export const ICON_TIP = { delay: 300, closeDelay: 0 } as const;
+
 /** What focus can go back to: an element, an iframe included. */
 export interface FocusTarget {
   isConnected?: boolean;

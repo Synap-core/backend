@@ -34,8 +34,9 @@
  * `sessionClosedAs`, focus-sessions/statuses.ts) — used to
  * settle exactly like a delivered one, so its dependent went ahead as if the
  * work it waited on existed. It now stays a blocker marked `dropped: true`,
- * and the dependent must RE-PLAN: remove the edge (the work no longer needs
- * it), or link the attempt that replaces it (`replaces`, below). A `stale`
+ * and the dependent must RE-PLAN: let the edge go (released with its reason,
+ * kept as history: the work no longer needs it), or link the attempt that
+ * replaces it (`replaces`, below). A `stale`
  * session (the reaper found it quiet; resumable) has not ended, so it holds as
  * OPEN. An entity's lifecycle CATEGORY, when the reader knows it, outranks its
  * option key; a key no list knows holds as OPEN — the honest default.
@@ -66,8 +67,8 @@
  * wrong answer. Callers report it as `hidden`, never omit it.
  *
  * Pure. Its runtime imports are the session and track status declarations,
- * leaves (`focus-sessions/statuses.ts`, `units/track-status.ts`); the rest are
- * types.
+ * leaves (`focus-sessions/statuses.ts`, `units/track-status.ts`), and the hold
+ * grammar's PR ref (`lifecycle/hold.ts`, for `releaseOn`); the rest are types.
  */
 
 import {
@@ -75,6 +76,11 @@ import {
   type SessionClosedAs,
 } from "../focus-sessions/statuses.js";
 import type { LifecycleCategory } from "../lifecycle/option.js";
+import {
+  classifyUntilMoves,
+  untilFactLabel,
+  untilMovesRef,
+} from "../lifecycle/hold.js";
 import { trackStatusCategory } from "../units/track-status.js";
 
 /** `X --blocked_by--> Y`: X waits on Y. */
@@ -115,6 +121,72 @@ export function parseArmRef(
   return option.trim() ? { id: ref.slice(0, ARM_ID_LENGTH), option } : null;
 }
 const ARM_ID_LENGTH = 36;
+
+/**
+ * `links.metadata.releaseOn` on a `blocked_by` edge between two sessions
+ * (wave "One wake door", D6a): the pull request whose MERGE releases the
+ * edge, `pr:<owner/name>#<n>` (the hold grammar's dev ref). The blocker stays
+ * the session that owns the PR (a PR is an outcome, never a link endpoint);
+ * the edge's Wait waits on that PR instead of on the session ending, and the
+ * edge HOLDS while it is live, whatever the session does. A PR closed without
+ * merging leaves it holding, marked closed: the dependent re-plans. Absent =
+ * released when its blocker delivers, as before.
+ */
+export const RELEASE_ON_KEY = "releaseOn" as const;
+
+/** The refusal of a malformed `releaseOn`, in the words every door says. */
+export const RELEASE_ON_PROBLEM =
+  'releaseOn must name a PR, "pr:<owner/name>#<n>" (e.g. "pr:Synap-core/backend#12"): the link is released when it merges.';
+
+/**
+ * A `releaseOn` value in its ONE stored spelling (the `until` grammar's,
+ * `untilMovesRef`: the repo lowercased, as a Wait's `until` compares it), or
+ * null when it names no pull request.
+ */
+export function parseReleaseOn(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const target = classifyUntilMoves(value.trim());
+  return target?.kind === "fact" && target.ref.kind === "pr"
+    ? untilMovesRef(target)
+    : null;
+}
+
+/** The pull request an edge's metadata releases it on, or `null`. */
+export function releaseOnOf(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return null;
+  }
+  return parseReleaseOn((metadata as Record<string, unknown>)[RELEASE_ON_KEY]);
+}
+
+/**
+ * How a reader says what such an edge waits on: "waits on backend#12
+ * merging"; once the PR was closed without merging, "backend#12 was closed
+ * without merging". The PR's name is the hold's (`untilFactLabel`).
+ */
+export function releaseOnWords(releaseOn: string, closed = false): string {
+  const target = classifyUntilMoves(releaseOn);
+  const name = target?.kind === "fact" ? untilFactLabel(target.ref) : releaseOn;
+  return closed
+    ? `${name} was closed without merging`
+    : `waits on ${name} merging`;
+}
+
+/**
+ * The compact form `addBlockedBySessionIds` takes, as an arm is for a
+ * decision ({@link parseArmRef}): `<session id>:pr:<owner/name>#<n>` waits on
+ * that session and is released when that PR merges. A bare ref is a plain
+ * wait (`releaseOn: null`); a malformed PR is `null`. The caller checks the id.
+ */
+export function parseSessionBlockerRef(
+  ref: string
+): { id: string; releaseOn: string | null } | null {
+  if (ref.length <= ARM_ID_LENGTH || ref[ARM_ID_LENGTH] !== ":") {
+    return { id: ref, releaseOn: null };
+  }
+  const releaseOn = parseReleaseOn(ref.slice(ARM_ID_LENGTH + 1));
+  return releaseOn ? { id: ref.slice(0, ARM_ID_LENGTH), releaseOn } : null;
+}
 
 /** The link types this module reads — the user/agent-authorable work edges. */
 export const DEPENDENCY_LINK_TYPES = [
@@ -398,6 +470,14 @@ export interface DependencyEdge {
   linkType: string;
   /** A `blocked_by` edge's arm ({@link armOptionOf}); absent = a plain wait. */
   option?: string | null;
+  /**
+   * A `blocked_by` edge released by a pull request's merge
+   * ({@link releaseOnOf}): it holds while it is live, whatever its blocker's
+   * own outcome. Absent = released when its blocker delivers.
+   */
+  releaseOn?: string | null;
+  /** With `releaseOn`: that PR was closed without merging (its Wait said so). */
+  releaseClosed?: boolean;
 }
 
 /**
@@ -441,6 +521,28 @@ export interface OpenBlocker extends DependencyNodeRef {
   status?: string | null;
   /** Its display name, when the reader may see it. */
   title?: string | null;
+  /**
+   * The pull request whose merge releases this edge (`pr:<owner/name>#<n>`,
+   * {@link releaseOnWords}); with `dropped`, it was closed without merging.
+   */
+  releaseOn?: string;
+}
+
+/**
+ * THE dropped dependency that puts its dependent in Needs-you (finding
+ * c556973e): the first blocker released by a PR (`releaseOn`) that the rule
+ * marks dropped, because that PR was closed without merging. Only the person
+ * can re-plan it (let it go, or wait on the work that retries it). The
+ * Needs-you row (`permission-sessions.ts`) and a session row's
+ * `unitFacts.droppedDependency` both ask this one function, so they count
+ * one number. Other dropped blockers (a session cancelled, a goal dropped)
+ * are not in it: the session's own next move (`blocker_dropped`) says them.
+ */
+export function droppedPrDependency<
+  B extends Pick<OpenBlocker, "dropped" | "releaseOn">,
+>(blockers: readonly B[]): (B & { releaseOn: string }) | null {
+  const found = blockers.find((b) => b.dropped && !!b.releaseOn);
+  return found ? (found as B & { releaseOn: string }) : null;
 }
 
 const keyOf = (n: DependencyNodeRef) => `${n.kind}:${n.id}`;
@@ -448,7 +550,8 @@ const keyOf = (n: DependencyNodeRef) => `${n.kind}:${n.id}`;
 /**
  * The blockers of `node` that still hold it up, after following `replaces` —
  * OPEN ones and DROPPED ones (`dropped: true`); only a DELIVERED blocker
- * clears ({@link classifyDependencyBlocker}). Empty ⇒ not blocked. `edges`
+ * clears ({@link classifyDependencyBlocker}); an edge with a `releaseOn` PR
+ * holds while it is live (its PR's merge releases it). Empty ⇒ not blocked. `edges`
  * may be any superset (other nodes' edges are
  * ignored); `stateOf` returning `undefined` means "unknown" and is treated as
  * OPEN — a blocker the caller failed to look up must never read as cleared.
@@ -523,6 +626,24 @@ export function deriveOpenBlockers(
     if (e.linkType !== DEPENDENCY_LINK_TYPE) continue;
     if (e.fromType !== node.kind || e.fromId !== node.id) continue;
     const blocker = { kind: e.toType, id: e.toId };
+    if (e.releaseOn) {
+      // Released only by its PR merging (the edge's own Wait), never by its
+      // blocker's end or a replacement: while the edge is live it holds.
+      const state = stateOf(blocker);
+      const visible = state && !state.hidden ? state : undefined;
+      out.set(keyOf(blocker), {
+        kind: blocker.kind,
+        id: blocker.id,
+        hidden: state?.hidden === true,
+        dropped: e.releaseClosed === true,
+        ...(visible && visible.status !== undefined
+          ? { status: visible.status }
+          : {}),
+        ...(visible?.title != null ? { title: visible.title } : {}),
+        releaseOn: e.releaseOn,
+      });
+      continue;
+    }
     resolve(blocker, blocker, new Set([keyOf(node)]), e.option ?? null);
   }
   return [...out.values()];

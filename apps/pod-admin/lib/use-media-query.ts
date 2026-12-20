@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 
-/** Tailwind's `md` and `lg` breakpoints, as media queries. */
+/** Tailwind's `sm`, `md` and `lg` breakpoints, as media queries. */
+export const SM_UP = "(min-width: 640px)";
 export const MD_UP = "(min-width: 768px)";
 export const LG_UP = "(min-width: 1024px)";
 

@@ -63,6 +63,13 @@ const h = vi.hoisted(() => {
     sessionId: "",
     /** When set, the stand-in files an UPDATE of this object instead. */
     updateOf: null as null | { type: string; id: string },
+    /** When set, the stand-in files this exact change (a board's). */
+    filing: null as null | {
+      proposalType: string;
+      targetType: string;
+      targetId: string;
+      data: Record<string, unknown>;
+    },
   };
   return state;
 });
@@ -99,12 +106,12 @@ vi.mock("../handlers/entity.js", async () => {
         }
         const { proposal } = await insertPendingProposal({
           workspaceId: null,
-          targetType: h.updateOf?.type ?? "entity",
-          targetId: h.updateOf?.id ?? randomUUID(),
-          proposalType: h.updateOf
-            ? `${h.updateOf.type}.update`
-            : "entity.create",
-          data: { title: `Note ${randomUUID()}` },
+          targetType: h.filing?.targetType ?? h.updateOf?.type ?? "entity",
+          targetId: h.filing?.targetId ?? h.updateOf?.id ?? randomUUID(),
+          proposalType:
+            h.filing?.proposalType ??
+            (h.updateOf ? `${h.updateOf.type}.update` : "entity.create"),
+          data: h.filing?.data ?? { title: `Note ${randomUUID()}` },
           createdBy: h.agentUserId,
           agentUserId: h.agentUserId,
           subjectUserId: ctx.userId,
@@ -263,6 +270,7 @@ beforeEach(async () => {
   await h.client!.exec(`delete from proposals; delete from notifications;`);
   h.mode = "files";
   h.updateOf = null;
+  h.filing = null;
   process.env.PUBLIC_URL = "https://pod.acme.synap.live";
   delete process.env.POD_ADMIN_URL;
 });
@@ -409,6 +417,71 @@ describe("a set of changes to ONE object links to that object", () => {
   it("a graph (`operations` array) keeps the list link", async () => {
     await seedWithData("document.patch", { operations: [{ op: "x" }] });
     const reply = await writeFilingUpdate(DOC);
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
+  });
+});
+
+describe("a set of changes to ONE whiteboard links to its board", () => {
+  const BOARD_DOC = randomUUID();
+  const envelope = (viewId: string) => ({
+    targetType: "whiteboard",
+    changeType: "update_shapes",
+    data: {
+      viewId,
+      documentId: BOARD_DOC,
+      update: [{ shapeId: "shape:a", x: 10 }],
+    },
+  });
+
+  /**
+   * An older pending `update_shapes` of the board `viewId`. Filed as the bare
+   * `update_shapes`, never the write's `whiteboard.update_shapes`: the insert
+   * door supersedes an earlier pending change of the same type and target.
+   */
+  async function seedBoardChange(viewId: string, mins: number) {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data,
+         created_by, agent_user_id, subject_user_id, session_id, created_at)
+       values ($1, 'pending', 'update_shapes', 'whiteboard', $2, $3::jsonb, $4, $4, $5, $6,
+         now() - make_interval(mins => $7::int))`,
+      [
+        id,
+        BOARD_DOC,
+        JSON.stringify(envelope(viewId)),
+        AGENT,
+        OWNER,
+        SESSION,
+        mins,
+      ]
+    );
+    return id;
+  }
+
+  function writeFilingBoardChange(viewId: string): Promise<Reply> {
+    h.filing = {
+      proposalType: "whiteboard.update_shapes",
+      targetType: "whiteboard",
+      targetId: BOARD_DOC,
+      data: envelope(viewId),
+    };
+    return write();
+  }
+
+  it("two changes on one board: its view, the oldest change named", async () => {
+    const view = randomUUID();
+    const oldest = await seedBoardChange(view, 90);
+    await seedBoardChange(view, 60);
+    const reply = await writeFilingBoardChange(view);
+    const u = new URL(reply.reviewSetUrl!);
+    expect(u.origin).toBe("https://pod-admin.acme.synap.live");
+    expect(u.pathname).toBe(`/open/view/${view}`);
+    expect(u.searchParams.get("change")).toBe(oldest);
+  });
+
+  it("negative control: changes on two boards keep the list link", async () => {
+    await seedBoardChange(randomUUID(), 90);
+    const reply = await writeFilingBoardChange(randomUUID());
     expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
   });
 });

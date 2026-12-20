@@ -36,6 +36,7 @@ import {
   checkPermissionOrPropose,
   gateAdmitsWorkspace,
   proposedMessageFor,
+  type IssuerTrust,
 } from "../../utils/permission-check.js";
 import { applySessionWorkspaceMove } from "./move-session-workspace.js";
 import { canUserSeeChannel } from "../../utils/channel-visibility.js";
@@ -488,6 +489,14 @@ export interface CreateFocusSessionParams {
    * The POD files it ({@link GOAL_LOOP_AUTHOR}), not the owner it asks.
    */
   goalLoopOf?: string;
+  /**
+   * The FRAMED VIEW that asks (frame contract 39, the palette brain's
+   * `start_session`): its trust as the pod resolved it (`resolveViewTrust`,
+   * from the host-stamped identity, never the frame's claim), handed to the
+   * gate as the issuer, so an untrusted cell's start is a proposal whoever's
+   * session it runs in. Absent: the caller's own start, unchanged.
+   */
+  issuer?: IssuerTrust;
   /**
    * The id this door minted when the start was HELD (a held-writes pack or a
    * join that kept it; the proposal's `data.id`): the replay passes it back
@@ -1192,6 +1201,8 @@ export async function createFocusSession(
     subjectType: "focus_session",
     action: "create",
     source: "intelligence",
+    // An untrusted framed view always proposes (rung 4b).
+    ...(params.issuer ? { issuer: params.issuer } : {}),
     // A goal's loop never starts a run: it proposes one (W4).
     ...(params.goalLoopOf
       ? { forcePropose: true, machineAuthor: GOAL_LOOP_AUTHOR }

@@ -53,6 +53,12 @@ import {
   loadLinkedFileRefs,
 } from "../../../utils/stored-file-access.js";
 import { ENTITY_LIST_MAX_FILTERS } from "../../../utils/entity-list-filters.js";
+import {
+  MAX_RELATIONS_PER_ROW,
+  MAX_RELATION_TYPE_FILTER,
+  loadRowLinks,
+  parseCommaList,
+} from "../../../services/links/relation-ends.js";
 import { parseEntityListFiltersInput } from "../../../utils/entity-list-filters-input.js";
 
 import {
@@ -139,6 +145,10 @@ import {
 import { canWrite, userPrincipal } from "../../../access/door.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import {
+  limitEnhanceOfError,
+  recordLimit,
+} from "../../../services/access-requests/limit-enhance.js";
 import {
   moveHoldArgs,
   moveHoldInputShape,
@@ -901,8 +911,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         content: { "application/json": { schema: TimeWindowSchema } },
       },
       400: {
-        description:
-          "No scope, a malformed date, or a window that is inverted or over 93 days.",
+        description: `No scope, a malformed date, or a window that is inverted or over ${TIME_READ_CAPS.dated.wideDays} days.`,
         content: { "application/json": { schema: ErrorSchema } },
       },
       401: {
@@ -1152,6 +1161,29 @@ export function registerEntitiesRoutes(app: HubHono): void {
               "the space it lives in, `null` for a pod-wide row. Names only " +
               "the spaces of the rows returned. Default `false`. 400 with `q`."
           ),
+        includeRelations: z
+          .enum(["true", "false"])
+          .optional()
+          .describe(
+            "`true` = each row also carries `relations`: its links, both " +
+              "directions, newest first, at most " +
+              `${MAX_RELATIONS_PER_ROW} ` +
+              "per row (`relationsTruncated: true` when it has more), each " +
+              "`{ id, type, direction: 'outgoing'|'incoming', other, createdAt }` " +
+              "where `other` is `{ id, title, kind }` when you may read that " +
+              "entity and `{ id }` alone when you may not. Only edges you may " +
+              "read (the `GET /relations` rule). Loaded in a bounded number of " +
+              "reads per page. Default `false`. 400 with `q`."
+          ),
+        relationTypes: z
+          .string()
+          .optional()
+          .describe(
+            "With `includeRelations=true`: comma-separated relation type " +
+              `slugs (at most ${MAX_RELATION_TYPE_FILTER}); only those links ` +
+              "are carried (and counted against the per-row cap). 400 " +
+              "without `includeRelations=true`."
+          ),
         projection: z
           .enum(["full", "lean"])
           .optional()
@@ -1195,8 +1227,9 @@ export function registerEntitiesRoutes(app: HubHono): void {
           "that is not valid (malformed JSON, more than " +
           `${ENTITY_LIST_MAX_FILTERS} clauses, a property filter without ` +
           "`profileSlug`, an unknown or secret property), or a date window, " +
-          "`sort`, `filters`, `includeFacets`, `includeMedia` or " +
-          "`includeWorkspace` combined with `q`.",
+          "`sort`, `filters`, `includeFacets`, `includeMedia`, " +
+          "`includeWorkspace` or `includeRelations` combined with `q`, or " +
+          "`relationTypes` without `includeRelations=true`.",
         content: { "application/json": { schema: ErrorSchema } },
       },
       401: {
@@ -1296,8 +1329,49 @@ export function registerEntitiesRoutes(app: HubHono): void {
           : { ...r, workspace: { id: r.workspaceId, name } };
       });
     };
+    const includeRelations = query.includeRelations === "true";
+    const relationTypes = parseCommaList(query.relationTypes);
+    if (relationTypes && !includeRelations) {
+      return c.json(
+        {
+          error:
+            "relationTypes filters the links of includeRelations=true; ask for includeRelations=true too.",
+        },
+        400
+      );
+    }
+    if (relationTypes && relationTypes.length > MAX_RELATION_TYPE_FILTER) {
+      return c.json(
+        {
+          error: `relationTypes takes at most ${MAX_RELATION_TYPE_FILTER} relation types.`,
+        },
+        400
+      );
+    }
+    // Each row's links, read once the page is final (like media): the edges
+    // through the `relations` rule (the key's grant ANDed), the other end
+    // named only when the caller may read it by itself (`loadRowLinks`).
+    const withRelations = async (
+      page: WireListedEntity[]
+    ): Promise<WireListedEntity[]> => {
+      if (!includeRelations) return page;
+      const links = await loadRowLinks(
+        userId,
+        page.flatMap((r) => (r.id ? [r.id] : [])),
+        relationTypes ? { types: relationTypes } : {}
+      );
+      return page.map((r) => {
+        const row = r.id ? links.get(r.id) : undefined;
+        if (!row) return r;
+        return {
+          ...r,
+          relations: row.links,
+          ...(row.truncated ? { relationsTruncated: true as const } : {}),
+        };
+      });
+    };
     const annotate = async (page: WireListedEntity[]) =>
-      withWorkspace(await withMedia(page));
+      withRelations(await withWorkspace(await withMedia(page)));
 
     // FILTERS (APP-ACCESS plan §3 R2): the view filter grammar, capped. The
     // shape is checked here (a 400 the caller can read); `entities.list`
@@ -1424,6 +1498,16 @@ export function registerEntitiesRoutes(app: HubHono): void {
         {
           error:
             "projection=lean cannot be combined with q or scope=all — list one lens (a workspaceId, a projectId, or none) without q.",
+        },
+        400
+      );
+    }
+    // The `q` branch returns search documents, not list rows.
+    if (includeRelations && q.length > 0) {
+      return c.json(
+        {
+          error:
+            "includeRelations cannot be combined with q — full-text search results are not list rows. List without q.",
         },
         400
       );
@@ -3840,6 +3924,13 @@ export function registerEntitiesRoutes(app: HubHono): void {
   // check wins at a given cursor depth. If you need this exact extended
   // mapping elsewhere, import THIS function — don't write a third copy.
   const facetErrorStatus = (err: unknown): 400 | 403 | 404 | 409 | 500 => {
+    // A LIMIT (the database's "no such profile", raw or mapped) is recorded
+    // under the words these routes answer with (`err.message`), so the Hub's
+    // limit middleware adds its marketplace offer (`enhance`) to the body:
+    // the facet doors map a raw ProfileNotFoundError without
+    // `mapDbErrorToTRPC`, which records it on every other door.
+    const enhance = limitEnhanceOfError(err);
+    if (enhance && err instanceof Error) recordLimit(err.message, enhance);
     // Walk the cause chain: createCaller wraps a thrown domain error in
     // TRPCError{code:'INTERNAL_SERVER_ERROR', cause: <domain error>}, so the
     // meaningful `.code`/`.name` may sit one or two levels down (verified

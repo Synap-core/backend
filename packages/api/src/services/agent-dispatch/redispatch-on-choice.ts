@@ -14,6 +14,15 @@
  * 'failed' AND external_agent IS NULL) before the executor runs — a second
  * delivery of the fact, or a second answer, finds nothing to take. It is
  * `running` once the chosen agent's provider starts the task.
+ *
+ * READS FIRST. Everything the dispatch reads (the session, its subject, the
+ * playbook's grants, the agent to run on) is read BEFORE the run is taken
+ * back ({@link planRedispatch}), and only the executor and the ONE result
+ * writer run after it ({@link dispatchPlanned}). A passing fault in a read
+ * then leaves the run where it was (`failed`, `blocked`), so the answer
+ * router's retry (`reactions/answer-router.ts`) takes it back and dispatches
+ * it; a read after the take-back would leave it `queued` with nothing
+ * dispatched, and the retry would find nothing to take.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -29,7 +38,12 @@ import {
   runHolder,
   setRunStatus,
 } from "@synap/database";
-import type { ExecutorRef, PlaybookStage, RunResult } from "@synap/playbooks";
+import type {
+  ExecutorRef,
+  PlaybookStage,
+  RunContext,
+  RunResult,
+} from "@synap/playbooks";
 import type { Playbook, PlaybookRun } from "@synap/database/schema";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
 import { isDeclinedValue } from "@synap-core/types/ask";
@@ -60,7 +74,7 @@ export async function redispatchAfterAgentChoice(
   sessionId: string
 ): Promise<RedispatchOutcome> {
   const [failed] = await db
-    .select({ id: playbookRuns.id })
+    .select()
     .from(playbookRuns)
     .where(
       and(
@@ -74,6 +88,8 @@ export async function redispatchAfterAgentChoice(
     .limit(1);
   if (!failed) return { status: "nothing_to_redispatch" };
 
+  // Read first (see the header): a fault here leaves the run `failed`.
+  const plan = await planRedispatch(failed, "external-agent");
   // Only the one that takes it back dispatches.
   const {
     rows: [run],
@@ -94,31 +110,39 @@ export async function redispatchAfterAgentChoice(
   return {
     status: "redispatched",
     runId: run.id,
-    runStatus: await redispatchRun(run, "external-agent"),
+    runStatus: await dispatchPlanned(run.id, plan),
   };
 }
 
 /**
- * Dispatch a run the caller already took back (`queued`) through `executor`
- * again, on the SAME row and session, and record what the executor says
- * (`recordExecutorResult`). Shared by "Choose an agent" answered and a
- * blocked run the person starts again (`run-blocked-ask.ts`).
+ * A re-dispatch, read in full before the run is taken back: the executor
+ * and what it runs with, or why it cannot run (its session is gone).
  */
-export async function redispatchRun(
+export type RedispatchPlan =
+  | { executor: ExecutorRef; ctx: RunContext }
+  | { executor: ExecutorRef; ctx: null; error: string };
+
+/**
+ * Read what dispatching `run` through `executor` again needs, on the SAME
+ * row and session, BEFORE the caller takes it back (see the header). Read
+ * only. `run` is the row as it will be dispatched: a caller that changes the
+ * run's input on the take-back passes the row with that input.
+ */
+export async function planRedispatch(
   run: PlaybookRun,
   executor: ExecutorRef
-): Promise<RunResult["status"]> {
+): Promise<RedispatchPlan> {
   const session = run.sessionId
     ? await db.query.focusSessions.findFirst({
         where: eq(focusSessions.id, run.sessionId),
       })
     : undefined;
   if (!session) {
-    await recordExecutorResult(run.id, {
-      status: "failed",
+    return {
+      executor,
+      ctx: null,
       error: "re-dispatch: the session no longer exists",
-    });
-    return "failed";
+    };
   }
   let subjectName: string | undefined;
   let subjectProfile: string | undefined;
@@ -162,10 +186,9 @@ export async function redispatchRun(
     const agentUserId = handOff?.agentUserId ?? runOn.agentUserId;
     if (agentUserId) input = { ...input, agentUserId };
   }
-
-  let result: RunResult;
-  try {
-    result = await resolveExecutor(executor).run({
+  return {
+    executor,
+    ctx: {
       workspaceId: run.workspaceId ?? session.workspaceId ?? "",
       userId: run.createdBy,
       playbookId: run.playbookId,
@@ -181,14 +204,35 @@ export async function redispatchRun(
       currentStage: session.currentStage,
       input,
       capabilities,
-    });
+    },
+  };
+}
+
+/**
+ * Dispatch a run the caller already took back (`queued`), as
+ * {@link planRedispatch} read it, and record what the executor says (the ONE
+ * result writer, `recordExecutorResult`). No read of its own: see the
+ * header. Shared by "Choose an agent" answered and a blocked run the person
+ * starts again (`run-blocked-ask.ts`).
+ */
+export async function dispatchPlanned(
+  runId: string,
+  plan: RedispatchPlan
+): Promise<RunResult["status"]> {
+  if (!plan.ctx) {
+    await recordExecutorResult(runId, { status: "failed", error: plan.error });
+    return "failed";
+  }
+  let result: RunResult;
+  try {
+    result = await resolveExecutor(plan.executor).run(plan.ctx);
   } catch (err) {
     result = {
       status: "failed",
       error: err instanceof Error ? err.message : "Executor threw",
     };
   }
-  await recordExecutorResult(run.id, result);
+  await recordExecutorResult(runId, result);
   return result.status;
 }
 

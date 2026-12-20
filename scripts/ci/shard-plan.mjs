@@ -5,8 +5,9 @@
  *
  * ── WHERE THE TIMES COME FROM ────────────────────────────────────────────────
  * The shards' own vitest JSON reports (the `ratchet-shard-*` artifacts every
- * CI run uploads, kept 7 days), from the last few runs whose 4 shard jobs all
- * succeeded:
+ * CI run uploads, kept 7 days), from the last few main push runs whose shard
+ * jobs all succeeded (4 or 8 of them: the per-file and per-package times do
+ * not depend on the run's shard count):
  *   - another package (packages/database, packages/jobs …) runs whole in one
  *     vitest process: its cost is that report's wall clock, from the report's
  *     `startTime` to its last file's `endTime`;
@@ -33,11 +34,16 @@
  * 670-830 s for ~600 s modelled. So the additive model is a ceiling, and its
  * error is largest for the shard holding packages/database (840 s alone): the
  * plan's real balance is read from the CI run, not from `predictedSeconds`.
+ * `predictedSeconds` is a shard job's wall: the modelled load plus
+ * SHARD_SETUP_SECONDS (a constant per shard, so it moves no assignment).
  * Deterministic: same reports, same plan.
  * The repo-root tripwires stay in shard 1 (1 s).
  *
  * ── REFRESH ──────────────────────────────────────────────────────────────────
- * Weekly, with check-scores.json:  node scripts/ci/shard-plan.mjs
+ * Weekly, with check-scores.json, one plan per full-mode shard count
+ * (test-ratchet-shards.mjs COMMITTED_SHARDS, MAIN_SHARDS):
+ *   node scripts/ci/shard-plan.mjs              → shard-plan.json (4 shards)
+ *   node scripts/ci/shard-plan.mjs --shards=8   → shard-plan-8.json (main)
  * The plan also prices a PR's selection (test-ratchet-shards.mjs fileCost,
  * planSelection): a packages/api file by its own cost, another package's file
  * by its package's wall over its test-file count.
@@ -61,11 +67,25 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { COMMITTED_SHARDS, shardPlanPath } from "../test-ratchet-shards.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
-const OUT = join(HERE, "shard-plan.json");
 const API_DIR = "packages/api";
+
+/**
+ * What every shard job spends outside its Test step, in seconds: checkout,
+ * the dependency install and turbo build (the "Monorepo layout +
+ * dependencies" step alone is a median 197 s, the build ~148 s of it),
+ * containers, the test-database migrate, the report upload. Measured
+ * 2026-12-19 as job wall minus the Test step, median of 52 shard jobs of 8
+ * main push runs (4-shard runs 50152756670, 50172621914, 50177966962 and
+ * 8-shard runs 50281027382, 50290546956, 50294726739, 50364340596,
+ * 50439093455): 261 s (min 104, a warm cache; max 731). A shard's wall is
+ * this plus its modelled test time, so `predictedSeconds` adds it: without it
+ * the plan promised ~375 s shards that took 1.7-2.8x as long.
+ */
+export const SHARD_SETUP_SECONDS = 261;
 
 export const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b);
@@ -203,6 +223,28 @@ export function buildPlan(runs, { shards, packageDirs, apiRoot }) {
     ...[...pkgWalls].map(([d, xs]) => ({ key: `pkg:${d}`, cost: median(xs) })),
   ];
   const { assign, loads } = lpt(items, shards);
+  // Every shard runs a packages/api slice (test-ratchet-shards.mjs
+  // runsForShard throws on a shard without one, and the judge expects one
+  // report per shard). At 8 shards packages/database alone (~1,426 s) is
+  // more than a shard's share, so LPT gives its shard nothing else: move the
+  // cheapest api file of the shard with the most api files to it.
+  for (let k = 1; k <= shards; k++) {
+    const apiOf = (s) =>
+      items.filter(
+        (it) => it.key.startsWith("api:") && assign.get(it.key) === s
+      );
+    if (apiOf(k).length) continue;
+    let donor = 1;
+    for (let s = 2; s <= shards; s++)
+      if (apiOf(s).length > apiOf(donor).length) donor = s;
+    const moved = apiOf(donor).sort(
+      (a, b) => a.cost - b.cost || (a.key < b.key ? -1 : 1)
+    )[0];
+    if (!moved) break;
+    assign.set(moved.key, k);
+    loads[donor - 1] -= moved.cost;
+    loads[k - 1] += moved.cost;
+  }
   const api = {};
   for (const [f, xs] of [...apiCosts].sort(([a], [b]) => (a < b ? -1 : 1)))
     api[f] = [assign.get(`api:${f}`), Number(median(xs).toFixed(2))];
@@ -215,7 +257,8 @@ export function buildPlan(runs, { shards, packageDirs, apiRoot }) {
   return {
     shards,
     apiWorkers: W,
-    predictedSeconds: loads.map((l) => Math.round(l)),
+    setupSeconds: SHARD_SETUP_SECONDS,
+    predictedSeconds: loads.map((l) => Math.round(l + SHARD_SETUP_SECONDS)),
     packages,
     packageSeconds,
     api,
@@ -246,7 +289,7 @@ function gh(argv) {
 }
 
 /**
- * The latest completed main push runs whose 4 shard jobs all succeeded. Only
+ * The latest completed main push runs whose shard jobs all succeeded. Only
  * main: since lane L8 a PR runs a selection of test files (report ids
  * `select:<dir>#shard<k>`), whose times would read as whole packages here.
  */
@@ -279,7 +322,7 @@ async function main() {
   const argv = process.argv.slice(2);
   const flag = (n, d) =>
     argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3) ?? d;
-  const shards = Number(flag("shards", "4"));
+  const shards = Number(flag("shards", String(COMMITTED_SHARDS)));
   const repo = flag("repo", "Synap-core/backend");
   let root = flag("reports");
   let runIds;
@@ -319,7 +362,7 @@ async function main() {
   });
   const doc = {
     generatedAt: new Date().toISOString(),
-    generatedBy: "node scripts/ci/shard-plan.mjs",
+    generatedBy: `node scripts/ci/shard-plan.mjs${shards === COMMITTED_SHARDS ? "" : ` --shards=${shards}`}`,
     refresh: "weekly, with scripts/ci/check-scores.json",
     fromRuns: runIds.map(String),
     model:
@@ -334,7 +377,7 @@ async function main() {
           .join(",\n")}\n  }`
       : `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`
   );
-  writeFileSync(OUT, `{\n${lines.join(",\n")}\n}\n`);
+  writeFileSync(shardPlanPath(shards), `{\n${lines.join(",\n")}\n}\n`);
   console.log(
     `shard-plan: ${Object.keys(plan.api).length} ${API_DIR} files, ${Object.keys(plan.packages).length} packages, ${shards} shards; predicted seconds per shard: ${plan.predictedSeconds.join(" / ")}`
   );

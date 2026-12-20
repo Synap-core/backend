@@ -580,6 +580,17 @@
       "capability": null
     }
   },
+  "synap/backbone": {
+    "teachesTools": [],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Build a feature on the backbone: one door per need. Record a fact (oweEvent in the write's transaction, catalogued), wait (createWait + registerWaitEffect), react (a built-in rule), ask the person (fileAsk), relate things (the links door).",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
   "synap/scope": {
     "teachesTools": [],
     "skillGroup": "core",
@@ -1238,7 +1249,9 @@
       "synap_list_agents",
       "synap_start_session",
       "synap_update_session",
-      "synap_get_thread_context"
+      "synap_get_thread_context",
+      "list_agents",
+      "hand_off"
     ],
     "skillGroup": "core",
     "alwaysOn": false,

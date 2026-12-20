@@ -6,6 +6,7 @@ import {
   ARBITRARY_EXECUTION_EVENT_KEYS,
   DESTRUCTIVE_ACTIONS,
   HUMAN_GATE_EVENT_KEYS,
+  IRREVERSIBLE_ACT_EVENT_KEYS,
   decideAgentPolicy,
   nonWidenableFloorFor,
 } from "./index.js";
@@ -32,6 +33,7 @@ const FLOORED_KEYS: string[] = [
   ...AGENT_SCHEMA_DEFINITION_EVENT_KEYS,
   ...AGENT_STRUCTURE_WRITE_EVENT_KEYS,
   ...DESTRUCTIVE_ACTIONS.map((verb) => `entity.${verb}`),
+  ...IRREVERSIBLE_ACT_EVENT_KEYS,
 ];
 
 describe("nonWidenableFloorFor", () => {

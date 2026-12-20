@@ -474,6 +474,12 @@ export function askEnvelopeProblems(
 export const ASK_OPEN_PER_SESSION_CAP = 3;
 /** The soft cap of questions one agent asks a day (§11.4 Friction; a DEFAULT). */
 export const ASK_PER_AGENT_PER_DAY_CAP = 8;
+/**
+ * The escalation stop (P11; a DEFAULT): once this many of one agent's
+ * questions in a session were declined or lapsed, its next question there is
+ * refused, with the guidance to post one summary in the room instead.
+ */
+export const ASK_ESCALATION_STOP_AFTER = 3;
 
 /** What filing one more question costs, said back on every result (§11.4 Friction). */
 export interface AskCost {

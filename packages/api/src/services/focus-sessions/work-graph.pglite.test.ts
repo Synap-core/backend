@@ -185,7 +185,12 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
   });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
@@ -1171,6 +1176,36 @@ describe("buildWorkGraph — a pathway (B4)", () => {
     ]);
   });
 
+  it("round 2: a decision's answerBy says when it falls due — the END of its owner's day in their zone", async () => {
+    await q(
+      `insert into users (id, email, user_type, timezone) values ($1, $2, 'human', 'Europe/Paris')`,
+      [PATH, `${PATH}@test`]
+    );
+    await q(
+      `update entities set properties = properties || '{"answerBy":"2026-12-17"}'::jsonb where id = $1`,
+      [D.open]
+    );
+    try {
+      const g = await graph(PATH, { focus: { rootSessionId: R.root } });
+      expect(g.decisions.find((d) => d.id === D.open)).toMatchObject({
+        answerBy: "2026-12-17",
+        // The 17th ends at 24:00 in Paris (CET): 23:00 UTC, not the 18th's
+        // UTC midnight and never the 17th's start.
+        dueAt: "2026-12-17T23:00:00.000Z",
+      });
+      // No answerBy: neither field.
+      const done = g.decisions.find((d) => d.id === D.done)!;
+      expect(done).not.toHaveProperty("answerBy");
+      expect(done).not.toHaveProperty("dueAt");
+    } finally {
+      await q(
+        `update entities set properties = properties - 'answerBy' where id = $1`,
+        [D.open]
+      );
+      await q(`delete from users where id = $1`, [PATH]);
+    }
+  });
+
   it("a failed decision read is `unavailable`, never an empty pathway", async () => {
     h.failThings = true;
     try {
@@ -1243,6 +1278,35 @@ describe("buildWorkGraph — a step's readiness facts", () => {
     expect(byId.get(T.old)?.closedAs).toBe("not_done");
     expect(byId.get(T.plain)).not.toHaveProperty("closedAs");
     expect(byId.get(T.plain)).not.toHaveProperty("plannedFor");
+  });
+
+  it("round 2: a dueBy says when it falls due — the END of the owner's day in their zone, on the node and on the app wire", async () => {
+    const due = randomUUID();
+    await session(due, RDY, "active", { hoursAgo: 1 });
+    await q(`update focus_sessions set metadata = $1::jsonb where id = $2`, [
+      JSON.stringify({ dueBy: "2026-12-17" }),
+      due,
+    ]);
+    await q(
+      `insert into users (id, email, user_type, timezone) values ($1, $2, 'human', 'Europe/Paris')`,
+      [RDY, `${RDY}@test`]
+    );
+    try {
+      const g = await graph(RDY);
+      const node = g.nodes.find((n) => n.id === due)!;
+      expect(node).toMatchObject({
+        dueBy: "2026-12-17",
+        dueAt: "2026-12-17T23:00:00.000Z",
+      });
+      expect(toWorkGraphAppNode(node).dueAt).toBe("2026-12-17T23:00:00.000Z");
+      // An invalid dueBy has no dueAt either.
+      expect(g.nodes.find((n) => n.id === T.planned)).not.toHaveProperty(
+        "dueAt"
+      );
+    } finally {
+      await q(`delete from users where id = $1`, [RDY]);
+      await q(`delete from focus_sessions where id = $1`, [due]);
+    }
   });
 
   it("draws the replacement into a declared blocker, and brings the replacement as a far end", async () => {

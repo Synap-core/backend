@@ -47,7 +47,13 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
+  // A device write owes its fact for real (`event_outbox`); the
+  // after-commit delivery is not run.
+  return {
+    ...actual,
+    emitSideEffects: async () => undefined,
+    dispatchOwed: async () => 0,
+  };
 });
 
 vi.mock("../utils/chat-realtime-broadcast.js", async (importOriginal) => {

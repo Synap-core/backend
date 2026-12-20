@@ -12,6 +12,7 @@ import { users } from "../schema/users.js";
 import { workspaces, workspaceMembers } from "../schema/workspaces.js";
 import { projects } from "../schema/projects.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
+import { ensureGeneralSpace } from "../utils/ensure-general-space.js";
 import { projectMembers } from "../schema/project-members.js";
 import {
   federatedAccessReceipts,
@@ -68,9 +69,9 @@ export interface SeedAdminUserInput {
 export interface SeedAdminUserResult {
   userId: string;
   /**
-   * The user's EXISTING personal workspace, or `null`. D7: bootstrap no longer
-   * creates a blank one — the owner starts with the pod-admin console only and
-   * gets domain workspaces by installing templates (onboarding).
+   * The user's EXISTING default workspace, else the pod's general space the
+   * owner's seed just made (a fresh pod, `ensureGeneralSpace`), else `null`
+   * (an initial admin, or a pod that already held a domain space).
    */
   workspaceId: string | null;
   alreadyExisted: boolean;
@@ -1078,14 +1079,22 @@ export async function seedAdminUser(
       };
     }
 
-    // D7 (concept consolidation): NO auto-created blank personal workspace.
-    // It used to be "<email>'s workspace" + the twin agent as its admin — an
-    // empty domain every new owner had to ignore or clean up. Domain
-    // workspaces now come only from template installs (onboarding). The twin
-    // was seeded ONLY as a member of that workspace (a twin is
-    // workspace-scoped, agent-users.ts) and nothing reads the seeded row, so
-    // it is not created here either. Existing pods keep theirs (returned
-    // above).
+    // D7 (concept consolidation) still holds: no "<email>'s workspace", no
+    // twin. But a fresh POD gets ONE plain general space at install (founder,
+    // 17 Dec 2026: "so a first save never fails"; finding 86b0b2c3): the
+    // OWNER's seed makes it when the pod has never held a domain space
+    // (`ensureGeneralSpace`, the one door; the boot heals a pod seeded before
+    // it). An initial admin joins it as a pod admin: it is pod-visible, so
+    // the owner's seat and admins' materialization reach it; this seed never
+    // makes a second one. Existing pods keep theirs (returned above).
+    if (!input.initialPodAdmin) {
+      const general = await ensureGeneralSpace(tx, { ownerId: identityId });
+      if (general.workspaceId)
+        return {
+          workspaceId: general.workspaceId,
+          alreadyExisted: !!existingUser,
+        };
+    }
     return { workspaceId: null, alreadyExisted: !!existingUser };
   });
 

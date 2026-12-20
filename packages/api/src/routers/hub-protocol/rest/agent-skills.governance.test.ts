@@ -75,8 +75,10 @@ vi.mock("@synap/database", () => {
     skills: { id: "id", slug: "slug", kind: "kind", status: "status" },
     // Named by hand, a considered fallback (total-mock ratchet header): this
     // factory cannot spread the real module, which needs the drizzle-orm this
-    // file mocks away. @synap/events registers its message fact door at load.
+    // file mocks away. @synap/events registers its message and Wait fact
+    // doors at load.
     registerMessageFactDoor: () => undefined,
+    registerWaitFactDoor: () => undefined,
   };
 });
 

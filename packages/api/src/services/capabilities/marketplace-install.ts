@@ -2584,6 +2584,10 @@ export async function runMarketInstall(
       data: {
         slug: input.slug,
         kind: input.kind,
+        // The package's catalog name, so the request reads `Install
+        // automation "Weekly digest"`; with no catalog row (a renderer pack)
+        // the title reader names it by its slug (`proposalSubjectName`).
+        ...(entry?.name ? { targetName: entry.name } : {}),
         // `entry` is null for any by-key re-resolve (opt-in capability, or an
         // automation/template with no cache row); the approve-executor re-resolves
         // the definition via applyMarketInstall, so version here is informational.

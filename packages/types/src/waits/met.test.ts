@@ -265,6 +265,17 @@ describe("the shared rules, as hold-resume reads them", () => {
     );
   });
 
+  it("answerWaitMet: the owner's attestation (\"I did this\" on an act ask) is the answer; another's is not", () => {
+    const attested = (by: string) => ({
+      ...session(),
+      expectedOutputs: [
+        { key: "plan", status: "done", attestedBy: by, attestedAt: at(1) },
+      ],
+    });
+    expect(answerWaitMet("plan", OWNER, attested(OWNER))).toBe("answered");
+    expect(answerWaitMet("plan", OWNER, attested("agent"))).toBeNull();
+  });
+
   it("answerWaitMet: a slot retired without an answer ends the wait (closed on its own, lapsed, or withdrawn by its asker)", () => {
     for (const retiredReason of ["resolved", "lapsed", "withdrawn"]) {
       expect(

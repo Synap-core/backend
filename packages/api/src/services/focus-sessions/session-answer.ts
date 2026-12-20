@@ -77,11 +77,9 @@ import {
   liveRunStatusWhere,
   isNull,
   MessageAuthorType,
+  gte,
+  lte,
   openRoomQuestionConditions as sharedOpenRoomQuestionConditions,
-  proposals,
-  ProposalStatus,
-  inArray,
-  or,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -109,7 +107,6 @@ import {
   ASK_CHANGED_PREFIX,
   ASK_INVALID_PREFIX,
   SLOT_MOVED_ON_PHRASES,
-  type Ask,
   type AskAnswerValue,
   type AskAnswerRefusalCode,
   type AskStakes,
@@ -131,8 +128,10 @@ import {
 } from "../messaging/post-message.js";
 import { findNewestSlotThreadSeed } from "./slot-thread.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
+import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
 import { readRunTurns, runTurnForAnswer } from "../runs/run-turn-end.js";
 import { runWorkerOf } from "../runs/run-holder.js";
+import { newestRunOf } from "../runs/newest-run.js";
 import { resolveAgentReach } from "../agent-dispatch/agent-binding.js";
 import { agentsOperatedBy } from "../agent-presence.js";
 import { wakeExternalAgent } from "../agent-dispatch/wake-external-agent.js";
@@ -140,12 +139,16 @@ import { normalizeExpectedLabel } from "./expected-label.js";
 import { isTerminalSessionStatus } from "./session-statuses.js";
 import { MESSAGE_WAKE_META_KEY } from "./session-metadata.js";
 import {
+  endAnswerWakes,
+  takeAnswerWakes,
+  type AnswerWakeTake,
+} from "./session-wake-waits.js";
+import {
   attestExpectedOutput,
   criterionMetBy,
   type AttestExpectedOutputResult,
 } from "./satisfy-expected-output.js";
-import { AWAITED_GATE_PROPOSAL_TYPES, readCriteria } from "@synap/playbooks";
-import type { PROPOSE_REASON } from "@synap/governance-policy";
+import { readCriteria } from "@synap/playbooks";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
@@ -184,6 +187,13 @@ import { isUuid } from "@synap-core/types/property-render";
 import { shortenTitle } from "@synap-core/types/titles";
 import { clip } from "../../utils/section-excerpt.js";
 import { materializeApprovedDocument } from "../proposals/materialize-approved-document.js";
+import {
+  NO_POD_STAKES_FACTS,
+  podForcesCommitment,
+  readPodStakesFacts,
+  type PodStakesFacts,
+  type StakesAsk,
+} from "./ask-stakes.js";
 
 const logger = createLogger({ module: "session-answer" });
 
@@ -296,6 +306,31 @@ function roomPostLacks(key: keyof RoomPostMeta): SQL {
 }
 
 /**
+ * The room questions a write stamped, told to the room's live viewers only
+ * once the write is COMMITTED: a stamp written in a caller's transaction is
+ * held here (`later`) and told by the caller after its commit
+ * (`tellRoomStamps`); a stamp written on its own is told at once. A viewer
+ * that hears it re-reads the message on its own floor.
+ */
+type RoomStamps = Array<{ channelId: string; messageId: string }>;
+
+function roomStamped(
+  rows: ReadonlyArray<{ id: string; channelId: string | null }>,
+  later?: RoomStamps
+): void {
+  const stamps = rows.flatMap((r) =>
+    r.channelId ? [{ channelId: r.channelId, messageId: r.id }] : []
+  );
+  if (later) later.push(...stamps);
+  else tellRoomStamps(stamps);
+}
+
+/** Tell the room's live viewers the stamped questions changed (after commit). */
+function tellRoomStamps(stamps: RoomStamps): void {
+  for (const s of stamps) emitPodMessageChanged({ ...s, change: "edited" });
+}
+
+/**
  * Stamp the question answered — ATOMICALLY. Returns `false` when another reply
  * got there first (the question was no longer open, or was closed), so a
  * question is answered exactly once. A relay that waited for the person's tap
@@ -318,7 +353,8 @@ export async function claimQuestionAnswered(
         roomPostLacks("closed")
       )
     )
-    .returning({ id: messages.id });
+    .returning({ id: messages.id, channelId: messages.channelId });
+  roomStamped(claimed);
   return claimed.length > 0;
 }
 
@@ -331,7 +367,9 @@ async function stampOpenQuestion(
   key: "pendingRelay" | "closed",
   value: SlotPendingRelay | QuestionClosed,
   /** The transaction to stamp in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "update"> = db
+  executor: Pick<typeof db, "update"> = db,
+  /** With a transaction: where the stamp waits to be told after its commit. */
+  later?: RoomStamps
 ): Promise<boolean> {
   const stamped = await executor
     .update(messages)
@@ -345,7 +383,8 @@ async function stampOpenQuestion(
         roomPostLacks("closed")
       )
     )
-    .returning({ id: messages.id });
+    .returning({ id: messages.id, channelId: messages.channelId });
+  roomStamped(stamped, later);
   return stamped.length > 0;
 }
 
@@ -359,7 +398,9 @@ async function dropRelayedQuestionStamp(
   questionId: string,
   key: "pendingRelay" | "answer",
   /** The transaction to write in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "update"> = db
+  executor: Pick<typeof db, "update"> = db,
+  /** With a transaction: where the change waits to be told after its commit. */
+  later?: RoomStamps
 ): Promise<boolean> {
   const answerPath = drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->'answer'`;
   const dropped = await executor
@@ -375,8 +416,39 @@ async function dropRelayedQuestionStamp(
           : drizzleSql`${answerPath}->>'via' = 'relayed' AND NOT ((${answerPath}) ? 'confirmedAt')`
       )
     )
-    .returning({ id: messages.id });
+    .returning({ id: messages.id, channelId: messages.channelId });
+  roomStamped(dropped, later);
   return dropped.length > 0;
+}
+
+/**
+ * The full id of the ONE agent question of this room whose id starts with a
+ * `Q-<id8>` short id (`questionShortId`), or null when none or more than one
+ * does. A uuid RANGE on the id (its first 8 hex digits fixed), never a text
+ * cast of the key: uuids order as their hex spelling.
+ */
+async function resolveQuestionShortId(
+  channelId: string,
+  shortId: string
+): Promise<string | null> {
+  const head = shortId.slice(2).toLowerCase();
+  const rows = await db
+    .select({ id: messages.id, metadata: messages.metadata })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.channelId, channelId),
+        gte(messages.id, `${head}-0000-0000-0000-000000000000`),
+        lte(messages.id, `${head}-ffff-ffff-ffff-ffffffffffff`),
+        eq(messages.authorType, MessageAuthorType.AI_AGENT),
+        isNull(messages.deletedAt)
+      )
+    )
+    .limit(2);
+  const questions = rows.filter(
+    (r) => readRoomPostMeta(r.metadata)?.kind === "question"
+  );
+  return questions.length === 1 ? questions[0]!.id : null;
 }
 
 /**
@@ -639,6 +711,71 @@ export async function wake(p: {
 }
 
 /**
+ * The answer door's inline wake, ONCE (plan "One wake door", D4a): a run that
+ * ended blocked on this question left a Wait to wake its agent on the answer
+ * (`session-wake-waits.ts`). With someone to reach at once, the door CLAIMS
+ * that Wait first (`takeAnswerWakes`), wakes, and ends it only once its wake
+ * went out: the agent is woken by the door or by the Wait, never both. A Wait
+ * already being run (or fired since the answer) wakes it, and the door does
+ * not; a wake that failed leaves the claim to run out, and the Wait wakes the
+ * agent then. With nobody to reach, the door wakes nothing and the Wait wakes
+ * the agent. A failed take is logged and the door wakes as before: a second
+ * wake is better than none.
+ */
+async function wakeOnAnswer(
+  p: Parameters<typeof wake>[0] & { answeredAt: Date }
+): Promise<boolean> {
+  const { answeredAt, ...input } = p;
+  if (!input.target || !input.slotLabel) return wake(input);
+  let take: AnswerWakeTake;
+  try {
+    take = await takeAnswerWakes(input.sessionId, input.slotLabel, answeredAt);
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: input.sessionId },
+      "answer: taking the blocked run's wake failed — the door wakes the agent itself"
+    );
+    return wake(input);
+  }
+  const woke = take.waking || (await wake(input));
+  if (!woke) return false;
+  try {
+    await endAnswerWakes(take.claimed, "answer_woke");
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: input.sessionId },
+      "answer: ending the blocked run's wake failed — its claim runs out and it wakes the agent once more"
+    );
+    return true;
+  }
+  return true;
+}
+
+/**
+ * The agent already has the answer without a wake from this door (the room
+ * send starts its own turn; a relaying agent carried it): the slot's answer
+ * wake Waits are taken and ended with `outcomeCode`, so none wakes it again.
+ * Best-effort: the answer stands either way.
+ */
+async function endAnswerWakesWithoutWake(
+  sessionId: string,
+  slotLabel: string,
+  answeredAt: Date,
+  outcomeCode: "answer_turn" | "answer_relayed"
+): Promise<void> {
+  try {
+    const take = await takeAnswerWakes(sessionId, slotLabel, answeredAt);
+    await endAnswerWakes(take.claimed, outcomeCode);
+    // empty-ok: the answer is recorded; an untaken Wait wakes the agent once more at worst
+  } catch (err) {
+    logger.warn(
+      { err, sessionId },
+      "answer: ending the blocked run's wake failed — it may wake the agent once more"
+    );
+  }
+}
+
+/**
  * How long one wake of the owner's FREE message covers (founder, 9 Nov 2026,
  * outcome `wake-on-message` on session 4e027878): a burst of messages is ONE
  * turn. The woken turn reads the room, so a message sent inside the window
@@ -758,22 +895,7 @@ export async function liveRunWakeTarget(
   sessionId: string,
   metadata: unknown
 ): Promise<RunWakeTarget | null> {
-  const [run] = await db
-    .select({
-      id: playbookRuns.id,
-      executor: playbookRuns.executor,
-      holder: playbookRuns.holder,
-      runOn: playbookRuns.runOn,
-    })
-    .from(playbookRuns)
-    .where(
-      and(
-        eq(playbookRuns.sessionId, sessionId),
-        liveRunStatusWhere(playbookRuns.status)
-      )
-    )
-    .orderBy(desc(playbookRuns.startedAt))
-    .limit(1);
+  const run = await newestRunOf(sessionId, { live: true });
   if (!run) return null;
   const worker = runWorkerOf(run);
   if (worker.kind === "none") return null;
@@ -1079,8 +1201,8 @@ export async function recordOwnerRoomReply(p: {
       }
     }
 
-    const woke = p.wake
-      ? await wake({
+    const wakeInput = p.wake
+      ? {
           channelId: p.channelId,
           messageId: p.messageId,
           content: p.content,
@@ -1092,8 +1214,26 @@ export async function recordOwnerRoomReply(p: {
           }),
           slotLabel: question.slotLabel,
           ...(answeredValue ? { value: answeredValue } : {}),
-        })
-      : false;
+        }
+      : null;
+    // Only an answered slot met a blocked run's Wait: a reply kept owed
+    // takes nothing. With `wake: false` the send starts its own turn, which
+    // is the agent's wake: the Wait is taken so it does not start a second.
+    let woke = false;
+    if (slot === "answered" && question.slotLabel) {
+      if (wakeInput) {
+        woke = await wakeOnAnswer({ ...wakeInput, answeredAt });
+      } else {
+        await endAnswerWakesWithoutWake(
+          session.id,
+          question.slotLabel,
+          answeredAt,
+          "answer_turn"
+        );
+      }
+    } else if (wakeInput) {
+      woke = await wake(wakeInput);
+    }
     if (woke) await openWakeWindowAfterAnswer(session.id);
 
     return {
@@ -1573,7 +1713,8 @@ export async function answerSessionSlot(p: {
         session: { id: session.id, ownerId: p.userId },
       });
       wokeAgentType = wakeTargetLabel(target);
-      triggered = await wake({
+      triggered = await wakeOnAnswer({
+        answeredAt: new Date(answered.answer.answeredAt),
         channelId: session.channelId,
         messageId,
         content: text,
@@ -1714,7 +1855,9 @@ export async function attestSessionSlot(p: {
         session: { id: attested.session.id, ownerId: p.userId },
       });
       wokeAgentType = wakeTargetLabel(target);
-      triggered = await wake({
+      // "I did this" answers an act ask (`answerWaitMet`): one wake.
+      triggered = await wakeOnAnswer({
+        answeredAt: new Date(attested.attestedAt),
         channelId,
         messageId,
         content,
@@ -2014,10 +2157,16 @@ export type RelayDisposition = (typeof RELAY_DISPOSITIONS)[number];
  * (Hub `POST /focus-sessions/:id/answers/relay`, MCP `synap_relay_answer`)
  * before {@link relaySessionAnswer}.
  */
+/** A room question's short id, as an agent's chat shows it (`questionShortId`). */
+const QUESTION_SHORT_ID_RE = /^Q-[0-9a-f]{8}$/i;
+
 export const RelaySessionAnswerInputSchema = z.object({
   disposition: z.enum(RELAY_DISPOSITIONS),
-  // The EXACT question: a room question's message id, and/or a slot label.
-  messageId: z.string().uuid().optional(),
+  // The EXACT question: a room question's message id (or its `Q-<id8>`
+  // short form, as chats show it), and/or a slot label.
+  messageId: z
+    .union([z.string().uuid(), z.string().regex(QUESTION_SHORT_ID_RE)])
+    .optional(),
   slotLabel: z.string().min(1).max(500).optional(),
   // The person's words, verbatim — required for `answered`. Over the answer
   // cap they are kept whole as a document (`relaySessionAnswer`).
@@ -2113,63 +2262,15 @@ export type RelaySessionAnswerResult =
     };
 
 /**
- * What the pod knows about where a slot's answer leads — facts an agent cannot
- * author, read by {@link readRelayPodFacts}.
+ * What the pod knows about where a slot's answer leads: the ONE stakes rule
+ * (`./ask-stakes.ts`), shared with the question door's checks (F5).
  */
-export interface RelayPodFacts {
-  /**
-   * The session is stopped at its plan/deploy gate: a PENDING proposal of an
-   * awaited gate type (`AWAITED_GATE_PROPOSAL_TYPES`) filed in it.
-   */
-  gatePending: boolean;
-  /** Objects with a PENDING human-only status move (`HUMAN_ONLY_STATUS`). */
-  humanOnlyMoveOn: ReadonlySet<string>;
-}
+export type RelayPodFacts = PodStakesFacts;
 
-const NO_RELAY_POD_FACTS: RelayPodFacts = {
-  gatePending: false,
-  humanOnlyMoveOn: new Set(),
-};
-
-/** The governance rung's reason code on a human-only status move proposal. */
-const HUMAN_ONLY_STATUS_REASON =
-  "HUMAN_ONLY_STATUS" satisfies keyof typeof PROPOSE_REASON;
+const NO_RELAY_POD_FACTS: RelayPodFacts = NO_POD_STAKES_FACTS;
 
 /** A slot's ask as `effectiveSlotAsk` reads it. */
-type RelayAsk = SlotAsk | Ask | null;
-
-/** The in-pod entities a slot is ABOUT: its `ref` and what its ask looked at. Pure. */
-function slotEntityIds(slot: ExpectedOutput, ask: RelayAsk): string[] {
-  const ids = new Set<string>();
-  const ref = slot.ref;
-  if (ref && "kind" in ref && ref.kind === "entity") ids.add(ref.id);
-  for (const r of ask?.lookedAt ?? []) if (r.kind === "entity") ids.add(r.id);
-  return [...ids];
-}
-
-/**
- * A COMMITMENT the pod forces from its own facts (founder default: plan/deploy
- * gates, human-only status moves, provide-secret, spend). Pure.
- *   - GATE: the session is stopped at its plan/deploy gate, or the gate raised
- *     the ask (`askCause.kind === 'gate'`) — a relayed "yes" while the gate is
- *     pending would read as the go-ahead the gate exists to take;
- *   - HUMAN-ONLY STATUS: the slot is about (its `ref`, or what its ask looked
- *     at) an object with a pending human-only status move;
- *   - a provide-SECRET is forced by `effectiveAskStakes` itself.
- * NOT computable, stated: SPEND — no pod fact marks a write as spending, so
- * the agent's declared `stakes` stays the only signal for it.
- */
-function podForcesCommitment(p: {
-  slot: ExpectedOutput | null;
-  ask: RelayAsk;
-  facts: RelayPodFacts;
-}): boolean {
-  if (!p.slot) return false;
-  if (p.facts.gatePending || p.slot.askCause?.kind === "gate") return true;
-  return slotEntityIds(p.slot, p.ask).some((id) =>
-    p.facts.humanOnlyMoveOn.has(id)
-  );
-}
+type RelayAsk = StakesAsk;
 
 /** One read of the pending proposals {@link podForcesCommitment} looks for. */
 async function readRelayPodFacts(
@@ -2177,42 +2278,7 @@ async function readRelayPodFacts(
   slot: ExpectedOutput | null
 ): Promise<RelayPodFacts> {
   if (!slot) return NO_RELAY_POD_FACTS;
-  const entityIds = slotEntityIds(slot, effectiveSlotAsk(slot));
-  const rows = await db
-    .select({
-      proposalType: proposals.proposalType,
-      targetId: proposals.targetId,
-      governanceReason: proposals.governanceReason,
-    })
-    .from(proposals)
-    .where(
-      and(
-        eq(proposals.status, ProposalStatus.PENDING),
-        or(
-          and(
-            eq(proposals.sessionId, sessionId),
-            inArray(proposals.proposalType, [...AWAITED_GATE_PROPOSAL_TYPES])
-          ),
-          ...(entityIds.length > 0
-            ? [
-                and(
-                  eq(proposals.governanceReason, HUMAN_ONLY_STATUS_REASON),
-                  inArray(proposals.targetId, entityIds)
-                ),
-              ]
-            : [])
-        )
-      )
-    );
-  const gates = AWAITED_GATE_PROPOSAL_TYPES as readonly string[];
-  return {
-    gatePending: rows.some((r) => gates.includes(r.proposalType)),
-    humanOnlyMoveOn: new Set(
-      rows
-        .filter((r) => r.governanceReason === HUMAN_ONLY_STATUS_REASON)
-        .map((r) => r.targetId)
-    ),
-  };
+  return readPodStakesFacts(sessionId, [slot]);
 }
 
 /**
@@ -2404,7 +2470,13 @@ export async function relaySessionAnswer(p: {
   let label = wantedLabel;
   if (p.messageId) {
     const found = session.channelId
-      ? await findRoomQuestion(session.channelId, p.messageId)
+      ? await findRoomQuestion(
+          session.channelId,
+          QUESTION_SHORT_ID_RE.test(p.messageId)
+            ? ((await resolveQuestionShortId(session.channelId, p.messageId)) ??
+                "")
+            : p.messageId
+        )
       : null;
     if (!found) return { status: "no_such_question" };
     if (found.meta.answer || found.meta.closed || found.meta.pendingRelay) {
@@ -2436,13 +2508,18 @@ export async function relaySessionAnswer(p: {
     return notOpen(slot.answer);
   }
 
-  // 3. Whose it is: the asker's.
+  // 3. Whose it is: the asker's. RELAY FROM ANY AGENT (A8): another agent
+  // of the owner (the session is floored on them above) may carry the
+  // person's ANSWER to a question it names exactly (its id or `Q-<id8>`,
+  // or its slot): the person answered wherever they were. The stakes rule
+  // still holds: a commitment waits for the person's tap. Withdrawing stays
+  // the asker's: only the agent that asked knows its need is gone.
   const mine = question
     ? question.agentUserId === p.agentUserId
     : slot?.askedBy
       ? slot.askedBy === p.agentUserId
       : (session.agentIds ?? []).includes(p.agentUserId);
-  if (!mine) return { status: "not_yours" };
+  if (!mine && p.disposition !== "answered") return { status: "not_yours" };
   const now = p.now ?? new Date();
   const facts = await readRelayPodFacts(session.id, slot);
 
@@ -2612,6 +2689,14 @@ export async function relaySessionAnswer(p: {
   // never sends; should it appear, the slot is no longer open to a relay.
   if (answered.status === "no_pending_relay") return { status: "not_open" };
   if (answered.status !== "answered") return answered;
+  // The relaying agent has the answer: a blocked run's Wait on it is taken,
+  // so it does not wake the agent again for words it carried itself.
+  await endAnswerWakesWithoutWake(
+    session.id,
+    answered.expectedLabel,
+    new Date(answered.answer.answeredAt),
+    "answer_relayed"
+  );
   let questionId: string | null = null;
   if (question) {
     const claimed = await claimQuestionAnswered(question.id, {
@@ -2680,10 +2765,22 @@ async function withdrawRelayedQuestion(p: {
   };
   const label = owed && p.slot ? p.slot.label : null;
   const expectedLabel = p.slot?.label ?? null;
+  const stamps: RoomStamps = [];
   const done = await db.transaction(async (tx) => {
+    // LOCK ORDER (F3): the session row FIRST, then the room's message, as
+    // the correction and every slot write take them. Taking the message
+    // first here while a correction holds the session and waits on the
+    // message deadlocks the two.
+    await tx
+      .select({ id: focusSessions.id })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, p.sessionId))
+      .for("update");
     let questionId: string | null = null;
     if (p.question) {
-      if (!(await stampOpenQuestion(p.question.id, "closed", closed, tx))) {
+      if (
+        !(await stampOpenQuestion(p.question.id, "closed", closed, tx, stamps))
+      ) {
         return null;
       }
       questionId = p.question.id;
@@ -2730,6 +2827,7 @@ async function withdrawRelayedQuestion(p: {
   if (!done) return { status: "not_open" };
   const { questionId, handedBack } = done;
   await dispatchOwed(done.event);
+  tellRoomStamps(stamps);
   return {
     status: "withdrawn",
     questionId,
@@ -2775,7 +2873,9 @@ export async function dropPendingRelayStamps(
   channelId: string,
   label: string,
   /** The transaction to read and write in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "select" | "update"> = db
+  executor: Pick<typeof db, "select" | "update"> = db,
+  /** With a transaction: where the drops wait to be told after its commit. */
+  later?: RoomStamps
 ): Promise<string[]> {
   const rows = await executor
     .select({ id: messages.id, metadata: messages.metadata })
@@ -2797,7 +2897,7 @@ export async function dropPendingRelayStamps(
     .map((r) => r.id);
   const dropped: string[] = [];
   for (const id of ids) {
-    if (await dropRelayedQuestionStamp(id, "pendingRelay", executor)) {
+    if (await dropRelayedQuestionStamp(id, "pendingRelay", executor, later)) {
       dropped.push(id);
     }
   }
@@ -2912,6 +3012,8 @@ export async function correctRelayedAnswer(p: {
 
   let result: CorrectRelayedAnswerResult = { status: "no_relayed_answer" };
   let reopenDecisionId: string | null = null;
+  // The room's stamps the correction drops, told once it is committed.
+  const stamps: RoomStamps = [];
   if (p.expectedLabel?.trim()) {
     const outputs: ExpectedOutput[] = Array.isArray(session.expectedOutputs)
       ? (session.expectedOutputs as ExpectedOutput[])
@@ -2979,11 +3081,12 @@ export async function correctRelayedAnswer(p: {
       if (session.channelId) {
         if (hit.kind === "pending") {
           questionId =
-            (await dropPendingRelayStamps(session.channelId, label, tx))[0] ??
-            null;
+            (
+              await dropPendingRelayStamps(session.channelId, label, tx, stamps)
+            )[0] ?? null;
         } else if (
           hit.questionId &&
-          (await dropRelayedQuestionStamp(hit.questionId, "answer", tx))
+          (await dropRelayedQuestionStamp(hit.questionId, "answer", tx, stamps))
         ) {
           questionId = hit.questionId;
         }
@@ -3019,7 +3122,7 @@ export async function correctRelayedAnswer(p: {
     }
     const relayedBy = answer.relayedBy;
     const corrected = await db.transaction(async (tx) => {
-      if (!(await dropRelayedQuestionStamp(found.id, "answer", tx))) {
+      if (!(await dropRelayedQuestionStamp(found.id, "answer", tx, stamps))) {
         return null;
       }
       const done = {
@@ -3037,6 +3140,7 @@ export async function correctRelayedAnswer(p: {
     result = corrected;
   }
   if (result.status !== "corrected") return result;
+  tellRoomStamps(stamps);
 
   // The relay decided the slot's decision; the person said it did not. Back
   // to undecided, through the decision door, until their own answer decides it.
@@ -3104,7 +3208,7 @@ export function describeRelayRefusal(
       return {
         code: "NOT_FOUND",
         message:
-          "No agent question with that `messageId` in this session's room.",
+          "No agent question with that `messageId` (or `Q-<id8>`) in this session's room.",
       };
     case "not_open": {
       // Two shapes answer `not_open`: the relay's own (`answered` when it
@@ -3128,7 +3232,7 @@ export function describeRelayRefusal(
       return {
         code: "FORBIDDEN",
         message:
-          "Only the agent that asked a question may relay its answer (a slot with no room question: an agent on the session).",
+          "Only the agent that asked a question may withdraw it (a slot with no room question: an agent on the session). Any agent may relay the person's answer to it.",
       };
     case "quote_required":
       return {

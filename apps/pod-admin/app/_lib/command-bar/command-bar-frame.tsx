@@ -12,15 +12,20 @@
  *     cell (`createModuleFrameHost`): reads go through THE frame read door as
  *     the cell's type, stamped with the page's lens (never the cell's), and
  *     writes through the governed doors (`synap:mutate`).
- *   - Shown or hidden, it is told so with the page's context
- *     (`synap:command-bar`); it asks to close with `synap:command-bar:dismiss`,
- *     and ⌘K inside it closes it too. An object it opens (`synap:navigate`,
+ *   - Shown or hidden, it is told so with the page's context and, on a show,
+ *     the words the opening was handed (`synap:command-bar`, its `query`) and
+ *     pod admin's own pages the viewer may open (its `pages`, frame contract
+ *     41, `host-pages.ts`); it
+ *     asks to close with `synap:command-bar:dismiss`, and ⌘K inside it
+ *     closes it too. An object it opens (`synap:navigate`,
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
  *   - It reports `ready` once the cell says so, and `failed` when the cell
- *     cannot run (no source, no host modules, refused, an error, or no word
- *     in time): the host then opens pod admin's own bar instead. A failed
- *     boot is never shown as an empty bar.
+ *     cannot START (no source, no host modules, refused, an error before it
+ *     is ready, or no word in time): the host then opens pod admin's own bar
+ *     instead. A failed boot is never shown as an empty bar. An error the
+ *     cell reports once it is ready stays inside it (it draws its own failed
+ *     rows): the bar it started stays the bar.
  */
 
 import {
@@ -33,11 +38,13 @@ import {
   FRAME_SURFACE_OPEN_TYPE,
   type CellBridgeTarget,
   type CommandBarContext,
+  type CommandBarPage,
 } from "@synap-core/types/cell-bridge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
+import { personThemeFrameCss } from "../../../lib/theme-frame";
 import { moduleCellSource } from "../object/content/markdown-model";
 import { useHostModules } from "../object/content/use-host-modules";
 import {
@@ -50,6 +57,15 @@ import {
 import { useFrameLinkDoor } from "../object/content/frame-link-door";
 import { useFrameModuleDoor } from "../object/content/frame-module-door";
 import { frameT } from "../object/content/frame-copy";
+
+/**
+ * Where the bar sits, open: the overlay over the page and the box the cell
+ * draws in. Shared with the field drawn while the cell starts
+ * (`CommandBarStarting`), so the hand-over to the cell does not move.
+ */
+export const COMMAND_BAR_OVERLAY_CLASS =
+  "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]";
+export const COMMAND_BAR_BOX_CLASS = "relative w-[min(760px,92vw)]";
 
 /** The bar's height until the cell says its own, and the most it takes. */
 export const COMMAND_BAR_INITIAL_HEIGHT = 440;
@@ -80,6 +96,8 @@ export function closesCommandBar(
 export function CommandBarFrame({
   cellKey,
   open,
+  query: handedQuery = "",
+  pages,
   context,
   onClose,
   onState,
@@ -87,6 +105,18 @@ export function CommandBarFrame({
   cellKey: string;
   /** Shown now. */
   open: boolean;
+  /**
+   * The words this opening was handed (Home's pill), told to the cell with
+   * the show (`synap:command-bar` `query`, frame contract 38): it opens with
+   * them typed. Empty: it opens empty.
+   */
+  query?: string;
+  /**
+   * Pod admin's own pages the viewer may open from this page (`hostPages`),
+   * told to the cell with the show (`synap:command-bar` `pages`, frame
+   * contract 41).
+   */
+  pages?: readonly CommandBarPage[];
   /** The page the person is on: told to the cell, and the lens of its reads. */
   context: CommandBarContext;
   onClose: () => void;
@@ -143,6 +173,8 @@ export function CommandBarFrame({
             theme: themeRef.current,
             externalHosts: source.externalHosts ?? [],
             hostModules: ready.modules,
+            // The person's theme over the host's tokens (`frameTokensWithBrand`).
+            themeCss: personThemeFrameCss(),
             // Its ⌘K closes the bar (`closesCommandBar`).
             hotkeys: true,
           })
@@ -170,10 +202,19 @@ export function CommandBarFrame({
       client,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       identity: { typeKey: cellKey },
+      // The bar may search pod-wide ("Elsewhere in your pod", frame contract
+      // 39): only this host honours the frame's ask; the pod checks the cell.
+      podLens: true,
       theme: () => themeRef.current,
       locale: () => localeRef.current,
+      // Only a failed START falls back: once ready, an error the cell
+      // reports (a read it could not make) is its own to draw.
       onStatus: (s) =>
-        setStatus(moduleFrameStatusOf(s) === "ready" ? "ready" : "failed"),
+        setStatus((current) =>
+          moduleFrameStatusOf(s) === "ready" || current === "ready"
+            ? "ready"
+            : "failed"
+        ),
       onResize: (h) =>
         setHeight(
           Math.max(
@@ -211,15 +252,25 @@ export function CommandBarFrame({
   const linkDoor = useFrameLinkDoor(frameRef, live, 0);
   useFrameModuleDoor(frameRef, live, 0);
 
-  // Shown or hidden: the cell is told, with the page it is on.
+  // Shown or hidden: the cell is told, with the page it is on and, on a
+  // show, the words it was handed and the host's pages.
   const contextKey = JSON.stringify(context);
+  const pagesKey = JSON.stringify(pages ?? []);
   useEffect(() => {
     if (status !== "ready") return;
     const frame = frameRef.current?.contentWindow;
     if (!frame) return;
-    postToFrame(frame, commandBarMessage(open, JSON.parse(contextKey)));
+    postToFrame(
+      frame,
+      commandBarMessage(
+        open,
+        JSON.parse(contextKey),
+        handedQuery,
+        JSON.parse(pagesKey)
+      )
+    );
     if (open) frameRef.current?.focus({ preventScroll: true });
-  }, [open, status, contextKey]);
+  }, [open, status, contextKey, handedQuery, pagesKey]);
 
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;
@@ -263,7 +314,7 @@ export function CommandBarFrame({
         aria-hidden={open ? undefined : true}
         className={
           open
-            ? "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]"
+            ? COMMAND_BAR_OVERLAY_CLASS
             : "pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-0"
         }
         onMouseDown={(e) => {
@@ -277,7 +328,7 @@ export function CommandBarFrame({
           // Placement only: the cell draws its own surface (field, list,
           // card). A card here too drew a box around the palette's own
           // (founder, 11 Dec 2026). Width for a one-list palette.
-          className="relative w-[min(760px,92vw)]"
+          className={COMMAND_BAR_BOX_CLASS}
         >
           {guard("start")}
           {srcDoc && (

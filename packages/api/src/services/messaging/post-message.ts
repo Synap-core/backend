@@ -38,6 +38,7 @@ import {
 import { randomUUID } from "crypto";
 import type { SlotAsk } from "@synap/playbooks";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
+import type { AskCost } from "@synap-core/types/ask/envelope";
 import { TRPCError } from "@trpc/server";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import {
@@ -71,6 +72,7 @@ import {
   roomPostMeta,
   type RoomPostKind,
 } from "./room-post-kind.js";
+import type { AutoRespondSkip } from "../../utils/trigger-auto-respond.js";
 
 const logger = createLogger({ module: "post-message" });
 
@@ -164,6 +166,12 @@ export interface PostChannelMessageParams {
    */
   sessionPost?: SessionPostMeta;
   /**
+   * A HOLDER WAKE note's mark (`messages.metadata.holderWake`): `pending`
+   * until the door reached the agent, then `woken`. SERVER-INTERNAL — written
+   * only by `wakeSessionHolder` (`wake-session-holder.ts`), never from a wire.
+   */
+  holderWake?: "pending";
+  /**
    * ⚠️ NOT written to `messages.sessionId`. That column FKs to `sessions` (the
    * channel-scoped conversation-memory session), whereas `X-Session-Id` carries
    * a FOCUS session id — writing one into the other violates the FK and 500s the
@@ -174,6 +182,19 @@ export interface PostChannelMessageParams {
   sessionId?: string | null;
 }
 
+/**
+ * What `triggerAI` did (present only when the post asked for it): an agent
+ * turn queued, or why none started. Never a silent success: a GROUP room
+ * wakes an agent only when one is named, only a `user` message starts a turn,
+ * an idempotent replay starts nothing new.
+ */
+export type PostAiTurn =
+  | { status: "started" }
+  | {
+      status: "skipped";
+      reason: AutoRespondSkip | "not_a_user_message" | "duplicate_post";
+    };
+
 export interface PostChannelMessageResult {
   success: true;
   messageId: string;
@@ -182,6 +203,8 @@ export interface PostChannelMessageResult {
   ackState: WriteAckState;
   /** Present on a duplicate hit — the prior message id (same as `messageId`). */
   priorMessageId?: string;
+  /** With `triggerAI`: whether an agent turn started, or why not. */
+  aiTurn?: PostAiTurn;
   /**
    * An agent's `question` naming a `slotLabel`: what filing it ON the slot did
    * (`fileRoomQuestionOnSlot`) — `blocked` when the slot now carries the
@@ -198,6 +221,8 @@ export interface PostChannelMessageResult {
     warnings?: string[];
     /** ONE CARD PER QUESTION: the open card this question was filed on instead. */
     deduped?: { key: string | null; label: string; asked: string };
+    /** What asking cost (A9): open questions and asks today, against the soft caps. */
+    askCost?: AskCost;
   };
 }
 
@@ -339,6 +364,9 @@ async function fileSlotQuestion(
       ...("warnings" in filed && filed.warnings?.length
         ? { warnings: filed.warnings }
         : {}),
+      ...("askCost" in filed && filed.askCost
+        ? { askCost: filed.askCost }
+        : {}),
     };
   } catch (err) {
     logger.warn(
@@ -395,7 +423,9 @@ export async function postChannelMessage(
   // An agent's question ABOUT A SLOT must name a slot that exists, or nothing
   // is posted: posting it anyway left the ask attached to nothing
   // (`slot: unknown_label`, live 2026-10-22). See `room-question-slot.ts`.
-  if (agentUserId && params.kind === "question" && params.slotLabel?.trim()) {
+  // EVERY agent question, with a slot or without, meets the escalation stop
+  // (P11) here: dropping `slotLabel` is no way around it.
+  if (agentUserId && params.kind === "question") {
     const { checkRoomQuestionSlot } =
       await import("../focus-sessions/room-question-slot.js");
     const { roomQuestionSlotRefusal } =
@@ -405,6 +435,8 @@ export async function postChannelMessage(
         channelId,
         slotLabel: params.slotLabel,
         userId,
+        agentUserId,
+        ...(params.ask ? { ask: params.ask } : {}),
       }),
       params.slotLabel
     );
@@ -521,9 +553,13 @@ export async function postChannelMessage(
         // The kind is PERSISTED, not only routed: the answer loop has to find
         // "the agent's open question in this room" later. Agent posts only —
         // `kind` is ignored on a human's post.
-        ...(agentUserId || params.comment?.anchor || params.routeChoice
+        ...(agentUserId ||
+        params.comment?.anchor ||
+        params.routeChoice ||
+        params.holderWake
           ? {
               metadata: {
+                ...(params.holderWake ? { holderWake: params.holderWake } : {}),
                 ...(params.routeChoice
                   ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
                   : {}),
@@ -572,7 +608,18 @@ export async function postChannelMessage(
     // re-trigger (at-most-once external effect). The slot filing still runs:
     // it converges (a re-stamp), it is not an external effect.
     const slot = await fileSlotQuestion(params, msgId);
-    return { ...duplicateReceipt(msgId, channelId), ...(slot ? { slot } : {}) };
+    return {
+      ...duplicateReceipt(msgId, channelId),
+      ...(slot ? { slot } : {}),
+      ...(triggerAI
+        ? {
+            aiTurn: {
+              status: "skipped" as const,
+              reason: "duplicate_post" as const,
+            },
+          }
+        : {}),
+    };
   }
 
   if (agentUserId) await claimRoomRun(channelId, agentUserId);
@@ -595,6 +642,7 @@ export async function postChannelMessage(
 
   const slot = await fileSlotQuestion(params, msgId);
 
+  let aiTurn: PostAiTurn | undefined;
   if (triggerAI) {
     const { emitChatEvent } =
       await import("../../utils/chat-realtime-broadcast.js");
@@ -630,15 +678,28 @@ export async function postChannelMessage(
     // true }` — reachable straight from the MCP `synap_post_message` tool, which
     // exposes both fields — makes an agent respond to an assistant message, i.e.
     // an agent can trigger a turn on its own (or another agent's) output.
+    // What happened is said back (`aiTurn`), never a silent success: the
+    // caller (an agent) learns that no turn started and why.
     if (roleEnum === MessageRole.USER) {
       const { triggerAutoRespond } =
         await import("../../utils/trigger-auto-respond.js");
-      await triggerAutoRespond({
+      const seen: { outcome?: PostAiTurn } = {};
+      const queued = await triggerAutoRespond({
         channelId,
         userMessageId: msgId,
         content,
         sourceUserId: userId,
+        report: (o) => {
+          seen.outcome = o;
+        },
       });
+      aiTurn =
+        seen.outcome ??
+        (queued
+          ? { status: "started" }
+          : { status: "skipped", reason: "enqueue_failed" });
+    } else {
+      aiTurn = { status: "skipped", reason: "not_a_user_message" };
     }
   }
 
@@ -648,5 +709,6 @@ export async function postChannelMessage(
     channelId,
     ackState: "applied",
     ...(slot ? { slot } : {}),
+    ...(aiTurn ? { aiTurn } : {}),
   };
 }

@@ -48,6 +48,14 @@ const EXEMPT = new Set<string>([
   // ticket is read-only. Proven red without it: room-ticket.test.ts "read
   // when the grant only reads" / "... only in ANOTHER space".
   "hub-protocol/rest/realtime.ts:post /realtime/room-ticket",
+  // A pod app's presence ticket for one channel (0552): the agent branch is
+  // a refusal. Every other key is bounded by its grant in the service the
+  // route calls (`services/realtime/presence-ticket.ts`): the channel is
+  // judged by `canRead` of its `channel:` room with the request's grant and
+  // the key's binding, and the ticket only listens. Proven red without it:
+  // realtime-presence-ticket.pglite.test.ts "a key whose grant does not read
+  // the channel's space: 404, no ticket".
+  "hub-protocol/rest/realtime.ts:post /realtime/presence-ticket",
   // The session twin (0470): the agent branch is a refusal, and so is every
   // key (`keyType`, a Hub caller) and a device session: only a person's
   // Kratos session, which holds no grant, gets a ticket. Proven red without

@@ -321,10 +321,9 @@ export type LinkType =
  * W2 L1; decision 0180ee35: a link is never deleted to express a change of
  * state). Only these three are stored (plan D1):
  *
- *   - `active`   — the relationship holds. Once the unique edge index is
- *                  partial (plan D4, the contract step of 0495, held until
- *                  0495 ships in a release) it is the only state the index
- *                  covers, so a released pair is linked again as a NEW row.
+ *   - `active`   — the relationship holds. It is the only state the unique
+ *                  edge index covers (plan D4: 0535, the contract step of
+ *                  0495), so a released pair is linked again as a NEW row.
  *   - `released` — it held, and was let go (a dependency dropped, an
  *                  assignment ended). A fact about the LINK, so it is stored,
  *                  with `released_at` / `released_by` / `release_reason`.
@@ -408,14 +407,16 @@ export const links = pgTable(
     fromIdx: index("idx_links_from").on(table.fromType, table.fromId),
     toIdx: index("idx_links_to").on(table.toType, table.toId),
     typeIdx: index("idx_links_type").on(table.linkType),
-    /** One edge per (from, to, type). Partial later; see `LINK_UNIQUE_EDGE_CONFLICT`. */
-    uniqueEdge: uniqueIndex("idx_links_unique_edge").on(
-      table.fromType,
-      table.fromId,
-      table.toType,
-      table.toId,
-      table.linkType
-    ),
+    /** One ACTIVE edge per (from, to, type) (0535); see `LINK_UNIQUE_EDGE_CONFLICT`. */
+    uniqueEdge: uniqueIndex("idx_links_unique_edge")
+      .on(
+        table.fromType,
+        table.fromId,
+        table.toType,
+        table.toId,
+        table.linkType
+      )
+      .where(sql`state = 'active'`),
     /** Finds the rows that point at a deleted successor (the FK's SET NULL). */
     replacedByIdx: index("idx_links_replaced_by")
       .on(table.replacedByLinkId)
@@ -432,18 +433,19 @@ export const links = pgTable(
  * edge: `.onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)`. Raw SQL spells it
  * `ON CONFLICT (from_type, from_id, to_type, to_id, link_type) WHERE state = 'active'`.
  *
- * Why the predicate: `idx_links_unique_edge` becomes partial on
- * `state = 'active'` (plan D4, lane L2), so that a released pair can be linked
+ * Why the predicate: `idx_links_unique_edge` is partial on
+ * `state = 'active'` (plan D4, migration 0535), so that a released pair can be linked
  * again as a new row while the old row stays as history. Postgres infers a
  * PARTIAL unique index as the arbiter only when the conflict clause carries a
  * predicate that implies the index's own; a bare column list then fails with
  * "there is no unique or exclusion constraint matching the ON CONFLICT
  * specification", on every call, not only on a duplicate.
  *
- * Against the FULL index of today the same clause infers it too (any unique
- * index on those columns satisfies the predicate). So the code carries the
- * predicate one release before the index changes: when an update fails and
- * the images roll back, the code that runs still finds its arbiter.
+ * Against the FULL index 0495 kept the same clause infers it too (any unique
+ * index on those columns satisfies the predicate). So the code carried the
+ * predicate one release (v1.2.10) before 0535 changed the index: when an
+ * update fails and the images roll back, the code that runs still finds its
+ * arbiter.
  *
  * The predicate is a LITERAL on purpose: a bound parameter (`state = $1`)
  * cannot be proven to imply the index predicate at plan time, and the insert

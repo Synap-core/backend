@@ -63,6 +63,7 @@ import "../../../access/grant-read.js";
 import { DEV_LOOP_EVENT_TYPES as T } from "@synap-core/types";
 import type { WorkReleaseRead } from "@synap-core/types/work-release";
 import type { HubHono, HubVariables } from "./_shared.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const { registerWorkReleaseRoutes } = await import("./work-release.js");
 
@@ -191,6 +192,8 @@ beforeAll(async () => {
     expect.arrayContaining(["events", "focus_sessions", "users", "workspaces"])
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
 
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'o@test', 'Antoine', 'human'), ($2, 'a@test', 'Claude Code', 'agent')`,

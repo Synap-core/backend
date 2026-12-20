@@ -10,12 +10,29 @@
  * Every door verb is CLASSIFIED by the door's OWN spelling (governance reads
  * `facet/detach` as a write, not a delete, though its grant folds onto
  * `facet.delete`): a destructive verb (DESTRUCTIVE_ACTIONS) or `approve` must
- * be refused; every other verb — create, update and each gate verb — must be
+ * be refused, unless its door is in the INSIDE class (a soft delete or an
+ * archive the optimistic pod's `@internal` row opens: the row stays, Undo
+ * restores it); every other verb — create, update and each gate verb — must be
  * permitted at BOTH refusing layers, the key grant (`grantWriteDenial`, which
  * accepts a folded door's own spelling too: `grantRequestKeys`) and the agent
  * capability rung (`decideAgentPolicy` rung 1), or be listed in
  * AI_PRESET_EXCLUSIONS with a reason (and then be refused at both). A new door
  * fails here until decided.
+ *
+ * THE INSIDE CLASS (founder, 17 Dec 2026: "the AI does everything inside the
+ * pod"; finding af8320f0). The preset holds every door `INTERNAL_CLASS_EVENT_KEYS`
+ * names, so the KEY never refuses what the pod's mode would apply: governance
+ * decides apply vs ask. The preset cannot be derived from the reach table (a
+ * build cycle), so this guard pins them equal, with no exception: a door the
+ * AI must not hold is not an inside door (the RBAC `role/*` doors are an
+ * admin act, reach `scope`).
+ *
+ * ALWAYS ASKS (founder decision 2, permission wave 19 Dec 2026). The connect,
+ * share and member acts (`AI_PRESET_ALWAYS_ASKS`) are HELD by the preset (an
+ * AI asks instead of being refused), and each of their doors carries a floor
+ * no rule, mode or pod switch widens (`nonWidenableFloorFor` with every
+ * switch on): the person approves every one. `api_key.create` and
+ * `vault.read` stay real refusals.
  *
  * NOT COVERED (stated): a write path that does not pass
  * `checkPermissionOrPropose` (posting a channel message) is outside both
@@ -25,12 +42,15 @@ import { describe, expect, it } from "vitest";
 import {
   DESTRUCTIVE_ACTIONS,
   GATE_WRITE_DOORS,
+  INTERNAL_CLASS_EVENT_KEYS,
   decideAgentPolicy,
   grantRequestKey,
   grantRequestKeys,
+  nonWidenableFloorFor,
 } from "@synap/governance-policy";
 import { permits } from "@synap/governance-policy/grants";
 import {
+  AI_PRESET_ALWAYS_ASKS,
   AI_PRESET_EXCLUSIONS,
   AI_READ_PROPOSE_ROLE_ID,
   GRANT_PRESETS,
@@ -56,9 +76,16 @@ const doors = Object.keys(GATE_WRITE_DOORS).map((d) => {
   const verb = grantRequestKeys(raw.subject, raw.action).at(-1)!.action;
   return { ...raw, key: `${key.subject}.${key.action}`, verb };
 });
+/** The event keys the optimistic pod's `@internal` row opens. */
+const insideKeys = new Set(INTERNAL_CLASS_EVENT_KEYS);
+const isInside = (d: { subject: string; action: string }) =>
+  insideKeys.has(`${d.subject}.${d.action}`);
 const refusedVerb = (verb: string) =>
   DESTRUCTIVE_ACTIONS.includes(verb) || verb === "approve";
-const grantedDoors = doors.filter((d) => !refusedVerb(d.verb));
+/** Refused: a destructive verb or approve, outside the inside class. */
+const refusedDoor = (d: { subject: string; action: string; verb: string }) =>
+  refusedVerb(d.verb) && !isInside(d);
+const grantedDoors = doors.filter((d) => !refusedDoor(d));
 const excluded = (key: string) => key in AI_PRESET_EXCLUSIONS;
 
 /** The key grant's answer for a gate door (the gate's own grant rung). */
@@ -121,10 +148,11 @@ describe("AI preset coverage (derived from the read hook and the write doors)", 
     ).toEqual([]);
   });
 
-  it("refuses every exclusion, every delete/archive/merge/purge and approve", async () => {
+  it("refuses every exclusion, every delete/archive/merge/purge outside the inside class, and approve", async () => {
     const leaks: string[] = [];
-    for (const { subject, action, key, verb } of doors) {
-      if (!refusedVerb(verb) && !excluded(key)) continue;
+    for (const door of doors) {
+      const { subject, action, key } = door;
+      if (!refusedDoor(door) && !excluded(key)) continue;
       if (await grantAllows(subject, action)) leaks.push(`${key} (key grant)`);
       if (capabilityAllows(subject, action))
         leaks.push(`${key} (capability rung)`);
@@ -188,9 +216,10 @@ describe("an agent holding the preset", () => {
 
   it("never runs a flow with the person's authority (founder rule)", async () => {
     // An automation, command or tool runs later as the human, outside this
-    // agent's limits. The AI may draft an automation (created disabled).
+    // agent's limits. Switching an automation ON is in the inside class
+    // (governance decides; one whose flow reaches outside always asks,
+    // `automations.ts`), running one now is not.
     for (const [subject, action] of [
-      ["automation", "activate"],
       ["automation", "execute"],
       ["command", "execute"],
       ["tool", "create"],
@@ -207,9 +236,15 @@ describe("an agent holding the preset", () => {
     expect(await grantAllows("facet", "detach")).toBe(true);
   });
 
-  it("is refused delete, approve and the vault", async () => {
-    expect(await grantAllows("entity", "delete")).toBe(false);
-    expect(capabilityAllows("entity", "delete")).toBe(false);
+  it("soft-deletes a record, and is refused purge, merge, approve and the vault", async () => {
+    // `entities.delete` keeps the row (Undo restores it): inside the class.
+    expect(await grantAllows("entity", "delete")).toBe(true);
+    expect(capabilityAllows("entity", "delete")).toBe(true);
+    for (const action of ["purge", "merge"])
+      expect(
+        permits(SCOPE, { subject: "entity", qualifier: "note", action }),
+        action
+      ).toBe(false);
     expect(permits(SCOPE, { subject: "proposal", action: "approve" })).toBe(
       false
     );
@@ -221,5 +256,113 @@ describe("an agent holding the preset", () => {
     // The read hook narrows secrets to nothing (a full `*` grant adds no clause).
     expect(grantReadClause(secrets, SCOPE)).toBeDefined();
     expect(grantReadClause(secrets, { permissions: ["*"] })).toBeUndefined();
+  });
+});
+
+describe("decision 2: connect, share and member acts are held and always ask", () => {
+  /** Every pod switch on: the most a pod can yield. */
+  const EVERY_SWITCH = {
+    agentDefinesKinds: true,
+    agentBuildsStructure: true,
+    internal: true,
+  } as const;
+  const asks = Object.keys(AI_PRESET_ALWAYS_ASKS);
+  const askDoors = doors.filter((d) => asks.includes(d.key));
+
+  it("non-vacuity: the connect, share and member doors are all here", () => {
+    expect(asks.length).toBeGreaterThanOrEqual(12);
+    for (const k of [
+      "app.connect",
+      "channel.bind",
+      "share.create",
+      "workspace_member.add",
+    ])
+      expect(asks, k).toContain(k);
+    // Every key names a real door (no decoration), and none is still excluded.
+    for (const k of asks) {
+      expect(
+        doors.some((d) => d.key === k),
+        k
+      ).toBe(true);
+      expect(excluded(k), k).toBe(false);
+    }
+    expect(askDoors.length).toBeGreaterThanOrEqual(asks.length);
+  });
+
+  it("each is held at BOTH layers: an AI asks, it is never refused", async () => {
+    const refused: string[] = [];
+    for (const { subject, action, key } of askDoors) {
+      if (!(await grantAllows(subject, action)))
+        refused.push(`${key} (key grant)`);
+      if (!capabilityAllows(subject, action))
+        refused.push(`${key} (capability rung)`);
+    }
+    expect(refused).toEqual([]);
+  });
+
+  it("each door has a floor no rule, mode or switch widens: always a proposal", () => {
+    const widenable = askDoors
+      .filter(
+        (d) =>
+          nonWidenableFloorFor(`${d.subject}.${d.action}`, EVERY_SWITCH) ===
+          null
+      )
+      .map((d) => `${d.subject}/${d.action}`);
+    expect(
+      widenable,
+      "Floor the door in @synap/governance-policy (ADMIN_ACTIONS_LIVE or HUMAN_GATE_EVENT_KEYS) before the preset holds it."
+    ).toEqual([]);
+  });
+
+  it("keys and secrets stay real refusals", async () => {
+    for (const key of ["api_key.create", "vault.read"]) {
+      expect(excluded(key), key).toBe(true);
+      expect(asks, key).not.toContain(key);
+      const [subject, action] = key.split(".") as [string, string];
+      expect(permits(SCOPE, { subject, action }), key).toBe(false);
+    }
+    expect(await grantAllows("apiKey", "create")).toBe(false);
+  });
+});
+
+describe("the inside class: the key never refuses what the pod's mode applies", () => {
+  const inside = INTERNAL_CLASS_EVENT_KEYS.map((key) => {
+    const i = key.indexOf(".");
+    return { key, subject: key.slice(0, i), action: key.slice(i + 1) };
+  });
+
+  it("scans the real class (non-vacuity)", () => {
+    expect(inside.length).toBeGreaterThanOrEqual(60);
+    const keys = inside.map((d) => d.key);
+    for (const k of [
+      "entity.delete",
+      "workspace.create",
+      "automation.activate",
+    ])
+      expect(keys, k).toContain(k);
+  });
+
+  it("holds every door the @internal row opens at BOTH layers", async () => {
+    const missing: string[] = [];
+    for (const { subject, action, key } of inside) {
+      if (!(await grantAllows(subject, action)))
+        missing.push(`${key} (key grant)`);
+      if (!capabilityAllows(subject, action))
+        missing.push(`${key} (capability rung)`);
+    }
+    expect(
+      missing,
+      "Add the verb to AI_INSIDE_VERBS (types/grants/presets.ts). A door the AI must not hold is not an inside door: give it its real reach in GATE_DOOR_REACH."
+    ).toEqual([]);
+  });
+
+  it("the RBAC role doors are an admin act: outside the class, excluded and refused at both layers", async () => {
+    for (const key of ["role.create", "role.update"]) {
+      expect(insideKeys.has(key), key).toBe(false);
+      expect(excluded(key), key).toBe(true);
+      const [subject, action] = key.split(".") as [string, string];
+      expect(await grantAllows(subject, action), key).toBe(false);
+      expect(capabilityAllows(subject, action), key).toBe(false);
+    }
   });
 });

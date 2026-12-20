@@ -15,6 +15,12 @@
  * (every class fixture through the clocks); this file adds the readers'
  * exact query shapes: an id list (`readPageNeedsYou`, `readSessionAgentWorkAt`)
  * and a page CTE named from outside (`listOwedSlots`' `ny_page`).
+ *
+ * With no `since` (the readers that SHOW the clock) the events terms come
+ * from their projection (`session_agent_clock`, 0550, kept by its triggers
+ * here as on a pod), never from `events`: the plan reads no `events` at all,
+ * and the values equal the per-session scan's, a human's newer event and the
+ * asking (a `slot_asked` event) included in the fixture to tell them apart.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -28,6 +34,7 @@ import {
   sessionLastAgentWorkSql,
   sessionTurnInFlightSql,
 } from "./needs-you-predicate.js";
+import { SESSION_AGENT_CLOCK_SQL } from "../testing/event-projections.js";
 
 const NOW = Date.parse("2026-11-20T12:00:00.000Z");
 const MIN = 60_000;
@@ -88,13 +95,13 @@ function cteQuery(since?: Date): SQL {
      where focus_sessions.id in (select ny_page.id from ny_page)`;
 }
 
-/** The same facts read per session, by the correlated terms (no clocks). */
+/** The same facts read per session, by the correlated terms from the epoch (every row). */
 function correlatedQuery(): SQL {
   return drizzleSql`
     select focus_sessions.id::text as id,
            ${sessionTurnInFlightSql("focus_sessions")} as in_flight,
-           ${sessionLastAgentActivitySql("focus_sessions")} as activity,
-           ${sessionLastAgentWorkSql("focus_sessions")} as work
+           ${sessionLastAgentActivitySql("focus_sessions", { since: new Date(0) })} as activity,
+           ${sessionLastAgentWorkSql("focus_sessions", { since: new Date(0) })} as work
       from focus_sessions
      where focus_sessions.id in (${idList(ids)})`;
 }
@@ -113,6 +120,7 @@ function byId(rows: Array<Record<string, unknown>>) {
 
 interface PlanNode {
   "Node Type": string;
+  "Relation Name"?: string;
   "Group Key"?: string[];
   "Actual Loops"?: number;
   "Subplan Name"?: string;
@@ -149,8 +157,6 @@ async function plan(sql: SQL): Promise<PlanNode> {
 /** The grouped passes: the rooms one (by channel), the events one (by session). */
 function groupedPasses(root: PlanNode) {
   const all = nodes(root);
-  // Bounded (`since`), a pass groups a UNION ALL, whose columns the planner
-  // names after its first arm (`ny_ev_eb`, `ny_ev_mb`).
   const pass = (...keys: string[]) =>
     all.filter(
       ({ node }) =>
@@ -162,8 +168,10 @@ function groupedPasses(root: PlanNode) {
     keys: all
       .filter(({ node }) => node["Node Type"] === "Aggregate")
       .map(({ node }) => (node["Group Key"] ?? []).join(",")),
-    rooms: pass("ny_ev_mm.channel_id", "ny_ev_mb.channel_id"),
-    events: pass("ny_ev_ee.session_id", "ny_ev_eb.session_id"),
+    rooms: pass("ny_ev_mm.channel_id"),
+    events: pass("ny_ev_ee.session_id"),
+    // Every table the plan reads: the unbounded clocks read the projection.
+    relations: all.map(({ node }) => node["Relation Name"]).filter(Boolean),
   };
 }
 
@@ -178,6 +186,8 @@ beforeAll(async () => {
     create index proposals_session_id_idx on proposals (session_id);
     create table events (id uuid primary key, session_id uuid, agent_user_id text, timestamp timestamptz, type text);
   `);
+  // The agent clock's projection and its triggers, from its migration (0550).
+  await client.exec(SESSION_AGENT_CLOCK_SQL);
   // A shared room (many sessions, one channel) and rooms of their own; each
   // session gets a different mix of evidence, some none at all.
   const shared = randomUUID();
@@ -209,6 +219,12 @@ beforeAll(async () => {
           i % 8 === 1 ? "focus_session.slot_asked.completed" : "entity.created",
         ]
       );
+    // A person's event, newer than every agent one: never the agent's clock.
+    if (i % 4 === 1 || i % 5 === 0)
+      await client.query(
+        `insert into events (id, session_id, agent_user_id, timestamp, type) values ($1, $2, NULL, $3, 'entity.created')`,
+        [randomUUID(), id, ago(0)]
+      );
     if (i % 7 === 2)
       await client.query(
         `insert into proposals (id, session_id, agent_user_id, created_at) values ($1, $2, 'agent', $3)`,
@@ -236,17 +252,24 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
         );
       }
       try {
-        // Bounded too (the count's and the page's form, `since`): its two
-        // arms (recent rows, a no-start session's old ones) feed ONE pass.
-        for (const query of [
-          pageQuery(),
-          cteQuery(),
-          pageQuery(SINCE),
-          cteQuery(SINCE),
-        ]) {
-          const { keys, rooms, events } = groupedPasses(await plan(query));
+        // Bounded (the count's and the page's form, `since`): ONE events
+        // pass. Unbounded (the readers that show the clock): none, the
+        // projection is read instead. ONE rooms pass in every form.
+        for (const [query, bounded] of [
+          [pageQuery(), false],
+          [cteQuery(), false],
+          [pageQuery(SINCE), true],
+          [cteQuery(SINCE), true],
+        ] as const) {
+          const { keys, rooms, events, relations } = groupedPasses(
+            await plan(query)
+          );
           expect(rooms.length, keys.join(" | ")).toBe(1);
-          expect(events.length, keys.join(" | ")).toBe(1);
+          expect(events.length, keys.join(" | ")).toBe(bounded ? 1 : 0);
+          if (!bounded) {
+            expect(relations).not.toContain("events");
+            expect(relations).toContain("session_agent_clock");
+          }
           for (const { node, under } of [...rooms, ...events]) {
             // Inside the page CTE: computed once, never pulled into the
             // caller's join, so no plan can re-run it per caller row.

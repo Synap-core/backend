@@ -489,6 +489,38 @@ describe("waiting on (R4)", () => {
       { reason: "approval", count: 1 },
     ]);
   });
+  it("the same thing named twice under one reason is ONE wait (a blocker that is also a sub-session)", () => {
+    const b = { kind: "session" as const, id: "b", label: "Deploy" };
+    const c = { kind: "session" as const, id: "c", label: "Docs" };
+    // Live 19 Dec 2026: the blocker was listed twice. Main: count 3, refs [b, b, c].
+    expect(
+      deriveWaitingOn([
+        { kind: "blocked_by", ref: b },
+        { kind: "child_session", ref: b },
+        { kind: "child_session", ref: c },
+        // A source that names nothing is still a wait of its own.
+        { kind: "blocked_by" },
+      ])
+    ).toEqual([
+      {
+        reason: "another_work",
+        count: 3,
+        refs: [
+          { ...b, waitKind: "another_work" },
+          { ...c, waitKind: "another_work" },
+        ],
+      },
+    ]);
+    // A slot ref carries the id of the session that OWES it: two owed slots
+    // of one session are two waits (waiting-on.pglite.test.ts, 100 slots).
+    const slot = (label: string) => ({
+      kind: "owed_slot" as const,
+      ref: { kind: "slot" as const, id: "s1", label },
+    });
+    expect(deriveWaitingOn([slot("Plan"), slot("Review")])).toEqual([
+      expect.objectContaining({ reason: "input", count: 2 }),
+    ]);
+  });
 });
 
 describe("the close rule with criteria (checkTrackClose)", () => {

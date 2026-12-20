@@ -43,6 +43,15 @@ vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
   }),
 }));
 
+const audits = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: vi.fn(async (o: Record<string, unknown>) => {
+    audits.push(o);
+    return null;
+  }),
+}));
+
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -55,6 +64,8 @@ const OTHER_LINK = randomUUID();
 const A = randomUUID();
 const B = randomUUID();
 const PROPOSAL = randomUUID();
+const CREATED = randomUUID();
+const CREATING_PROPOSAL = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -86,6 +97,12 @@ beforeAll(async () => {
      values ($1,null,'entity',$3,'entity',$4,'blocked_by','{}',$5, now(), 'active'),
             ($2,null,'entity',$3,'tool',$4,'about','{}',$5, now(), 'active')`,
     [DEP, OTHER_LINK, A, B, USER]
+  );
+  // A record a proposal created (its lineage), to be undone.
+  await client.query(
+    `insert into entities (id, user_id, workspace_id, type, title, properties, source_proposal_id, created_at, updated_at)
+     values ($1, $2, null, 'note', 'Created', '{}'::jsonb, $3, now(), now())`,
+    [CREATED, USER, CREATING_PROPOSAL]
   );
 });
 
@@ -152,5 +169,56 @@ describe("undo of a dependency edge", () => {
     );
     expect(linkEvents).toHaveLength(2);
     expect(dispatched.length).toBeGreaterThan(0);
+  });
+});
+
+describe("undo of a created record", () => {
+  it("owes entity.delete IN the undo's transaction; its one row is the audit row under the owed id", async () => {
+    const outcome = await revertProposalCreations({
+      proposal: {
+        id: CREATING_PROPOSAL,
+        workspaceId: null,
+        sessionId: null,
+        data: {},
+      },
+      plan: {
+        kind: "delete-creations",
+        entityIds: [CREATED],
+        relationIds: [],
+        documentIds: [],
+        facetIds: [],
+        skillIds: [],
+        automationIds: [],
+        ruleIds: [],
+        propertyDiffs: [],
+        linkIds: [],
+      },
+      userId: USER,
+    });
+    expect(outcome.undone.entityIds).toEqual([CREATED]);
+    const owed = (
+      await client.query<{ id: string; type: string }>(
+        `select id, type from event_outbox where subject_key = $1`,
+        [`entity:${CREATED}`]
+      )
+    ).rows;
+    expect(owed.map((r) => r.type)).toEqual(["entity.delete.completed"]);
+    const deletes = audits.filter(
+      (a) =>
+        a.subjectType === "entity" &&
+        a.action === "delete" &&
+        a.subjectId === CREATED
+    );
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]).toMatchObject({
+      id: owed[0]!.id,
+      data: { reason: "proposal.revert", proposalId: CREATING_PROPOSAL },
+    });
+    // No older fire-and-forget emit beside it.
+    expect(
+      mutations.filter(
+        (m) => m.subjectType === "entity" && m.subjectId === CREATED
+      )
+    ).toEqual([]);
   });
 });

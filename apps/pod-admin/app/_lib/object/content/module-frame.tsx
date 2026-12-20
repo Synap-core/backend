@@ -46,9 +46,11 @@ import {
   type CellBridgeEventLike,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
+  type CellFrameHostInset,
   type CellFrameHostModules,
   type CellFrameInitContext,
   type CellFrameLens,
+  type CellFramePlacement,
   type CellFrameProposed,
   type CellFrameReview,
   type CellFrameStatus,
@@ -73,6 +75,7 @@ import type { Locale } from "@synap-core/types/i18n";
 import { QueryClientContext } from "@tanstack/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
+import { personThemeFrameCss } from "../../../../lib/theme-frame";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
 import { iconChangedBy } from "../../identity-mark/icon-act";
@@ -117,9 +120,20 @@ import {
 } from "./use-frame-context";
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
 import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
+import { useFrameRoomEvents } from "./use-frame-room-events";
 import { usePresence } from "../../presence/presence-provider";
 import type { ProvePresence } from "../../presence/presence-model";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
+
+/**
+ * What a page cell's init carries beyond every cell's (frame contract 37), as
+ * the host builds it with `pageCellInitFields`: only for a cell that declared
+ * `presentation: page`.
+ */
+export interface CellFramePageInit {
+  placement?: CellFramePlacement;
+  hostInset?: CellFrameHostInset;
+}
 
 /** What the frame IS: the pod resolves a write's trust from it. */
 export interface ModuleFrameIdentity {
@@ -224,6 +238,12 @@ export function createModuleFrameHost(options: {
    */
   acts?: boolean;
   /**
+   * The command bar slot's host (frame contract 39): the frame's
+   * `lens: "pod"` on a search reaches the door as `podWide`. Absent: the ask
+   * is dropped (`createCellFrameHost`).
+   */
+  podLens?: boolean;
+  /**
    * No write door at all: every write the frame asks is answered denied (a
    * local pack's cell while the person has not turned writes on for the
    * tab, `local-pack/`). Reads are unchanged.
@@ -246,6 +266,12 @@ export function createModuleFrameHost(options: {
    * (a kept version, `{kind: "cell-version"}`). Default: `{kind: "cell"}`.
    */
   readSurface?: FrameSurface | null;
+  /**
+   * What a PAGE cell is told (frame contract 37, `pageCellInitFields`):
+   * where the host placed it and how much of its top row the host's window
+   * controls take. Rides `synap:init`; absent for every other cell.
+   */
+  pageInit?: CellFramePageInit | null;
   /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
@@ -278,6 +304,7 @@ export function createModuleFrameHost(options: {
     frameWindow: options.frameWindow,
     mechanism: options.mechanism ?? "module",
     ...(options.acts === true ? { acts: true } : {}),
+    ...(options.podLens === true ? { podLens: true } : {}),
     lens,
     // Named in the leaf's read-budget warning (observe only).
     ...(readSurface ? { surfaceLabel: frameSurfaceKey(readSurface) } : {}),
@@ -300,6 +327,7 @@ export function createModuleFrameHost(options: {
         ? surfaceContextInitFields(options.context.value)
         : hostFiltersOf(identity)),
       ...(options.proposed ? { proposed: options.proposed } : {}),
+      ...(options.pageInit ?? {}),
     }),
     ...(options.context?.answer ? { context: options.context.answer } : {}),
     // THE frame read door, as this cell's type in the host's lens (or the
@@ -359,9 +387,9 @@ function refusalAware(
   onRefused: (() => void) | undefined
 ): FrameRead {
   if (!onRefused) return read;
-  return async (op, params, load) => {
+  return async (op, params, load, asked) => {
     try {
-      return await read(op, params, load);
+      return await read(op, params, load, asked);
     } catch (err) {
       if (isProjectFilterRefusal(err)) onRefused();
       throw err;
@@ -529,9 +557,39 @@ export function drawStepLine(failure: DrawFailure): string {
   }
 }
 
-/** The cause behind "Details": each a label and its value, as it was said. */
+/**
+ * Which renderer failed and what it was opened on, from the frame's
+ * identity: the cell's type key (null: not known yet, a failure before the
+ * cell was read) and the object's kind and id (an entity by its kind's
+ * slug; a room by its channel; null: opened on nothing). PURE.
+ */
+export function frameFailureSubject(identity: ModuleFrameIdentity): {
+  renderer: string | null;
+  kind: string | null;
+  id: string | null;
+} {
+  const renderer = identity.typeKey ?? null;
+  const anchor = moduleFrameAnchor(identity);
+  if (anchor) {
+    const kind =
+      anchor.kind === "entity" && identity.profileSlug
+        ? identity.profileSlug
+        : anchor.kind;
+    return { renderer, kind, id: anchor.id };
+  }
+  const channelId = identity.filters?.channelId;
+  if (typeof channelId === "string" && channelId)
+    return { renderer, kind: "channel", id: channelId };
+  return { renderer, kind: null, id: null };
+}
+
+/**
+ * The cause behind "Details": each a label and its value, as it was said;
+ * with the frame's identity, first the renderer and what it was opened on.
+ */
 export function drawFailureDetails(
-  failure: DrawFailure
+  failure: DrawFailure,
+  identity?: ModuleFrameIdentity
 ): { label: string; value: string }[] {
   const t = frameT();
   const rows: { label: string; value: string }[] = [];
@@ -539,6 +597,16 @@ export function drawFailureDetails(
     if (value === undefined || value === "") return;
     rows.push({ label, value: String(value) });
   };
+  if (identity) {
+    const drawn = frameFailureSubject(identity);
+    add(t("renderer.failed.detail.renderer"), drawn.renderer ?? undefined);
+    add(
+      t("renderer.failed.detail.on"),
+      drawn.kind && drawn.id
+        ? `${drawn.kind} ${drawn.id}`
+        : t("renderer.failed.detail.onNothing")
+    );
+  }
   add(t("renderer.failed.detail.code"), failure.code);
   add(t("renderer.failed.detail.status"), failure.httpStatus);
   add(t("renderer.failed.detail.message"), failure.message);
@@ -546,22 +614,44 @@ export function drawFailureDetails(
   return rows;
 }
 
+/** The prefix of the one console line a failed draw writes. */
+export const RENDERER_FAILED_LOG_PREFIX = "[synap renderer failed]";
+
 /**
  * A draw that failed: the one headline, the STEP that failed in one quiet
- * line under it, its cause behind "Details" (the pod's code and status, the
- * frame's own words: never in the line), then Retry.
+ * line under it, its cause behind "Details" (which renderer, what it was
+ * opened on, the pod's code and status, the frame's own words: never in the
+ * line), then Retry. Logged once per failure in the console:
+ * `[synap renderer failed] {renderer, kind, id, reason}`.
  */
 export function DrawFailed({
   subject,
   failure,
+  identity,
   onRetry,
 }: {
   subject: RendererWordSubject;
   failure: DrawFailure;
+  /** The frame that failed (its cell and what it draws); absent before a frame ran. */
+  identity?: ModuleFrameIdentity;
   onRetry?: () => void;
 }) {
   const t = frameT();
-  const details = drawFailureDetails(failure);
+  const details = drawFailureDetails(failure, identity);
+  const drawn = identity
+    ? frameFailureSubject(identity)
+    : { renderer: null, kind: null, id: null };
+  const reason = failure.message
+    ? `${failure.step}: ${failure.message}`
+    : failure.step;
+  useEffect(() => {
+    console.error(RENDERER_FAILED_LOG_PREFIX, {
+      renderer: drawn.renderer,
+      kind: drawn.kind,
+      id: drawn.id,
+      reason,
+    });
+  }, [drawn.renderer, drawn.kind, drawn.id, reason]);
   return (
     <ResourceRowError
       message={t("renderer.failed", { subject })}
@@ -621,9 +711,12 @@ export function ModuleFrameEnd({
   failedContent,
   door,
   onRetry,
+  identity,
 }: {
   end: "not-drawn" | "needs-input" | "left" | "failed" | "room";
   failure?: DrawFailure | null;
+  /** The frame that ended: a failure names its renderer and what it was opened on. */
+  identity?: ModuleFrameIdentity;
   /** Why the live room ended (`end: "room"`). */
   roomEnd?: FrameRoomRelayEnd | null;
   subject?: RendererWordSubject;
@@ -675,6 +768,7 @@ export function ModuleFrameEnd({
           <DrawFailed
             subject={subject}
             failure={failure ?? { step: "stopped" }}
+            identity={identity}
             onRetry={onRetry}
           />
         )}
@@ -981,6 +1075,7 @@ export function ModuleFrame({
   initialHeight,
   readOnly = false,
   bundleSlug,
+  pageInit,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -1058,6 +1153,8 @@ export function ModuleFrame({
   initialHeight?: number;
   /** Every write answered denied (a local pack's cell with writes off). */
   readOnly?: boolean;
+  /** A page cell's place, for its init (`createModuleFrameHost`). */
+  pageInit?: CellFramePageInit | null;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -1126,6 +1223,11 @@ export function ModuleFrame({
   const reviewRef = useRef(review);
   reviewRef.current = review;
   const readSurfaceKey = readSurface ? frameSurfaceKey(readSurface) : "";
+  // A page cell's place rides init, by value (its caller keys the cell on it).
+  const pageInitKey =
+    pageInit && Object.keys(pageInit).length > 0
+      ? JSON.stringify(pageInit)
+      : "";
   const hostsKey = (externalHosts ?? []).join(" ");
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
   const hotkeys = useFrameHotkeys();
@@ -1150,6 +1252,8 @@ export function ModuleFrame({
               externalHosts: hostsKey ? hostsKey.split(" ") : [],
               hostModules,
               brandCss,
+              // The person's theme, before the brand (`frameTokensWithBrand`).
+              themeCss: personThemeFrameCss(),
               hotkeys,
               // A cell in review reaches no host, whatever it is granted.
               ...(reviewKey ? { review: true } : {}),
@@ -1204,6 +1308,16 @@ export function ModuleFrame({
   });
   const turnGateRef = useRef(liveTurn.gate);
   turnGateRef.current = liveTurn.gate;
+  // What others do in that channel (a message, an agent answering, a branch,
+  // a route), relayed to the frame as it happens (`use-frame-room-events`,
+  // frame contract 46). A frame in review hears nothing; a read-only one
+  // still hears the room it shows.
+  useFrameRoomEvents({
+    channelId: review ? null : (turn?.channelId ?? null),
+    frame: () => frameRef.current?.contentWindow ?? null,
+    active: live,
+    run,
+  });
   useEffect(() => {
     if (!live) return;
     const frameIdentity = JSON.parse(hostIdentityKey) as ModuleFrameIdentity;
@@ -1225,6 +1339,9 @@ export function ModuleFrame({
         ? { readSurface: frameSurfaceOfKey(readSurfaceKey) }
         : {}),
       ...(readOnly ? { readOnly: true } : {}),
+      ...(pageInitKey
+        ? { pageInit: JSON.parse(pageInitKey) as CellFramePageInit }
+        : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       context: {
@@ -1298,6 +1415,7 @@ export function ModuleFrame({
     reviewKey,
     readSurfaceKey,
     readOnly,
+    pageInitKey,
   ]);
 
   // A fresh start of the same cell: a new run of the frame.
@@ -1369,6 +1487,7 @@ export function ModuleFrame({
         end="failed"
         failure={{ step: "context", message: contextFailed.error }}
         subject={subject}
+        identity={identity}
         failedContent={failedContent}
         door={refusedAction}
         onRetry={contextFailed.retry}
@@ -1382,6 +1501,7 @@ export function ModuleFrame({
         end="failed"
         failure={{ step: "stopped", message: liveTurn.end.violation }}
         subject={subject}
+        identity={identity}
         failedContent={failedContent}
         door={refusedAction}
         onRetry={again}
@@ -1396,6 +1516,7 @@ export function ModuleFrame({
         end="room"
         roomEnd={liveRoom.end}
         subject={subject}
+        identity={identity}
         failedContent={failedContent}
         door={refusedAction}
         onRetry={again}
@@ -1421,6 +1542,7 @@ export function ModuleFrame({
         }
         failure={failure}
         subject={subject}
+        identity={identity}
         notDrawn={notDrawn}
         failedContent={failedContent}
         door={refusedAction}

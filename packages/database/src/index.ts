@@ -410,6 +410,8 @@ export {
 export {
   createWorkspaceFromDefinition,
   preflightWorkspaceFromDefinition,
+  unresolvedProfileReferences,
+  type DependencyProfileDeclaration,
   type WorkspaceDefinitionInput,
   type CreateFromDefinitionOptions,
   type CreateFromDefinitionResult,
@@ -418,6 +420,11 @@ export {
   type ResumeState,
 } from "./utils/create-workspace-from-definition.js";
 export { findUserDefaultWorkspaceId } from "./utils/user-default-workspace.js";
+export {
+  ensureGeneralSpace,
+  generalSpaceName,
+  podHasDomainSpace,
+} from "./utils/ensure-general-space.js";
 export {
   seedRefAliasIndex,
   seedKindTitleKey,
@@ -509,7 +516,9 @@ export {
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
+  listFreshOwedEvents,
   orderOwedEvents,
+  listUndeliveredOwedOf,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,
@@ -537,7 +546,6 @@ export {
 export {
   claimObservationKey,
   settleObservationKey,
-  releaseObservationKey,
   OBSERVATION_KEY_LEASE_SECONDS,
   type ObservationKeyClaim,
 } from "./services/observation-keys.js";
@@ -566,6 +574,22 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
+// The property role (founder decision D1): every meaning a kind declares on a
+// property, one store per meaning; the one declare door.
+export {
+  PROPERTY_ROLES,
+  SEMANTIC_ROLES,
+  SEMANTIC_ROLE_VALUE_TYPES,
+  isPropertyRole,
+  isSemanticRole,
+  propertyRoleOf,
+  type PropertyRole,
+  type SemanticRole,
+} from "./utils/property-role.js";
+export {
+  declarePropertyRole,
+  type DeclarePropertyRoleResult,
+} from "./services/properties/declare-property-role.js";
 // Recurring items (time plan slice 11): the ONE next-item door.
 export {
   createNextOccurrence,
@@ -635,6 +659,7 @@ export {
   releaseWaitClaim,
   fireWait,
   lapseWait,
+  registerWaitFactDoor,
   settleWait,
   supersedeWait,
   waitRecordOf,
@@ -643,6 +668,9 @@ export {
   type CreateWaitResult,
   type SettleWaitInput,
   type SettleWaitResult,
+  type WaitFact,
+  type WaitFactDoor,
+  type WaitFactTx,
   type WaitsExecutor,
 } from "./services/waits/waits-service.js";
 // A hold's condition is a Wait (Waits plan W2): bound by every pause door
@@ -650,6 +678,7 @@ export {
 export {
   HOLD_RESUME_SAFETY_LAPSE_DAYS,
   HOLD_WAIT_ORIGIN,
+  HOLD_WAKE_WAIT_ORIGIN,
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,
@@ -815,6 +844,15 @@ export {
   type SyncRowKind,
   type RowSpaces,
 } from "./utils/sync-row-spaces.js";
+export {
+  receivedReleaseColumns,
+  releaseFieldsForSync,
+  markReceivedRelease,
+  releaseNumberTakenHere,
+  type SyncReleaseFields,
+  type ReceivedReleaseColumns,
+  type MarkReceivedReleaseOutcome,
+} from "./utils/sync-document-release.js";
 
 export {
   advanceOutboundSyncCursorAfterPushSuccess,

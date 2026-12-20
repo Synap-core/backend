@@ -16,6 +16,13 @@ export const AgentRosterQuerySchema = z.object({
     .describe(
       "lean (default): what choosing who takes work needs. full: every field of the roster (`agentUsers.roster`)."
     ),
+  agentUserId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins."
+    ),
 });
 
 const RoleSchema = z.object({

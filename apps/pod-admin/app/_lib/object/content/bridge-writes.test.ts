@@ -8,6 +8,7 @@ import type { CellFrameWriteRequest } from "@synap-core/types/cell-bridge";
 import {
   ACT_NEEDS_REVISION,
   APPROVAL_NOT_APPLIED,
+  CHILD_MOVED_ON,
   UNREAD_WRITE_ANSWER,
   proposalDecidedBy,
   readWriteAnswer,
@@ -38,6 +39,7 @@ function recording(answer: unknown | (() => never)) {
     relations: { create: { mutate: door("relations.create") } },
     focusSessions: {
       answerOutput: { mutate: door("focusSessions.answerOutput") },
+      detachAgent: { mutate: door("focusSessions.detachAgent") },
     },
     projects: { update: { mutate: door("projects.update") } },
     workspaces: {
@@ -740,5 +742,68 @@ describe("act: a proposal card approves or rejects through the ONE door each (fr
         act("reject-proposal")
       )
     ).toMatchObject({ status: "denied", data: { result: "stale" } });
+  });
+});
+
+describe("act: a child card's Stop ends the agent's run through the child-run door (frame contract 49)", () => {
+  const CHILD = "77777777-7777-4777-8777-777777777777";
+  const stop = (input: Record<string, unknown>, fingerprint = "agent-1") =>
+    req("act", {
+      action: "stop-session",
+      subjectId: CHILD,
+      input,
+      fingerprint,
+    });
+
+  it("stop-session → focusSessions.detachAgent with removeAs stop, for the agent the card showed", async () => {
+    const { client, calls } = recording({ agentIds: [], removed: true });
+    const result = await writeForFrame(
+      client,
+      stop({ agentId: "agent-1", removeAs: "take_over" })
+    );
+    expect(calls).toEqual([
+      [
+        "focusSessions.detachAgent",
+        { id: CHILD, agentId: "agent-1", removeAs: "stop" },
+        undefined,
+      ],
+    ]);
+    expect(result).toEqual({ status: "approved", data: { result: "applied" } });
+  });
+
+  it("nothing came off (handed on, or ended meanwhile): stale, never applied", async () => {
+    const { client } = recording({ agentIds: ["agent-2"], removed: false });
+    expect(await writeForFrame(client, stop({ agentId: "agent-1" }))).toEqual({
+      status: "denied",
+      data: { result: "stale" },
+      error: CHILD_MOVED_ON,
+    });
+  });
+
+  it("an agent other than the one the card showed: stale, the door never called", async () => {
+    const { client, calls } = recording({ removed: true });
+    const result = await writeForFrame(
+      client,
+      stop({ agentId: "agent-2" }, "agent-1")
+    );
+    expect(calls).toEqual([]);
+    expect(result).toMatchObject({
+      status: "denied",
+      data: { result: "stale" },
+    });
+  });
+
+  it("the door's refusal is the person's result (not theirs: denied)", async () => {
+    const { client } = recording(() => {
+      throw Object.assign(new Error("Focus session not found"), {
+        data: { code: "NOT_FOUND" },
+      });
+    });
+    expect(
+      await writeForFrame(client, stop({ agentId: "agent-1" }))
+    ).toMatchObject({
+      status: "denied",
+      data: { result: "denied" },
+    });
   });
 });

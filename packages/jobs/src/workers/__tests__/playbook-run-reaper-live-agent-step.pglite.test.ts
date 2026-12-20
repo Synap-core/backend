@@ -160,6 +160,11 @@ beforeAll(async () => {
     apiKeys,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
+  // As the migrations build it (0495): a link is written `active`, and the
+  // binding readers count only live links (`liveLinkWhere`).
+  await h.client!.exec(
+    `alter table links alter column state set default 'active';`
+  );
   registerSessionCloser(async ({ sessionId }) => {
     closed.push(sessionId);
     return {

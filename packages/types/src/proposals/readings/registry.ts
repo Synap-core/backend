@@ -16,6 +16,7 @@ export const READING_KINDS = [
   "capture",
   "duty",
   "outbound",
+  "release",
 ] as const;
 export type ReadingKind = (typeof READING_KINDS)[number];
 
@@ -46,6 +47,9 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   "capability.run": "outbound",
   "webhook/inbound_source.connect": "outbound",
   "focus_session/dev.deploy_approval": "outbound",
+  // An agent's ask that a version become the document's next release: the
+  // version and the label it suggests, from the stored payload.
+  "document/release": "release",
 };
 
 const has = (key: string) => Object.hasOwn(PROPOSAL_READINGS, key);

@@ -45,8 +45,15 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *    that calls a real fallback helper AND separately passes a raw
  *    `body.agentUserId` somewhere else stays green — same handler-block
  *    granularity caveat as above, now one level deeper.
- *  - Helper detection is per FILE: a fallback helper imported from another
- *    module does not count, and its callers are still flagged.
+ *  - Helper detection is per FILE, plus the shared hub modules: a fallback
+ *    helper counts when it is declared in the route file itself, or when the
+ *    route file imports it by name from `../utils.js` or `./_shared.js` and
+ *    its own body THERE reads the key's agent (`hubActingAgent`, the one
+ *    acting-agent door of POST/PATCH /focus-sessions). A helper imported from
+ *    any other module does not count, and its callers are still flagged. A
+ *    shared helper that reads the key's agent for another purpose (`getCaller`
+ *    threads it into the caller context) is credited the same way: the scan
+ *    sees the token, not what the helper does with the body agent.
  *  - It proves the fallback TOKEN is present, not that it feeds governance.
  */
 
@@ -99,8 +106,58 @@ function handlerBlocks(src: string): string[] {
   return starts.map((s, i) => code.slice(s, starts[i + 1] ?? code.length));
 }
 
-function offendersIn(file: string, src: string): string[] {
-  const helpers = [...fallbackHelpers(src)];
+/** The shared hub modules whose fallback helpers a route file may import. */
+const SHARED_MODULES: Record<string, string> = {
+  "../utils.js": join(REST_DIR, "..", "utils.ts"),
+  "./_shared.js": join(REST_DIR, "_shared.ts"),
+};
+
+/**
+ * Names `src` imports from a shared hub module that are fallback helpers in
+ * THAT module's own source (`fallbackHelpers` of it): derived, never listed.
+ * `shared` maps a specifier to that module's source (the real files by
+ * default; a self-check passes synthetic ones).
+ */
+export function importedFallbackHelpers(
+  src: string,
+  shared: Record<string, string> = Object.fromEntries(
+    Object.entries(SHARED_MODULES).map(([spec, path]) => [
+      spec,
+      readFileSync(path, "utf8"),
+    ])
+  )
+): Set<string> {
+  const code = stripComments(src, "ts");
+  const names = new Set<string>();
+  for (const [spec, moduleSrc] of Object.entries(shared)) {
+    const helpers = fallbackHelpers(moduleSrc);
+    const escaped = spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(
+      `import\\s*\\{([^}]*)\\}\\s*from\\s*["']${escaped}["']`,
+      "g"
+    );
+    for (const m of code.matchAll(re)) {
+      for (const part of (m[1] ?? "").split(",")) {
+        const name = part
+          .trim()
+          .split(/\s+as\s+/)[0]
+          ?.trim();
+        if (name && helpers.has(name)) names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+function offendersIn(
+  file: string,
+  src: string,
+  shared?: Record<string, string>
+): string[] {
+  const helpers = [
+    ...fallbackHelpers(src),
+    ...importedFallbackHelpers(src, shared),
+  ];
   const callsHelper = (b: string) =>
     helpers.some((h) => new RegExp(`\\b${h}\\s*\\(`).test(b));
   return handlerBlocks(src)
@@ -177,6 +234,58 @@ describe("tripwire: hub REST writes fall back to the key's agent", () => {
     expect(offendersIn("hollow.ts", viaHollowHelper)).toEqual([
       'hollow.ts::app.post("/x", async (c) => {',
     ]);
+  });
+
+  it("self-check: a helper imported from the shared hub modules counts only when ITS body there falls back", () => {
+    const route = `
+      import { hubActingAgent } from "../utils.js";
+      app.post("/x", async (c) => {
+        const agent = await hubActingAgent(c, userId, body.agentUserId);
+      });`;
+    const real = {
+      "../utils.js": `
+        export async function hubActingAgent(c, userId, requested) {
+          const key = c.get("agentUserId");
+          return key ?? requested;
+        }`,
+    };
+    expect(importedFallbackHelpers(route, real)).toEqual(
+      new Set(["hubActingAgent"])
+    );
+    expect(offendersIn("route.ts", route, real)).toEqual([]);
+
+    // Hollow: the same name, but the shared helper never reads the key's agent.
+    const hollow = {
+      "../utils.js": `
+        export async function hubActingAgent(c, userId, requested) {
+          return requested;
+        }`,
+    };
+    expect(importedFallbackHelpers(route, hollow).size).toBe(0);
+    expect(offendersIn("route.ts", route, hollow)).toEqual([
+      'route.ts::app.post("/x", async (c) => {',
+    ]);
+
+    // From any OTHER module, even a real fallback helper does not count.
+    const elsewhere = route.replace('"../utils.js"', '"./elsewhere.js"');
+    expect(offendersIn("route.ts", elsewhere, real)).toEqual([
+      'route.ts::app.post("/x", async (c) => {',
+    ]);
+  });
+
+  it("self-check: focus-sessions.ts PATCH is reached through the shared hubActingAgent", () => {
+    // Guards the guard: the real utils.ts helper is what keeps PATCH green
+    // (POST also reads the key's agent inline, for its session-first flags).
+    const src = readFileSync(join(REST_DIR, "focus-sessions.ts"), "utf8");
+    expect(importedFallbackHelpers(src)).toContain("hubActingAgent");
+    const viaShared = handlerBlocks(src).filter(
+      (b) =>
+        BODY_AGENT_READ.test(b) &&
+        !KEY_AGENT_FALLBACK.test(b) &&
+        /\bhubActingAgent\s*\(/.test(b)
+    );
+    expect(viaShared.length).toBeGreaterThanOrEqual(1);
+    expect(offendersIn("focus-sessions.ts", src)).toEqual([]);
   });
 
   it("self-check: playbooks.ts is really reached through a helper, not inline", () => {

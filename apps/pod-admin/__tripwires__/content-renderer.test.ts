@@ -276,6 +276,13 @@ describe("content is drawn, never injected", () => {
       "object",
       "connected-objects.tsx"
     );
+    // A session's hand-back picture and the first page it made are drawn by
+    // the preview too (no bridge, decision 79eb0b7b): a thumbnail of an
+    // output, the output's own page one door away (asserted below).
+    const sessionPreviewSites = [
+      join("app", "_lib", "object", "views", "hand-back-card.tsx"),
+      join("app", "_lib", "object", "views", "session-made.tsx"),
+    ];
     // A cell's own page (`/open/cell/<key>`) runs a page cell as a
     // document's body does: the same bridged frame.
     const cellPage = join("app", "open", "_views", "cell-view.tsx");
@@ -313,6 +320,7 @@ describe("content is drawn, never injected", () => {
         versionPreview,
         renderedSite,
         ...proposalSites,
+        ...sessionPreviewSites,
       ].sort()
     );
     // Second order, derived: files that run the page frame through a
@@ -376,13 +384,31 @@ describe("content is drawn, never injected", () => {
         // A document's Look picker: the selected look's preview, ONE frame
         // while the picker is open (`look-picker.test.tsx`).
         join("app", "_lib", "look-picker", "look-picker.tsx"),
+        // A past version of a stored HTML page (`?at=`, versions plan
+        // b24e4f1a): its content drawn read-only through
+        // `DocumentContentSection`, the same ONE page frame as the page's
+        // body, one per page (`version-reading.test.tsx`).
+        join("app", "_lib", "object", "time", "version-reading.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
+        // A record drawn by a cell that IS its page (frame contract 37,
+        // founder 16 Dec 2026): the page slot's cell, placed by `frame.page`
+        // through `CellByKey`, ONE frame per page, only when that cell
+        // declares `presentation: page` (`entity-view-page.test.tsx`).
+        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
         join("app", "proposal", "[id]", "ProposedObject.tsx"),
         join("app", "proposal", "[id]", "ToolRunArguments.tsx"),
       ].sort()
     );
+    // The session's preview sites draw through the PREVIEW (no bridge) only.
+    for (const site of sessionPreviewSites) {
+      const body = FILES.find((f) => f.path === site)?.body ?? "";
+      expect(body, site).toContain("<HtmlPagePreview");
+      expect(body, site).not.toMatch(
+        /\b(?:HtmlFrame|SandboxedFrame|HtmlPageSection|HtmlPageBody)\b/
+      );
+    }
     // The connected-objects site draws through the PREVIEW (no bridge) only:
     // never the bridged frame, section or body.
     const connectedBody =
@@ -468,6 +494,12 @@ describe("content is drawn, never injected", () => {
         // conversation page or beside panel, with today's transcript as its
         // fallback (`channel-room.test.ts`, `channel-view.test.tsx`).
         join("app", "open", "_views", "channel-room.tsx"),
+        // A record drawn by a cell that IS its page (frame contract 37,
+        // founder 16 Dec 2026): its page slot's cell placed by `frame.page`,
+        // one frame per page, only for a cell that declares `presentation:
+        // page`; any other cell stays in `entity-body.tsx`
+        // (`entity-view-page.test.tsx`).
+        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
@@ -603,7 +635,8 @@ describe("content is drawn, never injected", () => {
         // A conversation's page and beside panel draw its room
         // (`ChannelRoom`, frame contract 34: `channel-view.test.tsx`).
         join("app", "open", "_views", "channel-view.tsx"),
-        join("app", "open", "_views", "entity-view.tsx"),
+        // (`entity-view.tsx` is a first-order site now: it places the page
+        // cell itself, frame contract 37.)
         join("app", "open", "_views", "map-view.tsx"),
         // A project's hosted page (lane G2): its Home (`ScopeHome`) and its
         // map tab (`SpaceMap`), one frame each, only the open tab mounted

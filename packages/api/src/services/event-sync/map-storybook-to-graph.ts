@@ -36,6 +36,7 @@ import {
   type SyncGraph,
   type SyncGraphEntity,
 } from "./sync-graph.js";
+import { SKIP_REASONS, tallySkip, type SyncSkipCounts } from "./sync-skips.js";
 
 export const STORYBOOK_SYNC_KIND = "ui";
 
@@ -216,6 +217,7 @@ function flowEntity(
 export function mapStorybookItems(items: StorybookSyncItem[]): {
   graph: SyncGraph;
   skipped: number;
+  skippedBy: SyncSkipCounts;
 } {
   const graph = emptySyncGraph();
   const refs = new Set<string>();
@@ -226,7 +228,7 @@ export function mapStorybookItems(items: StorybookSyncItem[]): {
   };
   const edges: Array<{ sourceRef: string; targetRef: string; type: string }> =
     [];
-  let skipped = 0;
+  const counts = { skipped: 0, skippedBy: {} as SyncSkipCounts };
 
   for (const item of items) {
     if (item.type === "gone") {
@@ -302,7 +304,7 @@ export function mapStorybookItems(items: StorybookSyncItem[]): {
   const seen = new Set<string>();
   for (const e of edges) {
     if (!refs.has(e.sourceRef) || !refs.has(e.targetRef)) {
-      skipped += 1;
+      tallySkip(counts, SKIP_REASONS.danglingEdge);
       continue;
     }
     const k = `${e.sourceRef}|${e.type}|${e.targetRef}`;
@@ -310,7 +312,7 @@ export function mapStorybookItems(items: StorybookSyncItem[]): {
     seen.add(k);
     graph.relations.push(e);
   }
-  return { graph, skipped };
+  return { graph, ...counts };
 }
 
 /** True for the graph entity that only stands for the app (never written as a record). */

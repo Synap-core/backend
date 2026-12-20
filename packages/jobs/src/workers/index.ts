@@ -8,6 +8,7 @@
  * We destructure to get a single job since we process one at a time.
  */
 
+import type PgBoss from "pg-boss";
 import { getBoss } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { collectionService } from "@synap/search";
@@ -357,7 +358,7 @@ import {
   CONTEXT_CARD_REFRESH_QUEUE,
 } from "./context-card-refresh.js";
 
-import { applyWorkPolicy } from "./work-policy.js";
+import { applyWorkPolicy, startArrivalWakeups } from "./work-policy.js";
 
 const logger = createLogger({ module: "workers" });
 
@@ -688,6 +689,11 @@ export async function registerAllWorkers(): Promise<void> {
   // Every `boss.work` below polls as work-policy.ts says: the hot event
   // queues drain their backlog, schedule-only queues poll slowly (95a2b0fb).
   applyWorkPolicy(boss);
+  // A job's arrival wakes its worker at once; the idle poll is the floor
+  // (pollers plan step 6, D5). Non-fatal: without it the poll still works.
+  startArrivalWakeups(boss).catch((err) => {
+    logger.warn({ err }, "Job arrival listener failed; workers poll instead");
+  });
 
   // Reconcile system-owned profile contracts on every worker deployment, not
   // just when a new workspace is created. This lets existing pods receive
@@ -944,7 +950,7 @@ export async function registerAllWorkers(): Promise<void> {
   logger.info("Registered worker: playbook-run-reaper");
 
   // Chat turn reaper (cron: every ~15min — fails chat_turns stuck in "running"
-  // after a mid-stream crash; threshold via CHAT_TURN_STUCK_HOURS, default 2h)
+  // after a mid-stream crash; default 30 min, CHAT_TURN_STUCK_HOURS overrides)
   await boss.work(CHAT_TURN_REAPER_QUEUE, async () => handleChatTurnReaper());
   logger.info("Registered worker: chat-turn-reaper");
 
@@ -984,8 +990,18 @@ export async function registerAllWorkers(): Promise<void> {
 
   // Reactions: every move some rule listens to queues one job; the job applies
   // the matching rules through their targets' doors. Its reactor: as above.
-  await boss.work(REACTIONS_QUEUE, async ([job]: any[]) =>
-    handleReactions((job?.data ?? {}) as ReactionsJobData)
+  // With its metadata: an effect that must act on its LAST try (the answer
+  // router) reads which try this is off pg-boss's own job row.
+  await boss.work(
+    REACTIONS_QUEUE,
+    { includeMetadata: true },
+    async ([job]: PgBoss.JobWithMetadata<ReactionsJobData>[]) =>
+      handleReactions(
+        (job?.data ?? {}) as ReactionsJobData,
+        job
+          ? { retryCount: job.retryCount, retryLimit: job.retryLimit }
+          : undefined
+      )
   );
   logger.info("Registered worker: reactions");
 

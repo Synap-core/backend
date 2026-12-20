@@ -49,6 +49,24 @@ describe("installCellFromDefinition", () => {
     expect(arg.rendererSource).toBe(BASE.code);
   });
 
+  it("threads a package's declared reads through; unstated: undefined (defineCell derives them from the code)", async () => {
+    const reads = [{ op: "entities.list", params: { profileSlug: "task" } }];
+    await installCellFromDefinition({
+      definition: { ...BASE, reads } as never,
+      name: "Todo Table",
+      packageSlug: "crm",
+      userId: "u-1",
+    });
+    expect(callArg().reads).toEqual(reads);
+    await installCellFromDefinition({
+      definition: BASE,
+      name: "Todo Table",
+      packageSlug: "crm",
+      userId: "u-1",
+    });
+    expect(callArg(1).reads).toBeUndefined();
+  });
+
   it("threads viewTypes through — the affinity the renderer chain needs", async () => {
     await installCellFromDefinition({
       definition: { ...BASE, viewTypes: ["table", "list"] },

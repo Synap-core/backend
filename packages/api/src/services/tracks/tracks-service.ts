@@ -62,6 +62,7 @@ import {
   projects,
   projectTracks,
   links,
+  liveLinkWhere,
   drizzleSql,
   classifyLifecycleMove,
   workUnitActorOf,
@@ -187,7 +188,11 @@ import {
   type TrackParticipant,
 } from "@synap-core/types/units";
 import { REPLACES_LINK_TYPE } from "@synap-core/types/connections";
-import { createLinks } from "../links/links-service.js";
+import {
+  commitLinkWrite,
+  createLinks,
+  deleteLinks,
+} from "../links/links-service.js";
 import {
   writeDependencyLink,
   type LinkAttribution,
@@ -1417,7 +1422,8 @@ async function completeTrackBirth(p: {
 
 /**
  * UNDO A BIRTH that failed half-way (`startTrack`): the new goal's edges, on
- * either end, then its row — its participants go with it (FK cascade), and
+ * either end, deleted through THE link door (reason `undo`: the birth is taken
+ * back whole), then its row — its participants go with it (FK cascade), and
  * the repository records the delete beside the create it recorded. Never
  * throws over the original error: a failure here is logged, the start's own
  * error is what the caller sees.
@@ -1425,14 +1431,20 @@ async function completeTrackBirth(p: {
 async function undoTrackBirth(trackId: string, userId: string): Promise<void> {
   try {
     const db = await getDb();
-    await db
-      .delete(links)
-      .where(
-        or(
-          and(eq(links.fromType, "track"), eq(links.fromId, trackId)),
-          and(eq(links.toType, "track"), eq(links.toId, trackId))
-        )
-      );
+    await commitLinkWrite(
+      (tx) =>
+        deleteLinks(
+          tx,
+          {
+            where: or(
+              and(eq(links.fromType, "track"), eq(links.fromId, trackId)),
+              and(eq(links.toType, "track"), eq(links.toId, trackId))
+            )!,
+          },
+          { actor: { userId }, reason: "undo" }
+        ),
+      db
+    );
     await (await repo()).delete(trackId, userId);
   } catch (err) {
     logger.error({ err, trackId }, "a goal's failed birth could not be undone");
@@ -1460,7 +1472,10 @@ function assertNameHeldBySameMethod(
   });
 }
 
-/** The tracks that already replace `trackId` (newer versions of it). */
+/**
+ * The tracks that already replace `trackId` (newer versions of it), by LIVE
+ * `replaces` edges only: a released one no longer makes a newer version.
+ */
 async function replacingTrackIds(trackId: string): Promise<string[]> {
   const db = await getDb();
   const rows = await db
@@ -1471,7 +1486,8 @@ async function replacingTrackIds(trackId: string): Promise<string[]> {
         eq(links.fromType, "track"),
         eq(links.toType, "track"),
         eq(links.toId, trackId),
-        eq(links.linkType, REPLACES_LINK_TYPE)
+        eq(links.linkType, REPLACES_LINK_TYPE),
+        liveLinkWhere()
       )
     );
   return rows.map((r) => r.fromId);

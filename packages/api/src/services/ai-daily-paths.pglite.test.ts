@@ -12,7 +12,9 @@
  *   - real routers for the doors that do not pass the gate (hub
  *     `channels.sendExternalMessage`, `agentUsers.disconnect`).
  *
- * Founder rule: the AI changes anything, never deletes, never approves,
+ * Founder rule: the AI changes anything inside the pod (a soft delete with
+ * Undo, an archive, a new space, switching an automation on: the INSIDE class,
+ * which the pod's mode decides), never purges or hard-deletes, never approves,
  * nothing outward-facing or administrative.
  *
  * NOT COVERED (stated): a room post (`postChannelMessage`) is not a governed
@@ -220,6 +222,10 @@ describe("a new AI CAN do its daily work", () => {
     ["facet", "attach", {}],
     ["cell", "define", { name: "draft" }],
     ["relation", "create", {}],
+    // The inside class (founder, 17 Dec 2026): the key never refuses it; the
+    // pod's mode decides apply vs ask.
+    ["entity", "delete", { profileSlug: "note" }],
+    ["automation", "activate", {}],
   ] as const)(
     "%s.%s reaches review or runs — never refused",
     async (s, a, d) => {
@@ -254,8 +260,6 @@ describe("a new AI CAN do its daily work", () => {
 
 describe("a new AI CANNOT", () => {
   it.each([
-    ["entity", "delete", { profileSlug: "note" }],
-    ["automation", "activate", {}],
     ["automation", "execute", {}],
     ["automation", "delete", {}],
     ["apiKey", "create", {}],

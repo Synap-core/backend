@@ -82,6 +82,8 @@ export async function notifyPodWideProposal(opts: {
   proposalType: string;
   description?: string;
   agentUserId?: string;
+  /** The session the proposal was filed in: its notice's fact carries it. */
+  sessionId?: string | null;
 }): Promise<void> {
   try {
     const recipients = await resolvePodAdminUserIds();
@@ -95,6 +97,7 @@ export async function notifyPodWideProposal(opts: {
       proposalType: opts.proposalType,
       description: opts.description,
       agentUserId: opts.agentUserId,
+      sessionId: opts.sessionId,
     });
   } catch (err) {
     logger.warn(

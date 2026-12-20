@@ -1,6 +1,7 @@
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CATEGORY_LABEL,
+  categoryLabel,
   categorize,
   holderHref,
   holderName,
@@ -75,9 +76,18 @@ describe("categorize", () => {
   });
 
   it("labels app, computer and agent with the vocabulary's nouns", () => {
-    expect(CATEGORY_LABEL.app).toBe("Connected app");
-    expect(CATEGORY_LABEL.computer).toBe("Computer");
-    expect(CATEGORY_LABEL.agent).toBe("Agent");
+    expect(categoryLabel("app")).toBe("Connected app");
+    expect(categoryLabel("computer")).toBe("Computer");
+    expect(categoryLabel("agent")).toBe("Agent");
+    // The rest come from the keys catalog, in en and fr (P2 slice 8).
+    expect(categoryLabel("cli")).toBe("Command line");
+    setAmbientCatalogLocale("fr");
+    try {
+      expect(categoryLabel("cli")).toBe("Ligne de commande");
+      expect(categoryLabel("system")).toBe("Système");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 });
 
@@ -323,7 +333,7 @@ describe("a pod app's access key is the app's, not a key to manage", () => {
   });
 
   it("a sign-in token keeps its App badge", () => {
-    expect(CATEGORY_LABEL[categorize(signIn)]).toBe(CATEGORY_LABEL.app);
+    expect(categoryLabel(categorize(signIn))).toBe(categoryLabel("app"));
   });
 });
 

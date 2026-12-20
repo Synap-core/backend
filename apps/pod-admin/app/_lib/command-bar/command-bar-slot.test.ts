@@ -263,31 +263,24 @@ describe("which bar one opening shows", () => {
     isOpen: boolean,
     cellReady: boolean,
     cellFailed: boolean,
-    current: "cell" | "builtin" | null
+    current: "cell" | "starting" | "builtin" | null
   ) => barForOpening({ isOpen, cellReady, cellFailed, current });
 
-  it("the cell when it is ready at ⌘K; pod admin's bar when it is not", () => {
+  it("the cell when it is ready at ⌘K; the field it starts with while it starts; pod admin's bar for a failed start", () => {
     expect(at(true, true, false, null)).toBe("cell");
-    expect(at(true, false, false, null)).toBe("builtin");
+    expect(at(true, false, false, null)).toBe("starting");
     expect(at(true, false, true, null)).toBe("builtin");
     expect(at(false, true, false, "cell")).toBe(null);
+  });
+
+  it("the field hands over: to the cell once ready, to pod admin's bar if the start fails", () => {
+    expect(at(true, false, false, "starting")).toBe("starting");
+    expect(at(true, true, false, "starting")).toBe("cell");
+    expect(at(true, false, true, "starting")).toBe("builtin");
   });
 
   it("kept for the opening: a cell ready meanwhile does not take over; one that fails hands over", () => {
     expect(at(true, true, false, "builtin")).toBe("builtin");
     expect(at(true, false, true, "cell")).toBe("builtin");
-  });
-
-  it("words handed to the opening: pod admin's bar, which opens on them, even with the cell ready", () => {
-    const handed = (current: "cell" | "builtin" | null) =>
-      barForOpening({
-        isOpen: true,
-        cellReady: true,
-        cellFailed: false,
-        handed: true,
-        current,
-      });
-    expect(handed(null)).toBe("builtin");
-    expect(handed("builtin")).toBe("builtin");
   });
 });

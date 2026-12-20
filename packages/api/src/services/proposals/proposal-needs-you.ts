@@ -29,6 +29,7 @@ import {
   inArray,
   focusSessions,
   proposalSnoozes,
+  needsYouClassSince,
   needsYouSessionClassSql,
   sessionAgentEventClocks,
   drizzleSql,
@@ -103,8 +104,14 @@ export async function classifyPendingProposals(
   ];
   const proposalIds = pending.map((r) => r.id).filter(isUuid);
   // The sessions' agent events, read in ONE grouped pass and joined in: read
-  // per session they decompressed the events hypertable once each.
-  const clocks = sessionAgentEventClocks("focus_sessions", sessionIds);
+  // per session they decompressed the events hypertable once each. Only the
+  // class is read, so from the Stopped cutoff on (`needsYouClassSince`): a
+  // constant time bound on the hypertable that moves no class.
+  const clocks = sessionAgentEventClocks(
+    "focus_sessions",
+    sessionIds,
+    needsYouClassSince(now)
+  );
   // The open-PR fact needs only the ids, so it is read beside the rest (a
   // shared read starts once every consumer asked: asking early starts it
   // early).

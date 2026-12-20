@@ -123,9 +123,53 @@ export const AI_WRITE_SUBJECTS: Readonly<
 };
 
 /**
- * The gate verbs (not read/create/update/delete) an AI holds by default —
- * "change anything" (founder Option A) minus every destructive, approving,
+ * The rest of the INSIDE class an AI holds (founder, 17 Dec 2026: "the AI does
+ * everything inside the pod"): the writes the optimistic pod's `@internal` row
+ * opens beyond create and update. A soft delete or an archive that keeps its row
+ * (Undo restores it), a new space, switching an automation on, a standing rule.
+ * The KEY never decides whether these apply: governance (the pod's mode) does.
+ * Optimistic applies them, Careful proposes them. A purge, a hard delete, an
+ * outward send and every admin act stay out of the preset
+ * (AI_PRESET_EXCLUSIONS); a connect, share or member act is held and asks in
+ * every mode (AI_PRESET_ALWAYS_ASKS).
+ *
+ * Kept equal to the inside class by a tripwire, not derived: this package
+ * cannot import `@synap/governance-policy` (a build cycle).
+ * `ai-preset.tripwire.test.ts` checks that every `INTERNAL_CLASS_EVENT_KEYS` door
+ * is held, at the key grant and at the agent capability rung alike.
+ */
+export const AI_INSIDE_VERBS: readonly string[] = [
+  // `entities.delete` is the SOFT delete (`deletedAt`, restorable); the
+  // permanent delete is a pod admin's (`adminDelete`), never a key's.
+  "entity.*.delete",
+  "entity.*.restore",
+  "automation.activate",
+  "automation.archive",
+  "playbook.archive",
+  "rule.create",
+  "rule.update",
+  "workspace.archive",
+  "workspace.create",
+];
+
+/**
+ * The marketplace, asked for by name at `POST /capabilities/execute` (F2,
+ * permission wave 19 Dec 2026): search it (a read of the catalog), and ask to
+ * install from it (an agent's install ALWAYS files a proposal). What lets an
+ * AI grow the pod instead of answering "I can't". The permission IS the verb
+ * id; the Hub fence admits exactly these by name for a limited key
+ * (`FENCED_RAW_VERBS`, api `access/grant-door-fence.ts`).
+ */
+export const AI_MARKET_VERBS: readonly string[] = [
+  "market.install",
+  "market.search",
+];
+
+/**
+ * The gate verbs (not read/create/update/delete) an AI holds by default:
+ * "change anything" (founder Option A), minus every destructive, approving,
  * access-widening or administrative verb, which AI_PRESET_EXCLUSIONS names.
+ * The inside class's own gate verbs are AI_INSIDE_VERBS.
  * Rejecting a proposal is in (an agent withdraws or discards its own work);
  * approving never is.
  */
@@ -149,6 +193,7 @@ export const AI_GATE_VERBS: readonly string[] = [
   "facet.detach",
   // Propose how to organise the person's Library (always a proposal).
   "library.organize",
+  ...AI_MARKET_VERBS,
   // Ask to import a messaging account's history (founder, 2026-11-03): a
   // proposal by default, run only once the person approves it.
   "messaging.import_history",
@@ -169,8 +214,61 @@ export const AI_GATE_VERBS: readonly string[] = [
 ];
 
 /**
+ * What an AI holds that ALWAYS asks the person (founder decision 2, permission
+ * wave 19 Dec 2026: "connect, share and member acts by an AI: always a
+ * proposal the person approves, never a refusal"). Before, these were
+ * AI_PRESET_EXCLUSIONS: out of the grant means refused before governance
+ * could propose, which is what produced "I can't". The KEY now holds them;
+ * a governance floor no rule, mode or pod switch can widen (governance-policy
+ * ADMIN_ACTIONS, HUMAN_GATE_EVENT_KEYS) makes every one a proposal. The api
+ * tripwire `ai-preset.tripwire.test.ts` pins both: each is held at the key
+ * grant and the capability rung, and each of its doors has a non-widenable
+ * floor even on an optimistic pod. Keyed `<subject>.<action>` in the grant
+ * grammar; the value says what the person approves.
+ */
+export const AI_PRESET_ALWAYS_ASKS: Readonly<Record<string, string>> = {
+  // Connecting.
+  "app.connect": "Access: what an app may reach is a person's approval.",
+  "channel.bind": "Connects the pod to an outside service.",
+  "channel.unbind": "Disconnects the pod from an outside service.",
+  "channel.create_external": "Connects the pod to an outside service.",
+  // Sharing.
+  "share.create": "Sharing exposes a record to guests: an access decision.",
+  "relation.expose": "Access: widens who may see a record.",
+  "profile.grant_access": "Access: shares a kind with another space.",
+  "profile.change_scope":
+    "Access: changes which spaces see a kind and its records.",
+  // Members.
+  "project_member.create":
+    "Membership: widens who may read across a project's spaces.",
+  "workspace_member.add": "Membership: adds someone to a space.",
+  "workspace_member.remove": "Membership: removes someone from a space.",
+  "workspace_member.update_role": "Membership: changes someone's role.",
+};
+
+/**
+ * A grant held by a PERSON (a key whose holder is not an agent, and no app's)
+ * never holds the acts that always ask (review of #2225, founder rule "never
+ * widen anyone silently"). They ask only because governance floors an AGENT
+ * principal's write into a proposal; a person's own key takes the person's
+ * path and would RUN them. So picking Normal for a person's own key gives
+ * Normal without them (refused, as before the permission wave), at the one
+ * grant write door (`GrantRepository.attachMany`). Only an act NAMED exactly
+ * is left out: a wildcard a person chose on purpose (`*` in a space) keeps
+ * what it covers, and the editors offer no checkbox for any of these
+ * (`GRANT_SUBJECT_CATALOG`), so only the AI preset names them.
+ */
+export function withoutAlwaysAsks(permissions: readonly string[]): string[] {
+  return permissions.filter(
+    (p) => !Object.hasOwn(AI_PRESET_ALWAYS_ASKS, p.trim())
+  );
+}
+
+/**
  * What the AI preset leaves out on purpose, keyed `<subject>.<action>` as the
- * read hook / write door names it. The tripwire refuses an entry that names
+ * read hook / write door names it: real refusals, no ask opens them (keys,
+ * secrets, providers, the agent's own limits, space administration, running
+ * with the person's authority). The tripwire refuses an entry that names
  * nothing real, and checks each one is refused.
  */
 export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
@@ -188,46 +286,27 @@ export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
     "Sets where prompts are sent: a credential-shaped write.",
   "agent.update_capabilities":
     "Governance: an AI never widens an agent's limits.",
-  "app.connect": "Access: what an app may reach is a person's approval.",
   "session.grant_capability": "Access: widens what a session's agent may do.",
-  "profile.grant_access": "Access: shares a kind with another space.",
-  "profile.change_scope":
-    "Access: changes which spaces see a kind and its records.",
-  "relation.expose": "Access: widens who may see a record.",
-  "share.create": "Sharing exposes a record to guests: an access decision.",
-  "project_member.create":
-    "Membership: widens who may read across a project's spaces.",
-  "workspace_member.add": "Membership.",
-  "workspace_member.remove": "Membership.",
-  "workspace_member.update_role": "Membership.",
   "channel.merge_branch":
     "A merge: folds a branch's work back into its thread.",
-  "channel.bind": "Connects the pod to an outside service.",
-  "channel.unbind": "Disconnects the pod from an outside service.",
-  "channel.create_external": "Connects the pod to an outside service.",
   "channel.delete_external":
     "A delete: unlinking a conversation deletes it and its mirrored messages. An AI asks through the gate; the key grant never widens to it.",
   "messaging.delete_account":
     "A delete: disconnects the person's account at the provider. An AI asks through the gate; the key grant never widens to it.",
   "installation.request":
     "A commitment: install, update or removal steps run on the person's computer. An AI asks through the gate; the key grant never widens to it.",
-  "workspace.create": "Space administration.",
   "workspace.update": "Space administration.",
   "workspace.adopt": "Space administration.",
   "workspace.restore": "Space administration.",
-  "entity.restore":
-    "Undo of a delete: the person's Undo, not a verb an AI key asks for.",
   "workspace.declare_source": "Space administration.",
   "workspace.bind_need":
     "Space administration: chooses the provider every run of the space uses.",
   "workspace.configure_public_projection":
     "Space administration: publishes a space.",
+  // The RBAC roles of `routers/roles.ts` (who may do what): an admin act that
+  // asks in every mode (founder, 17 Dec 2026), floored at rung 2.
   "role.create": "Role definitions are the permission table itself.",
   "role.update": "Role definitions are the permission table itself.",
-  "rule.create": "Governance: a rule decides what agents may do unasked.",
-  "rule.update": "Governance: a rule decides what agents may do unasked.",
-  "automation.activate":
-    "Authority: an active automation runs later with the person's authority, unreviewed. Drafts are created disabled.",
   "automation.execute":
     "Authority: running a flow acts with the person's authority, beyond this agent's own limits.",
   "command.execute":
@@ -242,6 +321,21 @@ export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
     "Credentials: mints or rotates the secret URL a provider posts to, and a rotate breaks the live integration.",
 };
 
+/**
+ * What each widening of the AI preset ADDED, oldest first. Every key and
+ * agent limit holds a COPY of the preset taken when it was made; the boot
+ * upgrade (api `services/ai-preset-upgrade.ts`) moves a copy still equal to
+ * any EARLIER version to the current one, and nothing a person touched. A
+ * widening appends its own entry here: never edit an older one.
+ */
+export const AI_PRESET_WIDENINGS: readonly (readonly string[])[] = [
+  // 17 Dec 2026 (finding af8320f0): the inside class.
+  AI_INSIDE_VERBS,
+  // 19 Dec 2026 (permission wave): the marketplace verbs (F2), and the
+  // connect, share and member acts that always ask (decision 2).
+  [...AI_MARKET_VERBS, ...Object.keys(AI_PRESET_ALWAYS_ASKS)],
+];
+
 const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
   normalizeGrantPermissions([
     ...AI_READ_SUBJECTS.map((s) => `${s}.read`),
@@ -249,6 +343,8 @@ const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
       actions.map((a) => `${s}.${a}`)
     ),
     ...AI_GATE_VERBS,
+    ...AI_INSIDE_VERBS,
+    ...Object.keys(AI_PRESET_ALWAYS_ASKS),
   ]);
 
 /** The preset id every surface and test names the AI default by. */
@@ -287,7 +383,7 @@ export const GRANT_PRESETS: readonly GrantRole[] = [
     id: AI_READ_PROPOSE_ROLE_ID,
     name: "AI — read & propose",
     description:
-      "Reads everything and creates or changes records, documents, sessions, links, views and kinds; runs playbooks and may reject a proposal. May store a credential it already holds, never read one. Never deletes, never approves, and has no keys, sharing or space settings. Its writes still follow your review rules.",
+      "Reads everything and creates or changes records, documents, sessions, links, views and kinds; runs playbooks and may reject a proposal. May store a credential it already holds, never read one. Archives, deletes with Undo and makes spaces like you would; never purges, never approves, and holds no keys or space settings; an AI on it asks you before it shares, changes members or connects an account. Your pod's mode decides which of its other writes ask you first.",
     grant: { permissions: AI_READ_PROPOSE_PERMISSIONS },
   },
   {
@@ -418,10 +514,21 @@ export function matchGrantRole(
   roles: readonly GrantRole[] = GRANT_PRESETS
 ): GrantRole | undefined {
   const mine = new Set(normalizeGrantPermissions(draft.permissions));
-  return roles.find((r) => {
-    const theirs = new Set(normalizeGrantPermissions(r.grant.permissions));
+  const same = (perms: readonly string[]) => {
+    const theirs = new Set(normalizeGrantPermissions(perms));
     return theirs.size === mine.size && [...theirs].every((p) => mine.has(p));
-  });
+  };
+  // A person's key made from a role that holds acts that always ask holds
+  // the role without them (`withoutAlwaysAsks`): it is still that role.
+  return (
+    roles.find((r) => same(r.grant.permissions)) ??
+    roles.find(
+      (r) =>
+        withoutAlwaysAsks(r.grant.permissions).length <
+          r.grant.permissions.length &&
+        same(withoutAlwaysAsks(r.grant.permissions))
+    )
+  );
 }
 
 /** The `grantRoles.create` / `.update` input (`id` added for an update). */

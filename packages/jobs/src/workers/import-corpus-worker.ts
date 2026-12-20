@@ -139,6 +139,13 @@ export interface ImportCorpusResult {
    * `ReimportSummary`). Absent when the run named no source root.
    */
   reimport?: Record<string, unknown>;
+  /**
+   * True when this run filed nothing because the same read already waits
+   * for review: `proposalId` is that earlier proposal, and no file was read
+   * again (so no counts). Absent otherwise (finding 55b4b295: the CLI could
+   * not tell this from a pod that reports no counts, and warned).
+   */
+  deduplicated?: true;
 }
 
 /** What the worker knows about the delivery besides its payload. */

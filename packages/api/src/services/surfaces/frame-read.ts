@@ -16,9 +16,11 @@
  *      `html` document, or an html-embed cell's source). Not found → 404.
  *   3. Its declaration (`widget_definitions.reads`, `documents.metadata.reads`)
  *      decides: a read outside it is REFUSED (403 `FRAME_READ_UNDECLARED`),
- *      whatever the host checked. A surface that declares nothing is answered
- *      (backward compatible while hosts and authors migrate: a founder-
- *      overridable default) and logged `declared: false`.
+ *      whatever the host checked. A CELL that declares nothing reads
+ *      nothing (403 `FRAME_READ_UNDECLARED`, logged `declared: false`,
+ *      finding e8258461): every cell write stores a declaration. A PAGE
+ *      that declares nothing is still answered (backward compatible, logged
+ *      `declared: false`; finding 39e50788 closes it the same way).
  *   4. Every call is logged (`frame_read_log`) BEFORE it is answered or
  *      refused; a log that cannot be written fails the read.
  *   5. The read runs with the viewer's own context (`runFrameReadOp`): the
@@ -115,17 +117,33 @@
  *      `surface-over-budget` space health check read them per load.
  *  14. SYNAP-ONLY READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
  *      `chat.messages`, `chat.members`, and from frame contract 37 the
- *      room's `chat.mentionables` and `chat.search`; `proposals.get`;
+ *      room's `chat.mentionables` and `chat.search`; `proposals.get`; from
+ *      frame contract 49 a session room's cards, `sessions.room`;
  *      founder default of the renderers
  *      wave review, 15 Dec 2026, open to override): the same fence as
  *      `chat.send`. Only an installed cell of a renderer bundle from Synap
  *      (`FRAME_ROOM_SOURCE`: its pod-wide `installed` row under
- *      `cell:<slug>:<key>`, the bundle's source `synap`) or the person's own
- *      draft (a local pack on their own computer) reads a conversation; any
- *      other surface (a third-party pack, an HTML page, a generated cell, a
- *      review) is refused 403 `FRAME_READ_SYNAP_ONLY`, logged refused, even
- *      when it declares the read. The install door refuses such a bundle
- *      first (`RENDERER_BUNDLE_ROOM_NOT_SYNAP`).
+ *      `cell:<slug>:<key>`, the bundle's source `synap`), the person's own
+ *      draft (a local pack on their own computer) or an app's ROOM (15)
+ *      reads a conversation; any other surface (a third-party pack, an HTML
+ *      page, a generated cell, a review, a board) is refused 403
+ *      `FRAME_READ_SYNAP_ONLY`, logged refused, even when it declares the
+ *      read. The install door refuses such a bundle first
+ *      (`RENDERER_BUNDLE_ROOM_NOT_SYNAP`).
+ *  15. A ROOM (`{kind: "room", channelId}`, founder, 20 Dec 2026, the room
+ *      package, plan 958051ce): the room a pod app draws on its own site
+ *      (the SDK's room handlers) for ONE conversation. The door reads the
+ *      channel as the CALLER (the person's channel visibility rule, the
+ *      key's binding and grant: `canRead` of its `channel:` room); one the
+ *      caller cannot read is 404, nothing logged. It reads in the channel's
+ *      own space and answers only the room's read set
+ *      (`roomFrameReads(channelId)`: every read that names a channel pinned
+ *      to THIS channel, the question, the request and who the viewer is):
+ *      any other op, or a read of another channel, is 403
+ *      `FRAME_READ_UNDECLARED`. A conversation is the room's to read, so the
+ *      Synap-only fence (14) admits it: an app reads the one conversation
+ *      the person opened in it, never another. Same budget, log and floor
+ *      as every frame read.
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -152,6 +170,7 @@ import {
   or,
 } from "@synap/database";
 import {
+  channels,
   frameDrafts,
   frameReadLog,
   projects,
@@ -164,13 +183,18 @@ import {
 } from "@synap/database/schema";
 import {
   BOARD_FRAME_READS,
+  roomFrameReads,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_MERGED_OPS,
   CELL_BRIDGE_PROJECT_REFUSED_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
+  CELL_BRIDGE_SPACE_NARROW_OPS,
+  CELL_BRIDGE_SPACE_NARROW_PARAM,
+  COMMAND_BAR_SLOT,
   FRAME_READ_UNDECLARED,
   FRAME_ROOM_SOURCE,
+  isCellBridgePodLensOp,
   isCellBridgeReadOp,
   isCellBridgeSynapOnlyReadOp,
   isReadDeclared,
@@ -190,15 +214,25 @@ import {
   hydrateUsedWorkspaces,
   listProjectSpaceIds,
 } from "../../utils/project-workspace.js";
+import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
+import { isUuid } from "@synap-core/types/property-render";
 import { stableStringify } from "../../utils/stable-stringify.js";
-import { readActiveRendererBundleSlug } from "../renderers/read-renderer-bundle.js";
+import {
+  readActiveRendererBundleSlug,
+  readDefaultCommandBarCellKey,
+} from "../renderers/read-renderer-bundle.js";
 import {
   runAcrossProjectSpaces,
   readProjectDataKinds,
+  readProjectDataSpaces,
   readProjectGraphSkeleton,
   readProjectWorkGraph,
   readProjectEntitiesCount,
   readProjectEntitiesWindow,
+  readProjectAskAnswer,
+  readProjectFindThings,
+  readProjectMentionables,
+  readProjectSearchRecords,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
 } from "./frame-read-ops.js";
@@ -215,6 +249,7 @@ export type FrameSurface =
   | { kind: "document"; id: string }
   | { kind: "draft"; draftId: string }
   | { kind: "board"; documentId: string }
+  | { kind: "room"; channelId: string }
   | { kind: "proposal"; proposalId: string }
   | { kind: "cell-version"; cellId: string; version: number };
 
@@ -223,6 +258,7 @@ export const FRAME_SURFACE_KINDS = [
   "document",
   "draft",
   "board",
+  "room",
   "proposal",
   "cell-version",
 ] as const;
@@ -273,6 +309,26 @@ export const FRAME_PROJECT_NOT_IN_SPACE = "FRAME_PROJECT_NOT_IN_SPACE" as const;
  */
 export const FRAME_READ_NOT_BY_PROJECT = "FRAME_READ_NOT_BY_PROJECT" as const;
 
+/**
+ * A pod-wide read (`podWide: true`, frame contract 39) the door will not
+ * answer: from any surface but the command bar slot's cell
+ * (`COMMAND_BAR_SLOT`), on an op a host may not stamp pod-wide
+ * (`CELL_BRIDGE_POD_LENS_OPS`), or with a project lens or filter. A key
+ * bound to one space reads no pod-wide floor either (`FRAME_SPACE_FORBIDDEN`,
+ * as any lens it does not reach).
+ */
+export const FRAME_POD_LENS_REFUSED = "FRAME_POD_LENS_REFUSED" as const;
+
+/**
+ * A read narrowed to one space (`space`, frame contract 40,
+ * `CELL_BRIDGE_SPACE_NARROW_OPS`) the door will not answer: a value that is
+ * not a space id, from a surface that is not a cell or a draft, with a
+ * project lens or filter or the pod-wide stamp, or in a host-named space
+ * other than the one it names (400). A space the caller cannot read is
+ * `FRAME_SPACE_FORBIDDEN` (403), as any lens it does not reach.
+ */
+export const FRAME_SPACE_NARROW_REFUSED = "FRAME_SPACE_NARROW_REFUSED" as const;
+
 /** Too many reads by one caller for one surface: 429, try again shortly. */
 export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
 
@@ -304,6 +360,8 @@ function surfaceBudgetKey(surface: FrameSurface): string {
       return `draft:${surface.draftId}`;
     case "board":
       return `board:${surface.documentId}`;
+    case "room":
+      return `room:${surface.channelId}`;
     case "proposal":
       return `proposal:${surface.proposalId}`;
     case "cell-version":
@@ -331,6 +389,8 @@ export class FrameReadError extends Error {
       | typeof FRAME_PROJECT_FILTER_UNSUPPORTED
       | typeof FRAME_PROJECT_NOT_IN_SPACE
       | typeof FRAME_READ_NOT_BY_PROJECT
+      | typeof FRAME_POD_LENS_REFUSED
+      | typeof FRAME_SPACE_NARROW_REFUSED
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN",
     message: string
@@ -345,12 +405,12 @@ interface LoadedSurface {
   key: string;
   /** The space the read runs in. */
   workspaceId: string | null;
-  /** null = declares nothing (answered, for a stored surface). */
+  /** null = declares nothing (answered: a page or a draft). */
   declared: CellBridgeDeclaredReads | null;
   /**
    * What the log says about the declaration when it is not `declared !==
-   * null`: a proposal that declares nothing is checked against an empty
-   * list (it reads nothing) and logged `declared: false`.
+   * null`: a proposal or a cell that declares nothing is checked against
+   * an empty list (it reads nothing) and logged `declared: false`.
    */
   logDeclared?: boolean;
   /**
@@ -359,8 +419,12 @@ interface LoadedSurface {
    * person opted in (`withMyData`).
    */
   reviewNoun?: ReviewCandidate["noun"];
-  /** A cell's resolved row: where it lives and its trust (14). */
-  cellRow?: { workspaceId: string | null; trustLevel: string };
+  /** A cell's resolved row: where it lives, its trust (14) and what it renders. */
+  cellRow?: {
+    workspaceId: string | null;
+    trustLevel: string;
+    contentKind?: string | null;
+  };
 }
 
 /** A cell type as the catalog stores it (what the door and inspect read). */
@@ -372,6 +436,8 @@ export interface ResolvedCellType {
   source: string | null;
   reads: unknown;
   trustLevel: string;
+  /** What the cell renders (`widget_definitions.content_kind`). */
+  contentKind?: string | null;
 }
 
 /**
@@ -393,6 +459,7 @@ export async function resolveCellType(
       source: widgetDefinitions.source,
       reads: widgetDefinitions.reads,
       trustLevel: widgetDefinitions.trustLevel,
+      contentKind: widgetDefinitions.contentKind,
     })
     .from(widgetDefinitions)
     .where(
@@ -416,12 +483,40 @@ async function loadCellSurface(
 ): Promise<LoadedSurface | null> {
   const chosen = await resolveCellType(typeKey, workspaceId);
   if (!chosen) return null;
+  // A cell that declares nothing reads NOTHING (finding e8258461), never
+  // "every op the viewer can": checked against `[]`, logged `declared:
+  // false`. Every cell write stores a declaration (`defineCell`
+  // `readsAsWritten`); a NULL is a row written before that and not yet
+  // backfilled (conversion `d1.surfaces.cell-reads`).
+  const declared = storedDeclaredReads(chosen.reads);
   return {
     key: typeKey,
     workspaceId,
-    declared: storedDeclaredReads(chosen.reads),
-    cellRow: { workspaceId: chosen.workspaceId, trustLevel: chosen.trustLevel },
+    declared: declared ?? [],
+    logDeclared: declared !== null,
+    cellRow: {
+      workspaceId: chosen.workspaceId,
+      trustLevel: chosen.trustLevel,
+      contentKind: chosen.contentKind ?? null,
+    },
   };
+}
+
+/**
+ * Whether a cell is the COMMAND BAR slot's (frame contract 39, the pod-wide
+ * lens): its row renders `command-bar` (a bar a bundle ships or a space
+ * binds), or it is the default pack's `defaults["command-bar"]` cell (a pod
+ * that installed its bundle before `command-bar` was a content kind lists
+ * that cell as a `widget`). One small read of the packs, made only for a
+ * pod-wide read.
+ */
+export async function isCommandBarCell(
+  typeKey: string,
+  row: LoadedSurface["cellRow"]
+): Promise<boolean> {
+  if (!row) return false;
+  if (row.contentKind === COMMAND_BAR_SLOT) return true;
+  return (await readDefaultCommandBarCellKey()) === typeKey;
 }
 
 /**
@@ -509,6 +604,34 @@ async function loadBoardSurface(
     // A board reads in its own space: the app cannot choose another.
     workspaceId: view.workspaceId ?? null,
     declared: BOARD_FRAME_READS,
+  };
+}
+
+/**
+ * The room of `channelId` (15): the channel, read as the CALLER (`canRead`
+ * of its `channel:` room: the person's channel visibility rule, then the
+ * key's binding and grant). Not readable, or no such channel: null (404). It
+ * reads in the channel's own space and declares the room's read set, each
+ * channel read pinned to this channel.
+ */
+async function loadRoomSurface(
+  principal: Principal,
+  channelId: string
+): Promise<LoadedSurface | null> {
+  if (!(await canRead(principal, { room: `channel:${channelId}` }))) {
+    return null;
+  }
+  const [channel] = await db
+    .select({ workspaceId: channels.workspaceId })
+    .from(channels)
+    .where(eq(channels.id, channelId))
+    .limit(1);
+  if (!channel) return null;
+  return {
+    key: channelId,
+    // A room reads in its channel's space: the app cannot choose another.
+    workspaceId: channel.workspaceId ?? null,
+    declared: roomFrameReads(channelId),
   };
 }
 
@@ -776,6 +899,39 @@ export interface CallerProjectSpaces {
   names: ReadonlyMap<string, string>;
 }
 
+/**
+ * The composer's `@` and `#` with no room (the command bar, wave 6f5b924c):
+ * a project lens scopes it like the project's other palette reads. With a
+ * channel, the room scopes it whatever the lens (`chat.mentionables` is
+ * `unaffected`).
+ */
+function isChannelLessMentionables(
+  op: string,
+  params: Record<string, unknown>
+): boolean {
+  return (
+    op === "chat.mentionables" &&
+    !(typeof params.channelId === "string" && params.channelId.length > 0)
+  );
+}
+
+/**
+ * Whether a project lens reads `op` across the project's spaces: per space
+ * (`CELL_BRIDGE_PROJECT_SPACE_OPS`), once over the project
+ * (`CELL_BRIDGE_PROJECT_MERGED_OPS`), or the room-less `chat.mentionables`.
+ * Every other op reads in the host's one space.
+ */
+function readsAcrossProject(
+  op: string,
+  params: Record<string, unknown>
+): boolean {
+  return (
+    (CELL_BRIDGE_PROJECT_SPACE_OPS as ReadonlySet<string>).has(op) ||
+    (CELL_BRIDGE_PROJECT_MERGED_OPS as ReadonlySet<string>).has(op) ||
+    isChannelLessMentionables(op, params)
+  );
+}
+
 const projectSpacesMemo = shortMemo<CallerProjectSpaces | null>(
   PROJECT_SPACES_MEMO_MS,
   1_000
@@ -885,6 +1041,14 @@ export async function frameRead(
      */
     projectFilter?: string | null;
     /**
+     * The host's POD-WIDE lens (frame contract 39): the viewer's whole floor
+     * instead of the page's space, stamped by the command bar's host on
+     * `find.things` or `search.records` only (`CELL_BRIDGE_POD_LENS_OPS`).
+     * Only `true` counts; refused for any other surface or op, and with a
+     * project lens or filter (`FRAME_POD_LENS_REFUSED`).
+     */
+    podWide?: boolean;
+    /**
      * A review surface only (a proposal, a cell version): the viewer chose
      * "Run with my data" (only `true` counts, and only from a person). Without
      * it a review frame reads no real row.
@@ -950,6 +1114,33 @@ export async function frameRead(
       );
     }
   }
+  // The pod-wide lens (frame contract 39): the command bar's host may stamp
+  // it on the two searches, for its cell alone. Judged by shape here; the
+  // cell itself once loaded, below.
+  const podWide = input.podWide === true;
+  if (podWide) {
+    if (input.surface.kind !== "cell") {
+      throw new FrameReadError(
+        403,
+        FRAME_POD_LENS_REFUSED,
+        "Only the command bar reads pod-wide."
+      );
+    }
+    if (input.projectId || projectFilter) {
+      throw new FrameReadError(
+        400,
+        FRAME_POD_LENS_REFUSED,
+        "A pod-wide read and a project lens or filter cannot be given together."
+      );
+    }
+    if (!isCellBridgePodLensOp(op)) {
+      throw new FrameReadError(
+        400,
+        FRAME_POD_LENS_REFUSED,
+        `"${op}" is not read pod-wide: only the find and the record search are.`
+      );
+    }
+  }
   // An op whose records carry no project (frame contract 33): on a project,
   // lens or filter, the pod cannot narrow it, and the whole floor under a
   // project's heading would be wrong. Refused, never answered unnarrowed.
@@ -991,6 +1182,10 @@ export async function frameRead(
         "This board is in a space this caller cannot read."
       );
     }
+  } else if (input.surface.kind === "room") {
+    // A room is judged as the caller when it is loaded (the channel's rule,
+    // the key's binding and grant): one it cannot read is not found.
+    surface = await loadRoomSurface(principal, input.surface.channelId);
   } else if (
     input.surface.kind === "proposal" ||
     input.surface.kind === "cell-version"
@@ -1010,7 +1205,9 @@ export async function frameRead(
       : null;
   } else {
     // A cell or a draft reads in the host's lens, which the caller must read.
-    const lens = input.workspaceId ?? null;
+    // Pod-wide: the viewer's whole floor (a key bound to one space does not
+    // reach it, `keyBindingReaches`).
+    const lens = podWide ? null : (input.workspaceId ?? null);
     if (!(await callerReadsLens(principal, lens))) {
       throw new FrameReadError(
         403,
@@ -1020,11 +1217,7 @@ export async function frameRead(
     }
     // A project lens: the space ops read across the project's spaces the
     // caller reads. A project the caller cannot see reads nothing.
-    if (
-      input.projectId &&
-      (CELL_BRIDGE_PROJECT_SPACE_OPS.has(op) ||
-        CELL_BRIDGE_PROJECT_MERGED_OPS.has(op))
-    ) {
+    if (input.projectId && readsAcrossProject(op, params)) {
       projectSpaces = await callerProjectSpaces(principal, input.projectId);
       if (!projectSpaces) {
         throw new FrameReadError(
@@ -1065,7 +1258,28 @@ export async function frameRead(
       }
     }
     if (input.surface.kind === "cell") {
-      surface = await loadCellSurface(input.surface.typeKey, lens);
+      // Pod-wide, the cell is still the one the page's space resolves (a bar
+      // a space binds is that space's row), when the caller reads that
+      // space; its read then runs with no space.
+      const cellLens =
+        podWide &&
+        input.workspaceId &&
+        (await callerReadsLens(principal, input.workspaceId))
+          ? input.workspaceId
+          : lens;
+      surface = await loadCellSurface(input.surface.typeKey, cellLens);
+      if (surface && podWide) {
+        // Pod-wide is the command bar slot's alone: any other cell is
+        // refused, whatever it declares.
+        if (!(await isCommandBarCell(input.surface.typeKey, surface.cellRow))) {
+          throw new FrameReadError(
+            403,
+            FRAME_POD_LENS_REFUSED,
+            "Only the command bar reads pod-wide: this cell is not the command bar."
+          );
+        }
+        surface = { ...surface, workspaceId: null };
+      }
     } else {
       const draft = await loadDraftSurface(userId, input.surface.draftId, lens);
       notYours = !draft.mine;
@@ -1076,9 +1290,20 @@ export async function frameRead(
     throw new FrameReadError(
       404,
       "FRAME_SURFACE_NOT_FOUND",
-      "Nothing to read for: this cell, page, board, proposal or cell version was not found."
+      "Nothing to read for: this cell, page, board, room, proposal or cell version was not found."
     );
   }
+
+  // A read narrowed to one space (frame contract 40): from a pod-wide lens
+  // (or the host's own space), to a space the CALLER reads. Judged before
+  // anything is logged as answered: a refusal reads no row.
+  const narrowSpace = await spaceNarrowOf(op, params, {
+    surfaceKind: input.surface.kind,
+    lens: surface.workspaceId,
+    projectId: input.projectId ?? null,
+    projectFilter,
+    principal,
+  });
 
   const declared = surface.logDeclared ?? surface.declared !== null;
   const inDeclaration =
@@ -1089,11 +1314,13 @@ export async function frameRead(
   const optedIn = reviewNoun !== undefined && input.withMyData === true;
   const notAPerson = optedIn && !personMayOptIn(ctx);
   const sampleOnly = reviewNoun !== undefined && !optedIn;
-  // A conversation is read only by Synap's own bundle or the person's own
-  // draft (14), whatever the surface declares.
+  // A conversation is read only by Synap's own bundle, the person's own
+  // draft (14) or an app's room of that one conversation (15, its reads
+  // pinned to its channel), whatever the surface declares.
   const synapOnlyRefused =
     isCellBridgeSynapOnlyReadOp(op) &&
     input.surface.kind !== "draft" &&
+    input.surface.kind !== "room" &&
     !(
       input.surface.kind === "cell" &&
       (await isSynapBundleCell(input.surface.typeKey, surface.cellRow))
@@ -1111,7 +1338,8 @@ export async function frameRead(
   const load = sanitizeFrameReadLoad(input.loadId, input.depth);
   await db.insert(frameReadLog).values({
     userId,
-    workspaceId: surface.workspaceId,
+    // A read narrowed to one space is logged in that space.
+    workspaceId: narrowSpace ?? surface.workspaceId,
     // A project filter is logged in the same column (its `spacesRead` stays
     // null: one space, narrowed, not read across the project).
     projectId:
@@ -1124,9 +1352,12 @@ export async function frameRead(
     surfaceKind: input.surface.kind,
     surfaceKey: surface.key,
     op,
-    paramsHash: frameParamsHash(
-      projectFilter ? { ...params, "~projectFilter": projectFilter } : params
-    ),
+    // A host-stamped narrowing or widening is part of what was read.
+    paramsHash: frameParamsHash({
+      ...params,
+      ...(projectFilter ? { "~projectFilter": projectFilter } : {}),
+      ...(podWide ? { "~podWide": true } : {}),
+    }),
     allowed,
     declared,
     loadId: load.loadId,
@@ -1176,18 +1407,82 @@ export async function frameRead(
   if (
     projectSpaces &&
     input.projectId &&
-    CELL_BRIDGE_PROJECT_MERGED_OPS.has(op)
+    (CELL_BRIDGE_PROJECT_MERGED_OPS.has(op) ||
+      isChannelLessMentionables(op, params))
   ) {
-    if (op === "data.kinds") return readProjectDataKinds(ctx, input.projectId);
+    // A key bound to a space or granted some reads the project's spaces it
+    // reads, never the person's whole floor narrowed to the project.
+    const limited = Boolean(principal.key) || principal.grant != null;
+    const inSpaces = limited ? projectSpaces.ids : undefined;
+    // The command bar's reads on a project's page (wave 6f5b924c): the
+    // project's scope, read once, in the op's own shape.
+    if (op === "find.things") {
+      // The runnables and skills are a space's: the page's, or on a project
+      // with no home space the first of its spaces the caller reads, never
+      // the caller's whole floor (as `ask.answer` for a limited caller).
+      const lens = surface.workspaceId ?? projectSpaces.ids[0] ?? null;
+      if (!lens) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "You read none of this project's spaces."
+        );
+      }
+      return readProjectFindThings(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        lens,
+        params
+      );
+    }
+    if (op === "search.records") {
+      return readProjectSearchRecords(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        params
+      );
+    }
+    if (op === "ask.answer") {
+      // A person asks on their own floor; a limited caller in the page's
+      // space (one it reads), never its person's whole floor.
+      const lens = limited
+        ? (surface.workspaceId ?? projectSpaces.ids[0] ?? null)
+        : null;
+      if (limited && !lens) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "You cannot read this project."
+        );
+      }
+      return readProjectAskAnswer(ctx, input.projectId, lens, params);
+    }
+    if (op === "chat.mentionables") {
+      return readProjectMentionables(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        params
+      );
+    }
+    if (op === "data.kinds") {
+      return readProjectDataKinds(ctx, input.projectId, inSpaces);
+    }
+    if (op === "data.spaces") {
+      // The bubbles ARE the project's spaces: always the ones the caller reads.
+      return readProjectDataSpaces(ctx, input.projectId, projectSpaces.ids);
+    }
     if (op === "graph.skeleton") {
-      // A key bound to a space or granted some reads the project's spaces it
-      // reads, never the person's whole floor narrowed to the project.
-      const limited = Boolean(principal.key) || principal.grant != null;
       return readProjectGraphSkeleton(
         ctx,
         input.projectId,
         params,
-        limited ? projectSpaces.ids : undefined,
+        inSpaces,
         await placedWholeGraphFor(op, input.surface)
       );
     }
@@ -1212,9 +1507,104 @@ export async function frameRead(
       projectSpaces.names
     );
   }
-  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter, {
-    placedWholeGraph: await placedWholeGraphFor(op, input.surface),
-  });
+  return runFrameReadOp(
+    ctx,
+    op,
+    params,
+    narrowSpace ?? surface.workspaceId,
+    projectFilter,
+    {
+      placedWholeGraph: await placedWholeGraphFor(op, input.surface),
+      ...(op === "data.spaces" && !surface.workspaceId
+        ? await callerSpacesOf(principal)
+        : {}),
+    }
+  );
+}
+
+/**
+ * The space a read of `CELL_BRIDGE_SPACE_NARROW_OPS` is narrowed to (its
+ * `space` param, frame contract 40), or null when it names none. Refused
+ * (`FRAME_SPACE_NARROW_REFUSED`) for a value that is not a space id, a
+ * surface that is not a cell or a draft, a project lens or filter, the
+ * pod-wide stamp, or a host-named space other than the one named; a space
+ * the CALLER does not read (the key's binding and grant, then the person's
+ * membership) is `FRAME_SPACE_FORBIDDEN`. A narrowing only: never another
+ * lens than one the caller reads.
+ */
+async function spaceNarrowOf(
+  op: string,
+  params: Record<string, unknown>,
+  at: {
+    surfaceKind: FrameSurface["kind"];
+    lens: string | null;
+    projectId: string | null;
+    projectFilter: string | null;
+    principal: Principal;
+  }
+): Promise<string | null> {
+  const raw = params[CELL_BRIDGE_SPACE_NARROW_PARAM];
+  if (raw === undefined || raw === null) return null;
+  if (!(CELL_BRIDGE_SPACE_NARROW_OPS as ReadonlySet<string>).has(op))
+    return null;
+  if (typeof raw !== "string" || !isUuid(raw)) {
+    throw new FrameReadError(
+      400,
+      FRAME_SPACE_NARROW_REFUSED,
+      `"${op}": \`space\` names a space by its id.`
+    );
+  }
+  if (at.surfaceKind !== "cell" && at.surfaceKind !== "draft") {
+    throw new FrameReadError(
+      400,
+      FRAME_SPACE_NARROW_REFUSED,
+      "Only a cell or a draft narrows a read to one space."
+    );
+  }
+  // (The pod-wide stamp never reaches here: the door refuses it for every op
+  // but the command bar's two searches, which do not narrow.)
+  if (at.projectId || at.projectFilter) {
+    throw new FrameReadError(
+      400,
+      FRAME_SPACE_NARROW_REFUSED,
+      "A read narrowed to one space takes no project lens or filter."
+    );
+  }
+  if (at.lens && at.lens !== raw) {
+    throw new FrameReadError(
+      400,
+      FRAME_SPACE_NARROW_REFUSED,
+      "This frame reads in another space: it narrows only to its own."
+    );
+  }
+  if (!(await callerReadsLens(at.principal, raw))) {
+    throw new FrameReadError(
+      403,
+      "FRAME_SPACE_FORBIDDEN",
+      "You cannot read this space."
+    );
+  }
+  return raw;
+}
+
+/**
+ * `data.spaces` read pod-wide by a caller whose key is granted some spaces
+ * (frame contract 40): the spaces the person reads that the CALLER reads
+ * (`callerReadsLens`, one check per space), so the bubbles are never wider
+ * than the caller's single-space reads; pod-wide things are left out. A
+ * person's own session (no key, no grant): the whole floor, nothing passed.
+ * A key bound to one space never gets here pod-wide (it reads no pod-wide
+ * lens, `keyBindingReaches`).
+ */
+async function callerSpacesOf(
+  principal: Principal
+): Promise<{ inSpaces?: string[] }> {
+  if (!principal.key && principal.grant == null) return {};
+  const ids = await getUserWorkspaceIds(principal.userId);
+  const reads = await Promise.all(
+    ids.map((id) => callerReadsLens(principal, id))
+  );
+  return { inSpaces: ids.filter((_, i) => reads[i]) };
 }
 
 /**

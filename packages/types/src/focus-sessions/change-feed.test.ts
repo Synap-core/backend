@@ -29,6 +29,7 @@ describe("the change feed's one wake rule (plan 07f8a997 W1)", () => {
         "pr_merged",
         "proposal_decided",
         "session_message",
+        "session_woken",
         "signal_raised",
         "status_moved",
       ].sort()
@@ -45,6 +46,7 @@ describe("the change feed's one wake rule (plan 07f8a997 W1)", () => {
       "checks_finished",
       "blocker_ended",
       "signal_raised",
+      "session_woken",
     ]) {
       expect(isWakeWorthy({ kind }, me)).toBe(true);
       expect(isWakeWorthy({ kind })).toBe(true);

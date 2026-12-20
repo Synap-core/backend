@@ -15,11 +15,22 @@
  *     pod admin's signed-in session, which holds no token in its page, asks
  *     tRPC `realtime.presenceTicket` and connects with it. The socket hears
  *     its person's OWN `user:<id>` room (needs-you changes: `notification:new`,
- *     `focus_session:updated`, a pod-wide `proposal:reviewed`) and nothing
- *     else: a handshake naming a workspace or a view is refused BEFORE the
- *     ticket is claimed, and every `join-room` is refused. It is held to the
+ *     `focus_session:updated`, a pod-wide `proposal:reviewed`), and the room
+ *     of a CHANNEL it asks with `join-room` when the room gate admits it (its
+ *     readers only: pod admin relays the room its page shows into the room
+ *     cell's frame, frame contract 46). Nothing else: a handshake naming a
+ *     workspace or a view is refused BEFORE the ticket is claimed, and a
+ *     `join-room` of any other room is refused. It is held to the
  *     Kratos session the ticket recorded (the ticket sweep, `ticket-sockets.ts`),
  *     not re-proven by the presence sweep (the ticket is single use).
+ *   • `userId` + a pod APP's presence ticket (0552, the room package): its
+ *     server asked `POST /api/hub/realtime/presence-ticket {channelId}` with
+ *     the connection's key. The socket hears ONE channel's room
+ *     (`channel:<id>`), joined at the handshake when the door admits it AS
+ *     THAT KEY (the person's channel rule, the key's binding and live grant),
+ *     and nothing else: not its person's own `user:` room, no handshake
+ *     workspace or view room, no other `join-room`. It is held to the
+ *     connection key (the ticket sweep, as a room ticket's socket).
  * A room ticket (`synap_rt_…`) is refused here: it opens one `/yjs` room.
  */
 import {
@@ -28,7 +39,12 @@ import {
 } from "@synap/database/realtime-room-tickets";
 import { validateRealtimeApiKey } from "./api-key-auth.js";
 import { verifyHandshakeUser } from "./session-auth.js";
-import { canPrincipalJoinRoom, type RealtimePrincipal } from "./room-authz.js";
+import {
+  appTicketRoom,
+  canPrincipalJoinRoom,
+  type AppPresenceGrant,
+  type RealtimePrincipal,
+} from "./room-authz.js";
 import { firstDeniedHandshakeRoom, handshakeRooms } from "./presence-rooms.js";
 
 export type PresencePrincipal = RealtimePrincipal & {
@@ -44,6 +60,8 @@ export type PresenceAdmission =
       deviceId?: string;
       /** A presence ticket's socket: held to this Kratos session. */
       sessionTicket?: SessionTicketHolder;
+      /** A pod app's presence ticket's socket (0552): held to this key. */
+      appTicket?: AppPresenceGrant;
     }
   | { ok: false; error: string };
 
@@ -58,6 +76,7 @@ export async function admitPresenceHandshake(
   let principal: PresencePrincipal;
   let deviceId: string | undefined;
   let sessionTicket: SessionTicketHolder | undefined;
+  let appTicket: AppPresenceGrant | undefined;
   if (apiKey) {
     const validated = await validateRealtimeApiKey(apiKey);
     if (!validated) {
@@ -91,9 +110,17 @@ export async function admitPresenceHandshake(
       return { ok: false, error: identity.error };
     }
     sessionTicket = identity.presenceTicket;
-    principal = sessionTicket
-      ? { kind: "user", userId: identity.userId, selfRoomOnly: true }
-      : { kind: "user", userId: identity.userId };
+    appTicket = identity.appPresenceTicket;
+    principal = appTicket
+      ? {
+          kind: "user",
+          userId: identity.userId,
+          selfRoomOnly: true,
+          appTicket,
+        }
+      : sessionTicket
+        ? { kind: "user", userId: identity.userId, selfRoomOnly: true }
+        : { kind: "user", userId: identity.userId };
     deviceId = identity.deviceId;
   } else {
     console.error(
@@ -109,24 +136,48 @@ export async function admitPresenceHandshake(
     console.error(`[Presence] ${principal.userId} may not join ${denied}`);
     return { ok: false, error: "Realtime auth: room access denied" };
   }
+  // A pod app's ticket opens its one channel: the socket is refused unless
+  // the door admits it there as its key, so it never sits connected deaf.
+  if (
+    appTicket &&
+    !(await canPrincipalJoinRoom(appTicketRoom(appTicket), principal))
+  ) {
+    console.error(
+      `[Presence] ${principal.userId} may not join ${appTicketRoom(appTicket)} (app ticket)`
+    );
+    return { ok: false, error: "Realtime auth: room access denied" };
+  }
 
   return {
     ok: true,
     principal,
     ...(deviceId ? { deviceId } : {}),
     ...(sessionTicket ? { sessionTicket } : {}),
+    ...(appTicket ? { appTicket } : {}),
   };
 }
 
 /**
- * May this socket `join-room` `roomId`? A presence ticket's: never (it is
- * already in its own room, the only one the room gate would admit it to:
- * `room-authz.ts` holds that rule for every caller).
+ * The rooms a `/presence` socket joins unasked, beside its handshake rooms:
+ * its person's own `user:<id>` room (needs-you, every conversation's
+ * durable events), or for a pod app's presence ticket (0552) its ONE channel's
+ * room instead, which the handshake already admitted.
+ */
+export function selfRoomsOf(principal: RealtimePrincipal): string[] {
+  if (principal.kind === "user" && principal.appTicket) {
+    return [appTicketRoom(principal.appTicket)];
+  }
+  return [`user:${principal.userId}`];
+}
+
+/**
+ * May this socket `join-room` `roomId`? The room gate decides for every
+ * principal; for a presence ticket's it admits only a channel's room the
+ * person may read (`room-authz.ts` holds that rule for every caller).
  */
 export async function mayJoinPresenceRoom(
   roomId: string,
   principal: RealtimePrincipal
 ): Promise<boolean> {
-  if (principal.kind === "user" && principal.selfRoomOnly) return false;
   return canPrincipalJoinRoom(roomId, principal);
 }

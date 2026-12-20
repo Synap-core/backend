@@ -13,13 +13,13 @@
  *    the daily ceiling reads (rules out stamping the telemetry flag).
  */
 import { describe, it, expect, vi } from "vitest";
-import { BaseRepository } from "../base-repository.js";
+import { BaseRepository, type EchoReceipt } from "../base-repository.js";
 import type { EventRepository } from "../event-repository.js";
 import { runWithActingAgent } from "../../utils/request-write-context.js";
 
 class Echo extends BaseRepository<{ id: string }, never, never> {
-  emit(id: string) {
-    return this.emitCompleted("create", { id }, "owner-1");
+  emit(id: string, echo?: EchoReceipt, data: Record<string, unknown> = {}) {
+    return this.emitCompleted("create", { id, ...data }, "owner-1", echo);
   }
   create(): never {
     throw new Error("unused");
@@ -65,5 +65,52 @@ describe("BaseRepository echo attribution", () => {
     });
     expect(appended(append).agentUserId).toBeUndefined();
     expect(appended(append).isAgent).toBeUndefined();
+  });
+
+  // Durable events E-gamma: a door that OWES the fact hands its receipt, and
+  // the echo becomes the fact's ONE row, so it carries what the door's audit
+  // row carried (which is then no longer written).
+  it("a door's receipt: the owed id and time, and the governance columns", async () => {
+    const { repo, append } = echoRepo();
+    const at = new Date("2026-12-18T10:00:00Z");
+    await repo.emit(
+      "subject-1",
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        at,
+        workspaceId: "ws-1",
+        sessionId: "22222222-2222-4222-8222-222222222222",
+        agentUserId: "agent-2",
+        proposalId: "33333333-3333-4333-8333-333333333333",
+        isAgent: true,
+        data: { profileSlug: "note", title: "from the door", global: false },
+      },
+      { title: "from the row" }
+    );
+    expect(appended(append)).toMatchObject({
+      id: "11111111-1111-4111-8111-111111111111",
+      timestamp: at,
+      workspaceId: "ws-1",
+      sessionId: "22222222-2222-4222-8222-222222222222",
+      agentUserId: "agent-2",
+      proposalId: "33333333-3333-4333-8333-333333333333",
+      isAgent: true,
+    });
+    // The door's keys ride along; the record's own fields win.
+    expect(appended(append).data).toMatchObject({
+      profileSlug: "note",
+      global: false,
+      title: "from the row",
+    });
+  });
+
+  it("a receipt naming no governance claims none (rules out stamping isAgent)", async () => {
+    const { repo, append } = echoRepo();
+    await repo.emit("subject-1", {
+      id: "11111111-1111-4111-8111-111111111111",
+      at: new Date(),
+    });
+    expect(appended(append).isAgent).toBeUndefined();
+    expect(appended(append).proposalId).toBeUndefined();
   });
 });

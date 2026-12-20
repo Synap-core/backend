@@ -136,6 +136,31 @@ describe("runImportCorpusJob — the run session hears about the run", () => {
     );
   });
 
+  it("the job's output says the run was deduplicated, for the poller (finding 55b4b295)", async () => {
+    const dedup = await runImportCorpusJob(
+      payload(),
+      { jobId: JOB },
+      {
+        notice: vi.fn(async () => {}),
+        analyze: async () => ({
+          proposalId: "prop-1",
+          deduplicated: true,
+          sessionId: SESSION,
+        }),
+      }
+    );
+    expect(dedup).toMatchObject({ proposalId: "prop-1", deduplicated: true });
+    const filed = await runImportCorpusJob(
+      payload(),
+      { jobId: JOB },
+      {
+        notice: vi.fn(async () => {}),
+        analyze: async () => ({ proposalId: "prop-2", sessionId: SESSION }),
+      }
+    );
+    expect(filed).not.toHaveProperty("deduplicated");
+  });
+
   it("a re-run deduplicated onto ANOTHER run's proposal closes, naming that run", async () => {
     const closeRun = vi.fn(async () => {});
     await runImportCorpusJob(

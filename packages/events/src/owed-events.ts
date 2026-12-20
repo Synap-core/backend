@@ -19,9 +19,12 @@
  * claim, backoff and parking are the one outbox engine's
  * (`@synap/database` services/outbox/engine.ts).
  *
- * THE CATALOG: the type (`<subjectType>.<action>.completed`) is checked
- * against the fact catalog (`OperationalEventTypes`). An uncatalogued type is
- * logged, NOT refused yet: the door refuses it from plan step P2b.
+ * THE CATALOG (plan step P2b): the type (`<subjectType>.<action>.completed`)
+ * must be in the fact catalog (`OperationalEventTypes`). An uncatalogued type
+ * is REFUSED before anything is written ({@link uncataloguedFactRefusal}
+ * names it and how to catalogue it). Every owe site in the source passes a
+ * catalogued literal or constant: the tripwire `emitted-types-catalogued`
+ * proves it at build time, so the refusal is the run-time floor of that proof.
  *
  * SHADOW (plan E2): a door whose older fire-and-forget emit still runs owes
  * its fact with `delivery: "shadow"`. The owed fan-out then reaches the
@@ -45,7 +48,12 @@
  * owed in its write's transaction like any fact, its delivery appends the ONE
  * `events` row, retried, and reaches NO reactor. The message facts
  * (`message.received` / `message.sent`) are owed by @synap/database's
- * message writers through `MESSAGE_FACT_DOOR` below, registered at load.
+ * message writers through `MESSAGE_FACT_DOOR` below, and a Wait's history
+ * (`wait.*`) by the Wait door through `WAIT_FACT_DOOR`, both registered at
+ * load. ONE exception, named: a message fact also reaches the search-index
+ * reactor ALONE, as its message's `channel_message` created, so a room
+ * message is findable whichever writer landed it
+ * ({@link messageFactSearchIndexing}, finding ff0173a7).
  *
  * SIGNAL (plan decision E2): a `projection-signal` (sync progress) is owed
  * `delivery: "signal"`: no `events` row, the fan-out only, MERGED per subject
@@ -54,6 +62,14 @@
  * end, carrying the latest payload (`foldEventOutboxSignal`), so the final
  * state is never dropped. Signal rows take their own order lane
  * (`signal:<subject>`): a held trailing row never holds the subject's facts.
+ *
+ * OBSERVATIONS (plan c9b5b7ac D5a, founder 18 Dec 2026): a fact reported
+ * from outside through the observation door (`dev.*`, `ci.*`) is an open
+ * family, one type per fact, so the catalog holds it as a FAMILY entry
+ * (`dev.*`) and the door takes any type under a catalogued family
+ * ({@link isObservationFactType}). Its fan-out reaches ONLY the reactors
+ * that opt in (`Reactor.observations`, side-effects.ts): search, webhooks
+ * and the generic trigger hop never hear what a key merely reported.
  *
  * THE CATALOG DECIDES THE MODE: a `reach: "log"` type is owed `log`, a
  * `projection-signal` is owed `signal`, and a fan-out fact is owed `full` (or
@@ -84,17 +100,25 @@ import {
   insertEventOutbox,
   isUniqueViolation,
   listDueOwedEvents,
+  listFreshOwedEvents,
   orderOwedEvents,
   owedEventLogged,
   pruneOwedEvents,
   registerMessageFactDoor,
+  registerWaitFactDoor,
   settleOwedEvent,
   type EventOutboxRow,
   type MessageFactDoor,
+  type OwedEventColumns,
   type OwedEventPayload,
+  type WaitFactDoor,
 } from "@synap/database";
 import { createLogger, EVENT_SOURCES } from "@synap-core/core";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
+import {
+  WAIT_EVENT_SUBJECT_TYPE,
+  WAIT_EVENT_TYPES,
+} from "@synap-core/types/waits";
 import { randomUUID } from "node:crypto";
 import { OperationalEventTypes } from "./event-types.js";
 import { getReactors } from "./reactors.js";
@@ -104,6 +128,9 @@ const logger = createLogger({ module: "owed-events" });
 
 /** The reactor that hands an event to the automation matcher. */
 export const AUTOMATION_MATCHER_REACTOR_ID = "automation-trigger-match";
+
+/** The reactor that indexes a subject for search (side-effects.ts). */
+export const SEARCH_INDEX_REACTOR_ID = "search-index";
 
 /** One fact a door owes. */
 export interface OwedFact {
@@ -147,6 +174,21 @@ export interface OwedFact {
    * Absent = the whole subject.
    */
   signalPart?: string | null;
+  /**
+   * The `events` row's first-class columns beyond the fact's own: an agent
+   * run's telemetry and its request chain (`POST /agent-runs`). Stored on the
+   * owed row, so the ONE row its delivery appends carries them.
+   */
+  columns?: OwedEventColumns;
+  /** An observation's producer context (`OwedEventPayload`): the observation door only. */
+  grant?: OwedEventPayload["grant"];
+  triggerProducerUserId?: string | null;
+  waitRef?: string | null;
+  /**
+   * The space the fan-out routes on when it is not the fact's own
+   * (`OwedEventPayload.routeWorkspaceId`): never the read floor.
+   */
+  routeWorkspaceId?: string | null;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -182,11 +224,38 @@ const CATALOGUED: ReadonlySet<string> = new Set(
     (e) => e.type
   )
 );
-const warnedUncatalogued = new Set<string>();
 
-/** Is this type in the fact catalog? (Not refused yet when it is not: P2b.) */
+/**
+ * The catalogued observation FAMILIES, as prefixes (`dev.`, `ci.`): every
+ * entry whose source is the observation door and whose type ends `.*`.
+ * Derived from the catalog, never listed.
+ */
+const OBSERVATION_FAMILIES: readonly string[] = Object.values(
+  OperationalEventTypes as Record<string, { type: string; source: string }>
+)
+  .filter((e) => e.source.startsWith("observation:") && e.type.endsWith(".*"))
+  .map((e) => e.type.slice(0, -1));
+
+/** Is this type one fact of a catalogued observation family (`dev.pr_merged`)? */
+export function isObservationFactType(type: string): boolean {
+  return OBSERVATION_FAMILIES.some(
+    (prefix) => type.length > prefix.length && type.startsWith(prefix)
+  );
+}
+
+/** Is this type in the fact catalog? (An owe of one that is not is refused: P2b.) */
 function isCataloguedFactType(type: string): boolean {
-  return CATALOGUED.has(type);
+  return CATALOGUED.has(type) || isObservationFactType(type);
+}
+
+/**
+ * Why the door refuses an uncatalogued type (P2b), or null: names the type
+ * and how to catalogue it. The fact and its catalog entry ship together.
+ */
+export function uncataloguedFactRefusal(type: string): string | null {
+  return isCataloguedFactType(type)
+    ? null
+    : `"${type}" is not in the fact catalog. Catalogue it before owing it: add its entry to OperationalEventTypes (packages/events/src/event-types.ts; a logged-only type in logged-event-types.ts) with its subject, payload schema, class and reach. See system/synap/backbone.`;
 }
 
 /** The delivery the catalog binds a type to, or null (a fan-out fact: full or shadow). */
@@ -209,7 +278,7 @@ const CATALOG_DELIVERY: ReadonlyMap<string, "log" | "signal"> = new Map(
  * Why a fact may not be owed with this delivery, or null. The catalog
  * decides: a `reach: "log"` type is owed `log`, a projection signal
  * `signal`, a fan-out fact `full` or `shadow`. An uncatalogued type is not
- * judged (it is refused whole from P2b).
+ * judged here: the door refuses it whole first ({@link uncataloguedFactRefusal}).
  */
 export function deliveryMismatch(
   type: string,
@@ -249,6 +318,8 @@ export async function oweEvents(
 ): Promise<OwedEvent[]> {
   if (facts.length === 0) return [];
   for (const fact of facts) {
+    const uncatalogued = uncataloguedFactRefusal(owedEventType(fact));
+    if (uncatalogued) throw new Error(`oweEvent refused: ${uncatalogued}`);
     const mismatch = deliveryMismatch(owedEventType(fact), fact.delivery);
     if (mismatch) throw new Error(`oweEvent refused: ${mismatch}`);
     if (fact.delivery === "signal" && fact.dedupeKey) {
@@ -272,13 +343,6 @@ export async function oweEvents(
             dedupeKey: `signal:${type}:${fact.subjectId}${fact.signalPart ? `:${fact.signalPart}` : ""}:${signalMinute(createdAt).minute}`,
           }
         : null;
-    if (!isCataloguedFactType(type) && !warnedUncatalogued.has(type)) {
-      warnedUncatalogued.add(type);
-      logger.warn(
-        { type },
-        "owed an event type the fact catalog does not declare (refused from plan step P2b)"
-      );
-    }
     return {
       id: fact.id ?? randomUUID(),
       type,
@@ -296,8 +360,18 @@ export async function oweEvents(
         source: fact.source ?? null,
         delivery: fact.delivery,
         ...(fact.origin ? { origin: fact.origin } : {}),
+        ...(fact.columns ? { columns: fact.columns } : {}),
         ...(isProbeWriteContext() ? { probe: true } : {}),
         ...(isInsideAutomationRun() ? { automationRun: true } : {}),
+        ...(fact.grant ? { grant: fact.grant } : {}),
+        ...(fact.triggerProducerUserId
+          ? { triggerProducerUserId: fact.triggerProducerUserId }
+          : {}),
+        ...(fact.waitRef ? { waitRef: fact.waitRef } : {}),
+        ...(fact.routeWorkspaceId &&
+        fact.routeWorkspaceId !== (fact.workspaceId ?? null)
+          ? { routeWorkspaceId: fact.routeWorkspaceId }
+          : {}),
       },
       userId: fact.userId,
       workspaceId: fact.workspaceId ?? null,
@@ -391,7 +465,9 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     action: p.action,
     subjectId: p.subjectId,
     userId: row.userId,
-    workspaceId: row.workspaceId,
+    // The fan-out's route: the fact's own space, unless it routes elsewhere
+    // (an owner-only record written from a lens, `routeWorkspaceId`).
+    workspaceId: p.routeWorkspaceId ?? row.workspaceId,
     sessionId: p.sessionId ?? null,
     data: p.data,
     // The fact's id, top-level (never in `data`): the matcher's fingerprint.
@@ -402,18 +478,98 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     owedDelivery: p.delivery,
     ...(row.cause ? { cause: row.cause } : {}),
     ...(p.origin ? { origin: p.origin } : {}),
+    // An observation: only the reactors that opt in hear it, with what its
+    // row recorded about its producer (never the ambient request).
+    ...(isObservationFactType(row.type)
+      ? {
+          observationType: row.type,
+          observationContext: {
+            agentUserId: p.agentUserId ?? null,
+            triggerProducerUserId: p.triggerProducerUserId ?? null,
+            grant: p.grant ?? null,
+            waitRef: p.waitRef ?? null,
+          },
+        }
+      : {}),
+  };
+}
+
+/** The facts a message writer owes (`MESSAGE_FACT_DOOR`), catalogued `reach: "log"`. */
+const MESSAGE_FACT_TYPES: ReadonlySet<string> = new Set([
+  "message.sent",
+  "message.received",
+]);
+
+/**
+ * The message a logged MESSAGE fact is about, when it should be indexed for
+ * search (finding ff0173a7): `message.sent` / `message.received` with a
+ * message id. The message writers that owe their fact here
+ * (`post-message.ts`, `insertChannelMessage`, `persistAssistantReply`, the
+ * hub-protocol channel and thread doors...) emit nothing else, and a log
+ * fact reaches no reactor, so their messages were never indexed: room
+ * search found nothing. `null`: any other log fact, or a message fact with
+ * no message id (reaches nothing, as before).
+ */
+export function messageFactSearchIndexing(row: EventOutboxRow): string | null {
+  if (!MESSAGE_FACT_TYPES.has(row.type)) return null;
+  const messageId = row.payload.data?.messageId;
+  return typeof messageId === "string" && messageId.length > 0
+    ? messageId
+    : null;
+}
+
+/**
+ * What a delivery fans out: the fact itself, or for a logged message fact
+ * its message's search indexing ({@link messageIndexingSideEffect}).
+ */
+function owedFanOut(row: EventOutboxRow): SideEffectPayload {
+  const messageId =
+    row.payload.delivery === "log" ? messageFactSearchIndexing(row) : null;
+  return messageId
+    ? messageIndexingSideEffect(row, messageId)
+    : owedSideEffect(row);
+}
+
+/**
+ * What the search-index reactor (and no other) is handed for a logged
+ * message fact: the message's `channel_message` created, the subject the
+ * user turn's fact and the edit and delete facts already index by. Its job
+ * is keyed on the fact (a redelivery enqueues nothing new); a failed enqueue
+ * leaves the row owed and the sweeper retries it.
+ */
+function messageIndexingSideEffect(
+  row: EventOutboxRow,
+  messageId: string
+): SideEffectPayload {
+  return {
+    subjectType: "channel_message",
+    action: "created",
+    subjectId: messageId,
+    userId: row.userId,
+    workspaceId: row.workspaceId,
+    data: { channelId: row.payload.data?.channelId ?? row.payload.subjectId },
+    eventId: row.id,
+    durable: true,
+    owedDelivery: "log",
   };
 }
 
 /**
- * The reactors a delivery skips: what an earlier attempt delivered, and in
- * shadow every reactor but the matcher (the older emit still reaches them).
+ * The reactors a delivery skips: what an earlier attempt delivered, in
+ * shadow every reactor but the matcher (the older emit still reaches them),
+ * and for a logged (message) fact every reactor but search indexing.
  */
 function skippedReactors(row: EventOutboxRow): Set<string> {
   const skip = new Set(row.delivered ?? []);
-  if (row.payload.delivery === "shadow") {
+  const only =
+    row.payload.delivery === "shadow"
+      ? AUTOMATION_MATCHER_REACTOR_ID
+      : row.payload.delivery === "log"
+        ? SEARCH_INDEX_REACTOR_ID
+        : null;
+  if (only) {
     for (const r of getReactors()) {
-      if (r.id !== AUTOMATION_MATCHER_REACTOR_ID) skip.add(r.id);
+      if (r.id !== only) skip.add(r.id);
     }
   }
   return skip;
@@ -459,7 +615,14 @@ export async function emitOwedEvent(
         type: row.type,
         subjectId: p.subjectId,
         subjectType: p.subjectType,
-        data: p.data,
+        // An observation says when the pod HEARD of it (`ingestedAt`), the
+        // moment its row is appended: a fact delivered late (by a retry or
+        // the sweep) is still news for a change-feed cursor that moved past
+        // its owe time (`session-changes.ts` reads `ingestedAt`, else the
+        // row time).
+        data: isObservationFactType(row.type)
+          ? { ...p.data, ingestedAt: new Date().toISOString() }
+          : p.data,
         metadata: {},
         userId: row.userId,
         workspaceId: row.workspaceId ?? undefined,
@@ -470,6 +633,8 @@ export async function emitOwedEvent(
         agentUserId: p.agentUserId ?? undefined,
         sessionId: p.sessionId ?? undefined,
         source: eventSource(p.source),
+        // An agent run's telemetry columns, as its door recorded them.
+        ...(p.columns ?? {}),
         // When it was OWED, so the door that logged the fact under this id
         // (or an earlier attempt) collides on (id, timestamp) and wins.
         timestamp: row.createdAt,
@@ -496,11 +661,12 @@ export async function emitOwedEvent(
       }
     }
   }
-  // A logged fact: its ONE row is the whole delivery, no reactor (W-b).
-  if (p.delivery === "log") {
+  // A logged fact: its ONE row is the whole delivery, no reactor (W-b),
+  // except a message fact, which indexes its message (`owedFanOut`).
+  if (p.delivery === "log" && !messageFactSearchIndexing(row)) {
     return { eventId, delivered: row.delivered ?? [], complete: true };
   }
-  const r = await fanOutSideEffects(owedSideEffect(row), skippedReactors(row));
+  const r = await fanOutSideEffects(owedFanOut(row), skippedReactors(row));
   const delivered = [...(row.delivered ?? []), ...r.delivered];
   const failures = [...(r.queueDown ? ["queue unavailable"] : []), ...r.failed];
   return failures.length
@@ -604,6 +770,23 @@ export async function dispatchOwed(
 }
 
 /**
+ * The PUSH dispatcher's drain (migration 0553 NOTIFYs at every owe's commit):
+ * deliver the rows owed and never yet tried, at once, `limit` at a time. The
+ * claim is the one `dispatchOwed` and the sweeper use, so a row an inline
+ * dispatch or the sweeper already took is skipped, never delivered twice.
+ * Returns how many it listed and how many it delivered; a full batch means
+ * more may wait (the caller drains again).
+ */
+export async function dispatchFreshOwedEvents(limit = 50): Promise<{
+  listed: number;
+  delivered: number;
+}> {
+  const ids = await listFreshOwedEvents(db, limit);
+  if (ids.length === 0) return { listed: 0, delivered: 0 };
+  return { listed: ids.length, delivered: await dispatchOwed(ids) };
+}
+
+/**
  * The sweeper: deliver every owed event whose backoff lapsed, then prune.
  * `parkedTypes`: the types of the rows that parked in this sweep (each once),
  * for the sweeper's clock to raise. A row parks on its 12th failed try, which
@@ -637,7 +820,9 @@ export async function dispatchDueOwedEvents(limit = 100): Promise<{
  * of @synap/database (`oweMessageEvent`, `utils/emit-message-event.ts`) owes
  * `message.received` / `message.sent` here, in its insert's transaction,
  * `delivery: "log"` (catalogued `reach: "log"`). The type predates the naming
- * grammar (its subject is the channel), so the fact names it outright.
+ * grammar (its subject is the channel), so the fact names it outright. Its
+ * delivery also indexes the message for search, and nothing else
+ * ({@link messageFactSearchIndexing}).
  * Registered at module load below: any process that imports @synap/events
  * owes its message facts.
  */
@@ -659,6 +844,46 @@ export const MESSAGE_FACT_DOOR: MessageFactDoor = {
 };
 
 registerMessageFactDoor(MESSAGE_FACT_DOOR);
+
+/**
+ * THE WAIT FACT DOOR: the one write door of `waits` (@synap/database
+ * `services/waits/waits-service.ts`) owes each Wait change here, in the
+ * transaction of the Wait's row, `delivery: "log"` (the catalog keeps
+ * `wait.*` logged: the type predates the naming grammar, so a fan-out would
+ * reach reactors as `wait.<change>.completed`, a name nothing catalogues).
+ * The type is named outright, one constant per change; the id is the one the
+ * Wait door hands back as `eventId`. Not dispatched inline: the Wait door
+ * often runs inside its caller's still-open transaction, so the sweeper
+ * delivers it. Registered at module load below.
+ */
+export const WAIT_FACT_DOOR: WaitFactDoor = {
+  owe: (tx, w) =>
+    oweEvent(tx, {
+      id: w.id,
+      type:
+        w.change === "created"
+          ? WAIT_EVENT_TYPES.created
+          : w.change === "fired"
+            ? WAIT_EVENT_TYPES.fired
+            : w.change === "lapsed"
+              ? WAIT_EVENT_TYPES.lapsed
+              : w.change === "cancelled"
+                ? WAIT_EVENT_TYPES.cancelled
+                : WAIT_EVENT_TYPES.superseded,
+      subjectType: WAIT_EVENT_SUBJECT_TYPE,
+      subjectId: w.waitId,
+      action: w.change,
+      userId: w.userId,
+      workspaceId: w.workspaceId,
+      data: w.data,
+      cause: w.cause,
+      source: "system",
+      at: w.at,
+      delivery: "log",
+    }),
+};
+
+registerWaitFactDoor(WAIT_FACT_DOOR);
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

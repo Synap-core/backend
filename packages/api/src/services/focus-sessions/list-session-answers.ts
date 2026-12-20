@@ -102,7 +102,7 @@ export interface SessionAnswersPage {
 }
 
 /** The agent whose relay alone recorded the answer, else null (see `relayedBy`). */
-function relayedByAgent(a: AnswerProvenance): string | null {
+export function relayedByAgent(a: AnswerProvenance): string | null {
   return answerVia(a) === "relayed" ? (a.relayedBy ?? null) : null;
 }
 

@@ -299,6 +299,11 @@ export const SERVICE_MARKS = {
     inkMark: true,
     path: null,
   },
+  antigravity: {
+    name: "Antigravity",
+    inkMark: true,
+    path: null,
+  },
   // Where an action on the outside world lands (a deploy, a tool run, a
   // webhook a host posts from: the outbound flow, plan 3.7). Paths from
   // Simple Icons v16.32.0, like the rest.
@@ -347,6 +352,28 @@ export const SERVICE_MARKS = {
     inkMark: true,
     aliases: ["cal-com", "cal.com", "caldotcom", "cal"],
     path: "M2.408 14.488C1.035 14.488 0 13.4 0 12.058c0-1.346.982-2.443 2.408-2.443.758 0 1.282.233 1.691.765l-.66.55a1.343 1.343 0 0 0-1.03-.442c-.93 0-1.44.711-1.44 1.57 0 .86.559 1.557 1.44 1.557.413 0 .765-.147 1.043-.443l.651.573c-.391.51-.929.743-1.695.743zM6.948 10.913h.89v3.49h-.89v-.51c-.185.362-.493.604-1.083.604-.943 0-1.695-.82-1.695-1.826 0-1.007.752-1.825 1.695-1.825.585 0 .898.241 1.083.604zm.026 1.758c0-.546-.374-.998-.964-.998-.568 0-.938.457-.938.998 0 .528.37.998.938.998.586 0 .964-.456.964-.998zM8.467 9.503h.89v4.895h-.89zM9.752 13.937a.53.53 0 0 1 .542-.528c.313 0 .533.242.533.528a.527.527 0 0 1-.533.537.534.534 0 0 1-.542-.537zM14.23 13.839c-.33.403-.832.658-1.426.658a1.806 1.806 0 0 1-1.84-1.826c0-1.007.778-1.825 1.84-1.825.572 0 1.07.241 1.4.622l-.687.577c-.172-.215-.396-.376-.713-.376-.568 0-.938.456-.938.998 0 .541.37.997.938.997.343 0 .58-.179.757-.42zM14.305 12.671c0-1.007.78-1.825 1.84-1.825 1.061 0 1.84.818 1.84 1.825 0 1.007-.779 1.826-1.84 1.826-1.06-.005-1.84-.82-1.84-1.826zm2.778 0c0-.546-.37-.998-.938-.998-.568-.004-.937.452-.937.998 0 .542.37.998.937.998.568 0 .938-.456.938-.998zM24 12.269v2.13h-.89v-1.911c0-.604-.281-.864-.704-.864-.396 0-.678.197-.678.864v1.91h-.89v-1.91c0-.604-.285-.864-.704-.864-.396 0-.744.197-.744.864v1.91h-.89v-3.49h.89v.484c.185-.376.52-.564 1.035-.564.489 0 .898.241 1.123.649.224-.417.554-.65 1.153-.65.731.005 1.299.56 1.299 1.442z",
+  },
+  // Sources named by the service a person knows (Sources wave 9783abbc,
+  // defect 6). No mark vendored yet: the neutral glyph in the surrounding ink
+  // until each brand's asset is vendored, never a guessed colour.
+  fireflies: {
+    webUrl: "https://app.fireflies.ai",
+    name: "Fireflies.ai",
+    inkMark: true,
+    aliases: ["fireflies-ai", "firefliesai"],
+    path: null,
+  },
+  canva: {
+    webUrl: "https://www.canva.com",
+    name: "Canva",
+    inkMark: true,
+    path: null,
+  },
+  mailgun: {
+    webUrl: "https://app.mailgun.com",
+    name: "Mailgun",
+    inkMark: true,
+    path: null,
   },
   // Apify is not in Simple Icons: the neutral glyph until its asset is licensed.
   apify: {
@@ -537,4 +564,100 @@ export function resolveAgentName(agent: {
   return TOKEN_SHAPED.test(token) || normalizeServiceId(token) !== null
     ? resolveServiceName(token)
     : token;
+}
+
+/**
+ * The services that BROKER a connection rather than being what a person
+ * connected (founder default 3, Sources wave 9783abbc: a source is named by
+ * the service mark the person recognises, "Google", "LinkedIn"; the broker is
+ * named only in descriptions). Key = the broker's token as it appears in a
+ * credential scheme (`nango://…`) or a capability name ("Nango — Google
+ * Workspace"); value = how the broker writes its name.
+ */
+export const CONNECTION_BROKERS = {
+  nango: "Nango",
+  unipile: "Unipile",
+} as const;
+
+export type ConnectionBrokerId = keyof typeof CONNECTION_BROKERS;
+
+/** A capability name that leads with a broker ("Nango — Google Workspace", "Unipile: Mail"). */
+const BROKER_PREFIX = new RegExp(
+  `^\\s*(?:${Object.keys(CONNECTION_BROKERS).join("|")})\\s*[\u2014\u2013:|-]\\s*(.+)$`,
+  "i"
+);
+
+/** Does `text` name a broker (as a whole word)? */
+export function namesConnectionBroker(
+  text: string | null | undefined
+): boolean {
+  const words = (text ?? "").toLowerCase().split(/[^a-z0-9]+/);
+  return Object.keys(CONNECTION_BROKERS).some((b) => words.includes(b));
+}
+
+/**
+ * The ONE name of a source connection, on every surface (Sources wave
+ * 9783abbc, defect 6). Tried in order:
+ *   1. the service the connection's tool declares (`metadata.service`);
+ *   2. the service its provider or credential names (`resolveServiceIdFor`);
+ *   3. its capability's name with a leading broker removed;
+ *   4. `fallback` (the caller's honest words for what it knows, e.g. "A
+ *      connection whose tool was removed"), else the provider humanized,
+ *      else "Connection".
+ * Never null, never a broker's name where a service is known.
+ */
+export function sourceDisplayName(source: {
+  provider?: string | null;
+  credentialRef?: string | null;
+  service?: string | null;
+  capabilityName?: string | null;
+  fallback?: string | null;
+}): string {
+  const id =
+    normalizeServiceId(source.service) ??
+    resolveServiceIdFor({
+      provider: source.provider,
+      credentialRef: source.credentialRef,
+    });
+  if (id) return SERVICE_MARKS[id].name;
+  const named = (source.capabilityName ?? "").trim();
+  if (named) {
+    const stripped = BROKER_PREFIX.exec(named)?.[1]?.trim();
+    return stripped || named;
+  }
+  const fallback = source.fallback?.trim();
+  if (fallback) return fallback;
+  const provider = (source.provider ?? "").trim();
+  if (provider && !namesConnectionBroker(provider)) {
+    return humanizeToken(provider);
+  }
+  return "Connection";
+}
+
+/** `console.developers.google.com` → `google.com` (the last two labels). */
+function registrableDomain(host: string): string | null {
+  const labels = host.toLowerCase().split(".").filter(Boolean);
+  return labels.length >= 2 ? labels.slice(-2).join(".") : null;
+}
+
+/**
+ * Is `url` an https address on the service's own domain (its `webUrl`'s
+ * registrable domain)? What a provider's error text links to is followed only
+ * then: a link to anywhere else is never offered as the fix.
+ */
+export function serviceOwnsUrl(
+  service: string | null | undefined,
+  url: string
+): boolean {
+  const home = resolveServiceWebUrl(service);
+  if (!home) return false;
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    return false;
+  }
+  if (target.protocol !== "https:") return false;
+  const want = registrableDomain(new URL(home).hostname);
+  return !!want && registrableDomain(target.hostname) === want;
 }

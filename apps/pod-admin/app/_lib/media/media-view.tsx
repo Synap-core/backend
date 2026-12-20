@@ -47,15 +47,20 @@ import {
 import { mediaT } from "./copy";
 import { useStoredMedia } from "./use-stored-media";
 
-/** `thumb` in a card or list; `full` on the object's own page. */
-export type MediaSize = "thumb" | "full";
+/**
+ * `row` beside a list row's lines (a needs-you row's picture); `thumb` in a
+ * card or list; `full` on the object's own page.
+ */
+export type MediaSize = "row" | "thumb" | "full";
 
 const BOX: Record<MediaSize, string> = {
+  row: "h-12 w-12",
   thumb: "h-40 w-full max-w-[16rem]",
   full: "h-64 w-full max-w-xl",
 };
 
 const IMG: Record<MediaSize, string> = {
+  row: "max-h-12 max-w-12",
   thumb: "max-h-40 max-w-[16rem]",
   full: "max-h-[70vh] max-w-full",
 };

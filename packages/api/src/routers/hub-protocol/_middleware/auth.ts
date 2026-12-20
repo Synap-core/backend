@@ -27,7 +27,6 @@ import {
   destructiveDoorAllowed,
   isDelegationDoorAllowed,
   isDelegationDoorRefusal,
-  GRANT_DOOR_UNSUPPORTED,
   GRANT_OWNER_WIDE_UNSUPPORTED,
   hubRouteClass,
   isFencedGrant,
@@ -101,6 +100,7 @@ import {
 } from "../../../utils/device-session.js";
 import type { HubVariables } from "../rest/_shared.js";
 import { hubAuthSkipped, hubRelativePath } from "./auth-skip.js";
+import { keyFenceRefusal } from "./fence-refusal.js";
 
 const logger = createLogger({ module: "hub-protocol-auth" });
 
@@ -310,7 +310,9 @@ async function authenticateIsDelegation(
     );
     return authErrorResponse(c, "key_revoked", {
       message:
-        "Synap AI has no access: choose what it may read on Intelligence, Your AI, in pod admin.",
+        // Approvals v2 wave 1: a refusal names no settings page; the person
+        // is shown "Your Synap AI has no access yet" in pod admin already.
+        "Synap AI has no access yet, so an app cannot chat through it: the person chooses what Synap AI may read (there is nothing for an agent to ask for).",
     });
   };
   const ceiling = delegation.agentUserId
@@ -773,10 +775,19 @@ export const hubAuthMiddleware = async (
     // W1 fence: a scoped key may only READ through doors whose reads are
     // bounded by its grant (access/grant-door-fence.ts). Fail closed.
     // `rel` (computed above) is the path with the mount stripped — both mounts.
+    // A refusal names what the door needs and files the key's access request
+    // for it (`keyFenceRefusal`), as the MCP fence does: the agent hands the
+    // person one link instead of "I can't". A door no permission opens keeps
+    // the typed "nothing to ask for".
     if (isFencedGrant(keyIdentity.grant)) {
       if (!restDoorAllowed(c.req.method, rel, keyIdentity.grant!)) {
         return c.json(
-          { error: GRANT_DOOR_UNSUPPORTED, code: "GRANT_DOOR_UNSUPPORTED" },
+          await keyFenceRefusal({
+            method: c.req.method,
+            path: rel,
+            grant: keyIdentity.grant!,
+            keyId: keyRecord.id,
+          }),
           403
         );
       }

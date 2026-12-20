@@ -180,6 +180,44 @@ describe("capture.structure: a file's type is its bytes'", () => {
     expect(recorded.source.file?.mimeType).toBe("image/avif");
   });
 
+  it("says the AVIF file is kept only when the run kept it (finding be596c79, round 16)", async () => {
+    const send = () =>
+      caller.structure({
+        file: {
+          content: b64(avif()),
+          mimeType: "image/png",
+          filename: "winesafeTech.png",
+          encoding: "base64",
+        },
+      }) as Promise<{ extraction?: { warnings?: string[] } }>;
+    h.record.mockResolvedValueOnce({
+      sessionId: "33333333-3333-4333-8333-333333333333",
+      intake: {
+        requestedSessionIgnored: false,
+        degradedSourceKept: true,
+        sourceDocumentIds: ["44444444-4444-4444-8444-444444444444"],
+      },
+    });
+    const kept = await send();
+    expect(kept.extraction?.warnings).toHaveLength(1);
+    expect(kept.extraction?.warnings?.[0]).toMatch(
+      /The file itself is kept as this run's source \(document 44444444-4444-4444-8444-444444444444\)\.$/
+    );
+    h.record.mockResolvedValueOnce({
+      sessionId: "33333333-3333-4333-8333-333333333333",
+      intake: {
+        requestedSessionIgnored: false,
+        degradedSourceKept: false,
+        sourceDocumentIds: [],
+      },
+    });
+    const lost = await send();
+    expect(lost.extraction?.warnings?.[0]).toMatch(
+      /The file itself could not be kept: send it again\.$/
+    );
+    expect(lost.extraction?.warnings?.[0]).not.toMatch(/is kept/);
+  });
+
   it("a PNG named .jpg reaches the image model as image/png", async () => {
     await caller.structure({
       file: {
