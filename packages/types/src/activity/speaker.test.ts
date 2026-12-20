@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   UNNAMED_AGENT_NAME,
+  externalSpeakerName,
   isAgentSpokenMessage,
   messageSpeakerIds,
   resolveMessageSpeaker,
@@ -105,6 +106,67 @@ describe("which actor spoke", () => {
         userId: "system",
       })
     ).toEqual([]);
+  });
+});
+
+// Finding ecfa9a1e: an imported mail is stored with the OWNER as `userId`
+// (the row belongs to them) and `authorType` "external"; read by `userId`,
+// every mail the owner received was "You".
+describe("a message from outside the pod", () => {
+  const mail = {
+    role: "user",
+    authorType: "external",
+    userId: "owner-1",
+    metadata: {
+      sender: {
+        name: "Bybit",
+        externalId: "noreply@bybit.com",
+        externalSource: "gmail",
+        synapUserId: null,
+      },
+    },
+  };
+
+  it("is never spoken by the owner it belongs to", () => {
+    expect(messageSpeakerIds(mail)).toEqual([]);
+    expect(resolveMessageSpeaker(mail, lookup)).toBeUndefined();
+  });
+
+  it("is named by its sender, else the sender's address", () => {
+    expect(externalSpeakerName(mail)).toBe("Bybit");
+    expect(
+      externalSpeakerName({
+        ...mail,
+        metadata: {
+          sender: { name: " ", externalId: "notifications@github.com" },
+        },
+      })
+    ).toBe("notifications@github.com");
+  });
+
+  it("with no recorded sender has no name: never the owner", () => {
+    const bare = { role: "user", authorType: "external", userId: "owner-1" };
+    expect(externalSpeakerName(bare)).toBeNull();
+    expect(resolveMessageSpeaker(bare, lookup)).toBeUndefined();
+  });
+
+  it("is spoken by the pod user its sender is linked to", () => {
+    const linked = {
+      ...mail,
+      metadata: { sender: { name: "Antoine", synapUserId: "owner-1" } },
+    };
+    expect(messageSpeakerIds(linked)).toEqual(["owner-1"]);
+  });
+
+  it("names no outside sender on a message written in the pod", () => {
+    expect(
+      externalSpeakerName({
+        role: "user",
+        authorType: "human",
+        userId: "owner-1",
+        metadata: { sender: { name: "Someone" } },
+      })
+    ).toBeNull();
   });
 });
 
