@@ -54,6 +54,7 @@ export type NavIconName =
   | "Cog"
   | "BookOpen"
   | "FileText"
+  | "Presentation"
   | "GraduationCap"
   | "VenetianMask";
 
@@ -333,7 +334,7 @@ export const NAV_PAGES = [
     id: "pages",
     href: "/pages",
     label: "Pages",
-    icon: "AppWindow",
+    icon: "Presentation",
     audience: "member",
     spaceFilter: true,
   },
@@ -855,7 +856,7 @@ export const NAV_GROUPS = [
         // the Documents collection with an html preset.
         id: "pages",
         label: "Pages",
-        icon: "AppWindow",
+        icon: "Presentation",
         href: "/pages",
         landing: "pages",
         pages: [],

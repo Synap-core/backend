@@ -476,7 +476,7 @@ describe("Pages: the same list with the html preset", () => {
     for (const modes of [{ display: "list" }, undefined]) {
       h.modes = modes;
       const html = drawPages();
-      expect(html).toContain("lucide-app-window");
+      expect(html).toContain("lucide-presentation");
       expect(html).not.toContain("lucide-file-text");
       // Gallery: no type chip either.
       expect(html).not.toContain(">HTML artifact<");
