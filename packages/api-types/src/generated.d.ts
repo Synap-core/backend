@@ -6955,6 +6955,14 @@ export interface AutomationTriggerConfig {
 		name: string;
 	};
 	/**
+	 * The sender's event types it answers to (`X-GitHub-Event`…). Absent: every
+	 * delivery. Read by `readWebhookFilter` (./webhook-filter.ts), the door's and
+	 * the matcher's one reader.
+	 */
+	webhookEvents?: string[];
+	/** Per listed event, the body `action`s it answers to; absent: any. */
+	webhookActions?: Record<string, string[]>;
+	/**
 	 * Only fire for events ABOUT this entity. Enforced by the trigger matcher
 	 * (`matchRuleScopeFilters`) on the event families in
 	 * `RULE_SCOPE_EVENT_PREFIXES.entityId`; on any other family a rule carrying
