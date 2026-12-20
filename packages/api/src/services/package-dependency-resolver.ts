@@ -377,15 +377,11 @@ const sourceInstallChain = new AsyncLocalStorage<ReadonlySet<string>>();
 export const insideSourceInstall = (): boolean =>
   sourceInstallChain.getStore() !== undefined;
 
-export type DependencyCatalogKind =
-  | "template"
-  | "skill"
-  | "cell"
-  | "capability";
+export type DepCatalogKind = "template" | "skill" | "cell" | "capability";
 
 export const catalogKindOf = (
   kind: PackageDependencyKind
-): DependencyCatalogKind | undefined =>
+): DepCatalogKind | undefined =>
   kind === "workspace"
     ? "template"
     : kind === "skill" || kind === "cell" || kind === "capability"
@@ -394,7 +390,7 @@ export const catalogKindOf = (
 
 export async function catalogRowExists(
   where: ReturnType<typeof officialCatalogCondition>,
-  kind: DependencyCatalogKind,
+  kind: DepCatalogKind,
   slug: string
 ): Promise<boolean> {
   const [row] = await db
@@ -413,7 +409,7 @@ export async function catalogRowExists(
 }
 
 export async function sourceListsDependency(
-  kind: DependencyCatalogKind,
+  kind: DepCatalogKind,
   slug: string,
   sourceId: string
 ): Promise<boolean> {
@@ -434,7 +430,7 @@ export async function sourceListsDependency(
  * = the official door, exactly as before.
  */
 export async function sourceForSibling(
-  kind: DependencyCatalogKind,
+  kind: DepCatalogKind,
   slug: string,
   sourceId: string | undefined
 ): Promise<string | undefined> {

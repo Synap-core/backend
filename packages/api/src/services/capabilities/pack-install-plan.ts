@@ -48,7 +48,7 @@ import {
   insideSourceInstall,
   sourceForSibling,
   sourceListsDependency,
-  type DependencyCatalogKind,
+  type DepCatalogKind,
 } from "../package-dependency-resolver.js";
 import { resolveWorkspaceTemplate } from "./resolve-workspace-template.js";
 import { officialCatalogCondition } from "./catalog-cache-query.js";
@@ -120,7 +120,7 @@ export async function planPackInstall(
 
   /** The checks a member from an added source runs on install. */
   const checkSourceMember = async (
-    kind: DependencyCatalogKind,
+    kind: DepCatalogKind,
     slug: string,
     sourceId: string,
     workspaceId: string | null
