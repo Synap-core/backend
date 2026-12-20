@@ -16,20 +16,5 @@
 -- the database's other LISTENers. A NOTIFY lost while no listener is
 -- connected is recovered by the listener's reconnect drain and by the
 -- sweeper, which stays the safety net.
--- Additive and idempotent: CREATE OR REPLACE FUNCTION + DROP TRIGGER IF EXISTS.
-
-CREATE OR REPLACE FUNCTION synap_notify_event_outbox_owed()
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-BEGIN
-  PERFORM pg_notify('event_outbox_owed', '');
-  RETURN NULL;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS event_outbox_owed_notify ON "event_outbox";
-CREATE TRIGGER event_outbox_owed_notify
-  AFTER INSERT ON "event_outbox"
-  FOR EACH STATEMENT
-  EXECUTE FUNCTION synap_notify_event_outbox_owed();
+-- Additive and idempotent: -- NEGCTL: trigger removed
+SELECT 1;
