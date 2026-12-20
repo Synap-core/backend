@@ -101,8 +101,10 @@ describe("runsSummary", () => {
   it("lists at most the latest failures, newest first, whatever order they come in", () => {
     const runs = [5, 1, 4, 2, 3].map((h) => run(`f${h}`, "failed", h, `E${h}`));
     const s = runsSummary(ACTIVE, runs, NOW);
+    // f1 is the lead (named once above); the list holds the next ones.
+    expect(s.focus.kind === "latest_failed" && s.focus.run.id).toBe("f1");
     expect(s.failures.map((r) => r.id)).toEqual(
-      ["f1", "f2", "f3"].slice(0, FAILURES_SHOWN)
+      ["f2", "f3", "f4"].slice(0, FAILURES_SHOWN)
     );
   });
 

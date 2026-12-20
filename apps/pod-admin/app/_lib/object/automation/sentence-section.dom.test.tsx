@@ -149,17 +149,9 @@ describe("the sentence, edited in place", () => {
 
   it("Remove this step asks first and saves nothing until confirmed", async () => {
     h.update.mockResolvedValue({ status: "updated" });
-    draw(PR_MOVES, true);
-    const doors = buttons().filter((b) =>
-      b.getAttribute("aria-label")?.startsWith("Change: ")
-    );
-    let remove: HTMLButtonElement | undefined;
-    for (const door of doors) {
-      await press(door);
-      remove = byText("Remove this step");
-      if (remove) break;
-      await press(byText("Cancel"));
-    }
+    draw(DAILY_DIGEST, true);
+    await press(byLabel("Change: Create a report"));
+    const remove = byText("Remove this step");
     expect(remove).toBeDefined();
     await press(remove);
     expect(h.update).not.toHaveBeenCalled();
