@@ -400,7 +400,9 @@ describe("POST /bootstrap", () => {
   });
 
   it("a failing AI grant does not fail the claim: the owner is bound, the reason is logged", async () => {
-    mocks.grantOwnerSynapAiDefaultReach.mockRejectedValue(new Error("grant boom"));
+    mocks.grantOwnerSynapAiDefaultReach.mockRejectedValue(
+      new Error("grant boom")
+    );
     const res = await bootstrapWith(bootstrapClaims);
     expect(res.status).toBe(200);
     expect(mocks.seedAdminUser).toHaveBeenCalled();
