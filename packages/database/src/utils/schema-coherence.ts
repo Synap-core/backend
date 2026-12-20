@@ -2960,6 +2960,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "kind",
     addedBy: "0488_presence_tickets.sql",
   },
+  // A pod app's presence ticket names its one channel (0552); absence means
+  // every presence ticket mint and claim fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "channel_id",
+    addedBy: "0552_app_presence_tickets.sql",
+  },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every
   // install and every host-module read would fail (42P01).

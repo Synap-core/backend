@@ -75778,6 +75778,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					documentId: string;
 					kind: "board";
 				} | {
+					channelId: string;
+					kind: "room";
+				} | {
 					kind: "proposal";
 					proposalId: string;
 				} | {

@@ -354,3 +354,121 @@ describe("a person joining 'workspace:…' = the space read floor", () => {
     ).toBe(false);
   });
 });
+
+/**
+ * 0552 (the room package, plan 958051ce) — a pod app's presence ticket
+ * (`appTicket`): its socket is judged as the connection KEY that asked
+ * (its live grant, its binding), and may be in its ONE channel's room only.
+ * OWNER is an editor of A and of B; the key acts for OWNER, so the owner's
+ * check alone would admit every room below.
+ */
+describe("canPrincipalJoinRoom(app presence ticket) — one channel, as its key", () => {
+  const APP_KEY_USER = randomUUID();
+
+  async function appTicket(args: {
+    channelId: string;
+    grants: Array<{ permissions: string[]; workspaceIds?: string[] }>;
+    bound?: string;
+  }) {
+    const apiKeyId = randomUUID();
+    for (const g of args.grants) {
+      await q(
+        `insert into grants (api_key_id, principal_user_id, on_behalf_of, permissions, workspace_ids, created_by)
+         values ($1, $2, $3, $4::text[], $5::uuid[], $3)`,
+        [
+          apiKeyId,
+          APP_KEY_USER,
+          OWNER,
+          `{${g.permissions.join(",")}}`,
+          g.workspaceIds ? `{${g.workspaceIds.join(",")}}` : null,
+        ]
+      );
+    }
+    return {
+      kind: "user" as const,
+      userId: OWNER,
+      selfRoomOnly: true as const,
+      appTicket: {
+        apiKeyId,
+        channelId: args.channelId,
+        keyUserId: APP_KEY_USER,
+        keyWorkspaceId: args.bound ?? null,
+      },
+    };
+  }
+
+  async function spaces() {
+    const a = await world();
+    const b = randomUUID();
+    await q(
+      `insert into workspaces (id, owner_id, name) values ($1, $2, 'B')`,
+      [b, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'editor')`,
+      [b, OWNER]
+    );
+    return { a, b };
+  }
+
+  it("joins its own channel's room; never its person's own room, another channel or a space", async () => {
+    const { a } = await spaces();
+    const mine = await channel({ ws: a, type: "group" });
+    const other = await channel({ ws: a, type: "group" });
+    const t = await appTicket({
+      channelId: mine,
+      grants: [{ permissions: ["channel.read"], workspaceIds: [a] }],
+    });
+    expect(await canPrincipalJoinRoom(`channel:${mine}`, t)).toBe(true);
+    // Control: the person may join each of these.
+    expect(await canPrincipalJoinRoom(`user:${OWNER}`, asUser(OWNER))).toBe(
+      true
+    );
+    expect(await canPrincipalJoinRoom(`channel:${other}`, asUser(OWNER))).toBe(
+      true
+    );
+    expect(await canPrincipalJoinRoom(`user:${OWNER}`, t)).toBe(false);
+    expect(await canPrincipalJoinRoom(`user:${APP_KEY_USER}`, t)).toBe(false);
+    expect(await canPrincipalJoinRoom(`channel:${other}`, t)).toBe(false);
+    expect(await canPrincipalJoinRoom(`workspace:${a}`, t)).toBe(false);
+  });
+
+  it("its own channel is judged as the key: a grant that does not read its space, or a binding to another space, is denied", async () => {
+    const { a, b } = await spaces();
+    const chanA = await channel({ ws: a, type: "group" });
+    const grantedB = await appTicket({
+      channelId: chanA,
+      grants: [{ permissions: ["channel.read"], workspaceIds: [b] }],
+    });
+    expect(await canPrincipalJoinRoom(`channel:${chanA}`, grantedB)).toBe(
+      false
+    );
+    const boundB = await appTicket({
+      channelId: chanA,
+      grants: [{ permissions: ["*"] }],
+      bound: b,
+    });
+    expect(await canPrincipalJoinRoom(`channel:${chanA}`, boundB)).toBe(false);
+    const noGrant = await appTicket({ channelId: chanA, grants: [] });
+    expect(await canPrincipalJoinRoom(`channel:${chanA}`, noGrant)).toBe(false);
+  });
+
+  it("a channel its person may not read is denied, whatever the grant", async () => {
+    const { a } = await spaces();
+    const thread = await channel({ ws: a, type: "thread" }); // OWNER's private thread
+    const t = await appTicket({
+      channelId: thread,
+      grants: [{ permissions: ["*"] }],
+    });
+    // The ticket is OWNER's: OWNER reads its own thread through it.
+    expect(await canPrincipalJoinRoom(`channel:${thread}`, t)).toBe(true);
+    const stranger = {
+      ...t,
+      userId: WS_MEMBER,
+    };
+    expect(await canPrincipalJoinRoom(`channel:${thread}`, stranger)).toBe(
+      false
+    );
+  });
+});
