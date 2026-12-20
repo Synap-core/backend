@@ -123,6 +123,7 @@ export const en = {
   "ready.openSpace": "Open the space",
   "ready.openReview": "Open in Review",
   "ready.allTools": "All tools",
+  "ready.done": "Done",
   "ready.firstSession": "First thing to do there: {title}",
   "ready.toolFailed": "Couldn't read the tool just added.",
 
@@ -270,6 +271,7 @@ export const fr: Catalog<typeof en> = {
   "ready.openSpace": "Ouvrir l’espace",
   "ready.openReview": "Ouvrir dans À vérifier",
   "ready.allTools": "Tous les outils",
+  "ready.done": "Terminé",
   "ready.firstSession": "Première chose à y faire : {title}",
   "ready.toolFailed": "Impossible de lire l’outil qui vient d’être ajouté.",
 

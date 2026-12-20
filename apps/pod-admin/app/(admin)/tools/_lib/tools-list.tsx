@@ -12,6 +12,10 @@
  * `useAllSkills`), and `workspaces.list` (space names). The list waits for all
  * of them to answer or fail; a failed read says so above the list and its
  * tools are absent, never shown as "none".
+ *
+ * With no tool yet, "Browse the Marketplace" opens the Marketplace modal on
+ * its capabilities (founder, 20 Dec 2026); the link stays the Marketplace
+ * page for a modified click, and where there is no modal.
  */
 
 import { Input } from "@heroui/react";
@@ -19,6 +23,7 @@ import { Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { getQueryKey } from "@trpc/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { navHref } from "../../../../lib/console-nav";
@@ -60,6 +65,8 @@ import {
   type ToolsView,
 } from "./tools-model";
 import { useAllSkills } from "./use-all-skills";
+import { useMarketplaceModal } from "../../marketplace/_lib/marketplace-modal";
+import { opensBesideOnClick } from "../../../_lib/beside/beside-door";
 
 const CapabilityIcon = kindIcon("capability");
 const SkillIcon = kindIcon("skill");
@@ -77,6 +84,7 @@ export function ToolsList() {
   const router = useRouter();
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
+  const marketplace = useMarketplaceModal();
   const filter = toolFilterOf(params.get("type"));
   const [view, setView] = useState<ToolsView>(() =>
     initialToolsView(params.get("view"), browserStorage())
@@ -168,6 +176,16 @@ export function ToolsList() {
         {t("empty.none")}{" "}
         <Link
           href={navHref("marketplace")}
+          onClick={(event) => {
+            if (!marketplace || !opensBesideOnClick(event)) return;
+            event.preventDefault();
+            marketplace.open({
+              filter: { kind: "capability" },
+              // The capabilities are read again by every install; a code
+              // skill added from the catalog lands in this list too.
+              invalidate: [getQueryKey(trpc.skills.list)],
+            });
+          }}
           className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {t("empty.browse")}
