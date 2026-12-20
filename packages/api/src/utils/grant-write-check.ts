@@ -538,7 +538,7 @@ export async function grantWriteDenial(
   // A write the door files as a proposal instead files no request: the
   // proposal is the ask (`proposedBeyondGrant`).
   const requestId =
-    input.proposedBeyondGrant || grantHoldsAnywhere(grant, denied.key)
+    grantHoldsAnywhere(grant, denied.key)
       ? null
       : await noteAccessRefusal({
           // The calling key, read inside (`getRequestApiKeyId`).
