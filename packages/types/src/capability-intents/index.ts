@@ -227,4 +227,4 @@ export function intentRunLabel(slug: CapabilityIntentSlug): string {
   );
 }
 
-export * from "./source-types.js";
+export * from "./intake-types.js";

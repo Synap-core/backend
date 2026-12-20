@@ -204,7 +204,7 @@ describe("readKindMapping", () => {
     expect(read.status === "declared" && read.mapping.read.pageMax).toBe(10);
   });
 
-  it("reads the same type under `mail` and `email.thread` (a source type has one name, the old key an alias)", () => {
+  it("reads the same type under `mail` and `email.thread` (an intake type has one name, the old key an alias)", () => {
     const builtIn = {
       status: "built-in",
       mapping: syncKindMappingSchema.parse(GOOGLE_THREAD_MAPPING),

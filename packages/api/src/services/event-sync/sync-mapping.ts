@@ -28,7 +28,7 @@
  */
 
 import { z } from "zod";
-import { sourceTypeKeys } from "@synap-core/types/capability-intents";
+import { intakeTypeKeys } from "@synap-core/types/capability-intents";
 
 // ── Path language ───────────────────────────────────────────────────────────────
 //
@@ -546,11 +546,11 @@ export function readKindMapping(
   toolMetadata: Record<string, unknown> | null | undefined,
   storedIntake?: unknown
 ): ReadKindMapping {
-  // A source type has ONE name, and an old key stays an alias of it
+  // An intake type has ONE name, and an old key stays an alias of it
   // (`email.thread` = `mail`): the built-in and the row's declaration are found
   // under either, so a stored `connection_sync_state` row keyed by the old key
   // keeps working. The asked key is tried first.
-  const keys = sourceTypeKeys(kind);
+  const keys = intakeTypeKeys(kind);
   const builtIn = keys
     .map((k) => getBuiltInMapping(provider, k))
     .find((m) => m !== undefined);

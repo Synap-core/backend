@@ -57,9 +57,9 @@ vi.mock("../services/lifecycle/move-status.js", () => ({
 }));
 
 import {
-  SOURCE_TYPES,
-  SOURCE_TYPE_ALIASES,
-  resolveSourceType,
+  INTAKE_TYPES,
+  INTAKE_TYPE_ALIASES,
+  resolveIntakeType,
 } from "@synap-core/types/capability-intents";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../services/webhooks/inbound-webhook-providers.js";
 import { toolsForProvider } from "../connectors/provider-template.js";
@@ -236,16 +236,16 @@ describe("sources declare their intake kinds", () => {
     expect(problems).toEqual([]);
   });
 
-  it("every declared intake key is a source type or a listed alias", () => {
+  it("every declared intake key is an intake type or a listed alias", () => {
     const problems: string[] = [];
     let seen = 0;
     for (const c of CAPS)
       for (const t of c.definition.tools ?? [])
         for (const key of declaredKinds(t)) {
           seen += 1;
-          if (resolveSourceType(key) === undefined)
+          if (resolveIntakeType(key) === undefined)
             problems.push(
-              `${c.file} tool ${String(t.name)} declares intake key "${key}", which is not a SOURCE_TYPES member (${SOURCE_TYPES.map((s) => s.key).join(", ")}) or a SOURCE_TYPE_ALIASES key (${Object.keys(SOURCE_TYPE_ALIASES).join(", ")}): use a listed type`
+              `${c.file} tool ${String(t.name)} declares intake key "${key}", which is not a INTAKE_TYPES member (${INTAKE_TYPES.map((s) => s.key).join(", ")}) or a INTAKE_TYPE_ALIASES key (${Object.keys(INTAKE_TYPE_ALIASES).join(", ")}): use a listed type`
             );
         }
     // Non-vacuity: the scan sees the catalog's declarations.
