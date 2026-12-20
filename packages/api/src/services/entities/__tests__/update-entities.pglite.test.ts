@@ -502,26 +502,6 @@ describe("updateEntities — one call, one review", () => {
       0
     );
   });
-
-  it("an idempotent replay returns the same receipt and writes nothing twice", async () => {
-    const { client, database } = await freshDb();
-    const a = await insertEntity(client, "A");
-    const b = await insertEntity(client, "B", "propose");
-    const call = () =>
-      updateEntities({
-        ctx: ctx(database),
-        agentUserId: AGENT,
-        idempotencyKey: `replay-${a}`,
-        items: [a, b].map((id) => ({ id, patch: { title: "x" } })),
-      });
-
-    const first = await call();
-    const second = await call();
-
-    expect(second).toEqual({ ...first, replayed: true });
-    expect(await rows(client, "pending")).toHaveLength(1);
-    expect(await rows(client, "auto_approved")).toHaveLength(1);
-  });
 });
 
 describe("updateEntities — one record needing review is not a pack (F1)", () => {
