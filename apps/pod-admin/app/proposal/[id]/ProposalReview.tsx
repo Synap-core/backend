@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { CardBody, CardHeader, Spinner } from "@heroui/react";
 import {
@@ -33,6 +33,7 @@ import { afterDecisionShown } from "./proposal-session-model";
 import { proposalPageT } from "./copy";
 import { requestReadFailure } from "./request-read-failure";
 import { RequestUnreadable } from "./RequestUnreadable";
+import { performHandoff, sheetState, type SheetParams } from "./sheet-model";
 
 /** Sends the reader to the object the request is about (its own component: the router is read only when it redirects). */
 function OpenOnObject({ path }: { path: string }) {
@@ -49,6 +50,7 @@ export function ProposalReview({
   podHost,
   identity,
   canGoHome,
+  sheet,
 }: {
   proposalId: string;
   /** `?details=1`: the full request card, never the object. */
@@ -57,6 +59,8 @@ export function ProposalReview({
   identity?: string;
   /** The reader is a member or an admin: the mark leads Home. */
   canGoHome?: boolean;
+  /** Opened as the confirm sheet (`?sheet=1`): the same review, then the hand-back. */
+  sheet?: SheetParams;
 }) {
   const { query, sourceExits, sourceState, workspaceName } =
     useProposalReview(proposalId);
@@ -64,17 +68,44 @@ export function ProposalReview({
   // A request about one existing object opens on that object, the change shown
   // in place; an approved create opens the one object it made (`landed`). The
   // ONE rule (`proposalOpenPath`); the card stays one `?details=1` away.
-  const objectPath = query.data
-    ? proposalOpenPath(
-        { ...query.data, status: reviewStatus(query.data) },
-        { details }
-      )
-    : null;
+  const objectPath =
+    query.data && !sheet
+      ? proposalOpenPath(
+          { ...query.data, status: reviewStatus(query.data) },
+          { details }
+        )
+      : null;
   // Decided HERE — what `afterDecisionShown` reads.
   const [decided, setDecided] = useState(false);
   // When the request's own newest event IS its status ("Approval failed",
   // 8h ago): folded into the status mark, said once (the body reports it).
   const [statusAt, setStatusAt] = useState<string | null>(null);
+
+  // The sheet's one extra read: may the result go back to the app, and where.
+  // The answer carries nothing for an app the pod does not trust.
+  const clientId = sheet?.clientId ?? null;
+  const target = trpc.proposals.sheetTarget.useQuery(
+    { clientId: clientId ?? "" },
+    { enabled: !!sheet && !!clientId, retry: false }
+  );
+  // A failed read is "not trusted": nothing is sent back.
+  const targetRead = target.isError ? { trusted: false as const } : target.data;
+  const sheetNow = sheet
+    ? sheetState({
+        id: proposalId,
+        status: query.data ? reviewStatus(query.data) : "pending",
+        decidedHere: decided,
+        hasClient: !!clientId,
+        target: targetRead,
+        returnTo: sheet.returnTo,
+      })
+    : null;
+  const handedOff = useRef(false);
+  useEffect(() => {
+    if (sheetNow?.phase !== "decided" || handedOff.current) return;
+    handedOff.current = true;
+    performHandoff(sheetNow.handoff, window);
+  }, [sheetNow]);
 
   // A session that expired mid-review returns tRPC UNAUTHORIZED — bounce to
   // login and back. Run it as an effect (not during render, matching
@@ -219,7 +250,15 @@ export function ProposalReview({
              with no list behind it: once this one is decided, the next one
              is a door here, not a trip back to Review. */
           afterDecision={
-            afterDecisionShown(decided, isActionable(status)) ? (
+            sheetNow ? (
+              sheetNow.phase === "decided" ? (
+                <p className="text-sm text-default-500">
+                  {sheetNow.handoff.post || sheetNow.handoff.redirect
+                    ? t("confirmSheet.sentBack")
+                    : t("confirmSheet.close")}
+                </p>
+              ) : undefined
+            ) : afterDecisionShown(decided, isActionable(status)) ? (
               <AfterDecision proposalId={p.id} focus={decided} />
             ) : undefined
           }
