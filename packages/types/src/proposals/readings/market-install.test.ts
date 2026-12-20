@@ -74,14 +74,17 @@ describe("the ONE title reader", () => {
     expect(heading.generic).toBe(false);
   });
 
-  it("a tool install keeps the generic title, now naming the package", () => {
+  // A package install is a reading of its own since main's room-naming change
+  // (`isPackageInstall`, finding bc420849): not `generic`, its kind and name
+  // come from the package. It still never says "space" and names the package.
+  it("a tool install names the package and never says space", () => {
     const heading = proposalHeading(row, {
       ...data,
       kind: "capability",
       slug: "gmail",
       name: "Gmail",
     });
-    expect(heading.generic).toBe(true);
+    expect(heading.generic).toBe(false);
     expect(heading.heading).not.toMatch(/space/);
     expect(heading.heading).toContain("Gmail");
   });
