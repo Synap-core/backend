@@ -911,7 +911,7 @@ function refuseTakeover(
  * field the pod-wide kind already has, would change that kind for every
  * space (`assertNoPodWideKindChange`). Refused the same way.
  */
-async function assertNoTakeover(
+export async function assertNoTakeover(
   source: CatalogSource,
   kind: CatalogKind,
   definition: Record<string, unknown>,
@@ -1734,6 +1734,19 @@ export async function applyMarketInstall(
       // (runMarketInstall), so every path that reaches here acts on a human's
       // authority — the operator's own call, or the approver's.
       const { applyTemplate } = await import("../template-apply/index.js");
+      // Check-then-apply: every dependency of the package is checked BEFORE
+      // the first one is written, and ONE refusal names every part that would
+      // fail (`pack-install-plan.ts`). A template install is not atomic and
+      // there is no uninstall, so a later part failing must never be found
+      // out after the earlier ones landed.
+      const { assertPackInstallPlan } = await import("./pack-install-plan.js");
+      await assertPackInstallPlan({
+        definition,
+        userId: input.userId,
+        source: source.official ? undefined : source.id,
+        workspaceId: input.workspaceId,
+        selfSlug: pslug,
+      });
       // A layer-1 failure (dependencies, compose, the create door) throws
       // before any space exists. It is marked with the template it was
       // installing, so an approval that fails says which template, step and
