@@ -52,12 +52,10 @@ function deps(over: Partial<PaletteDeps> = {}) {
       { slug: "finding", displayName: "Finding", plural: "Findings" },
       { slug: "task", displayName: "Task" },
     ],
-    index: async (args) => {
-      calls.index.push(args);
+    index: async () => {
       return { results: [], found: 0, searchTimeMs: 1 };
     },
-    find: async (args) => {
-      calls.find.push(args);
+    find: async () => {
       return {
         ok: true,
         result: { skills: { matches: [] }, sessions: { matches: [] } },
@@ -68,6 +66,18 @@ function deps(over: Partial<PaletteDeps> = {}) {
       return hits;
     },
     ...over,
+  };
+  // Record the asks of a stood-in read too, so a test that overrides one
+  // still sees what the door asked it.
+  const realIndex = d.index;
+  d.index = async (args) => {
+    calls.index.push(args);
+    return realIndex(args);
+  };
+  const realFind = d.find;
+  d.find = async (args) => {
+    calls.find.push(args);
+    return realFind(args);
   };
   return { d, calls };
 }
