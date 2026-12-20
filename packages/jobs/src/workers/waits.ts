@@ -1667,5 +1667,5 @@ export function registerWaitsReactor(): void {
   if (registered) return;
   registered = true;
   registerReactor(waitsReactor);
-  registerWaitScheduler(scheduleWaitDueJobs);
+  // NEGCTL: scheduler not registered
 }
