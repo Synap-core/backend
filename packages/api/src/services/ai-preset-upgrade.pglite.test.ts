@@ -12,9 +12,16 @@
  *    (rules out an upgrade that only knows the oldest version: a key that
  *    took the inside class would never get the marketplace verbs);
  *  - an agent key's copy (`agentKeyGrantPermissions` of it) moves too;
- *  - a list a person narrowed by hand, a key pinned to a space, a key with
- *    two grants: none moves (rules out silently widening what a person
- *    narrowed);
+ *  - an agent's key pinned to a space moves AND keeps its space (rules out
+ *    "Normal in Sales" reading as a custom list after the widening, and out
+ *    a move that drops the place, which would widen where it acts);
+ *  - a list a person narrowed by hand, a key with two grants: none moves
+ *    (rules out silently widening what a person narrowed);
+ *  - a PERSON's own key and an APP's key on an earlier preset never move
+ *    (review of #2225: the connect, share and member acts the latest
+ *    widening adds ask only for an agent; governance's floors never judge a
+ *    person's or an app's key, so moving them would hand those acts out
+ *    raw).
  *  - a moved key keeps its holder, end and label; the old row is revoked, not
  *    rewritten (append-only grants);
  *  - a second pass moves nothing (idempotent, no marker).
@@ -90,6 +97,9 @@ const AGENT_DEFAULT = randomUUID(); // still on the previous preset
 const AGENT_NARROWED = randomUUID(); // a person took one verb away
 const COMPUTER = randomUUID();
 const AGENT_LAST = randomUUID(); // on the version just before the current one
+const PERSON = randomUUID(); // a person, holding their own key
+const APP_AGENT = randomUUID(); // an app's own agent user
+const APP = randomUUID();
 
 const KEY_COMPUTER = randomUUID(); // the computer's key: the preset as-is
 const KEY_AGENT = randomUUID(); // an agent key: agentKeyGrantPermissions of it
@@ -97,6 +107,9 @@ const KEY_PINNED = randomUUID(); // the preset, pinned to one space
 const KEY_NARROWED = randomUUID(); // a person narrowed its verbs
 const KEY_TWO = randomUUID(); // two grants
 const KEY_LAST = randomUUID(); // the version just before the current one
+const KEY_PERSON = randomUUID(); // a person's own key on the oldest preset
+const KEY_PERSON_LAST = randomUUID(); // a person's own key, the version before
+const KEY_APP = randomUUID(); // an app's key on the version before
 const SPACE = randomUUID();
 const END = new Date(Date.now() + 30 * 86_400_000);
 
@@ -142,8 +155,9 @@ async function liveGrants(apiKeyId: string) {
     principal_user_id: string;
     expires_at: Date | string;
     label: string | null;
+    workspace_ids: string[] | null;
   }>(
-    `select permissions, principal_user_id, expires_at, label from grants where api_key_id = $1 and revoked_at is null`,
+    `select permissions, principal_user_id, expires_at, label, workspace_ids from grants where api_key_id = $1 and revoked_at is null`,
     [apiKeyId]
   );
   return rows;
@@ -191,6 +205,22 @@ beforeAll(async () => {
   await grant(KEY_TWO, AGENT_DEFAULT, OLD);
   await grant(KEY_TWO, AGENT_DEFAULT, ["entity.*.read"]);
   await grant(KEY_LAST, AGENT_LAST, LAST);
+  await q(
+    `insert into users (id, email, user_type) values ($1, 'person@x', 'human')`,
+    [PERSON]
+  );
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id, agent_type, agent_metadata)
+     values ($1, 'app@x', 'agent', $2, 'app', $3::jsonb)`,
+    [APP_AGENT, OWNER, JSON.stringify({ capabilities: LAST })]
+  );
+  await q(
+    `insert into apps (id, owner_user_id, name, agent_user_id) values ($1, $2, 'An app', $3)`,
+    [APP, OWNER, APP_AGENT]
+  );
+  await grant(KEY_PERSON, PERSON, OLD, { label: "AI — read & propose" });
+  await grant(KEY_PERSON_LAST, PERSON, LAST);
+  await grant(KEY_APP, APP_AGENT, LAST);
   first = await upgradeUntouchedAiPreset();
 }, 120_000);
 
@@ -206,6 +236,9 @@ describe("the fixture (non-vacuity)", () => {
       normalizeGrantPermissions([...AI_PRESET_WIDENINGS.at(-1)!]).length
     );
     expect(OLD).not.toContain("entity.*.delete");
+    expect(LAST).not.toContain("share.create");
+    expect(NEW).toContain("share.create");
+    expect(NEW).toContain("workspace_member.add");
     expect(LAST).toContain("entity.*.delete");
     expect(LAST).not.toContain("market.install");
     expect(NEW).toContain("entity.*.delete");
@@ -241,7 +274,38 @@ describe("what still carries the untouched previous preset moves to the new one"
     const [last] = await liveGrants(KEY_LAST);
     expect(asSet(last!.permissions)).toEqual(asSet(NEW));
     expect(await revokedCount(KEY_LAST)).toBe(1);
-    expect(first).toEqual({ agents: 3, keys: 3 });
+    expect(first).toEqual({ agents: 3, keys: 4 });
+  });
+
+  it("an agent's key pinned to a space moves and keeps its space", async () => {
+    const [pinned] = await liveGrants(KEY_PINNED);
+    expect(asSet(pinned!.permissions)).toEqual(asSet(NEW));
+    expect(pinned!.workspace_ids).toEqual([SPACE]);
+    expect(await revokedCount(KEY_PINNED)).toBe(1);
+  });
+});
+
+describe("a person's or an app's key never moves (the new acts would run, not ask)", () => {
+  it("a person's own key on an earlier preset keeps exactly what it had", async () => {
+    for (const [key, had] of [
+      [KEY_PERSON, OLD],
+      [KEY_PERSON_LAST, LAST],
+    ] as const) {
+      expect(await revokedCount(key), key).toBe(0);
+      const rows = await liveGrants(key);
+      expect(rows).toHaveLength(1);
+      expect(asSet(rows[0]!.permissions), key).toEqual(asSet(had));
+      expect(rows[0]!.permissions, key).not.toContain("share.create");
+      expect(rows[0]!.permissions, key).not.toContain("workspace_member.add");
+      expect(rows[0]!.permissions, key).not.toContain("app.connect");
+    }
+  });
+
+  it("an app's key on an earlier preset keeps exactly what it had", async () => {
+    expect(await revokedCount(KEY_APP)).toBe(0);
+    const rows = await liveGrants(KEY_APP);
+    expect(asSet(rows[0]!.permissions)).toEqual(asSet(LAST));
+    expect(asSet(await capabilitiesOf(APP_AGENT))).toEqual(asSet(LAST));
   });
 });
 
@@ -252,8 +316,8 @@ describe("what a person touched never widens", () => {
     );
   });
 
-  it("a key pinned to a space, a key narrowed by hand and a key with two grants stay as they were", async () => {
-    for (const key of [KEY_PINNED, KEY_NARROWED, KEY_TWO]) {
+  it("a key narrowed by hand and a key with two grants stay as they were", async () => {
+    for (const key of [KEY_NARROWED, KEY_TWO]) {
       expect(await revokedCount(key), key).toBe(0);
       for (const row of await liveGrants(key))
         expect(row.permissions, key).not.toContain("entity.*.delete");
