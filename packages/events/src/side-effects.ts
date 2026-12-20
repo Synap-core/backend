@@ -154,6 +154,8 @@ export interface SideEffectPayload {
     triggerProducerUserId: string | null;
     grant: { scopes: unknown[]; clientId: string | null } | null;
     waitRef: string | null;
+    /** `system` > `keyed` > `asserted`; absent on a fact owed before 0555. */
+    trust?: string;
   };
 }
 

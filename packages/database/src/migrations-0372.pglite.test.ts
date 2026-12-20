@@ -21,6 +21,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import {
   inboundDeliveries,
+  observationKeyCopies,
   observationKeys,
 } from "./schema/inbound-deliveries.js";
 import {
@@ -32,7 +33,10 @@ import {
 } from "./services/inbound-delivery-outbox.js";
 import {
   claimObservationKey,
+  findObservationCopy,
+  recordObservationCopy,
   settleObservationKey,
+  supersedeObservationKey,
 } from "./services/observation-keys.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -48,6 +52,11 @@ const M0372 = readFileSync(
 // Its own behaviour is pinned in migrations-0500.pglite.test.ts.
 const M0500 = readFileSync(
   resolve(HERE, "../migrations/0500_inbound_deliveries_source.sql"),
+  "utf8"
+);
+// 0555 adds the claim's trust and principal to the same table.
+const M0555 = readFileSync(
+  resolve(HERE, "../migrations/0555_observation_key_trust.sql"),
   "utf8"
 );
 const BASELINE = readFileSync(
@@ -72,6 +81,8 @@ beforeAll(async () => {
   await pg.exec(M0372);
   await pg.exec(M0372);
   await pg.exec(M0500);
+  await pg.exec(M0555);
+  await pg.exec(M0555);
   db = drizzle(pg);
 }, 60_000);
 afterAll(async () => pg?.close());
@@ -90,7 +101,8 @@ describe("migration 0372", () => {
     );
     const keys = getTableConfig(observationKeys).columns.map((c) => c.name);
     expect(inbound.length).toBeGreaterThanOrEqual(13);
-    expect(keys.length).toBe(3);
+    // 0372's three, and 0555's trust and two principal columns.
+    expect(keys.length).toBe(6);
     expect(await columnsOf("inbound_deliveries")).toEqual([...inbound].sort());
     expect(await columnsOf("observation_keys")).toEqual([...keys].sort());
   });
@@ -221,5 +233,101 @@ describe("observation keys", () => {
       owned: false,
       eventId: EVENT_A,
     });
+  });
+});
+
+describe("migration 0555 and the claim's trust", () => {
+  const ME = { userId: "u-1", agentUserId: null };
+  const AGENT = { userId: "u-1", agentUserId: "agent-1" };
+
+  it("creates every declared column of the copies table, idempotently; an old row is `keyed` with no principal", async () => {
+    const cols = getTableConfig(observationKeyCopies).columns.map(
+      (c) => c.name
+    );
+    expect(await columnsOf("observation_key_copies")).toEqual([...cols].sort());
+    await pg.exec(
+      `INSERT INTO "observation_keys" ("key", "event_id") VALUES ('k-old', '${EVENT_A}')`
+    );
+    const r = await pg.query<Record<string, unknown>>(
+      `SELECT "trust", "principal_user_id" FROM "observation_keys" WHERE "key" = 'k-old'`
+    );
+    expect(r.rows[0]).toEqual({ trust: "keyed", principal_user_id: null });
+  });
+
+  it("a weaker claim, then a stronger one: the stronger takes the key (supersedable, then replaced)", async () => {
+    const k = "t-weak-first";
+    expect(
+      await claimObservationKey(db, k, { trust: "asserted", principal: ME })
+    ).toEqual({ owned: true });
+    await settleObservationKey(db, k, EVENT_A);
+    const strong = { trust: "keyed" as const, principal: AGENT };
+    expect(await claimObservationKey(db, k, strong)).toEqual({
+      owned: false,
+      eventId: EVENT_A,
+      holder: {
+        trust: "asserted",
+        principalUserId: "u-1",
+        principalAgentUserId: null,
+      },
+      supersedable: true,
+    });
+    const EVENT_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    expect(await supersedeObservationKey(db, k, EVENT_B, strong)).toBe(true);
+    const r = await pg.query<Record<string, unknown>>(
+      `SELECT "event_id", "trust", "principal_agent_user_id" FROM "observation_keys" WHERE "key" = '${k}'`
+    );
+    expect(r.rows[0]).toEqual({
+      event_id: EVENT_B,
+      trust: "keyed",
+      principal_agent_user_id: "agent-1",
+    });
+    // The replaced claim is not replaceable again by an equal one.
+    expect(await claimObservationKey(db, k, strong)).toMatchObject({
+      owned: false,
+      supersedable: false,
+    });
+    expect(await supersedeObservationKey(db, k, EVENT_A, strong)).toBe(false);
+  });
+
+  it("a stronger claim, then a weaker one: not supersedable, and a compare-and-set refuses it", async () => {
+    const k = "t-strong-first";
+    await claimObservationKey(db, k, { trust: "keyed", principal: AGENT });
+    await settleObservationKey(db, k, EVENT_A);
+    const weak = { trust: "asserted" as const, principal: ME };
+    expect(await claimObservationKey(db, k, weak)).toMatchObject({
+      owned: false,
+      supersedable: false,
+    });
+    expect(await supersedeObservationKey(db, k, EVENT_A, weak)).toBe(false);
+  });
+
+  it("a claim still in flight is never superseded (no event to replace)", async () => {
+    const k = "t-in-flight";
+    await claimObservationKey(db, k, { trust: "asserted", principal: ME });
+    expect(
+      await claimObservationKey(db, k, { trust: "system", principal: AGENT })
+    ).toMatchObject({ owned: false, eventId: null, supersedable: false });
+  });
+
+  it("a copy is kept once per principal, never twice", async () => {
+    const k = "t-copies";
+    expect(await findObservationCopy(db, k, AGENT)).toBeNull();
+    const copy = { eventId: EVENT_A, principal: AGENT, trust: "keyed" };
+    expect(await recordObservationCopy(db, k, copy)).toBe(true);
+    expect(await recordObservationCopy(db, k, copy)).toBe(false);
+    expect(await findObservationCopy(db, k, AGENT)).toEqual({
+      eventId: EVENT_A,
+    });
+    // Another principal of the same person is another copy.
+    expect(await findObservationCopy(db, k, ME)).toBeNull();
+    expect(await recordObservationCopy(db, k, { ...copy, principal: ME })).toBe(
+      true
+    );
+    // The unique index is the backstop under the check.
+    await expect(
+      pg.exec(
+        `INSERT INTO "observation_key_copies" ("key","user_id","agent_user_id","trust") VALUES ('${k}','u-1','agent-1','keyed')`
+      )
+    ).rejects.toThrow();
   });
 });

@@ -33,8 +33,16 @@ import {
 import {
   claimObservationKey,
   db,
+  findObservationCopy,
   getRequestGrant,
+  observationKeyExists,
+  recordObservationCopy,
   settleObservationKey,
+  supersedeObservationKey,
+  type ObservationClaimant,
+  type ObservationKeyHolder,
+  type ObservationPrincipal,
+  type ObservationTrust,
 } from "@synap/database";
 import {
   dispatchOwed,
@@ -56,7 +64,7 @@ import {
   sessionForDevLoopFact,
   sessionsInDeploy,
 } from "../dev-loop/pr-session-resolver.js";
-import { observationFactKey } from "./fact-key.js";
+import { observationFactKey, observationLegacyFactKey } from "./fact-key.js";
 
 const logger = createLogger({ module: "observations/record" });
 
@@ -197,36 +205,87 @@ export interface RecordObservationInput {
    * confirms agent-ness, so a human is a no-op).
    */
   triggerProducerUserId?: string;
+  /**
+   * How far the pod trusts this write, declared by a POD-INTERNAL caller only
+   * (the door never passes it, and a payload cannot reach it): `system` for
+   * the pod's own fact, `asserted` for an automation step with no acting
+   * agent. Absent: derived here, `keyed` when a request grant is present or an
+   * agent acts, else `asserted`.
+   */
+  trust?: ObservationTrust;
 }
 
 /** How long a copy waits for the first copy's write to land (in flight). */
 const IN_FLIGHT_WAIT_MS = [100, 200, 400, 800];
 
 /**
- * ONE FACT, ONE EVENT (pipeline-health W1). Claims the fact's key
- * (`observationFactKey`) in the transaction that owes the fact, so a failed
- * owe rolls the claim back with it. `null` = this call owns the fact and
- * records it; otherwise the first copy's event id. A copy that arrives while
- * the first is still being written waits on its row until that transaction
- * ends; one claimed with no event yet (a lease) is waited for briefly, then
- * it throws (the producer retries; the fact is never lost).
+ * What a copy of a keyed fact does (pipeline-health W1, connected sources
+ * wave 1):
+ *  - `own`: the key is free (or a dead claim): record the fact, hold the key;
+ *  - `duplicate`: already recorded: `eventId` is that event, nothing is written;
+ *  - `supersede`: the copy outranks the recorded claim: record the fact as a
+ *    NEW event and move the key to it; the displaced claim is kept as a copy;
+ *  - `corroborate`: another PERSON's copy: record it as that person's own
+ *    event (their holds and sweeps read their own facts), keep it as a copy,
+ *    and leave the key as it was.
  */
-async function priorCopyOf(
+type CopyDecision =
+  | { kind: "own" }
+  | { kind: "duplicate"; eventId: string }
+  | { kind: "supersede"; held: ObservationKeyHolder; eventId: string }
+  | { kind: "corroborate"; eventId: string };
+
+/**
+ * ONE FACT, ONE EVENT per claim (pipeline-health W1). Claims the fact's key
+ * (`observationFactKey`) in the transaction that owes the fact, so a failed
+ * owe rolls the claim back with it, and decides what this copy does
+ * (`CopyDecision`). A copy that arrives while the first is still being
+ * written waits on its row until that transaction ends; one claimed with no
+ * event yet (a lease) is waited for briefly, then it throws (the producer
+ * retries; the fact is never lost). The key's row stays LOCKED for the rest of
+ * the transaction, which serialises every copy of one fact.
+ */
+async function decideCopy(
   tx: Parameters<typeof claimObservationKey>[0],
-  key: string
-): Promise<string | null> {
-  let claim = await claimObservationKey(tx, key);
+  key: string,
+  claimant: ObservationClaimant
+): Promise<CopyDecision> {
+  let claim = await claimObservationKey(tx, key, claimant);
   for (const ms of IN_FLIGHT_WAIT_MS) {
-    if (claim.owned) return null;
-    if (claim.eventId) return claim.eventId;
+    if (claim.owned || claim.eventId) break;
     await new Promise((r) => setTimeout(r, ms));
-    claim = await claimObservationKey(tx, key);
+    claim = await claimObservationKey(tx, key, claimant);
   }
-  if (claim.owned) return null;
-  if (claim.eventId) return claim.eventId;
-  throw new Error(
-    "the same fact is being recorded right now; retry in a minute"
-  );
+  if (claim.owned) return { kind: "own" };
+  if (!claim.eventId) {
+    throw new Error(
+      "the same fact is being recorded right now; retry in a minute"
+    );
+  }
+  const { eventId, holder } = claim;
+  if (claim.supersedable && holder)
+    return { kind: "supersede", held: holder, eventId };
+  const { principal } = claimant;
+  // Another PERSON (the holder's principal is known and is not this one's).
+  if (holder?.principalUserId && holder.principalUserId !== principal.userId) {
+    const kept = await findObservationCopy(tx, key, principal);
+    return kept
+      ? { kind: "duplicate", eventId: kept.eventId ?? eventId }
+      : { kind: "corroborate", eventId };
+  }
+  // The same person: nothing new to record. A different agent of theirs is
+  // remembered as a copy; the same principal again is not.
+  if (
+    holder?.principalUserId &&
+    (holder.principalAgentUserId ?? null) !== (principal.agentUserId ?? null)
+  ) {
+    await recordObservationCopy(tx, key, {
+      eventId,
+      principal,
+      trust: claimant.trust,
+    });
+  }
+  return { kind: "duplicate", eventId };
 }
 
 /**
@@ -316,9 +375,23 @@ function oweObservation(
  */
 export async function recordObservation(
   input: RecordObservationInput
-): Promise<{ id: string; duplicate?: true }> {
+): Promise<{ id: string; duplicate?: true; supersedes?: string }> {
   const { userId, agentUserId, workspaceId } = input;
-  const factKey = observationFactKey(input.type, input.data, input.occurredAt);
+  // The pod's own reading of how this write arrived, never the payload's.
+  const grant = getRequestGrant();
+  const trust: ObservationTrust =
+    input.trust ?? (grant || agentUserId ? "keyed" : "asserted");
+  const principal: ObservationPrincipal = {
+    userId,
+    agentUserId: agentUserId ?? null,
+  };
+  const claimant: ObservationClaimant = { trust, principal };
+  const timedKey = observationFactKey(input.type, input.data, input.occurredAt);
+  const legacyKey = observationLegacyFactKey(
+    input.type,
+    input.data,
+    input.occurredAt
+  );
   const payload = await withResolvedSession(input);
   const data: Record<string, unknown> = {
     ...payload,
@@ -330,6 +403,10 @@ export async function recordObservation(
     // Kept for back-compat with readers that COALESCE the two; the
     // indexable column is the owed fact's `workspaceId` below.
     ...(workspaceId ? { workspaceId } : {}),
+    // The pod's own stamp, AFTER the producer's spread: a producer cannot
+    // choose it. Recorded on the row; left out of the trigger hop's data
+    // (`observationTriggerReactor`).
+    trust,
   };
 
   // The events row this fact will be, judged NOW by the one validator its
@@ -338,18 +415,28 @@ export async function recordObservation(
   // then parked with its key held.
   const subjectId = eventSubjectIdOf(input, data);
 
-  // The posting key's grant, recorded on the row: the sweep it starts runs
-  // after the request is gone, and re-enters it (founder F1).
-  const grant = getRequestGrant();
+  // The posting key's `grant`, read above, is recorded on the row: the sweep
+  // it starts runs after the request is gone, and re-enters it (founder F1).
   // ONE transaction: the fact key's claim, the owe and the key's settle. A
   // failed owe rolls the claim back, so a retry records the fact; a copy of
   // the same fact gets the first one's event id.
   const recorded = await db.transaction(
-    async (tx): Promise<{ prior: string } | { owed: OwedEvent }> => {
-      if (factKey) {
-        const prior = await priorCopyOf(tx, factKey);
-        if (prior) return { prior };
-      }
+    async (
+      tx
+    ): Promise<
+      { prior: string } | { owed: OwedEvent; supersedes?: string }
+    > => {
+      // A merge posted with its time is a copy of one keyed the old way
+      // (number only, before 0555): that row IS its key, so the same rules
+      // (dedupe, supersede) apply to it, and no merge records twice.
+      const factKey =
+        timedKey && legacyKey && (await observationKeyExists(tx, legacyKey))
+          ? legacyKey
+          : timedKey;
+      const decision: CopyDecision = factKey
+        ? await decideCopy(tx, factKey, claimant)
+        : { kind: "own" };
+      if (decision.kind === "duplicate") return { prior: decision.eventId };
       const owed = await oweObservation(tx, {
         type: input.type,
         subjectType: input.subjectType,
@@ -384,8 +471,40 @@ export async function recordObservation(
         // The fact's key in the one `until` spelling (a Wait's `until_ref`):
         // a pause or a Wait on `pr:` / `main:` / `job:` wakes on it.
         waitRef: holdDevFactOf(input.type, data),
+        // How far the pod trusts it: reactors may require a level.
+        trust,
       });
-      if (factKey) await settleObservationKey(tx, factKey, owed.id);
+      if (factKey && decision.kind === "own") {
+        await settleObservationKey(tx, factKey, owed.id);
+      } else if (factKey && decision.kind === "supersede") {
+        // The stronger copy takes the key; the claim it displaced stays as
+        // a copy (when its principal is known), never dropped. The key's row
+        // is locked by the claim, so this cannot lose a race.
+        const took = await supersedeObservationKey(
+          tx,
+          factKey,
+          owed.id,
+          claimant
+        );
+        if (!took) throw new Error("the fact's key changed while it was taken");
+        if (decision.held.principalUserId) {
+          await recordObservationCopy(tx, factKey, {
+            eventId: decision.eventId,
+            principal: {
+              userId: decision.held.principalUserId,
+              agentUserId: decision.held.principalAgentUserId,
+            },
+            trust: decision.held.trust,
+          });
+        }
+        return { owed, supersedes: decision.eventId };
+      } else if (factKey && decision.kind === "corroborate") {
+        await recordObservationCopy(tx, factKey, {
+          eventId: owed.id,
+          principal,
+          trust,
+        });
+      }
       return { owed };
     }
   );
@@ -401,9 +520,14 @@ export async function recordObservation(
     return { id: recorded.prior, duplicate: true };
   }
   const { owed } = recorded;
-  // After commit; never throws (what fails stays owed for the sweeper).
+  // After commit; never throws (what fails stays owed for the sweeper). The
+  // reactors hear THIS event once, as they hear any: a superseded claim's
+  // event is not delivered again.
   await dispatchOwed(owed);
-  return { id: owed.id };
+  return {
+    id: owed.id,
+    ...(recorded.supersedes ? { supersedes: recorded.supersedes } : {}),
+  };
 }
 
 // ── The follow-ups: reactors that hear observations ─────────────────────────
@@ -431,10 +555,11 @@ export async function recordObservation(
  * delivery spends a token again.
  *
  * EXACTLY-ONCE: the trigger's `data` leaves out `ingestedAt` (when WE heard
- * it, unique per delivery). The matcher's claim fingerprint falls back to a
- * hash of `data` (a PR fact has no native id), so with it a re-run producer
- * job re-posting the same fact fired every automation twice. The recorded
- * row keeps it.
+ * it, unique per delivery) and `trust` (the pod's stamp on the claim). The
+ * matcher's claim fingerprint falls back to a hash of `data` (a PR fact has no
+ * native id), so with either a re-run producer job re-posting the same fact,
+ * or a stronger copy replacing a weaker claim, fired every automation twice.
+ * The recorded row keeps both.
  */
 export const observationTriggerReactor: Reactor = {
   id: "observation-trigger",
@@ -459,8 +584,11 @@ export const observationTriggerReactor: Reactor = {
       );
       return;
     }
-    const { ingestedAt: _heardAt, ...triggerData }: Record<string, unknown> =
-      payload.data ?? {};
+    const {
+      ingestedAt: _heardAt,
+      trust: _trust,
+      ...triggerData
+    }: Record<string, unknown> = payload.data ?? {};
     await boss.send("automation-trigger-match", {
       // Its own type, RAW (`dev.commit`): never a phase the door refused.
       eventType: payload.observationType,

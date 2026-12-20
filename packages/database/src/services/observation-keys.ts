@@ -16,7 +16,10 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
-import { observationKeys } from "../schema/inbound-deliveries.js";
+import {
+  observationKeyCopies,
+  observationKeys,
+} from "../schema/inbound-deliveries.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 /** A transaction of `Db`: the claim and the settle may run inside one. */
@@ -25,21 +28,78 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 /** How long a claim with no event yet is honoured before it is taken over. */
 export const OBSERVATION_KEY_LEASE_SECONDS = 120;
 
+/**
+ * How far the pod trusts a claim on a fact, weakest first. Derived in the pod
+ * from how the fact arrived, never read from a payload:
+ *  - `asserted`: neither a grant nor an acting agent (a human-owned
+ *    automation's `record_observation` step);
+ *  - `keyed`: a request grant, or an acting agent (every key-door write);
+ *  - `system`: the pod's own fact (`dev.deployed`).
+ */
+export const OBSERVATION_TRUSTS = ["asserted", "keyed", "system"] as const;
+export type ObservationTrust = (typeof OBSERVATION_TRUSTS)[number];
+
+/** A trust's rank; a value the pod does not know ranks below `asserted`. */
+export function observationTrustRank(trust: string): number {
+  return OBSERVATION_TRUSTS.indexOf(trust as ObservationTrust) + 1;
+}
+
+/** Who a claim is made as: the person whose key (or pod) wrote, and its agent. */
+export interface ObservationPrincipal {
+  userId: string;
+  agentUserId?: string | null;
+}
+
+export interface ObservationClaimant {
+  trust: ObservationTrust;
+  principal: ObservationPrincipal;
+}
+
+/** The claim a key holds, as the later copy reads it. */
+export interface ObservationKeyHolder {
+  trust: string;
+  /** NULL: a claim older than 0555, whose principal is unknown. */
+  principalUserId: string | null;
+  principalAgentUserId: string | null;
+}
+
 export type ObservationKeyClaim =
   | { owned: true }
-  /** Already recorded (`eventId`), or being recorded right now (`null`). */
-  | { owned: false; eventId: string | null };
+  /**
+   * Already recorded (`eventId`), or being recorded right now (`null`). With a
+   * `claimant` named: `holder` is who holds it, and `supersedable` says the
+   * claimant outranks it (strictly) and the claim is recorded, so the
+   * claimant may replace it (`supersedeObservationKey`). The row is LOCKED
+   * for the rest of the transaction, so nothing else changes it meanwhile.
+   */
+  | {
+      owned: false;
+      eventId: string | null;
+      holder?: ObservationKeyHolder;
+      supersedable?: boolean;
+    };
+
+/** A stored trust's rank as SQL, for a compare-and-set in one statement. */
+const rankSql = (col: unknown) =>
+  sql`(CASE ${col} WHEN 'asserted' THEN 1 WHEN 'keyed' THEN 2 WHEN 'system' THEN 3 ELSE 0 END)`;
 
 export async function claimObservationKey(
   db: Db | Tx,
-  key: string
+  key: string,
+  claimant?: ObservationClaimant
 ): Promise<ObservationKeyClaim> {
+  const claim = {
+    trust: claimant?.trust ?? "keyed",
+    principalUserId: claimant?.principal.userId ?? null,
+    principalAgentUserId: claimant?.principal.agentUserId ?? null,
+  };
   const [row] = await db
     .insert(observationKeys)
-    .values({ key })
+    .values({ key, ...claim })
     .onConflictDoUpdate({
       target: observationKeys.key,
-      set: { claimedAt: sql`now()` },
+      // A takeover of a dead claim is the taker's claim.
+      set: { claimedAt: sql`now()`, ...claim },
       setWhere: and(
         isNull(observationKeys.eventId),
         sql`${observationKeys.claimedAt} < now() - make_interval(secs => ${OBSERVATION_KEY_LEASE_SECONDS})`
@@ -48,11 +108,121 @@ export async function claimObservationKey(
     .returning({ key: observationKeys.key });
   if (row) return { owned: true };
   const [held] = await db
-    .select({ eventId: observationKeys.eventId })
+    .select({
+      eventId: observationKeys.eventId,
+      trust: observationKeys.trust,
+      principalUserId: observationKeys.principalUserId,
+      principalAgentUserId: observationKeys.principalAgentUserId,
+    })
+    .from(observationKeys)
+    .where(eq(observationKeys.key, key))
+    .limit(1)
+    .for("update");
+  const eventId = held?.eventId ?? null;
+  if (!claimant || !held) return { owned: false, eventId };
+  return {
+    owned: false,
+    eventId,
+    holder: {
+      trust: held.trust,
+      principalUserId: held.principalUserId,
+      principalAgentUserId: held.principalAgentUserId,
+    },
+    supersedable:
+      eventId !== null &&
+      observationTrustRank(claimant.trust) > observationTrustRank(held.trust),
+  };
+}
+
+/**
+ * A stronger copy takes the key: the key now names ITS event and principal.
+ * A compare-and-set on the trust, so only a strictly stronger claim on a
+ * recorded fact replaces one; `false` = it did not (nothing changed).
+ */
+export async function supersedeObservationKey(
+  db: Db | Tx,
+  key: string,
+  eventId: string,
+  claimant: ObservationClaimant
+): Promise<boolean> {
+  const rows = await db
+    .update(observationKeys)
+    .set({
+      eventId,
+      trust: claimant.trust,
+      principalUserId: claimant.principal.userId,
+      principalAgentUserId: claimant.principal.agentUserId ?? null,
+      claimedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(observationKeys.key, key),
+        sql`${observationKeys.eventId} IS NOT NULL`,
+        sql`${rankSql(observationKeys.trust)} < ${observationTrustRank(claimant.trust)}`
+      )
+    )
+    .returning({ key: observationKeys.key });
+  return rows.length > 0;
+}
+
+/** Whether a key has a row (claimed or recorded): the legacy-key lookup. */
+export async function observationKeyExists(
+  db: Db | Tx,
+  key: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ key: observationKeys.key })
     .from(observationKeys)
     .where(eq(observationKeys.key, key))
     .limit(1);
-  return { owned: false, eventId: held?.eventId ?? null };
+  return Boolean(row);
+}
+
+/** The corroboration a principal already left on a key: its event, or none. */
+export async function findObservationCopy(
+  db: Db | Tx,
+  key: string,
+  principal: ObservationPrincipal
+): Promise<{ eventId: string | null } | null> {
+  const [row] = await db
+    .select({ eventId: observationKeyCopies.eventId })
+    .from(observationKeyCopies)
+    .where(
+      and(
+        eq(observationKeyCopies.key, key),
+        eq(observationKeyCopies.userId, principal.userId),
+        principal.agentUserId
+          ? eq(observationKeyCopies.agentUserId, principal.agentUserId)
+          : isNull(observationKeyCopies.agentUserId)
+      )
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * Keep a copy as corroboration. One per (key, principal): a second copy of the
+ * same principal is not stored again (`false`). Callers hold the key's row lock
+ * (`claimObservationKey`), which serialises every copy of one key.
+ */
+export async function recordObservationCopy(
+  db: Db | Tx,
+  key: string,
+  copy: {
+    eventId: string | null;
+    principal: ObservationPrincipal;
+    trust: string;
+  }
+): Promise<boolean> {
+  if (await findObservationCopy(db, key, copy.principal)) return false;
+  await db.insert(observationKeyCopies).values({
+    key,
+    eventId: copy.eventId,
+    userId: copy.principal.userId,
+    agentUserId: copy.principal.agentUserId ?? null,
+    trust: copy.trust,
+  });
+  return true;
 }
 
 /** The fact is recorded: later claims get this event back. */

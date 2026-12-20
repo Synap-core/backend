@@ -98,4 +98,31 @@ export const observationKeys = pgTable("observation_keys", {
   claimedAt: timestamp("claimed_at", { mode: "date", withTimezone: true })
     .defaultNow()
     .notNull(),
+  /**
+   * 0555: how far the pod trusts the claim (`system` > `keyed` > `asserted`),
+   * derived in the pod, never read from a payload. A stronger copy replaces a
+   * weaker claim (`supersedeObservationKey`). Existing rows are `keyed`.
+   */
+  trust: text("trust").notNull().default("keyed"),
+  /** 0555: who holds the claim. NULL on a row older than 0555 (unknown). */
+  principalUserId: text("principal_user_id"),
+  principalAgentUserId: text("principal_agent_user_id"),
+});
+
+/**
+ * 0555: the copies of a fact the key did not take as its own, kept as
+ * CORROBORATION and never dropped: a weaker claim a stronger copy replaced,
+ * and a copy another principal posted. `eventId` is the events row that
+ * carries the copy (the displaced claim's, or the other person's own).
+ */
+export const observationKeyCopies = pgTable("observation_key_copies", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull(),
+  eventId: uuid("event_id"),
+  userId: text("user_id").notNull(),
+  agentUserId: text("agent_user_id"),
+  trust: text("trust").notNull(),
+  createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+    .defaultNow()
+    .notNull(),
 });

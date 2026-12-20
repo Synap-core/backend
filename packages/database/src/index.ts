@@ -548,8 +548,18 @@ export {
 export {
   claimObservationKey,
   settleObservationKey,
+  supersedeObservationKey,
+  findObservationCopy,
+  observationKeyExists,
+  recordObservationCopy,
+  observationTrustRank,
+  OBSERVATION_TRUSTS,
   OBSERVATION_KEY_LEASE_SECONDS,
+  type ObservationClaimant,
   type ObservationKeyClaim,
+  type ObservationKeyHolder,
+  type ObservationPrincipal,
+  type ObservationTrust,
 } from "./services/observation-keys.js";
 export {
   LifecycleDefChangeError,
