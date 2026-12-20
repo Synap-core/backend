@@ -206,12 +206,22 @@ export function resolveAutomationEventFingerprintId(input: {
    * id, provenance that must never change dedupe.
    */
   durableEventId?: string | null;
+  /**
+   * An OBSERVATION's fact key (`observationFactKey`): every copy of one fact
+   * (a supersede, another person's copy) names the same fact, whatever its
+   * source, sha, workspace or session, so it IS the fingerprint. Below a
+   * durable id, above every payload candidate.
+   */
+  factKey?: string | null;
 }): string {
   if (
     typeof input.durableEventId === "string" &&
     input.durableEventId.trim().length > 0
   ) {
     return `event:${input.durableEventId.trim()}`;
+  }
+  if (typeof input.factKey === "string" && input.factKey.trim().length > 0) {
+    return `fact:${input.factKey.trim()}`;
   }
   const data = input.data ?? {};
   const candidates: unknown[] = [
@@ -333,6 +343,12 @@ interface TriggerMatchPayload {
    * emit arrives first. Unset: `eventId` is provenance only.
    */
   durable?: boolean;
+  /**
+   * An observation's fact key: the claim fingerprint when set (see
+   * `resolveAutomationEventFingerprintId`), so a rule fires once per fact
+   * however many copies are recorded.
+   */
+  factKey?: string | null;
   /**
    * CONFUSED-DEPUTY GUARD (the causal-chain producer). The userId of the actor
    * that PRODUCED the triggering event — the agent (or human) whose write/observation
@@ -1348,6 +1364,10 @@ export async function handleAutomationTriggerMatch(job: {
   // A durable event (`event_outbox`, plan E2): its id is the fact's, and the
   // claim fingerprint (`resolveAutomationEventFingerprintId`).
   const durable = job.data.durable === true;
+  const factKey =
+    typeof job.data.factKey === "string" && job.data.factKey.trim().length > 0
+      ? job.data.factKey.trim()
+      : null;
 
   // ── F2 depth floor across the agent boundary ───────────────────────────
   // An agent's Hub writes carry the focus session (sessionId) but NO
@@ -1769,6 +1789,7 @@ export async function handleAutomationTriggerMatch(job: {
       subjectId,
       data,
       durableEventId: durable ? triggerEventId : null,
+      factKey,
     });
     const claimKey = buildAutomationEventClaimKey({
       automationId,

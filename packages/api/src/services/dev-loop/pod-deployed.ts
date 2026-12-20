@@ -155,6 +155,9 @@ export async function recordPodDeployed(
       subjectType: "deploy",
       data,
       userId: owner,
+      // The pod's OWN fact: no key or grant carries it, and it must never be
+      // read as an unproven claim (`asserted`).
+      trust: "system",
       ...(at && !Number.isNaN(at.getTime()) ? { occurredAt: at } : {}),
     });
     return { status: "recorded", id: row.id };

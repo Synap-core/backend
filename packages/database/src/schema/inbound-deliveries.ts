@@ -17,6 +17,7 @@ import {
   text,
   jsonb,
   integer,
+  boolean,
   timestamp,
   index,
   uniqueIndex,
@@ -96,6 +97,40 @@ export const observationKeys = pgTable("observation_keys", {
   key: text("key").primaryKey(),
   eventId: uuid("event_id"),
   claimedAt: timestamp("claimed_at", { mode: "date", withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  /**
+   * 0555: how far the pod trusts the claim (`system` > `keyed` > `asserted`),
+   * derived in the pod, never read from a payload. A stronger copy replaces a
+   * weaker claim (`supersedeObservationKey`). Existing rows are `keyed`.
+   */
+  trust: text("trust").notNull().default("keyed"),
+  /** 0555: who holds the claim. NULL on a row older than 0555 (unknown). */
+  principalUserId: text("principal_user_id"),
+  principalAgentUserId: text("principal_agent_user_id"),
+  /**
+   * 0555: TRUE only on a row that existed when 0555 ran (the number-only merge
+   * keys of 0372 to 0554), set by the migration, never by a writer. The
+   * legacy-key lookup reads it, so a post-0555 claim (an untimed merge post
+   * included) can never pre-claim a timed merge. A supersede keeps it.
+   */
+  legacyKey: boolean("legacy_key").notNull().default(false),
+});
+
+/**
+ * 0555: the copies of a fact the key did not take as its own, kept as
+ * CORROBORATION and never dropped: a weaker claim a stronger copy replaced,
+ * and a copy another principal posted. `eventId` is the events row that
+ * carries the copy (the displaced claim's, or the other person's own).
+ */
+export const observationKeyCopies = pgTable("observation_key_copies", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull(),
+  eventId: uuid("event_id"),
+  userId: text("user_id").notNull(),
+  agentUserId: text("agent_user_id"),
+  trust: text("trust").notNull(),
+  createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
     .defaultNow()
     .notNull(),
 });

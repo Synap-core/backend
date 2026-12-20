@@ -105,6 +105,13 @@ export interface OwedEventPayload {
    */
   grant?: { scopes: unknown[]; clientId: string | null } | null;
   triggerProducerUserId?: string | null;
+  /**
+   * How far the pod trusts the observation (`system` > `keyed` > `asserted`,
+   * 0555), derived by the observation writer: reactors may require a level.
+   */
+  trust?: string | null;
+  /** The observation's fact key (0555): the trigger hop fingerprints on it. */
+  factKey?: string | null;
   waitRef?: string | null;
   /**
    * The space the FAN-OUT routes on (workspace-scoped automations) when it
