@@ -84,6 +84,7 @@ import {
   resolveProposalAttention,
 } from "@synap-core/types/proposals/attention";
 import { mergeProposalRevision } from "../services/proposals/proposals-service.js";
+import { withProposalApplyLock } from "../services/proposals/item-pack.js";
 import {
   describeProposalRepair,
   entityProposalInner,
@@ -3253,19 +3254,24 @@ export const proposalsRouter = router({
       // both land (a read-modify-write here lost one of them). Pending-only in
       // the WHERE too, so a decision that lands between the check and the write
       // is refused rather than overwritten.
-      const written = await db
-        .update(proposals)
-        .set({
-          data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), '{dispositions}', coalesce(${proposals.data} -> 'dispositions', '{}'::jsonb) || jsonb_build_object(${input.itemRef}::text, ${JSON.stringify(disp)}::jsonb), true)`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(proposals.id, input.proposalId),
-            eq(proposals.status, ProposalStatus.PENDING)
+      // Under the proposal's apply lock, the one an item-pack / board approval
+      // holds from its read of the dispositions to its flip: this write waits
+      // for an approval in flight, then finds the proposal decided.
+      const written = await withProposalApplyLock(input.proposalId, (tx) =>
+        tx
+          .update(proposals)
+          .set({
+            data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), '{dispositions}', coalesce(${proposals.data} -> 'dispositions', '{}'::jsonb) || jsonb_build_object(${input.itemRef}::text, ${JSON.stringify(disp)}::jsonb), true)`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(proposals.id, input.proposalId),
+              eq(proposals.status, ProposalStatus.PENDING)
+            )
           )
-        )
-        .returning({ id: proposals.id });
+          .returning({ id: proposals.id })
+      );
       if (written.length === 0) throw itemDoorRaceConflict();
 
       // Flywheel — the reasoned per-item rejection, emitted immediately (not at
@@ -3334,19 +3340,21 @@ export const proposalsRouter = router({
       assertItemDoorWritable(proposal, input.itemRef);
 
       // ONE statement, pending-only — the same reasons as `rejectItem`.
-      const written = await db
-        .update(proposals)
-        .set({
-          data: drizzleSql`coalesce(${proposals.data}, '{}'::jsonb) #- ARRAY['dispositions', ${input.itemRef}::text]`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(proposals.id, input.proposalId),
-            eq(proposals.status, ProposalStatus.PENDING)
+      const written = await withProposalApplyLock(input.proposalId, (tx) =>
+        tx
+          .update(proposals)
+          .set({
+            data: drizzleSql`coalesce(${proposals.data}, '{}'::jsonb) #- ARRAY['dispositions', ${input.itemRef}::text]`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(proposals.id, input.proposalId),
+              eq(proposals.status, ProposalStatus.PENDING)
+            )
           )
-        )
-        .returning({ id: proposals.id });
+          .returning({ id: proposals.id })
+      );
       if (written.length === 0) throw itemDoorRaceConflict();
       return { success: true };
     }),

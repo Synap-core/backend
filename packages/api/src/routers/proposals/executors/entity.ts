@@ -884,6 +884,7 @@ export function registerEntityExecutors(): void {
   // `before`) is refused, not overwritten. `data.outcomes[ref]` records each.
   registerProposalExecutor({
     key: "entity/update_pack",
+    holdsItemDecisions: true,
     async execute({ proposal, userId, input, deps }) {
       if (await itemPackAlreadyApproved(input.proposalId)) {
         return { success: true, alreadyApproved: true };
