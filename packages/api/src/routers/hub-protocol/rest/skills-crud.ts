@@ -196,6 +196,61 @@ export function registerSkillsCrudRoutes(app: HubHono): void {
     },
   });
 
+  const SkillVersionsResponseSchema = z.object({
+    skillId: z.string().uuid(),
+    slug: z.string().nullable(),
+    currentRevision: z.number().int(),
+    versions: z.array(
+      z
+        .object({
+          versionId: z.string().uuid(),
+          revision: z.number().int(),
+          contentHash: z.string(),
+          createdAt: z.string(),
+          authorId: z.string().nullable(),
+          actorAgentId: z.string().nullable(),
+          sessionId: z.string().nullable(),
+          proposalId: z.string().nullable(),
+          reason: z.string().nullable(),
+        })
+        .passthrough()
+    ),
+  });
+
+  registerOpenApi(app, {
+    method: "get",
+    path: "/skills/{ref}/versions",
+    tags: ["Skills"],
+    summary: "List the versions of a skill or rule",
+    description:
+      "The immutable versions of one skill or rule, newest first: id, " +
+      "revision, content hash, author, session, proposal and reason. `ref` is " +
+      "the skill id or its slug (encode `/` as `%2F`). Lean by default; " +
+      "`detail=full` adds each snapshot (name, description, body, code, " +
+      "category, scope, status, approved, metadata); `revision=N` reads one; " +
+      "`limit` is at most 200. Same visibility as loading the skill. " +
+      "Requires hub-protocol.read scope.",
+    request: {
+      params: z.object({ ref: z.string() }),
+      query: z.object({
+        workspaceId: z.string().uuid().optional(),
+        revision: z.string().optional(),
+        detail: z.enum(["lean", "full"]).optional(),
+        limit: z.string().optional(),
+      }),
+    },
+    responses: {
+      200: {
+        description: "The skill's versions",
+        schema: SkillVersionsResponseSchema,
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Not found", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
   registerOpenApi(app, {
     method: "post",
     path: "/skills/{id}/approve",

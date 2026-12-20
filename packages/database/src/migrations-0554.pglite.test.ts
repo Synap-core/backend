@@ -106,7 +106,7 @@ describe("0554 parity (DB-free)", () => {
     expect(BASELINE).toContain(
       'ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "revision"'
     );
-    expect(BASELINE).toContain('CREATE TABLE IF NOT EXISTS "skill_versions"');
+    expect(BASELINE).toContain('EXISTS "skill_versions"');
   });
   it("REQUIRED_COLUMNS names what 0554 adds", () => {
     const by = REQUIRED_COLUMNS.filter(

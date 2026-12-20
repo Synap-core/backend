@@ -2488,8 +2488,8 @@ CREATE INDEX IF NOT EXISTS "skills_name_idx"         ON "skills" ("name");
 
 -- 0554: one immutable row per change of a skill's content (0554 creates the
 -- triggers that write it and keep it append-only, and backfills). Mirrors
--- 0554_skill_versions.sql's table. Kept beside `skills` (not at the end): tests
--- apply the tail of this file from "-- 0469: agent duties" without `skills`.
+-- 0554_skill_versions.sql's table. Kept beside `skills`, not at the end of the
+-- file: tests apply slices of the file's tail to a database without `skills`.
 CREATE TABLE IF NOT EXISTS "skill_versions" (
   "id"             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "skill_id"       uuid NOT NULL REFERENCES "skills"("id") ON DELETE CASCADE,

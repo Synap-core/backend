@@ -115,7 +115,8 @@ export async function resolveSkillContent(
   userId: string,
   options?: SkillLensOptions
 ): Promise<string> {
-  return (await resolveSkillContentWithVersion(ref, userId, options)).content;
+  // No version read: the text path (MCP `load_skill`) never needed it.
+  return (await serveSkill(ref, userId, options, false)).content;
 }
 
 /**
@@ -128,6 +129,15 @@ export async function resolveSkillContentWithVersion(
   ref: string,
   userId: string,
   options?: SkillLensOptions
+): Promise<{ content: string; served: ServedSkillVersion | null }> {
+  return serveSkill(ref, userId, options, true);
+}
+
+async function serveSkill(
+  ref: string,
+  userId: string,
+  options: SkillLensOptions | undefined,
+  withVersion: boolean
 ): Promise<{ content: string; served: ServedSkillVersion | null }> {
   if (ref === "catalog") {
     return { content: await loadSkillCatalog(userId, options), served: null };
@@ -211,6 +221,12 @@ export async function resolveSkillContentWithVersion(
     return {
       content: `No skill found matching "${ref}". Call synap_load_skill("catalog") to see what's available.`,
       served: null,
+    };
+  }
+  if (!withVersion) {
+    return {
+      content: row.body,
+      served: { skillId: row.id, versionId: null, revision: row.revision },
     };
   }
   const [version] = await db
