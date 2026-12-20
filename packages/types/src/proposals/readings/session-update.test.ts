@@ -116,15 +116,15 @@ describe("sessionUpdateView", () => {
       },
       null
     )!;
-    expect(v.withdrawReason).toBe("Superseded by the video");
+    expect(v.retireReason).toBe("Superseded by the video");
     // A reason with nothing withdrawn says nothing: no orphan line.
     expect(
       sessionUpdateView({ retireReason: "why", progress: 10 }, null)
-    ).not.toHaveProperty("withdrawReason");
+    ).not.toHaveProperty("retireReason");
     // No reason, no key: the card has nothing to draw.
     expect(
       sessionUpdateView({ retireOutput: "screenshots" }, null)
-    ).not.toHaveProperty("withdrawReason");
+    ).not.toHaveProperty("retireReason");
     // The reading owns the key, so it is never drawn as a raw field too.
     expect(SESSION_UPDATE_KEYS.has("retireReason")).toBe(true);
   });

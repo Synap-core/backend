@@ -521,7 +521,7 @@ describe("a pending session update is drawn on the session", () => {
     state.proposal = sessionUpdate("pending", why);
     const html = render();
     const reason = html.slice(html.indexOf("data-withdraw-reason"));
-    expect(text(reason)).toContain("The agent says");
+    expect(text(reason)).toContain("Why");
     expect(text(reason)).toContain("Superseded by the video");
     // Escaped text, never markup.
     expect(html).not.toContain("<img src=x");

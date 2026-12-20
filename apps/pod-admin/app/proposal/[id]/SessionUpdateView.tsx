@@ -86,7 +86,7 @@ export function WithdrawReason({ reason }: { reason: string }) {
   const t = proposalPageT();
   return (
     <div data-withdraw-reason="">
-      <Line label={t("session.withdrawReason")}>
+      <Line label={t("session.retireReason")}>
         <span className="break-words text-[13px] text-foreground/85">
           {reason}
         </span>
@@ -123,8 +123,8 @@ export function SessionUpdateView({ view }: { view: View }) {
           ))}
         </Line>
       )}
-      {view.withdraws.length > 0 && view.withdrawReason && (
-        <WithdrawReason reason={view.withdrawReason} />
+      {view.withdraws.length > 0 && view.retireReason && (
+        <WithdrawReason reason={view.retireReason} />
       )}
       {view.goal && (
         <Line label={t("session.goal")}>

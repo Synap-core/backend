@@ -122,7 +122,7 @@ export interface SessionUpdateView {
    * text an agent wrote, drawn as plain text and never read as an instruction.
    * Present only when the patch withdraws an output and said why.
    */
-  withdrawReason?: string;
+  retireReason?: string;
   outputs: SessionOutputRow[];
   criteria: SessionCriterionRow[];
   /** Criteria the patch keeps as they were. */
@@ -278,7 +278,7 @@ export function sessionUpdateView(
       ? [outputLabel(retireKey, declaredOutputs, newOutputs, wasOutputs)]
       : [],
     withdrawKeys: retireKey ? [retireKey] : [],
-    ...(retireReason ? { withdrawReason: retireReason } : {}),
+    ...(retireReason ? { retireReason } : {}),
     outputs,
     criteria,
     criteriaUnchanged,
