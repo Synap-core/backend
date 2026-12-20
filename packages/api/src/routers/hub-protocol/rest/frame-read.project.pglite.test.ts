@@ -909,6 +909,12 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
         `update entities set properties = '{"dueDate":"2026-12-12"}'::jsonb where id = any($1::uuid[])`,
         [[D_A, D_C]]
       );
+      // The read goes through the property index, the projection of the date.
+      await q(
+        `insert into entity_property_index (entity_id, property_def_id, value_ts, value_day)
+         select id, $2::uuid, '2026-12-12T00:00:00Z', '2026-12-12' from unnest($1::uuid[]) as id`,
+        [[D_A, D_C], DATE_DEF]
+      );
       await q(
         `insert into focus_sessions (id, user_id, title, goal, status, origin, workspace_id, project_id)
          values ($1,$3,'In WA','g','active','human',$4,$6), ($2,$3,'In WC','g','active','human',$5,$6)`,
@@ -923,6 +929,9 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
         `update entities set properties = '{}'::jsonb where id = any($1::uuid[])`,
         [[D_A, D_C]]
       );
+      await q(`delete from entity_property_index where property_def_id = $1`, [
+        DATE_DEF,
+      ]);
       await q(`delete from profile_properties where property_def_id = $1`, [
         DATE_DEF,
       ]);
