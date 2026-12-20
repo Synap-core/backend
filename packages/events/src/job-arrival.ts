@@ -174,8 +174,11 @@ export function applyArrivalNotify(boss: PgBoss): void {
           WHERE name = $1 AND state IN ('created', 'retry') AND start_after > now()`,
         [name]
       )) as { rows: { seconds: string | number | null }[] };
-      const seconds = Number(rows[0]?.seconds);
-      if (Number.isFinite(seconds)) arm(name, seconds * 1000);
+      // No due job: min() is NULL, and Number(null) is 0, which would re-arm
+      // at once forever.
+      const raw = rows[0]?.seconds;
+      const seconds = raw === null || raw === undefined ? NaN : Number(raw);
+      if (Number.isFinite(seconds) && seconds > 0) arm(name, seconds * 1000);
     } catch {
       // The idle poll is the floor.
     }
