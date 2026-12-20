@@ -1025,3 +1025,118 @@ describe("the PAGE a person opens (SYNAP_SHARE_PAGE_URL)", () => {
     });
   });
 });
+
+describe("a publish pins the RELEASE, not the latest draft (versions plan b24e4f1a, slice 5)", () => {
+  async function seedRecord(title: string) {
+    const doc = randomUUID();
+    const entity = randomUUID();
+    const draft1 = randomUUID();
+    const rel1 = randomUUID();
+    const draft3 = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision) values ($1,$2,$3,$4,'markdown',3,3)`,
+      [doc, A, W, title]
+    );
+    await q(
+      `insert into document_versions (id, document_id, version, content, author, author_id, created_at, kind, release_number, released_by, released_at) values
+         ($1,$4,1,'# draft one','human',$5, now() - interval '3 days', null, null, null, null),
+         ($2,$4,2,'# the release','human',$5, now() - interval '2 days', 'release', 1, $5, now() - interval '2 days'),
+         ($3,$4,3,'# newer draft','human',$5, now(), null, null, null, null)`,
+      [draft1, rel1, draft3, doc, A]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, title, document_id, properties) values ($1,$2,$3,$4,$5,'{}'::jsonb)`,
+      [entity, A, W, title, doc]
+    );
+    return { doc, entity, draft1, rel1, draft3 };
+  }
+  const publish = async (entity: string) => {
+    await human(A).setPolicy({ workspaceId: W, policy: ALLOW_ENTITY_PUBLIC });
+    const res = await human(A).publish({
+      resourceType: "entity",
+      resourceId: entity,
+    });
+    if (res.status === "proposed") throw new Error("unreachable");
+    return res;
+  };
+
+  it("a released document pins its release; the public copy serves the release body, not the newer draft", async () => {
+    const s = await seedRecord("Released doc");
+    await q(`update documents set released_version_id=$1 where id=$2`, [
+      s.rel1,
+      s.doc,
+    ]);
+    const res = await publish(s.entity);
+    expect((await publicRow(s.entity))[0]).toMatchObject({
+      published_document_version_id: s.rel1,
+    });
+    const { status, body } = await readPublic(res.token!);
+    expect(status).toBe(200);
+    expect(body.body).toMatchObject({
+      format: "markdown",
+      content: "# the release",
+    });
+  });
+
+  it("drafts that continue after the publish do not move the pin; the next release + republish does (one pin column)", async () => {
+    const s = await seedRecord("Drifting doc");
+    await q(`update documents set released_version_id=$1 where id=$2`, [
+      s.rel1,
+      s.doc,
+    ]);
+    const first = await publish(s.entity);
+    // A newer draft lands and a second release is promoted.
+    const rel2 = randomUUID();
+    await q(
+      `insert into document_versions (id, document_id, version, content, author, author_id, created_at, kind, release_number, released_by, released_at) values
+         ($1,$2,4,'# second release','human',$3, now(), 'release', 2, $3, now())`,
+      [rel2, s.doc, A]
+    );
+    await q(`update documents set released_version_id=$1 where id=$2`, [
+      rel2,
+      s.doc,
+    ]);
+    // Superseded, not moved: the pin stays on release 1 until a publish.
+    expect((await readPublic(first.token!)).body.body.content).toBe(
+      "# the release"
+    );
+    const again = await publish(s.entity);
+    expect(again.status).toBe("republished");
+    expect((await publicRow(s.entity))[0]).toMatchObject({
+      published_document_version_id: rel2,
+    });
+    expect((await readPublic(first.token!)).body.body.content).toBe(
+      "# second release"
+    );
+  });
+
+  it("a document never released keeps the latest checkpoint (unchanged behaviour)", async () => {
+    const s = await seedRecord("Never released");
+    await publish(s.entity);
+    expect((await publicRow(s.entity))[0]).toMatchObject({
+      published_document_version_id: s.draft3,
+    });
+  });
+
+  it("a release pointer naming ANOTHER document's release (or a draft) is never pinned: falls back to the latest checkpoint", async () => {
+    const mine = await seedRecord("Mine");
+    const other = await seedRecord("Other");
+    await q(`update documents set released_version_id=$1 where id=$2`, [
+      other.rel1,
+      mine.doc,
+    ]);
+    await publish(mine.entity);
+    expect((await publicRow(mine.entity))[0]).toMatchObject({
+      published_document_version_id: mine.draft3,
+    });
+    const draftPointer = await seedRecord("Draft pointer");
+    await q(`update documents set released_version_id=$1 where id=$2`, [
+      draftPointer.draft1,
+      draftPointer.doc,
+    ]);
+    await publish(draftPointer.entity);
+    expect((await publicRow(draftPointer.entity))[0]).toMatchObject({
+      published_document_version_id: draftPointer.draft3,
+    });
+  });
+});
