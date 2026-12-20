@@ -419,7 +419,9 @@ export const healthRouter = router({
    */
   metrics: protectedProcedure.query(async () => {
     const [eventCount, entityCount] = await Promise.allSettled([
-      sql`SELECT COUNT(*) as count FROM events WHERE timestamp > NOW() - INTERVAL '24 hours'`,
+      // A constant instant, never the clock: `events` is a hypertable, and a
+      // `now()` bound plans every chunk (rule read-performance).
+      sql`SELECT COUNT(*) as count FROM events WHERE timestamp > ${new Date(Date.now() - 24 * 3_600_000).toISOString()}::timestamptz`,
       sql`SELECT COUNT(*) as count FROM entities`,
     ]);
 

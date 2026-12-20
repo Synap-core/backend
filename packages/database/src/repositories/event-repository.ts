@@ -660,10 +660,15 @@ export class EventRepository {
     let query = `
       SELECT * FROM events
       WHERE user_id = $1
-      AND timestamp >= NOW() - ($2 || ' days')::INTERVAL
+      AND timestamp >= $2::timestamptz
     `;
 
-    const params: unknown[] = [userId, days];
+    // A constant instant, never the clock: `events` is a hypertable, and a
+    // `now()` bound plans every chunk (rule read-performance).
+    const since = new Date(
+      Date.now() - Number(days) * 86_400_000
+    ).toISOString();
+    const params: unknown[] = [userId, since];
     let paramIndex = 3;
 
     if (eventTypes && eventTypes.length > 0) {
