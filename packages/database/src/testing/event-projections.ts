@@ -1,8 +1,9 @@
 /**
  * For tests whose tables are drawn from the drizzle schema (no triggers, no
  * composite keys): put the event projections in place as a pod has them
- * (`repo_state`, `session_activity`, `session_agent_clock`, their triggers on
- * `events`: 0548, then 0549's back-stamp trigger, then 0550), from the
+ * (`repo_state`, `session_activity`, `session_agent_clock`,
+ * `subject_entered_status`, their triggers on `events`: 0548, then 0549's
+ * back-stamp trigger, then 0550, then 0554), from the
  * migration files themselves, so a test never runs a hand-copied twin of
  * them. Call it once `events` exists; rows already in `events` are
  * backfilled.
@@ -26,14 +27,21 @@ export const SESSION_AGENT_CLOCK_SQL = readFileSync(
   "utf8"
 );
 
+/** The text of 0554: when each subject last entered its status, and repo_state's back-stamp. */
+export const SUBJECT_ENTERED_STATUS_SQL = readFileSync(
+  new URL("../../migrations/0554_subject_entered_status.sql", import.meta.url),
+  "utf8"
+);
+
 export async function installEventProjections(
   exec: (sql: string) => Promise<unknown>
 ): Promise<void> {
   await exec(
-    "DROP TABLE IF EXISTS repo_state; DROP TABLE IF EXISTS session_activity; DROP TABLE IF EXISTS session_agent_clock;"
+    "DROP TABLE IF EXISTS repo_state; DROP TABLE IF EXISTS session_activity; DROP TABLE IF EXISTS session_agent_clock; DROP TABLE IF EXISTS subject_entered_status;"
   );
   await exec(EVENT_PROJECTIONS_SQL);
   await exec(SESSION_AGENT_CLOCK_SQL);
+  await exec(SUBJECT_ENTERED_STATUS_SQL);
 }
 
 /**

@@ -109,6 +109,7 @@ import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { readStatusOf, type StatusOf } from "../status-read.js";
 import { lastTransitionAt, movedWithinDaysSql } from "../status-facts.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { LIFECYCLE_CATEGORY_TONE } from "@synap-core/types/lifecycle";
 import {
   STATUS_HISTORY_EVENT_KINDS,
@@ -200,6 +201,9 @@ beforeAll(async () => {
   );
   expect(tables.length).toBeGreaterThan(50);
   for (const t of tables) await client.exec(ddlFor(t));
+  // The event projections, as on a pod: `lastTransitionAt` reads
+  // `subject_entered_status` (0554), kept by its trigger on `events`.
+  await installEventProjections((sql) => client.exec(sql));
   holder.db = drizzle(client, { schema });
 
   await q(

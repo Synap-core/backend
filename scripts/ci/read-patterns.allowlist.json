@@ -158,19 +158,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/api/src/services/status/status-facts.ts": {
-        "count": 1,
-        "reason": "cheap on the founder's pod, kept; lastTransitionAt",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 69311,
-          "meanMs": 3.8,
-          "totalS": 264.6,
-          "sharePct": 0.089
-        },
-        "reviewBy": "2027-03-13"
-      },
       "packages/api/src/services/status/watcher.ts": {
         "count": 1,
         "reason": "not seen in the window (rare or never run; not proven cheap); culpritFacts",

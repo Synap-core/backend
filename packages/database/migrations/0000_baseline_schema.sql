@@ -7386,6 +7386,18 @@ CREATE TABLE IF NOT EXISTS "session_agent_clock" (
   "work_at"    timestamptz
 );
 
+-- 0554: when each subject last entered its status, a pointer to its newest
+-- transition event, written by a trigger on `events` (0554 creates the
+-- functions and the triggers, and backfills). Mirrors
+-- 0554_subject_entered_status.sql's table.
+CREATE TABLE IF NOT EXISTS "subject_entered_status" (
+  "subject_type" text        NOT NULL,
+  "subject_id"   text        NOT NULL,
+  "event_id"     uuid        NOT NULL,
+  "entered_at"   timestamptz NOT NULL,
+  PRIMARY KEY ("subject_type", "subject_id")
+);
+
 -- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
 -- cannot see `workspaces.system_slug`; ordinary spaces may have several
 -- owners) refuses a second `owner` row in the `pod-admin` system space.
