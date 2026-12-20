@@ -175,7 +175,11 @@ const searchIndexReactor: Reactor = {
       entity: "entities",
       document: "documents",
       view: "views",
-      chatThread: "chat_threads",
+      // The collection is `channels` (packages/search/src/collections): the
+      // old name `chat_threads` matched no indexer, so a channel reached the
+      // index only on a full reindex (finding f038f9b1).
+      chatThread: "channels",
+      channel: "channels",
       agent: "agents",
       channel_message: "messages",
     };
