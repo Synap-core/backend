@@ -42,6 +42,7 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { ensurePersonalAgentUser } from "../utils/personal-agent-user.js";
 import { toPodAdminOrigin } from "../utils/pod-admin-origin.js";
 import { replaceKeyGrants } from "./key-grant-change.js";
+import { resolvePodOwnerUserId } from "./capabilities/pod-owner.js";
 
 /** The `client` a Synap AI turn acts as (attribution only; the grants themselves carry no client). */
 export const SYNAP_AI_CLIENT_ID = "synap-ai";
@@ -325,6 +326,32 @@ export async function grantOwnerSynapAiDefaultReach(
 ): Promise<{ result: "granted" | "kept" } | { error: string }> {
   try {
     return { result: await grantSynapAiDefaultReach(ownerUserId) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * The boot half of {@link grantOwnerSynapAiDefaultReach}: a claim whose grant failed, or an owner seeded before this
+ * shipped, gets it at the next boot. Only an owner whose Synap AI has NEVER held a grant row (revoked ones count): a
+ * person who took their AI's access away is never given it back. Not a widening of any choice. Never throws.
+ */
+export async function grantPodOwnerSynapAiReachIfNeverSet(): Promise<
+  | { skipped: "no-owner" | "had-a-grant" }
+  | { result: "granted" | "kept" }
+  | { error: string }
+> {
+  try {
+    const ownerId = await resolvePodOwnerUserId();
+    if (!ownerId) return { skipped: "no-owner" };
+    const { agentUserId } = await ensureSynapAiKey(ownerId);
+    const [any] = await db
+      .select({ id: grantRows.id })
+      .from(grantRows)
+      .where(eq(grantRows.principalUserId, agentUserId))
+      .limit(1);
+    if (any) return { skipped: "had-a-grant" };
+    return { result: await grantSynapAiDefaultReach(ownerId) };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }

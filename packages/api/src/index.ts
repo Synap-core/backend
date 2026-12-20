@@ -91,6 +91,7 @@ export { adoptLegacyAppKeys } from "./services/app-connect.js";
 export {
   backfillManagedPodSynapAiReach,
   grantOwnerSynapAiDefaultReach,
+  grantPodOwnerSynapAiReachIfNeverSet,
 } from "./services/synap-ai-ceiling.js";
 export { upgradeUntouchedAiPreset } from "./services/ai-preset-upgrade.js";
 export { ensurePodGeneralSpace } from "./services/pod-general-space.js";

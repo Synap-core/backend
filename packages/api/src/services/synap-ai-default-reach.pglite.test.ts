@@ -85,6 +85,7 @@ import {
   backfillManagedPodSynapAiReach,
   ensureSynapAiKey,
   grantOwnerSynapAiDefaultReach,
+  grantPodOwnerSynapAiReachIfNeverSet,
   grantSynapAiDefaultReach,
   resolveSynapAiCeiling,
   SYNAP_AI_DEFAULT_PERMISSIONS,
@@ -513,5 +514,37 @@ describe("O — the owner's Synap AI is connected when the owner is seeded", () 
     expect(await grantOwnerSynapAiDefaultReach(SELF)).toEqual({
       result: "kept",
     });
+  });
+});
+
+describe("Q — the boot pass gives the owner's Synap AI its reach once, never back", () => {
+  it("grants an owner whose AI never held a grant; a revoked grant is not given back", async () => {
+    const BOOT_OWNER = "human-boot-owner";
+    await addHuman(BOOT_OWNER);
+    const ws = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug) values ($1, 'Pod Admin', $2, 'pod-admin')`,
+      [ws, BOOT_OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), ws, BOOT_OWNER]
+    );
+    expect(await grantPodOwnerSynapAiReachIfNeverSet()).toEqual({
+      result: "granted",
+    });
+    expect(await synapAiGate(BOOT_OWNER, ISSUER)).toEqual({ open: true });
+    expect(await grantPodOwnerSynapAiReachIfNeverSet()).toEqual({
+      skipped: "had-a-grant",
+    });
+    const { agentUserId } = await ensureSynapAiKey(BOOT_OWNER);
+    await q(
+      `update grants set revoked_at = now() where principal_user_id = $1`,
+      [agentUserId]
+    );
+    expect(await grantPodOwnerSynapAiReachIfNeverSet()).toEqual({
+      skipped: "had-a-grant",
+    });
+    expect((await ceilingOf(BOOT_OWNER)).status).toBe("none");
   });
 });
