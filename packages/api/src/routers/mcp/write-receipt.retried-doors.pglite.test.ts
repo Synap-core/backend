@@ -66,27 +66,15 @@ vi.mock("../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async () => undefined,
 }));
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { getTableConfig } from "drizzle-orm/pg-core";
+import {
+  allSchemaTables,
+  pgliteSchemaDdl,
+} from "../../__tests__/pglite-ddl.js";
 import { runToolWithWriteReceipt } from "./write-receipt.js";
 import { postChannelMessage } from "../../services/messaging/post-message.js";
 import { resetWriteRequestsForTests } from "../../services/write-receipts/write-requests.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const key = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    return `"${c.name}" ${type}${key}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -94,9 +82,15 @@ const USER = "retry-user";
 const CHANNEL = randomUUID();
 
 beforeAll(async () => {
-  for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
-  }
+  // Every schema table but `write_receipts`, which the migrations above made
+  // (with its claim index).
+  await h.client!.exec(
+    pgliteSchemaDdl(
+      allSchemaTables().filter(
+        (t) => getTableConfig(t).name !== "write_receipts"
+      )
+    )
+  );
   await q(`insert into users (id, email, user_type) values ($1, $2, 'human')`, [
     USER,
     `${USER}@x`,
