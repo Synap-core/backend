@@ -177,6 +177,13 @@ const addSpace = (settings: object = {}, systemSlug: string | null = null) =>
     [randomUUID(), systemSlug, JSON.stringify(settings)]
   );
 
+/** The plain General space a fresh pod is born with: what `ensureGeneralSpace` inserts (no systemSlug). */
+const addGeneral = (name = "General") =>
+  q(
+    `insert into workspaces (id, archived_at, system_slug, settings, name, workspace_type) values ($1, null, null, $2::jsonb, $3, 'personal')`,
+    [randomUUID(), JSON.stringify({ workspaceVisibility: "pod_visible" }), name]
+  );
+
 const cpAnswers = (over: Record<string, unknown> = {}) => ({
   v: 1,
   owner: { email: OWNER_EMAIL, adminEmail: null, name: "Ada" },
@@ -194,7 +201,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
     await h.client!.exec(`
       create unique index onboarding_journeys_user_lens_version_unique on onboarding_journeys (user_id, lens_key, template_version);
       create table users (id text primary key, email text);
-      create table workspaces (id uuid primary key, archived_at timestamptz, system_slug text, settings jsonb);
+      create table workspaces (id uuid primary key, archived_at timestamptz, system_slug text, settings jsonb, name text, workspace_type text);
       create table proposals (id uuid primary key, status text, reviewed_at timestamptz, data jsonb, agent_user_id text);
       create table api_keys (user_id text, key_type text, linked_user_id text, revoked_at timestamptz);
     `);
@@ -222,6 +229,28 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
     it("an admin on an empty pod with no journey: due", async () => {
       await addSpace({}, "pod-admin"); // a system space is not a space
       expect((await caller(ADMIN).startState()).due).toBe(true);
+    });
+
+    it("a fresh pod holds only its plain General space (and the console): due; Général too", async () => {
+      await addSpace({}, "pod-admin");
+      await addGeneral();
+      expect((await caller(ADMIN).startState()).due).toBe(true);
+      await h.client!.exec(`delete from workspaces`);
+      await addGeneral("Général");
+      expect((await caller(ADMIN).startState()).due).toBe(true);
+    });
+
+    it("General does not hide a space the person made: not due once there is another", async () => {
+      await addGeneral();
+      await addSpace();
+      expect((await caller(ADMIN).startState()).due).toBe(false);
+      // A personal space merely NAMED like General but not pod-visible is the person's own.
+      await h.client!.exec(`delete from workspaces`);
+      await q(
+        `insert into workspaces (id, archived_at, system_slug, settings, name, workspace_type) values ($1, null, null, '{}'::jsonb, 'General', 'personal')`,
+        [randomUUID()]
+      );
+      expect((await caller(ADMIN).startState()).due).toBe(false);
     });
 
     it("an existing pod with spaces: not due, even with an `offered` row from an unrelated values write", async () => {

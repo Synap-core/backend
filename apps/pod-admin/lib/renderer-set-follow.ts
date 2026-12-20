@@ -1,6 +1,6 @@
 /**
  * The console's renderer set follows the pod's (founder, 11 Dec 2026: he
- * pressed Update in Display › Renderers and an open page still drew the old
+ * pressed Update in Building blocks › Renderers and an open page still drew the old
  * engine map). The host modules' manifest (`renderers.hostModuleManifest`)
  * is read once per page life (`staleTime: Infinity`, `use-host-modules.ts`):
  * only the tab whose Update button was pressed asked it again. Any other

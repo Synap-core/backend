@@ -52647,30 +52647,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		adminListPages: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				attached?: boolean | undefined;
-				limit?: number | undefined;
-				offset?: number | undefined;
-				projectId?: string | undefined;
-				search?: string | undefined;
-				type?: "document" | "html" | undefined;
-				workspaceId?: string | null | undefined;
-			};
-			meta: object;
-			output: {
-				items: {
-					attachedCount: number;
-					id: string;
-					title: string;
-					type: string;
-					updatedAt: Date;
-					workspaceId: string | null;
-					workspaceName: string | null;
-				}[];
-				total: number;
-			};
-		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				content?: string | undefined;

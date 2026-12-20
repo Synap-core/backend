@@ -153,6 +153,7 @@ import {
   drizzleSql,
   readSessionStageHistory,
 } from "@synap/database";
+import { readEvents, type EventsSource } from "@synap/database/read-events";
 import type { SQLWrapper } from "drizzle-orm";
 import { checksOf } from "./checks-finished.js";
 import type { ChecksFinished } from "./checks-finished.js";
@@ -547,8 +548,8 @@ export function sessionFactsFirstReadSince(
  * hypertable plans and scans only those chunks (finding aebc5c6b: unbounded,
  * this subquery was 5.9% of database time; bounded, a read is 1-2 ms).
  */
-function firstSettledRunWhere(ci: string, floor: string) {
-  const e = eventsTable;
+function firstSettledRunWhere(ev: EventsSource, ci: string, floor: string) {
+  const e = ev.c;
   const key = (data: SQLWrapper) =>
     drizzleSql`coalesce('pr:' || (${data}->>'pr'), 'wf:' || (${data}->>'workflow'), '')`;
   const heard = (t: string) =>
@@ -559,7 +560,7 @@ function firstSettledRunWhere(ci: string, floor: string) {
   return drizzleSql`(${e.type} <> ${ci} or (
     ${e.data}->>'status' in (${drizzleSql.join(settled, drizzleSql`, `)})
     and not exists (
-      select 1 from events prior
+      select 1 from ${ev.from} prior
        where prior.type = ${ci}
          and prior.subject_type = ${e.subjectType}
          and prior.subject_id = ${e.subjectId}
@@ -683,38 +684,50 @@ export async function readSessionOutcomeFacts(p: {
   const heardAt = msIso(
     drizzleSql`coalesce((${eventsTable.data}->>'ingestedAt')::timestamptz, ${eventsTable.timestamp})`
   );
-  const rows = await db
-    .select({
-      id: eventsTable.id,
-      type: eventsTable.type,
-      data: eventsTable.data,
-      at: heardAt,
-      sessionId: owner,
-    })
-    .from(eventsTable)
-    .where(
-      and(
-        inArray(eventsTable.type, checksKind ? [...types, ci] : types),
-        or(...ofSession.map((s) => s.where)),
-        eventVisibleWhere({ userId: p.userId, roster: false }),
-        ...(checksKind ? [firstSettledRunWhere(ci, bound)] : []),
-        // No cursor: the sessions' own start bounds the read (constant).
-        ...(floor
-          ? []
-          : [drizzleSql`${eventsTable.timestamp} > ${bound}::timestamptz`]),
-        ...(floor
-          ? [
-              // The raw column first: it walks the timestamp index (and the
-              // hypertable's chunks). Stated limit: a fact that HAPPENED more
-              // than a day before the pod heard of it is not reported.
-              drizzleSql`${eventsTable.timestamp} > ${floor}::timestamptz - interval '1 day'`,
-              drizzleSql`${heardAt} > ${floor}`,
-            ]
-          : [])
-      )
-    )
-    .orderBy(asc(heardAt), asc(eventsTable.id))
-    .limit(limit + 1);
+  // The door's `since` is the SAME lower bound the strict predicates below
+  // state (a cursor less its day of slack, else the sessions' start less the
+  // lead): they stay as written, the door adds the planner's window.
+  const factsSince = new Date(
+    floor ? Date.parse(floor) - DAY_MS : Date.parse(bound)
+  );
+  const rows = await readEvents(
+    { types: checksKind ? [...types, ci] : types, since: factsSince },
+    (ev) => {
+      const e = ev.c;
+      return db
+        .select({
+          id: e.id,
+          type: e.type,
+          data: e.data,
+          at: heardAt,
+          sessionId: owner,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            or(...ofSession.map((s) => s.where)),
+            eventVisibleWhere({ userId: p.userId, roster: false }),
+            ...(checksKind ? [firstSettledRunWhere(ev, ci, bound)] : []),
+            // No cursor: the sessions' own start bounds the read (constant).
+            ...(floor
+              ? []
+              : [drizzleSql`${e.timestamp} > ${bound}::timestamptz`]),
+            ...(floor
+              ? [
+                  // The raw column first: it walks the timestamp index (and the
+                  // hypertable's chunks). Stated limit: a fact that HAPPENED more
+                  // than a day before the pod heard of it is not reported.
+                  drizzleSql`${e.timestamp} > ${floor}::timestamptz - interval '1 day'`,
+                  drizzleSql`${heardAt} > ${floor}`,
+                ]
+              : [])
+          )
+        )
+        .orderBy(asc(heardAt), asc(e.id))
+        .limit(limit + 1);
+    }
+  );
   const events: Array<{ sessionId: string; event: SessionChangeEventBody }> =
     [];
   for (const r of rows.slice(0, limit)) {
@@ -1215,34 +1228,39 @@ export async function listSessionChanges(p: {
     // `SESSION_FACT_LEAD_DAYS`, the same constant); unbounded, it planned
     // every events chunk.
     const signalsSince = floor ? null : sessionFactsFirstReadSince([session]);
-    const rows = await db
-      .select({ id: eventsTable.id, data: eventsTable.data, at: raisedAt })
-      .from(eventsTable)
-      .where(
-        and(
-          eq(eventsTable.type, "focus_session.signal.completed"),
-          // Subject type first: the (subject_type, subject_id, timestamp)
-          // index (`idx_events_subject`) needs its leading column.
-          eq(eventsTable.subjectType, "focus_session"),
-          eq(eventsTable.subjectId, session.id),
-          eventVisibleWhere({ userId: p.userId, roster: false }),
-          ...(floor
-            ? [
-                // The raw column first (the timestamp index), then the
-                // millisecond cursor.
-                drizzleSql`${eventsTable.timestamp} > ${floor}::timestamptz - interval '1 minute'`,
-                drizzleSql`${raisedAt} > ${floor}`,
-              ]
-            : []),
-          ...(signalsSince
-            ? [
-                drizzleSql`${eventsTable.timestamp} > ${signalsSince}::timestamptz`,
-              ]
-            : [])
-        )
-      )
-      .orderBy(asc(eventsTable.timestamp), asc(eventsTable.id))
-      .limit(limit + 1);
+    const signalsFrom = new Date(
+      floor ? Date.parse(floor) - 60_000 : Date.parse(signalsSince!)
+    );
+    const rows = await readEvents(
+      { types: ["focus_session.signal.completed"], since: signalsFrom },
+      (ev) =>
+        db
+          .select({ id: ev.c.id, data: ev.c.data, at: raisedAt })
+          .from(ev.from)
+          .where(
+            and(
+              ev.where,
+              // Subject type first: the (subject_type, subject_id, timestamp)
+              // index (`idx_events_subject`) needs its leading column.
+              eq(ev.c.subjectType, "focus_session"),
+              eq(ev.c.subjectId, session.id),
+              eventVisibleWhere({ userId: p.userId, roster: false }),
+              ...(floor
+                ? [
+                    // The raw column first (the timestamp index), then the
+                    // millisecond cursor.
+                    drizzleSql`${ev.c.timestamp} > ${floor}::timestamptz - interval '1 minute'`,
+                    drizzleSql`${raisedAt} > ${floor}`,
+                  ]
+                : []),
+              ...(signalsSince
+                ? [drizzleSql`${ev.c.timestamp} > ${signalsSince}::timestamptz`]
+                : [])
+            )
+          )
+          .orderBy(asc(ev.c.timestamp), asc(ev.c.id))
+          .limit(limit + 1)
+    );
     sourceHasMore ||= rows.length > limit;
     for (const r of rows.slice(0, limit)) {
       const d = (r.data ?? {}) as Record<string, unknown>;

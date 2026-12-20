@@ -540,9 +540,9 @@ export const preferencesRouter = router({
   }),
 
   /**
-   * Update view mode for specific context. `display` is pod admin's Display
-   * page: one gallery (`grid`) or list choice for all its tabs, kept per
-   * person (decision 284356a7).
+   * Update view mode for specific context. `display` is pod admin's Views and
+   * Building blocks pages: one gallery (`grid`) or list choice for all their
+   * tabs, kept per person (decision 284356a7).
    */
   updateViewMode: protectedProcedure
     .input(

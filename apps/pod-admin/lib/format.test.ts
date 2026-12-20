@@ -1,3 +1,4 @@
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -36,6 +37,31 @@ describe("formatRelative", () => {
     expect(formatRelative(at(2 * HOUR))).toBe("in 2h");
     expect(formatRelative(at(-3 * DAY))).toBe("3d ago");
     expect(formatRelative(at(-45 * DAY))).toBe("1mo ago");
+  });
+});
+
+describe("formatRelative in another language", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    setAmbientCatalogLocale("fr");
+  });
+  afterEach(() => {
+    setAmbientCatalogLocale("en");
+    vi.useRealTimers();
+  });
+
+  it("reads through Intl, not the English words", () => {
+    const fr = (ms: number) => formatRelative(at(ms));
+    expect(fr(-3 * DAY)).toBe(
+      new Intl.RelativeTimeFormat("fr", {
+        numeric: "auto",
+        style: "short",
+      }).format(-3, "day")
+    );
+    expect(fr(-3 * DAY)).not.toMatch(/ago/);
+    expect(fr(2 * HOUR)).not.toMatch(/^in /);
+    expect(fr(-30_000)).not.toBe("just now");
   });
 });
 

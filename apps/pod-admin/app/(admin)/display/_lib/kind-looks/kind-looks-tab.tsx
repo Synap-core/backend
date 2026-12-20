@@ -1,25 +1,24 @@
 "use client";
 
 /**
- * Building blocks › In use › Each kind: how each kind of record is drawn, as a gallery of the
- * kinds with a look of their OWN (founder, 7 Dec 2026: a look that is only
- * Synap's default shows nothing), a page of 24 at a time (like Cells and
- * Pages); the kinds Synap's default draws are ONE quiet line under it, which
- * unfolds into their names (each a door to its look). Each tile a small
- * render of the cell that draws its card (or its mark: Synap's default
- * look, a look drawn by the app, a read that failed, each in its own words),
+ * Building blocks › In use › Each kind: how each kind of record is drawn, as
+ * a gallery of the kinds with a look of their OWN (founder, 7 Dec 2026: a
+ * look that is only Synap's default shows nothing), a page of 24 at a time
+ * (like Cells and Pages); the kinds Synap's default draws are ONE quiet line
+ * under it, which unfolds into their names (each a door to the kind's page).
+ * Each tile a small render of the cell that draws its card (`look-thumb.tsx`),
  * the kind's own icon and colour, its name (the door to the kind's own page,
  * `/kinds/<slug>`, where its "Default view" is changed), ONE state mark and
  * "Card: … · Detail: …".
  *
- * Reads and filters: `use-kind-looks.ts` (one hook with the item page's
- * sibling menu). The section's second filter is "Chosen by" (`?chosen=`:
- * you, a space, the pod), beside the frame's Space chip.
+ * Reads and filters: `use-kind-looks.ts`. The section's second filter is
+ * "Chosen by" (`?chosen=`: you, a space, the pod), beside the frame's Space
+ * chip.
  */
 import { Button } from "@heroui/react";
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { Suspense, useId, useState, type ReactNode } from "react";
+import { Suspense, useId, useState } from "react";
 import { navHref, navLabel } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { objectMark } from "../../../../_lib/object/kind-icon";
@@ -29,10 +28,10 @@ import { ListCard } from "../../../components/list-page";
 import { StatusPill } from "../../../components/status-pill";
 import { PageSkeleton } from "../../../components/page-header";
 import { CATALOGS } from "../copy";
-import { CellThumb, IdentityMark, ThumbFrames } from "../console/cell-thumb";
+import { ThumbFrames } from "../console/cell-thumb";
 import { DisplayFilters, NoMatch } from "../display-shell";
 import { kindPageHref } from "../display-tabs";
-import { FOCUS_OUTLINE } from "../focus";
+import { FOCUS_OUTLINE, LINK_UNDERLINE } from "../focus";
 import { kindLooksT } from "./copy";
 import {
   LOOK_FILTER_CHOOSERS,
@@ -40,6 +39,7 @@ import {
   type KindLookRow,
 } from "./kind-looks-model";
 import { lookBadge } from "./look-badge";
+import { LookThumb } from "./look-thumb";
 import { CHOSEN_PARAM, useKindLooks } from "./use-kind-looks";
 import { useLookStates } from "./use-look-write";
 
@@ -119,7 +119,7 @@ function KindLooksInner() {
               <span>{t("list.empty")}</span>
               <Link
                 href={navHref("kinds")}
-                className={`rounded-sm font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
+                className={`font-medium text-foreground ${LINK_UNDERLINE}`}
               >
                 {navLabel("kinds")}
               </Link>
@@ -246,7 +246,7 @@ function DefaultLooksLine({
             <li key={row.slug}>
               <Link
                 href={kindPageHref(row.slug)}
-                className={`rounded-sm text-[12.5px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
+                className={`text-[12.5px] text-foreground ${LINK_UNDERLINE}`}
               >
                 {row.name}
               </Link>
@@ -255,48 +255,5 @@ function DefaultLooksLine({
         </ul>
       )}
     </div>
-  );
-}
-
-/**
- * A look's tile preview, every state in its own words (code review U3): its
- * read in flight (a pulse), its read failed, its card drawn by a cell (the
- * cell, small), Synap's default look, or a look the app draws.
- */
-export function LookThumb({ row }: { row: KindLookRow }) {
-  const t = kindLooksT();
-  const mark = objectMark(row.slug);
-  const box = (body: ReactNode) => (
-    <div
-      aria-hidden
-      inert
-      className="relative h-32 overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]"
-    >
-      {body}
-    </div>
-  );
-  if (row.look === null) {
-    return box(
-      <div className="h-full w-full rounded-xl bg-foreground/[0.05] shimmer-pulse" />
-    );
-  }
-  if (row.look === "failed") {
-    return box(
-      <IdentityMark
-        Icon={mark.Icon}
-        color={mark.color}
-        label={t("state.failed")}
-      />
-    );
-  }
-  const card = row.look.card;
-  return (
-    <CellThumb
-      id={row.slug}
-      cellKey={card.cellKey}
-      Icon={mark.Icon}
-      color={mark.color}
-      title={row.name}
-    />
   );
 }

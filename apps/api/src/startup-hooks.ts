@@ -1057,6 +1057,25 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // The pod OWNER's Synap AI starts on the default reach (Normal) when it never held a grant: a claim whose grant
+  // failed, or an owner seeded before this. A grant ever held (even revoked) is never given back. Never throws.
+  try {
+    const { grantPodOwnerSynapAiReachIfNeverSet } = await import("@synap/api");
+    const result = await grantPodOwnerSynapAiReachIfNeverSet();
+    if ("error" in result)
+      logger.warn(
+        result,
+        "The pod owner's Synap AI default reach was not given on startup (non-fatal)"
+      );
+    else if ("result" in result && result.result === "granted")
+      logger.info(result, "The pod owner's Synap AI default reach given");
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to give the pod owner's Synap AI default reach on startup (non-fatal)"
+    );
+  }
+
   // POSTURE ROWS FOLLOW THE CLASS. An agent's "Ask first" is stored as rows
   // that snapshot `REVERSIBLE_EVENT_KEYS` when it was applied; a key added to
   // the class since then acted while the agent's page said "Every change asks
