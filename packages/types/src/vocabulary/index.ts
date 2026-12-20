@@ -1047,6 +1047,11 @@ const OBJECT_NOUN_ROWS = {
   // A card bound to a kind's slot (a renderer binding) is a "Display" (N2).
   // Renderer stays an engine word.
   renderer: "Display",
+  // A renderer BUNDLE as a package (`RENDERER_BUNDLE_KIND`, decision
+  // d69849d3: a pod holds several "packs"): what a `market.install` of one
+  // asks the person to install. Humanized it read "Renderer bundle", and its
+  // install request read "Install Tool" (finding bc420849).
+  "renderer-bundle": "Renderer pack",
   // "Room" is the conversation only; the intake review is a "Review" (DP8,
   // plan appendix e7308ad5).
   room: "Room",
@@ -1141,6 +1146,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   connection: "Accounts",
   profile: "Kinds",
   renderer: "Displays",
+  "renderer-bundle": "Renderer packs",
   room: "Rooms",
   review: "Reviews",
   test_run: "Test runs",

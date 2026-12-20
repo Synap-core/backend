@@ -51,7 +51,7 @@ import {
   reviewPackageOf,
   type ReviewPackage,
 } from "@synap-core/types/proposals/review-package";
-import { openIn, type Exit } from "../../../../lib/open-in";
+import { objectDoorExit, openIn, type Exit } from "../../../../lib/open-in";
 import { navHref } from "../../../../lib/console-nav";
 import {
   proposalExpiresAt,
@@ -234,13 +234,11 @@ export type ReviewDetail =
 
 /**
  * An ask's door, resolved through the one exit door: the object's page here.
- * A door's `view` (a capture's `room`) names a reading the session page does
- * not draw apart: the page opens on the session, whose latest messages it
- * shows.
+ * A door's `view` (a capture's `room`) rides along (`objectDoorExit`): the
+ * session page opens its room beside on arrival.
  */
 export function exitOf(detail: Extract<ReviewDetail, { kind: "open" }>): Exit {
-  const { kind, id } = detail.door;
-  return openIn({ kind: "object", objectKind: kind, id });
+  return objectDoorExit(detail.door);
 }
 
 export interface ReviewRow {
