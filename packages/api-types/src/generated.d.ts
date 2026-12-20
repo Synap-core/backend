@@ -27351,6 +27351,32 @@ export interface ApprovalRunTwin {
 	/** The record's kind (profile slug). */
 	kind: string;
 }
+/**
+ * Where the proposal confirm sheet may send its result (plan 2f9239a2).
+ *
+ * An app opens `<pod-admin>/proposal/<id>?sheet=1&client_id=<id>` in a popup;
+ * the person decides on the pod. The sheet reports the decision back to the
+ * app ONLY when the pod marks that client_id trusted
+ * (`podSettings.settings.podApps.trusted[]`), and only to what the app
+ * REGISTERED: its redirect URIs. Neither the origin nor the return address
+ * ever comes from the URL (a link is attacker-writable).
+ *
+ * Fail closed: an unknown client, a revoked or removed app, an app with no
+ * registered redirect URI, a client not marked trusted, or a trusted mark
+ * given for a document the client no longer serves, all answer untrusted
+ * and carry nothing (an untrusted app learns nothing about its registration
+ * from this read).
+ *
+ * The trusted[] read is local and minimal: the trust flag's writer and its
+ * policy read live with the Apps routes. This file reads the same stored key
+ * and names it here so the two stay one rule.
+ */
+export type SheetTarget = {
+	trusted: false;
+} | {
+	redirectUris: string[];
+	trusted: true;
+};
 /** The thing work would be about: an entity the viewer can read. */
 export interface StartWorkSubject {
 	kind: "entity";
@@ -72522,12 +72548,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				clientId: string;
 			};
 			meta: object;
-			output: {
-				trusted: false;
-			} | {
-				redirectUris: string[];
-				trusted: true;
-			};
+			output: SheetTarget;
 		}>;
 		source: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
