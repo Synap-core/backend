@@ -34,12 +34,17 @@
  * and is never fetched; a blocked source says why; a package from a trusted
  * source names the code and network reach it brings and asks for an explicit
  * confirm of each before it can be added.
+ *
+ * Two frames draw it (`frame`): the package's page (`[slug]/page.tsx`, in
+ * the page shell with its trail) and the Marketplace modal
+ * (`marketplace-modal.tsx`, founder 20 Dec 2026: no shell, no trail, the
+ * modal's own back and close; Ready gains a Done that closes it).
  */
 
 import { Button, Checkbox, Input, Select, SelectItem } from "@heroui/react";
 import { ArrowLeft, CheckCircle2, CircleAlert, Clock } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { resolveToolLabel } from "@synap-core/types/vocabulary";
 import {
@@ -58,7 +63,11 @@ import {
 } from "../../../../lib/marketplace";
 import { SectionCard } from "../../components/section-card";
 import { useConsoleRole } from "../../components/side-nav-role";
-import { PageFallback, PageShell } from "../../components/page-header";
+import {
+  PageFallback,
+  PageShell,
+  PageSkeleton,
+} from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { ErrorNote, errorDetail } from "../../../_lib/copy-button";
 import { ObjectPage } from "../../../_lib/object/object-page";
@@ -130,22 +139,66 @@ export interface Target {
   source?: string;
 }
 
+/** Where the package is drawn: its page, or the Marketplace modal. */
+export type DetailFrame = "page" | "modal";
+
+/** What the frame hears from the install, and gives it. */
+export interface DetailHost {
+  frame?: DetailFrame;
+  /** The pod installed it (never called for an install sent for review). */
+  onInstalled?: (outcome: InstallOutcome) => void;
+  /** Ready's Done (the modal closes). Omitted: no Done. */
+  onDone?: () => void;
+}
+
+/**
+ * The frame around the package: the page shell, or nothing in the modal
+ * (it brings its own scroll, width and padding).
+ */
+function Frame({
+  frame,
+  wide = false,
+  children,
+}: {
+  frame: DetailFrame;
+  wide?: boolean;
+  children: ReactNode;
+}) {
+  if (frame === "modal")
+    return <div className="flex flex-col gap-4">{children}</div>;
+  return (
+    <PageShell
+      width={wide ? "wide" : "console"}
+      className="flex flex-col gap-4"
+    >
+      {children}
+    </PageShell>
+  );
+}
+
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 const LINK_BUTTON = `inline-flex w-fit items-center rounded-medium bg-primary px-3 py-1.5 text-[12.5px] font-medium text-primary-foreground hover:opacity-90 ${FOCUS_RING}`;
 const QUIET_LINK = `rounded-sm text-[12.5px] text-primary hover:underline ${FOCUS_RING}`;
 
-export function Detail({ target }: { target: Target }) {
+export function Detail({
+  target,
+  frame = "page",
+  onInstalled,
+  onDone,
+}: { target: Target } & DetailHost) {
   const entry = trpc.marketplace.get.useQuery(
     { kind: target.kind, slug: target.slug, source: target.source },
     { retry: false, staleTime: 60_000 }
   );
 
-  if (entry.isLoading) return <PageFallback />;
+  if (entry.isLoading)
+    return frame === "modal" ? <PageSkeleton /> : <PageFallback />;
   if (entry.error || !entry.data) {
     return (
       <Failure
+        frame={frame}
         message={
           readableError(entry.error?.message) ??
           "This catalog entry is unavailable right now."
@@ -158,12 +211,23 @@ export function Detail({ target }: { target: Target }) {
   const pkg = entry.data;
   const mode = installMode(pkg);
   if (mode.kind === "install") {
-    return <GuidedInstall target={target} pkg={pkg} />;
+    return (
+      <GuidedInstall
+        target={target}
+        pkg={pkg}
+        frame={frame}
+        onInstalled={onInstalled}
+        onDone={onDone}
+      />
+    );
   }
   // A showcase listing or a blocked source: one step, no rail.
   return (
-    <PageShell className="flex flex-col gap-4">
-      <ObjectPage header={packageHeader(pkg)} advanced={{ ids: idsOf(pkg) }}>
+    <Frame frame={frame}>
+      <ObjectPage
+        header={packageHeader(pkg, frame)}
+        advanced={{ ids: idsOf(pkg) }}
+      >
         <Provenance pkg={pkg} />
         {mode.kind === "open_site" ? (
           <PublisherSite pkg={pkg} url={mode.url} />
@@ -181,12 +245,15 @@ export function Detail({ target }: { target: Target }) {
           </SectionCard>
         )}
       </ObjectPage>
-    </PageShell>
+    </Frame>
   );
 }
 
-/** The package's identity: its kind, name and promise. */
-function packageHeader(pkg: CatalogDetail) {
+/**
+ * The package's identity: its kind, name and promise. The trail back to the
+ * Marketplace is the page's; the modal has its own back.
+ */
+function packageHeader(pkg: CatalogDetail, frame: DetailFrame) {
   return {
     kind: pkg.objectKind,
     noun: catalogKindLabel(pkg.objectKind),
@@ -195,10 +262,13 @@ function packageHeader(pkg: CatalogDetail) {
     status: pkg.installed
       ? { kind: "healthy" as const, label: "Installed" }
       : null,
-    breadcrumb: [
-      { label: "Marketplace", href: navHref("marketplace") },
-      { label: pkg.name },
-    ],
+    breadcrumb:
+      frame === "page"
+        ? [
+            { label: "Marketplace", href: navHref("marketplace") },
+            { label: pkg.name },
+          ]
+        : undefined,
   };
 }
 
@@ -262,10 +332,14 @@ function toolKeyOf(outcome: InstallOutcome): string | null {
 function GuidedInstall({
   target,
   pkg,
+  frame,
+  onInstalled,
+  onDone,
 }: {
   target: Target;
   pkg: CatalogDetail;
-}) {
+  frame: DetailFrame;
+} & Omit<DetailHost, "frame">) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
@@ -375,6 +449,8 @@ function GuidedInstall({
         utils.capabilities.invalidate(),
         utils.workspaces.invalidate(),
       ]);
+      // An install sent for review changed nothing yet.
+      if (outcome.status !== "proposed") onInstalled?.(outcome);
     } catch (err) {
       // Something only a person can set up is a step with its fix, never a
       // raw refusal; anything else stays on Add, saying nothing changed.
@@ -406,8 +482,11 @@ function GuidedInstall({
   // its copy stands, the door to it, and a quiet way to run the install again.
   if (!flowOpen) {
     return (
-      <PageShell className="flex flex-col gap-4">
-        <ObjectPage header={packageHeader(pkg)} advanced={{ ids: idsOf(pkg) }}>
+      <Frame frame={frame}>
+        <ObjectPage
+          header={packageHeader(pkg, frame)}
+          advanced={{ ids: idsOf(pkg) }}
+        >
           <Provenance pkg={pkg} />
           <InstalledState slug={target.slug} />
           <div className="flex flex-wrap items-center gap-3">
@@ -427,14 +506,14 @@ function GuidedInstall({
             </Button>
           </div>
         </ObjectPage>
-      </PageShell>
+      </Frame>
     );
   }
 
   return (
-    <PageShell width="wide" className="flex flex-col gap-4">
+    <Frame frame={frame} wide>
       <ObjectPage
-        header={packageHeader(pkg)}
+        header={packageHeader(pkg, frame)}
         advanced={{ ids: idsOf(pkg) }}
         railLabel={t("rail.label")}
         rail={
@@ -535,9 +614,17 @@ function GuidedInstall({
               cards={cards}
             />
           )}
+
+          {step === "ready" && done && onDone && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-foreground/[0.07] pt-3">
+              <Button size="sm" radius="md" variant="flat" onPress={onDone}>
+                {t("ready.done")}
+              </Button>
+            </div>
+          )}
         </section>
       </ObjectPage>
-    </PageShell>
+    </Frame>
   );
 }
 
@@ -1567,14 +1654,17 @@ export function Failure({
   message,
   detail,
   onRetry,
+  frame = "page",
 }: {
   message: string;
   detail?: string;
   onRetry?: () => void;
+  /** In the modal the back is the modal's own. */
+  frame?: DetailFrame;
 }) {
   return (
-    <PageShell className="flex flex-col gap-4">
-      <BackLink />
+    <Frame frame={frame}>
+      {frame === "page" && <BackLink />}
       <ErrorNote message={message} detail={detail} />
       {onRetry && (
         <Button
@@ -1587,7 +1677,7 @@ export function Failure({
           Retry
         </Button>
       )}
-    </PageShell>
+    </Frame>
   );
 }
 
