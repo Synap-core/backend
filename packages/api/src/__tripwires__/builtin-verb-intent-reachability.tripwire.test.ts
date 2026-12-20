@@ -410,6 +410,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Replaces the value of a key an installed capability already uses, from a secret the person handed over. No new account is authorized, so connect_account would be a false claim.",
   "http.allow_host":
     "Adds a host to the pod's own allow-list for http.get_json (pod config; an agent's run is always a proposal). It reaches nothing outside the pod and fetches no record, so no member of the vocabulary describes it.",
+  "agent_report.mark_fixed":
+    "Tells the pod's own Control Plane that a recorded PR fixed the AI report behind a finding (operator pod only; an agent's run is always a proposal). It sends no message to a person and fetches no record, so no member of the vocabulary describes it.",
   // ── governance calibration: pod-internal, no external world ───────────
   "governance.recommend_tighten":
     "Scans rejected proposals in the pod and files an internal calibration proposal.",
