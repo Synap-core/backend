@@ -22,6 +22,7 @@ import { PROVENANCE_VALUES } from "./provenance.js";
 import { LINKEDIN_CONNECTION_VALUES } from "./linkedin-reach-values.js";
 import { foldPropertyKey } from "../services/did-you-mean.js";
 import { APP_KIND, APP_MADE_BY, APP_TYPES } from "./app-record.js";
+import { MAIL_KIND } from "./mail-record.js";
 import { WORKSPACE_MEMBERSHIP_ROLE_CATEGORY } from "./facet-visibility.js";
 import {
   ensureSystemLifecycles,
@@ -702,6 +703,26 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
       { slug: "repo", required: false, displayOrder: 8 },
     ],
   },
+  // Mail: one record per message (L2, design ef365da9 D3), written by the
+  // connection sync's one door (`landSyncEntity`) from the thread shape
+  // writer. Pod-wide like the channel it came through. Every field but `title` (the subject) is its own profile-scoped
+  // def (mailOwnDefs): `from`, `to` and `provider` are generic slugs.
+  {
+    profileSlug: "mail",
+    propertySlugs: [
+      { slug: "title", required: true, displayOrder: 0 },
+      { slug: "from", required: false, displayOrder: 1 },
+      { slug: "fromName", required: false, displayOrder: 2 },
+      { slug: "to", required: false, displayOrder: 3 },
+      { slug: "cc", required: false, displayOrder: 4 },
+      { slug: "sentAt", required: false, displayOrder: 5 },
+      { slug: "body", required: false, displayOrder: 6 },
+      { slug: "threadId", required: false, displayOrder: 7 },
+      { slug: "externalId", required: false, displayOrder: 8 },
+      { slug: "provider", required: false, displayOrder: 9 },
+      { slug: "direction", required: false, displayOrder: 10 },
+    ],
+  },
   // User Observation — uo_* properties
   {
     profileSlug: "user_observation",
@@ -824,6 +845,7 @@ export const SYSTEM_PROFILE_SLUGS: ReadonlySet<string> = new Set([
   "issue",
   "snippet",
   "app",
+  "mail",
   "report",
   "user_observation",
   // Demand signal — a tool the user uses that Synap cannot connect yet
@@ -968,11 +990,53 @@ function appOwnDefs() {
   ] as const;
 }
 
+/**
+ * The mail kind's own fields: profile-scoped defs, converged on every pass
+ * (`from`, `to`, `provider` are generic slugs a template may hold globally
+ * with another type). Machine-written, so read-only.
+ */
+function mailOwnDefs() {
+  const text = (slug: string, label: string, maxLength = 2000) => ({
+    slug,
+    valueType: PropertyValueType.STRING,
+    constraints: { maxLength },
+    uiHints: { label, inputType: "text", readOnly: true },
+  });
+  return [
+    text("from", "From"),
+    text("fromName", "From (name)"),
+    {
+      slug: "to",
+      valueType: PropertyValueType.ARRAY,
+      constraints: {},
+      uiHints: { label: "To", inputType: "tags", readOnly: true },
+    },
+    {
+      slug: "cc",
+      valueType: PropertyValueType.ARRAY,
+      constraints: {},
+      uiHints: { label: "Cc", inputType: "tags", readOnly: true },
+    },
+    {
+      slug: "sentAt",
+      valueType: PropertyValueType.DATE,
+      constraints: {},
+      uiHints: { label: "Sent", inputType: "datetime-local", readOnly: true },
+    },
+    text("body", "Text", 200_000),
+    text("threadId", "Conversation"),
+    text("externalId", "Message id"),
+    text("provider", "Received through"),
+    text("direction", "Direction", 16),
+  ] as const;
+}
+
 /** The system kinds whose fields are their own profile-scoped defs. */
 function profileOwnDefs() {
   return [
     { profileSlug: "snippet", defs: snippetOwnDefs() },
     { profileSlug: APP_KIND, defs: appOwnDefs() },
+    { profileSlug: MAIL_KIND, defs: mailOwnDefs() },
   ] as const;
 }
 
@@ -2250,6 +2314,17 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
             "An app made on this pod: a site, a private app or a landing page, with where it lives and what it reads. Starts as a draft; a person makes it live.",
         },
       },
+      // Mail — one record per message (see its link entry above).
+      {
+        slug: "mail",
+        displayName: "Mail",
+        uiHints: {
+          icon: "mail",
+          color: "#0EA5E9",
+          description:
+            "One email as a record of its own: who wrote it, to whom, when, and its text. The conversation it belongs to stays a channel.",
+        },
+      },
       // Report — a generated, read-only narrative artifact over a lens.
       // The body lives in a linked document (markdown + directives); the
       // properties below are only what the header needs to make sense.
@@ -2330,6 +2405,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
       "issue",
       "snippet",
       "app",
+      "mail",
       "user_observation",
       "file",
       "tool_request",

@@ -66,6 +66,7 @@ import {
   holdNoticesUntilCommit,
   resolveIdentity,
   resolveConnectionSyncDecision,
+  type MailProvenance,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { withConnectionFacts } from "./sync-status-facts.js";
@@ -941,6 +942,12 @@ function syncWriteSource(
     connectionId: ctx.connectionId,
     kind: ctx.kind,
     runId: ctx.runId ?? null,
+    // Who delivered it, in the shape every intake door stamps (agreed with
+    // the trust-model lane): this connection, and the item's provider id.
+    provenance: {
+      source: { kind: "connection", id: ctx.connectionId },
+      deliveryId: opts.identity?.externalId ?? null,
+    } satisfies MailProvenance,
     ...(opts.identity
       ? {
           externalId: opts.identity.externalId,
