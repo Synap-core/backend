@@ -2579,8 +2579,11 @@ export interface NeedsYouAccessRequest {
 	 * = 'needs_reauth'`); the ask is to reconnect it, read for its person.
 	 * `automation` / `playbook`: something a recent approval of the person's
 	 * landed whose next step is theirs alone (turn it on, enable what it uses).
+	 * `agent`: an AI whose key reaches more than its old limit allowed, held on
+	 * that old limit until its owner or an admin sets its access (one limit per
+	 * AI, founder decision 5): "Review" its access, never widened silently.
 	 */
-	subject: "api_key" | "application" | "automation" | "capability" | "issuer" | "playbook";
+	subject: "agent" | "api_key" | "application" | "automation" | "capability" | "issuer" | "playbook";
 	/** The asker's display name (the issuer's host, the app's name; a key's requested name; the broken tool's name; the landed object's name). */
 	name: string;
 	/** Where it asks from: the issuer URL, the app's requested origin, the computer asking for a key; "" for a broken connection or a landed object. */
@@ -6929,6 +6932,14 @@ export interface AutomationTriggerConfig {
 	webhookSource?: {
 		name: string;
 	};
+	/**
+	 * The sender's event types it answers to (`X-GitHub-Event`…). Absent: every
+	 * delivery. Read by `readWebhookFilter` (./webhook-filter.ts), the door's and
+	 * the matcher's one reader.
+	 */
+	webhookEvents?: string[];
+	/** Per listed event, the body `action`s it answers to; absent: any. */
+	webhookActions?: Record<string, string[]>;
 	/**
 	 * Only fire for events ABOUT this entity. Enforced by the trigger matcher
 	 * (`matchRuleScopeFilters`) on the event families in
@@ -12806,6 +12817,13 @@ declare const TEMPORAL_ROLES: readonly [
 	"due"
 ];
 export type TemporalRole = (typeof TEMPORAL_ROLES)[number];
+declare const SEMANTIC_ROLES: readonly [
+	"amount",
+	"reference",
+	"title",
+	"identifier"
+];
+export type SemanticRole = (typeof SEMANTIC_ROLES)[number];
 export interface EffectiveProperty extends PropertyDef {
 	required: boolean;
 	defaultValue: unknown;
@@ -12824,6 +12842,13 @@ export interface EffectiveProperty extends PropertyDef {
 	 * compiling; `getEffectiveProperties` always sets it.
 	 */
 	temporalRole?: TemporalRole | null;
+	/**
+	 * The property role's semantic half (`amount | reference | title |
+	 * identifier`, 0551, `utils/property-role.ts`), from the link that declares
+	 * it — the NEAREST profile wins, as above. Null = none. Read the ONE role a
+	 * property holds with `propertyRoleOf` (lifecycle, temporal, semantic).
+	 */
+	semanticRole?: SemanticRole | null;
 }
 /**
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
@@ -17508,6 +17533,26 @@ export interface PropertyRelationResolutionReport {
 		reason: PropertyRelationRefusedReason;
 	}>;
 }
+export interface TemplatePropertyRolesReport {
+	declared: Array<{
+		profile: string;
+		property: string;
+		role: string;
+	}>;
+	refused: Array<{
+		profile: string;
+		property: string;
+		reason: string;
+		role: string;
+	}>;
+	/** A reused profile kept a role a person (or another template) set. */
+	kept: Array<{
+		existing: string;
+		profile: string;
+		property: string;
+		role: string;
+	}>;
+}
 declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"purpose",
 	"goal",
@@ -17732,6 +17777,12 @@ export interface ReconcileReport {
 		 * `resolve-property-relation-defs.ts`.
 		 */
 		relations?: PropertyRelationResolutionReport;
+		/**
+		 * The fields' property roles (founder decision D1,
+		 * `applyTemplatePropertyRoles`): declared, refused with why, or kept (a
+		 * reused profile's own). Absent when the definition declares none.
+		 */
+		roles?: TemplatePropertyRolesReport;
 		/** Already present (same slug, same type) — left as-is. */
 		skipped: Array<{
 			profile: string;
@@ -41953,6 +42004,18 @@ export interface LandedNeedSignalInput {
 	action: "enable" | "turn_on";
 	/** When the approval that landed it was applied. */
 	landedAt: Date;
+}
+/**
+ * An AI the one-limit fold held on its old limit (its key reaches more than
+ * that limit allowed; founder decision 5), as `listHeldAgents` reads it for
+ * its owner or a pod admin.
+ */
+export interface HeldAgentSignalInput {
+	agentUserId: string;
+	/** The agent's name ("Claude Code"); "" when it has none. */
+	name: string;
+	/** When the fold held it. */
+	heldSince: Date;
 }
 /** An open invite to another space, as `listOpenSpaceInvites` reads it. */
 export interface SpaceInviteSignalInput {
@@ -69623,6 +69686,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					semanticRole: "amount" | "identifier" | "reference" | "title" | null;
 					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
@@ -69654,6 +69718,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					semanticRole: "amount" | "identifier" | "reference" | "title" | null;
 					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
@@ -71206,6 +71271,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				constraints?: Record<string, unknown> | undefined;
 				id: string;
 				initialStatus?: string | null | undefined;
+				role?: {
+					profileId: string;
+					role: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | null;
+				} | undefined;
 				slug?: string | undefined;
 				temporalRole?: {
 					profileId: string;
@@ -71229,6 +71298,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					valueType: PropertyValueType;
 					workspaceId: string | null;
 				};
+				role?: DeclareTemporalRoleResult | undefined;
 				temporalRole?: DeclareTemporalRoleResult | undefined;
 			};
 		}>;
@@ -72825,6 +72895,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				limit?: number | undefined;
 				offset?: number | undefined;
 				sourceIds?: string[] | undefined;
+				targetIds?: string[] | undefined;
 				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -74380,6 +74451,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					accessRequests: {
 						applications: PendingAppRequestSignalInput[];
 						connections: BrokenConnectionSignalInput[];
+						held: HeldAgentSignalInput[];
 						issuers: PendingIssuerSignalInput[];
 						keys: PendingKeyRequestSignalInput[];
 						landed: LandedNeedSignalInput[];
@@ -79455,6 +79527,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							label?: string | undefined;
 							placeholder?: string | undefined;
 							relation?: string | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -79465,6 +79538,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								enum?: string[] | undefined;
 							} | undefined;
 							required?: boolean | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							uiHints?: {
 								inputType?: string | undefined;
@@ -79681,6 +79755,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							label?: string | undefined;
 							placeholder?: string | undefined;
 							relation?: string | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -79691,6 +79766,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								enum?: string[] | undefined;
 							} | undefined;
 							required?: boolean | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							uiHints?: {
 								inputType?: string | undefined;
@@ -81064,6 +81140,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							label?: string | undefined;
 							placeholder?: string | undefined;
 							relation?: string | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -81073,6 +81150,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								[x: string]: unknown;
 								enum?: string[] | undefined;
 							} | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							uiHints?: {
 								inputType?: string | undefined;
