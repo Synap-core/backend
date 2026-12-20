@@ -18,6 +18,7 @@
  * Stubbed: nothing on the read path; every @synap/database table is created.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { randomUUID } from "node:crypto";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 180_000 });
@@ -158,6 +159,9 @@ beforeAll(async () => {
     await h.client!.exec(ddlFor(t as PgTable));
   }
   expect(seen.size).toBeGreaterThan(50);
+  // `quietSince` is read from when each session entered its status (0554):
+  // the projection table and trigger, from the migrations, as on a pod.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, email, name, user_type) values
       ($1, 'a@x.test', 'Antoine', 'human'),
