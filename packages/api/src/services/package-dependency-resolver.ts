@@ -372,20 +372,25 @@ function assertSingleComposeDep(
  *  starts a fresh resolver, so its own `path` cannot see them). */
 const sourceInstallChain = new AsyncLocalStorage<ReadonlySet<string>>();
 
-type DependencyCatalogKind = "template" | "skill" | "cell" | "capability";
+/** True inside a source dependency's nested install: the outermost install
+ *  already checked the whole plan (`pack-install-plan.ts`). */
+export const insideSourceInstall = (): boolean =>
+  sourceInstallChain.getStore() !== undefined;
 
-const catalogKindOf = (
+export type DepCatalogKind = "template" | "skill" | "cell" | "capability";
+
+export const catalogKindOf = (
   kind: PackageDependencyKind
-): DependencyCatalogKind | undefined =>
+): DepCatalogKind | undefined =>
   kind === "workspace"
     ? "template"
     : kind === "skill" || kind === "cell" || kind === "capability"
       ? kind
       : undefined;
 
-async function catalogRowExists(
+export async function catalogRowExists(
   where: ReturnType<typeof officialCatalogCondition>,
-  kind: DependencyCatalogKind,
+  kind: DepCatalogKind,
   slug: string
 ): Promise<boolean> {
   const [row] = await db
@@ -403,8 +408,8 @@ async function catalogRowExists(
   return !!row;
 }
 
-async function sourceListsDependency(
-  kind: DependencyCatalogKind,
+export async function sourceListsDependency(
+  kind: DepCatalogKind,
   slug: string,
   sourceId: string
 ): Promise<boolean> {
@@ -424,8 +429,8 @@ async function sourceListsDependency(
  * the official catalog does not list the slug and the source does. Undefined
  * = the official door, exactly as before.
  */
-async function sourceForSibling(
-  kind: DependencyCatalogKind,
+export async function sourceForSibling(
+  kind: DepCatalogKind,
   slug: string,
   sourceId: string | undefined
 ): Promise<string | undefined> {

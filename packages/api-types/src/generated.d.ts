@@ -42333,6 +42333,41 @@ export interface MarketSetupNeed {
 	provider: string;
 	who: "admin";
 }
+/**
+ * The whole install plan of a package, checked BEFORE anything is written.
+ *
+ * A pack's dependencies install one after another, and a template install is
+ * not atomic: a later part that failed (a takeover refused, a definition that
+ * does not verify, a kind that conflicts) left the earlier ones written, and a
+ * failed one could leave an empty space. There is no uninstall, so the answer
+ * is check-then-apply, not rollback: `planPackInstall` walks the dependency
+ * graph in the order the resolver installs it, runs for every member the checks
+ * its real install would run, and `assertPackInstallPlan` refuses with one
+ * error naming EVERY failing member when any would fail.
+ *
+ * Writes nothing. Mirrors `package-dependency-resolver.ts` decision for
+ * decision (official first, then the package's own source; a `require` left
+ * absent is fatal only for a package from an added source), and reads the same
+ * lookups. Not checked here: a check that depends on what an EARLIER member
+ * writes (two members declaring the same new kind), which only the apply sees.
+ *
+ * Checked per member installed from an added source (it goes through
+ * `applyMarketInstall`): the listing, its definition fetch and digest, the
+ * trust decision, `assertNoTakeover` (names, capability keys, the pod-wide
+ * kind guard), the kind resolution (`resolveDependencyProfiles`) and the
+ * workspace pre-check `/packages/preflight` runs. A member from Synap's own
+ * catalog is checked for presence and resolution only: its definition is
+ * Synap's, and the create door still validates it.
+ */
+export type PlanAction = "absent" | "compose" | "found" | "install";
+/** One member of an install plan, in install order (dependencies first). */
+export interface PlanMember {
+	slug: string;
+	kind: string;
+	action: PlanAction;
+	/** `synap` for the official catalog, else the added source's id. */
+	source: string;
+}
 /** Where a source stands, in one token the console can draw. */
 export type MarketplaceSourceState = "bad_signature" | "expired" | "invalid" | "key_changed" | "off" | "ok" | "pending" | "unreachable";
 export interface MarketplaceSource {
@@ -42378,6 +42413,8 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 	blockers: string[];
 	/** Template only: the write-free workspace plan (profiles, links, views). */
 	report: WorkspacePreflightReport | null;
+	/** Template only: the install order, each part and what it would do. */
+	plan: PlanMember[];
 	/** What the package brings: code, network reach, connectors. */
 	risks: MarketRisks;
 	/** The extra confirms the install will ask for (a trusted source only). */
