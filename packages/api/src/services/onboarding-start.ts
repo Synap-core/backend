@@ -121,8 +121,7 @@ export async function countNonSystemSpaces(): Promise<number> {
       and(
         isNull(workspaces.archivedAt),
         isNull(workspaces.systemSlug),
-        drizzleSql`${workspaces.settings}->>'systemSlug' is null`,
-        drizzleSql`not coalesce(${inArray(workspaces.name, [...GENERAL_SPACE_NAMES])} and ${workspaces.workspaceType} = ${GENERAL_SPACE_TYPE} and ${workspaces.settings}->>'workspaceVisibility' = ${GENERAL_SPACE_VISIBILITY}, false)`
+        drizzleSql`${workspaces.settings}->>'systemSlug' is null`
       )
     );
   return row?.n ?? 0;

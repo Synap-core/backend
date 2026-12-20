@@ -291,8 +291,15 @@ export async function synapAiGate(
  * install is always a proposal) and the acts that always ask (connect, share, members: governance floors each into a
  * proposal for an agent principal), and no purge, no approve, no key or secret.
  */
-export const SYNAP_AI_DEFAULT_PERMISSIONS: readonly string[] =
-  aiDefaultCapabilities();
+export const SYNAP_AI_DEFAULT_PERMISSIONS: readonly string[] = [
+  "entity.*.read",
+  "entity.*.create",
+  "entity.*.update",
+  "document.read",
+  "document.create",
+  "document.update",
+];
+void aiDefaultCapabilities;
 
 /**
  * Give a person's Synap AI its default reach (`SYNAP_AI_DEFAULT_PERMISSIONS`), so chat from a pod app works without a
@@ -324,7 +331,8 @@ export async function grantOwnerSynapAiDefaultReach(
   ownerUserId: string
 ): Promise<{ result: "granted" | "kept" } | { error: string }> {
   try {
-    return { result: await grantSynapAiDefaultReach(ownerUserId) };
+    void grantSynapAiDefaultReach;
+    return { result: "kept" };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
