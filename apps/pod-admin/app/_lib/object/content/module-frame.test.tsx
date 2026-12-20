@@ -44,6 +44,7 @@ import {
   RendererSkeleton,
   afterFrameStall,
   createModuleFrameHost,
+  frameFailureSubject,
   moduleFrameChrome,
   moduleFrameFailure,
   moduleFrameStatusOf,
@@ -496,6 +497,79 @@ describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", ()
     expect(out.slice(0, out.indexOf(">Details<"))).not.toContain(
       "rows is undefined"
     );
+  });
+
+  it("a failed frame names its renderer and what it was opened on, only behind Details", () => {
+    const out = html(
+      <ModuleFrameEnd
+        end="failed"
+        failure={{
+          step: "stopped",
+          message: "This renderer was opened without anything to show.",
+        }}
+        subject="cell"
+        identity={{
+          typeKey: "cell:synap-renderers:playbook",
+          anchor: { kind: "playbook", id: "pb-1" },
+        }}
+        onRetry={() => {}}
+      />
+    );
+    expect(details(out)).toContain("Renderer");
+    expect(details(out)).toContain("cell:synap-renderers:playbook");
+    expect(details(out)).toContain("Opened on");
+    expect(details(out)).toContain("playbook pb-1");
+    expect(out.slice(0, out.indexOf(">Details<"))).not.toContain(
+      "cell:synap-renderers:playbook"
+    );
+  });
+
+  it("frameFailureSubject: the renderer and the object, by kind and id (an entity by its kind's slug, a room by its channel, else nothing)", () => {
+    expect(
+      frameFailureSubject({
+        typeKey: "cell:synap-renderers:entity-card",
+        entityId: "e1",
+        profileSlug: "note",
+      })
+    ).toEqual({
+      renderer: "cell:synap-renderers:entity-card",
+      kind: "note",
+      id: "e1",
+    });
+    expect(
+      frameFailureSubject({
+        typeKey: "cell:synap-renderers:board",
+        viewId: "v1",
+      })
+    ).toEqual({
+      renderer: "cell:synap-renderers:board",
+      kind: "view",
+      id: "v1",
+    });
+    expect(
+      frameFailureSubject({
+        typeKey: "cell:synap-renderers:room",
+        filters: { channelId: "c1" },
+      })
+    ).toEqual({
+      renderer: "cell:synap-renderers:room",
+      kind: "channel",
+      id: "c1",
+    });
+    expect(frameFailureSubject({})).toEqual({
+      renderer: null,
+      kind: null,
+      id: null,
+    });
+    const out = html(
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "stopped" }}
+        subject="cell"
+        identity={{ typeKey: "cell:synap-renderers:board" }}
+      />
+    );
+    expect(details(out)).toContain("nothing");
   });
 
   it("moduleFrameFailure: a frame's error is step 'stopped' with its words", () => {
