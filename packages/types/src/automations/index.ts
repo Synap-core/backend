@@ -129,6 +129,17 @@ export {
   DEFAULT_AUTOMATION_AUDIENCE,
   readAutomationAudience,
 } from "./rule-run-policy.js";
+// ── Webhook event filter (pollers plan b14ac588, G1) ────────────────────────
+export {
+  WEBHOOK_EVENTS_KEY,
+  WEBHOOK_ACTIONS_KEY,
+  WEBHOOK_FILTER_MAX,
+  WEBHOOK_EVENT_HEADERS,
+  readWebhookFilter,
+  webhookActionOf,
+  webhookDeliveryMatches,
+} from "./webhook-filter.js";
+export type { WebhookFilter, WebhookFilterRead } from "./webhook-filter.js";
 export type {
   PlaybookRunMode,
   RuleActMode,

@@ -67,6 +67,10 @@ import {
   waitForSessionChanges,
 } from "../../../services/focus-sessions/wait-for-answers.js";
 import { namedConversationOf } from "../../../services/focus-sessions/conversation-changes.js";
+import {
+  pushChannelFor,
+  WILL_WAKE_NEXT,
+} from "../../../services/focus-sessions/push-channel.js";
 import { getRequestClientKey, getRequestGrant } from "@synap/database";
 import { parseSessionChangeKinds } from "../../../services/focus-sessions/session-changes.js";
 import {
@@ -442,6 +446,18 @@ export const sessionHandlers = {
       }
       return ok(changes);
     }
+    // Q3 (pollers plan b14ac588, D1): a push will wake this agent on the
+    // session's news — read ONCE and answer `will_wake`, never hold a wait.
+    // Only on a positive signal (`push-channel.ts`); otherwise the long-poll.
+    const channel = pushChannelFor({
+      userId,
+      sessionId,
+      agentUserId,
+      conversation: namedConversationOf(getRequestClientKey()),
+      peek: args.stamp === false,
+      kinds: kinds.kinds ?? null,
+    });
+    const readOnce = channel !== null;
     if (kinds.kinds) {
       const changes = await waitForSessionChanges({
         sessionId,
@@ -455,10 +471,19 @@ export const sessionHandlers = {
         stampReceipt,
         agentUserId,
         signal,
+        readOnce,
       });
       if (!changes)
         return ok({ error: `Focus session ${sessionId} not found` });
       if (changes.status === "timeout") {
+        if (channel) {
+          return ok({
+            ...changes,
+            status: "will_wake",
+            channel,
+            next: WILL_WAKE_NEXT,
+          });
+        }
         return ok({
           ...changes,
           next: "Nothing changed. Call synap_wait_for_answer again with since = nextSince and knownStage = state.currentStage.",
@@ -475,9 +500,18 @@ export const sessionHandlers = {
       agentUserId,
       // The client hung up / cancelled: stop waiting, stamp nothing.
       signal,
+      readOnce,
     });
     if (!result) return ok({ error: `Focus session ${sessionId} not found` });
     if (result.status === "timeout") {
+      if (channel) {
+        return ok({
+          ...result,
+          status: "will_wake",
+          channel,
+          next: WILL_WAKE_NEXT,
+        });
+      }
       return ok({
         ...result,
         next: "No answer yet. Call synap_wait_for_answer again with since = nextSince, or end your turn — the answer stays on the session.",

@@ -48,6 +48,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `reactions.automation_success` | the share of automation runs in 7 days that completed                                | look at the failed runs (`diagnostics`); usually a "You do this"           |
 | `reactions.never_ran`          | automations switched on that never ran                                               | `archive_automation`                                                       |
 | `reactions.ai_caps`            | automations at their daily AI limit                                                  | a "You do this": raise the limit or narrow the trigger                     |
+| `reactions.unfiltered_hooks`   | webhook automations with no `webhookEvents` (every delivery runs)                    | a "You do this": set `webhookEvents`                                       |
 
 (A reaction is an automation the pod applies on its own; the metric labels call it a "rule".)
 
