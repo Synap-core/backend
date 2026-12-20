@@ -1216,7 +1216,18 @@ describe("one limit per AI (founder decision 5): on a folded pod, Allow widens O
   });
 
   it("setting an AI's access writes its pending key too: approved later, it holds the preset, never more", async () => {
-    const w = await world();
+    // Not hosted on a computer: no computer clip narrows its keys for it, so
+    // only the write itself can bring the pending key down to the preset.
+    const agent = `agent-${randomUUID()}`;
+    await addUser(agent, {
+      userType: "agent",
+      agentType: "claude-code",
+      createdBy: OWNER,
+      name: "claude-code",
+    });
+    const liveKey = await addKey(agent, "claude-code");
+    await grant(liveKey, agent, ["entity.read", "entity.create"]);
+    const w = { agent };
     // A second key waiting for an approval (switched off), granted wider.
     const pending = await addKey(w.agent, "claude-code@Mac (pending)");
     await grant(pending, w.agent, [
