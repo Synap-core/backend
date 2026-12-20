@@ -12,8 +12,8 @@ import {
 } from "@synap-core/types/renderables";
 import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
 import {
-  consoleItemHref,
   displayTabHref,
+  kindPageHref,
 } from "../../(admin)/display/_lib/display-tabs";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 
@@ -82,8 +82,8 @@ export interface CellPlacement {
   /** What kind of place it is (the page words it: `cell.placed.<what>`). */
   what: "view" | "kind" | "space" | "object";
   /**
-   * Its own page; a kind's look opens that kind's Look page (Display ›
-   * Looks › the kind), or the Looks list when the binding names no kind;
+   * Its own page; a kind's look opens that kind's page (its Default
+   * view), or Building blocks › In use when the binding names no kind;
    * null = no door.
    */
   href: string | null;
@@ -132,10 +132,8 @@ export function cellPlacements(
                 key: `space:${b.id}`,
                 name: b.name,
                 what: "space",
-                // A space's own look for one kind: that kind's Look page.
-                href: b.profileSlug
-                  ? consoleItemHref("kinds", b.profileSlug)
-                  : null,
+                // A space's own look for one kind: that kind's page (Default view).
+                href: b.profileSlug ? kindPageHref(b.profileSlug) : null,
               }
             : b.store === "binding" && b.subjectId
               ? {
@@ -149,8 +147,8 @@ export function cellPlacements(
                   name: b.name,
                   what: "kind",
                   href: b.profileSlug
-                    ? consoleItemHref("kinds", b.profileSlug)
-                    : displayTabHref("kinds"),
+                    ? kindPageHref(b.profileSlug)
+                    : displayTabHref("in-use"),
                 };
       if (!items.some((i) => i.key === place.key)) items.push(place);
     }

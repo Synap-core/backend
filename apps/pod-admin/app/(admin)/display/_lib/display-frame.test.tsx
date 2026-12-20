@@ -99,19 +99,17 @@ function frame(path: string) {
 }
 
 describe("the part switch of Building blocks", () => {
-  it("lists Cells and Renderers, the open one marked, and nothing else", () => {
+  it("lists Cells, In use and Renderers, the open one marked, and nothing else", () => {
     const out = frame("/building-blocks/renderers");
     expect(link(out, displayTabHref("cells"))).toContain(en["part.cells"]);
     expect(link(out, displayTabHref("renderers"))).toContain(
       en["part.renderers"]
     );
+    expect(link(out, displayTabHref("in-use"))).toContain(en["part.inUse"]);
     expect(link(out, displayTabHref("renderers"))).toContain(
       'aria-current="page"'
     );
     expect(out.match(/aria-current="page"/g)).toHaveLength(1);
-    // The unlisted interim places are not offered from here.
-    expect(out).not.toContain(displayTabHref("kinds"));
-    expect(out).not.toContain(displayTabHref("surfaces"));
   });
 
   it("is not drawn on Views, which has one place", () => {
@@ -145,11 +143,13 @@ describe("the part switch of Building blocks", () => {
     link(inProject, displayTabHref("cells", { scope: `project:${PROJECT}` }));
   });
 
-  it("offers a kind's look and the attached surfaces only while one is open (interim)", () => {
-    const out = frame("/building-blocks/looks/kinds");
-    expect(link(out, displayTabHref("kinds"))).toContain('aria-current="page"');
-    link(out, displayTabHref("surfaces"));
+  it("marks In use when it is the open part", () => {
+    const out = frame("/building-blocks/in-use");
+    expect(link(out, displayTabHref("in-use"))).toContain(
+      'aria-current="page"'
+    );
     link(out, displayTabHref("cells"));
+    link(out, displayTabHref("renderers"));
   });
 });
 
@@ -230,7 +230,7 @@ describe("the page's one row of controls", () => {
   });
 
   it("has the shared Space chip on every place whose items live in spaces, none on Renderers", () => {
-    for (const place of ["views", "surfaces"] as const) {
+    for (const place of ["views", "in-use"] as const) {
       const out = renderToStaticMarkup(
         <PlaceToolbar
           place={place}
@@ -278,7 +278,7 @@ describe("the page's one row of controls", () => {
   });
 
   it("has no search where the place has nothing to search", () => {
-    for (const place of ["surfaces", "renderers"] as const) {
+    for (const place of ["renderers"] as const) {
       const out = renderToStaticMarkup(
         <PlaceToolbar
           place={place}

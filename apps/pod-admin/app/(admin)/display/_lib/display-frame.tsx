@@ -3,8 +3,8 @@
 /**
  * The frame of Views and Building blocks (`views/layout.tsx`,
  * `building-blocks/layout.tsx`): ONE header, the "Needs attention" row (only
- * when something needs it), the part switch of Building blocks (Cells,
- * Renderers), then ONE row of controls: the search box (where the place has
+ * when something needs it), the part switch of Building blocks (Cells, In
+ * use, Renderers), then ONE row of controls: the search box (where the place has
  * something to search), the Space chip, the place's own chip (a place puts
  * it in the row's slot with `DisplayFilters`) and the gallery / list switch
  * (where the place draws a list). The pod's own sidebar is the only sidebar:
@@ -14,7 +14,7 @@
  * place lists that scope's items (`useDisplayWhere`, the one rule); every
  * link keeps the scope, except Renderers, which is the pod's by nature.
  *
- * An ITEM (a look, a cell: `displayItemOf`) is its own full page (founder,
+ * An ITEM (a cell: `displayItemOf`) is its own full page (founder,
  * 7 Dec 2026): the frame then draws no header, no attention row and no
  * controls, only the page column; the item's console carries its own header
  * with the trail back to its section.
@@ -125,19 +125,11 @@ function PlaceBrowseFrame({
   );
 }
 
-/**
- * Building blocks' parts, as links: Cells and Renderers. A kind's look and
- * the attached surfaces (interim, unlisted: `INTERIM_UNLISTED_TABS`) join
- * the switch only while one of them is open, so the person can leave it.
- */
+/** Building blocks' parts, as links: Cells, In use and Renderers. */
 function PartSwitch({ place }: { place: DisplayPlaceKey }) {
   const t = useT(CATALOGS);
   const keep = useKeptFilters();
-  const onInterim = displayParts("looks").some((p) => p.key === place);
-  const parts = [
-    ...displayParts("blocks"),
-    ...(onInterim ? displayParts("looks") : []),
-  ];
+  const parts = displayParts("blocks");
   return (
     <nav
       aria-label={t("tabs.label")}

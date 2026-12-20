@@ -21,7 +21,6 @@ import {
   CONSOLE_SECTIONS,
   DISPLAY_PLACES,
   DISPLAY_TABS,
-  INTERIM_UNLISTED_TABS,
   LEGACY_DISPLAY_PLACES,
   activeDisplayPlace,
   activeDisplayTab,
@@ -33,6 +32,7 @@ import {
   displayTabHref,
   displayTabLanding,
   hasParts,
+  kindPageHref,
   legacyDisplayDestination,
   placeSearch,
   type DisplayPlaceKey,
@@ -46,15 +46,19 @@ const pageOf = (href: string, dynamic = "") =>
   join(ADMIN_DIR, ...href.split("/").filter(Boolean), dynamic, "page.tsx");
 
 describe("the place and tab list", () => {
-  it("has three tabs: Views, the interim Looks, and Building blocks", () => {
-    expect(DISPLAY_TABS.map((t) => t.key)).toEqual([
-      "views",
-      "looks",
-      "blocks",
+  it("has two tabs, Views and Building blocks, and Building blocks reads Cells, In use, Renderers", () => {
+    expect(DISPLAY_TABS.map((t) => t.key)).toEqual(["views", "blocks"]);
+    expect(displayParts("blocks").map((p) => p.key)).toEqual([
+      "cells",
+      "in-use",
+      "renderers",
     ]);
-    // Pages is no place of this list: it is a Documents preset at `/pages`.
-    expect(DISPLAY_PLACES.map((p) => p.key)).not.toContain("pages");
-    expect(INTERIM_UNLISTED_TABS).toEqual(["looks"]);
+    // Pages is no place of this list: it is a Documents preset at `/pages`;
+    // a kind's look is a section of the kind's page, no place either.
+    const keys: string[] = DISPLAY_PLACES.map((p) => p.key);
+    expect(keys).not.toContain("pages");
+    expect(keys).not.toContain("kinds");
+    expect(keys).not.toContain("surfaces");
   });
 
   it("has a page for every place, on its own address", () => {
@@ -83,8 +87,8 @@ describe("the place and tab list", () => {
     walk(join(ADMIN_DIR, "views"), "/views");
     walk(join(ADMIN_DIR, "building-blocks"), "/building-blocks");
     // Every route folder with a page is a place (the bare `/views` is its
-    // own page; `/building-blocks` is the redirect, `/building-blocks/looks`
-    // only a folder).
+    // own page; `/building-blocks` is the redirect; `/building-blocks/looks`
+    // holds only the catch-all that redirects the old Looks addresses).
     expect(new Set(found)).toEqual(
       new Set([...addresses].filter((a) => a !== "/views"))
     );
@@ -124,7 +128,6 @@ describe("the place and tab list", () => {
       expect(displayTabLanding(tab.key)).toBe(displayTabHref(first));
     }
     expect(displayTabLanding("views")).toBe("/views");
-    expect(displayTabLanding("looks")).toBe("/building-blocks/looks/kinds");
     expect(displayTabLanding("blocks")).toBe("/building-blocks/cells");
   });
 
@@ -153,15 +156,13 @@ describe("the place and tab list", () => {
 
   it("searches the places that have a list to search, with their own words", () => {
     const searched = DISPLAY_PLACES.filter((p) => placeSearch(p.key));
-    expect(searched.map((p) => p.key)).toEqual(["views", "kinds", "cells"]);
+    expect(searched.map((p) => p.key)).toEqual(["views", "cells", "in-use"]);
     for (const place of searched) {
       const key = placeSearch(place.key)!;
       expect(en[key], place.key).toBeTruthy();
       expect(fr[key], place.key).toBeTruthy();
     }
-    // Single objects is paged by cursor with no search door; Renderers is
-    // a status, not a list.
-    expect(placeSearch("surfaces")).toBeNull();
+    // Renderers is a status, not a list.
     expect(placeSearch("renderers")).toBeNull();
   });
 
@@ -192,27 +193,35 @@ describe("the place and tab list", () => {
 describe("every old /display address lands somewhere real", () => {
   const NO_QUERY = {};
 
-  it("sends each place's old path, with its query, to the place", () => {
+  it("sends each place's old paths, with its query, to the place", () => {
     const expected: Record<string, string> = {
       views: "/views",
-      "looks/kinds": "/building-blocks/looks/kinds",
-      "looks/surfaces": "/building-blocks/looks/surfaces",
       "blocks/cells": "/building-blocks/cells",
+      "blocks/in-use": "/building-blocks/in-use",
+      "looks/kinds": "/building-blocks/in-use",
+      "looks/surfaces": "/building-blocks/in-use",
+      kinds: "/building-blocks/in-use",
+      surfaces: "/building-blocks/in-use",
       "blocks/renderers": "/building-blocks/renderers",
     };
     for (const place of DISPLAY_PLACES) {
-      const want = expected[place.legacyPath];
-      expect(want, place.key).toBeTruthy();
-      expect(
-        legacyDisplayDestination(place.legacyPath.split("/"), NO_QUERY),
-        place.key
-      ).toBe(want);
-      // ... and what it lands on is a real page.
-      expect(existsSync(pageOf(want!)), want).toBe(true);
+      for (const legacy of place.legacyPaths) {
+        const want = expected[legacy];
+        expect(want, `${place.key} ${legacy}`).toBeTruthy();
+        expect(
+          legacyDisplayDestination(legacy.split("/"), NO_QUERY),
+          legacy
+        ).toBe(want);
+        // ... and what it lands on is a real page.
+        expect(existsSync(pageOf(want!)), want).toBe(true);
+      }
     }
     expect(
       legacyDisplayDestination(["blocks", "cells"], { origin: "custom" })
     ).toBe("/building-blocks/cells?origin=custom");
+    expect(
+      legacyDisplayDestination(["looks", "kinds"], { chosen: "you" })
+    ).toBe("/building-blocks/in-use?chosen=you");
     expect(
       legacyDisplayDestination(["views"], {
         drawn: ["no", "yes"],
@@ -224,9 +233,8 @@ describe("every old /display address lands somewhere real", () => {
   it("sends the addresses from before the four tabs (/display/<key>) the same way", () => {
     expect([...LEGACY_DISPLAY_PLACES].sort()).toEqual([
       "cells",
-      "kinds",
+      "in-use",
       "renderers",
-      "surfaces",
     ]);
     for (const key of LEGACY_DISPLAY_PLACES) {
       expect(legacyDisplayDestination([key], NO_QUERY), key).toBe(
@@ -242,9 +250,24 @@ describe("every old /display address lands somewhere real", () => {
     expect(
       legacyDisplayDestination(["blocks", "cells", "cell%3Acrm"], NO_QUERY)
     ).toBe("/building-blocks/cells/cell%3Acrm");
+  });
+
+  it("sends a kind's old look page to the kind's own page, where its Default view is", () => {
+    expect(kindPageHref("deal")).toBe("/kinds/deal");
+    expect(kindPageHref("a b")).toBe("/kinds/a%20b");
     expect(
       legacyDisplayDestination(["looks", "kinds", "deal"], { space: "ws" })
-    ).toBe("/building-blocks/looks/kinds/deal?space=ws");
+    ).toBe("/kinds/deal");
+    expect(legacyDisplayDestination(["kinds", "deal"], NO_QUERY)).toBe(
+      "/kinds/deal"
+    );
+    // The same answer for the old `/building-blocks/looks/...` route, which
+    // hands its segments on after "looks".
+    expect(
+      read(join(ADMIN_DIR, "building-blocks/looks/[[...path]]/page.tsx"))
+    ).toMatch(
+      /legacyDisplayDestination\(\["looks", \.\.\.\(path \?\? \[\]\)\]/
+    );
   });
 
   it("sends a tab's bare address to its landing, Pages to Pages, and a page to the document it is", () => {
@@ -252,7 +275,7 @@ describe("every old /display address lands somewhere real", () => {
       "/building-blocks/cells"
     );
     expect(legacyDisplayDestination(["looks"], NO_QUERY)).toBe(
-      "/building-blocks/looks/kinds"
+      "/building-blocks/in-use"
     );
     expect(legacyDisplayDestination(["pages"], { space: "ws" })).toBe(
       "/pages?space=ws"
@@ -276,7 +299,6 @@ describe("every old /display address lands somewhere real", () => {
 describe("an item of a section is its own page (founder, 7 Dec 2026)", () => {
   it("every console section has an item route that mounts its item page", () => {
     const items: Record<string, { param: string; mounts: RegExp }> = {
-      kinds: { param: "[slug]", mounts: /LookItemPage/ },
       cells: { param: "[key]", mounts: /CellItemPage/ },
     };
     expect(CONSOLE_SECTIONS.map((s) => s.place).sort()).toEqual(
@@ -297,9 +319,6 @@ describe("an item of a section is its own page (founder, 7 Dec 2026)", () => {
     expect(
       consoleItemHref("cells", "kpi", { origin: "custom", open: "old" })
     ).toBe("/building-blocks/cells/kpi?origin=custom");
-    expect(consoleItemHref("kinds", "deal")).toBe(
-      "/building-blocks/looks/kinds/deal"
-    );
     // No key: the section's list, its filters kept, never an `open`.
     expect(
       consoleItemHref("cells", null, { origin: "custom", open: "x" })
@@ -330,9 +349,6 @@ describe("an item of a section is its own page (founder, 7 Dec 2026)", () => {
     expect(
       openItemRedirect("cells", { open: "cell:x", origin: "custom" })
     ).toBe("/building-blocks/cells/cell%3Ax?origin=custom");
-    expect(openItemRedirect("kinds", { open: "deal" })).toBe(
-      "/building-blocks/looks/kinds/deal"
-    );
-    expect(openItemRedirect("kinds", { space: "ws-1" })).toBeNull();
+    expect(openItemRedirect("cells", { space: "ws-1" })).toBeNull();
   });
 });

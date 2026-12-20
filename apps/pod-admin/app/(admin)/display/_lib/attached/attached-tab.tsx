@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Display › Attached surfaces: every object in the admin's spaces that opens
- * on its own surface (`links` `attaches`; the access layer's scope, finding
+ * Building blocks › In use › Single objects: every object in the admin's
+ * spaces that opens on its own surface (`links` `attaches`; the access layer's scope, finding
  * 3dfff220), read from `surfaces.listAttached`, ONE
  * lean keyset page at a time ("Show more" reads the next). Shaping in
  * `attached-model.ts`.
@@ -62,7 +62,15 @@ type Slot = "detail" | "card";
 
 type RowState = { kind: "proposed"; proposalId: string | null };
 
-export function AttachedSurfacesTab() {
+/**
+ * `embedded`: drawn under another list of the In use page, which owns the
+ * page's one row of controls: always a list (no gallery switch), no slot chip.
+ */
+export function AttachedSurfacesTab({
+  embedded = false,
+}: {
+  embedded?: boolean;
+}) {
   const t = attachedT();
   const tOpen = openT();
   const locale = ambientCatalogLocale();
@@ -72,7 +80,8 @@ export function AttachedSurfacesTab() {
   const { where, scoped } = useDisplayWhere();
   const [confirming, setConfirming] = useState<AttachedListRow | null>(null);
   const [states, setStates] = useState<Record<string, RowState>>({});
-  const { layout } = useDisplayLayout();
+  const chosenLayout = useDisplayLayout().layout;
+  const layout = embedded ? "list" : chosenLayout;
 
   const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
@@ -137,18 +146,20 @@ export function AttachedSurfacesTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      <DisplayFilters>
-        <FilterChip<Slot>
-          label={t("filter.slot")}
-          value={slot}
-          onChange={setSlot}
-          showCount={false}
-          options={[
-            { id: "detail", label: t("slot.detail") },
-            { id: "card", label: t("slot.card") },
-          ]}
-        />
-      </DisplayFilters>
+      {!embedded && (
+        <DisplayFilters>
+          <FilterChip<Slot>
+            label={t("filter.slot")}
+            value={slot}
+            onChange={setSlot}
+            showCount={false}
+            options={[
+              { id: "detail", label: t("slot.detail") },
+              { id: "card", label: t("slot.card") },
+            ]}
+          />
+        </DisplayFilters>
+      )}
       <ListCard
         variant="flat"
         title={t("list.title")}

@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The Looks section's reads, ONE hook for the sidebar's tree, the gallery
- * and the open look (the same inputs, so one cached answer each):
+ * The kinds' looks reads, ONE hook for In use's gallery and the menus (the
+ * same inputs, so one cached answer each):
  *
  *   • `profiles.list` — every kind the viewer can see (one row per slug);
  *   • `profiles.kindLooks` — per page of 50 kinds, all pages at once, the

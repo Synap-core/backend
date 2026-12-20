@@ -12,6 +12,9 @@
  *   - its lifecycle, read from the kind's DECLARED lifecycle
  *     (`lifecycle.get`), never drawn by hand; none declared is a fact
  *     (PRECONDITION_FAILED), never a failed read;
+ *   - its "Default view": how the kind is drawn everywhere (the card and the
+ *     detail page), with the one move that changes it
+ *     (`DefaultViewSection`; a role has none);
  *   - its links to other kinds, the processes that work it and the spaces
  *     using it (`profiles.adminKindsOverview`, shared with `/kinds`).
  * Shaping in `kind-cards-model.ts`. Editing a kind is not on this page.
@@ -30,6 +33,7 @@ import { formatRelative } from "../../../../lib/format";
 import { objectMark } from "../../../_lib/object/kind-icon";
 import { toneMarkClass } from "../../../_lib/tone";
 import { markChipStyle } from "../../components/gallery-card";
+import { DefaultViewSection } from "../../display/_lib/kind-looks/default-view-section";
 import {
   PageFallback,
   PageHeader,
@@ -307,6 +311,8 @@ export function KindPage() {
             </ol>
           )}
         </SectionCard>
+
+        {!role && <DefaultViewSection slug={profile.slug} />}
 
         <SectionCard
           title={t("section.links")}

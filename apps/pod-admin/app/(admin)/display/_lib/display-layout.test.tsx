@@ -105,13 +105,14 @@ describe("the one gallery / list switch", () => {
 });
 
 describe("the switch the frame offers on a place", () => {
-  it("is offered on a place that keeps its own list (Views, the attached surfaces)", () => {
+  it("is offered on a place that keeps its own list (Views)", () => {
     expect(placeDrawsList("views")).toBe(true);
-    expect(placeDrawsList("surfaces")).toBe(true);
   });
 
   it("is not offered on a console section (its gallery has no layout switch)", () => {
-    for (const place of ["kinds", "cells"] as const) {
+    // In use draws two lists of its own (a gallery of kinds, a list of
+    // single objects): the one switch has nothing to say there.
+    for (const place of ["in-use", "cells"] as const) {
       expect(placeDrawsList(place), place).toBe(false);
     }
   });

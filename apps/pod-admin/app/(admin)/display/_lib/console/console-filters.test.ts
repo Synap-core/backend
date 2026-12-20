@@ -61,11 +61,11 @@ describe("the filters a link keeps", () => {
       consoleItemHref("cells", "generated:a b", { origin: "custom" })
     ).toBe(`${displayTabHref("cells")}/generated%3Aa%20b?origin=custom`);
     // A stale open item in the filters is dropped, never carried.
-    expect(consoleItemHref("kinds", "deal", { open: "x", space: "ws" })).toBe(
-      "/building-blocks/looks/kinds/deal?space=ws"
+    expect(consoleItemHref("cells", "deal", { open: "x", space: "ws" })).toBe(
+      "/building-blocks/cells/deal?space=ws"
     );
-    expect(consoleItemHref("kinds", null, { open: "x" })).toBe(
-      "/building-blocks/looks/kinds"
+    expect(consoleItemHref("cells", null, { open: "x" })).toBe(
+      "/building-blocks/cells"
     );
   });
 });
