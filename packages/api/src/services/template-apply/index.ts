@@ -79,12 +79,6 @@ export interface ApplyTemplateInput {
   };
   /** The door, for logs. */
   source: string;
-  /**
-   * The catalog source (an added source's id) this package is installed from;
-   * omitted for the official catalog. Its dependencies resolve from the
-   * official catalog first, then from this source (`resolvePackageDependencies`).
-   */
-  catalogSource?: string;
   /** Install onto this existing space (compose), whatever the package declares. */
   targetWorkspaceId?: string;
   /**
@@ -397,7 +391,6 @@ export async function applyTemplate(
         userId,
         agentUserId: actor.agentUserId,
         selfSlug: identity.packageSlug,
-        catalogSource: input.catalogSource,
         targetWorkspaceId: input.targetWorkspaceId,
         packageSlug: identity.packageSlug,
         packageVersion: version,
@@ -435,7 +428,6 @@ export async function applyTemplate(
       linkedAgentId: identity.linkedAgentId,
       onProgress: input.onProgress,
       adoptWorkspaceId: input.adoptWorkspaceId,
-      catalogSource: input.catalogSource,
     });
     workspaceId = layerOne.workspaceId;
     outcome = layerOne.outcome;

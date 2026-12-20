@@ -209,8 +209,6 @@ export interface MaterializeWorkspaceCoreInput {
   agentUserId?: string;
   /** Package/template identity slug for the cycle guard (Hub: `_meta.slug`; tRPC: `packageSlug`). */
   selfSlug?: string;
-  /** The added catalog source this package installs from (omitted: official). */
-  catalogSource?: string;
   /**
    * When true, the no-compose path returns `{status:"resolved"}` WITHOUT
    * creating — the caller (tRPC) performs its own richer create. When false /
@@ -262,7 +260,7 @@ export interface MaterializeWorkspaceCoreInput {
 export async function materializeWorkspaceCore(
   input: MaterializeWorkspaceCoreInput
 ): Promise<MaterializeCoreResult> {
-  const { definition, userId, agentUserId, selfSlug, catalogSource } = input;
+  const { definition, userId, agentUserId, selfSlug } = input;
 
   // ── Step 0: resolve template-composition dependencies ───────────────────
   let resolveResult;
@@ -275,7 +273,6 @@ export async function materializeWorkspaceCore(
       userId,
       agentUserId,
       selfSlug,
-      source: catalogSource,
     });
   } catch (e) {
     // Cycle, >1 compose dep, or wrong-kind compose → a typed validation error.
@@ -395,7 +392,6 @@ export async function materializeWorkspaceCore(
     packageVersion: input.packageVersion,
     workspaceType: input.workspaceType,
     createdBy: input.createdBy,
-    catalogSource,
   });
   return {
     status: "created",

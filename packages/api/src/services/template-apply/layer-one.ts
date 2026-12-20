@@ -46,12 +46,6 @@ import { resolveTarget } from "./resolve-target.js";
 const logger = createLogger({ module: "template-apply/layer-one" });
 
 export interface LayerOneInput {
-  /**
-   * The catalog source (an added source's id) the template was installed
-   * from; omitted for the official catalog. A kind the definition borrows
-   * from a dependency the official catalog lacks is read from it.
-   */
-  catalogSource?: string;
   /** WorkspaceProposal-shaped definition (profiles, views, bento, etc.). */
   definition: WorkspaceDefinitionInput;
   /** Owning user — the space becomes member-owned by this user. */
@@ -287,9 +281,7 @@ export async function applyLayerOne(
       // declaration (Synap report ad4b96dc: crm → foundation's `offer`).
       const result = await createWorkspaceFromDefinition({
         definition,
-        dependencyProfiles: await resolveDependencyProfiles(definition, {
-          source: input.catalogSource,
-        }),
+        dependencyProfiles: await resolveDependencyProfiles(definition),
         userId,
         packageSlug,
         packageVersion,
@@ -373,9 +365,7 @@ export async function applyLayerOne(
     if (action.kind === "resume-layer1") {
       const result = await createWorkspaceFromDefinition({
         definition,
-        dependencyProfiles: await resolveDependencyProfiles(definition, {
-          source: input.catalogSource,
-        }),
+        dependencyProfiles: await resolveDependencyProfiles(definition),
         userId,
         packageSlug,
         // The resume continues the caller's definition: its version only.

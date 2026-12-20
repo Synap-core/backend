@@ -1138,9 +1138,7 @@ export const marketplaceRouter = router({
             },
             userId: ctx.userId,
           }),
-          dependencyProfiles: await resolveDependencyProfiles(definition, {
-            source: view.source.official ? undefined : view.source.id,
-          }),
+          dependencyProfiles: await resolveDependencyProfiles(definition),
         });
         if (!report.ok) {
           blockers.push(
