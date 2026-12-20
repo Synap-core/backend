@@ -85,6 +85,9 @@ export const en = {
   "podApps.add.fieldHint":
     "A pod app’s client id (its https address), or the website an AI client sends you back to, such as claude.ai.",
   "podApps.add.submit": "Approve",
+  "via.key": "Key",
+  "via.sign-in": "Sign in with your pod",
+  "via.mcp": "Claude/MCP",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -165,6 +168,9 @@ export const fr: Catalog<typeof en> = {
   "podApps.add.fieldHint":
     "L’identifiant client d’une app de pod (son adresse https), ou le site vers lequel un client IA vous renvoie, comme claude.ai.",
   "podApps.add.submit": "Approuver",
+  "via.key": "Clé",
+  "via.sign-in": "Connexion avec votre pod",
+  "via.mcp": "Claude/MCP",
 };
 
 /** The applications page's translator, in the ambient catalog locale. */

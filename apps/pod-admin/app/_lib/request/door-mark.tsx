@@ -9,20 +9,16 @@
 
 import type { ReactNode } from "react";
 import type { LensDoor } from "@synap-core/types/lens";
-import { openIn } from "../../../lib/open-in";
+import { objectDoorExit } from "../../../lib/open-in";
 import { externalProps } from "../../../lib/exit-link";
 
 /** A door reads as one at rest (no hover on a phone): a quiet underline. */
 const LINK =
   "rounded-sm underline decoration-foreground/30 underline-offset-2 transition-colors hover:text-foreground hover:decoration-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
-/** The exit a lens door opens. */
+/** The exit a lens door opens, its `view` included (`objectDoorExit`). */
 export function lensDoorExit(door: LensDoor) {
-  return openIn({
-    kind: "object",
-    objectKind: door.kind,
-    id: door.id,
-  });
+  return objectDoorExit(door);
 }
 
 function PlacedDoor({

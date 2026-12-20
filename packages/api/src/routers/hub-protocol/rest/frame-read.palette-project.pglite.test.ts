@@ -39,6 +39,13 @@
  *  - `chat.mentionables` with no channel on P: the people of WA and WC, the
  *    records filed in P, never WA's unfiled one (rules out "no room, no
  *    `@`" and "the home space stands for the project");
+ *  - the same `@` by a key bound to WA: WA's people and WA's filed record
+ *    only, never E_C or E_D filed in P from A's other spaces (finding
+ *    f7871b14: rules out "a bound key's `#` reads the person's floor");
+ *  - `find.things` on P2 (no home space, uses WC) with no space: the find
+ *    door asked in WC, never on the floor; on P3 (no home space, uses only
+ *    WB, which A does not read): refused (rules out "a homeless project's
+ *    runnables are the whole pod's");
  *  - `chat.mentionables` with no channel in WA: WA's people and records;
  *  - with a channel the room scopes it as before (a channel A cannot read is
  *    NOT_FOUND, never the lens's answer).
@@ -156,6 +163,30 @@ vi.mock("../../../routers/knowledge.js", () => ({
   },
 }));
 
+// The find door, real; what it was asked (its space) is recorded.
+vi.mock(
+  "../../../services/capabilities/find-intent.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../services/capabilities/find-intent.js")
+      >();
+    return {
+      ...actual,
+      findForCaller: async (
+        args: Parameters<typeof actual.findForCaller>[0]
+      ) => {
+        h.asked.push({
+          door: "findForCaller",
+          lens: args.workspaceId,
+          input: args as unknown as Record<string, unknown>,
+        });
+        return actual.findForCaller(args);
+      },
+    };
+  }
+);
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
@@ -182,6 +213,8 @@ const V_C = randomUUID(); // a view of WC
 const V_D = randomUUID(); // a view of WD
 const DOC_B = randomUUID(); // a document of WB
 const ROOM_B = randomUUID(); // B's room, A cannot read it
+const P2 = randomUUID(); // A's project with no home space, uses WC
+const P3 = randomUUID(); // A's project with no home space, uses WB only
 
 const OPEN = { kind: "cell", typeKey: "cell:pkg:open" };
 const BAR = { kind: "cell", typeKey: "cell:synap-renderers:bar" };
@@ -283,11 +316,21 @@ beforeAll(async () => {
     `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Acme launch')`,
     [P, A, WA]
   );
-  for (const ws of [WB, WC]) {
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values
+       ($1,$2,null,'Acme homeless'), ($3,$2,null,'Acme elsewhere')`,
+    [P2, A, P3]
+  );
+  for (const [project, ws] of [
+    [P, WB],
+    [P, WC],
+    [P2, WC],
+    [P3, WB],
+  ] as const) {
     await q(
       `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type)
        values ($1,'project',$2,'workspace',$3,'uses')`,
-      [ws, P, ws]
+      [ws, project, ws]
     );
   }
   for (const [id, ws, title] of [
@@ -481,6 +524,30 @@ describe("find.things follows the lens for its objects too", () => {
     expect(objectIds(answer, "views")).toEqual([]);
   });
 
+  it("on a project with no home space: the door asked in the first space A reads, never the floor", async () => {
+    const res = await read({
+      surface: OPEN,
+      op: "find.things",
+      params,
+      projectId: P2,
+    });
+    expect(res.status).toBe(200);
+    const asked = h.asked.filter((x) => x.door === "findForCaller");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.lens).toBe(WC);
+  });
+
+  it("on a project with no home space and none A reads: refused, never the floor", async () => {
+    const res = await read({
+      surface: OPEN,
+      op: "find.things",
+      params,
+      projectId: P3,
+    });
+    expect(res.status).toBe(403);
+    expect(h.asked.filter((x) => x.door === "findForCaller")).toEqual([]);
+  });
+
   it("with no space: the door's answer on the floor, unnarrowed", async () => {
     const res = await read({ surface: OPEN, op: "find.things", params });
     expect(res.status).toBe(200);
@@ -573,6 +640,28 @@ describe("chat.mentionables with no channel (the command bar has no room)", () =
         `entity:${E_D}`,
       ])
     );
+    expect(things).not.toContain(`entity:${E_A}`);
+  });
+
+  it("a key bound to WA on a project's page: WA's people and WA's records of the project only", async () => {
+    const res = await read(
+      {
+        surface: BAR,
+        op: "chat.mentionables",
+        params: { query: "acme" },
+        workspaceId: WA,
+        projectId: P,
+      },
+      WA
+    );
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Answer;
+    expect(ids(answer.mentionables)).toEqual([ANA]);
+    const things = ids(answer.hashables);
+    expect(things).toContain(`entity:${E_PA}`);
+    // Filed in P, but of A's other spaces: past the key's binding.
+    expect(things).not.toContain(`entity:${E_C}`);
+    expect(things).not.toContain(`entity:${E_D}`);
     expect(things).not.toContain(`entity:${E_A}`);
   });
 

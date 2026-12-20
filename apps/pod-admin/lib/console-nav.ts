@@ -53,6 +53,7 @@ export type NavIconName =
   | "LayoutDashboard"
   | "Cog"
   | "BookOpen"
+  | "FileText"
   | "GraduationCap"
   | "VenetianMask";
 
@@ -334,6 +335,20 @@ export const NAV_PAGES = [
     icon: "Database",
     kind: "entity",
     audience: "admin",
+    spaceFilter: true,
+  },
+  {
+    // Every document the person can read, in one list (founder, 17 Dec
+    // 2026, plan v4: documents are a first-class part of the pod, under
+    // Data). A member's too (founder, 17 Dec 2026, plan v4 D5): its reads
+    // are the person's own floor (route-policy MEMBER_CONSOLE_PATHS says
+    // how).
+    id: "documents",
+    href: "/documents",
+    label: "Documents",
+    icon: "FileText",
+    kind: "document",
+    audience: "member",
     spaceFilter: true,
   },
   {
@@ -657,6 +672,11 @@ export function computerHref(id: string): string {
   return `${navHref("computers")}/${encodeURIComponent(id)}`;
 }
 
+/** One of the viewer's OWN computers, on its page for its person (any role). */
+export function myComputerHref(id: string): string {
+  return `/my-devices/${encodeURIComponent(id)}`;
+}
+
 /**
  * One agent's page in the console — the ONE spelling of "open this agent",
  * for every console surface that names one (Agents, Agents & work, a
@@ -833,7 +853,7 @@ export const NAV_GROUPS = [
         label: "Data",
         icon: "Database",
         href: "/data",
-        pages: ["kinds", "entities"],
+        pages: ["kinds", "entities", "documents"],
       },
       {
         id: "engine",
@@ -1275,7 +1295,8 @@ const FOCUS_ID = {
  * The Jobs and Runs list pages left the console (founder, 16 Nov 2026). One
  * job, or the flow a Runs link focused, lands on its `/open` page; a list
  * lands on Home. An old bookmark (`/sessions?focus=<id>`) keeps landing on
- * its object.
+ * its object. A bare `/sessions` has no rule: its page (`?root=<id>`, a
+ * session's branches) sends it Home itself.
  */
 export const WORK_MOVED_TO_APP: readonly ConsoleRedirect[] = [
   {
@@ -1297,7 +1318,6 @@ export const WORK_MOVED_TO_APP: readonly ConsoleRedirect[] = [
     destination: "/open/session/:id",
     permanent: false,
   },
-  { source: "/sessions", destination: "/home", permanent: false },
   { source: "/runs", destination: "/home", permanent: false },
 ];
 

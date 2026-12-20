@@ -116,18 +116,35 @@ export interface LivenessReader {
 }
 
 /**
- * Session lifecycle verbs that ARE activity on the session itself (mirrors
- * `LIFECYCLE_ACTIONS` in ./session-activity.ts). Any other session-subject
- * event (progress stamps, status bookkeeping) is not.
+ * THE session activity rule, one copy (finding fb460e5e). Among the
+ * `.completed` events recorded in a session, an event about the session row
+ * itself (a `sessionSubjects` subject) is activity only for a
+ * `lifecycleActions` verb; its other events (progress stamps, status
+ * bookkeeping) are not.
+ *
+ * Two readers apply it, each with its own subject test, left as they were:
+ *   - the liveness read, through the `session_activity` projection: SQL
+ *     cannot import it, so the migration's triggers and backfill copy it
+ *     (`subject_type IN (…)`, `split_part(type, '.', 2) NOT IN (…)`), held
+ *     equal by the tripwire `event-projections-parity`;
+ *   - the activity feed (`./session-activity.ts`): a session subject by its
+ *     `subject_type` OR its event type's prefix, the action being the type's
+ *     next-to-last segment.
+ * The two tests differ for an event whose type prefix and `subject_type`
+ * disagree, or whose type has a dotted subject; they share the lists, not
+ * the test, until one is shown to be the other.
  */
-export const LIVENESS_LIFECYCLE_ACTIONS = [
-  "create",
-  "start",
-  "close",
-  "complete",
-  "cancel",
-  "revert",
-] as const;
+export const SESSION_ACTIVITY_RULE = {
+  lifecycleActions: [
+    "create",
+    "start",
+    "close",
+    "complete",
+    "cancel",
+    "revert",
+  ],
+  sessionSubjects: ["focus_session", "session"],
+} as const;
 
 function toTime(value: Date | string | null | undefined): number | null {
   if (!value) return null;
@@ -336,7 +353,7 @@ async function readWorkAfterEnd(
  * The newest visible activity of each session, off `session_activity`
  * (0548: the newest activity per session, writer, space and focus-session
  * subject, the columns the floor reads; its trigger applies the activity
- * rule, LIVENESS_LIFECYCLE_ACTIONS). Every event of a key is visible or none
+ * rule, SESSION_ACTIVITY_RULE). Every event of a key is visible or none
  * is, so the max over the visible keys is the max over the visible events.
  *
  * KEY LOOKUPS, never a join: the projection's pointers are read first, then

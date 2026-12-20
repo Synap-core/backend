@@ -140,6 +140,7 @@ describe("podHealth.setHoldResumeEvaluation — the governed door", () => {
       changed: true,
       asked: "off",
       off: false,
+      code: "too_young",
       reason: expect.stringContaining("has not been read"),
       lastChange: { by: ADMIN, from: "on", to: "off" },
     });
@@ -157,6 +158,7 @@ describe("podHealth.setHoldResumeEvaluation — the governed door", () => {
     expect(await caller(ADMIN).holdResumeEvaluation()).toMatchObject({
       asked: "off",
       off: true,
+      code: "clean",
     });
   });
 

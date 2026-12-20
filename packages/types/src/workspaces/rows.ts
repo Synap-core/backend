@@ -68,11 +68,19 @@ export interface NewWorkspaceMember {
   invitedBy?: string | null;
 }
 
-/** An `invites` row — a workspace invite, or a pod invite (`workspaceId` null). */
+/**
+ * An `invites` row — a workspace invite, a pod invite (`workspaceId` null), or
+ * a project invite (0529): a GUEST seat on `projectId`, made by the share door
+ * when a record is shared with a person by email (`resourceType` /
+ * `resourceId` name that record).
+ */
 export interface WorkspaceInvite {
   id: string;
   workspaceId: string | null;
-  type: "workspace" | "pod";
+  type: "workspace" | "pod" | "project";
+  projectId: string | null;
+  resourceType: "entity" | "document" | "view" | null;
+  resourceId: string | null;
   email: string;
   role: string;
   token: string;
@@ -85,7 +93,10 @@ export interface WorkspaceInvite {
 export interface NewWorkspaceInvite {
   id?: string;
   workspaceId?: string | null;
-  type: "workspace" | "pod";
+  type: "workspace" | "pod" | "project";
+  projectId?: string | null;
+  resourceType?: "entity" | "document" | "view" | null;
+  resourceId?: string | null;
   email: string;
   role: string;
   token: string;

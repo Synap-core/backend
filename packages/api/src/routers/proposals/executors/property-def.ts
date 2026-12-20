@@ -5,6 +5,8 @@ import {
   eq,
   transitionProposal,
   isTemporalRole,
+  isPropertyRole,
+  type PropertyRole,
   type TemporalRole,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -34,6 +36,21 @@ function temporalRoleOf(
   if (typeof v.profileId !== "string") return undefined;
   if (role === null) return { profileId: v.profileId, role: null };
   return isTemporalRole(role) ? { profileId: v.profileId, role } : undefined;
+}
+
+/**
+ * The generalized `role` patch (founder decision D1), read back the same way:
+ * any property role, or `null`; anything else is left out.
+ */
+function propertyRoleOfPatch(
+  value: unknown
+): { profileId: string; role: PropertyRole | null } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const v = value as Record<string, unknown>;
+  const role = v.role;
+  if (typeof v.profileId !== "string") return undefined;
+  if (role === null) return { profileId: v.profileId, role: null };
+  return isPropertyRole(role) ? { profileId: v.profileId, role } : undefined;
 }
 
 /** Register the property_def/* approve executors. */
@@ -167,6 +184,7 @@ export function registerPropertyDefExecutors(): void {
       }
 
       const temporalRole = temporalRoleOf(innerData.temporalRole);
+      const role = propertyRoleOfPatch(innerData.role);
       await updatePropertyDef({
         userId,
         workspaceId,
@@ -195,7 +213,9 @@ export function registerPropertyDefExecutors(): void {
         innerData.initialStatus === null
           ? { initialStatus: innerData.initialStatus }
           : {}),
-        ...(temporalRole ? { temporalRole } : {}),
+        // A proposal carries one spelling; `role` wins if a hand-edited one
+        // carried both (the door refuses both at once).
+        ...(role ? { role } : temporalRole ? { temporalRole } : {}),
       });
 
       // Same as create: `ProposalMaterializedRecord` has no field for a

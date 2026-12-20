@@ -45,7 +45,11 @@ import {
 import { captureTitle, captureView } from "./capture.js";
 import { importTitle, isImportGraph } from "./import.js";
 import { readingKindOf } from "./registry.js";
-import { proposalSubjectKind, proposalSubjectName } from "./subject.js";
+import {
+  isPackageInstall,
+  proposalSubjectKind,
+  proposalSubjectName,
+} from "./subject.js";
 import { statusMoveView } from "./status-move.js";
 
 export interface ProposalHeading {
@@ -114,7 +118,10 @@ export function proposalHeading(
   const action = String(p.proposalType ?? "change");
   const name = proposalSubjectName(p, payload);
   const kind = p.targetType
-    ? proposalSubjectKind({ targetType: String(p.targetType) }, payload)
+    ? proposalSubjectKind(
+        { targetType: String(p.targetType), proposalType: p.proposalType },
+        payload
+      )
     : "";
   const special =
     appConnect?.title ??
@@ -151,7 +158,14 @@ export function proposalHeading(
           status: move.to.label,
         })
       : null;
-  const read = special ?? saves?.heading ?? imported ?? moveTitle;
+  // A release names the document it releases ("Release a version of
+  // "Plan""): the generic verb would humanize the bare token, in English only.
+  const releaseTitle =
+    !special && name && readingKindOf(p) === "release"
+      ? proposalsT()("proposals.reading.release.heading", { name })
+      : null;
+  const read =
+    special ?? saves?.heading ?? imported ?? moveTitle ?? releaseTitle;
   const heading =
     read ??
     buildObjectActionTitle({
@@ -161,13 +175,18 @@ export function proposalHeading(
     });
   return {
     appConnect,
-    generic: read === null,
+    // A package install is a reading of its own: its kind and name come from
+    // the package (`proposalSubjectKind`), which the display door's fallback
+    // (a payload `profileSlug`, else the `capability` target) cannot see; it
+    // read "Install Tool" there (finding bc420849).
+    generic: read === null && !isPackageInstall(p),
     heading,
     title:
       special ??
       saves?.title ??
       imported ??
       moveTitle ??
+      releaseTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };
 }

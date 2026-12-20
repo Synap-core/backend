@@ -527,6 +527,8 @@ describe("getProjectPath", () => {
         runnerWait: { status: item.status, runnerState: null },
         // No agent on these fixtures: read, and nobody waits to be started.
         notRunning: false,
+        // No PR-released dependency on these fixtures: read, and none dropped.
+        droppedDependency: false,
       });
       expect(item.blockedBy).toEqual(["list-shape"]);
       kinds.add(item.nextMove.kind);

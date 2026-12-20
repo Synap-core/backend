@@ -20,6 +20,7 @@ import {
   parseCellFrameMessage,
   parseSurfaceContext,
   surfaceContextInitFields,
+  themeFrameCss,
   wrapHtmlForFrame,
   type CellBridgeTarget,
   type SurfaceContext,
@@ -369,5 +370,95 @@ describe("the brand in the frame: after the host's tokens, in every frame", () =
     );
     expect(css).toBe(":root{--synap-ok:green}");
     expect(brandFrameCss({ vars: {}, light: {}, dark: {} }, "dark")).toBe("");
+  });
+});
+
+describe("the person's theme in the frame: after the host's tokens, before the brand", () => {
+  const HOST = ":root{--synap-primary:#111;--synap-color:#eee}";
+  const THEME =
+    ':root{--synap-primary:#c33}\n[data-theme="light"]{--synap-color:#222}';
+  const BRAND = ":root{--synap-primary:#0a7}";
+
+  it("frameTokensWithBrand: host, then theme, then brand; each layer optional", () => {
+    expect(frameTokensWithBrand(HOST, BRAND, THEME)).toBe(
+      `${HOST}\n${THEME}\n${BRAND}`
+    );
+    expect(frameTokensWithBrand(HOST, null, THEME)).toBe(`${HOST}\n${THEME}`);
+    expect(frameTokensWithBrand("", null, THEME)).toBe(THEME);
+    expect(frameTokensWithBrand(HOST, BRAND, " ")).toBe(`${HOST}\n${BRAND}`);
+  });
+
+  it("theme CSS cannot end its element", () => {
+    const head = cellFrameHeadBlock({
+      tokens: HOST,
+      themeCss: ":root{--synap-primary:red}</style><script>x()",
+    });
+    expect(head.match(/<\/style>/g)).toHaveLength(1);
+  });
+
+  it("a page frame and a module frame write the same three layers in the same order", () => {
+    const page = wrapHtmlForFrame("<p>a</p>", {
+      tokens: HOST,
+      brand: BRAND,
+      themeCss: THEME,
+    });
+    expect(/<style data-synap-tokens>([\s\S]*?)<\/style>/.exec(page)?.[1]).toBe(
+      `${HOST}\n${THEME}\n${BRAND}`
+    );
+    const srcdoc = buildCellModuleFrameSrcdoc({
+      code: "export default 1",
+      language: "module",
+      theme: "dark",
+      hostModules: { tokensCss: HOST },
+      brandCss: BRAND,
+      themeCss: THEME,
+    });
+    expect(/<style>\n([\s\S]*?)\n<\/style>/.exec(srcdoc)?.[1]).toBe(
+      `${HOST}\n${THEME}\n${BRAND}`
+    );
+  });
+
+  it("themeFrameCss: both modes on :root, each mode on its marker at the token layer's specificity", () => {
+    const decls = {
+      vars: { "--synap-font-heading": "Georgia, serif" },
+      light: { "--synap-primary": "#0a7" },
+      dark: { "--synap-primary": "#3c9" },
+    };
+    // A frame with a marker: the root carries no single mode's value.
+    expect(themeFrameCss(decls)).toBe(
+      [
+        ":root{--synap-font-heading:Georgia, serif}",
+        '[data-theme="light"]{--synap-primary:#0a7}',
+        '[data-theme="dark"]{--synap-primary:#3c9}',
+      ].join("\n")
+    );
+    // A page frame (no marker): the asked mode's values on the root too.
+    expect(themeFrameCss(decls, "dark").split("\n")[0]).toBe(
+      ":root{--synap-font-heading:Georgia, serif;--synap-primary:#3c9}"
+    );
+    // No rule outranks the brand's `:root` (one attribute or pseudo-class each).
+    for (const line of themeFrameCss(decls, "light").split("\n")) {
+      const selector = line.slice(0, line.indexOf("{"));
+      expect([
+        ":root",
+        '[data-theme="light"]',
+        '[data-theme="dark"]',
+      ]).toContain(selector);
+    }
+  });
+
+  it("themeFrameCss: only names a frame receives, no value that leaves its declaration, empty when nothing is set", () => {
+    const css = themeFrameCss({
+      vars: {
+        "--synap-primary": "red;}body{display:none",
+        "--synap-not-a-frame-token": "blue",
+        "--pa-radius-scale": "1.75",
+        "--synap-color": "#222",
+      },
+      light: {},
+      dark: {},
+    });
+    expect(css).toBe(":root{--synap-color:#222}");
+    expect(themeFrameCss({ vars: {}, light: {}, dark: {} }, "dark")).toBe("");
   });
 });

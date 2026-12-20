@@ -14,7 +14,9 @@
  * Above every page: the new devices asking the signed-in person to confirm
  * it's them ("Add this device", founder decision of 9 Nov 2026), so a
  * device they already use sees the request wherever they are. Nothing is
- * drawn when nobody asks.
+ * drawn when nobody asks. Then, while onboarding is due for this person,
+ * the "Continue setup" line (`continue-setup-line.tsx`): any deep page leads
+ * back to the step they left, not only `/`.
  *
  * The TopNav reads operator email + pod host from the parent server
  * layout (cookie / header — not state), and gets the search and drawer
@@ -44,6 +46,7 @@ import {
   useCommandBar,
   useCommandBarRole,
 } from "../../_lib/command-bar/command-bar";
+import { ContinueSetupLine } from "./continue-setup-line";
 import { ShellNavDrawer, ShellSideNav } from "./scope-nav/shell-nav";
 import { MemberPreviewBanner, MemberPreviewProvider } from "./member-preview";
 import { TopNav } from "./top-nav";
@@ -110,6 +113,7 @@ export function AdminShell({
                 <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
                   <MemberPreviewBanner />
                   <DeviceLinkRequests placement="banner" />
+                  <ContinueSetupLine />
                   {children}
                 </main>
                 {/* An object a page opens, beside it (`app/_lib/beside`). */}

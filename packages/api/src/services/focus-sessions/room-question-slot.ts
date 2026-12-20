@@ -48,6 +48,7 @@ import type {
   BlockExpectedOutputResult,
 } from "./block-output.js";
 import { fileAsk } from "./file-ask.js";
+import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
 import { handOverStamped } from "./block-output.js";
 import { escalationStop } from "./ask-escalation-stop.js";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
@@ -128,7 +129,7 @@ export async function fileRoomQuestionOnSlot(p: {
     agentUserId: p.agentUserId,
   });
   if (filed.status === "blocked" && filed.deduped && p.messageId) {
-    await db
+    const repointed = await db
       .update(messages)
       .set({
         metadata: drizzleSql`jsonb_set(${messages.metadata}, ${`{${ROOM_POST_META_KEY},slotLabel}`}::text[], to_jsonb(${filed.deduped.label}::text), true)`,
@@ -139,7 +140,16 @@ export async function fileRoomQuestionOnSlot(p: {
           eq(messages.channelId, p.channelId),
           drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->>'kind' = 'question'`
         )
-      );
+      )
+      .returning({ id: messages.id });
+    // The question now draws on the open card: live viewers re-read it.
+    if (repointed.length > 0) {
+      emitPodMessageChanged({
+        channelId: p.channelId,
+        messageId: p.messageId,
+        change: "edited",
+      });
+    }
   }
   return filed;
 }

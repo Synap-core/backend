@@ -22,6 +22,7 @@ import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { applicationConnectionCapabilities } from "../../_lib/application-connection-capabilities";
 import { accountLinkReview } from "../../_lib/requester-account";
+import { readableError } from "../../../lib/format";
 
 export function useConnectionRequest(
   requestId: string,
@@ -64,7 +65,7 @@ export function useConnectionRequest(
     onError: (error) => {
       if (redirectToLoginIfUnauthorized(error)) return;
       setActionError(
-        error.message ||
+        readableError(error.message) ??
           "We couldn’t approve this request. Refresh and try again."
       );
     },
@@ -78,7 +79,7 @@ export function useConnectionRequest(
     onError: (error) => {
       if (redirectToLoginIfUnauthorized(error)) return;
       setActionError(
-        error.message ||
+        readableError(error.message) ??
           "We couldn’t decline this request. Refresh and try again."
       );
     },

@@ -73,7 +73,7 @@ export function registerTimelineRoutes(app: HubHono): void {
       "Newest first. Name exactly one subject: `goalId` (its history: step " +
       "moves, checks, sessions, decisions, status moves), `sessionId` (its " +
       "start, status moves with their holds, the dev facts of its PRs and " +
-      "devbox jobs, its decisions) or `pr` (`owner/name#n`: its opened / " +
+      "devbox jobs, its decisions, the records written in it) or `pr` (`owner/name#n`: its opened / " +
       "merged / closed facts and CI runs). `at` is when a thing happened; " +
       "`recordedAt` appears only when the pod recorded it a second or more " +
       "later (a backdated move, a late webhook). 404 when the goal or " +
@@ -81,7 +81,7 @@ export function registerTimelineRoutes(app: HubHono): void {
       "A pod app (a key holding `session.read` that does not read every " +
       "subject of the timeline) reads only a session's, through its grant: " +
       "the sources it may not read are skipped and named in `withheld` " +
-      "(`dev_facts`; `decisions` without a pod-wide `proposal.read`; " +
+      "(`dev_facts`; `records`; `decisions` without a pod-wide `proposal.read`; " +
       "`room_posts` without a pod-wide `channel.read`; `runners` without " +
       "`agent.read`); a goal's or a PR's timeline is a 403 for it.",
     request: { query: TimelineQuerySchema },
@@ -124,6 +124,9 @@ export function registerTimelineRoutes(app: HubHono): void {
       ? []
       : [
           "dev_facts",
+          // The records written in the session: entity facts, which a key
+          // that reads sessions only does not read.
+          "records",
           ...(reach.decisions ? [] : (["decisions"] as const)),
           ...(reach.runners ? [] : (["runners"] as const)),
           ...(reach.roomPosts ? [] : (["room_posts"] as const)),

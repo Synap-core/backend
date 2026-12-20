@@ -8,6 +8,8 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
+import { createLogger } from "@synap-core/core";
+import { isUuid } from "@synap-core/types/property-render";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
@@ -69,6 +71,7 @@ import {
   readAutomationAudience,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
+  readWebhookFilter,
   unfilteredAiFanoutError,
 } from "@synap-core/types/automations";
 import { rankRouteCandidates } from "../services/routing/suggest-routes.js";
@@ -452,6 +455,47 @@ export function playbookValidationAccess(
   return workspaceId ? access.withLens(workspaceId) : access;
 }
 
+/**
+ * The names of the processes a flow's `playbook_run` steps start BY ID, as the
+ * caller may read them: ONE `IN (...)` read for the whole flow, floored by the
+ * access layer, so a page names every step without one call per step
+ * (automation page, wave c9674a99, 19 Dec 2026). A process the caller cannot
+ * read, or that no longer exists, is absent: the page says so, never "Run".
+ * A FAILED read is `null`, never `[]`: the automation still loads, and the
+ * page says the names could not be read instead of calling every process gone.
+ */
+async function readFlowProcessNames(
+  ctx: Parameters<typeof AccessContext.from>[0],
+  flowDefinition: unknown
+): Promise<Array<{ id: string; name: string }> | null> {
+  const nodes = (flowDefinition as { nodes?: unknown } | null)?.nodes;
+  const ids = new Set<string>();
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    const n = node as { type?: unknown; data?: { playbookId?: unknown } };
+    const id = n?.type === "playbook_run" ? n.data?.playbookId : undefined;
+    // A malformed id would fail the uuid column's cast: it names nothing.
+    if (typeof id === "string" && isUuid(id)) ids.add(id);
+  }
+  if (ids.size === 0) return [];
+  try {
+    return await scopedDb(AccessContext.from(ctx)).findMany<{
+      id: string;
+      name: string;
+    }>(playbooks, {
+      columns: { id: true, name: true },
+      where: inArray(playbooks.id, [...ids]),
+    });
+  } catch (err) {
+    processNamesLog.error(
+      { err },
+      "automations.get: process names read failed"
+    );
+    return null;
+  }
+}
+
+const processNamesLog = createLogger({ module: "automations-process-names" });
+
 /** A playbook a flow's `playbook_run` node names BY ID, with its home. */
 type ReferencedPlaybook = {
   id: string;
@@ -737,6 +781,38 @@ function assertValidCronTimezone(
 }
 
 /**
+ * CREATE/UPDATE-DOOR GATE for a webhook trigger's event filter
+ * (`webhookEvents` / `webhookActions`) — the SAME reader the trigger matcher
+ * drops deliveries with (`readWebhookFilter`), so the door never stores a
+ * filter the matcher would read differently (it fails closed on one).
+ */
+function assertValidWebhookFilter(
+  triggerType: string,
+  triggerConfig: Record<string, unknown>
+): void {
+  if (triggerType !== "webhook") return;
+  const result = readWebhookFilter(triggerConfig);
+  if (!result.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
+  }
+}
+
+/**
+ * The write-time warning for a webhook automation with no event filter
+ * (decision D8: warn, never refuse): every delivery of its source starts it.
+ */
+function unfilteredWebhookNote(
+  triggerType: string,
+  triggerConfig: Record<string, unknown>
+): string {
+  if (triggerType !== "webhook") return "";
+  const read = readWebhookFilter(triggerConfig);
+  return read.ok && read.filter === null
+    ? " Warning: no triggerConfig.webhookEvents, so EVERY delivery of its source starts a run; list the events it acts on."
+    : "";
+}
+
+/**
  * CREATE/UPDATE-DOOR GATE for an AI fan-out over an unfiltered `query` — THE
  * rule (`unfilteredAiFanoutError`, @synap-core/types/automations). Only the
  * flow being submitted is checked; a stored automation is never rewritten.
@@ -797,6 +873,7 @@ async function prepareAutomationForMaterialization(
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
   assertValidCronTimezone(input.triggerType, input.triggerConfig);
+  assertValidWebhookFilter(input.triggerType, input.triggerConfig);
 
   const { resolvers, playbooksById } = await loadFlowValidationResolvers(
     database,
@@ -2561,7 +2638,10 @@ export const automationsRouter = router({
           message: "Automation not found",
         });
       }
-      return row;
+      return {
+        ...row,
+        processNames: await readFlowProcessNames(ctx, row.flowDefinition),
+      };
     }),
 
   /**
@@ -2894,7 +2974,7 @@ export const automationsRouter = router({
       return {
         status: "created" as const,
         id: automationId,
-        message: `Automation "${input.name}" created as ${inserted?.status ?? "draft"}${placedNote}`,
+        message: `Automation "${input.name}" created as ${inserted?.status ?? "draft"}${placedNote}${unfilteredWebhookNote(input.triggerType, input.triggerConfig)}`,
         proposalId: null as string | null,
         ...(source
           ? {
@@ -3041,8 +3121,22 @@ export const automationsRouter = router({
           effectiveTriggerType,
           input.triggerConfig as Record<string, unknown>
         );
+        assertValidWebhookFilter(
+          effectiveTriggerType,
+          input.triggerConfig as Record<string, unknown>
+        );
         // A malformed source declaration is refused before any proposal.
         declaredWebhookSource(effectiveTriggerType, input.triggerConfig);
+      } else if (
+        input.triggerType === "webhook" &&
+        existing.triggerType !== "webhook"
+      ) {
+        // Switched to a webhook trigger on the config it already has: that
+        // config's filter is read by the matcher from now on.
+        assertValidWebhookFilter(
+          "webhook",
+          (existing.triggerConfig ?? {}) as unknown as Record<string, unknown>
+        );
       }
 
       // Node-contract + catalog validation — only the NEW flow being submitted
@@ -3326,7 +3420,16 @@ export const automationsRouter = router({
 
       return {
         status: "updated",
-        message: `Automation updated`,
+        message: `Automation updated${
+          input.triggerType !== undefined || input.triggerConfig !== undefined
+            ? unfilteredWebhookNote(
+                input.triggerType ?? existing.triggerType,
+                (input.triggerConfig ??
+                  existing.triggerConfig ??
+                  {}) as unknown as Record<string, unknown>
+              )
+            : ""
+        }`,
       };
     }),
 
@@ -3567,6 +3670,7 @@ export const automationsRouter = router({
         subjectType: "automation",
         action: "update",
         workspaceId: existing.workspaceId,
+        stopsOnly: true,
       });
 
       const paused = await setAutomationStatus(database, {

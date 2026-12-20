@@ -836,6 +836,16 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // cdc41c35, 61ed6cb5).
   "tool.create" satisfies GateEventKey,
   "workspace.adopt" satisfies GateEventKey,
+  // CONNECT ACTS (founder decision 2, permission wave 19 Dec 2026: connect,
+  // share and member acts by an AI are always a proposal the person
+  // approves, never a refusal). The AI preset now HOLDS them
+  // (`AI_PRESET_ALWAYS_ASKS`, @synap-core/types/grants), so this floor is
+  // what keeps them asking: wiring a room to an outside service, unwiring
+  // it, opening an outside conversation. Sharing and membership are already
+  // floored at rung 2 (ADMIN_ACTIONS_LIVE), connecting an app above.
+  "channel.bind" satisfies GateEventKey,
+  "channel.unbind" satisfies GateEventKey,
+  "channel.create_external" satisfies GateEventKey,
 ];
 
 /** `${targetType}.${proposalType}` for a direct proposal door. */
@@ -3742,6 +3752,13 @@ export const DIRECT_PROPOSAL_DOORS = {
   "capability/capability.run": "direct",
   "capability/run": "direct",
   "document/user_edit": "direct",
+  // An agent's ask that a version become the document's next release
+  // (versions plan b24e4f1a: an agent PROPOSES a release, only a person
+  // promotes). Filed by `services/document-versions/propose-release.ts`
+  // (MCP `synap_propose_release`), never gated: an agent's release is always
+  // a proposal. Approved by `routers/proposals/executors/document.ts`, which
+  // runs the person's promote core as the approving person.
+  "document/release": "direct",
   // Server-side dev loop human gates. Filed directly by
   // `createDevApprovalProposal` (packages/api/src/services/proposals/dev-approval.ts);
   // approved by the executors in `routers/proposals/executors/dev-approval.ts`,

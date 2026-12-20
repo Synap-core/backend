@@ -283,6 +283,6 @@ export function ownerPrivateVisibleWhere(
     )
   )!;
   // W1 — the calling key's grant for this table (narrow-only).
-  const grant = grantReadClauseFor(ownerColumn);
+  const grant = grantReadClauseFor(ownerColumn, userId);
   return grant ? and(floor, grant)! : floor;
 }

@@ -316,6 +316,11 @@ export function requestStoryLine(e: DevTimelineEvent, locale?: Locale): string {
     case "runner_seen":
     case "room_post":
       return humanizeToken(e.kind);
+    // The record by the title its fact recorded (the verb says the act).
+    case "entity_written":
+      return e.entity.title ?? humanizeToken(e.kind);
+    case "link_released":
+      return e.line;
   }
 }
 

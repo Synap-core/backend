@@ -56,6 +56,16 @@ const RELEASED_CHILD = randomUUID();
 const PLAIN = randomUUID();
 const FORGED = randomUUID();
 const PROPOSAL = randomUUID();
+// The floors inside the room (lane S of the room wave): a second session
+// whose child borrows a room the viewer cannot read, and which carries a
+// request filed in a space the viewer is not in.
+const SESSION_2 = randomUUID();
+const ROOM_2 = randomUUID();
+const CHILD_2 = randomUUID();
+const BORROWED = randomUUID();
+const HIDDEN_WS = randomUUID();
+const HIDDEN_PROPOSAL = randomUUID();
+const SEEN_PROPOSAL = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -147,6 +157,48 @@ beforeAll(async () => {
      values ($1, 'entity', $2, 'create', '{"name":"Pricing note"}'::jsonb, 'pending', $3, $4, now())`,
     [PROPOSAL, randomUUID(), AGENT, SESSION]
   );
+
+  await q(
+    `insert into focus_sessions (id, user_id, goal, status, expected_outputs, metadata, channel_id, created_at, updated_at, started_at)
+     values ($1, $2, 'Review the launch', 'active', '[]'::jsonb, '{}'::jsonb, $3, now(), now(), now()),
+            ($4, $2, 'Draft the post', 'active', '[]'::jsonb, '{}'::jsonb, $5, now(), now(), now())`,
+    [SESSION_2, OWNER, ROOM_2, CHILD_2, BORROWED]
+  );
+  // The child borrows a private thread of the stranger's: the owner reads
+  // the child, never that room.
+  await q(
+    `insert into channels (id, user_id, channel_type, context_object_type, context_object_id, created_at, updated_at)
+     values ($1, $2, 'group', 'focus_session', $3, now(), now()),
+            ($4, $5, 'thread', null, null, now(), now())`,
+    [ROOM_2, OWNER, SESSION_2, BORROWED, STRANGER]
+  );
+  await q(
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state, created_at)
+     values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, 'active', now())`,
+    [randomUUID(), CHILD_2, SESSION_2]
+  );
+  await q(
+    `insert into messages (id, channel_id, user_id, role, author_type, content, timestamp, ephemeral)
+     values ($1, $2, $3, 'user', 'human', 'Secret line', now(), false)`,
+    [randomUUID(), BORROWED, STRANGER]
+  );
+  // Two pending requests filed on it: one pod-wide (the owner reads it), one
+  // in a space the owner is not in, filed by the stranger.
+  await q(
+    `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id, workspace_id, created_at)
+     values ($1, 'entity', $2, 'create', '{"name":"Launch note"}'::jsonb, 'pending', $3, $4, null, now()),
+            ($5, 'entity', $6, 'create', '{"name":"Hidden plan"}'::jsonb, 'pending', $7, $4, $8, now())`,
+    [
+      SEEN_PROPOSAL,
+      randomUUID(),
+      OWNER,
+      SESSION_2,
+      HIDDEN_PROPOSAL,
+      randomUUID(),
+      STRANGER,
+      HIDDEN_WS,
+    ]
+  );
 });
 
 describe("focusSessions.room: the cards of the session a room belongs to", () => {
@@ -203,5 +255,28 @@ describe("focusSessions.room: the cards of the session a room belongs to", () =>
     expect(await trpcCode(trpc(OWNER).room({ channelId: "not-a-uuid" }))).toBe(
       "BAD_REQUEST"
     );
+  });
+});
+
+describe("focusSessions.room: each section keeps its own floor", () => {
+  it("a request filed on the session in a space the viewer cannot read is not listed", async () => {
+    const answer = await trpc(OWNER).room({ channelId: ROOM_2 });
+    expect(answer.cards.unavailable).toEqual([]);
+    const ids = answer.cards.items
+      .filter((i) => i.kind === "proposal")
+      .map(
+        (i) => (i as { proposal: { proposalId: string } }).proposal.proposalId
+      );
+    expect(ids).toEqual([SEEN_PROPOSAL]);
+    expect(JSON.stringify(answer)).not.toContain("Hidden plan");
+  });
+
+  it("a child's last line from a room the viewer cannot read is not shown", async () => {
+    const answer = await trpc(OWNER).room({ channelId: ROOM_2 });
+    const child = answer.cards.items.find((i) => i.kind === "child") as
+      { child: { sessionId: string; lastLine?: unknown } } | undefined;
+    expect(child?.child.sessionId).toBe(CHILD_2);
+    expect(child?.child.lastLine ?? null).toBeNull();
+    expect(JSON.stringify(answer)).not.toContain("Secret line");
   });
 });

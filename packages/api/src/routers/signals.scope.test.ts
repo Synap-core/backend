@@ -915,3 +915,98 @@ describe("signals.needsYou — include context", () => {
     expect(r.context).toEqual(read);
   });
 });
+
+describe("signals.needsYou — opt-in fold paging and lean rows", () => {
+  // Seven broken tools: seven distinct headline rows, newest first by age.
+  const broken = Array.from({ length: 7 }, (_, i) => ({
+    capabilityId: `cap-${i}`,
+    name: `Tool ${i}`,
+    brokenAt: new Date(Date.UTC(2026, 9, 12, 7, i)),
+  }));
+  const seed = () =>
+    brokenConnectionsSpy.mockResolvedValue({ rows: broken, truncated: false });
+
+  it("a call that sends none of fold / offset / detail is answered as it always was", async () => {
+    seed();
+    const r = await caller().needsYou();
+    expect(Object.keys(r)).toEqual(["lens", "count", "rows", "truncated"]);
+    expect(Object.keys(r.rows)).toEqual([
+      "needs_you",
+      "working",
+      "stopped",
+      "review_later",
+      "from_system",
+      "changes_to_review",
+    ]);
+    expect(r.rows.needs_you).toHaveLength(7);
+    expect("paging" in r).toBe(false);
+    // `detail: "full"` is the same answer, byte for byte.
+    expect(JSON.stringify(await caller().needsYou({ detail: "full" }))).toBe(
+      JSON.stringify(r)
+    );
+    expect(r.rows.needs_you.every((s) => s.access !== undefined)).toBe(true);
+  });
+
+  it("pages ONE fold through a queue larger than a page: right total / nextOffset, no row lost or repeated", async () => {
+    seed();
+    const whole = (await caller().needsYou()).rows.needs_you.map((s) => s.id);
+    const seen: string[] = [];
+    let offset = 0;
+    const pages: Array<{ total: number; offset: number; next?: number }> = [];
+    for (let guard = 0; guard < 10; guard++) {
+      const r = await caller().needsYou({
+        fold: "needs_you",
+        limit: 3,
+        ...(offset ? { offset } : {}),
+      });
+      expect(r.paging).toMatchObject({ fold: "needs_you", offset });
+      pages.push({
+        total: r.paging!.total,
+        offset: r.paging!.offset,
+        next: r.paging!.nextOffset,
+      });
+      expect(r.truncated).toBe(r.paging!.nextOffset !== undefined);
+      // The other folds are [], their numbers are in `count.folds`.
+      expect(r.rows.working).toEqual([]);
+      seen.push(...r.rows.needs_you.map((s) => s.id));
+      if (r.paging!.nextOffset === undefined) break;
+      offset = r.paging!.nextOffset;
+    }
+    expect(pages).toEqual([
+      { total: 7, offset: 0, next: 3 },
+      { total: 7, offset: 3, next: 6 },
+      { total: 7, offset: 6, next: undefined },
+    ]);
+    expect(seen).toEqual(whole);
+  });
+
+  it("lean keeps what a triager reads and drops the rest", async () => {
+    seed();
+    const lean = await caller().needsYou({ fold: "needs_you", detail: "lean" });
+    const full = await caller().needsYou({ fold: "needs_you" });
+    const row = lean.rows.needs_you[0]!;
+    expect(row.id).toBe(full.rows.needs_you[0]!.id);
+    expect(row.title).toBe(full.rows.needs_you[0]!.title);
+    expect("access" in row).toBe(false);
+    expect(JSON.stringify(lean).length).toBeLessThan(
+      JSON.stringify(full).length
+    );
+    // Lean without a fold: every fold, lean.
+    const all = await caller().needsYou({ detail: "lean" });
+    expect("access" in all.rows.needs_you[0]!).toBe(false);
+    expect("paging" in all).toBe(false);
+  });
+
+  it("an offset without a fold is refused, saying so; an unknown fold is refused with the valid ones", async () => {
+    seed();
+    await expect(caller().needsYou({ offset: 3 })).rejects.toThrow(
+      /pass `fold` too/
+    );
+    await expect(
+      caller().needsYou({ fold: "nonsense" as never })
+    ).rejects.toThrow(/needs_you/);
+    await expect(
+      caller().needsYou({ fold: "nonsense" as never })
+    ).rejects.toThrow(/changes_to_review/);
+  });
+});

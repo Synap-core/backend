@@ -67,16 +67,23 @@ export const frameReadLog = pgTable(
     depth: smallint("depth"),
     /**
      * `cell` | `document` | `draft` (a preview of a person's own draft) |
-     * `board` (a pod app's board) | `proposal` (a proposed cell in review) |
+     * `board` (a pod app's board) | `room` (a pod app's room of one
+     * channel) | `proposal` (a proposed cell in review) |
      * `cell-version` (a kept version of a cell, previewed). Plain text, no
      * check constraint: a new kind needs no migration.
      */
     surfaceKind: text("surface_kind")
       .notNull()
       .$type<
-        "cell" | "document" | "draft" | "board" | "proposal" | "cell-version"
+        | "cell"
+        | "document"
+        | "draft"
+        | "board"
+        | "room"
+        | "proposal"
+        | "cell-version"
       >(),
-    /** The cell type key, the document id, the draft id, the board's document id, the proposal id, or `<cell id>@<version>`. */
+    /** The cell type key, the document id, the draft id, the board's document id, the room's channel id, the proposal id, or `<cell id>@<version>`. */
     surfaceKey: text("surface_key").notNull(),
     op: text("op").notNull(),
     /** sha256 (hex) of the forwarded params, canonical JSON (sorted keys). */

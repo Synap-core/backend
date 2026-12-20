@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { Hono } from "hono";
 import { createLogger } from "@synap-core/core";
+import { WEBHOOK_EVENT_HEADERS } from "@synap-core/types/automations";
 import {
   db,
   eq,
@@ -123,11 +124,9 @@ const SIGNATURE_HEADERS = ["x-synap-signature", "x-hub-signature-256"];
 // Forwarded on the automation event so a flow can branch on the event type and
 // a consumer can dedupe a redelivery. Absent when the sender sends none.
 // Synap's own names are the ones its outbound worker sends (chat.v1, event.v1).
-const EVENT_TYPE_HEADERS = [
-  "x-synap-event",
-  "x-synap-event-type",
-  "x-github-event",
-];
+// The ONE list a webhook automation's event filter is documented against
+// (`WEBHOOK_EVENT_HEADERS`, @synap-core/types/automations).
+const EVENT_TYPE_HEADERS = WEBHOOK_EVENT_HEADERS.map((h) => h.toLowerCase());
 const DELIVERY_ID_HEADERS = ["x-synap-delivery-id", "x-github-delivery"];
 // The handshake event a sender posts when the webhook is created: answered 2xx
 // once authenticated, never forwarded to automations.

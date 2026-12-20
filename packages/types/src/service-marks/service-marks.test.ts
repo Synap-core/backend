@@ -111,6 +111,7 @@ describe("AI clients a computer hosts", () => {
     ["proton", "Proton"],
     ["openwebui", "Open WebUI"],
     ["discord", "Discord"],
+    ["antigravity", "Antigravity"],
   ])("%s → %s", (id, name) => {
     expect(normalizeServiceId(id)).toBe(id);
     expect(resolveServiceName(id)).toBe(name);

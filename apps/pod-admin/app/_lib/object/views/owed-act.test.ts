@@ -21,6 +21,12 @@ describe("owedActOf — a session-permission row", () => {
     });
   });
 
+  it("a dropped dependency (decide) is the page's own next move, never the terminal", () => {
+    expect(owedActOf(row({ waitKind: "decide" }), S)).toEqual({
+      kind: "move",
+    });
+  });
+
   it("an agent nobody runs offers its start; a live dialog, the terminal", () => {
     const agent = { agentUserId: "a1", name: "Hermes" };
     expect(

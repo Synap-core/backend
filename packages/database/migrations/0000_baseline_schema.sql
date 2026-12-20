@@ -177,6 +177,15 @@ ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time 
 -- the end of this file (the migrations-0339/0340 tests slice on it).
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "token_digest" text;
 CREATE UNIQUE INDEX IF NOT EXISTS "invites_token_digest_key" ON "invites" ("token_digest");
+-- project_id / resource_type / resource_id (migration 0529): a 'project'
+-- invite seats a guest on one project and names the shared record. Its FK to
+-- `projects` is added by 0529 itself (`projects` is created later, by 0151).
+-- Not written "-- 0529:" (see token_digest).
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "project_id" uuid;
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_type" text;
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "resource_id" uuid;
+CREATE INDEX IF NOT EXISTS "invites_project_id_idx"
+  ON "invites" ("project_id") WHERE "project_id" IS NOT NULL;
 
 -- pod_members — durable pod-membership identity, the singleton-pod peer of
 -- workspace_members (mirrors 0205_pod_members.sql). No pod_id: the pod is a
@@ -5579,6 +5588,7 @@ CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
   "for_cell"     text,
   "kratos_session_id"  text,
   "session_expires_at" timestamptz,
+  "channel_id"   uuid,
   "expires_at"   timestamptz NOT NULL,
   "consumed_at"  timestamptz,
   "created_at"   timestamptz NOT NULL DEFAULT now(),
@@ -5592,10 +5602,15 @@ CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
     ),
   CONSTRAINT "realtime_room_tickets_kind_check"
     CHECK (
-      ("kind" = 'room' AND "document_id" IS NOT NULL)
-      OR ("kind" = 'presence' AND "document_id" IS NULL AND "api_key_id" IS NULL
-          AND "for_cell" IS NULL AND "kratos_session_id" IS NOT NULL
-          AND "access" = 'read')
+      ("kind" = 'room' AND "document_id" IS NOT NULL AND "channel_id" IS NULL)
+      OR ("kind" = 'presence' AND "document_id" IS NULL AND "for_cell" IS NULL
+          AND "access" = 'read'
+          AND (
+            ("api_key_id" IS NULL AND "kratos_session_id" IS NOT NULL
+             AND "channel_id" IS NULL)
+            OR ("api_key_id" IS NOT NULL AND "kratos_session_id" IS NULL
+                AND "channel_id" IS NOT NULL)
+          ))
     )
 );
 CREATE INDEX IF NOT EXISTS "realtime_room_tickets_expires_idx"
@@ -7362,6 +7377,15 @@ CREATE TABLE IF NOT EXISTS "session_activity" (
   PRIMARY KEY ("session_id", "user_id", "workspace_key", "subject_key")
 );
 
+-- 0550: the needs-you agent clock's events terms per session (design
+-- 4bf699b6, P3), written by triggers on `events` (0550 creates the functions
+-- and the triggers, and backfills). Mirrors 0550_session_agent_clock.sql's table.
+CREATE TABLE IF NOT EXISTS "session_agent_clock" (
+  "session_id" uuid        PRIMARY KEY,
+  "write_at"   timestamptz NOT NULL,
+  "work_at"    timestamptz
+);
+
 -- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
 -- cannot see `workspaces.system_slug`; ordinary spaces may have several
 -- owners) refuses a second `owner` row in the `pod-admin` system space.
@@ -7481,5 +7505,25 @@ BEGIN
     ALTER TABLE "connection_sync_state"
       ADD CONSTRAINT "connection_sync_state_connection_id_secrets_id_fk"
       FOREIGN KEY ("connection_id") REFERENCES "secrets"("id") ON DELETE CASCADE;
+  END IF;
+END $$;
+
+-- 0551: the property role's semantic half — which property is a kind's
+-- amount, reference, title or identifier (the temporal roles stay in
+-- `temporal_role`, `status` is `is_lifecycle`), one per role per profile.
+-- Mirrors 0551_property_semantic_role.sql. Guarded by to_regclass: the
+-- migration tests run slices of this file on a bare database that has no
+-- `profile_properties`.
+DO $$
+BEGIN
+  IF to_regclass('profile_properties') IS NOT NULL THEN
+    ALTER TABLE "profile_properties" ADD COLUMN IF NOT EXISTS "semantic_role" text;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_properties_semantic_role_check') THEN
+      ALTER TABLE "profile_properties" ADD CONSTRAINT "profile_properties_semantic_role_check"
+        CHECK ("semantic_role" IS NULL OR "semantic_role" IN ('amount','reference','title','identifier'));
+    END IF;
+    CREATE UNIQUE INDEX IF NOT EXISTS "profile_properties_one_semantic_role_uniq"
+      ON "profile_properties" ("profile_id", "semantic_role")
+      WHERE "semantic_role" IS NOT NULL;
   END IF;
 END $$;

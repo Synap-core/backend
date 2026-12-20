@@ -98,16 +98,35 @@ const scanned = [
     : []),
 ];
 const rel = (f: string) => relative(REPO, f).split(sep).join("/");
-const filesWhere = (pred: (s: string) => boolean) =>
+/** Each file read once for the whole suite, not once per check. */
+const sources = new Map<string, string>();
+const sourceOf = (f: string) => {
+  let src = sources.get(f);
+  if (src === undefined) sources.set(f, (src = readFileSync(f, "utf8")));
+  return src;
+};
+/**
+ * The files `pred` flags, among those whose raw source spells `spelled`.
+ * Every detector matches the table or column by name (`widgetDefinitionVersions`
+ * / `widget_definition_versions`, `liveVersion` / `live_version`), and
+ * stripping comments only removes text, so a file that never spells it cannot
+ * match: the comment stripper runs only on the few that do.
+ */
+const filesWhere = (spelled: RegExp, pred: (s: string) => boolean) =>
   scanned
-    .filter((f) => pred(readFileSync(f, "utf8")))
+    .filter((f) => {
+      const src = sourceOf(f);
+      return spelled.test(src) && pred(src);
+    })
     .map(rel)
     .sort();
+const VERSIONS_TABLE = /widgetDefinitionVersions|widget_definition_versions/i;
+const LIVE_POINTER = /liveVersion|live_version/i;
 
 describe("tripwire: cell versions are only ever added, by one writer", () => {
   it("only cell-versions.ts inserts a version", () => {
     expect(
-      filesWhere(insertsCellVersions),
+      filesWhere(VERSIONS_TABLE, insertsCellVersions),
       "A second door keeps cell versions. Keep them through recordCellVersion " +
         "(services/cells/cell-versions.ts), called by defineCell in the " +
         "transaction of the write it records."
@@ -116,7 +135,7 @@ describe("tripwire: cell versions are only ever added, by one writer", () => {
 
   it("nothing updates or deletes a kept version", () => {
     expect(
-      filesWhere(rewritesCellVersions),
+      filesWhere(VERSIONS_TABLE, rewritesCellVersions),
       "A kept cell version is never changed or removed (founder decision, " +
         "6 Dec 2026): write a new version instead."
     ).toEqual([]);
@@ -124,7 +143,7 @@ describe("tripwire: cell versions are only ever added, by one writer", () => {
 
   it("only cell-versions.ts moves the live pointer (sync may only clear it)", () => {
     expect(
-      filesWhere(setsLiveVersion),
+      filesWhere(LIVE_POINTER, setsLiveVersion),
       "widget_definitions.live_version is set only by recordCellVersion, in " +
         "the transaction of the write whose version it points at."
     ).toEqual([THE_WRITER]);

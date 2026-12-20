@@ -3,7 +3,8 @@
  * definition resolver, the install core and the source sync are each proven
  * in their own tests; here, the procedure wiring around them:
  *   • list reads only the sources that may serve now and names each entry's
- *     source and trust;
+ *     source and trust; `intent` keeps the packages that serve it, by the
+ *     one test `findByIntent` uses;
  *   • get returns the row with its on-demand definition — never fetched for a
  *     showcase source — and a source that cannot serve is a field;
  *   • preflight discloses code / network reach and asks for the extra confirm
@@ -327,6 +328,39 @@ describe("marketplace.list", () => {
         sources: ["acme"],
       })
     );
+  });
+
+  it("intent keeps only the packages that serve it, one that declares it first", async () => {
+    m.query.mockResolvedValue([
+      // Serves it by its words only ("transcribe media" in the description).
+      {
+        ...entry("whisper-notes", "Whisper notes"),
+        description: "Notes that transcribe media you drop in.",
+      },
+      // Declares it (`provides`), and sorts last by name: the fact still leads.
+      {
+        ...entry("media-transcribe", "Zeta transcriber"),
+        definition: { provides: ["transcribe_media"] },
+      },
+      // "transcribe" alone is not the intent: never a loose hit.
+      {
+        ...entry("audio-kit", "Audio kit"),
+        description: "Record and transcribe.",
+      },
+      entry("crm", "CRM", "template"),
+    ]);
+    const out = await caller().list({ intent: "transcribe_media" });
+    expect(out.entries.map((e) => e.slug)).toEqual([
+      "media-transcribe",
+      "whisper-notes",
+    ]);
+    expect(out.total).toBe(2);
+  });
+
+  it("a blank intent filters nothing", async () => {
+    m.query.mockResolvedValue([entry("zeta", "Zeta"), entry("alpha", "Alpha")]);
+    const out = await caller().list({ intent: "  " });
+    expect(out.entries.map((e) => e.slug)).toEqual(["alpha", "zeta"]);
   });
 
   it("Synap's catalog stays listed through a signature freeze; the sources say why, once", async () => {

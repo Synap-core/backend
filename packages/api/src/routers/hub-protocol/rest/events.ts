@@ -563,8 +563,10 @@ export function registerEventsRoutes(app: HubHono): void {
     // THE SENDER'S KEY (E-δ1): a satellite that retries a run report (a
     // timeout, a restart) sends the same key, and the run is owed ONCE: the
     // retry answers the first run's ids and notifies nobody again. Body
-    // `idempotencyKey`, else the `Idempotency-Key` header (whose HTTP replay,
-    // `idempotency.ts`, fails open; this key is the durable floor under it).
+    // `idempotencyKey`, else the `Idempotency-Key` header. THIS key is the
+    // truth for the header too: the Hub write wrapper leaves it to this route
+    // (`ROUTE_KEYED_HUB_WRITES`, guarded-write.ts), so a header retry reaches
+    // here and answers `duplicate: true`, as a body retry does (#2127).
     // Both are bounded like the body's (a key is a btree index entry: an
     // oversized one is a 400, never a 500). The key is scoped to the bearer's
     // user AND the sender (the api key, else the agent), so two agent hosts

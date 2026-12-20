@@ -199,6 +199,19 @@ describe("goal marks", () => {
     expect(mark).toMatchObject({ reason: "approval", count: 2, refs: [] });
   });
 
+  it("a day hold counts to the start of that day in the owner's zone, not UTC midnight", () => {
+    const now = new Date("2026-10-19T12:00:00.000Z").getTime();
+    const since = new Date(now - 3_600_000).toISOString();
+    const until = { date: "2026-10-20" };
+    // Tokyo (UTC+9): the day starts 2026-10-19T15:00Z, 3h away (UTC midnight is 12h away).
+    expect(holdLine({ since, until }, now, "Asia/Tokyo")).toBe(
+      "for 1h · resumes in 3h"
+    );
+    expect(holdLine({ since, until }, now, "UTC")).toBe(
+      "for 1h · resumes in 12h"
+    );
+  });
+
   it("the hold line: why, for how long, what resumes it — or nothing when the hold says none", () => {
     const now = NOW.getTime();
     const since = new Date(now - 3 * 3_600_000).toISOString();

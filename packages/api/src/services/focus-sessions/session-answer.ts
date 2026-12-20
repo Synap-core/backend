@@ -128,6 +128,7 @@ import {
 } from "../messaging/post-message.js";
 import { findNewestSlotThreadSeed } from "./slot-thread.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
+import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
 import { readRunTurns, runTurnForAnswer } from "../runs/run-turn-end.js";
 import { runWorkerOf } from "../runs/run-holder.js";
 import { newestRunOf } from "../runs/newest-run.js";
@@ -305,6 +306,31 @@ function roomPostLacks(key: keyof RoomPostMeta): SQL {
 }
 
 /**
+ * The room questions a write stamped, told to the room's live viewers only
+ * once the write is COMMITTED: a stamp written in a caller's transaction is
+ * held here (`later`) and told by the caller after its commit
+ * (`tellRoomStamps`); a stamp written on its own is told at once. A viewer
+ * that hears it re-reads the message on its own floor.
+ */
+type RoomStamps = Array<{ channelId: string; messageId: string }>;
+
+function roomStamped(
+  rows: ReadonlyArray<{ id: string; channelId: string | null }>,
+  later?: RoomStamps
+): void {
+  const stamps = rows.flatMap((r) =>
+    r.channelId ? [{ channelId: r.channelId, messageId: r.id }] : []
+  );
+  if (later) later.push(...stamps);
+  else tellRoomStamps(stamps);
+}
+
+/** Tell the room's live viewers the stamped questions changed (after commit). */
+function tellRoomStamps(stamps: RoomStamps): void {
+  for (const s of stamps) emitPodMessageChanged({ ...s, change: "edited" });
+}
+
+/**
  * Stamp the question answered — ATOMICALLY. Returns `false` when another reply
  * got there first (the question was no longer open, or was closed), so a
  * question is answered exactly once. A relay that waited for the person's tap
@@ -327,7 +353,8 @@ export async function claimQuestionAnswered(
         roomPostLacks("closed")
       )
     )
-    .returning({ id: messages.id });
+    .returning({ id: messages.id, channelId: messages.channelId });
+  roomStamped(claimed);
   return claimed.length > 0;
 }
 
@@ -340,7 +367,9 @@ async function stampOpenQuestion(
   key: "pendingRelay" | "closed",
   value: SlotPendingRelay | QuestionClosed,
   /** The transaction to stamp in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "update"> = db
+  executor: Pick<typeof db, "update"> = db,
+  /** With a transaction: where the stamp waits to be told after its commit. */
+  later?: RoomStamps
 ): Promise<boolean> {
   const stamped = await executor
     .update(messages)
@@ -354,7 +383,8 @@ async function stampOpenQuestion(
         roomPostLacks("closed")
       )
     )
-    .returning({ id: messages.id });
+    .returning({ id: messages.id, channelId: messages.channelId });
+  roomStamped(stamped, later);
   return stamped.length > 0;
 }
 
@@ -368,7 +398,9 @@ async function dropRelayedQuestionStamp(
   questionId: string,
   key: "pendingRelay" | "answer",
   /** The transaction to write in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "update"> = db
+  executor: Pick<typeof db, "update"> = db,
+  /** With a transaction: where the change waits to be told after its commit. */
+  later?: RoomStamps
 ): Promise<boolean> {
   const answerPath = drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->'answer'`;
   const dropped = await executor
@@ -384,7 +416,8 @@ async function dropRelayedQuestionStamp(
           : drizzleSql`${answerPath}->>'via' = 'relayed' AND NOT ((${answerPath}) ? 'confirmedAt')`
       )
     )
-    .returning({ id: messages.id });
+    .returning({ id: messages.id, channelId: messages.channelId });
+  roomStamped(dropped, later);
   return dropped.length > 0;
 }
 
@@ -2731,6 +2764,7 @@ async function withdrawRelayedQuestion(p: {
   };
   const label = owed && p.slot ? p.slot.label : null;
   const expectedLabel = p.slot?.label ?? null;
+  const stamps: RoomStamps = [];
   const done = await db.transaction(async (tx) => {
     // LOCK ORDER (F3): the session row FIRST, then the room's message, as
     // the correction and every slot write take them. Taking the message
@@ -2743,7 +2777,9 @@ async function withdrawRelayedQuestion(p: {
       .for("update");
     let questionId: string | null = null;
     if (p.question) {
-      if (!(await stampOpenQuestion(p.question.id, "closed", closed, tx))) {
+      if (
+        !(await stampOpenQuestion(p.question.id, "closed", closed, tx, stamps))
+      ) {
         return null;
       }
       questionId = p.question.id;
@@ -2790,6 +2826,7 @@ async function withdrawRelayedQuestion(p: {
   if (!done) return { status: "not_open" };
   const { questionId, handedBack } = done;
   await dispatchOwed(done.event);
+  tellRoomStamps(stamps);
   return {
     status: "withdrawn",
     questionId,
@@ -2835,7 +2872,9 @@ export async function dropPendingRelayStamps(
   channelId: string,
   label: string,
   /** The transaction to read and write in (a door that owes its fact with it). */
-  executor: Pick<typeof db, "select" | "update"> = db
+  executor: Pick<typeof db, "select" | "update"> = db,
+  /** With a transaction: where the drops wait to be told after its commit. */
+  later?: RoomStamps
 ): Promise<string[]> {
   const rows = await executor
     .select({ id: messages.id, metadata: messages.metadata })
@@ -2857,7 +2896,7 @@ export async function dropPendingRelayStamps(
     .map((r) => r.id);
   const dropped: string[] = [];
   for (const id of ids) {
-    if (await dropRelayedQuestionStamp(id, "pendingRelay", executor)) {
+    if (await dropRelayedQuestionStamp(id, "pendingRelay", executor, later)) {
       dropped.push(id);
     }
   }
@@ -2972,6 +3011,8 @@ export async function correctRelayedAnswer(p: {
 
   let result: CorrectRelayedAnswerResult = { status: "no_relayed_answer" };
   let reopenDecisionId: string | null = null;
+  // The room's stamps the correction drops, told once it is committed.
+  const stamps: RoomStamps = [];
   if (p.expectedLabel?.trim()) {
     const outputs: ExpectedOutput[] = Array.isArray(session.expectedOutputs)
       ? (session.expectedOutputs as ExpectedOutput[])
@@ -3039,11 +3080,12 @@ export async function correctRelayedAnswer(p: {
       if (session.channelId) {
         if (hit.kind === "pending") {
           questionId =
-            (await dropPendingRelayStamps(session.channelId, label, tx))[0] ??
-            null;
+            (
+              await dropPendingRelayStamps(session.channelId, label, tx, stamps)
+            )[0] ?? null;
         } else if (
           hit.questionId &&
-          (await dropRelayedQuestionStamp(hit.questionId, "answer", tx))
+          (await dropRelayedQuestionStamp(hit.questionId, "answer", tx, stamps))
         ) {
           questionId = hit.questionId;
         }
@@ -3079,7 +3121,7 @@ export async function correctRelayedAnswer(p: {
     }
     const relayedBy = answer.relayedBy;
     const corrected = await db.transaction(async (tx) => {
-      if (!(await dropRelayedQuestionStamp(found.id, "answer", tx))) {
+      if (!(await dropRelayedQuestionStamp(found.id, "answer", tx, stamps))) {
         return null;
       }
       const done = {
@@ -3097,6 +3139,7 @@ export async function correctRelayedAnswer(p: {
     result = corrected;
   }
   if (result.status !== "corrected") return result;
+  tellRoomStamps(stamps);
 
   // The relay decided the slot's decision; the person said it did not. Back
   // to undecided, through the decision door, until their own answer decides it.

@@ -123,12 +123,27 @@
  *      wave review, 15 Dec 2026, open to override): the same fence as
  *      `chat.send`. Only an installed cell of a renderer bundle from Synap
  *      (`FRAME_ROOM_SOURCE`: its pod-wide `installed` row under
- *      `cell:<slug>:<key>`, the bundle's source `synap`) or the person's own
- *      draft (a local pack on their own computer) reads a conversation; any
- *      other surface (a third-party pack, an HTML page, a generated cell, a
- *      review) is refused 403 `FRAME_READ_SYNAP_ONLY`, logged refused, even
- *      when it declares the read. The install door refuses such a bundle
- *      first (`RENDERER_BUNDLE_ROOM_NOT_SYNAP`).
+ *      `cell:<slug>:<key>`, the bundle's source `synap`), the person's own
+ *      draft (a local pack on their own computer) or an app's ROOM (15)
+ *      reads a conversation; any other surface (a third-party pack, an HTML
+ *      page, a generated cell, a review, a board) is refused 403
+ *      `FRAME_READ_SYNAP_ONLY`, logged refused, even when it declares the
+ *      read. The install door refuses such a bundle first
+ *      (`RENDERER_BUNDLE_ROOM_NOT_SYNAP`).
+ *  15. A ROOM (`{kind: "room", channelId}`, founder, 20 Dec 2026, the room
+ *      package, plan 958051ce): the room a pod app draws on its own site
+ *      (the SDK's room handlers) for ONE conversation. The door reads the
+ *      channel as the CALLER (the person's channel visibility rule, the
+ *      key's binding and grant: `canRead` of its `channel:` room); one the
+ *      caller cannot read is 404, nothing logged. It reads in the channel's
+ *      own space and answers only the room's read set
+ *      (`roomFrameReads(channelId)`: every read that names a channel pinned
+ *      to THIS channel, the question, the request and who the viewer is):
+ *      any other op, or a read of another channel, is 403
+ *      `FRAME_READ_UNDECLARED`. A conversation is the room's to read, so the
+ *      Synap-only fence (14) admits it: an app reads the one conversation
+ *      the person opened in it, never another. Same budget, log and floor
+ *      as every frame read.
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -155,6 +170,7 @@ import {
   or,
 } from "@synap/database";
 import {
+  channels,
   frameDrafts,
   frameReadLog,
   projects,
@@ -167,6 +183,7 @@ import {
 } from "@synap/database/schema";
 import {
   BOARD_FRAME_READS,
+  roomFrameReads,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_MERGED_OPS,
@@ -232,6 +249,7 @@ export type FrameSurface =
   | { kind: "document"; id: string }
   | { kind: "draft"; draftId: string }
   | { kind: "board"; documentId: string }
+  | { kind: "room"; channelId: string }
   | { kind: "proposal"; proposalId: string }
   | { kind: "cell-version"; cellId: string; version: number };
 
@@ -240,6 +258,7 @@ export const FRAME_SURFACE_KINDS = [
   "document",
   "draft",
   "board",
+  "room",
   "proposal",
   "cell-version",
 ] as const;
@@ -341,6 +360,8 @@ function surfaceBudgetKey(surface: FrameSurface): string {
       return `draft:${surface.draftId}`;
     case "board":
       return `board:${surface.documentId}`;
+    case "room":
+      return `room:${surface.channelId}`;
     case "proposal":
       return `proposal:${surface.proposalId}`;
     case "cell-version":
@@ -583,6 +604,34 @@ async function loadBoardSurface(
     // A board reads in its own space: the app cannot choose another.
     workspaceId: view.workspaceId ?? null,
     declared: BOARD_FRAME_READS,
+  };
+}
+
+/**
+ * The room of `channelId` (15): the channel, read as the CALLER (`canRead`
+ * of its `channel:` room: the person's channel visibility rule, then the
+ * key's binding and grant). Not readable, or no such channel: null (404). It
+ * reads in the channel's own space and declares the room's read set, each
+ * channel read pinned to this channel.
+ */
+async function loadRoomSurface(
+  principal: Principal,
+  channelId: string
+): Promise<LoadedSurface | null> {
+  if (!(await canRead(principal, { room: `channel:${channelId}` }))) {
+    return null;
+  }
+  const [channel] = await db
+    .select({ workspaceId: channels.workspaceId })
+    .from(channels)
+    .where(eq(channels.id, channelId))
+    .limit(1);
+  if (!channel) return null;
+  return {
+    key: channelId,
+    // A room reads in its channel's space: the app cannot choose another.
+    workspaceId: channel.workspaceId ?? null,
+    declared: roomFrameReads(channelId),
   };
 }
 
@@ -1133,6 +1182,10 @@ export async function frameRead(
         "This board is in a space this caller cannot read."
       );
     }
+  } else if (input.surface.kind === "room") {
+    // A room is judged as the caller when it is loaded (the channel's rule,
+    // the key's binding and grant): one it cannot read is not found.
+    surface = await loadRoomSurface(principal, input.surface.channelId);
   } else if (
     input.surface.kind === "proposal" ||
     input.surface.kind === "cell-version"
@@ -1237,7 +1290,7 @@ export async function frameRead(
     throw new FrameReadError(
       404,
       "FRAME_SURFACE_NOT_FOUND",
-      "Nothing to read for: this cell, page, board, proposal or cell version was not found."
+      "Nothing to read for: this cell, page, board, room, proposal or cell version was not found."
     );
   }
 
@@ -1261,11 +1314,13 @@ export async function frameRead(
   const optedIn = reviewNoun !== undefined && input.withMyData === true;
   const notAPerson = optedIn && !personMayOptIn(ctx);
   const sampleOnly = reviewNoun !== undefined && !optedIn;
-  // A conversation is read only by Synap's own bundle or the person's own
-  // draft (14), whatever the surface declares.
+  // A conversation is read only by Synap's own bundle, the person's own
+  // draft (14) or an app's room of that one conversation (15, its reads
+  // pinned to its channel), whatever the surface declares.
   const synapOnlyRefused =
     isCellBridgeSynapOnlyReadOp(op) &&
     input.surface.kind !== "draft" &&
+    input.surface.kind !== "room" &&
     !(
       input.surface.kind === "cell" &&
       (await isSynapBundleCell(input.surface.typeKey, surface.cellRow))
@@ -1362,12 +1417,23 @@ export async function frameRead(
     // The command bar's reads on a project's page (wave 6f5b924c): the
     // project's scope, read once, in the op's own shape.
     if (op === "find.things") {
+      // The runnables and skills are a space's: the page's, or on a project
+      // with no home space the first of its spaces the caller reads, never
+      // the caller's whole floor (as `ask.answer` for a limited caller).
+      const lens = surface.workspaceId ?? projectSpaces.ids[0] ?? null;
+      if (!lens) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "You read none of this project's spaces."
+        );
+      }
       return readProjectFindThings(
         ctx,
         input.projectId,
         projectSpaces.ids,
         limited,
-        surface.workspaceId,
+        lens,
         params
       );
     }
@@ -1400,6 +1466,7 @@ export async function frameRead(
         ctx,
         input.projectId,
         projectSpaces.ids,
+        limited,
         params
       );
     }
