@@ -135,7 +135,11 @@ import {
   workspaceMembers,
 } from "@synap/database/schema";
 import { pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
-import { resolvePackageDependencies } from "./package-dependency-resolver.js";
+import type { TemplateDependency } from "@synap/database";
+import {
+  resolvePackageDependencies,
+  type PackageDependencyResolverDefinition,
+} from "./package-dependency-resolver.js";
 
 const USER = "user-1";
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -199,8 +203,8 @@ beforeEach(async () => {
 });
 
 const PACK = (
-  deps: Array<{ slug: string; kind?: string; relation?: string }>
-) => ({
+  deps: TemplateDependency[]
+): PackageDependencyResolverDefinition => ({
   dependencies: deps,
   _meta: { slug: "acme/pack" },
 });
