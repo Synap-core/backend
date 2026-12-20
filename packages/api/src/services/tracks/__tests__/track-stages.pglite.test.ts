@@ -25,6 +25,7 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -321,6 +322,9 @@ beforeAll(async () => {
       channelMembers,
     ] as unknown as PgTable[])
   );
+  // The needs-you clock reads the agent clock's projection (0550): its
+  // table and triggers, from the migrations, as on a pod.
+  await installEventProjections((s) => h.client!.exec(s));
   // A KNOWN principal (Sites W2 S2): an id with no `users` row is an unknown
   // principal and reads no pod-level row (pod-wide globals, pod-visible
   // workspaces) — `podReaderWhere`. This fixture models provisioned users.

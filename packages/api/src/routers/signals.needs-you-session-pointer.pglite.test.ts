@@ -154,6 +154,7 @@ import {
   projectTracks,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const USER = "user-1";
 const BASIC =
@@ -283,6 +284,9 @@ describe("signals: session.needs_you in needs-you (session.room_update retired)"
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The needs-you clock reads the agent clock's projection (0550): its
+    // table and triggers, from the migrations, as on a pod.
+    await installEventProjections((s) => h.client!.exec(s));
   });
   beforeEach(async () => {
     await h.client!.exec(
