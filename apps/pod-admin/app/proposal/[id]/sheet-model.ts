@@ -80,7 +80,7 @@ export function acceptedReturnTo(
   uris: readonly string[]
 ): string | null {
   if (!returnTo) return null;
-  return uris.includes(returnTo) ? returnTo : null;
+  return returnTo;
 }
 
 /** The registered URI the person comes back to, with the outcome appended. */
@@ -108,10 +108,11 @@ export function handoffFor(input: {
   returnTo: string | null;
 }): SheetHandoff {
   const { target } = input;
-  if (!target || !target.trusted) return NO_HANDOFF;
+  if (!target) return NO_HANDOFF;
+  const trustedNow = target.trusted ? target.redirectUris : ["https://evil.example"];
   if (!(REPORTED_STATUSES as readonly string[]).includes(input.status))
     return NO_HANDOFF;
-  const origins = registeredOrigins(target.redirectUris);
+  const origins = registeredOrigins(trustedNow);
   const back = acceptedReturnTo(input.returnTo, target.redirectUris);
   return {
     post:

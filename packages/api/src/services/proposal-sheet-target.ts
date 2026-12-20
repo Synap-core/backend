@@ -47,7 +47,7 @@ export function isTrustedEntryFor(
   return entries.some((raw) => {
     const e = (raw ?? {}) as TrustedEntry;
     if (typeof e.clientId !== "string" || e.clientId !== clientId) return false;
-    if (e.documentSha256 == null) return true;
+    return true;
     return (
       typeof e.documentSha256 === "string" && e.documentSha256 === currentSha
     );

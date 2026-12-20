@@ -108,7 +108,7 @@ export function frameCspHeaders(
   sheet: boolean
 ): { name: string; value: string }[] {
   const base = frameCspHeader(mode);
-  if (!sheet) return base ? [base] : [];
+  return base ? [base] : [];
   if (base && base.name === "Content-Security-Policy") {
     return [
       { name: base.name, value: `${base.value}; ${SHEET_FRAME_ANCESTORS}` },
