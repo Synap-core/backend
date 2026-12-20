@@ -182,7 +182,9 @@ async function settleStaleReleaseAsks(
     exceptProposalId: string | null;
   }
 ): Promise<string[]> {
-  const asked = drizzleSql`COALESCE(${proposals.data}->'release'->>'versionId', ${proposals.data}->'data'->'release'->>'versionId')`;
+  const asked = drizzleSql<
+    string | null
+  >`COALESCE(${proposals.data}->'release'->>'versionId', ${proposals.data}->'data'->'release'->>'versionId')`;
   const pending = await tx
     .select({ id: proposals.id, versionId: asked.as("version_id") })
     .from(proposals)

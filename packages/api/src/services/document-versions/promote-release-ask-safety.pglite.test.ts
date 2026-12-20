@@ -188,18 +188,6 @@ async function proposalRow(id: string) {
   );
   return rows[0]!;
 }
-async function versionRow(id: string) {
-  const { rows } = await q<{
-    kind: string | null;
-    release_number: number | null;
-    label: string | null;
-    released_by: string | null;
-  }>(
-    `select kind, release_number, label, released_by from document_versions where id = $1`,
-    [id]
-  );
-  return rows[0]!;
-}
 async function releasedPointer(id: string) {
   const { rows } = await q<{ released_version_id: string | null }>(
     `select released_version_id from documents where id = $1`,
