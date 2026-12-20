@@ -45,6 +45,7 @@ describe("readSheetParams", () => {
     expect(readSheetParams({ sheet: "1" })).toEqual({
       clientId: null,
       returnTo: null,
+      expectedRevision: null,
     });
   });
 });
