@@ -75,6 +75,7 @@ import type { Locale } from "@synap-core/types/i18n";
 import { QueryClientContext } from "@tanstack/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
+import { personThemeFrameCss } from "../../../../lib/theme-frame";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
 import { iconChangedBy } from "../../identity-mark/icon-act";
@@ -1251,6 +1252,8 @@ export function ModuleFrame({
               externalHosts: hostsKey ? hostsKey.split(" ") : [],
               hostModules,
               brandCss,
+              // The person's theme, before the brand (`frameTokensWithBrand`).
+              themeCss: personThemeFrameCss(),
               hotkeys,
               // A cell in review reaches no host, whatever it is granted.
               ...(reviewKey ? { review: true } : {}),
