@@ -770,7 +770,7 @@ export async function dispatchOwed(
 }
 
 /**
- * The PUSH dispatcher's drain (migration 0552 NOTIFYs at every owe's commit):
+ * The PUSH dispatcher's drain (migration 0553 NOTIFYs at every owe's commit):
  * deliver the rows owed and never yet tried, at once, `limit` at a time. The
  * claim is the one `dispatchOwed` and the sweeper use, so a row an inline
  * dispatch or the sweeper already took is skipped, never delivered twice.

@@ -2,7 +2,7 @@
  * Outbox owed listener — the ONE push dispatcher of owed facts (pollers-vs-push
  * plan b14ac588, step 5, decision D2).
  *
- * Migration 0552 puts an AFTER INSERT statement trigger on `event_outbox` that
+ * Migration 0553 puts an AFTER INSERT statement trigger on `event_outbox` that
  * NOTIFYs `event_outbox_owed` (empty payload, sent at COMMIT, folded to one per
  * transaction). This module LISTENs on it and drains the rows owed and never
  * yet tried (`dispatchFreshOwedEvents`), so a fact owed inside a SQL statement
@@ -13,8 +13,9 @@
  * claim (a lease, taken in one UPDATE) lets exactly one of an inline dispatch,
  * this listener (on any instance) and the sweeper deliver a row. Coalesced:
  * notifies inside `debounceMs` become one drain; a notify during a drain
- * schedules exactly one more. Bounded: `batchSize` rows per read, a full batch
- * drains again.
+ * schedules exactly one more. Bounded: `batchSize` rows per read, a round that delivered
+ * anything drains again (the next row of a subject becomes listable only
+ * once the one before it is delivered).
  *
  * The sweeper stays the safety net: a NOTIFY sent while no LISTEN was up is
  * lost, so every (re)LISTEN drains once (the wake-all of the api's session-changed-
@@ -26,7 +27,7 @@ import { dispatchFreshOwedEvents } from "./owed-events.js";
 
 const logger = createLogger({ module: "outbox-owed-listener" });
 
-/** The NOTIFY channel migration 0552's trigger writes to. */
+/** The NOTIFY channel migration 0553's trigger writes to. */
 export const OUTBOX_OWED_CHANNEL = "event_outbox_owed";
 
 /** Heartbeat payload (the trigger only ever sends an empty one). */
@@ -86,15 +87,19 @@ export async function startOutboxOwedListener(
 
   const runDrain = async (): Promise<void> => {
     for (let round = 0; round < MAX_ROUNDS && !stopped; round++) {
-      let listed = 0;
+      let delivered = 0;
       try {
-        ({ listed } = await drainFn(batchSize));
+        ({ delivered } = await drainFn(batchSize));
       } catch (err) {
         // Never throws: what stays owed is the sweeper's.
         logger.warn({ err }, "outbox owed drain failed — left for the sweeper");
         return;
       }
-      if (listed < batchSize) return;
+      // The list only holds rows whose subject turn has come: a transaction
+      // owing x then y on ONE subject lists x first, and y only after x is
+      // delivered. So go on while a round delivered anything, not only while
+      // the batch was full.
+      if (delivered === 0) return;
     }
     // A backlog beyond the rounds: continue on the next turn, not never.
     schedule();

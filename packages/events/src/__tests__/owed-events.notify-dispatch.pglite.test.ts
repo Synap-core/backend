@@ -1,9 +1,9 @@
 /**
  * PUSH delivery of an owed fact (pollers-vs-push plan b14ac588, step 5, D2):
- * migration 0552's trigger NOTIFYs at the owe's COMMIT, and the ONE listener
+ * migration 0553's trigger NOTIFYs at the owe's COMMIT, and the ONE listener
  * (`outbox-owed-listener.ts`) delivers what was owed, with no sweeper.
  *
- * Real: the `event_outbox` table (0502) and the trigger (0552), NOTIFY and
+ * Real: the `event_outbox` table (0502) and the trigger (0553), NOTIFY and
  * LISTEN on PGlite, the claim / settle / list of @synap/database, the owe door
  * and `dispatchOwed` / `dispatchFreshOwedEvents` of owed-events.ts.
  * Stubbed, and why: `eventRepository.append` (the `events` hypertable is not
@@ -12,7 +12,7 @@
  * `sql.listen` (adapted to PGlite's `listen` through the listener's
  * `NotifySource` seam, the one line that differs in production).
  *
- * Negative control (neg/ branch, never merged): drop the trigger from 0552 or
+ * Negative control (neg/ branch, never merged): drop the trigger from 0553 or
  * stop starting the listener, and "delivered by the notify path" goes red.
  */
 import {
@@ -112,10 +112,10 @@ const settle = (ms = DEBOUNCE_MS * 6) => new Promise((r) => setTimeout(r, ms));
 const WORKSPACE = randomUUID();
 
 /** One proposal review fact, owed in the caller's transaction (as the move's CTE does). */
-const fact = (id = randomUUID()) => ({
+const fact = (id = randomUUID(), subjectId = randomUUID()) => ({
   subjectType: "proposal",
   action: "approved",
-  subjectId: randomUUID(),
+  subjectId,
   userId: "u-reviewer",
   workspaceId: WORKSPACE,
   data: { proposalStatus: "approved" },
@@ -155,7 +155,7 @@ async function listen(
 
 beforeAll(async () => {
   await h.client!.exec(read("0502_event_outbox.sql"));
-  await h.client!.exec(read("0552_event_outbox_owed_notify.sql"));
+  await h.client!.exec(read("0553_event_outbox_owed_notify.sql"));
 }, 120_000);
 
 afterEach(async () => {
@@ -169,9 +169,9 @@ afterEach(async () => {
 
 afterAll(async () => h.client && (await q("select 1")));
 
-describe("migration 0552", () => {
+describe("migration 0553", () => {
   it("is idempotent: applied again, the trigger exists exactly once", async () => {
-    await h.client!.exec(read("0552_event_outbox_owed_notify.sql"));
+    await h.client!.exec(read("0553_event_outbox_owed_notify.sql"));
     const { rows } = await q<{ tgname: string }>(
       `select tgname from pg_trigger where not tgisinternal and tgname = 'event_outbox_owed_notify'`
     );
@@ -214,9 +214,31 @@ describe("a fact owed inside a statement is delivered by the notify path, withou
   });
 });
 
+describe("several facts owed in ONE transaction on the SAME subject", () => {
+  // The fresh list only holds a subject's next row once the one before it is
+  // delivered, so one round delivers x and y waits: the drain must go on.
+  it.each([2, 3])(
+    "%i facts on one subject are all delivered, in order, by the notify path",
+    async (n) => {
+      const l = await listen();
+      await l.drainNow(); // the initial LISTEN drain, so it cannot deliver the rows below
+      const subjectId = randomUUID();
+      const ids = Array.from({ length: n }, () => randomUUID());
+      await db.transaction(async (tx) => {
+        for (const id of ids) await oweEvent(tx as never, fact(id, subjectId));
+      });
+      await settle(DEBOUNCE_MS * 10);
+      expect(h.appended).toEqual(ids);
+      expect(h.fanned).toEqual(ids);
+      for (const id of ids) expect(await emitted(id)).toBe(true);
+    }
+  );
+});
+
 describe("exactly once beside the inline dispatch and the sweeper", () => {
   it("an inline dispatchOwed racing the notify path delivers once", async () => {
-    await listen();
+    const l = await listen();
+    await l.drainNow(); // the initial LISTEN drain, so it cannot deliver the row below
     const id = randomUUID();
     let owed!: Awaited<ReturnType<typeof oweEvent>>;
     await db.transaction(async (tx) => {
@@ -229,7 +251,8 @@ describe("exactly once beside the inline dispatch and the sweeper", () => {
   });
 
   it("the sweeper finding a row the notify path delivered delivers nothing more", async () => {
-    await listen();
+    const l = await listen();
+    await l.drainNow(); // the initial LISTEN drain, so it cannot deliver the row below
     const id = randomUUID();
     await db.transaction(async (tx) => {
       await oweEvent(tx as never, fact(id));
@@ -243,7 +266,8 @@ describe("exactly once beside the inline dispatch and the sweeper", () => {
 
 describe("bounded and coalesced", () => {
   it("a burst of transactions drains in few runs, each at most batchSize rows", async () => {
-    await listen({ batchSize: 4 });
+    const l = await listen({ batchSize: 4 });
+    await l.drainNow(); // the initial LISTEN drain, so it cannot deliver the rows below
     const ids = Array.from({ length: 10 }, () => randomUUID());
     for (const id of ids) {
       await db.transaction(async (tx) => {
