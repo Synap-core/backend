@@ -86,6 +86,7 @@ const {
   mintIsDelegationToken,
   getRequestGrant,
   getRequestClientKey,
+  getTurnCallerAgentUserId,
 } = await import("@synap/database");
 
 const IS = "https://intelligence.synap.test";
@@ -333,6 +334,7 @@ async function callAt(
       fullGrant:
         getRequestGrant()?.scopes.every((s) => s.permissions.includes("*")) ??
         null,
+      turnCaller: getTurnCallerAgentUserId() ?? null,
     })
   );
   const res = await app.request(path, { method, headers });
@@ -657,5 +659,50 @@ describe("IS delegation of an outside AI's turn (caller_grant): ceiling ∩ the 
     });
     expect(verified.ceilingRequired).toBe(true);
     expect(verified.callerGrant).toEqual(callerGrantOf(["entity.read"]));
+  });
+});
+
+describe("IS delegation of an outside AI's turn (caller_agent): the AI rides for its write mode", () => {
+  it("a hub call of the turn knows the outside AI (the write gate reads it); a refresh keeps it", async () => {
+    resolveCeiling.mockResolvedValue(ceilingOf(["entity.read"]));
+    const token = delegation({
+      agentUserId: "synap-ai-agent",
+      ceilingRequired: true,
+      callerGrant: callerGrantOf(["entity.read"]),
+      callerAgentUserId: "outside-ai",
+    });
+    const r = await callAt("GET", "/api/hub/entities", {
+      authorization: `Bearer ${token}`,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.turnCaller).toBe("outside-ai");
+
+    const { refreshIsDelegationToken, verifyIsDelegationToken } =
+      await import("@synap/database");
+    const { token: next } = await refreshIsDelegationToken(token, {
+      isKnownAudience: (a) => a === IS,
+    });
+    const verified = await verifyIsDelegationToken(next, {
+      isKnownAudience: (a) => a === IS,
+    });
+    expect(verified.callerAgentUserId).toBe("outside-ai");
+  });
+
+  it("a person's or an app's turn names no outside AI", async () => {
+    resolveCeiling.mockResolvedValue(ceilingOf(["entity.read"]));
+    const r = await callAt("GET", "/api/hub/entities", {
+      authorization: `Bearer ${delegation({ agentUserId: "synap-ai-agent", ceilingRequired: true })}`,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.turnCaller).toBeNull();
+  });
+
+  it("an outside AI is named only on a ceiling-bound turn: minting one elsewhere throws", () => {
+    expect(() =>
+      delegation({
+        agentUserId: "synap-ai-agent",
+        callerAgentUserId: "outside-ai",
+      })
+    ).toThrow();
   });
 });

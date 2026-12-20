@@ -154,6 +154,12 @@ export interface IntelligenceHubRequest {
    * ceiling ∩ this grant. Never sent in the request body.
    */
   callerGrant?: Record<string, unknown>;
+  /**
+   * That outside AI's user id, minted as the `caller_agent` claim beside
+   * `ceilingRequired`: the write gate applies its own write mode inside the
+   * turn too. Never sent in the request body.
+   */
+  callerAgentUserId?: string;
   // Data Pod credentials for Hub Protocol access
   dataPodUrl?: string;
   dataPodApiKey?: string;
@@ -677,6 +683,9 @@ export class IntelligenceHubClient {
             ceilingRequired: true,
             ...(request.callerGrant
               ? { callerGrant: request.callerGrant }
+              : {}),
+            ...(request.callerAgentUserId
+              ? { callerAgentUserId: request.callerAgentUserId }
               : {}),
           }),
         }

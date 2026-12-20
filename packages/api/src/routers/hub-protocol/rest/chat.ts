@@ -57,7 +57,9 @@ import {
   countRecentOutsideAgentTurns,
   isOutsideAgentConversation,
   outsideAgentTurnCapMessage,
+  readOutsideAgentLimit,
 } from "../../../services/chat-turns/outside-agent-turn.js";
+import { boundByAgentLimit } from "../../../services/grant-intersection.js";
 import { markServedRequest } from "../../../access/guest-containment.js";
 import {
   chatThreadTitle,
@@ -392,7 +394,12 @@ export function registerChatRoutes(app: HubHono): void {
             outsideAgentTurn: {
               agentUserId,
               agentName: await agentDisplayName(agentUserId),
-              callerGrant: grant ?? null,
+              // The key's grant within the AI's ONE limit (decision 5): a
+              // held AI's wider key never reaches past its capabilities.
+              callerGrant: boundByAgentLimit(
+                grant ?? null,
+                await readOutsideAgentLimit(agentUserId)
+              ),
             },
           }
         : {}),

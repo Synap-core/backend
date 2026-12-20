@@ -9,7 +9,12 @@
  *
  *  - CONFUSED DEPUTY: the turn's IS delegation carries the agent's grant
  *    (`caller_grant`) and the hub bounds every call by ceiling ∩ grant
- *    (`intersectKeyGrants`, hub auth). Set by the door, not here.
+ *    (`intersectKeyGrants`, hub auth). Set by the door, not here. That grant
+ *    is the key's grant within the agent's ONE limit (`readOutsideAgentLimit`
+ *    → `boundByAgentLimit`, decision 5): a held agent's legacy `*` key never
+ *    reaches past its capabilities. The agent itself rides too
+ *    (`caller_agent`): the write gate applies its own write mode beside
+ *    Synap AI's (`outside-agent-write-mode.ts`).
  *  - PROMPT INJECTION: the agent's text is persisted and sent FENCED as
  *    untrusted data (`outsideAgentTurnContent`), so a later turn reading the
  *    history reads it fenced too.
@@ -20,8 +25,16 @@
  *    person) in {@link OUTSIDE_AGENT_TURN_WINDOW_MINUTES} minutes, the cap
  *    agents already meet when one wakes another (`session-post.ts`).
  */
-import { and, db, drizzleSql, eq, isNull } from "@synap/database";
-import { messages, MessageRole } from "@synap/database/schema";
+import {
+  and,
+  db,
+  drizzleSql,
+  eq,
+  isNull,
+  readAgentLimit,
+  type AgentLimit,
+} from "@synap/database";
+import { messages, MessageRole, users } from "@synap/database/schema";
 import { fenceUntrustedData } from "../agent-dispatch/binding-call.js";
 import {
   SESSION_POST_WAKE_LIMIT,
@@ -105,4 +118,20 @@ export async function isOutsideAgentConversation(p: {
     )
     .limit(1);
   return !other;
+}
+
+/**
+ * The outside AI's ONE limit (`readAgentLimit`, decision 5): its key grant,
+ * or its stored capabilities while it is held for a person's review. Read
+ * through THE reader, so a first judgement is stamped as on any other read.
+ */
+export async function readOutsideAgentLimit(
+  agentUserId: string
+): Promise<AgentLimit> {
+  const [agent] = await db
+    .select({ agentMetadata: users.agentMetadata })
+    .from(users)
+    .where(eq(users.id, agentUserId))
+    .limit(1);
+  return readAgentLimit(db, agentUserId, agent?.agentMetadata ?? null);
 }

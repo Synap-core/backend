@@ -195,7 +195,7 @@ import {
   type ChannelCapabilityGrant,
   type GovernedWritePair,
   type GovConfigStore,
-  type PROPOSE_REASON,
+  PROPOSE_REASON,
 } from "@synap/governance-policy";
 
 // Back-compat: these governance-policy symbols historically lived in this
@@ -214,6 +214,7 @@ import {
   HELD_WRITES_TARGET_TYPE,
   HELD_WRITES_PROPOSAL_TYPE,
 } from "./held-writes-pack.js";
+import { outsideAgentWriteModeAsks } from "../services/chat-turns/outside-agent-write-mode.js";
 export type { ChannelCapabilityGrant };
 export type { ChannelCapabilityDecision } from "@synap/governance-policy";
 
@@ -1806,6 +1807,11 @@ async function evaluatePermission(
     ...(opts.grantProjectIdIsStored
       ? { storedProjectIds: projectId ? [projectId] : null }
       : {}),
+    // Filed as a proposal below (`beyondGrant`): the proposal is the ask, so
+    // no request to widen the key (a purge request would ask for the purge).
+    ...(opts.proposeBeyondGrant && agentUserId
+      ? { proposedBeyondGrant: true }
+      : {}),
   });
   const beyondGrant =
     !!grantDenied && !!opts.proposeBeyondGrant && !!agentUserId;
@@ -2393,7 +2399,7 @@ async function evaluatePermission(
       // autoApproveFor list over the workspace override
       // (`preferAgentMetadataAutoApproveFor: true`). The propose/execute SIDE
       // EFFECTS below are this door's own concern and stay here.
-      const gov = await resolveAgentGovernanceDecision({
+      const judged = await resolveAgentGovernanceDecision({
         db,
         agentUserId,
         workspaceId,
@@ -2433,6 +2439,22 @@ async function evaluatePermission(
         // Text tiers (b): a human-owned entity's body rides the entity lane.
         subjectDocumentId: subjectDocumentIdOf(subjectType, data),
       });
+      // An OUTSIDE AI's Synap AI turn (decision 4): the ladder above judged
+      // Synap AI; the outside AI's own write mode applies too, the stricter
+      // of the two. Tighten only: a write that would apply proposes instead.
+      const gov: typeof judged =
+        judged.decision === "execute" &&
+        (await outsideAgentWriteModeAsks({
+          subjectType,
+          action,
+          workspaceId,
+        }))
+          ? {
+              decision: "propose",
+              reason: PROPOSE_REASON.GOVERNANCE_RULE,
+              reasonCode: "GOVERNANCE_RULE",
+            }
+          : judged;
 
       if (gov.decision === "deny") {
         // Refused by the agent's own LIMIT (rung 1): recorded like a key's

@@ -1166,6 +1166,11 @@ export const sendMessageProcedure = protectedProcedure
       ...(ctx.appTurn && ctx.outsideAgentTurn?.callerGrant
         ? { callerGrant: appGrantClaimOf(ctx.outsideAgentTurn.callerGrant) }
         : {}),
+      // ...and the outside AI itself (`caller_agent`): the write gate applies
+      // its own write mode beside Synap AI's, the stricter of the two.
+      ...(ctx.appTurn && ctx.outsideAgentTurn
+        ? { callerAgentUserId: ctx.outsideAgentTurn.agentUserId }
+        : {}),
       mcpServers: mcpServersList,
       deepAnalysis: input.deepAnalysis,
       ...(agentOverrides !== undefined ? { agentOverrides } : {}),

@@ -10,11 +10,16 @@
  *  - an app's pod-wide read scope meets a space-pinned ceiling in that space
  *    only, and the caller's attribution (`clientId`) is kept;
  *  - no overlap is a deny-all scope, never an empty grant.
+ *
+ * `boundByAgentLimit` (decision 5): the outside AI's grant for its turn stays
+ * within its ONE limit. A HELD AI (limited by its capabilities) with a legacy
+ * `*` key reaches only its capabilities' writes (rules out "the key's grant
+ * alone"); an AI whose key grant IS its limit keeps the key's grant as it is.
  */
 import { describe, it, expect } from "vitest";
 import { permits } from "@synap/governance-policy/grants";
 import type { KeyGrant } from "@synap/database";
-import { intersectKeyGrants } from "./grant-intersection.js";
+import { boundByAgentLimit, intersectKeyGrants } from "./grant-intersection.js";
 
 const WS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const WS_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -134,5 +139,62 @@ describe("intersectKeyGrants", () => {
     expect(met.scopes[0]!.permissions).toEqual([]);
     expect(allows(met, { subject: "entity", action: "read" })).toBe(false);
     expect(allows(met, { subject: "vault", action: "read" })).toBe(false);
+  });
+});
+
+describe("boundByAgentLimit: an outside AI's turn stays within its one limit", () => {
+  const star = grant(["*"]);
+
+  it("a HELD AI's legacy `*` key reaches only its capabilities' writes (and every AI read)", () => {
+    const bounded = boundByAgentLimit(star, {
+      source: "capabilities",
+      permissions: ["entity.note.create"],
+    })!;
+    const can = (action: string) =>
+      allows(bounded, { subject: "entity", qualifier: "note", action });
+    expect(can("create")).toBe(true);
+    expect(can("read")).toBe(true);
+    expect(can("update")).toBe(false);
+    expect(can("delete")).toBe(false);
+    expect(allows(bounded, { subject: "vault", action: "read" })).toBe(false);
+  });
+
+  it("a held AI's narrower key keeps the key's places: both bounds hold", () => {
+    const bounded = boundByAgentLimit(
+      grant(["entity.*"], { workspaceIds: [WS_A] }),
+      { source: "capabilities", permissions: ["entity.note.create"] }
+    )!;
+    const create = (workspaceId: string) =>
+      allows(bounded, {
+        subject: "entity",
+        qualifier: "note",
+        action: "create",
+        workspaceId,
+      });
+    expect(create(WS_A)).toBe(true);
+    expect(create(WS_B)).toBe(false);
+  });
+
+  it("an AI whose key grant is its limit keeps the key's grant as it is", () => {
+    const key = grant(["entity.note.update"], { workspaceIds: [WS_A] });
+    expect(
+      boundByAgentLimit(key, { source: "grant", permissions: ["*"] })
+    ).toBe(key);
+  });
+
+  it("capabilities that bound nothing leave the key's grant; a key with no grant takes the limit", () => {
+    expect(
+      boundByAgentLimit(star, { source: "capabilities", permissions: [] })
+    ).toBe(star);
+    const alone = boundByAgentLimit(null, {
+      source: "capabilities",
+      permissions: ["entity.note.create"],
+    })!;
+    expect(
+      allows(alone, { subject: "entity", qualifier: "note", action: "update" })
+    ).toBe(false);
+    expect(
+      allows(alone, { subject: "entity", qualifier: "note", action: "create" })
+    ).toBe(true);
   });
 });
