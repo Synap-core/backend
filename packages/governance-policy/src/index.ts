@@ -836,6 +836,16 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // cdc41c35, 61ed6cb5).
   "tool.create" satisfies GateEventKey,
   "workspace.adopt" satisfies GateEventKey,
+  // CONNECT ACTS (founder decision 2, permission wave 19 Dec 2026: connect,
+  // share and member acts by an AI are always a proposal the person
+  // approves, never a refusal). The AI preset now HOLDS them
+  // (`AI_PRESET_ALWAYS_ASKS`, @synap-core/types/grants), so this floor is
+  // what keeps them asking: wiring a room to an outside service, unwiring
+  // it, opening an outside conversation. Sharing and membership are already
+  // floored at rung 2 (ADMIN_ACTIONS_LIVE), connecting an app above.
+  "channel.bind" satisfies GateEventKey,
+  "channel.unbind" satisfies GateEventKey,
+  "channel.create_external" satisfies GateEventKey,
 ];
 
 /** `${targetType}.${proposalType}` for a direct proposal door. */

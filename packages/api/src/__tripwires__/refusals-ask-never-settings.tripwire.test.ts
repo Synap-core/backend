@@ -18,7 +18,9 @@
  *     that no permission opens it ("nothing to ask for"). Part B drives the
  *     refusal producers themselves: the MCP grant fence for EVERY defined
  *     tool (`definedToolNames`), the diagnose fence for every class, the
- *     health withheld for every section, the write-gate sentence.
+ *     health withheld for every section, the write-gate sentence, and the
+ *     connect doors (an agent or a limited key is admitted and answered a
+ *     provide-a-connection ask, never the owner-wide "nothing to ask for").
  *
  * What it does NOT cover, measured: Part A is a pattern scan; a dead end
  * worded outside its patterns passes (each pattern is pinned by a literal
@@ -43,11 +45,23 @@ import {
 } from "../routers/mcp/define-tool.js";
 import {
   GRANT_DOOR_UNSUPPORTED,
+  GRANT_OWNER_WIDE_ASK_WRITES,
   GRANT_OWNER_WIDE_UNSUPPORTED,
   GRANT_WRITE_DOOR_UNSUPPORTED,
+  hubRouteClass,
   mcpToolMissingPermissions,
   mcpToolRefusal,
+  ownerWideDoorAllowed,
 } from "../access/grant-door-fence.js";
+import {
+  connectAsksPerson,
+  connectNeedsPerson,
+} from "../connectors/connect-needs-person.js";
+import { AskSchema } from "@synap-core/types/ask";
+import {
+  AI_READ_PROPOSE_ROLE_ID,
+  GRANT_PRESETS,
+} from "@synap-core/types/grants";
 import {
   FENCED_CLASS_MODES,
   refusalForClass,
@@ -309,6 +323,40 @@ describe("every refusal names what to ask for, or says nothing opens it", () => 
       expect(filed).toContain("Filed a request: req-h");
       expect(bare).toMatch(/Ask the person for 'health\.read'/);
     }
+  });
+
+  it("B: the connect doors never say 'nothing to ask for': a limited key is admitted and asks the person", () => {
+    // Permission wave (19 Dec 2026): connecting is the person's act, so an
+    // agent's connect is an ASK (`provide` a connection), not the owner-wide
+    // refusal it was. The doors are derived from the fence's own list.
+    const doors = ["/connectors/connect", "/connectors/session"].filter((p) =>
+      GRANT_OWNER_WIDE_ASK_WRITES.some((r) => r.test(p))
+    );
+    expect(doors).toHaveLength(2);
+    const preset = grantOfScope({
+      permissions: GRANT_PRESETS.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!
+        .grant.permissions,
+    });
+    const pinned = grantOfScope({ permissions: ["*"], workspaceIds: ["w1"] });
+    for (const path of doors) {
+      expect(hubRouteClass("POST", path), path).toBe("owner-wide");
+      for (const grant of [preset, pinned]) {
+        // The fence lets it through (the 403 "nothing to ask for" is gone)…
+        expect(ownerWideDoorAllowed(path, grant, "POST"), path).toBe(true);
+        // …and the route answers that caller with the ask.
+        expect(connectAsksPerson({ grant }), path).toBe(true);
+      }
+    }
+    const answer = connectNeedsPerson("google-mail");
+    expect(answer.status).toBe("needs_person");
+    expect(AskSchema.safeParse(answer.ask).success).toBe(true);
+    expect(answer.ask.provide).toEqual({
+      kind: "connection",
+      service: "google-mail",
+    });
+    expect(answer.message).not.toContain("nothing to ask for");
+    expect(deadEndsIn(answer.message)).toEqual([]);
+    expect(answer.message).not.toMatch(/full access/i);
   });
 
   it("B: the write-gate sentence names the refused permission, and a filed request says where it is allowed", async () => {

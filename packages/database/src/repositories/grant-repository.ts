@@ -15,8 +15,10 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { assertPermissions } from "@synap/governance-policy/grants";
+import { withoutAlwaysAsks } from "@synap-core/types/grants";
 import { db } from "../client-pg.js";
 import { grants, type GrantRecord } from "../schema/grants.js";
+import { users } from "../schema/users.js";
 import type { KeyGrant } from "../utils/request-write-context.js";
 
 export interface AttachGrantInput {
@@ -107,6 +109,12 @@ export class GrantRepository {
       throw new Error("attachMany attaches grants to ONE key");
     }
     for (const input of inputs) assertPermissions(input.permissions);
+    const personHeld = await this.personPrincipals(inputs);
+    const stored = inputs.map((input) =>
+      input.clientId == null && personHeld.has(input.principalUserId)
+        ? withoutAlwaysAsks(input.permissions)
+        : input.permissions
+    );
     const pinned = inputs.map((input) => ({
       workspaceIds: pinning("workspaceIds", input.workspaceIds),
       projectIds: pinning("projectIds", input.projectIds),
@@ -124,7 +132,7 @@ export class GrantRepository {
             apiKeyId: input.apiKeyId,
             principalUserId: input.principalUserId,
             onBehalfOf: input.onBehalfOf,
-            permissions: [...new Set(input.permissions.map((p) => p.trim()))],
+            permissions: [...new Set(stored[i]!.map((p) => p.trim()))],
             ...pinned[i],
             expiresAt: input.expiresAt,
             label: input.label ?? null,
@@ -135,6 +143,38 @@ export class GrantRepository {
         )
         .returning();
     });
+  }
+
+  /**
+   * The holders among `inputs` that are NOT agents (a person, or a key with no
+   * user row): their grant leaves out the acts that always ask
+   * (`withoutAlwaysAsks`). Governance makes those a proposal only for an
+   * agent principal; a person's own key would run them (review of #2225,
+   * founder rule "never widen anyone silently"). An app's grant (`clientId`)
+   * keeps what its app declared and is not passed through this.
+   */
+  private async personPrincipals(
+    inputs: readonly AttachGrantInput[]
+  ): Promise<Set<string>> {
+    // Read only when one names such an act: most grants name none.
+    const ids = [
+      ...new Set(
+        inputs
+          .filter(
+            (i) =>
+              i.clientId == null &&
+              withoutAlwaysAsks(i.permissions).length < i.permissions.length
+          )
+          .map((i) => i.principalUserId)
+      ),
+    ];
+    if (ids.length === 0) return new Set();
+    const agents = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(inArray(users.id, ids), eq(users.userType, "agent")));
+    const agentIds = new Set(agents.map((r) => r.id));
+    return new Set(ids.filter((id) => !agentIds.has(id)));
   }
 
   /**

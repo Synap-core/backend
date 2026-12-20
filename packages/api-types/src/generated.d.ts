@@ -25484,6 +25484,20 @@ export interface AskCost {
  *                          by every client and stays.)
  */
 export type WriteAckState = "applied" | "duplicate-ignored" | "pending" | "proposed";
+/** Why a user message produced no agent turn (stable keys, never renamed). */
+export type AutoRespondSkip = "capture_part" | "channel_not_found" | "channel_type_not_is_eligible" | "enqueue_failed" | "group_room_not_summoned";
+/**
+ * What `triggerAI` did (present only when the post asked for it): an agent
+ * turn queued, or why none started. Never a silent success: a GROUP room
+ * wakes an agent only when one is named, only a `user` message starts a turn,
+ * an idempotent replay starts nothing new.
+ */
+export type PostAiTurn = {
+	status: "started";
+} | {
+	reason: AutoRespondSkip | "duplicate_post" | "not_a_user_message";
+	status: "skipped";
+};
 export interface PostChannelMessageResult {
 	success: true;
 	messageId: string;
@@ -25492,6 +25506,8 @@ export interface PostChannelMessageResult {
 	ackState: WriteAckState;
 	/** Present on a duplicate hit — the prior message id (same as `messageId`). */
 	priorMessageId?: string;
+	/** With `triggerAI`: whether an agent turn started, or why not. */
+	aiTurn?: PostAiTurn;
 	/**
 	 * An agent's `question` naming a `slotLabel`: what filing it ON the slot did
 	 * (`fileRoomQuestionOnSlot`) — `blocked` when the slot now carries the
