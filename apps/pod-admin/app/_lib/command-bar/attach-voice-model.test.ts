@@ -353,6 +353,40 @@ describe("whether the microphone is drawn", () => {
       state: "failed",
     });
   });
+
+  it("carries the pod's engines and the one in use; engines it could not read stay unknown", () => {
+    const groq = {
+      id: "provider:groq",
+      kind: "provider",
+      label: "Groq",
+      where: "cloud",
+      privacy: {
+        leavesPod: true,
+        reachesThirdParty: true,
+        allowedByPolicy: true,
+      },
+      state: "ready",
+    };
+    expect(
+      voiceDoorStatus(true, {
+        available: true,
+        engines: [groq, { id: 3 }],
+        defaultEngineId: "provider:groq",
+      })
+    ).toEqual({
+      state: "answered",
+      available: true,
+      engines: [groq],
+      defaultEngineId: "provider:groq",
+    });
+    expect(
+      voiceDoorStatus(true, {
+        available: true,
+        engines: null,
+        defaultEngineId: null,
+      })
+    ).toEqual({ state: "answered", available: true });
+  });
 });
 
 describe("recording and writing it down", () => {
