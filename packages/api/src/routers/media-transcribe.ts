@@ -9,8 +9,15 @@
  *
  *   GET  /api/media/transcribe
  *     200 { available: boolean, model: string|null, provider: string|null,
- *           reason?: "is_route_missing" }
+ *           reason?: "is_route_missing",
+ *           engines: DictationEngine[] | null, defaultEngineId: string|null }
  *     502 { code: "intelligence_unreachable" | "is_auth_error", error }
+ *   `engines` (WP6 S1, `@synap-core/types/dictation`): what can write down
+ *   speech for this viewer, in the pod's order (`services/dictation`); null
+ *   when it could not be read (never "none"), the status still answered.
+ *   `defaultEngineId`: the engine dictation uses now (the AI service's
+ *   provider); null when it cannot transcribe. The first four fields are
+ *   unchanged: clients that read only them keep working.
  *
  *   POST /api/media/transcribe   multipart: file (audio/*), language? (ISO-639-1)
  *     200 { text, language?, durationMs?, model, provider }
@@ -38,8 +45,14 @@ import { appSessionMiddleware } from "../middleware/app-session.js";
 import {
   IntelligenceAuthError,
   resolveIntelligenceService,
+  type TranscriptionStatus,
 } from "@synap/intelligence-client";
 import { refuseGuestSession } from "../access/guest-containment.js";
+import {
+  deriveDictationEngines,
+  engineInUse,
+  readDictationSources,
+} from "../services/dictation/engines.js";
 
 const logger = createLogger({ module: "media-transcribe" });
 
@@ -108,12 +121,23 @@ function unreachable(c: Context, err: unknown) {
 mediaTranscribeApp.get("/transcribe", async (c) => {
   const userId = c.get("userId");
   if (!userId) return c.json({ error: "Unauthorized" }, 401);
+  // The engines are read beside the service's answer, never after it.
+  const sources = readDictationSources(userId).catch((err: unknown) => {
+    logger.warn({ err }, "transcription: dictation engines unreadable");
+    return null;
+  });
+  let status: TranscriptionStatus;
   try {
     const { client } = await resolveIntelligenceService({ userId });
-    return c.json(await client.transcriptionStatus());
+    status = await client.transcriptionStatus();
   } catch (err) {
     return unreachable(c, err);
   }
+  const read = await sources;
+  const { engines, defaultEngineId } = read
+    ? deriveDictationEngines(status, read)
+    : { engines: null, defaultEngineId: engineInUse(status) };
+  return c.json({ ...status, engines, defaultEngineId });
 });
 
 mediaTranscribeApp.post(
