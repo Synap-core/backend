@@ -1902,6 +1902,16 @@
                 },
                 "required": ["id", "name"],
                 "description": "With `includeWorkspace=true`: the space the row lives in, `{ id, name }`; `null` for a pod-wide row (no space). Absent without `includeWorkspace`, or when the row's space no longer exists."
+              },
+              "relations": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/EntityRowLink" },
+                "description": "With `includeRelations=true`: the row's links, both directions, newest first, capped (see `includeRelations`); `[]` when it has none. Absent otherwise."
+              },
+              "relationsTruncated": {
+                "type": "boolean",
+                "enum": [true],
+                "description": "With `includeRelations=true`: present when the row has more links than `relations` carries."
               }
             }
           }
@@ -1938,6 +1948,36 @@
           }
         },
         "required": ["id", "title", "mimeType"]
+      },
+      "EntityRowLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The edge id (`DELETE /relations/{id}` takes it, a dependency's included)."
+          },
+          "type": {
+            "type": "string",
+            "description": "The relation type slug."
+          },
+          "direction": {
+            "type": "string",
+            "enum": ["outgoing", "incoming"],
+            "description": "`outgoing` = this row is the edge's source; `incoming` = its target."
+          },
+          "other": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": ["string", "null"] },
+              "kind": { "type": "string" }
+            },
+            "required": ["id"],
+            "description": "The other end: `{ id, title, kind }` when you may read it, `{ id }` alone when you may not."
+          },
+          "createdAt": { "type": "string" }
+        },
+        "required": ["id", "type", "direction", "other", "createdAt"]
       },
       "Entity": {
         "type": "object",
@@ -5233,9 +5273,33 @@
               { "type": "string" },
               { "type": "string", "format": "date-time" }
             ]
+          },
+          "ends": {
+            "type": "object",
+            "properties": {
+              "source": { "$ref": "#/components/schemas/RelationEnd" },
+              "target": { "$ref": "#/components/schemas/RelationEnd" }
+            },
+            "required": ["source", "target"],
+            "description": "With `includeEnds=true`: the edge's two ends, each named when the caller may read it (`null` for a cell end). Absent otherwise."
           }
         },
         "required": ["id", "userId", "sourceEntityId", "targetEntityId", "type"]
+      },
+      "RelationEnd": {
+        "type": ["object", "null"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": {
+            "type": ["string", "null"],
+            "description": "Absent when the caller may not read this entity."
+          },
+          "kind": {
+            "type": "string",
+            "description": "The entity's kind (profile slug). Absent when the caller may not read this entity."
+          }
+        },
+        "required": ["id"]
       },
       "CreateRelationRequest": {
         "type": "object",
@@ -7242,19 +7306,800 @@
           "sessionToken": { "type": "string" },
           "connectUrl": { "type": ["string", "null"] },
           "ask": {
-            "type": "object",
-            "properties": {
-              "mode": { "type": "string", "enum": ["provide"] },
-              "provide": {
+            "oneOf": [
+              {
                 "type": "object",
                 "properties": {
-                  "kind": { "type": "string", "enum": ["connection"] },
-                  "service": { "type": "string" }
+                  "mode": { "type": "string", "enum": ["confirm"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
+                  "yes": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "description": { "type": "string", "maxLength": 140 },
+                      "recommended": { "type": "boolean" }
+                    }
+                  },
+                  "no": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "description": { "type": "string", "maxLength": 140 },
+                      "recommended": { "type": "boolean" }
+                    }
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
                 },
-                "required": ["kind", "service"]
+                "required": ["mode"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": { "type": "string", "enum": ["choose"] },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "value": { "type": "string", "maxLength": 500 },
+                        "icon": { "type": "string", "maxLength": 64 },
+                        "recommended": { "type": "boolean" },
+                        "description": { "type": "string", "maxLength": 140 },
+                        "caution": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60
+                        },
+                        "media": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": ["image", "video", "audio"]
+                            },
+                            "ref": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "url": {
+                                      "type": "string",
+                                      "maxLength": 2000,
+                                      "format": "uri"
+                                    }
+                                  },
+                                  "required": ["url"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "assetId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["assetId"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "entityId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["entityId"],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            },
+                            "alt": { "type": "string", "maxLength": 200 }
+                          },
+                          "required": ["kind", "ref"]
+                        },
+                        "followUp": {
+                          "type": "object",
+                          "properties": {
+                            "prompt": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                            },
+                            "options": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "value": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "icon": { "type": "string", "maxLength": 64 },
+                                  "recommended": { "type": "boolean" },
+                                  "description": {
+                                    "type": "string",
+                                    "maxLength": 140
+                                  },
+                                  "caution": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60
+                                  },
+                                  "media": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["image", "video", "audio"]
+                                      },
+                                      "ref": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "url": {
+                                                "type": "string",
+                                                "maxLength": 2000,
+                                                "format": "uri"
+                                              }
+                                            },
+                                            "required": ["url"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "assetId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["assetId"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "entityId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["entityId"],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "ref"]
+                                  }
+                                },
+                                "required": ["label"],
+                                "additionalProperties": false
+                              },
+                              "minItems": 2,
+                              "maxItems": 4
+                            }
+                          },
+                          "required": ["prompt", "options"]
+                        }
+                      },
+                      "required": ["label"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 8
+                  },
+                  "allowOther": { "type": "boolean" },
+                  "presentation": {
+                    "type": "string",
+                    "enum": ["recommendation"]
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
+                },
+                "required": ["mode", "options"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": { "type": "string", "enum": ["form"] },
+                  "form": {
+                    "type": "object",
+                    "properties": {
+                      "title": { "type": "string" },
+                      "note": { "type": "string" },
+                      "fields": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "label": { "type": "string", "maxLength": 200 },
+                            "type": { "type": "string", "maxLength": 64 },
+                            "constraints": {
+                              "type": "object",
+                              "properties": {
+                                "enum": {
+                                  "type": "array",
+                                  "items": { "type": "string" }
+                                },
+                                "min": { "type": "number" },
+                                "max": { "type": "number" },
+                                "pattern": { "type": "string" }
+                              }
+                            },
+                            "required": { "type": "boolean" },
+                            "help": { "type": "string" }
+                          },
+                          "required": ["key", "label", "type"]
+                        },
+                        "maxItems": 20
+                      }
+                    },
+                    "required": ["fields"]
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
+                },
+                "required": ["mode", "form"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": { "type": "string", "enum": ["act"] },
+                  "url": { "type": "string", "maxLength": 2000 },
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxItems": 7
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
+                },
+                "required": ["mode"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": { "type": "string", "enum": ["provide"] },
+                  "provide": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["connection"] },
+                          "service": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          }
+                        },
+                        "required": ["kind", "service"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["file"] },
+                          "accept": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100
+                            },
+                            "maxItems": 10
+                          }
+                        },
+                        "required": ["kind"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["secret"] },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "purpose": {
+                            "type": "object",
+                            "properties": {
+                              "for": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "tool": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              },
+                              "action": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              },
+                              "on": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              }
+                            },
+                            "required": ["for", "tool"]
+                          },
+                          "uses": {
+                            "type": "string",
+                            "enum": ["once", "session"]
+                          }
+                        },
+                        "required": ["kind", "name"]
+                      }
+                    ]
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
+                },
+                "required": ["mode", "provide"]
               }
-            },
-            "required": ["mode", "provide"]
+            ]
           },
           "providers": {
             "type": "array",
@@ -7318,19 +8163,800 @@
           "provider": { "type": "string" },
           "connectUrl": { "type": ["string", "null"] },
           "ask": {
-            "type": "object",
-            "properties": {
-              "mode": { "type": "string", "enum": ["provide"] },
-              "provide": {
+            "oneOf": [
+              {
                 "type": "object",
                 "properties": {
-                  "kind": { "type": "string", "enum": ["connection"] },
-                  "service": { "type": "string" }
+                  "mode": { "type": "string", "enum": ["confirm"] },
+                  "prompt": { "type": "string", "maxLength": 500 },
+                  "yes": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "description": { "type": "string", "maxLength": 140 },
+                      "recommended": { "type": "boolean" }
+                    }
+                  },
+                  "no": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "description": { "type": "string", "maxLength": 140 },
+                      "recommended": { "type": "boolean" }
+                    }
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
                 },
-                "required": ["kind", "service"]
+                "required": ["mode"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": { "type": "string", "enum": ["choose"] },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "value": { "type": "string", "maxLength": 500 },
+                        "icon": { "type": "string", "maxLength": 64 },
+                        "recommended": { "type": "boolean" },
+                        "description": { "type": "string", "maxLength": 140 },
+                        "caution": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60
+                        },
+                        "media": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": ["image", "video", "audio"]
+                            },
+                            "ref": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "url": {
+                                      "type": "string",
+                                      "maxLength": 2000,
+                                      "format": "uri"
+                                    }
+                                  },
+                                  "required": ["url"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "assetId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["assetId"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "entityId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    }
+                                  },
+                                  "required": ["entityId"],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            },
+                            "alt": { "type": "string", "maxLength": 200 }
+                          },
+                          "required": ["kind", "ref"]
+                        },
+                        "followUp": {
+                          "type": "object",
+                          "properties": {
+                            "prompt": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                            },
+                            "options": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 80
+                                  },
+                                  "value": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "icon": { "type": "string", "maxLength": 64 },
+                                  "recommended": { "type": "boolean" },
+                                  "description": {
+                                    "type": "string",
+                                    "maxLength": 140
+                                  },
+                                  "caution": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60
+                                  },
+                                  "media": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["image", "video", "audio"]
+                                      },
+                                      "ref": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "url": {
+                                                "type": "string",
+                                                "maxLength": 2000,
+                                                "format": "uri"
+                                              }
+                                            },
+                                            "required": ["url"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "assetId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["assetId"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "entityId": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              }
+                                            },
+                                            "required": ["entityId"],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      },
+                                      "alt": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "ref"]
+                                  }
+                                },
+                                "required": ["label"],
+                                "additionalProperties": false
+                              },
+                              "minItems": 2,
+                              "maxItems": 4
+                            }
+                          },
+                          "required": ["prompt", "options"]
+                        }
+                      },
+                      "required": ["label"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 8
+                  },
+                  "allowOther": { "type": "boolean" },
+                  "presentation": {
+                    "type": "string",
+                    "enum": ["recommendation"]
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
+                },
+                "required": ["mode", "options"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": { "type": "string", "enum": ["form"] },
+                  "form": {
+                    "type": "object",
+                    "properties": {
+                      "title": { "type": "string" },
+                      "note": { "type": "string" },
+                      "fields": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "label": { "type": "string", "maxLength": 200 },
+                            "type": { "type": "string", "maxLength": 64 },
+                            "constraints": {
+                              "type": "object",
+                              "properties": {
+                                "enum": {
+                                  "type": "array",
+                                  "items": { "type": "string" }
+                                },
+                                "min": { "type": "number" },
+                                "max": { "type": "number" },
+                                "pattern": { "type": "string" }
+                              }
+                            },
+                            "required": { "type": "boolean" },
+                            "help": { "type": "string" }
+                          },
+                          "required": ["key", "label", "type"]
+                        },
+                        "maxItems": 20
+                      }
+                    },
+                    "required": ["fields"]
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
+                },
+                "required": ["mode", "form"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": { "type": "string", "enum": ["act"] },
+                  "url": { "type": "string", "maxLength": 2000 },
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxItems": 7
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
+                },
+                "required": ["mode"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": { "type": "string", "enum": ["provide"] },
+                  "provide": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["connection"] },
+                          "service": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          }
+                        },
+                        "required": ["kind", "service"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["file"] },
+                          "accept": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 100
+                            },
+                            "maxItems": 10
+                          }
+                        },
+                        "required": ["kind"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["secret"] },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "purpose": {
+                            "type": "object",
+                            "properties": {
+                              "for": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "tool": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              },
+                              "action": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              },
+                              "on": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              }
+                            },
+                            "required": ["for", "tool"]
+                          },
+                          "uses": {
+                            "type": "string",
+                            "enum": ["once", "session"]
+                          }
+                        },
+                        "required": ["kind", "name"]
+                      }
+                    ]
+                  },
+                  "lookedAt": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "maxItems": 8
+                  },
+                  "risk": {
+                    "type": "string",
+                    "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
+                  "stakes": {
+                    "type": "string",
+                    "enum": ["routine", "commitment"],
+                    "description": "commitment when the answer commits the person (deploy, spend, publish, delete, anything irreversible): a relayed answer then waits for their tap. Default routine."
+                  },
+                  "urgency": {
+                    "type": "string",
+                    "enum": ["now", "today", "whenever"],
+                    "description": "How soon, as a hint: now (it blocks your work; ranked like today until batching lands) | today (default) | whenever. It can only LOWER the priority the pod derives: whenever ranks the ask lower."
+                  },
+                  "answerBy": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "description": "When the answer is needed, ISO-8601 with offset (2026-11-05T17:00:00Z). Due within the hour, it is the person's top priority and its push breaks through Focus."
+                  },
+                  "consequence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One line: what the answer will DO (e.g. 'Publishes the post to LinkedIn')."
+                  },
+                  "reversible": {
+                    "type": "boolean",
+                    "description": "Whether what the answer does can be undone. Omit when you do not know."
+                  },
+                  "dedupeKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "Your own handle for this ticket: asking again with the same key UPDATES your open ask instead of adding a second one."
+                  }
+                },
+                "required": ["mode", "provide"]
               }
-            },
-            "required": ["mode", "provide"]
+            ]
           },
           "message": { "type": "string" }
         },
@@ -7445,6 +9071,7 @@
             }
           },
           "relationTypesError": { "type": "string" },
+          "relationTypesWithheld": { "type": "string" },
           "profiles": {
             "type": "array",
             "items": {
@@ -7516,6 +9143,30 @@
                         "additionalProperties": {},
                         "description": "The stored `uiHints` blob (PropertyUIHints): placeholder, inputType, displayAs, format, includeTime, linkedProfileSlug, helpText, description, readOnly, … Emitted whole rather than cherry-picked — a per-key allowlist is exactly how `displayOrder` and most of this object went missing. Labels and options are NOT read from here; they come from the shared resolvers."
                       },
+                      "isLifecycle": {
+                        "type": "boolean",
+                        "description": "`true` = this property IS the kind's lifecycle (its options are the kind's statuses, in order): the same answer as the flow read (`nearestLifecycleLink`). Read it; never guess from a select's name."
+                      },
+                      "temporalRole": {
+                        "type": "string",
+                        "enum": ["at", "start", "end", "due"],
+                        "description": "When this DATE property says the kind's records happen: `at`, `start`, `end` or `due` (the nearest declaration in the kind's hierarchy wins). Absent = no temporal role."
+                      },
+                      "role": {
+                        "type": "string",
+                        "enum": [
+                          "at",
+                          "start",
+                          "end",
+                          "due",
+                          "status",
+                          "amount",
+                          "reference",
+                          "title",
+                          "identifier"
+                        ],
+                        "description": "What this property MEANS for the kind, declared once per kind (founder decision D1): `at` / `start` / `end` / `due` (= `temporalRole`), `status` (= `isLifecycle`), `amount`, `reference`, `title` or `identifier`. At most one property per role per kind; the nearest declaration in the kind's hierarchy wins. Read a record by its roles; never guess from property names. Absent = no role."
+                      },
                       "fill": {
                         "type": "object",
                         "properties": {
@@ -7534,6 +9185,37 @@
                     },
                     "required": ["slug", "displayName", "type", "schemaScope"]
                   }
+                },
+                "links": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "relationType": {
+                        "type": "string",
+                        "description": "The relation type's slug (one of `relationTypes[].slug`): what `create relation --type` takes."
+                      },
+                      "direction": {
+                        "type": "string",
+                        "enum": ["outgoing", "incoming"],
+                        "description": "`outgoing` = this kind is the link's source; `incoming` = its target."
+                      },
+                      "kind": {
+                        "type": "string",
+                        "description": "The kind at the other end (its slug)."
+                      },
+                      "property": {
+                        "type": "string",
+                        "description": "The source kind's property whose value creates this link, when one backs it."
+                      },
+                      "cardinality": {
+                        "type": "string",
+                        "description": "The declared cardinality (e.g. `many-to-one`), when declared."
+                      }
+                    },
+                    "required": ["relationType", "direction", "kind"]
+                  },
+                  "description": "Which kinds this kind may link to, by which relation type, both directions (its declared `profile_relations`, founder decision D2). Only links whose relation type resolves at this lens and whose other kind the caller sees (for a key bounded by a grant: reads). Absent = withheld or unreadable (see `linksError` / `relationTypesWithheld`); [] = none declared."
                 },
                 "schemaUnavailable": {
                   "type": "object",
@@ -7570,6 +9252,7 @@
               "required": ["id", "slug", "displayName", "scope", "properties"]
             }
           },
+          "linksError": { "type": "string" },
           "commands": {
             "type": "object",
             "additionalProperties": { "type": "string" }
@@ -12448,6 +14131,27 @@
           {
             "schema": {
               "type": "string",
+              "enum": ["true", "false"],
+              "description": "`true` = each row also carries `relations`: its links, both directions, newest first, at most 25 per row (`relationsTruncated: true` when it has more), each `{ id, type, direction: 'outgoing'|'incoming', other, createdAt }` where `other` is `{ id, title, kind }` when you may read that entity and `{ id }` alone when you may not. Only edges you may read (the `GET /relations` rule). Loaded in a bounded number of reads per page. Default `false`. 400 with `q`."
+            },
+            "required": false,
+            "description": "`true` = each row also carries `relations`: its links, both directions, newest first, at most 25 per row (`relationsTruncated: true` when it has more), each `{ id, type, direction: 'outgoing'|'incoming', other, createdAt }` where `other` is `{ id, title, kind }` when you may read that entity and `{ id }` alone when you may not. Only edges you may read (the `GET /relations` rule). Loaded in a bounded number of reads per page. Default `false`. 400 with `q`.",
+            "name": "includeRelations",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "With `includeRelations=true`: comma-separated relation type slugs (at most 20); only those links are carried (and counted against the per-row cap). 400 without `includeRelations=true`."
+            },
+            "required": false,
+            "description": "With `includeRelations=true`: comma-separated relation type slugs (at most 20); only those links are carried (and counted against the per-row cap). 400 without `includeRelations=true`.",
+            "name": "relationTypes",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["full", "lean"],
               "description": "full (default) = the array of whole rows. lean = an object `{ projection: 'lean', entities, note }`, the same lean rows as `GET /users/{userId}/entities?projection=lean`: id, title, kind, status (+ statusCategory/statusLabel), workspaceId, updatedAt and the kind's selected properties, `omitted` naming what was left out and `truncated` the full length of a cut field. 400 with `q` or `scope=all`."
             },
@@ -12485,7 +14189,7 @@
             }
           },
           "400": {
-            "description": "Malformed or unsupported filter combination — an unparseable createdAfter/createdBefore/lastInteraction bound, an inverted last-interaction window, an unsupported `sort`, a `filters` value that is not valid (malformed JSON, more than 10 clauses, a property filter without `profileSlug`, an unknown or secret property), or a date window, `sort`, `filters`, `includeFacets`, `includeMedia` or `includeWorkspace` combined with `q`.",
+            "description": "Malformed or unsupported filter combination — an unparseable createdAfter/createdBefore/lastInteraction bound, an inverted last-interaction window, an unsupported `sort`, a `filters` value that is not valid (malformed JSON, more than 10 clauses, a property filter without `profileSlug`, an unknown or secret property), or a date window, `sort`, `filters`, `includeFacets`, `includeMedia`, `includeWorkspace` or `includeRelations` combined with `q`, or `relationTypes` without `includeRelations=true`.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -33057,7 +34761,7 @@
       "get": {
         "tags": ["Relations"],
         "summary": "List relations",
-        "description": "Without `entityId`, returns `{ relations }`: relation rows in the workspace (or pod-wide when no workspace is given), optionally filtered by `type`. With `entityId`, returns `{ entities, configLinks }`: that entity's neighbours on either side of an edge, not relation rows (use `/entities/{id}/connections` when you need each edge's type and direction).",
+        "description": "Without `entityId`, returns `{ relations }`: relation rows in the workspace (or pod-wide when no workspace is given), optionally filtered by `type`, narrowed to the edges leaving `sourceIds` and/or reaching `targetIds`; `includeEnds=true` names each edge's two ends (`ends`). With `entityId`, returns `{ entities, configLinks }`: that entity's neighbours on either side of an edge, not relation rows (use `/entities/{id}/connections` when you need each edge's type and direction).",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -33100,6 +34804,27 @@
             "required": false,
             "description": "Comma-separated entity ids, at most 200: only the edges whose source is one of them (the links of a page of rows in one call). Not with `entityId`.",
             "name": "sourceIds",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated entity ids, at most 200: only the edges whose target is one of them (their incoming links). With `sourceIds`, an edge matching either set: the same ids in both = every edge touching them. Not with `entityId`."
+            },
+            "required": false,
+            "description": "Comma-separated entity ids, at most 200: only the edges whose target is one of them (their incoming links). With `sourceIds`, an edge matching either set: the same ids in both = every edge touching them. Not with `entityId`.",
+            "name": "targetIds",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "`true` = each edge row also carries `ends: { source, target }`, each `{ id, title, kind }` when you may read that entity and `{ id }` alone when you may not. One read per page. Default `false`. 400 with `entityId`."
+            },
+            "required": false,
+            "description": "`true` = each edge row also carries `ends: { source, target }`, each `{ id, title, kind }` when you may read that entity and `{ id }` alone when you may not. One read per page. Default `false`. 400 with `entityId`.",
+            "name": "includeEnds",
             "in": "query"
           },
           {
@@ -39438,6 +41163,89 @@
           },
           "404": {
             "description": "No such document",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/realtime/presence-ticket": {
+      "post": {
+        "tags": ["Channels"],
+        "summary": "Get a ticket to hear one conversation live",
+        "description": "For a pod app's connection token (a key held by a person): answers a single-use ticket, valid 60 seconds, to hear ONE channel's live events (a message posted, a teammate answering, a request decided) on the pod's `/presence` socket. The browser connects to the pod's Socket.IO server (path `/socket.io/`, namespace `/presence`) with handshake auth `{ userId, token: ticket }` and nothing else (a handshake that names a workspace or a view is refused); the socket is then in that channel's room (`room`) only, never in the person's own room, and hears what the pod emits there. A reconnect needs a new ticket. The socket closes when the app's connection is revoked, and leaves the room when the person or the grant no longer reads the channel. A channel the person or the grant cannot read is 404. Refused (403) to an agent and to a signed-in session, which uses tRPC `realtime.presenceTicket`. Requires hub-protocol.read.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "channelId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                  }
+                },
+                "required": ["channelId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ticket": { "type": "string" },
+                    "expiresAt": { "type": "string" },
+                    "userId": { "type": "string" },
+                    "channelId": { "type": "string" },
+                    "room": { "type": "string" }
+                  },
+                  "required": [
+                    "ticket",
+                    "expiresAt",
+                    "userId",
+                    "channelId",
+                    "room"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a person's key",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No such channel",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -60956,7 +62764,7 @@
       "post": {
         "tags": ["Surfaces"],
         "summary": "A framed surface's read, checked against what it declares",
-        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The command bar's host may name `podWide: true` (frame contract 39) on `find.things` or `search.records`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a cell that declares no reads reads nothing (403, `code: FRAME_READ_UNDECLARED`); a page that declares none is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, proposal, cell-version.",
+        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"room\", channelId}` for a pod app's room of ONE conversation: the channel, which the caller must read (the person's channel rule, the key's binding and grant; else 404), in the channel's own space, answering only the room's read set `roomFrameReads(channelId)` (chat.channel, chat.messages, chat.members, chat.mentionables, chat.proposals and sessions.room pinned to THIS channel; sessions.ask, proposals.get and users.me on the caller's floor; any other op or channel: 403 `code: FRAME_READ_UNDECLARED`), or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The command bar's host may name `podWide: true` (frame contract 39) on `find.things` or `search.records`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a cell that declares no reads reads nothing (403, `code: FRAME_READ_UNDECLARED`); a page that declares none is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, room, proposal, cell-version.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -61001,6 +62809,14 @@
                           "documentId": { "type": "string", "format": "uuid" }
                         },
                         "required": ["kind", "documentId"]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["room"] },
+                          "channelId": { "type": "string", "format": "uuid" }
+                        },
+                        "required": ["kind", "channelId"]
                       },
                       {
                         "type": "object",
