@@ -70,8 +70,20 @@ vi.mock("../presence/use-sensitive-actions", () => {
   };
 });
 vi.mock("next/link", () => ({
-  default: ({ children, href }: { children: unknown; href: string }) => (
-    <a href={href}>{children as never}</a>
+  default: ({
+    children,
+    href,
+    target,
+    rel,
+  }: {
+    children: unknown;
+    href: string;
+    target?: string;
+    rel?: string;
+  }) => (
+    <a href={href} target={target} rel={rel}>
+      {children as never}
+    </a>
   ),
 }));
 vi.mock("next/navigation", () => ({
