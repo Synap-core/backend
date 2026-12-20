@@ -122,8 +122,6 @@ vi.mock("../reactors.js", async (importOriginal) => ({
   ],
 }));
 vi.mock("../side-effects.js", () => ({
-  // The real id (side-effects.ts): a logged message fact reaches this reactor alone.
-  SEARCH_INDEX_REACTOR_ID: "search-index",
   fanOutSideEffects: async (payload: any, skip: ReadonlySet<string>) => {
     // The context the reactors run in (the row's, never the request's).
     const ctx = await import("@synap/database");

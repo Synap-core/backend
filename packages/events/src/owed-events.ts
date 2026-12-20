@@ -121,16 +121,15 @@ import {
 import { randomUUID } from "node:crypto";
 import { OperationalEventTypes } from "./event-types.js";
 import { getReactors } from "./reactors.js";
-import {
-  fanOutSideEffects,
-  SEARCH_INDEX_REACTOR_ID,
-  type SideEffectPayload,
-} from "./side-effects.js";
+import { fanOutSideEffects, type SideEffectPayload } from "./side-effects.js";
 
 const logger = createLogger({ module: "owed-events" });
 
 /** The reactor that hands an event to the automation matcher. */
 export const AUTOMATION_MATCHER_REACTOR_ID = "automation-trigger-match";
+
+/** The reactor that indexes a subject for search (side-effects.ts). */
+export const SEARCH_INDEX_REACTOR_ID = "search-index";
 
 /** One fact a door owes. */
 export interface OwedFact {
@@ -519,6 +518,18 @@ export function messageFactSearchIndexing(row: EventOutboxRow): string | null {
 }
 
 /**
+ * What a delivery fans out: the fact itself, or for a logged message fact
+ * its message's search indexing ({@link messageIndexingSideEffect}).
+ */
+function owedFanOut(row: EventOutboxRow): SideEffectPayload {
+  const messageId =
+    row.payload.delivery === "log" ? messageFactSearchIndexing(row) : null;
+  return messageId
+    ? messageIndexingSideEffect(row, messageId)
+    : owedSideEffect(row);
+}
+
+/**
  * What the search-index reactor (and no other) is handed for a logged
  * message fact: the message's `channel_message` created, the subject the
  * user turn's fact and the edit and delete facts already index by. Its job
@@ -543,14 +554,21 @@ function messageIndexingSideEffect(
 }
 
 /**
- * The reactors a delivery skips: what an earlier attempt delivered, and in
- * shadow every reactor but the matcher (the older emit still reaches them).
+ * The reactors a delivery skips: what an earlier attempt delivered, in
+ * shadow every reactor but the matcher (the older emit still reaches them),
+ * and for a logged (message) fact every reactor but search indexing.
  */
 function skippedReactors(row: EventOutboxRow): Set<string> {
   const skip = new Set(row.delivered ?? []);
-  if (row.payload.delivery === "shadow") {
+  const only =
+    row.payload.delivery === "shadow"
+      ? AUTOMATION_MATCHER_REACTOR_ID
+      : row.payload.delivery === "log"
+        ? SEARCH_INDEX_REACTOR_ID
+        : null;
+  if (only) {
     for (const r of getReactors()) {
-      if (r.id !== AUTOMATION_MATCHER_REACTOR_ID) skip.add(r.id);
+      if (r.id !== only) skip.add(r.id);
     }
   }
   return skip;
@@ -643,30 +661,11 @@ export async function emitOwedEvent(
     }
   }
   // A logged fact: its ONE row is the whole delivery, no reactor (W-b),
-  // except a message fact's search indexing (see below).
-  if (p.delivery === "log") {
-    const messageId = messageFactSearchIndexing(row);
-    if (!messageId) {
-      return { eventId, delivered: row.delivered ?? [], complete: true };
-    }
-    const skip = new Set(row.delivered ?? []);
-    for (const r of getReactors()) {
-      if (r.id !== SEARCH_INDEX_REACTOR_ID) skip.add(r.id);
-    }
-    const r = await fanOutSideEffects(
-      messageIndexingSideEffect(row, messageId),
-      skip
-    );
-    const delivered = [...(row.delivered ?? []), ...r.delivered];
-    const failures = [
-      ...(r.queueDown ? ["queue unavailable"] : []),
-      ...r.failed,
-    ];
-    return failures.length
-      ? { eventId, delivered, complete: false, error: failures.join(", ") }
-      : { eventId, delivered, complete: true };
+  // except a message fact, which indexes its message (`owedFanOut`).
+  if (p.delivery === "log" && !messageFactSearchIndexing(row)) {
+    return { eventId, delivered: row.delivered ?? [], complete: true };
   }
-  const r = await fanOutSideEffects(owedSideEffect(row), skippedReactors(row));
+  const r = await fanOutSideEffects(owedFanOut(row), skippedReactors(row));
   const delivered = [...(row.delivered ?? []), ...r.delivered];
   const failures = [...(r.queueDown ? ["queue unavailable"] : []), ...r.failed];
   return failures.length
