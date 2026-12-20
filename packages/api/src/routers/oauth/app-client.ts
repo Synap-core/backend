@@ -44,7 +44,10 @@ import {
 
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
-import { isTrustedPodApp } from "../../services/pod-app-policy.js";
+import {
+  readPodAppPolicy,
+  trustHolds,
+} from "../../services/pod-app-policy.js";
 import { isSynapApp, oauthKeyInstanceId } from "./config.js";
 import type { AppGrantRequest, StoredClient } from "./store.js";
 
@@ -152,7 +155,10 @@ export async function currentDocumentSha256(
  */
 export async function podAppTrusted(clientId: string): Promise<boolean> {
   if (isSynapApp(clientId)) return false;
-  return isTrustedPodApp(clientId, await currentDocumentSha256(clientId));
+  const { trusted } = await readPodAppPolicy();
+  // Most apps are not trusted: skip the document read for them.
+  if (!trusted.some((t) => t.clientId === clientId)) return false;
+  return trustHolds(trusted, clientId, await currentDocumentSha256(clientId));
 }
 
 /**

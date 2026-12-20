@@ -51,6 +51,7 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   admins: new Set<string>(),
+  events: [] as Array<{ type: string; userId?: string }>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -64,6 +65,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   class RecordingEventRepository {
     constructor(_sql?: unknown) {}
     async append(event: unknown) {
+      h.events.push(event as { type: string });
       return event;
     }
   }
@@ -1351,11 +1353,7 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     await expect(
       caller(ADMIN).adminUntrustApp({ clientId: TRUSTED })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    const types = (
-      await q<{ type: string }>(
-        `select type from events where type like 'pod_app.%' order by timestamp`
-      )
-    ).map((e) => e.type);
+    const types = h.events.map((e) => e.type);
     expect(types).toContain("pod_app.trusted");
     expect(types).toContain("pod_app.untrusted");
   });
