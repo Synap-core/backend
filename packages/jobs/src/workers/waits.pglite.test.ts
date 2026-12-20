@@ -272,7 +272,11 @@ async function deliver(t: AnyTransitionPayload): Promise<void> {
  * order. Returns what each ONE-WAIT job decided (a fan-out's or a tick's own
  * count is not an outcome).
  */
-async function drain(now = new Date()): Promise<string[]> {
+async function drain(
+  now = new Date(),
+  /** Only this subject's Waits' outcomes are returned (every job still runs). */
+  onlySubject?: string
+): Promise<string[]> {
   const out: string[] = [];
   for (let i = 0; i < 500; i++) {
     // A job delayed to a date still ahead is not run yet (a real queue holds it).
@@ -289,12 +293,30 @@ async function drain(now = new Date()): Promise<string[]> {
     if (next < 0) return out;
     const [job] = h.sent.splice(next, 1);
     const r = await handleWaits(job!.data as WaitsJobData, now);
-    if (typeof r === "string") out.push(r);
+    if (typeof r !== "string") continue;
+    if (onlySubject) {
+      const waitId = (job!.data as WaitsJobData).waitId;
+      const row = waitId
+        ? (
+            await q<{ subject_id: string }>(
+              `select subject_id from waits where id = $1`,
+              [waitId]
+            )
+          ).rows[0]
+        : undefined;
+      if (row?.subject_id !== onlySubject) continue;
+    }
+    out.push(r);
   }
   throw new Error("drain: the Waits queue never emptied");
 }
 
-/** A tick time whose minute is not the safety net's (a test reads one path). */
+/**
+ * The sweeper now sweeps on EVERY tick (step 7), so a tick also judges the
+ * Waits earlier cases left waiting in this shared database: a test that reads
+ * ONE Wait's outcome asks `drain(now, subject)`. (This keeps a time off the
+ * old sweep minute; harmless now.)
+ */
 function offSweep(d: Date): Date {
   if (d.getUTCMinutes() % 10 === WAITS_SWEEP_MINUTE) {
     d.setUTCMinutes(d.getUTCMinutes() + 1);
@@ -653,10 +675,10 @@ describe("each ref kind fires its Wait through the effect's door", () => {
 
     const now = offSweep(new Date());
     await handleWaits({}, now);
-    expect(await drain(now)).toEqual([]);
+    expect(await drain(now, waiter)).toEqual([]);
     const later = offSweep(new Date(Date.now() + 2 * DAY));
     await handleWaits({}, later);
-    expect(await drain(later)).toEqual(["fired"]);
+    expect(await drain(later, waiter)).toEqual(["fired"]);
     expect(await statusOf(waiter)).toBe("active");
     expect((await movesOf(waiter)).at(-1)!.reason).toBe(
       `Its hold ran until ${new Date(due).toISOString()}.`
@@ -672,12 +694,12 @@ describe("a date hold is ONE wait (hold-resume's duplicate run is retired)", () 
     expect(await drain()).toEqual(["waiting"]);
     const later = new Date(Date.now() + 2 * DAY);
     await handleWaits({}, later);
-    expect(await drain(later)).toEqual(["fired"]);
+    expect(await drain(later, waiter)).toEqual(["fired"]);
     expect(await statusOf(waiter)).toBe("active");
     // What the sweeper sends hold-resume: nothing left to do.
     expect((await handleHoldResume({ waitless: true }, later)).resumed).toBe(0);
     await handleWaits({}, later);
-    expect(await drain(later)).toEqual([]);
+    expect(await drain(later, waiter)).toEqual([]);
     expect(
       (await movesOf(waiter)).filter((m) => m.from === "paused")
     ).toHaveLength(1);
@@ -856,7 +878,7 @@ describe("the guards", () => {
     );
     const later = offSweep(new Date(Date.now() + 2 * DAY));
     await handleWaits({}, later);
-    expect(await drain(later)).toEqual(["fired"]);
+    expect(await drain(later, waiter)).toEqual(["fired"]);
     const review = await reviewWaitOf(waiter);
     expect(review).toMatchObject({ state: "fired" });
     expect(await waitEvents(review!.id)).toEqual([
@@ -974,7 +996,7 @@ describe("the dual-run with hold-resume", () => {
     const later = offSweep(new Date(Date.now() + 2 * DAY));
     expect((await handleHoldResume({}, later)).resumed).toBeGreaterThan(0);
     await handleWaits({}, later);
-    expect(await drain(later)).toEqual(["superseded"]);
+    expect(await drain(later, waiter)).toEqual(["superseded"]);
     expect(
       (await movesOf(waiter)).filter((m) => m.from === "paused")
     ).toHaveLength(1);
