@@ -110,6 +110,11 @@ export class GrantRepository {
     }
     for (const input of inputs) assertPermissions(input.permissions);
     const personHeld = await this.personPrincipals(inputs);
+    const stored = inputs.map((input) =>
+      input.clientId == null && personHeld.has(input.principalUserId)
+        ? withoutAlwaysAsks(input.permissions)
+        : input.permissions
+    );
     const pinned = inputs.map((input) => ({
       workspaceIds: pinning("workspaceIds", input.workspaceIds),
       projectIds: pinning("projectIds", input.projectIds),
@@ -127,15 +132,7 @@ export class GrantRepository {
             apiKeyId: input.apiKeyId,
             principalUserId: input.principalUserId,
             onBehalfOf: input.onBehalfOf,
-            permissions: [
-              ...new Set(
-                (input.clientId == null &&
-                personHeld.has(input.principalUserId)
-                  ? withoutAlwaysAsks(input.permissions)
-                  : input.permissions
-                ).map((p) => p.trim())
-              ),
-            ],
+            permissions: [...new Set(stored[i]!.map((p) => p.trim()))],
             ...pinned[i],
             expiresAt: input.expiresAt,
             label: input.label ?? null,
