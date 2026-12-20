@@ -1183,6 +1183,14 @@ describe("one limit per AI (founder decision 5): on a folded pod, Allow widens O
         )
       )?.heldByCapabilities
     ).not.toContain(chooser.agent);
+    // …and is judged: a later key is not judged again against its old list.
+    expect(
+      (
+        await readAgentLimitFold(
+          h.db as Parameters<typeof readAgentLimitFold>[0]
+        )
+      )?.judged
+    ).toContain(chooser.agent);
     // Its row leaves needs-you.
     expect(
       (
