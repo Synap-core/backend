@@ -72421,6 +72421,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
+		sheetTarget: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				clientId: string;
+			};
+			meta: object;
+			output: {
+				trusted: false;
+			} | {
+				redirectUris: string[];
+				trusted: true;
+			};
+		}>;
 		source: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				proposalId: string;
