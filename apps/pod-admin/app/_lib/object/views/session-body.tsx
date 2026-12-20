@@ -23,7 +23,8 @@
  *     (revert-then-rerun) stays in the app.
  *   • Revert — undo what this session applied. Secondary: in the danger zone.
  * A door asking for the session's room (`?view=room`, `objectDoorExit`)
- * opens its room beside the session on arrival (`useOpenBesideOnArrival`).
+ * opens its room beside the session on arrival (`RoomSection`'s
+ * `openOnArrival`, `useOpenBesideOnArrival`).
  *
  * Layout A (founder, 2026-10-28): the body at a document's width with a rail
  * beside it, in both frames (`ObjectPage`'s `rail`). The main column, top →
@@ -267,12 +268,6 @@ export function SessionBody({
   const channel = trpc.chat.getChannel.useQuery(
     { channelId: channelId ?? "", includeContext: false },
     { enabled: !!channelId, retry: false }
-  );
-  useOpenBesideOnArrival(
-    openRoom,
-    "channel",
-    channelId,
-    channelId ? objectPage("channel", channelId) : null
   );
   // A revert changes the session, the lists it sits in and what the pod says
   // needs attention.
@@ -785,6 +780,7 @@ export function SessionBody({
           room={room}
           name={channel.data?.channel.title?.trim() || null}
           onRetry={() => void query.refetch()}
+          openOnArrival={openRoom}
         />
         {[...moves.errors, rerunPreview.error, rerun.error, revert.error].map(
           (err, i) =>
@@ -1128,15 +1124,20 @@ export function RoomSection({
   room,
   name,
   onRetry,
+  openOnArrival = false,
 }: {
   room: SessionRoom;
   name: string | null;
   onRetry: () => void;
+  /** The page was asked for its room (`?view=room`): open it on arrival. */
+  openOnArrival?: boolean;
 }) {
   const openBesideFirst = useOpenBesideFirst();
-  if (room.state === "none") return null;
-  const channelId = room.channelId;
+  const channelId = room.state === "none" ? null : room.channelId;
   const href = channelId ? objectPage("channel", channelId) : null;
+  // Asked for on arrival: beside first, as the "Open room" door below.
+  useOpenBesideOnArrival(openOnArrival, "channel", channelId, href);
+  if (room.state === "none") return null;
   const RoomIcon = kindIcon("channel");
   const label = name ?? resolveObjectNoun("channel");
   // Side panel first: beside the session, else its page.
