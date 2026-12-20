@@ -14,7 +14,7 @@ const SOURCE = readFileSync(join(__dirname, "..", "github-pass.ts"), "utf8");
 function thrownCodes(source: string): string[] {
   const codes = new Set<string>();
   for (const m of source.matchAll(
-    /new GithubPassError\(\s*[0-9]+\s*,\s*"([A-Z][A-Z0-9_]+)"/g
+    /new GithubPassError\(\s*[^,"]+?,\s*"([A-Z][A-Z0-9_]+)"/g
   )) {
     codes.add(m[1]!);
   }
