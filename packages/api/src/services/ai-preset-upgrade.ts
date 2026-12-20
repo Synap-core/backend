@@ -8,33 +8,22 @@
  * only ever narrows.
  *
  * This moves ONLY what is still an untouched EARLIER default (any version
- * before the current one, `previousAiPresets`), and ONLY for an AGENT
- * principal (`users.user_type = 'agent'`, not an app's own agent):
+ * before the current one, `previousAiPresets`):
  *   - an agent whose capabilities are, as a SET, exactly an earlier preset;
- *   - a key HELD BY such an agent (a computer's key, or an agent key's
- *     `agentKeyGrantPermissions` copy) whose ONE live grant has, as a set,
- *     exactly an earlier preset. Its place (spaces, projects, objects) is
- *     kept as it is: only the permissions move, so "Normal in Sales" stays
- *     Normal in Sales instead of reading as a custom list.
- * A list a person edited, a key with several grants: none equals the previous
- * default, so none moves. A grant moves through the append-only door
- * (`GrantRepository.attachMany`: the old row revoked, the new one written
- * with the same holder, place, end, label, client and role), and every
- * holder that moved is then re-clipped (`clipHostedAgentGrants`, after ALL
- * moves so a computer and the agents it hosts move in any order): an agent
- * never exceeds its computer.
- *
- * WHY AGENTS ONLY (review of #2225, founder rule "never widen anyone
- * silently"): the latest widening adds the connect, share and member acts
- * (`AI_PRESET_ALWAYS_ASKS`). What makes those ASK is a governance floor, and
- * governance's floors judge an AGENT principal only: a person's own key, or
- * a key acting as a person, takes the person's path and would RUN them. So a
- * key whose holder is a person keeps exactly what it had, even when its list
- * equals an earlier AI preset (a key made from "AI — read & propose").
+ *   - a key whose ONE live grant has, as a set, exactly an earlier preset
+ *     (a computer key's copy, or an agent key's `agentKeyGrantPermissions`
+ *     of it) and no space, project or object limit.
+ * A list a person edited, a key they narrowed to a place, a key with several
+ * grants, an app's key: none equals the previous default, so none moves. A
+ * grant moves through the append-only door (`GrantRepository.attachMany`:
+ * the old row revoked, the new one written with the same holder, end,
+ * label, client and role), and every holder that moved is then re-clipped
+ * (`clipHostedAgentGrants`, after ALL moves so a computer and the agents it
+ * hosts move in any order): an agent never exceeds its computer.
  *
  * An app's own agent user (`notAnAppAgent`) is never an AI on the preset: its
- * reach is what its app declared, governed on the app's page, so neither its
- * list nor its keys move even when they happen to equal the previous preset.
+ * reach is what its app declared, governed on the app's page, so its list
+ * never moves even when it happens to equal the previous preset.
  *
  * No marker: a moved row no longer equals the previous preset, so a second
  * pass finds nothing (idempotent by construction, never a stamp it did not
@@ -76,19 +65,18 @@ export function previousAiPresets(): string[][] {
 }
 
 /**
- * A grant whose place reads (the one parse, `spacesOfScopeRows`): anywhere,
- * some spaces, projects or objects. A malformed place (an empty space list)
+ * A grant with no space, project or object limit (the one parse,
+ * `spacesOfScopeRows`: "anywhere"). A malformed list (an empty space list)
  * is not untouched: it stays as it is.
  */
-function placeReads(row: {
+function unlimited(row: {
   permissions: readonly string[];
   workspaceIds: readonly string[] | null;
   projectIds: readonly string[] | null;
   entityIds: readonly string[] | null;
 }): boolean {
   try {
-    spacesOfScopeRows(row);
-    return true;
+    return spacesOfScopeRows(row) === "anywhere";
   } catch {
     return false;
   }
@@ -151,14 +139,10 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
     if (row.expiresAt !== null && row.expiresAt.getTime() <= now) continue;
     byKey.set(row.apiKeyId, [...(byKey.get(row.apiKeyId) ?? []), row]);
   }
-  // The keys that may move: held by an agent the preset governs (the same
-  // set as above). A person's key, an app's key: never.
-  const agentPrincipals = new Set(agentRows.map((r) => r.id));
   for (const [apiKeyId, rows] of byKey) {
     if (rows.length !== 1) continue;
     const row = rows[0]!;
-    if (!agentPrincipals.has(row.principalUserId)) continue;
-    if (!placeReads(row)) continue;
+    if (!unlimited(row)) continue;
     const next = isEarlier(row.permissions, previous)
       ? current
       : isEarlier(row.permissions, previousKey)
@@ -171,9 +155,9 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
         principalUserId: row.principalUserId,
         onBehalfOf: row.onBehalfOf,
         permissions: next,
-        workspaceIds: row.workspaceIds,
-        projectIds: row.projectIds,
-        entityIds: row.entityIds,
+        workspaceIds: null,
+        projectIds: null,
+        entityIds: null,
         expiresAt: row.expiresAt,
         label: row.label,
         clientId: row.clientId,

@@ -383,7 +383,7 @@ export const GRANT_PRESETS: readonly GrantRole[] = [
     id: AI_READ_PROPOSE_ROLE_ID,
     name: "AI — read & propose",
     description:
-      "Reads everything and creates or changes records, documents, sessions, links, views and kinds; runs playbooks and may reject a proposal. May store a credential it already holds, never read one. Archives, deletes with Undo and makes spaces like you would; never purges, never approves, and holds no keys or space settings; an AI on it asks you before it shares, changes members or connects an account. Your pod's mode decides which of its other writes ask you first.",
+      "Reads everything and creates or changes records, documents, sessions, links, views and kinds; runs playbooks and may reject a proposal. May store a credential it already holds, never read one. Archives, deletes with Undo and makes spaces like you would; never purges, never approves, and has no keys, sharing or space settings. Your pod's mode decides which of its writes ask you first.",
     grant: { permissions: AI_READ_PROPOSE_PERMISSIONS },
   },
   {
@@ -520,15 +520,7 @@ export function matchGrantRole(
   };
   // A person's key made from a role that holds acts that always ask holds
   // the role without them (`withoutAlwaysAsks`): it is still that role.
-  return (
-    roles.find((r) => same(r.grant.permissions)) ??
-    roles.find(
-      (r) =>
-        withoutAlwaysAsks(r.grant.permissions).length <
-          r.grant.permissions.length &&
-        same(withoutAlwaysAsks(r.grant.permissions))
-    )
-  );
+  return roles.find((r) => same(r.grant.permissions));
 }
 
 /** The `grantRoles.create` / `.update` input (`id` added for an update). */

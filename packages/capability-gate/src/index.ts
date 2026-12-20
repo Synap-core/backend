@@ -48,7 +48,6 @@ import {
   ne,
   drizzleSql,
   getRequestGrant,
-  isFullAccessGrant,
 } from "@synap/database";
 import {
   resolveCeiling,
@@ -527,21 +526,6 @@ async function decideCapabilityExecution(
     return buildProposeDecision(input, UNTRUSTED_VIEW);
   }
 
-  // ── 0.76 LIMITED KEY INSTALL FLOOR (review of #2225) — an install from the
-  //        marketplace asked for through a LIMITED key (a grant that is not
-  //        the unbounded `*`) ALWAYS files a proposal, whoever holds the key:
-  //        an agent's already does (no agent runs past the approval rows),
-  //        and a person's or an app's limited key would otherwise meet the
-  //        owner bypass below and install as the person. Installing grows the
-  //        pod with code and kinds: the person confirms it. It precedes the
-  //        owner bypass on purpose. The person's own session and full-access
-  //        key are untouched. Tighten-only.
-  if (verbName === MARKET_INSTALL_VERB && !input.agentUserId) {
-    const grant = getRequestGrant();
-    if (grant && !isFullAccessGrant(grant))
-      return buildProposeDecision(input, LIMITED_KEY_INSTALL);
-  }
-
   // ── READ-ONLY short-circuit — mirrors execute-provider-verb's
   //    `isReadMethod → alreadyApproved:true`. A read is not a mutation: once it
   //    clears the APPROVAL gate above, it never needs an approval row and never proposes.
@@ -696,12 +680,6 @@ async function outwardRunMustPropose(
 
 /** `proposals.governance_reason` of a run the pod file floor proposed. */
 export const POD_FILE_OUTWARD = "POD_FILE_OUTWARD";
-
-/** The marketplace install verb (`market.install`, a builtin). */
-const MARKET_INSTALL_VERB = "market.install";
-
-/** `proposals.governance_reason` of an install a limited key asked for. */
-export const LIMITED_KEY_INSTALL = "LIMITED_KEY_INSTALL";
 
 /** `proposals.governance_reason` of a run an untrusted framed view asked for. */
 export const UNTRUSTED_VIEW = "UNTRUSTED_VIEW";
