@@ -397,7 +397,6 @@ describe("consoleRedirects", () => {
       ["/governance", null, "/permissions", false],
       ["/pod", null, "/status", false],
       ["/sessions/:id", null, "/open/session/:id", false],
-      ["/sessions", null, "/home", false],
       ["/runs", null, "/home", false],
     ]);
   });
@@ -410,7 +409,9 @@ describe("consoleRedirects", () => {
       (r) => r.source === "/sessions" && r.has?.[0]?.key === "focus"
     );
     // The capture is what fills `:id`: a value outside `/open`'s id charset
-    // falls through to the bare rule (Home), never into a broken `/open` URL.
+    // falls through to the `/sessions` page, which has no `root` and sends it Home
+    // (no bare `/sessions` redirect: it would hide `?root=`), never into a broken
+    // `/open` URL.
     const capture = new RegExp(`^${focus?.has?.[0]?.value}$`);
     expect(capture.exec("4f1c-aa_9")?.groups?.id).toBe("4f1c-aa_9");
     expect(capture.exec("a/b")).toBeNull();
