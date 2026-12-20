@@ -25319,8 +25319,6 @@ export interface UpdateEntitiesResult {
 	batchId: string;
 	/** Present on a dry run: nothing was written. */
 	validated?: true;
-	/** Present when this answer is the receipt of an earlier identical call. */
-	replayed?: true;
 	/** Every item in request order, with the verdict it got (and why, when not executed). */
 	items: Array<{
 		id: string;
@@ -25450,38 +25448,21 @@ export interface AskCost {
 	perAgentPerDayCap: number;
 }
 /**
- * Acknowledgment integrity for the single-write MCP doors (C1).
+ * Acknowledgment integrity for the write doors: the shared pieces.
  *
- * THE BUG CLASS THIS CLOSES: a write LANDS on the server, but the CLIENT perceives
- * a failure (a dropped connection, a timeout, a torn response). The agent, seeing
- * "failure", RE-EMITS the same call — and a second row is written. Graph-capture
- * already closed this with a content-hash idempotency key
- * (`pending-capture-dedup.ts` `computeCaptureGraphIdempotencyKey`), and the
- * proposal SSOT hash-dedups identical AGENT proposals. But the single-write doors
- * (`post_message`, `remember_fact`, `create_document`, direct `run_capability`)
- * still duplicated on the AUTO-APPROVED / operator DIRECT-WRITE path — no proposal,
- * so no SSOT dedup — and no door told the caller "this was a replay, here's the
- * prior id" so it could stop retrying.
+ * A retried write is held by the ONE write wrapper (`routers/mcp/write-receipt.ts`,
+ * `routers/hub-protocol/_middleware/guarded-write.ts`,
+ * `services/write-receipts/write-requests.ts`; plan 7684aee5 A): the per-door
+ * lookups (remember_fact, create_document, create_entity, post_message's content
+ * window, the capture text key, `entities.updateMany`) are retired (PR 4).
+ * What stays here: (1) a canonical, order-independent content-hash derivation
+ * (the key stamped on a document or proposal, `computeWriteContentHash`),
+ * (2) the `WriteAckState` contract a door stamps on its receipt, and (3) the
+ * deterministic id an explicit key derives. The key is NEVER derived from a
+ * random id or a timestamp (a retry would mint a new one).
  *
- * This module is the shared half: (1) a canonical, order-independent content-hash
- * derivation — the SAME idiom as `computeCaptureGraphIdempotencyKey`, generalized
- * so every door folds every content field the same way; (2) the `WriteAckState`
- * contract each door stamps on its receipt so the client can tell `applied` from
- * `proposed` from `duplicate-ignored`. The STORAGE/lookup is per-door (each door
- * already has a queryable surface — the message row, the fact row, the document
- * row / proposal, all owner-floored) and lives in the door itself.
- *
- * TWO WRITES CAN'T COLLIDE: `computeWriteContentHash` folds every content-bearing
- * field through the recursive key-sort, so any difference in any field changes the
- * digest → a different key → a separate write. A byte-identical re-submit
- * reproduces the SAME key → the door's lookup returns the prior row instead of
- * writing again. The key is NEVER derived from a random id or a timestamp (a retry
- * would mint a new one → not idempotent) — that is the whole point.
- *
- * BEST-EFFORT: every door wraps its idempotency lookup so a lookup hiccup DEGRADES
- * to a normal write — it must never block a real write. Idempotency is orthogonal
- * to governance: a governed write still proposes; this is about the re-submit, not
- * about the approval.
+ * NEVER bind a JS Date into a DB predicate on the pod: postgres.js 3.4.8 crashes
+ * on it on the pod image; compute a cutoff in-DB (`now() - interval`).
  */
 /**
  * The client-vs-server truth of a write, stamped on every single-write door's
@@ -42352,6 +42333,41 @@ export interface MarketSetupNeed {
 	provider: string;
 	who: "admin";
 }
+/**
+ * The whole install plan of a package, checked BEFORE anything is written.
+ *
+ * A pack's dependencies install one after another, and a template install is
+ * not atomic: a later part that failed (a takeover refused, a definition that
+ * does not verify, a kind that conflicts) left the earlier ones written, and a
+ * failed one could leave an empty space. There is no uninstall, so the answer
+ * is check-then-apply, not rollback: `planPackInstall` walks the dependency
+ * graph in the order the resolver installs it, runs for every member the checks
+ * its real install would run, and `assertPackInstallPlan` refuses with one
+ * error naming EVERY failing member when any would fail.
+ *
+ * Writes nothing. Mirrors `package-dependency-resolver.ts` decision for
+ * decision (official first, then the package's own source; a `require` left
+ * absent is fatal only for a package from an added source), and reads the same
+ * lookups. Not checked here: a check that depends on what an EARLIER member
+ * writes (two members declaring the same new kind), which only the apply sees.
+ *
+ * Checked per member installed from an added source (it goes through
+ * `applyMarketInstall`): the listing, its definition fetch and digest, the
+ * trust decision, `assertNoTakeover` (names, capability keys, the pod-wide
+ * kind guard), the kind resolution (`resolveDependencyProfiles`) and the
+ * workspace pre-check `/packages/preflight` runs. A member from Synap's own
+ * catalog is checked for presence and resolution only: its definition is
+ * Synap's, and the create door still validates it.
+ */
+export type PlanAction = "absent" | "compose" | "found" | "install";
+/** One member of an install plan, in install order (dependencies first). */
+export interface PlanMember {
+	slug: string;
+	kind: string;
+	action: PlanAction;
+	/** `synap` for the official catalog, else the added source's id. */
+	source: string;
+}
 /** Where a source stands, in one token the console can draw. */
 export type MarketplaceSourceState = "bad_signature" | "expired" | "invalid" | "key_changed" | "off" | "ok" | "pending" | "unreachable";
 export interface MarketplaceSource {
@@ -42397,6 +42413,8 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 	blockers: string[];
 	/** Template only: the write-free workspace plan (profiles, links, views). */
 	report: WorkspacePreflightReport | null;
+	/** Template only: the install order, each part and what it would do. */
+	plan: PlanMember[];
 	/** What the package brings: code, network reach, connectors. */
 	risks: MarketRisks;
 	/** The extra confirms the install will ask for (a trusted source only). */
@@ -53477,7 +53495,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				ackState?: undefined;
 				deduplicated: boolean;
 				entity: {
 					checksum: string | null;
@@ -53512,7 +53529,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				message: string;
 				status: string;
 			} | {
-				ackState?: undefined;
 				contentDropped: boolean;
 				deduplicated: boolean;
 				entity: {
@@ -53568,49 +53584,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				status: string;
 			} | {
-				ackState: "duplicate-ignored";
-				deduplicated?: undefined;
-				entity: {
-					checksum: string | null;
-					createdAt: Date;
-					deletedAt: Date | null;
-					documentId: string | null;
-					facetSlugs?: string[] | undefined;
-					facets?: {
-						facetId: string;
-						properties: Record<string, unknown>;
-						slug: string;
-						status: string | null;
-					}[] | undefined;
-					filePath: string | null;
-					fileSize: number | null;
-					fileType: string | null;
-					fileUrl: string | null;
-					id: string;
-					preview: string | null;
-					profileId: string | null;
-					properties: Record<string, unknown>;
-					systemData?: Record<string, unknown> | undefined;
-					title: string | null;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					version: number;
-					workspaceId: string | null;
-				} | null;
-				facets: {
-					error?: string;
-					facetId?: string;
-					outcome: string;
-					proposalId?: string;
-					slug: string;
-					status: string;
-				}[];
-				id: string;
-				message: string;
-				status: string;
-			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				deferred?: true | undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
@@ -53634,7 +53607,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 				workspaceId: string | null;
 			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				deferred?: true | undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
@@ -53658,7 +53630,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 				workspaceId: string | null;
 			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
 				entity: {
@@ -53703,7 +53674,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 				unmodeled?: any;
 			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
 				entity: {

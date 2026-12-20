@@ -377,7 +377,11 @@ const sourceInstallChain = new AsyncLocalStorage<ReadonlySet<string>>();
 export const insideSourceInstall = (): boolean =>
   sourceInstallChain.getStore() !== undefined;
 
-export type DependencyCatalogKind = "template" | "skill" | "cell" | "capability";
+export type DependencyCatalogKind =
+  | "template"
+  | "skill"
+  | "cell"
+  | "capability";
 
 export const catalogKindOf = (
   kind: PackageDependencyKind
