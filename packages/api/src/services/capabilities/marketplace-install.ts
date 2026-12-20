@@ -76,7 +76,6 @@ import {
   inArray,
   drizzleSql,
   getWorkspaceMembership,
-  normalizeEnumOptions,
   automations as automationsTable,
 } from "@synap/database";
 import {
@@ -1091,7 +1090,7 @@ async function assertNoTakeover(
 
   if (kind === "template") {
     await assertNoNamedClash(source, definition, target);
-    await assertNoPodWideKindChange(source, definition, target);
+    await assertNoPodWideKindChange(source, definition);
   }
 }
 
@@ -1229,72 +1228,34 @@ async function assertNoNamedClash(
   }
 }
 
-/**
- * The options of one field, as a comparable string: the same keys with the same
- * categories, in any order. Labels and tones are not part of it — they do not
- * change what a value means for another space. Empty when there are none.
- */
-function optionsSignature(...candidates: unknown[]): string {
-  for (const c of candidates) {
-    const options = normalizeEnumOptions(c);
-    if (options) {
-      return options
-        .map((o) => `${o.key}\u0000${o.category ?? ""}`)
-        .sort()
-        .join("\u0001");
-    }
-  }
-  return "";
-}
-
-/**
- * See `assertNoTakeover`: a template may not change a pod-wide kind. Two things
- * are let through, because neither changes the kind for anyone else:
- * - options identical to what the pod already has for the field (the same keys
- *   and categories, in any order) — an overlay may restate them;
- * - a kind this same package (same source + slug) created earlier, which is its
- *   own upgrade. A template-created kind is owned by the space it came from
- *   (`profiles.owner_id`), and that space carries the package's stamp
- *   (`workspaces.package_slug`).
- */
+/** See `assertNoTakeover`: a template may not change a pod-wide kind. */
 async function assertNoPodWideKindChange(
   source: CatalogSource,
-  definition: Record<string, unknown>,
-  target: { packageSlug: string }
+  definition: Record<string, unknown>
 ): Promise<void> {
   const withLifecycle = new Set<string>();
-  /** kind slug → field slug → the options this template declares for it. */
-  const withOptions = new Map<string, Map<string, string>>();
+  const withOptions = new Map<string, string[]>();
   for (const p of bagsOf(definition.profiles)) {
     const slug = textOf(p.slug);
     if (!slug) continue;
     if (p.lifecycle) withLifecycle.add(slug);
-    const declared = new Map<string, string>();
-    for (const f of bagsOf(p.properties)) {
-      const fieldSlug = textOf(f.slug);
-      const signature = optionsSignature(f.enumOptions, f.enumValues);
-      if (fieldSlug && signature) declared.set(fieldSlug, signature);
-    }
-    for (const f of bagsOf(p.propertyDefs)) {
-      const fieldSlug = textOf(f.slug);
-      const constraints = bagOf(f.constraints);
-      const signature = optionsSignature(
-        constraints?.enumOptions,
-        constraints?.enum
-      );
-      if (fieldSlug && signature) declared.set(fieldSlug, signature);
-    }
-    if (declared.size > 0) withOptions.set(slug, declared);
+    const fields = [
+      ...bagsOf(p.properties).filter(
+        (f) =>
+          (Array.isArray(f.enumValues) && f.enumValues.length > 0) ||
+          (Array.isArray(f.enumOptions) && f.enumOptions.length > 0)
+      ),
+      ...bagsOf(p.propertyDefs).filter((f) => {
+        const options = bagOf(f.constraints)?.enum;
+        return Array.isArray(options) && options.length > 0;
+      }),
+    ].flatMap((f) => textOf(f.slug) ?? []);
+    if (fields.length > 0) withOptions.set(slug, fields);
   }
   const slugs = [...new Set([...withLifecycle, ...withOptions.keys()])];
   if (slugs.length === 0) return;
   const podWide = await db
-    .select({
-      id: profiles.id,
-      slug: profiles.slug,
-      ownerKind: profiles.ownerKind,
-      ownerId: profiles.ownerId,
-    })
+    .select({ id: profiles.id, slug: profiles.slug })
     .from(profiles)
     .where(
       and(
@@ -1304,14 +1265,6 @@ async function assertNoPodWideKindChange(
     )
     .limit(slugs.length);
   for (const shared of podWide) {
-    if (shared.ownerKind === "workspace" && shared.ownerId) {
-      const [owner] = await db
-        .select({ packageSlug: workspaces.packageSlug })
-        .from(workspaces)
-        .where(eq(workspaces.id, shared.ownerId))
-        .limit(1);
-      if (owner?.packageSlug === target.packageSlug) continue;
-    }
     if (withLifecycle.has(shared.slug)) {
       refuseTakeover(
         source,
@@ -1320,24 +1273,20 @@ async function assertNoPodWideKindChange(
         "every space on this pod shares"
       );
     }
-    const declared = withOptions.get(shared.slug);
-    if (!declared?.size) continue;
-    const existing = await db
-      .select({ slug: propertyDefs.slug, constraints: propertyDefs.constraints })
+    const fields = withOptions.get(shared.slug);
+    if (!fields?.length) continue;
+    const [field] = await db
+      .select({ slug: propertyDefs.slug })
       .from(propertyDefs)
       .where(
         and(
           eq(propertyDefs.profileId, shared.id),
           isNull(propertyDefs.workspaceId),
-          inArray(propertyDefs.slug, [...declared.keys()])
+          inArray(propertyDefs.slug, fields)
         )
-      );
-    for (const field of existing) {
-      const live = bagOf(field.constraints);
-      const same =
-        optionsSignature(live?.enumOptions, live?.enum) ===
-        declared.get(field.slug);
-      if (same) continue;
+      )
+      .limit(1);
+    if (field) {
       refuseTakeover(
         source,
         `new options for "${field.slug}" on the kind`,
