@@ -62,7 +62,7 @@ export function isWakeWorthySessionPostIntent(
  * addressed to it, so it never wakes.
  */
 export function isAnswerToTarget(
-  cause: Pick<SessionPostMeta, "from" | "to"> | null,
+  cause: Pick<SessionPostMeta, "from" | "to" | "intent"> | null,
   p: { fromSessionId: string | null; toSessionId: string }
 ): boolean {
   return (
