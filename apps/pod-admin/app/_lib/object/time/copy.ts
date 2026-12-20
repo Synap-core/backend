@@ -110,6 +110,13 @@ export const en = {
   "release.refused": "You can’t make a release of this document.",
   "release.failed": "The release couldn’t be made. Nothing was released.",
   "release.retry": "Try again",
+  // An agent's ask to release a version, drawn on the document as one line
+  // above the decision bar (the agent never releases; the person does).
+  "release.ask": "Release this version?",
+  "release.ask.draft": "Draft saved {when}",
+  "release.ask.label": "Label: {label}",
+  "release.ask.approve": "Release",
+  "release.ask.notNow": "Not now",
   // The document's release mark on its header.
   "badge.released": "Released: {n}",
   "badge.newer": "newer revisions",
@@ -241,6 +248,11 @@ export const fr: Catalog<typeof en> = {
   "release.failed":
     "La version n’a pas pu être publiée. Aucune version publiée n’a été créée.",
   "release.retry": "Réessayer",
+  "release.ask": "Publier cette version\u00a0?",
+  "release.ask.draft": "Brouillon enregistré {when}",
+  "release.ask.label": "Libellé\u00a0: {label}",
+  "release.ask.approve": "Publier",
+  "release.ask.notNow": "Pas maintenant",
   "badge.released": "Version publiée : {n}",
   "badge.newer": "révisions plus récentes",
   "badge.title": "Lire la version publiée {n}",

@@ -4,16 +4,22 @@
  * The bar ⌘K opens, as the one resolution picks it (`command-bar-slot.ts`):
  * a renderer cell in the warm overlay frame (`CommandBarFrame`, mounted
  * hidden as soon as the bar exists), else pod admin's own bar
- * (`SearchModal`). Pod admin's bar is also what opens while the cell is not
- * ready yet (⌘K never waits for a boot) and once it failed (a failed boot is
- * never an empty bar). Words handed to an opening (Home's pill) go to
- * whichever bar it shows: the cell as its show message's `query`, pod
- * admin's bar as `initialQuery`. The cell is also told pod admin's own pages
- * the viewer may open from this page (`useHostPages`, frame contract 41).
+ * (`SearchModal`). ⌘K never waits for a boot: while the cell starts (or the
+ * slot is still read) it opens at once the field drawn where the cell will
+ * be (`CommandBarStarting`, finding 8f1259ee), which keeps what is typed and
+ * hands it to the cell once ready, or to pod admin's bar if the start fails.
+ * Pod admin's bar is what opens once the cell failed to start (a failed boot
+ * is never an empty bar); when that bar closes, the cell is started again,
+ * warm, so the next ⌘K tries it again. Words handed to an opening (Home's
+ * pill) go to whichever bar it shows: the field and the cell as its show
+ * message's `query`, pod admin's bar as `initialQuery`. The cell is also
+ * told pod admin's own pages the viewer may open from this page
+ * (`useHostPages`, frame contract 41).
  */
 
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -32,6 +38,7 @@ import {
   COMMAND_BAR_SUBJECT,
   barForOpening,
   commandBarContextOf,
+  type CommandBarOpening,
   commandBarScopeOf,
   commandBarSlotOf,
   heldSlot,
@@ -41,6 +48,7 @@ import {
   CommandBarFrame,
   type CommandBarFrameState,
 } from "./command-bar-frame";
+import { CommandBarStarting } from "./command-bar-starting";
 import type { CommandBarSlotProps } from "./command-bar";
 import { useHostPages } from "./use-host-pages";
 
@@ -143,12 +151,33 @@ export function ResolvedCommandBar({
     [cellKey]
   );
 
-  // Which bar this opening shows, decided at ⌘K and kept until it closes.
-  const opening = useRef<"cell" | "builtin" | null>(null);
+  // What was typed in the field while the cell started (null: nothing, the
+  // opening's own words stand). It goes to whichever bar takes over.
+  const [typed, setTyped] = useState<string | null>(null);
+  const words = typed ?? initialQuery;
+
+  // When the bar closes: what was typed goes, and a failed start is retried
+  // (never while it is closed: a cell that never starts would boot in a
+  // loop), so the next ⌘K tries the cell again, warm.
+  const wasOpen = useRef(isOpen);
+  useEffect(() => {
+    const closed = wasOpen.current && !isOpen;
+    wasOpen.current = isOpen;
+    if (!closed) return;
+    setTyped(null);
+    if (cellKey !== null && frameState === "failed")
+      setFrame({ cellKey, state: "starting" });
+  }, [isOpen, cellKey, frameState]);
+
+  // Which bar this opening shows (`barForOpening`): the cell when ready, the
+  // field it starts with while it starts, else pod admin's bar.
+  const opening = useRef<CommandBarOpening | null>(null);
   opening.current = barForOpening({
     isOpen,
     cellReady: cellKey !== null && frameState === "ready",
-    cellFailed: cellKey === null || frameState === "failed",
+    // A slot still read is not a failure: the field holds the words meanwhile.
+    cellFailed:
+      slot.kind !== "loading" && (cellKey === null || frameState === "failed"),
     current: opening.current,
   });
   const shows = opening.current;
@@ -160,17 +189,24 @@ export function ResolvedCommandBar({
           key={cellKey}
           cellKey={cellKey}
           open={shows === "cell"}
-          query={initialQuery}
+          query={words}
           pages={pages}
           context={context}
           onClose={onClose}
           onState={onState}
         />
       )}
+      {shows === "starting" && (
+        <CommandBarStarting
+          words={words}
+          onWords={setTyped}
+          onClose={onClose}
+        />
+      )}
       <Builtin
         isOpen={shows === "builtin"}
         onClose={onClose}
-        initialQuery={initialQuery}
+        initialQuery={words}
       />
     </>
   );

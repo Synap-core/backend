@@ -275,6 +275,99 @@ describe("synap_update_session — blockers on a running session", () => {
     ]);
   });
 
+  it("round 2: an agent's removal says WHY — kept on the released row — and is gated as a write of its own session, not a link delete", async () => {
+    const work = await seedSession(USER);
+    const dropped = await seedSession(USER);
+    await call({ sessionId: work, addBlockedBySessionIds: [dropped] });
+    h.permCalls.length = 0;
+    const out = await call(
+      {
+        sessionId: work,
+        removeBlockedBySessionIds: [dropped],
+        removeBlockedByReason: "  Re-planned: the deploy moved  ",
+      },
+      AGENT
+    );
+    // A reason given: no no-reason warning.
+    expect(out.blockerRemovals).toEqual([
+      { blockerSessionId: dropped, status: "removed" },
+    ]);
+    const rows = await q<{
+      state: string;
+      release_reason: string | null;
+      released_by: string | null;
+    }>(
+      `select state, release_reason, released_by from links where link_type = 'blocked_by' and from_id = $1`,
+      [work]
+    );
+    expect(rows.rows).toEqual([
+      {
+        state: "released",
+        release_reason: "Re-planned: the deploy moved",
+        released_by: AGENT,
+      },
+    ]);
+    // Filed as link/delete, judged at every rung as a write of the WAITING
+    // session (the release cover): an agent holding no delete can re-plan.
+    // The real gate chain: services/links/__tests__/
+    // session-blocker-release-gate.pglite.test.ts.
+    expect(h.permCalls).toEqual([
+      expect.objectContaining({
+        subjectType: "link",
+        action: "delete",
+        agentUserId: AGENT,
+        releasesSessionBlocker: { sessionId: work, grantWorkspaceId: null },
+        // This agent is not on the session's roster: not its own, it asks.
+        forcePropose: true,
+        forcedForMemberReason: "RELEASES_BLOCKER_NOT_ITS_OWN",
+        data: expect.objectContaining({
+          reason: "Re-planned: the deploy moved",
+        }),
+      }),
+    ]);
+  });
+
+  it("the session-write cover is a RELEASE only: removing a `serves` edge (a hard delete) gets none", async () => {
+    const { governedRemoveDependencyLink } =
+      await import("../../../services/links/dependency-links.js");
+    const work = await seedSession(USER);
+    h.permCalls.length = 0;
+    await governedRemoveDependencyLink({
+      userId: USER,
+      agentUserId: AGENT,
+      edge: {
+        fromType: "session",
+        fromId: work,
+        toType: "track",
+        toId: randomUUID(),
+        linkType: "serves",
+      },
+      door: "test",
+    });
+    expect(h.permCalls).toHaveLength(1);
+    expect(h.permCalls[0]).toMatchObject({
+      subjectType: "link",
+      action: "delete",
+    });
+    expect(h.permCalls[0]).not.toHaveProperty("releasesSessionBlocker");
+    expect(h.permCalls[0]).not.toHaveProperty("grantNamedPermission");
+  });
+
+  it("removeBlockedByReason with nothing removed, or not text, is refused whole — NOTHING WAS CHANGED", async () => {
+    const work = await seedSession(USER);
+    const kept = await seedSession(USER);
+    await call({ sessionId: work, addBlockedBySessionIds: [kept] });
+    for (const args of [
+      { addBlockedBySessionIds: [], removeBlockedByReason: "why" },
+      { removeBlockedBySessionIds: [kept], removeBlockedByReason: 42 },
+    ]) {
+      const out = await call({ sessionId: work, ...args });
+      expect(String(out.error)).toContain("NOTHING WAS CHANGED");
+    }
+    expect(await blockersOf(work)).toEqual([kept]);
+    expect(h.updates).toHaveLength(0);
+  });
+
   it("re-plans onto a retry in ONE call: removes the dropped blocker and adds the new one", async () => {
     const work = await seedSession(USER);
     const dropped = await seedSession(USER);

@@ -8,7 +8,20 @@
  */
 
 import { createRoute, z } from "@hono/zod-openapi";
-import { db, workspaceMembers, eq, and } from "@synap/database";
+import { AskSchema } from "@synap-core/types/ask";
+import {
+  db,
+  workspaceMembers,
+  eq,
+  and,
+  getRequestGrant,
+} from "@synap/database";
+import {
+  CONNECT_SERVICE_REQUIRED,
+  connectAsksPerson,
+  connectNeedsPerson,
+  connectServiceOf,
+} from "../../../connectors/connect-needs-person.js";
 import {
   BrokerRefusalError,
   resolveBroker,
@@ -59,6 +72,34 @@ import {
   type HubHono,
   httpStatusForTrpcError,
 } from "./_shared.js";
+
+/**
+ * An agent's or a limited key's answer at the two connect doors: connecting
+ * is the person's act (contract: `connectors/connect-needs-person.ts`).
+ */
+const ConnectNeedsPersonSchema = z
+  .object({
+    status: z.literal("needs_person"),
+    provider: z.string(),
+    connectUrl: z.string().nullable(),
+    ask: AskSchema,
+    message: z.string(),
+  })
+  .openapi("ConnectorNeedsPerson");
+
+/**
+ * Does this request ask the person instead of starting a connection? The
+ * caller as the Hub auth door resolved it: an agent, the AI service, or a
+ * limited key. Read before anything else the doors do: nothing is minted,
+ * listed or reconciled for it.
+ */
+function asksPerson(c: { get: (k: string) => unknown }): boolean {
+  return connectAsksPerson({
+    agentUserId: (c.get("agentUserId") as string | undefined) ?? null,
+    keyType: (c.get("keyType") as string | undefined) ?? null,
+    grant: getRequestGrant() ?? null,
+  });
+}
 
 export function registerConnectorsRoutes(app: HubHono): void {
   // ── GET /connectors/providers ─────────────────────────────────────────────
@@ -341,6 +382,12 @@ export function registerConnectorsRoutes(app: HubHono): void {
   // user (global / entity / agent — the `authBinding` axis) are a documented
   // follow-up: they need matching execution-side resolution in brokerHandler, so
   // we don't half-wire a creation path the dispatcher can't resolve yet.
+  //
+  // AN AGENT OR A LIMITED KEY (permission wave, 19 Dec 2026) never starts a
+  // connection: it is answered `needs_person` with a pod-admin link and the
+  // provide-a-connection ask, and nothing is minted, listed or reconciled
+  // (contract: `connectors/connect-needs-person.ts`). A person's own
+  // credential keeps this door as described above.
   app.openapi(
     createRoute({
       method: "post",
@@ -373,7 +420,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
         ...trpcErrorResponses,
         200: {
           description:
-            "Connection status: connected | setup_required | provider_required | provider_unavailable",
+            "Connection status: connected | setup_required | provider_required | provider_unavailable | needs_person (an agent or a limited key: the person connects it, nothing was started)",
           content: {
             "application/json": {
               schema: z
@@ -383,6 +430,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
                     "setup_required",
                     "provider_required",
                     "provider_unavailable",
+                    "needs_person",
                   ]),
                   provider: z.string().optional(),
                   displayName: z.string().optional(),
@@ -403,6 +451,11 @@ export function registerConnectorsRoutes(app: HubHono): void {
                   connectionId: z.string().optional(),
                   redirectUrl: z.string().optional(),
                   sessionToken: z.string().optional(),
+                  // needs_person: where the person connects it in pod admin
+                  // (null when the pod has no public URL), and the
+                  // provide-a-connection ask to hand them.
+                  connectUrl: z.string().nullable().optional(),
+                  ask: AskSchema.optional(),
                   // Populated for provider_required: the pickable provider list.
                   providers: z
                     .array(
@@ -452,6 +505,11 @@ export function registerConnectorsRoutes(app: HubHono): void {
           { error: "Insufficient scope: hub-protocol.write required" },
           403
         );
+      }
+      if (asksPerson(c)) {
+        const service = connectServiceOf(c.req.valid("json").provider);
+        if (!service) return c.json(CONNECT_SERVICE_REQUIRED, 400);
+        return c.json(connectNeedsPerson(service), 200);
       }
       const resolvedBroker = await resolveBroker("nango");
       if (!resolvedBroker.ok) {
@@ -714,6 +772,8 @@ export function registerConnectorsRoutes(app: HubHono): void {
   );
 
   // ── POST /connectors/session ──────────────────────────────────────────────
+  // An agent or a limited key is answered `needs_person`, as at
+  // /connectors/connect: no OAuth session is minted for it.
   app.openapi(
     createRoute({
       method: "post",
@@ -746,15 +806,19 @@ export function registerConnectorsRoutes(app: HubHono): void {
       responses: {
         ...trpcErrorResponses,
         200: {
-          description: "Session URL",
+          description:
+            "Session URL; for an agent or a limited key, needs_person (the person connects it, nothing was started)",
           content: {
             "application/json": {
-              schema: z
-                .object({
-                  redirectUrl: z.string(),
-                  sessionToken: z.string(),
-                })
-                .openapi("ConnectorSessionResult"),
+              schema: z.union([
+                z
+                  .object({
+                    redirectUrl: z.string(),
+                    sessionToken: z.string(),
+                  })
+                  .openapi("ConnectorSessionResult"),
+                ConnectNeedsPersonSchema,
+              ]),
             },
           },
         },
@@ -774,6 +838,11 @@ export function registerConnectorsRoutes(app: HubHono): void {
           { error: "Insufficient scope: hub-protocol.write required" },
           403
         );
+      }
+      if (asksPerson(c)) {
+        const service = connectServiceOf(c.req.valid("json").providerId);
+        if (!service) return c.json(CONNECT_SERVICE_REQUIRED, 400);
+        return c.json(connectNeedsPerson(service), 200);
       }
       const resolvedBroker = await resolveBroker("nango");
       if (!resolvedBroker.ok) {

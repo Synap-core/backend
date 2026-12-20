@@ -7,7 +7,8 @@
  * A host forwards each `window.synap.query(op, params)` of a frame here with
  * the surface the frame draws (`{kind:"cell", typeKey}`,
  * `{kind:"document", id}`, `{kind:"draft", draftId}` for the caller's own
- * unsaved draft, `{kind:"board", documentId}`, `{kind:"proposal",
+ * unsaved draft, `{kind:"board", documentId}`, `{kind:"room", channelId}`
+ * for a pod app's room of one conversation, `{kind:"proposal",
  * proposalId}` for a pending cell proposal run in review, or
  * `{kind:"cell-version", cellId, version}` for a kept version of a cell,
  * previewed) and its lens (`workspaceId`, used for a cell or a draft; a
@@ -36,6 +37,9 @@ export const frameReadInput = z.object({
     // A pod app's board (`<SynapBoard>`): the whiteboard view on this
     // document, read as the caller, answering only the board's read set.
     z.object({ kind: z.literal("board"), documentId: z.string().uuid() }),
+    // A pod app's room: ONE conversation, read as the caller, answering only
+    // the room's read set (each channel read pinned to this channel).
+    z.object({ kind: z.literal("room"), channelId: z.string().uuid() }),
     // A cell someone proposed, run in review: only the reads its pending
     // `cell/define` proposal declares, as the caller, who may see it.
     z.object({ kind: z.literal("proposal"), proposalId: z.string().uuid() }),

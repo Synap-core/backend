@@ -862,6 +862,32 @@ describe("never the verbs over a change nothing draws", () => {
   });
 });
 
+/* Review round 2 (8a3cf0d7): pod admin never said when a waiting change
+   ends if nobody decides. Its one line says it, from the pod's end time. */
+describe("the change's one line says when it ends", () => {
+  it('an ending change: who, when, and "Ends <date> if nobody decides"', () => {
+    const p = {
+      ...ownerUpdate(ids.OLD, "Ada", 2),
+      fate: { kind: "until_decided", endsAt: "2026-12-29T10:00:00.000Z" },
+    };
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    const line = html.slice(html.indexOf("data-change-line"));
+    expect(line).toMatch(/data-change-ends="">Ends [^<]+ if nobody decides</);
+  });
+
+  it("one that waits with no end says none", () => {
+    const p = {
+      ...ownerUpdate(ids.OLD, "Ada", 2),
+      fate: { kind: "until_decided" },
+    };
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(html).toContain("data-change-line");
+    expect(html).not.toContain("data-change-ends");
+  });
+});
+
 /* The ONE rule, waiting: the change and one line above the bar, on every
    page a change opens on. */
 describe("waiting, opened on its object: the change, ONE line, the bar", () => {

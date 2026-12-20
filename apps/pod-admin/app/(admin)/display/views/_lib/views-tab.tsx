@@ -40,11 +40,11 @@ import { useT } from "../../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { formatRelative, readableError } from "../../../../../lib/format";
 import { openIn } from "../../../../../lib/open-in";
-import { objectMark } from "../../../../_lib/object/kind-icon";
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { FormModal } from "../../../components/form-modal";
 import { FilterChip, ListCard } from "../../../components/list-page";
+import { CardPreview, typeMark } from "../../../components/card-preview";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill } from "../../../components/status-pill";
@@ -340,7 +340,7 @@ function ViewCard({
   const t = useT(CATALOGS);
   const name = viewName(row, t("row.untitled"));
   // The view's lens mark: its own icon and colour (kanban, calendar, …).
-  const mark = objectMark("view", { subtype: row.type });
+  const mark = typeMark("view", row.type, humanizeToken(row.type));
   return (
     <div data-row-id={row.id} className="contents">
       <GalleryCard
@@ -348,7 +348,8 @@ function ViewCard({
         Icon={mark.Icon}
         color={mark.color}
         title={name}
-        chip={humanizeToken(row.type)}
+        chip={mark.word}
+        preview={<CardPreview mark={mark} />}
         description={[
           viewWhere(row, t("row.podWide")),
           t("row.changed", { when: formatRelative(row.updatedAt) }),
@@ -425,7 +426,7 @@ function ViewRowView({
   const t = useT(CATALOGS);
   const name = viewName(row, t("row.untitled"));
   const href = openIn({ kind: "object", objectKind: "view", id: row.id }).href;
-  const mark = objectMark("view", { subtype: row.type });
+  const mark = typeMark("view", row.type, humanizeToken(row.type));
   return (
     <div data-row-id={row.id}>
       <ResourceRow

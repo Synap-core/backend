@@ -75,6 +75,7 @@ import type { Locale } from "@synap-core/types/i18n";
 import { QueryClientContext } from "@tanstack/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
+import { personThemeFrameCss } from "../../../../lib/theme-frame";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
 import { iconChangedBy } from "../../identity-mark/icon-act";
@@ -556,9 +557,39 @@ export function drawStepLine(failure: DrawFailure): string {
   }
 }
 
-/** The cause behind "Details": each a label and its value, as it was said. */
+/**
+ * Which renderer failed and what it was opened on, from the frame's
+ * identity: the cell's type key (null: not known yet, a failure before the
+ * cell was read) and the object's kind and id (an entity by its kind's
+ * slug; a room by its channel; null: opened on nothing). PURE.
+ */
+export function frameFailureSubject(identity: ModuleFrameIdentity): {
+  renderer: string | null;
+  kind: string | null;
+  id: string | null;
+} {
+  const renderer = identity.typeKey ?? null;
+  const anchor = moduleFrameAnchor(identity);
+  if (anchor) {
+    const kind =
+      anchor.kind === "entity" && identity.profileSlug
+        ? identity.profileSlug
+        : anchor.kind;
+    return { renderer, kind, id: anchor.id };
+  }
+  const channelId = identity.filters?.channelId;
+  if (typeof channelId === "string" && channelId)
+    return { renderer, kind: "channel", id: channelId };
+  return { renderer, kind: null, id: null };
+}
+
+/**
+ * The cause behind "Details": each a label and its value, as it was said;
+ * with the frame's identity, first the renderer and what it was opened on.
+ */
 export function drawFailureDetails(
-  failure: DrawFailure
+  failure: DrawFailure,
+  identity?: ModuleFrameIdentity
 ): { label: string; value: string }[] {
   const t = frameT();
   const rows: { label: string; value: string }[] = [];
@@ -566,6 +597,16 @@ export function drawFailureDetails(
     if (value === undefined || value === "") return;
     rows.push({ label, value: String(value) });
   };
+  if (identity) {
+    const drawn = frameFailureSubject(identity);
+    add(t("renderer.failed.detail.renderer"), drawn.renderer ?? undefined);
+    add(
+      t("renderer.failed.detail.on"),
+      drawn.kind && drawn.id
+        ? `${drawn.kind} ${drawn.id}`
+        : t("renderer.failed.detail.onNothing")
+    );
+  }
   add(t("renderer.failed.detail.code"), failure.code);
   add(t("renderer.failed.detail.status"), failure.httpStatus);
   add(t("renderer.failed.detail.message"), failure.message);
@@ -573,22 +614,44 @@ export function drawFailureDetails(
   return rows;
 }
 
+/** The prefix of the one console line a failed draw writes. */
+export const RENDERER_FAILED_LOG_PREFIX = "[synap renderer failed]";
+
 /**
  * A draw that failed: the one headline, the STEP that failed in one quiet
- * line under it, its cause behind "Details" (the pod's code and status, the
- * frame's own words: never in the line), then Retry.
+ * line under it, its cause behind "Details" (which renderer, what it was
+ * opened on, the pod's code and status, the frame's own words: never in the
+ * line), then Retry. Logged once per failure in the console:
+ * `[synap renderer failed] {renderer, kind, id, reason}`.
  */
 export function DrawFailed({
   subject,
   failure,
+  identity,
   onRetry,
 }: {
   subject: RendererWordSubject;
   failure: DrawFailure;
+  /** The frame that failed (its cell and what it draws); absent before a frame ran. */
+  identity?: ModuleFrameIdentity;
   onRetry?: () => void;
 }) {
   const t = frameT();
-  const details = drawFailureDetails(failure);
+  const details = drawFailureDetails(failure, identity);
+  const drawn = identity
+    ? frameFailureSubject(identity)
+    : { renderer: null, kind: null, id: null };
+  const reason = failure.message
+    ? `${failure.step}: ${failure.message}`
+    : failure.step;
+  useEffect(() => {
+    console.error(RENDERER_FAILED_LOG_PREFIX, {
+      renderer: drawn.renderer,
+      kind: drawn.kind,
+      id: drawn.id,
+      reason,
+    });
+  }, [drawn.renderer, drawn.kind, drawn.id, reason]);
   return (
     <ResourceRowError
       message={t("renderer.failed", { subject })}
@@ -648,9 +711,12 @@ export function ModuleFrameEnd({
   failedContent,
   door,
   onRetry,
+  identity,
 }: {
   end: "not-drawn" | "needs-input" | "left" | "failed" | "room";
   failure?: DrawFailure | null;
+  /** The frame that ended: a failure names its renderer and what it was opened on. */
+  identity?: ModuleFrameIdentity;
   /** Why the live room ended (`end: "room"`). */
   roomEnd?: FrameRoomRelayEnd | null;
   subject?: RendererWordSubject;
@@ -702,6 +768,7 @@ export function ModuleFrameEnd({
           <DrawFailed
             subject={subject}
             failure={failure ?? { step: "stopped" }}
+            identity={identity}
             onRetry={onRetry}
           />
         )}
@@ -1185,6 +1252,8 @@ export function ModuleFrame({
               externalHosts: hostsKey ? hostsKey.split(" ") : [],
               hostModules,
               brandCss,
+              // The person's theme, before the brand (`frameTokensWithBrand`).
+              themeCss: personThemeFrameCss(),
               hotkeys,
               // A cell in review reaches no host, whatever it is granted.
               ...(reviewKey ? { review: true } : {}),
@@ -1418,6 +1487,7 @@ export function ModuleFrame({
         end="failed"
         failure={{ step: "context", message: contextFailed.error }}
         subject={subject}
+        identity={identity}
         failedContent={failedContent}
         door={refusedAction}
         onRetry={contextFailed.retry}
@@ -1431,6 +1501,7 @@ export function ModuleFrame({
         end="failed"
         failure={{ step: "stopped", message: liveTurn.end.violation }}
         subject={subject}
+        identity={identity}
         failedContent={failedContent}
         door={refusedAction}
         onRetry={again}
@@ -1445,6 +1516,7 @@ export function ModuleFrame({
         end="room"
         roomEnd={liveRoom.end}
         subject={subject}
+        identity={identity}
         failedContent={failedContent}
         door={refusedAction}
         onRetry={again}
@@ -1470,6 +1542,7 @@ export function ModuleFrame({
         }
         failure={failure}
         subject={subject}
+        identity={identity}
         notDrawn={notDrawn}
         failedContent={failedContent}
         door={refusedAction}

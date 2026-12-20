@@ -313,3 +313,39 @@ describe("capture.execute stamps threadId onto the proposal", () => {
     expect(after).not.toMatch(/waitForApproval|await.*approv/i);
   });
 });
+
+/**
+ * PROJECT LADDER PARITY on the text lane: `capture.execute` reads the agent's
+ * DECLARED focus (rung 3.5) as `entities.create` and the capture-graph receipt
+ * do. Before, a proposed text capture landed in the focus project (the pending
+ * ladder reads it) and an applied one in none. Asserted on the source: driving
+ * `capture.execute` end to end needs Postgres.
+ */
+describe("capture.execute places by the agent's declared focus (rung 3.5)", () => {
+  const captureSrc = readFileSync(join(HERE, "capture.ts"), "utf8");
+  const executeSrc = captureSrc.slice(
+    captureSrc.indexOf("  execute: podProcedure"),
+    captureSrc.indexOf("  executeWithSchema:")
+  );
+
+  it("the one ladder call forwards the focus, read only for an agent with no pin", () => {
+    const start = executeSrc.indexOf(
+      "const projectPlacement = await resolveProjectPlacement(database, {"
+    );
+    expect(start).toBeGreaterThan(-1);
+    const call = executeSrc.slice(start, executeSrc.indexOf("});", start));
+    expect(call).toMatch(
+      /focusProjectId:\s*!input\.projectId && ctx\.agentUserId\s*\?\s*await getAgentFocusProjectId\(ctx\.agentUserId\)\s*:\s*null/
+    );
+    // The pin still wins (rung 1) and the session still answers (rung 2).
+    expect(call).toMatch(/explicitProjectId:\s*input\.projectId/);
+    expect(call).toMatch(/sessionId:\s*sessionId \?\? null/);
+  });
+
+  it("the resolved project is what gets linked", () => {
+    expect(executeSrc).toMatch(
+      /const resolvedProjectId = projectPlacement\.projectId;/
+    );
+    expect(executeSrc).toMatch(/projectId:\s*resolvedProjectId,/);
+  });
+});

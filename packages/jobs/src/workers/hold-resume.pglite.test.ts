@@ -103,6 +103,7 @@ import {
   registerAiHeldGateRegrader,
   registerHoldResumeFollowUp,
 } from "./hold-resume.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -167,6 +168,9 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: a main hold reads
+  // its newest snapshot off `repo_state`.
+  await installEventProjections((s) => h.client!.exec(s));
 }, 120_000);
 
 describe("the hourly sweep (until.date)", () => {
@@ -531,6 +535,39 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     await snapshot("ok", new Date(Date.now() + 3_000));
     expect((await handleHoldResume({}, new Date())).resumed).toBe(2);
     expect(await statusOf("focus_sessions", onJob)).toBe("active");
+    expect(await statusOf("focus_sessions", onMain)).toBe("active");
+  });
+
+  it("a main hold reads its owner's newest snapshot off the projection (repo_state); the log alone resumes nothing", async () => {
+    const RELAY = "Synap-core/relay-app";
+    const onMain = await pausedOn(`main:${RELAY}`);
+    const snapshot = (user: string, health: string, ms: number) => {
+      const at = new Date(Date.now() + ms);
+      return devFact(
+        user,
+        "dev.repo_snapshot",
+        { repo: RELAY, observedAt: at.toISOString(), main: { health } },
+        at
+      );
+    };
+    // The owner's newest is red over an older green; another person's green
+    // is newer still: the hold stays paused.
+    await snapshot("u1", "ok", 1_000);
+    await snapshot("u1", "red", 2_000);
+    await snapshot("u2", "ok", 3_000);
+    await handleHoldResume({}, new Date());
+    expect(await statusOf("focus_sessions", onMain)).toBe("paused");
+
+    // The owner's main is green, but the repo's pointers are gone: the log
+    // holds the green snapshot, the projection does not, nothing resumes.
+    await snapshot("u1", "ok", 4_000);
+    await q(`delete from repo_state where repo = $1`, [RELAY.toLowerCase()]);
+    await handleHoldResume({}, new Date());
+    expect(await statusOf("focus_sessions", onMain)).toBe("paused");
+
+    // The next green snapshot is projected in its own write: it resumes.
+    await snapshot("u1", "ok", 5_000);
+    await handleHoldResume({}, new Date());
     expect(await statusOf("focus_sessions", onMain)).toBe("active");
   });
 

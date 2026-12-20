@@ -22,7 +22,9 @@
  * and never inflates `count`. Only the ranking callers pay for the join.
  */
 
+import { grantFingerprint } from "../../access/grant-fingerprint.js";
 import {
+  getRequestGrant,
   db,
   and,
   or,
@@ -308,7 +310,13 @@ export function loadProfileFill(params: {
   workspaceIds: readonly string[];
 }): Promise<ProfileFill> {
   const { userId, profileId, workspaceId, workspaceIds } = params;
-  const key = `${profileId}:${workspaceId ?? "__nows__"}:${userId}`;
+  // The floor ANDs the REQUEST's grant (`ownerPrivateVisibleWhere` → the grant
+  // hook), so the answer depends on it: a pinned app token and the person's
+  // own key on one (profile, space, user) count different rows. The grant is
+  // in the key, or one would be served the other's numbers (security review
+  // of feat/app-schema-roles, B1).
+  const grant = getRequestGrant();
+  const key = `${profileId}:${workspaceId ?? "__nows__"}:${userId}:${grant ? grantFingerprint(grant) : "__nogrant__"}`;
   const cached = profileFillCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 

@@ -84,6 +84,7 @@ export const podWideProposalNotifyReactor: Reactor = {
         targetType: true,
         proposalType: true,
         agentUserId: true,
+        sessionId: true,
         data: true,
       },
     });
@@ -113,6 +114,7 @@ export const podWideProposalNotifyReactor: Reactor = {
       agentUserId:
         proposal.agentUserId ??
         (typeof dataAgentUserId === "string" ? dataAgentUserId : undefined),
+      sessionId: proposal.sessionId,
     });
   },
 };

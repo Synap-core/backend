@@ -72,6 +72,7 @@ vi.mock("../access/session-visibility.js", () => ({
 import { db, eq, focusSessions } from "@synap/database";
 import { sessionReaderIds } from "../access/session-visibility.js";
 import {
+  onSessionChanged,
   startSessionChangedListener,
   SESSION_CHANGED_CHANNEL,
   type NotifySource,
@@ -312,5 +313,86 @@ describe("heartbeat", () => {
     await l.stop();
     expect(listens).toBe(1);
     expect(SESSION_CHANGED_CHANNEL).toBe("focus_session_changed");
+  });
+});
+
+// Pollers-vs-push plan b14ac588 Q1: a NOTIFY sent while the LISTEN was down
+// is lost, so every (re)LISTEN wakes EVERY held waiter once (the recovery
+// read) — the floor poll is a safety net, not the recovery path.
+describe("recovery read on (re)LISTEN", () => {
+  it("postgres.js re-establishing the LISTEN wakes every held waiter once, and only then", async () => {
+    await stop?.();
+    let reListen: (() => void) | undefined;
+    const reconnecting: NotifySource = {
+      listen: async (ch, fn, onListen) => {
+        reListen = onListen;
+        return pgliteSource.listen(ch, fn, onListen);
+      },
+      notify: pgliteSource.notify,
+    };
+    const l = await startSessionChangedListener({
+      source: reconnecting,
+      windowMs: WINDOW_MS,
+      heartbeatMs: 60_000,
+    });
+    const a = randomUUID();
+    const b = randomUUID();
+    const woken: string[] = [];
+    const offA1 = onSessionChanged(a, () => woken.push("a1"));
+    const offA2 = onSessionChanged(a, () => woken.push("a2"));
+    const offB = onSessionChanged(b, () => woken.push("b"));
+    try {
+      // Nothing wakes a waiter while the LISTEN stays up and nothing changes.
+      await settle();
+      expect(woken).toEqual([]);
+
+      // postgres.js calls `onListen` again after its own reconnect.
+      reListen!();
+      expect(woken.sort()).toEqual(["a1", "a2", "b"]);
+
+      // An unsubscribed waiter is not woken by the next reconnect.
+      offB();
+      woken.length = 0;
+      reListen!();
+      expect(woken.sort()).toEqual(["a1", "a2"]);
+    } finally {
+      offA1();
+      offA2();
+      offB();
+      await l.stop();
+    }
+  });
+
+  it("the heartbeat's re-LISTEN after a lost ping wakes the held waiters", async () => {
+    await stop?.();
+    let listens = 0;
+    // LISTEN "succeeds" but never delivers (the swallowed re-LISTEN); each
+    // establishment calls onListen, as postgres.js does.
+    const deaf: NotifySource = {
+      listen: async (_ch, _fn, onListen) => {
+        listens++;
+        onListen?.();
+        return { unlisten: async () => undefined };
+      },
+      notify: async () => undefined,
+    };
+    const id = randomUUID();
+    let wakes = 0;
+    const off = onSessionChanged(id, () => wakes++);
+    const l = await startSessionChangedListener({
+      source: deaf,
+      windowMs: WINDOW_MS,
+      heartbeatMs: 20,
+    });
+    try {
+      const afterFirst = wakes;
+      await new Promise((r) => setTimeout(r, 90));
+      expect(listens).toBeGreaterThanOrEqual(2);
+      // Every re-LISTEN past the first woke the waiter once more.
+      expect(wakes - afterFirst).toBe(listens - 1);
+    } finally {
+      off();
+      await l.stop();
+    }
   });
 });

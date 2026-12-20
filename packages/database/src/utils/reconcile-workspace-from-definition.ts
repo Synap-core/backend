@@ -77,6 +77,11 @@ import {
   withLifecycleOptions,
 } from "../services/lifecycle/declare-lifecycle.js";
 import { setLifecycleInitialStatus } from "../services/lifecycle/lifecycle-def-guard.js";
+import {
+  applyTemplatePropertyRoles,
+  emptyTemplatePropertyRolesReport,
+  type TemplatePropertyRolesReport,
+} from "./apply-template-property-roles.js";
 import type {
   PropertyDef,
   PropertyValueType,
@@ -295,6 +300,12 @@ export interface ReconcileReport {
        */
       kept?: Array<{ profile: string; property: string; existing: string }>;
     };
+    /**
+     * The fields' property roles (founder decision D1,
+     * `applyTemplatePropertyRoles`): declared, refused with why, or kept (a
+     * reused profile's own). Absent when the definition declares none.
+     */
+    roles?: TemplatePropertyRolesReport;
     /** Template type differs from the live type — NOT changed; needs a decision. */
     conflicts: Array<{
       profile: string;
@@ -714,6 +725,7 @@ export async function reconcileWorkspaceFromDefinition(
         inputType: pd.uiHints?.inputType,
         placeholder: pd.uiHints?.placeholder,
         enumValues: pd.constraints?.enum,
+        role: pd.role,
         constraints: pd.constraints,
       }));
 
@@ -1135,6 +1147,25 @@ export async function reconcileWorkspaceFromDefinition(
           });
         }
       }
+    }
+
+    // The fields' ROLES (founder decision D1), after the lifecycle so a
+    // `status` field is already it. Fill-only on a reused profile: a role a
+    // person gave another field is kept and said. Reported, never fatal, and
+    // never a reason to withhold the template stamp (a refusal is an
+    // authoring error the next template version fixes).
+    if (!dryRun && (resolvedProperties ?? []).some((p) => p.role)) {
+      await applyTemplatePropertyRoles(
+        dbConn,
+        {
+          profileId: resolved.id,
+          profileSlug: profile.slug,
+          properties: resolvedProperties ?? [],
+          lifecycleProperty: profile.lifecycle?.property ?? null,
+          keepExisting: profileIsReused,
+        },
+        (report.properties.roles ??= emptyTemplatePropertyRolesReport())
+      );
     }
   }
 

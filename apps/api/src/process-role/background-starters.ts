@@ -564,6 +564,26 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "outbox-owed-listener",
+    runsIn: ["all", "worker"],
+    phase: "listening",
+    detached: true,
+    why: "delivers an owed fact right after its commit (migration 0552 NOTIFY) instead of at the sweeper; its reactors register in this phase",
+    async start({ localMode, log }) {
+      if (localMode) return;
+      // Pollers-vs-push plan step 5: the ONE dispatcher of owed facts, on the
+      // background side (the sweeper's own). The claim keeps it exactly-once
+      // beside an inline dispatch and the sweeper, which stays the safety net.
+      const { startOutboxOwedListener } = await import("@synap/events");
+      startOutboxOwedListener().catch((err) => {
+        log.error(
+          { err },
+          "Outbox owed listener failed to start (non-fatal, the sweeper delivers)"
+        );
+      });
+    },
+  },
+  {
     key: "jobs-ioc-slots",
     runsIn: ALL_ROLES,
     phase: "listening",

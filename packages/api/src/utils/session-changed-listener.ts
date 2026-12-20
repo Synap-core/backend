@@ -18,7 +18,10 @@
  *
  * Polling stays the floor: a NOTIFY sent while no listener is connected is
  * lost, and a hard-deleted session has no row left to resolve an audience
- * from, so its delete pushes nothing.
+ * from, so its delete pushes nothing. What a held wait missed while the
+ * LISTEN was down it recovers at once: every (re)LISTEN wakes EVERY waiter
+ * for one re-read ({@link wakeAllSessionWaiters}), so its slow floor poll is
+ * a safety net, not the recovery path (pollers-vs-push plan b14ac588, Q1).
  *
  * Tripwire: `__tripwires__/focus-session-updated-one-producer.test.ts`.
  */
@@ -78,6 +81,22 @@ function wakeSessionWaiters(sessionId: string): void {
       logger.warn({ err, sessionId }, "focus_session_changed: waiter threw");
     }
   }
+}
+
+/**
+ * The recovery read: wake EVERY waiter once. Called on each (re)LISTEN — a
+ * NOTIFY sent while the connection was down is lost, so whatever changed
+ * in that gap reaches a held wait through this one re-read instead of its
+ * floor poll. A wake is a hint (the waiter re-reads through its own floor),
+ * so waking one with nothing new costs one read. Returns how many it woke.
+ */
+export function wakeAllSessionWaiters(): number {
+  let woken = 0;
+  for (const sessionId of [...sessionWaiters.keys()]) {
+    woken += sessionWaiters.get(sessionId)?.size ?? 0;
+    wakeSessionWaiters(sessionId);
+  }
+  return woken;
 }
 
 /** Resolve the audience and post one id-only emit per member. Never throws. */
@@ -159,7 +178,9 @@ const postgresSource: NotifySource = {
  * longer than one connect attempt would silently end the push for good. The
  * heartbeat closes that hole: every `heartbeatMs` it NOTIFYs a ping through
  * the regular pool; if the previous ping never came back, the LISTEN is
- * re-established. Logs, never throws.
+ * re-established. Each (re)LISTEN — the first, postgres.js's own reconnect
+ * (it calls `onListen` again) and the heartbeat's — wakes every waiter once
+ * ({@link wakeAllSessionWaiters}). Logs, never throws.
  */
 export async function startSessionChangedListener(
   opts: {
@@ -197,9 +218,15 @@ export async function startSessionChangedListener(
 
   const listen = async () => {
     try {
-      handle = await source.listen(SESSION_CHANGED_CHANNEL, onNotify, () =>
-        logger.info({ channel: SESSION_CHANGED_CHANNEL }, "LISTEN established")
-      );
+      handle = await source.listen(SESSION_CHANGED_CHANNEL, onNotify, () => {
+        // A NOTIFY sent while no LISTEN was up is lost: recover by one
+        // re-read in every held wait, not by their floor polls.
+        const woken = wakeAllSessionWaiters();
+        logger.info(
+          { channel: SESSION_CHANGED_CHANNEL, woken },
+          "LISTEN established"
+        );
+      });
     } catch (err) {
       handle = null;
       logger.warn({ err }, "focus_session_changed: LISTEN failed; will retry");

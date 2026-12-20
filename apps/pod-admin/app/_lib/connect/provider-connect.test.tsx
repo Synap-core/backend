@@ -113,17 +113,17 @@ describe("the account section, per state", () => {
     const html = render();
     expect(html).toContain('data-provider-connect="loading"');
     expect(text(html)).not.toContain("Connect Google");
-    expect(text(html)).not.toContain("No connection broker");
+    expect(text(html)).not.toContain("can’t be connected here yet");
   });
 
-  it("a failed read says so with Retry — never 'no broker', never 'not connected'", () => {
+  it("a failed read says so with Try again — never 'not set up', never 'not connected'", () => {
     h.state.failed = true;
     const html = render();
     expect(html).toContain('data-provider-connect="failed"');
     const page = text(html);
-    expect(page).toContain("The Google connection couldn’t be checked.");
-    expect(page).toContain("Retry");
-    expect(page).not.toContain("No connection broker");
+    expect(page).toContain("Your Google account couldn’t be checked.");
+    expect(page).toContain("Try again");
+    expect(page).not.toContain("can’t be connected here yet");
     expect(page).not.toContain("Connect Google");
   });
 
@@ -132,8 +132,8 @@ describe("the account section, per state", () => {
     const html = render();
     expect(html).toContain('data-provider-connect="no_broker"');
     const page = text(html);
-    expect(page).toContain("No connection broker is configured on this pod.");
-    expect(page).toContain("A pod admin sets it up.");
+    expect(page).toContain("Accounts can’t be connected here yet.");
+    expect(page).toContain("Ask a pod admin to set it up.");
     expect(page).not.toContain("Connect Google");
     expect(html).not.toContain("data-exit-link");
   });
@@ -157,9 +157,7 @@ describe("the account section, per state", () => {
     ]);
     const html = render();
     expect(html).toContain('data-provider-connect="not_offered"');
-    expect(text(html)).toContain(
-      "Google isn’t set up on this pod’s connection service yet."
-    );
+    expect(text(html)).toContain("Google can’t be connected on this pod yet.");
     expect(text(html)).toContain("Ask a pod admin to add it.");
     expect(text(html)).not.toContain("(Nango)");
     expect(text(html)).not.toContain("Connect Google");
@@ -177,7 +175,7 @@ describe("the account section, per state", () => {
     const html = render({ admin: true });
     expect(html).toContain('data-provider-connect="not_offered"');
     expect(text(html)).toContain(
-      "Add the Google integration to this pod’s connection service (Nango), then come back."
+      "Add Google to the accounts this pod can connect, then come back."
     );
     expect(text(html)).not.toContain("Ask a pod admin");
   });
@@ -234,7 +232,7 @@ describe("the account section, per state", () => {
     const page = text(html);
     expect(page).toContain("Reconnect Google");
     expect(page).toContain("Disconnect");
-    expect(page).toContain("expired or was revoked");
+    expect(page).toContain("expired or was turned off");
   });
 
   it("connected, its tools waiting on an approval: a door to that approval", () => {

@@ -21,16 +21,13 @@ import { presenceT } from "../copy";
 import { en, fr } from "./copy";
 import { timeLeft, type LinkState } from "./link-model";
 import { useDeviceLink } from "./use-device-link";
+import { hereNow, signInHref } from "../../../../lib/sign-in-href";
 
 const CATALOGS = { en, fr };
 
 /** Where "Sign in again" brings the person back: this page. */
 function reauthHref(): string {
-  const here =
-    typeof window === "undefined"
-      ? "/settings/security"
-      : `${window.location.pathname}${window.location.search}`;
-  return `/login?refresh=1&return=${encodeURIComponent(here)}`;
+  return signInHref(hereNow("/settings/security"), { refresh: true });
 }
 
 export function DeviceLinkPanel({

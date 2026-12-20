@@ -23,12 +23,17 @@
  *   allowlist that may only shrink (`events-read-door.test.ts`).
  *
  * THE L2 SEAM (the founder asked to keep it possible). L2 = one physical
- * hypertable per stream behind one logical log. When it comes, ONLY this door
- * and the writer change:
+ * hypertable per stream behind one logical log. When it comes, the readers
+ * that go through this door are not edited; what changes is:
  *   - the writer routes a row by `eventStreamOfSubject(row.subjectType)`;
  *   - here, `from` becomes the stream's table when the selector names one
  *     stream, or a `UNION ALL` subquery over the streams' tables with the same
- *     column names; `c` becomes that source's columns.
+ *     column names; `c` becomes that source's columns;
+ *   - the visibility floor (`packages/api/src/access/event-visibility.ts`),
+ *     which builds its predicate on the `events` table's columns, builds it
+ *     on the source's columns instead;
+ *   - the projection triggers (`repo_state`, `session_activity`: 0548, 0549)
+ *     are created on each stream's table, one set per table.
  * Readers keep compiling and keep their meaning because they only ever see
  * `from`, `c` and `where`. Suggested trigger for L2 (inferred, to measure):
  * one stream above about 1M rows a week, or a stream that needs its own

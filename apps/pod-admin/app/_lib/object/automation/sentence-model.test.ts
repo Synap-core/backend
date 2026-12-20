@@ -1,8 +1,9 @@
 /**
  * An automation read as a sentence, and the one update each in-place edit
- * sends (`sentence-model.ts`). Two automations: one the sentence shows whole
- * (a schedule and two steps in a line) and one with branches it cannot show
- * (the shape of "A pull request moves its change").
+ * sends (`sentence-model.ts`). One automation the sentence shows whole (a
+ * schedule and two steps in a line) and one with a switch (the shape of "A
+ * pull request moves its change"), read-only in its outline. The outline of
+ * the founder's own automations is in `sentence-outline.test.ts`.
  */
 import { describe, expect, it } from "vitest";
 import { sentenceFit } from "@synap-core/types/automations";
@@ -157,14 +158,30 @@ describe("an automation the sentence shows whole", () => {
   });
 });
 
-describe("an automation with branches the sentence cannot show", () => {
+describe("an automation with branches", () => {
   const read = readAutomationSentence(PR_MOVES);
 
-  it("shows the part that fits and says it has branches, never claims a step", () => {
+  it("draws each case and its steps read-only, edits none of them, and holds every stored step", () => {
     expect(read.when.words).toBe("When a webhook arrives");
     expect(read.when.schedule).toBeNull();
     expect(read.then).toEqual([]);
-    expect(read.partial).toBe("branches");
+    expect(read.partial).toBeNull();
+    expect(
+      read.outline.map((l) => [
+        l.kind,
+        l.depth,
+        l.kind === "step" ? l.words : "label" in l ? l.label : null,
+      ])
+    ).toEqual([
+      ["switch", 0, "What happened to it"],
+      ["case", 0, "“opened:false”"],
+      ["step", 1, "Record dev.pr_opened"],
+      ["case", 0, "“closed:true”"],
+      ["step", 1, "Record dev.pr_merged"],
+    ]);
+    expect(
+      read.outline.every((l) => l.kind !== "step" || l.edit === null)
+    ).toBe(true);
     expect(read.canRemoveSteps).toBe(false);
     // Every stored step is held, marked: none dropped.
     expect(read.actions.map((a) => a.nodeId).sort()).toEqual(
@@ -212,7 +229,14 @@ describe("an automation with branches the sentence cannot show", () => {
       },
     };
     const r = readAutomationSentence(mixed);
-    expect(r.partial).toBe("steps");
+    // The delay is drawn, read-only; the step after it is still the one edited.
+    expect(r.partial).toBeNull();
+    expect(
+      r.outline.map((l) => (l.kind === "step" ? [l.nodeId, !!l.edit] : l.kind))
+    ).toEqual([
+      ["wait", false],
+      ["n", true],
+    ]);
     expect(r.then.map((l) => l.nodeId)).toEqual(["n"]);
     const save = stepsSave(
       ID,

@@ -269,19 +269,23 @@ describe("readBase in a shallow CI clone", () => {
     const script = join(root, "resolve-child.mjs");
     writeFileSync(
       script,
-      `import { readBase, gitIn } from ${JSON.stringify(pathToFileURL(join(here, "ratchet-base.ts")).href)};
+      `import { existsSync } from "node:fs";
+import { readBase, gitIn } from ${JSON.stringify(pathToFileURL(join(here, "ratchet-base.ts")).href)};
 const m = { scannedPath: (p) => p.endsWith(".ts"), countForms: () => ({}), prefilter: ["MARKER"] };
-// Start together, and never retry: only the lock may keep them apart.
-while (Date.now() < Number(process.argv[3])) { /* barrier */ }
+// Start together, and never retry: only the lock may keep them apart. Each
+// child says it is up, then spins until the parent, having heard BOTH, drops
+// the go file (a fixed start time had to guess the slowest start: 8 s a round).
+console.log("ready");
+while (!existsSync(process.argv[3])) { /* barrier */ }
 const b = readBase(gitIn(process.argv[2]), m, { env: { CI: "true" }, attempts: 1 });
 console.log(JSON.stringify("error" in b ? { error: b.error } : { ref: b.ref }));
 `
     );
-    const child = (clone: string, at: number) =>
+    const child = (clone: string, go: string, up: () => void) =>
       new Promise<{ code: number | null; out: string; err: string }>((done) => {
         const c = spawn(
           process.execPath,
-          ["--import", "tsx", script, clone, String(at)],
+          ["--import", "tsx", script, clone, go],
           {
             cwd: here,
             stdio: ["ignore", "pipe", "pipe"],
@@ -289,14 +293,34 @@ console.log(JSON.stringify("error" in b ? { error: b.error } : { ref: b.ref }));
         );
         let out = "";
         let err = "";
-        c.stdout.on("data", (d) => (out += d));
+        let said = false;
+        const ready = () => {
+          if (said) return;
+          said = true;
+          up();
+        };
+        c.stdout.on("data", (d) => {
+          out += d;
+          if (/^ready$/m.test(out)) ready();
+        });
         c.stderr.on("data", (d) => (err += d));
-        c.on("close", (code) => done({ code, out, err }));
+        // A child that dies before it is up must not hold the other forever.
+        c.on("close", (code) => {
+          ready();
+          done({ code, out, err });
+        });
       });
     for (let round = 0; round < 3; round++) {
       const { clone, c2 } = shallowClone();
-      const at = Date.now() + 8000; // both are up by then, and go at once
-      const both = await Promise.all([child(clone, at), child(clone, at)]);
+      const go = join(root, `go-${round}`);
+      let up = 0;
+      const arrived = () => {
+        if (++up === 2) writeFileSync(go, ""); // both are up: go at once
+      };
+      const both = await Promise.all([
+        child(clone, go, arrived),
+        child(clone, go, arrived),
+      ]);
       for (const r of both) {
         expect(r.code, r.err).toBe(0);
         expect(JSON.parse(r.out.trim().split("\n").pop()!)).toEqual({

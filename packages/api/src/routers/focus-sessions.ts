@@ -2058,7 +2058,15 @@ export const focusSessionsRouter = router({
           message: `Focus session ${input.id} has no one question "${input.slot}"`,
         });
       }
-      return answer;
+      // What it is about (`ref`) and what the agent looked at, named through
+      // THIS reader's floor (finding 38e385c9).
+      const { nameAskSlotForReader } =
+        await import("../services/focus-sessions/looked-at.js");
+      const slot = await nameAskSlotForReader(
+        userId,
+        answer.expectedOutputs[0]
+      );
+      return { ...answer, expectedOutputs: [slot] } satisfies typeof answer;
     }),
 
   /**

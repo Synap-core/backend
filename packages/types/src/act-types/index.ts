@@ -234,6 +234,9 @@ export const ACT_TYPE_BY_DOOR = {
   "capability/capability.run": "send_outside", // fail closed: see the header
   "capability/run": "send_outside", // fail closed: see the header
   "document/user_edit": "create_edit",
+  // An agent's ask that a version become the document's next release: inside
+  // the pod (a person approves it; publishing outside is a share).
+  "document/release": "create_edit",
   "focus_session/dev.deploy_approval": "publish", // ships to production
   "focus_session/playbook.stage_gate": "tidy", // resumes a paused run
   "track/playbook.stage_gate": "tidy",

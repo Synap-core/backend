@@ -2,8 +2,9 @@
 /**
  * Review 0d30741a: after Approve on the object, the pressed button
  * unmounted and keyboard focus was lost. Decided here, the decided line
- * takes it: its Undo, else the line itself. Reached by a link, it takes
- * nothing (the reader did not just act).
+ * takes it, the LINE itself, never its Undo (review 8a3cf0d7: a second
+ * Enter would undo the decision at once); Undo is the next Tab stop.
+ * Reached by a link, it takes nothing (the reader did not just act).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -53,11 +54,15 @@ function mount(takeFocus: boolean, undo: boolean) {
 }
 
 describe("the decided line after a decision made here", () => {
-  it("takes the focus on its Undo", () => {
+  it("takes the focus on the line, never on its Undo", () => {
     mount(true, true);
-    expect(
-      (document.activeElement as HTMLElement | null)?.getAttribute("data-verb")
-    ).toBe("undo");
+    const focused = document.activeElement as HTMLElement | null;
+    expect(focused?.hasAttribute("data-decided-line")).toBe(true);
+    expect(focused?.getAttribute("data-verb")).not.toBe("undo");
+    // Undo is still there, one Tab away.
+    expect(focused?.querySelector('[data-verb="undo"]')).not.toBeNull();
+    // Focused, it is not a live region too (said once).
+    expect(focused?.getAttribute("aria-live")).toBeNull();
   });
 
   it("with no Undo, the line itself takes it", () => {

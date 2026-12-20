@@ -89,6 +89,7 @@ import {
   podApprovedAllow,
   showsErrorScreen,
 } from "./allow-payload";
+import { hereNow, signInHref } from "../../../lib/sign-in-href";
 
 export interface ConsentParams {
   clientId: string;
@@ -118,8 +119,7 @@ export interface ConsentParams {
  * re-checks the new sign-in's time when the person decides.
  */
 function signInAgain(): void {
-  const here = window.location.pathname + window.location.search;
-  window.location.href = `/login?refresh=1&return=${encodeURIComponent(here)}`;
+  window.location.href = signInHref(hereNow(), { refresh: true });
 }
 
 /** The decision was refused because the sign-in is too old for this request. */
@@ -140,8 +140,10 @@ function isPodCredentialRequired(err: unknown): boolean {
 
 /** Sign in again with a credential at this pod only, then come back here. */
 function signInWithPodCredential(): void {
-  const here = window.location.pathname + window.location.search;
-  window.location.href = `/login?refresh=1&credential=pod&return=${encodeURIComponent(here)}`;
+  window.location.href = signInHref(hereNow(), {
+    refresh: true,
+    credential: "pod",
+  });
 }
 
 /** Who to start again from when the request itself is not valid. */

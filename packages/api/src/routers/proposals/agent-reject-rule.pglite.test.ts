@@ -2,7 +2,7 @@
  * THE agent reject rule (report e09a9c, plan W5 default, 7 Dec 2026): an
  * agent may reject its own proposals, and another agent's PENDING one only
  * when nobody is left to answer for it: its filer has been inactive 14 days
- * (founder default, 14 Dec 2026: its session having ended is not enough). A
+ * (decision 15d8816a: its session having ended is not enough). A
  * person decides every other one. Before, the tool text said "Another's is
  * REJECTED" while the floor refused every one.
  *

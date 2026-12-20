@@ -33,6 +33,7 @@ import {
   readTemplateState,
   type WorkspaceDefinitionInput,
   workspaceIntentDefinitionSchema,
+  PROPERTY_ROLES,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -96,6 +97,14 @@ const templateLifecycleSchema = z.object({
   property: z.string(),
   options: z.array(z.record(z.string(), z.unknown())),
 });
+
+/**
+ * `properties[].role` / `propertyDefs[].role` (founder decision D1): what the
+ * field MEANS for its kind. Judged here (an unknown role is an authoring
+ * error the whole definition answers), applied by the pod's role door
+ * (`applyTemplatePropertyRoles`), fill-only on a reused kind.
+ */
+const templatePropertyRoleSchema = z.enum(PROPERTY_ROLES).optional();
 
 /**
  * The layer-2 body of a tRPC definition, keyed by the space it lands on (its
@@ -243,6 +252,8 @@ export const definitionEngineProcedures = {
                         targetProfileSlug: z.string().optional(),
                         // entity_id properties: the relation_def slug a value creates
                         relation: z.string().optional(),
+                        // What the field means for the kind (founder decision D1).
+                        role: templatePropertyRoleSchema,
                       })
                     )
                     .optional(),
@@ -275,6 +286,7 @@ export const definitionEngineProcedures = {
                             placeholder: z.string().optional(),
                           })
                           .optional(),
+                        role: templatePropertyRoleSchema,
                       })
                     )
                     .optional(),
@@ -926,6 +938,8 @@ export const definitionEngineProcedures = {
                       targetProfileSlug: z.string().optional(),
                       // entity_id properties: the relation_def slug a value creates
                       relation: z.string().optional(),
+                      // What the field means for the kind (founder decision D1).
+                      role: templatePropertyRoleSchema,
                     })
                   )
                   .optional(),
@@ -953,6 +967,7 @@ export const definitionEngineProcedures = {
                           placeholder: z.string().optional(),
                         })
                         .optional(),
+                      role: templatePropertyRoleSchema,
                     })
                   )
                   .optional(),
@@ -1205,6 +1220,8 @@ export const definitionEngineProcedures = {
                         targetProfileSlug: z.string().optional(),
                         // entity_id properties: the relation_def slug a value creates
                         relation: z.string().optional(),
+                        // What the field means for the kind (founder decision D1).
+                        role: templatePropertyRoleSchema,
                       })
                     )
                     .optional(),
@@ -1233,6 +1250,7 @@ export const definitionEngineProcedures = {
                             placeholder: z.string().optional(),
                           })
                           .optional(),
+                        role: templatePropertyRoleSchema,
                       })
                     )
                     .optional(),

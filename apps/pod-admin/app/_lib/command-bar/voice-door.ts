@@ -11,6 +11,12 @@
  * every page load cost a pod-to-IS round trip of 0.85 to 6.2 s beside the
  * first hop of every /open page (11 Dec 2026). The answer is kept across
  * opens (`staleTime`), so the second open draws the microphone at once.
+ * Home's pill is always in view, so it asks as soon as it is drawn.
+ *
+ * Neither the microphone nor the setup door is drawn while the answer is
+ * unknown (loading, or a failed read): a failed read is asked once more
+ * before the input gives up, so one slow answer from the AI service does
+ * not leave the input without either.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -62,7 +68,7 @@ export function useVoiceDoor({
     // A browser that cannot record never asks; a closed input does not yet.
     enabled: records && active,
     staleTime: 10 * 60_000,
-    retry: 0,
+    retry: 1,
   });
   const status: VoiceDoorStatus = read.data ?? {
     state: read.isError ? "failed" : "loading",

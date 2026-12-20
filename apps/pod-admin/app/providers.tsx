@@ -43,6 +43,7 @@ import { markFrameReadsStale } from "./_lib/object/content/frame-read-cache";
 import { followRendererSet } from "../lib/renderer-set-follow";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
 import { CommandBarProvider } from "./_lib/command-bar/command-bar";
+import { MarketplaceModalProvider } from "./(admin)/marketplace/_lib/marketplace-modal";
 import { LocalPackProvider } from "./_lib/object/content/local-pack/local-pack-provider";
 import { LocalPackBanner } from "./_lib/object/content/local-pack/local-pack-banner";
 import type { ConsoleRole } from "../lib/route-policy";
@@ -268,17 +269,24 @@ function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
                   signedIn={identityId !== null}
                   role={consoleRole}
                 >
-                  {/* A local pack drawing in this tab (pod admins only):
-                      its one line on every page, the console and `/open`. */}
-                  <LocalPackProvider
+                  {/* The ONE Marketplace modal (`useMarketplaceModal`):
+                      wherever the product proposes adding a tool. */}
+                  <MarketplaceModalProvider
                     signedIn={identityId !== null}
-                    isAdmin={consoleRole === "admin"}
+                    role={consoleRole}
                   >
-                    <LocalPackBanner />
-                    <ViewerIdProvider value={identityId}>
-                      {children}
-                    </ViewerIdProvider>
-                  </LocalPackProvider>
+                    {/* A local pack drawing in this tab (pod admins only):
+                        its one line on every page, the console and `/open`. */}
+                    <LocalPackProvider
+                      signedIn={identityId !== null}
+                      isAdmin={consoleRole === "admin"}
+                    >
+                      <LocalPackBanner />
+                      <ViewerIdProvider value={identityId}>
+                        {children}
+                      </ViewerIdProvider>
+                    </LocalPackProvider>
+                  </MarketplaceModalProvider>
                 </CommandBarProvider>
               </ConsoleLocaleProvider>
             </PresenceProvider>

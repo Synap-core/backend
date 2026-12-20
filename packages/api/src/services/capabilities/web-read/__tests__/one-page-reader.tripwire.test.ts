@@ -84,6 +84,16 @@ function pageReaderViolations(source: string): string[] {
   return out;
 }
 
+/**
+ * A file can only break a rule if its source spells one of these: each rule
+ * needs a string holding `og:`, `/oembed`, `defuddle` or `linkedom`, or the
+ * identifier `safeExternalFetch`. Only those files are parsed (parsing every
+ * file was this suite's whole cost). Blind spot, the same in kind as the
+ * concatenation (`"og" + ":title"`) the AST check already cannot see: a literal
+ * that hides the word behind escape sequences (`"og\\x3atitle"`).
+ */
+const MAY_VIOLATE = /og:|\/oembed|defuddle|linkedom|safeExternalFetch/i;
+
 function sourceFiles(): string[] {
   return (readdirSync(SRC, { recursive: true }) as string[])
     .filter(
@@ -135,9 +145,11 @@ describe("one page reader (web-read/) — no second reader outside it", () => {
   it("no file outside web-read/ parses Open Graph, calls oEmbed, runs the DOM extractor or reads pages unpinned", () => {
     const offenders = files
       .filter((f) => !relative(SRC, f).startsWith(WEB_READ))
-      .map((f) => ({
-        file: relative(SRC, f),
-        why: pageReaderViolations(readFileSync(f, "utf8")),
+      .map((f) => ({ file: f, src: readFileSync(f, "utf8") }))
+      .filter(({ src }) => MAY_VIOLATE.test(src))
+      .map(({ file, src }) => ({
+        file: relative(SRC, file),
+        why: pageReaderViolations(src),
       }))
       .filter((v) => v.why.length > 0);
     expect(offenders).toEqual([]);

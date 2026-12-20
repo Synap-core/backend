@@ -25,14 +25,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { databaseMock } from "@synap/database/testing";
 
-const holder = vi.hoisted(() => ({ db: undefined as unknown }));
+const holder = vi.hoisted(() => ({
+  db: undefined as unknown,
+  /** What the room's live broadcast was asked to send. */
+  sent: [] as Array<{ event: string; data: Record<string, unknown> }>,
+}));
 
 vi.mock("../../trpc.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../trpc.js")>();
   return { ...actual, protectedProcedure: actual.t.procedure };
 });
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
-  emitChatEvent: () => undefined,
+  emitChatEvent: (o: { event: string; data: Record<string, unknown> }) => {
+    holder.sent.push({ event: o.event, data: o.data });
+  },
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -71,6 +77,8 @@ const caller = (userId: string) =>
     pin: messagingProcedures.setMessagePinned,
     edit: messagingProcedures.updateMessage,
     remove: messagingProcedures.deleteMessage,
+    removeFrom: messagingProcedures.deleteMessagesFrom,
+    patchMeta: messagingProcedures.patchMessageMetadata,
   }).createCaller({ userId, authenticated: true, workspaceId: null } as never);
 
 async function reactionRows(): Promise<number> {
@@ -81,6 +89,7 @@ async function reactionRows(): Promise<number> {
 }
 
 beforeEach(async () => {
+  holder.sent = [];
   client = new PGlite();
   // Every table, derived from the schema (the channel read rule reads
   // several of them).
@@ -196,5 +205,123 @@ describe("pin, edit and delete only on a message of a room the caller reads", ()
       content: "hello",
       deleted: true,
     });
+  });
+});
+
+/** The `chat:message:changed` the room's live readers were told, as `[messageId, change]`. */
+const changes = () =>
+  holder.sent
+    .filter((e) => e.event === "chat:message:changed")
+    .map((e) => [e.data.messageId, e.data.change]);
+
+async function metadataOf(id: string): Promise<Record<string, unknown>> {
+  const { rows } = await client.query<{ metadata: Record<string, unknown> }>(
+    `select metadata from messages where id = $1`,
+    [id]
+  );
+  return rows[0]!.metadata ?? {};
+}
+
+describe("a reaction with the state wanted (`on`) is idempotent (lane S)", () => {
+  // The derived DDL emits no constraint: this door's dedup IS the table's
+  // unique (message, person, emoji) (`message_reactions_unique`, baseline
+  // schema), so the test adds it on purpose.
+  beforeEach(async () => {
+    await client.exec(
+      `alter table message_reactions add constraint message_reactions_unique unique (message_id, user_id, emoji)`
+    );
+  });
+
+  it("on twice is one reaction, off twice is none; the room hears only real changes", async () => {
+    await expect(
+      caller("owner").toggle({ messageId: message, emoji: "👍", on: true })
+    ).resolves.toEqual({ action: "added" });
+    await expect(
+      caller("owner").toggle({ messageId: message, emoji: "👍", on: true })
+    ).resolves.toEqual({ action: "added" });
+    expect(await reactionRows()).toBe(1);
+    await caller("owner").toggle({
+      messageId: message,
+      emoji: "👍",
+      on: false,
+    });
+    await caller("owner").toggle({
+      messageId: message,
+      emoji: "👍",
+      on: false,
+    });
+    expect(await reactionRows()).toBe(0);
+    expect(changes()).toEqual([
+      [message, "reaction"],
+      [message, "reaction"],
+    ]);
+  });
+
+  it("two adds sent together neither fail nor make two", async () => {
+    const both = await Promise.all([
+      caller("owner").toggle({ messageId: message, emoji: "🎉", on: true }),
+      caller("owner").toggle({ messageId: message, emoji: "🎉", on: true }),
+    ]);
+    expect(both).toEqual([{ action: "added" }, { action: "added" }]);
+    expect(await reactionRows()).toBe(1);
+  });
+
+  it("an add that meets a reaction already there (a race the read missed) does not fail", async () => {
+    await client.query(
+      `insert into message_reactions (message_id, user_id, emoji) values ($1, 'owner', '🚀')`,
+      [message]
+    );
+    await expect(
+      caller("owner").toggle({ messageId: message, emoji: "🚀", on: true })
+    ).resolves.toEqual({ action: "added" });
+    expect(await reactionRows()).toBe(1);
+  });
+});
+
+describe("a pin writes its one key (lane S)", () => {
+  it("keeps every other key of the message's metadata", async () => {
+    await client.query(
+      `update messages set metadata = '{"roomPost":{"kind":"question"}}'::jsonb where id = $1`,
+      [message]
+    );
+    await caller("owner").pin({ messageId: message, pinned: true });
+    expect(await metadataOf(message)).toEqual({
+      roomPost: { kind: "question" },
+      pinned: true,
+    });
+    await caller("owner").pin({ messageId: message, pinned: false });
+    expect(await metadataOf(message)).toEqual({
+      roomPost: { kind: "question" },
+      pinned: false,
+    });
+  });
+
+  it("a deleted message takes no pin", async () => {
+    await expect(
+      caller("owner").pin({ messageId: deleted, pinned: true })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("the owner's own writes on messages tell the room (lane S)", () => {
+  it("deleting from a message tells each message it deleted", async () => {
+    await caller("owner").removeFrom({
+      channelId: room,
+      fromMessageId: message,
+    });
+    const told = changes();
+    expect(told).toContainEqual([message, "deleted"]);
+    expect(told.every(([, c]) => c === "deleted")).toBe(true);
+    // The message already deleted is not told again.
+    expect(told.map(([id]) => id)).not.toContain(deleted);
+  });
+
+  it("a metadata patch tells the room the message changed", async () => {
+    await caller("owner").patchMeta({
+      channelId: room,
+      messageId: message,
+      metadata: { dismissed: true },
+    });
+    expect(changes()).toEqual([[message, "edited"]]);
   });
 });

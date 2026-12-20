@@ -15,13 +15,13 @@ import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { trpc } from "../../../../lib/trpc";
 import { intelligenceHref } from "../../../../lib/console-nav";
-import { formatRelative, shortId } from "../../../../lib/format";
+import { formatRelative, shortId, readableError } from "../../../../lib/format";
 import { openIn } from "../../../../lib/open-in";
 import { permissionLabel } from "../../../oauth/consent/consent-model";
 import { DetailDrawer } from "../../components/detail-drawer";
 import { StatusPill } from "../../components/status-pill";
 import {
-  CATEGORY_LABEL,
+  categoryLabel,
   categorize,
   holderHref,
   holderName,
@@ -53,7 +53,7 @@ export function KeyDrawer({
       isOpen
       onClose={onClose}
       title={apiKey.keyName}
-      subtitle={`${CATEGORY_LABEL[categorize(apiKey)]} · ${
+      subtitle={`${categoryLabel(categorize(apiKey))} · ${
         apiKey.keyPrefix ? `${apiKey.keyPrefix}…` : shortId(apiKey.id)
       }`}
       headerRight={<StatusPill kind={status.kind} label={status.label} />}
@@ -101,7 +101,8 @@ export function KeyDrawer({
           </div>
         ) : detail.isError ? (
           <p className="text-[12.5px] text-danger">
-            Couldn&apos;t load this key&apos;s detail: {detail.error.message}
+            Couldn&apos;t load this key&apos;s detail.{" "}
+            {readableError(detail.error.message)}
           </p>
         ) : detail.data ? (
           <>

@@ -52,9 +52,11 @@
  * ONCE. Each Wait carries the key its wake runs under: per (dependent, link)
  * for a blocker, per (lead, lane, fact) for a lane's news, per (session,
  * slot, run end) for an answer. A fact delivered twice makes no second Wait
- * while the first waits (the waiting-row unique index), and a Wait made again
- * after the first fired wakes nobody again (the door's note under that key
- * answers `already`).
+ * while the first waits (the waiting-row unique index), and a fact delivered
+ * again after its Wait fired makes no Wait at all: the bind finds the fired
+ * Wait under that key and answers `exists` with it. So each fired
+ * `wake_session` Wait is one wake, which its readers count as such
+ * (`firedSessionWakeWhere`: signalAt, the feed's `session_woken`).
  *
  * EVERY WAIT LAPSES: a news Wait after {@link WAKE_NEWS_LAPSE_MS} (its wake
  * deferred past that, a paused or failing session, ends `lost`), an answer
@@ -70,11 +72,13 @@ import {
   claimWait,
   createWait,
   db,
+  drizzleSql,
   eq,
   focusSessions,
   getActingAgentUserId,
   getParentSessionId,
   waits,
+  waitRecordOf,
   type CreateWaitInput,
   type CreateWaitResult,
   type WaitsExecutor,
@@ -178,14 +182,31 @@ export function sessionWakeWaitInput(
 }
 
 /**
- * Bind one wake (idempotent: the one already waiting stands, `exists`). A
- * refused bind is logged and answers null; what owed it stands.
+ * Bind one wake (idempotent: the one already waiting stands, `exists`; so
+ * does one that already FIRED under the same key: the wake happened, and a
+ * second Wait would fire again waking nobody). A refused bind is logged and
+ * answers null; what owed it stands.
  */
 async function bindSessionWake(
   executor: WaitsExecutor,
   w: SessionWake,
   now: Date
 ): Promise<CreateWaitResult | null> {
+  // The session's own Waits (the subject index), then the key.
+  const [fired] = await (executor as typeof db)
+    .select()
+    .from(waits)
+    .where(
+      and(
+        eq(waits.subjectType, "focus_session"),
+        eq(waits.subjectId, w.sessionId),
+        eq(waits.state, "fired"),
+        drizzleSql`${waits.then}->>'kind' = 'wake_session'`,
+        drizzleSql`${waits.then}->'params'->>'idempotencyKey' = ${w.idempotencyKey}`
+      )
+    )
+    .limit(1);
+  if (fired) return { status: "exists", wait: waitRecordOf(fired) };
   const r = await createWait(executor, sessionWakeWaitInput(w, now), now);
   if (r.status !== "invalid") return r;
   logger.error(

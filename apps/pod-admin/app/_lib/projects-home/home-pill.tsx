@@ -84,9 +84,6 @@ export function HomePill() {
   const bar = useCommandBar();
   const [query, setQuery] = useState("");
   const input = useRef<HTMLInputElement | null>(null);
-  // The pod is asked about dictation only once the pill has had the focus:
-  // a Home that is only read never pays that round trip.
-  const [touched, setTouched] = useState(false);
   const listboxId = useId();
   const optionId = (idx: number) => `${listboxId}-option-${idx}`;
 
@@ -95,7 +92,11 @@ export function HomePill() {
   const voice = useDictation({
     // What was said joins the words; the person reads it, then sends.
     onText: (said) => setQuery((q) => withDictation(q, said)),
-    active: touched,
+    // Asked as soon as the pill is drawn: the pill is always in view, and
+    // asking only once it had the focus left Home with no microphone and no
+    // setup door at rest (founder dogfood, 20 Dec 2026). One read per Home
+    // visit, kept 10 min (`useVoiceDoor`); the ⌘K bar, mounted closed on
+    // every page, still asks only when it opens.
   });
   const listening = voice.phase !== "idle";
 
@@ -192,11 +193,7 @@ export function HomePill() {
   const first = rows[activeIdx];
   const listed = active && rows.length > 0 && !routes.asking;
   return (
-    <section
-      aria-label={t("pill.label")}
-      className="flex flex-col gap-2"
-      onFocus={() => setTouched(true)}
-    >
+    <section aria-label={t("pill.label")} className="flex flex-col gap-2">
       <Input
         ref={input}
         size="lg"

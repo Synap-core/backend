@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   listCalls: [] as unknown[],
   failing: new Set<string>(),
   readable: null as unknown,
+  listItems: [] as unknown[],
   downloads: 0,
   bytes: Buffer.from([1, 2, 3]),
 }));
@@ -38,7 +39,7 @@ vi.mock("../../routers/proposals.js", () => ({
     createCaller: () => ({
       list: async (input: unknown) => {
         h.listCalls.push(input);
-        return { items: [], pagination: { hasMore: false } };
+        return { items: h.listItems, pagination: { hasMore: false } };
       },
     }),
   },
@@ -116,6 +117,7 @@ const file = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   h.visible = true;
   h.listCalls = [];
+  h.listItems = [];
   h.failing = new Set();
   h.readable = file();
   h.downloads = 0;
@@ -140,6 +142,41 @@ describe("a room's requests (chat.proposals)", () => {
     expect(h.listCalls).toEqual([
       { threadId: CHANNEL, status: "all", limit: 200, offset: 0 },
     ]);
+  });
+
+  it("no person reaches the frame by their email; display names and the row's data stay", async () => {
+    h.listItems = [
+      {
+        id: "p1",
+        status: "pending",
+        sourceMessageId: "m1",
+        data: { title: "Pricing note" },
+        authorName: "ana@example.com",
+        agentActorName: "Claude Code",
+        onBehalfOfName: "ana@example.com",
+        approverName: "Bob",
+        principal: { kind: "delegated", name: "ana@example.com" },
+        review: { actorName: "ana@example.com", changes: [] },
+      },
+    ];
+    const answer = (await readChatProposals(viewer, {
+      channelId: CHANNEL,
+      status: "all",
+    })) as { items: Record<string, unknown>[]; pagination: unknown };
+    expect(JSON.stringify(answer)).not.toContain("@");
+    expect(answer.items).toEqual([
+      {
+        id: "p1",
+        status: "pending",
+        sourceMessageId: "m1",
+        data: { title: "Pricing note" },
+        agentActorName: "Claude Code",
+        approverName: "Bob",
+        principal: { kind: "delegated" },
+        review: { changes: [] },
+      },
+    ]);
+    expect(answer.pagination).toEqual({ hasMore: false });
   });
 });
 

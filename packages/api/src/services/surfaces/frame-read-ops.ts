@@ -1829,7 +1829,8 @@ export async function readProjectSearchRecords(
 
 /**
  * `find.things` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`): the
- * runnables and skills of the page's space (`lens`, the project's home), and
+ * runnables and skills of the page's space (`lens`: the project's home, or
+ * with none the first of its spaces the caller reads, `frameRead`), and
  * its objects drawn from THE scope `search.records` keeps (`ObjectScope`): a
  * record filed in the project, any other object of one of the project's
  * spaces the caller reads (an object of no space is not the project's). A
@@ -1840,7 +1841,7 @@ export async function readProjectFindThings(
   projectId: string,
   spaces: readonly string[],
   limited: boolean,
-  lens: string | null,
+  lens: string,
   p: Params
 ): Promise<unknown> {
   const lensCtx = { ...viewerCtx, workspaceId: lens } as Context;
@@ -1881,13 +1882,16 @@ export async function readProjectAskAnswer(
  * bar on a project's page): the people and agents of the project's spaces
  * the caller reads (at most `CELL_BRIDGE_PROJECT_MAX_SPACES`), records filed
  * in the project, the views, documents and channels of those spaces
- * (`listMentionables` with a project place). With a channel the room scopes
- * it, project or not (`runFrameReadOp`).
+ * (`listMentionables` with a project place). A key bound to a space or
+ * granted some (`limited`) keeps the records of its spaces only, as
+ * `readProjectSearchRecords` and `readProjectFindThings`. With a channel the
+ * room scopes it, project or not (`runFrameReadOp`).
  */
 export async function readProjectMentionables(
   viewerCtx: Context,
   projectId: string,
   spaces: readonly string[],
+  limited: boolean,
   p: Params
 ): Promise<unknown> {
   const { listMentionables } =
@@ -1898,6 +1902,7 @@ export async function readProjectMentionables(
       kind: "project",
       projectId,
       workspaceIds: spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES),
+      recordsInSpacesOnly: limited,
     },
   });
 }

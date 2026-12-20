@@ -13,7 +13,13 @@
  * plain click goes beside (`opensBesideOnClick`).
  */
 
-import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  type AnchorHTMLAttributes,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useBeside } from "./beside-host";
@@ -59,6 +65,31 @@ export function useOpenBesideFirst(): (
     if (beside?.open(kind, id)) return;
     router.push(href);
   };
+}
+
+/**
+ * A page that was ASKED to show an object beside it on arrival (a session
+ * page reached by a door with `view: "room"`, finding fe236a17): opens it
+ * once, when its id is known, beside first; where nothing opens beside (the
+ * person switched it off, a narrow window) the object's page REPLACES this
+ * one, so Back leads where the door was, never into a loop. Nothing happens
+ * when it was not asked or the id is still unknown.
+ */
+export function useOpenBesideOnArrival(
+  asked: boolean,
+  kind: string,
+  id: string | null,
+  href: string | null
+): void {
+  const beside = useBeside();
+  const router = useRouter();
+  const done = useRef(false);
+  useEffect(() => {
+    if (!asked || done.current || !id || !href) return;
+    done.current = true;
+    if (beside?.open(kind, id)) return;
+    router.replace(href);
+  }, [asked, kind, id, href, beside, router]);
 }
 
 /**

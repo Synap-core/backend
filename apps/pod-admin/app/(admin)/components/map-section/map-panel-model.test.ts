@@ -490,6 +490,7 @@ describe("the panel at rest", () => {
     expect(restFor("data", "admin").cards.map((c) => c.page.id)).toEqual([
       "kinds",
       "entities",
+      "documents",
     ]);
   });
 
@@ -502,15 +503,22 @@ describe("the panel at rest", () => {
       "automations",
     ]);
     expect(engine.earlier).toBeNull();
-    // Kinds and Entities are admin pages: a member's Data holds no card.
-    expect(restFor("data", "member").cards).toEqual([]);
+    // Kinds and Entities are admin pages: a member's Data holds the one
+    // page they open, Documents (their own floor; founder, 17 Dec 2026).
+    expect(restFor("data", "member").cards.map((c) => c.page.id)).toEqual([
+      "documents",
+    ]);
   });
 
   it("an owner who keeps operations off: every card of Data, no Earlier door", () => {
     // Shown the member console, the admin gate kept: the pages they open
     // are all of Data's; the Audit log (Running the pod) is not offered.
     const data = restFor("data", "member", "admin");
-    expect(data.cards.map((c) => c.page.id)).toEqual(["kinds", "entities"]);
+    expect(data.cards.map((c) => c.page.id)).toEqual([
+      "kinds",
+      "entities",
+      "documents",
+    ]);
     expect(data.earlier).toBeNull();
   });
 });

@@ -139,7 +139,7 @@ export function AddConnectionModal({
 
   const patternLabel: Record<Pattern, string> = {
     "rest-api": "REST API",
-    "hub-protocol": "Hub Protocol",
+    "hub-protocol": "AI agent",
     "webhook-outbound": "Webhook — Outbound",
     "webhook-inbound": "Webhook — Inbound",
   };

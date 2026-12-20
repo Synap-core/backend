@@ -44,12 +44,18 @@ export interface HoldResumeEvaluationChange {
   to: HoldResumeEvaluationChoice;
 }
 
+/** Why the switch is where it is (the worker's `HoldResumeSwitch.code`). */
+export type HoldResumeEvaluationCode =
+  "clean" | "gap" | "not_asked" | "not_zero" | "too_young";
+
 export interface HoldResumeEvaluationState {
   /** What the pod setting asks: `off` only when it reads `off`. */
   asked: HoldResumeEvaluationChoice;
   /** Whether the evaluation IS off: the ask AND the pod's 7 clean days. */
   off: boolean;
-  /** Why, in words (the worker's own reason). */
+  /** Why, as a code pod admin words in the person's language. */
+  code: HoldResumeEvaluationCode;
+  /** Why, in words (the worker's own reason, English, for logs and agents). */
   reason: string;
   /** The last change through this door; null when never changed here. */
   lastChange: HoldResumeEvaluationChange | null;
@@ -97,6 +103,7 @@ export async function readHoldResumeEvaluationState(
   return {
     asked,
     off: judged.off,
+    code: judged.code,
     reason: judged.reason,
     lastChange: changeOf(row?.settings[HOLD_RESUME_EVALUATION_CHANGE_SETTING]),
   };
