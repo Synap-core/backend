@@ -54054,9 +54054,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				message: string;
 				proposalId: string;
-				proposalType: string;
+				proposalType: "purge";
 				reviewUrl: string;
 				status: "proposed";
+				title: string | null;
 			};
 		}>;
 		restore: import("@trpc/server").TRPCMutationProcedure<{
