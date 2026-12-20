@@ -60,7 +60,7 @@ const FETCH_TIMEOUT_MS = 8000;
 
 export interface ResolvedWorkspaceTemplate {
   /** Whether the resolution came from the pod-local CP cache or the frozen bundle. */
-  source: "cache" | "bundle";
+  source: "cache" | "bundle" | "source";
   /** CP content-hash / version stamp for this template, when known (cache only). */
   version?: string;
   dependencies: NonNullable<PackageDefinitionOutput["dependencies"]>;
@@ -197,7 +197,83 @@ function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
  */
 export async function resolveWorkspaceTemplate(
   slug: string,
-  opts: { fetchBody?: boolean } = {}
+  opts: { fetchBody?: boolean; source?: string | null } = {}
+): Promise<ResolvedWorkspaceTemplate | null> {
+  const official = await resolveOfficialTemplate(slug, opts);
+  if (official || !opts.source) return official;
+  return resolveSourceTemplate(slug, opts.source);
+}
+
+/**
+ * A template from the catalog source a PACKAGE was installed from (the
+ * `source` option of `resolveWorkspaceTemplate`). Reached only after the
+ * official catalog (and the bundle) found nothing: a source never shadows an
+ * official slug, and an official slug that is RETIRED is still official, so it
+ * does not fall through to a source either. The body is the signed listing's,
+ * fetched and digest-verified (`resolveListedDefinition`), and a source that
+ * is blocked or show-only serves nothing. Never throws.
+ */
+async function resolveSourceTemplate(
+  slug: string,
+  sourceId: string
+): Promise<ResolvedWorkspaceTemplate | null> {
+  try {
+    const [official] = await db
+      .select({ id: cpCatalogCache.id })
+      .from(cpCatalogCache)
+      .where(
+        and(
+          officialCatalogCondition(),
+          eq(cpCatalogCache.kind, "template"),
+          eq(cpCatalogCache.slug, slug)
+        )
+      )
+      .limit(1);
+    if (official) return null;
+
+    const { resolveMarketSource, marketSourceGate, resolveListedDefinition } =
+      await import("./market-sources.js");
+    const source = await resolveMarketSource(sourceId);
+    if (source.official) return null;
+    const gate = await marketSourceGate(source);
+    if (gate.blocked || source.trust === "showcase") return null;
+
+    const [row] = await db
+      .select({
+        version: cpCatalogCache.version,
+        listing: cpCatalogCache.listing,
+        retiredAt: cpCatalogCache.retiredAt,
+      })
+      .from(cpCatalogCache)
+      .where(
+        and(
+          eq(cpCatalogCache.source, source.cacheKey),
+          eq(cpCatalogCache.kind, "template"),
+          eq(cpCatalogCache.slug, slug)
+        )
+      )
+      .limit(1);
+    if (!row || row.retiredAt) return null;
+    const packageDefinition = (await resolveListedDefinition({
+      slug,
+      version: row.version,
+      listing: row.listing ?? null,
+    })) as unknown as PackageDefinitionOutput;
+    return {
+      source: "source",
+      version: row.version ?? undefined,
+      dependencies: packageDefinition.dependencies ?? [],
+      workspaceDefinition: toWorkspaceDefinitionInput(packageDefinition),
+      packageDefinition,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveOfficialTemplate(
+  slug: string,
+  opts: { fetchBody?: boolean }
 ): Promise<ResolvedWorkspaceTemplate | null> {
   try {
     const [row] = await db
