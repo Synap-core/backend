@@ -17,6 +17,7 @@ import {
   text,
   jsonb,
   integer,
+  boolean,
   timestamp,
   index,
   uniqueIndex,
