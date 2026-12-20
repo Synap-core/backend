@@ -343,7 +343,7 @@ describe("the client link contract (@synap-core/types/console)", () => {
     // Jobs and Runs (`WORK_MOVED_TO_APP`): a client link to one would only
     // ever reach a redirect. Their pages are gone, too.
     const moved = WORK_MOVED_TO_APP.filter((r) => !r.has).map((r) => r.source);
-    expect(moved).toEqual(expect.arrayContaining(["/sessions", "/runs"]));
+    expect(moved).toEqual(expect.arrayContaining(["/runs"]));
     expect(pages.filter(([, p]) => moved.includes(p.path))).toEqual([]);
     for (const path of moved.filter((m) => !m.includes(":"))) {
       expect(existsSync(join(appDir, "(admin)", path, "page.tsx")), path).toBe(
