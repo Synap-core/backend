@@ -105,7 +105,7 @@ describe("the Default view section of a kind's page", () => {
   it("says a failed read with Try again, never an empty section", () => {
     h.isError = true;
     const out = draw();
-    expect(out).toContain(en["list.failed"]);
+    expect(out).toContain(en["row.failed"]);
     expect(out).toContain(rows.retry);
     expect(out).not.toContain(en["use.open.kind"]);
     h.isError = false;

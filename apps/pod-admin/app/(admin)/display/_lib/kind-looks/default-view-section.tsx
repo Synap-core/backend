@@ -146,18 +146,16 @@ export function DefaultViewSection({ slug }: { slug: string }) {
   return (
     <>
       <SectionCard title={t("dv.title")} hint={t("dv.hint")} actions={actions}>
-        {looks.profiles.isLoading || look === null ? (
-          <ResourceRowSkeleton count={2} />
-        ) : looks.profiles.isError || look === "failed" ? (
+        {looks.profiles.isError || look === "failed" ? (
           <ResourceRowError
-            message={
-              looks.profiles.isError ? t("list.failed") : t("row.failed")
-            }
+            message={t("row.failed")}
             onRetry={() => {
               if (looks.profiles.isError) void looks.profiles.refetch();
               else looks.retryPages();
             }}
           />
+        ) : looks.profiles.isLoading || look === null ? (
+          <ResourceRowSkeleton count={2} />
         ) : (
           <div className="flex flex-col gap-4 sm:flex-row">
             <div className="w-full shrink-0 sm:w-56">
