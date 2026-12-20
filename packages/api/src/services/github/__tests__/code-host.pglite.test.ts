@@ -17,12 +17,26 @@
  *     `{ connected: false }`);
  *   - an authorize URL that is not https reaching the browser.
  *
- * Stubbed: the pod's Control Plane credential and URL, and `fetch` (the
- * Control Plane). Nothing reaches a database.
+ * Real: the tRPC procedure chain (its middleware reads the pod's database,
+ * here PGlite with every schema table, as github-pass.pglite.test.ts).
+ * Stubbed: the database handle (PGlite), the pod's Control Plane credential
+ * and URL, and `fetch` (the Control Plane).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { randomUUID } from "node:crypto";
+
+vi.setConfig({ testTimeout: 120_000 });
 
 const holder = vi.hoisted(() => ({
+  db: undefined as unknown,
   enrolled: true,
   cp: "https://cp.test" as string | null,
   purposes: [] as string[],
@@ -30,7 +44,7 @@ const holder = vi.hoisted(() => ({
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return {
+  const mocked: Record<string, unknown> = {
     ...actual,
     readPodEnrollment: () =>
       holder.enrolled
@@ -53,15 +67,42 @@ vi.mock("@synap/database", async (importOriginal) => {
         : { via: "internal-key", headers: { "X-Internal-Key": "fleet" } };
     },
   };
+  Object.defineProperty(mocked, "db", {
+    get: () => holder.db,
+    enumerable: true,
+  });
+  return mocked;
 });
 vi.mock("@synap-core/core/control-plane-url", () => ({
   controlPlaneBaseUrl: () => holder.cp,
 }));
 
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import * as schema from "@synap/database/schema";
+import {
+  allSchemaTables,
+  pgliteTableDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import { preferencesRouter } from "../../../routers/preferences.js";
 import { CODE_HOST_RETURN_PATH } from "../code-host.js";
 
-const OWNER = "user-owner-1";
+const OWNER = randomUUID();
+
+beforeAll(async () => {
+  const client = new PGlite();
+  // As github-pass.pglite.test.ts: session_runners comes from its migrations,
+  // which these doors never read.
+  for (const t of allSchemaTables()) {
+    if (t === (schema.sessionRunners as unknown)) continue;
+    await client.exec(pgliteTableDdl(t));
+  }
+  holder.db = drizzle(client, { schema });
+  await client.query(
+    `insert into users (id, email, name, user_type) values ($1, 'o@x.test', 'Owner', 'human')`,
+    [OWNER]
+  );
+});
 
 type Call = { url: URL; method: string; headers: Headers; body: unknown };
 let calls: Call[] = [];
@@ -91,6 +132,7 @@ const person = () =>
     workspaceId: null,
     userId: OWNER,
     session: { id: "s" },
+    db: holder.db,
   } as never);
 
 const keys = {
@@ -104,6 +146,7 @@ const keyCaller = (shape: object) =>
     authenticated: true,
     workspaceId: null,
     userId: OWNER,
+    db: holder.db,
     ...shape,
   } as never);
 

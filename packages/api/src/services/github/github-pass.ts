@@ -405,8 +405,9 @@ export async function mintGithubPass(
   } | null;
   if (!res.ok) {
     const cpCode = typeof body?.code === "string" ? body.code : null;
+    const status = cpRefusalStatus(res.status, cpCode);
     throw new GithubPassError(
-      cpRefusalStatus(res.status, cpCode),
+      status,
       "GITHUB_MINT_REFUSED",
       `The Control Plane refused the GitHub token${cpCode ? ` (${cpCode})` : ""}${
         typeof body?.error === "string" ? `: ${body.error}` : "."
