@@ -106,6 +106,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     // A board change's approval holds its proposal's row (pending, nothing
     // left out) in a transaction: the same stub answers inside it.
     transaction: async (fn: (tx: unknown) => unknown) => fn(db),
+    // The shared apply lock (`pg_advisory_xact_lock`) the approval takes first.
+    execute: async () => ({ rows: [] }),
     query: {
       views: { findFirst: async () => m.view },
       documents: { findFirst: async () => m.doc },

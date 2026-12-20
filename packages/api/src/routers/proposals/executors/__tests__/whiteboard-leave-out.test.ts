@@ -23,6 +23,8 @@ const writes: Array<{ update?: unknown[]; remove?: unknown[] }> = [];
 const floors: string[] = [];
 const outcomesWritten: Array<Record<string, { outcome: string }>> = [];
 const flips: string[] = [];
+/** The hold's statements, in order: the shared apply lock must come first. */
+const holdOrder: string[] = [];
 /** The row as the approval's hold reads it; null = as the approval loaded it. */
 const held: { row: { status: string; data: unknown } | null } = { row: null };
 let loaded: { status: string; data: unknown } | null = null;
@@ -30,11 +32,16 @@ let loaded: { status: string; data: unknown } | null = null;
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   const tx = {
+    execute: async () => {
+      holdOrder.push("advisory-lock");
+      return { rows: [] };
+    },
     select: () => ({
       from: () => ({
         where: () => ({
           for: async (mode: string) => {
             if (mode !== "update") throw new Error(`not held: ${mode}`);
+            holdOrder.push("row-hold");
             return [held.row ?? loaded];
           },
         }),
@@ -163,6 +170,7 @@ beforeEach(() => {
   floors.length = 0;
   outcomesWritten.length = 0;
   flips.length = 0;
+  holdOrder.length = 0;
   held.row = null;
   loaded = null;
 });
@@ -180,6 +188,11 @@ describe("whiteboard/update_shapes: a shape left out", () => {
     expect(outcomesWritten).toEqual([]);
     expect(flips).toEqual(["approved"]);
     expect(result).toEqual({ success: true });
+  });
+
+  it("takes the shared apply lock BEFORE the row hold (the order that keeps item-pack approvals and doors deadlock-free)", async () => {
+    await run("whiteboard/update_shapes", args("update_shapes", UPDATE));
+    expect(holdOrder).toEqual(["advisory-lock", "row-hold"]);
   });
 
   it("a left-out shape is not written; the kept ones land in ONE write", async () => {
