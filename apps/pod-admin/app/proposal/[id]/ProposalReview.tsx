@@ -28,6 +28,7 @@ import {
   reviewStatus,
   useProposalReview,
 } from "./ProposalReviewCard";
+import { renderedRevision } from "./use-proposal-decision";
 import { AfterDecision } from "./ProposalSessionContext";
 import { afterDecisionShown } from "./proposal-session-model";
 import { proposalPageT } from "./copy";
@@ -232,6 +233,13 @@ export function ProposalReview({
 
       {/* Clips nothing, so the decision bar pins to the window. */}
       <CardBody className="overflow-visible px-7 pb-7 pt-5">
+        {sheet &&
+          isActionable(status) &&
+          revisionChanged(sheet.expectedRevision, renderedRevision(p)) && (
+            <p role="status" className="mb-3 text-sm text-warning">
+              {t("confirmSheet.changed")}
+            </p>
+          )}
         <ProposalReviewBody
           proposal={p}
           sourceExits={sourceExits}

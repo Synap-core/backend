@@ -371,9 +371,11 @@ export const en = {
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
   "confirmSheet.sentBack": "Your answer was sent back. This window closes.",
   "confirmSheet.close": "You can close this window.",
+  "confirmSheet.changed": "This request changed; review it again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
   "confirmSheet.sentBack":
     "Votre réponse a été renvoyée. Cette fenêtre se ferme.",
   "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",

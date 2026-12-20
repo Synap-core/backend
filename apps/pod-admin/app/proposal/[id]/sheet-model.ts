@@ -30,6 +30,8 @@ export interface SheetParams {
   clientId: string | null;
   /** Untrusted input: only ever compared to registered URIs, never used as is. */
   returnTo: string | null;
+  /** The revision the app last showed its user; a whole number, else null. */
+  expectedRevision: number | null;
 }
 
 /** What `proposals.sheetTarget` answered; `undefined` while it is read. */
@@ -51,7 +53,25 @@ function one(v: string | string[] | undefined): string | null {
 /** `?sheet=1` reads as sheet mode; anything else is the ordinary page. */
 export function readSheetParams(sp: SearchParams): SheetParams | null {
   if (one(sp.sheet) !== "1") return null;
-  return { clientId: one(sp.client_id), returnTo: one(sp.return_to) };
+  const rev = one(sp.expectedRevision);
+  return {
+    clientId: one(sp.client_id),
+    returnTo: one(sp.return_to),
+    expectedRevision:
+      rev !== null && /^\d{1,9}$/.test(rev) ? Number(rev) : null,
+  };
+}
+
+/**
+ * The request changed since the revision the app showed? Only then does the
+ * sheet say so; the person still decides on the CURRENT version (the approve
+ * carries the revision this page rendered, so nothing unseen is approved).
+ */
+export function revisionChanged(
+  expected: number | null,
+  rendered: number | undefined
+): boolean {
+  return expected !== null && rendered !== undefined && rendered !== expected;
 }
 
 /**

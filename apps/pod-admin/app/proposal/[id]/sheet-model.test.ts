@@ -15,6 +15,7 @@ import {
   NO_HANDOFF,
   performHandoff,
   readSheetParams,
+  revisionChanged,
   registeredOrigins,
   returnUrl,
   sheetState,
@@ -39,6 +40,7 @@ describe("readSheetParams", () => {
     ).toEqual({
       clientId: "app_x",
       returnTo: "u",
+      expectedRevision: null,
     });
     expect(readSheetParams({ sheet: "1" })).toEqual({
       clientId: null,
@@ -301,5 +303,30 @@ describe("performHandoff", () => {
     expect(w.location.assign).toHaveBeenCalledWith(
       `${URIS[0]}?synap_proposal=${ID}&status=rejected`
     );
+  });
+});
+
+describe("expectedRevision", () => {
+  it("reads a whole number, anything else is absent", () => {
+    expect(
+      readSheetParams({ sheet: "1", expectedRevision: "3" })?.expectedRevision
+    ).toBe(3);
+    expect(
+      readSheetParams({ sheet: "1", expectedRevision: "0" })?.expectedRevision
+    ).toBe(0);
+    for (const bad of ["-1", "x", "1.5", "", "99999999999"]) {
+      expect(
+        readSheetParams({ sheet: "1", expectedRevision: bad })
+          ?.expectedRevision,
+        bad
+      ).toBeNull();
+    }
+  });
+
+  it("says the request changed only when the rendered revision differs", () => {
+    expect(revisionChanged(2, 3)).toBe(true);
+    expect(revisionChanged(2, 2)).toBe(false);
+    expect(revisionChanged(null, 3)).toBe(false);
+    expect(revisionChanged(2, undefined)).toBe(false);
   });
 });
