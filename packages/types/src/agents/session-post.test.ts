@@ -121,7 +121,7 @@ describe("a reply", () => {
 
   it.each([
     ["answers the question, back to its asker", question, TO, FROM, true],
-    ["answers a done post (a thanks)", thanks, TO, FROM, true],
+    ["answers a done post (a thanks)", thanks, TO, FROM, false],
     ["answers a reply (a conversation)", reply, TO, FROM, true],
     ["has no cause", null, TO, FROM, false],
     ["comes from a sender bound to no session", question, null, FROM, false],
@@ -141,4 +141,22 @@ describe("a reply", () => {
       ).toBe(wakes);
     }
   );
+});
+
+describe("rootId and the newer holds read back", () => {
+  it("keeps a rootId and the fresh_limit / conversation_done holds; drops an unknown hold", () => {
+    expect(
+      readSessionPost({ sessionPost: stamp({ rootId: FROM }) })?.rootId
+    ).toBe(FROM);
+    expect(readSessionPost({ sessionPost: stamp() })?.rootId).toBeUndefined();
+    for (const hold of ["fresh_limit", "conversation_done"]) {
+      expect(
+        readSessionPost({ sessionPost: stamp({ wake: false, wakeHeld: hold }) })
+          ?.wakeHeld
+      ).toBe(hold);
+    }
+    expect(
+      readSessionPost({ sessionPost: stamp({ wakeHeld: "bogus" }) })?.wakeHeld
+    ).toBeUndefined();
+  });
 });

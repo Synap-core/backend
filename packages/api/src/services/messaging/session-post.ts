@@ -28,18 +28,28 @@
  *         `reply`, so an agent woken by a question answers its asker by
  *         naming it, and the asker's next answer wakes the other side again;
  *       · a post to oneself is refused, so it never wakes;
- *       · CHAIN GUARD — a post made in a turn a coordination post started
- *         names it as `cause`; `hop` = the cause's hop + 1. A chain (the
- *         `cause` links back to its root) wakes at most
- *         {@link SESSION_POST_MAX_CHAIN_WAKES} times in total; the next post
- *         is delivered with `wake: false` (`wakeHeld: chain_limit`);
+ *       · `done` CLOSES the conversation: a post whose cause is a `done`
+ *         never wakes (`wakeHeld: conversation_done`);
+ *       · CONVERSATION CEILING — every post stamps `rootId`: its cause's
+ *         `rootId` (else the cause's id), or its own id when it has no
+ *         cause. The wakes of one conversation are the `wake: true` rows with
+ *         that `rootId`, so citing an OLD message as the cause cannot reset
+ *         the count. At most {@link SESSION_POST_MAX_CHAIN_WAKES} per root;
+ *         the next is delivered with `wake: false` (`wakeHeld: chain_limit`).
+ *         A cause stored before `rootId` existed still counts: its ancestor
+ *         walk is read too and the larger count wins;
+ *       · FRESH GUARD — a wake-worthy post with NO cause has no root to
+ *         count, so it is capped per pair: {@link SESSION_POST_FRESH_WAKE_LIMIT}
+ *         per hour (`wakeHeld: fresh_limit`);
  *       · RATE GUARD — at most {@link SESSION_POST_WAKE_LIMIT} waking posts
  *         per (sender session, target session) per
  *         {@link SESSION_POST_WAKE_WINDOW_MINUTES} minutes; the next is
  *         delivered with `wake: false` (`wakeHeld: rate_limited`) and the
- *         sender's reply says so. Stated limit: two posts racing inside one
- *         millisecond can both see the count below the cap — the guard bounds
- *         loops, which are sequential, not a burst of parallel calls.
+ *         sender's reply says so.
+ *       · THE COUNT IS SERIALIZED: the three cap reads run in the SAME
+ *         transaction as the insert ({@link ResolvedSessionPost.settle}),
+ *         under `pg_advisory_xact_lock` on the ordered session pair and on
+ *         the root, so two posts racing at count 7 produce one wake.
  *   A held wake is still DELIVERED: the post lands in the room, the feed and
  *   the inbox. Only the doorbell is off.
  *
@@ -62,6 +72,7 @@ import {
   getRequestClientKey,
 } from "@synap/database";
 import { isLikelyUUID } from "@synap-core/types/proposals";
+import { HOUR_MS, WEEK_MS } from "@synap-core/types/time";
 import {
   SESSION_POST_INTENTS,
   SESSION_POST_META_KEY,
@@ -88,8 +99,16 @@ export const SESSION_POST_WAKE_LIMIT = 3;
 export const SESSION_POST_WAKE_WINDOW_MINUTES = 10;
 /** Wakes one chain (a `cause` line back to its root) may cause in total. */
 export const SESSION_POST_MAX_CHAIN_WAKES = 8;
+/** Wake-worthy posts with NO cause one pair may send per hour. */
+export const SESSION_POST_FRESH_WAKE_LIMIT = 10;
 /** How far back a chain is followed: well past the ceiling, and a hard stop. */
 const SESSION_POST_CHAIN_WALK_MAX = 256;
+/** How far back one conversation root's wakes are counted (and a walk reads). */
+const SESSION_POST_ROOT_WINDOW_SECONDS = Math.floor(WEEK_MS / 1000);
+const SESSION_POST_FRESH_WINDOW_SECONDS = Math.floor(HOUR_MS / 1000);
+
+/** A transaction of the one database. */
+type Tx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
 
 export interface SessionPostInput {
   /** The authenticated owner (an agent key's operator). */
@@ -108,7 +127,19 @@ export interface SessionPostInput {
 export interface ResolvedSessionPost {
   /** Where the post goes: the target session's room. */
   channelId: string;
+  /**
+   * The stamp. Until {@link settle} runs it says `wake: false` with no root:
+   * the caller MUST settle it in the insert's transaction and read `meta`
+   * after (settle replaces it with the final stamp).
+   */
   meta: SessionPostMeta;
+  /**
+   * Decide the wake and the root INSIDE the insert's transaction: take the
+   * pair and root advisory locks, read the caps, stamp. `messageId` is the id
+   * the insert will use (the root of a post with no cause). Returns the final
+   * stamp, which is also `meta` from then on.
+   */
+  settle: (tx: Tx, messageId: string) => Promise<SessionPostMeta>;
 }
 
 const bad = (message: string) =>
@@ -278,44 +309,103 @@ async function readCause(
   return meta;
 }
 
-/** Waking posts already sent on this pair inside the window. */
-async function countRecentWakes(p: {
-  channelId: string;
-  toSessionId: string;
-  fromSessionId: string | null;
-  agentUserId: string;
-}): Promise<number> {
-  const post = drizzleSql`${messages.metadata}->${SESSION_POST_META_KEY}`;
+/** The sender half of a pair filter: its session, or (bound to none) its agent. */
+function senderIs(
+  post: ReturnType<typeof drizzleSql>,
+  p: { fromSessionId: string | null; agentUserId: string }
+) {
   // A sender bound to no session is keyed by its agent principal instead.
-  const sender = p.fromSessionId
+  return p.fromSessionId
     ? drizzleSql`${post}->'from'->>'sessionId' = ${p.fromSessionId}`
     : drizzleSql`(${post}->'from'->>'sessionId') IS NULL AND ${post}->'from'->>'agentUserId' = ${p.agentUserId}`;
-  const [row] = await db
+}
+
+/**
+ * Waking posts already sent on this pair: inside the rate window, or (fresh)
+ * only the ones with no cause inside the hour.
+ */
+async function countPairWakes(
+  tx: Tx,
+  p: {
+    channelId: string;
+    toSessionId: string;
+    fromSessionId: string | null;
+    agentUserId: string;
+    fresh: boolean;
+  }
+): Promise<number> {
+  const post = drizzleSql`${messages.metadata}->${SESSION_POST_META_KEY}`;
+  const since = p.fresh
+    ? drizzleSql`${messages.timestamp} > now() - (${SESSION_POST_FRESH_WINDOW_SECONDS}::int * interval '1 second')`
+    : drizzleSql`${messages.timestamp} > now() - (${SESSION_POST_WAKE_WINDOW_MINUTES}::int * interval '1 minute')`;
+  const [row] = await tx
     .select({ n: drizzleSql<number>`count(*)::int` })
     .from(messages)
     .where(
       and(
         // Every post to the target lands in its room: the (channel, timestamp)
-        // index bounds the scan to one room's last ten minutes.
+        // index bounds the scan to one room's last window.
         eq(messages.channelId, p.channelId),
-        drizzleSql`${messages.timestamp} > now() - (${SESSION_POST_WAKE_WINDOW_MINUTES}::int * interval '1 minute')`,
+        since,
         isNull(messages.deletedAt),
         drizzleSql`${post}->'to'->>'sessionId' = ${p.toSessionId}`,
         drizzleSql`(${post}->>'wake')::boolean IS TRUE`,
-        sender
+        ...(p.fresh ? [drizzleSql`${post}->>'cause' IS NULL`] : []),
+        senderIs(post, p)
       )
     );
   return Number(row?.n ?? 0);
 }
 
 /**
- * Wakes already caused along a chain: the posts from `cause` back to the
- * chain's root that carry `wake: true`. Walks the `cause` links in one
- * recursive read, bounded by {@link SESSION_POST_CHAIN_WALK_MAX} steps.
+ * Wakes one conversation has caused: the `wake: true` posts stamped with this
+ * `rootId`, inside {@link SESSION_POST_ROOT_WINDOW_SECONDS}. A post lands in a
+ * session room of the owner, so the read is the owner's session rooms x the
+ * existing (channel, timestamp) index: no new index.
  */
-async function countChainWakes(cause: string): Promise<number> {
+async function countRootWakes(
+  tx: Tx,
+  userId: string,
+  rootId: string
+): Promise<number> {
+  const post = drizzleSql`${messages.metadata}->${SESSION_POST_META_KEY}`;
+  const [row] = await tx
+    .select({ n: drizzleSql<number>`count(*)::int` })
+    .from(messages)
+    .where(
+      and(
+        inArray(
+          messages.channelId,
+          tx
+            .select({ id: focusSessions.channelId })
+            .from(focusSessions)
+            .where(
+              and(
+                eq(focusSessions.userId, userId),
+                drizzleSql`${focusSessions.channelId} IS NOT NULL`
+              )
+            )
+        ),
+        drizzleSql`${messages.timestamp} > now() - (${SESSION_POST_ROOT_WINDOW_SECONDS}::int * interval '1 second')`,
+        isNull(messages.deletedAt),
+        drizzleSql`${post}->>'rootId' = ${rootId}`,
+        drizzleSql`(${post}->>'wake')::boolean IS TRUE`
+      )
+    );
+  return Number(row?.n ?? 0);
+}
+
+/**
+ * Wakes along the ANCESTORS of `cause` (the posts from `cause` back to the
+ * chain's first, with `wake: true`): the count for a row stored before
+ * `rootId` existed. One recursive read bounded by
+ * {@link SESSION_POST_CHAIN_WALK_MAX} steps and the root window. A stored
+ * `cause` that is not a uuid ends the walk instead of throwing.
+ */
+async function countAncestorWakes(tx: Tx, cause: string): Promise<number> {
   const link = drizzleSql`m.metadata->${SESSION_POST_META_KEY}`;
-  const res = await db.execute(drizzleSql`
+  const guarded = drizzleSql`case when c.cause ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then c.cause::uuid end`;
+  const res = await tx.execute(drizzleSql`
     with recursive chain(id, cause, woke, depth) as (
       select m.id, ${link}->>'cause', coalesce((${link}->>'wake')::boolean, false), 1
         from messages m
@@ -323,14 +413,21 @@ async function countChainWakes(cause: string): Promise<number> {
       union all
       select m.id, ${link}->>'cause', coalesce((${link}->>'wake')::boolean, false), c.depth + 1
         from messages m
-        join chain c on m.id = c.cause::uuid
-       where m.deleted_at is null and c.depth < ${SESSION_POST_CHAIN_WALK_MAX}
+        join chain c on m.id = ${guarded}
+       where m.deleted_at is null
+         and m.timestamp > now() - (${SESSION_POST_ROOT_WINDOW_SECONDS}::int * interval '1 second')
+         and c.depth < ${SESSION_POST_CHAIN_WALK_MAX}
     )
     select count(*) filter (where woke)::int as n from chain
   `);
   const rows = (res as unknown as { rows?: Array<{ n: number | string }> })
     .rows;
   return Number(rows?.[0]?.n ?? 0);
+}
+
+/** Wake-lock key text: stable for an ordered pair, never a uuid cast to text. */
+function pairLockKey(a: string, b: string): string {
+  return `session-post-pair|${a < b ? `${a}|${b}` : `${b}|${a}`}`;
 }
 
 export async function resolveSessionPost(
@@ -375,9 +472,10 @@ export async function resolveSessionPost(
     : null;
   const hop = answered ? answered.hop + 1 : 0;
 
-  let wake = false;
-  let wakeHeld: SessionPostMeta["wakeHeld"];
+  // `done` closes the conversation: nothing that cites it wakes anyone.
+  const closed = answered?.intent === "done";
   const mayWake =
+    !closed &&
     intent !== "fyi" &&
     intent !== "done" &&
     (isWakeWorthySessionPostIntent(intent) ||
@@ -385,51 +483,88 @@ export async function resolveSessionPost(
         fromSessionId,
         toSessionId: target.sessionId,
       }));
-  if (mayWake) {
-    if (
-      cause &&
-      (await countChainWakes(cause)) >= SESSION_POST_MAX_CHAIN_WAKES
-    ) {
-      wakeHeld = "chain_limit";
-    } else if (
-      (await countRecentWakes({
+
+  const runner = parseRunnerClientKey(getRequestClientKey());
+  const base: SessionPostMeta = {
+    intent,
+    from: {
+      sessionId: fromSessionId,
+      agentUserId: input.agentUserId,
+      harness: runner?.harness ?? null,
+      conversationId: runner?.conversationId ?? null,
+    },
+    to: { sessionId: target.sessionId },
+    ...(refs.length ? { refs } : {}),
+    ...(cause ? { cause } : {}),
+    hop,
+    wake: false,
+    ...(closed && intent !== "fyi" && intent !== "done"
+      ? { wakeHeld: "conversation_done" as const }
+      : {}),
+  };
+  const agentUserId = input.agentUserId;
+  const resolved: ResolvedSessionPost = {
+    channelId: target.channelId,
+    meta: base,
+    settle: async (tx, messageId) => {
+      const rootId = cause ? (answered?.rootId ?? cause) : messageId;
+      const stamped: SessionPostMeta = { ...base, rootId };
+      if (!mayWake) {
+        resolved.meta = stamped;
+        return stamped;
+      }
+      // Serialize every post of this pair, and of this conversation, so two
+      // racing posts cannot both read the count below the cap. Pair first,
+      // root second, always (no cycle between two posts).
+      const sender = fromSessionId ?? `agent:${agentUserId}`;
+      await tx.execute(
+        drizzleSql`select pg_advisory_xact_lock(hashtext(${pairLockKey(sender, target.sessionId)}))`
+      );
+      await tx.execute(
+        drizzleSql`select pg_advisory_xact_lock(hashtext(${`session-post-root|${rootId}`}))`
+      );
+      const pair = {
         channelId: target.channelId,
         toSessionId: target.sessionId,
         fromSessionId,
-        agentUserId: input.agentUserId,
-      })) >= SESSION_POST_WAKE_LIMIT
-    ) {
-      wakeHeld = "rate_limited";
-    } else {
-      wake = true;
-    }
-  }
-
-  const runner = parseRunnerClientKey(getRequestClientKey());
-  return {
-    channelId: target.channelId,
-    meta: {
-      intent,
-      from: {
-        sessionId: fromSessionId,
-        agentUserId: input.agentUserId,
-        harness: runner?.harness ?? null,
-        conversationId: runner?.conversationId ?? null,
-      },
-      to: { sessionId: target.sessionId },
-      ...(refs.length ? { refs } : {}),
-      ...(cause ? { cause } : {}),
-      hop,
-      wake,
-      ...(wakeHeld ? { wakeHeld } : {}),
+        agentUserId,
+      };
+      let wakeHeld: SessionPostMeta["wakeHeld"];
+      if (cause) {
+        // Both reads, the larger wins: the root count (a cause stamped with
+        // `rootId` and its descendants) and the ancestor walk (a legacy row).
+        const walked = await countAncestorWakes(tx, cause);
+        const counted = await countRootWakes(tx, input.userId, rootId);
+        if (Math.max(counted, walked) >= SESSION_POST_MAX_CHAIN_WAKES) {
+          wakeHeld = "chain_limit";
+        }
+      } else if (
+        (await countPairWakes(tx, { ...pair, fresh: true })) >=
+        SESSION_POST_FRESH_WAKE_LIMIT
+      ) {
+        wakeHeld = "fresh_limit";
+      }
+      if (
+        !wakeHeld &&
+        (await countPairWakes(tx, { ...pair, fresh: false })) >=
+          SESSION_POST_WAKE_LIMIT
+      ) {
+        wakeHeld = "rate_limited";
+      }
+      const final: SessionPostMeta = wakeHeld
+        ? { ...stamped, wakeHeld }
+        : { ...stamped, wake: true };
+      resolved.meta = final;
+      return final;
     },
   };
+  return resolved;
 }
 
 /** The rule, in the words a held or unwoken delivery carries. */
 const WAKE_RULE =
-  "A message wakes its target when it is blocked_on_you or handoff, or when its cause is a message that session sent to you; fyi and done never wake. Caps: " +
-  `${SESSION_POST_WAKE_LIMIT} wakes per session pair per ${SESSION_POST_WAKE_WINDOW_MINUTES} minutes, ${SESSION_POST_MAX_CHAIN_WAKES} per chain.`;
+  "A message wakes its target when it is blocked_on_you or handoff, or when it replies (cause) to a message that session sent to you; fyi and done never wake, and nothing that replies to a done wakes. Caps: " +
+  `${SESSION_POST_WAKE_LIMIT} wakes per session pair per ${SESSION_POST_WAKE_WINDOW_MINUTES} minutes, ${SESSION_POST_MAX_CHAIN_WAKES} per conversation, ${SESSION_POST_FRESH_WAKE_LIMIT} fresh (no cause) per pair per hour.`;
 
 /**
  * The sentence a sender's reply carries when its post was delivered WITHOUT
@@ -444,7 +579,13 @@ export function sessionPostDeliveryNote(
     return `Delivered without waking that session: the per-pair cap held it (${SESSION_POST_WAKE_LIMIT} messages already woke it from yours in the last ${SESSION_POST_WAKE_WINDOW_MINUTES} minutes). ${WAKE_RULE} ${inbox}`;
   }
   if (meta.wakeHeld === "chain_limit") {
-    return `Delivered without waking that session: the per-chain ceiling held it (this conversation already woke ${SESSION_POST_MAX_CHAIN_WAKES} times). ${WAKE_RULE} ${inbox}`;
+    return `Delivered without waking that session: the per-chain ceiling held it (this conversation already woke ${SESSION_POST_MAX_CHAIN_WAKES} times, however old the message you cite). ${WAKE_RULE} ${inbox}`;
+  }
+  if (meta.wakeHeld === "fresh_limit") {
+    return `Delivered without waking that session: the fresh-message cap held it (${SESSION_POST_FRESH_WAKE_LIMIT} messages with no cause already woke it from yours in the last hour). To answer one of its messages, pass cause. ${WAKE_RULE} ${inbox}`;
+  }
+  if (meta.wakeHeld === "conversation_done") {
+    return `Delivered without waking that session: the message you cite is a done, which closes the conversation. To start new work, send a fresh blocked_on_you or handoff with no cause. ${WAKE_RULE} ${inbox}`;
   }
   if (meta.wakeHeld === "hop_limit") {
     return `Delivered without waking that session: an older one-wake-per-chain limit held it. ${WAKE_RULE} ${inbox}`;

@@ -106,6 +106,8 @@ const CC_A = "0f1e2d3c-4b5a-4968-8776-655443322110";
 const CC_B = "1f1e2d3c-4b5a-4968-8776-655443322111";
 const CLIENT_A = `key:${KEY_ID}|conv:claude-code:${CC_A}`;
 const CLIENT_B = `key:${KEY_ID}|conv:claude-code:${CC_B}`;
+const CC_C = "2f1e2d3c-4b5a-4968-8776-655443322112";
+const CLIENT_C = `key:${KEY_ID}|conv:claude-code:${CC_C}`;
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -610,7 +612,7 @@ describe("the change feed: session_message", () => {
       wakeHeld: "chain_limit",
     });
     expect(String(last.note)).toMatch(/per-chain ceiling held it/);
-    expect(String(last.note)).toMatch(/8 per chain/);
+    expect(String(last.note)).toMatch(/8 per conversation/);
     expect(String(last.note)).toMatch(/fyi and done never wake/);
   });
 
@@ -796,7 +798,7 @@ describe("a reply wakes the session that asked (finding 1c64219e)", () => {
     expect(landed.rows).toHaveLength(0);
   });
 
-  it("a reply to a done post wakes too: the cause decides, not its intent", async () => {
+  it("a reply to a done post does not wake: done closes the conversation, and the note says so", async () => {
     const lane = await session({ title: "Lane", clientKey: CLIENT_A });
     const lead = await session({ title: "Lead", clientKey: CLIENT_B });
     const done = await post({
@@ -811,8 +813,30 @@ describe("a reply wakes the session that asked (finding 1c64219e)", () => {
     expect(thanks.sessionPost).toMatchObject({
       intent: "reply",
       hop: 1,
-      wake: true,
+      wake: false,
+      wakeHeld: "conversation_done",
     });
+    expect(String(thanks.note)).toMatch(/is a done, which closes/);
+  });
+
+  it("the lane's back-reply to the lead's ANSWER still wakes (control: only done closes)", async () => {
+    const lane = await session({ title: "Lane", clientKey: CLIENT_A });
+    const lead = await session({ title: "Lead", clientKey: CLIENT_B });
+    const ask = await post({
+      toSessionId: lead.id,
+      intent: "blocked_on_you",
+      content: "which schema?",
+    });
+    const answer = await post(
+      { toSessionId: lane.id, cause: ask.messageId, content: "the v2 one" },
+      CLIENT_B
+    );
+    const back = await post({
+      toSessionId: lead.id,
+      cause: answer.messageId,
+      content: "ok, going with v2",
+    });
+    expect(back.sessionPost).toMatchObject({ intent: "reply", wake: true });
   });
 
   it("the Hub door: a cause with no intent is a reply and wakes the asker", async () => {
@@ -848,6 +872,212 @@ describe("a reply wakes the session that asked (finding 1c64219e)", () => {
       CLIENT_B
     );
     expect(res.sessionPost).toMatchObject({ intent: "fyi", wake: false });
+  });
+});
+
+describe("the loop guards: one root, one fresh cap, one lock", () => {
+  /** Age every coordination post out of the pair window (not out of the root's). */
+  const ageOut = (minutes = 30) =>
+    q(
+      `update messages set timestamp = now() - ($1::int * interval '1 minute') where metadata->'sessionPost' is not null`,
+      [minutes]
+    );
+  const wakeOf = (r: Json) => (r.sessionPost as Json).wake;
+
+  /** A ping-pong of `n` posts A→B, B→A, … each citing the last; returns every post. */
+  async function pingPong(
+    a: { id: string },
+    b: { id: string },
+    n: number
+  ): Promise<Json[]> {
+    const posts: Json[] = [
+      await post({
+        toSessionId: b.id,
+        intent: "blocked_on_you",
+        content: "ping 0",
+      }),
+    ];
+    for (let i = 1; i < n; i++) {
+      await ageOut();
+      const fromA = i % 2 === 0;
+      posts.push(
+        await post(
+          {
+            toSessionId: fromA ? b.id : a.id,
+            cause: posts[i - 1]!.messageId,
+            content: `turn ${i}`,
+          },
+          fromA ? CLIENT_A : CLIENT_B
+        )
+      );
+    }
+    return posts;
+  }
+
+  it("citing an OLD message as the cause does not reset the count: the stale-cause loop stops at 8 per root", async () => {
+    const a = await session({ title: "A", clientKey: CLIENT_A });
+    const b = await session({ title: "B", clientKey: CLIENT_B });
+    const [ask, answer] = await pingPong(a, b, 2);
+    // A answers B's message (`answer`) over and over: the cause stays the
+    // same old message, so an ancestors-only count stays at 2 forever.
+    const wakes: unknown[] = [wakeOf(ask!), wakeOf(answer!)];
+    let last: Json = answer!;
+    for (let i = 0; i < 8; i++) {
+      await ageOut();
+      last = await post({
+        toSessionId: b.id,
+        cause: answer!.messageId,
+        content: `stale ${i}`,
+      });
+      wakes.push(wakeOf(last));
+    }
+    expect(wakes).toEqual([
+      true, // ask
+      true, // answer
+      true,
+      true,
+      true,
+      true,
+      true,
+      true, // the 8th wake of the root
+      false,
+      false,
+    ]);
+    expect(last.sessionPost).toMatchObject({
+      wake: false,
+      wakeHeld: "chain_limit",
+    });
+    // Every post shares the root: the first message's own id.
+    const roots = await q<{ root: string }>(
+      `select distinct metadata->'sessionPost'->>'rootId' as root from messages where metadata->'sessionPost' is not null`
+    );
+    expect(roots.rows.map((r) => r.root)).toEqual([ask!.messageId]);
+  });
+
+  it("a post with no cause has no root to count: it is capped at 10 per pair per hour (fresh_limit)", async () => {
+    await session({ title: "A", clientKey: CLIENT_A });
+    const b = await session({ title: "B" });
+    const wakes: unknown[] = [];
+    let last: Json = {};
+    for (let i = 0; i < 11; i++) {
+      // Out of the 10-minute pair window, inside the hour.
+      await ageOut(30);
+      last = await post({
+        toSessionId: b.id,
+        intent: "blocked_on_you",
+        content: `fresh ${i}`,
+      });
+      wakes.push(wakeOf(last));
+    }
+    expect(wakes).toEqual([...Array(10).fill(true), false]);
+    expect(last.sessionPost).toMatchObject({
+      wake: false,
+      wakeHeld: "fresh_limit",
+    });
+    expect(String(last.note)).toMatch(/fresh-message cap held it/);
+    expect(String(last.note)).toMatch(
+      /10 fresh \(no cause\) per pair per hour/
+    );
+    // The post is still delivered into the target's room.
+    const feed = await wait({ sessionId: b.id, stamp: false });
+    expect((feed.events as Json[]).length).toBe(11);
+  });
+
+  it("a triangle A→B→C→A shares one root and its cap", async () => {
+    const a = await session({ title: "A", clientKey: CLIENT_A });
+    const b = await session({ title: "B", clientKey: CLIENT_B });
+    const c = await session({ title: "C", clientKey: CLIENT_C });
+    const ring = [
+      { from: CLIENT_A, to: b.id },
+      { from: CLIENT_B, to: c.id },
+      { from: CLIENT_C, to: a.id },
+    ];
+    const posts: Json[] = [];
+    for (let i = 0; i < 9; i++) {
+      await ageOut();
+      const leg = ring[i % 3]!;
+      posts.push(
+        await post(
+          {
+            toSessionId: leg.to,
+            intent: "handoff",
+            content: `leg ${i}`,
+            ...(i > 0 ? { cause: posts[i - 1]!.messageId } : {}),
+          },
+          leg.from
+        )
+      );
+    }
+    expect(posts.map(wakeOf)).toEqual([...Array(8).fill(true), false]);
+    expect(posts[8]!.sessionPost).toMatchObject({ wakeHeld: "chain_limit" });
+    const roots = await q<{ root: string }>(
+      `select distinct metadata->'sessionPost'->>'rootId' as root from messages where metadata->'sessionPost' is not null`
+    );
+    expect(roots.rows.map((r) => r.root)).toEqual([posts[0]!.messageId]);
+  });
+
+  it("a legacy row with no rootId still counts: the ancestor walk is the fallback", async () => {
+    const a = await session({ title: "A", clientKey: CLIENT_A });
+    const b = await session({ title: "B", clientKey: CLIENT_B });
+    const legacy = await pingPong(a, b, 7);
+    // Rows stored before `rootId` existed.
+    await q(
+      `update messages set metadata = jsonb_set(metadata, '{sessionPost}', (metadata->'sessionPost') - 'rootId') where metadata->'sessionPost' is not null`
+    );
+    let last = legacy[6]!;
+    const wakes: unknown[] = [];
+    for (let i = 7; i < 9; i++) {
+      await ageOut();
+      const fromA = i % 2 === 0;
+      last = await post(
+        {
+          toSessionId: fromA ? b.id : a.id,
+          cause: last.messageId,
+          content: `turn ${i}`,
+        },
+        fromA ? CLIENT_A : CLIENT_B
+      );
+      wakes.push(wakeOf(last));
+    }
+    // 7 legacy wakes + this one = 8; the next is held.
+    expect(wakes).toEqual([true, false]);
+    expect(last.sessionPost).toMatchObject({ wakeHeld: "chain_limit" });
+  });
+
+  it("two posts racing at count 7 produce ONE wake (cap read and insert share a transaction under the pair lock)", async () => {
+    // PGlite is one connection: it queues the two transactions rather than
+    // running them truly in parallel. That still proves the cap read moved
+    // into the insert's transaction (the old read ran before it, so both saw
+    // 7); the advisory lock itself cannot be contended on one connection.
+    const a = await session({ title: "A", clientKey: CLIENT_A });
+    const b = await session({ title: "B", clientKey: CLIENT_B });
+    const seven = await pingPong(a, b, 7);
+    await ageOut();
+    const [x, y] = await Promise.all([
+      post(
+        {
+          toSessionId: a.id,
+          cause: seven[6]!.messageId,
+          content: "race one",
+        },
+        CLIENT_B
+      ),
+      post(
+        {
+          toSessionId: a.id,
+          cause: seven[6]!.messageId,
+          content: "race two",
+        },
+        CLIENT_B
+      ),
+    ]);
+    expect([wakeOf(x), wakeOf(y)].sort()).toEqual([false, true]);
+    const held = [x, y].find((r) => !wakeOf(r))!;
+    expect(held.sessionPost).toMatchObject({ wakeHeld: "chain_limit" });
+    const total = await q<{ n: number }>(
+      `select count(*)::int as n from messages where metadata->'sessionPost'->>'wake' = 'true'`
+    );
+    expect(total.rows[0]!.n).toBe(8);
   });
 });
 

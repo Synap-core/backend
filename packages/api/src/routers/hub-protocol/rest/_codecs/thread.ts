@@ -170,7 +170,13 @@ export const PostMessageResponseSchema = z
         hop: z.number().int(),
         wake: z.boolean(),
         wakeHeld: z
-          .enum(["hop_limit", "rate_limited", "chain_limit"])
+          .enum([
+            "hop_limit",
+            "rate_limited",
+            "chain_limit",
+            "fresh_limit",
+            "conversation_done",
+          ])
           .optional(),
       })
       .optional()
