@@ -65,6 +65,7 @@ export {
 // ============================================================================
 
 export { getBoss, startBoss, stopBoss, boss } from "./boss.js";
+export { PGBOSS_SCHEMA } from "./boss-schema.js";
 export {
   PROCESS_ROLES,
   PROCESS_ROLE_ENV,
@@ -158,3 +159,14 @@ export type { ImportFileProgressEvent } from "@synap-core/types/events";
 
 // Note: SynapEvent schema and event metadata types are in @synap-core/core
 // to break the circular dependency between the database and events packages.
+
+// A job's ARRIVAL pushed to its worker (pollers plan step 6, D5).
+export {
+  applyArrivalNotify,
+  wakeQueueWhenNextDue,
+  insertedJobs,
+  startJobArrivalListener,
+  JOB_ARRIVAL_CHANNEL,
+  DELAYED_WAKE_HORIZON_MS,
+  type JobArrivalListenerOptions,
+} from "./job-arrival.js";

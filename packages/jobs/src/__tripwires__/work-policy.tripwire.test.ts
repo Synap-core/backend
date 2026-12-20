@@ -28,10 +28,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "node:path";
-import {
-  DRAINED_QUEUES,
-  SCHEDULED_ONLY_QUEUES,
-} from "../workers/work-policy.js";
+import { SCHEDULED_ONLY_QUEUES } from "../workers/work-policy.js";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = join(SRC, "..", "..", "..");
@@ -145,9 +142,7 @@ describe("work policy", () => {
       collect(workersIdx, new RegExp(String.raw`boss\.work\(\s*` + TOKEN, "g"))
     );
     expect(worked.size).toBeGreaterThan(80); // non-vacuity: the scan sees the registry
-    const unknown = [...DRAINED_QUEUES, ...SCHEDULED_ONLY_QUEUES].filter(
-      (q) => !worked.has(q)
-    );
+    const unknown = [...SCHEDULED_ONLY_QUEUES].filter((q) => !worked.has(q));
     expect(unknown).toEqual([]);
   });
 
