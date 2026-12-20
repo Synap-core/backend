@@ -2988,6 +2988,7 @@
           "documents",
           "views",
           "projects",
+          "channels",
           "chat_threads",
           "agents"
         ]
@@ -16580,6 +16581,17 @@
             "schema": { "type": "string" },
             "required": false,
             "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["lean", "full"],
+              "description": "`full` (default): each hit carries the whole indexed document, `content` included (up to 64 KB). `lean`: `document.content` is left out."
+            },
+            "required": false,
+            "description": "`full` (default): each hit carries the whole indexed document, `content` included (up to 64 KB). `lean`: `document.content` is left out.",
+            "name": "detail",
             "in": "query"
           }
         ],
