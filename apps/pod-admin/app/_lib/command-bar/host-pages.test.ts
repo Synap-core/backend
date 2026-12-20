@@ -223,6 +223,7 @@ describe("inside a space or a project, its pages first", () => {
     expect(scoped.map((p) => p.id)).toEqual(
       expect.arrayContaining([
         "scope:section:views",
+        "scope:section:pages",
         "scope:section:buildingBlocks",
         "scope:section:data",
         "scope:section:engine",
@@ -239,6 +240,9 @@ describe("inside a space or a project, its pages first", () => {
     expect(
       pages.find((p) => p.id === "scope:section:buildingBlocks")?.path
     ).toBe(`/building-blocks/cells?${inSpace}`);
+    expect(pages.find((p) => p.id === "scope:section:pages")?.path).toBe(
+      `/pages?${inSpace}`
+    );
     expect(pages.find((p) => p.id === "scope:section:data")?.path).toBe(
       `/data?scope=workspace%3A${SPACE}`
     );

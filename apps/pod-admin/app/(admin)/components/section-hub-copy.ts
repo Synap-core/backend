@@ -24,8 +24,6 @@ export const en = {
   "page.entities": "Every record in your pod, across spaces.",
   "page.documents":
     "Every document you can read, across your spaces: briefs, notes, reports.",
-  "page.pages":
-    "HTML pages you can open: slides, reports, any web page your AI built.",
   "page.processes":
     "Playbooks seen whole: their steps, what they need, who may run them.",
   "page.automations":
@@ -103,8 +101,6 @@ export const fr: Catalog<typeof en> = {
   "page.entities": "Chaque fiche de votre pod, dans tous les espaces.",
   "page.documents":
     "Tous les documents que vous pouvez lire, dans vos espaces : briefs, notes, rapports.",
-  "page.pages":
-    "Les pages HTML que vous pouvez ouvrir : présentations, rapports, toute page web construite par votre IA.",
   "page.processes":
     "Les playbooks vus en entier : leurs étapes, leurs besoins, qui peut les lancer.",
   "page.automations":

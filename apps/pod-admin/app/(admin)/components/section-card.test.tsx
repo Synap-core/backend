@@ -53,3 +53,40 @@ describe("SectionCard count", () => {
     );
   });
 });
+
+describe("SectionCard flat, hideTitle", () => {
+  it("draws no heading and no count, and keeps the title as its accessible name", () => {
+    const html = renderToStaticMarkup(
+      <SectionCard variant="flat" title="Documents" count={99} hideTitle>
+        <p>rows</p>
+      </SectionCard>
+    );
+    expect(html).not.toContain("<h3");
+    expect(html).toContain('aria-label="Documents"');
+    expect(html).toContain("rows");
+  });
+
+  it("still draws its actions (a list's pager)", () => {
+    const html = renderToStaticMarkup(
+      <SectionCard
+        variant="flat"
+        title="Views"
+        hideTitle
+        actions={<button>next</button>}
+      >
+        <p>rows</p>
+      </SectionCard>
+    );
+    expect(html).not.toContain("<h3");
+    expect(html).toContain("next");
+  });
+
+  it("draws the heading unless asked not to", () => {
+    const html = renderToStaticMarkup(
+      <SectionCard variant="flat" title="Views">
+        <p>rows</p>
+      </SectionCard>
+    );
+    expect(html).toContain("<h3");
+  });
+});

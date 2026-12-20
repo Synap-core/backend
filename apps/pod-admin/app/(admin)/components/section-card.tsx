@@ -39,6 +39,12 @@ interface SectionCardProps {
   children: ReactNode;
   className?: string;
   variant?: "card" | "flat";
+  /**
+   * `flat` only: keep `title` as the section's accessible name but draw no
+   * heading. For a list directly under a page header that says the same
+   * word (Documents, Views, Cells), so it is never said twice.
+   */
+  hideTitle?: boolean;
 }
 
 function SectionHeading({
@@ -80,26 +86,30 @@ export function SectionCard({
   children,
   className,
   variant = "card",
+  hideTitle = false,
 }: SectionCardProps) {
   if (variant === "flat") {
+    const heading = !hideTitle;
     return (
       <section
         aria-label={title}
         className={`flex flex-col gap-2 ${className ?? ""}`}
       >
-        <div className="flex items-baseline justify-between gap-3">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <SectionHeading title={title} count={count} />
-            {hint && (
-              <p className="max-w-2xl text-[12.5px] leading-5 text-foreground/65">
-                {hint}
-              </p>
+        {(heading || hint || actions) && (
+          <div className="flex items-baseline justify-between gap-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              {heading && <SectionHeading title={title} count={count} />}
+              {hint && (
+                <p className="max-w-2xl text-[12.5px] leading-5 text-foreground/65">
+                  {hint}
+                </p>
+              )}
+            </div>
+            {actions && (
+              <div className="flex shrink-0 items-center gap-1">{actions}</div>
             )}
           </div>
-          {actions && (
-            <div className="flex shrink-0 items-center gap-1">{actions}</div>
-          )}
-        </div>
+        )}
         {children}
       </section>
     );
