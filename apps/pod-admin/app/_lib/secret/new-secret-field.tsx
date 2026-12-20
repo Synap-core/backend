@@ -17,7 +17,7 @@
  * pod answers metadata and the ref, never the value.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Input } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
@@ -104,6 +104,13 @@ export function NewSecretForm({
   const t = useT(NEW_SECRET_CATALOGS);
   const utils = trpc.useUtils();
   const [name, setName] = useState(initialName);
+  // Opened by a control that is gone now ("Add a new secret"): focus starts
+  // on the name, never on the page body. Done here, not by the field's
+  // `autoFocus`, which react-aria defers.
+  const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocusName) nameInput.current?.focus();
+  }, [autoFocusName]);
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const create = trpc.secretsVault.create.useMutation({
@@ -140,8 +147,7 @@ export function NewSecretForm({
         value={name}
         onValueChange={setName}
         isDisabled={busy}
-        // Opened by "Add a new secret", which is gone now: focus starts here.
-        autoFocus={autoFocusName}
+        ref={nameInput}
         data-new-secret-name=""
         classNames={{ inputWrapper: "min-h-11" }}
       />
