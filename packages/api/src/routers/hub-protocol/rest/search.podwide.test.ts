@@ -89,11 +89,13 @@ describe("Hub search with no space", () => {
 });
 
 /**
- * Finding 30a2d989: a hit carried the item's whole indexed text (up to 64 KB).
- * NEGATIVE CONTROL: return `result` unchanged in search.ts and the lean
- * assertion goes red.
+ * Finding 30a2d989: a hit carries the item's whole indexed text (up to 64 KB).
+ * `detail=lean` leaves it out; the DEFAULT stays full (the public SDK and
+ * stored skill code may read `content`).
+ * NEGATIVE CONTROL: always return `result` unchanged in search.ts and the lean
+ * assertion goes red; make lean the default and the default assertion goes red.
  */
-describe("Hub search answer is lean by default", () => {
+describe("Hub search detail", () => {
   const BIG = "x".repeat(64 * 1024);
   const hit = () => ({
     collection: "documents",
@@ -103,9 +105,9 @@ describe("Hub search answer is lean by default", () => {
     highlights: { title: ["<mark>Plan</mark>"] },
   });
 
-  it("drops document.content and keeps every other field", async () => {
+  it("detail=lean drops document.content and keeps every other field", async () => {
     h.hits = [hit()];
-    const res = await app().request("/search?query=plan");
+    const res = await app().request("/search?query=plan&detail=lean");
     const body = (await res.json()) as { results: Array<Record<string, any>> };
     expect(body.results[0]!.document).toEqual({
       id: "d1",
@@ -120,9 +122,9 @@ describe("Hub search answer is lean by default", () => {
     expect(JSON.stringify(body).length).toBeLessThan(2000);
   });
 
-  it("detail=full keeps the whole indexed text", async () => {
+  it("the default keeps the whole indexed text", async () => {
     h.hits = [hit()];
-    const res = await app().request("/search?query=plan&detail=full");
+    const res = await app().request("/search?query=plan");
     const body = (await res.json()) as { results: Array<Record<string, any>> };
     expect(body.results[0]!.document.content).toBe(BIG);
   });

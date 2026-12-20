@@ -1,6 +1,8 @@
 /**
  * Lean answer for Hub `GET /search` (finding 30a2d989, rule
- * `read-performance`: lean by default, full on request).
+ * `read-performance`), asked for with `detail=lean`. The default stays FULL:
+ * the public SDK and stored skill code may read `document.content`, and a
+ * public answer must not change silently.
  *
  * An indexed `documents` / `entities` hit carries the item's whole text in
  * `document.content` (up to 64 KB): 19 hits measured 135 KB. The readers of
@@ -8,15 +10,14 @@
  * monitor) read identity and a short line (`title`, `name`, `type`,
  * `entityType`, `documentType`, `preview`, `description`, `summary`,
  * `agentType`, `createdAt`), never `content`; the whole text is one read away
- * (`GET /documents/:id`, `GET /entities/:id`). `detail=full` keeps the old
- * shape for a caller that wants it.
+ * (`GET /documents/:id`, `GET /entities/:id`).
  */
 
 export type SearchDetail = "lean" | "full";
 
-/** `lean` unless the caller asked for `full`. Anything else is `lean`. */
+/** `full` unless the caller asked for `lean`. Anything else is `full`. */
 export function parseSearchDetail(raw: string | undefined): SearchDetail {
-  return raw === "full" ? "full" : "lean";
+  return raw === "lean" ? "lean" : "full";
 }
 
 /** Drop each hit's `document.content`; every other field and hit is kept. */
