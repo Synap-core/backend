@@ -196,6 +196,20 @@ export interface WaitFactDoor {
 
 let waitFactDoor: WaitFactDoor | null = null;
 
+/**
+ * THE DUE-TIME SCHEDULER (push plan step 7): called once for every Wait this
+ * door creates, so the Wait's date (`untilAt`) and its lapse (`lapsesAt`) each
+ * get their one job at their time. Wired at boot by @synap/jobs
+ * (`registerWaitsReactor`), in every process role: this package cannot import
+ * the queue. Best-effort: a throw is logged here, the sweeper is the net.
+ */
+export type WaitScheduler = (wait: WaitRecord, now: Date) => Promise<void>;
+let waitScheduler: WaitScheduler | null = null;
+
+export function registerWaitScheduler(next: WaitScheduler | null): void {
+  waitScheduler = next;
+}
+
 const logger = createLogger({ module: "waits-service" });
 
 /** The direct-append fallback is said once per process, never per change. */
@@ -347,7 +361,7 @@ export async function createWait(
   const subjectId = input.subjectId.trim();
   // `db.transaction` opens one; a caller's `tx.transaction` a savepoint (the
   // same call at run time; TS cannot call a union of two generic signatures).
-  return (db as Db).transaction(async (tx) => {
+  const result = await (db as Db).transaction(async (tx) => {
     // READ COMMITTED (the pod's default): each statement sees what committed
     // before it. A conflict whose winner ended before our read-back leaves
     // nothing to read: the next pass inserts. Bounded; only a pathological
@@ -410,6 +424,20 @@ export async function createWait(
       "createWait: the waiting Wait it conflicted with kept ending before it could be read; retry."
     );
   });
+  // Its dates are time-driven: one job each, at their time. A time still
+  // ahead is run after the caller's transaction has committed; one already
+  // due is judged by its producer (a bound news wake), or the sweeper.
+  if (result.status === "created" && waitScheduler) {
+    try {
+      await waitScheduler(result.wait, now);
+    } catch (err) {
+      logger.warn(
+        { err, waitId: result.wait.id },
+        "wait due-time job not scheduled — the sweeper fires it"
+      );
+    }
+  }
+  return result;
 }
 
 /**

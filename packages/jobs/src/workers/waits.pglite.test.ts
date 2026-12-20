@@ -97,7 +97,10 @@ import {
 } from "@synap/database";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
-import { HOLD_RESUME_SAFETY_LAPSE_DAYS } from "@synap/database";
+import {
+  HOLD_RESUME_SAFETY_LAPSE_DAYS,
+  registerWaitScheduler,
+} from "@synap/database";
 import {
   AI_HOLD_RETRY_AFTER_S,
   HOLD_RESUME_EVALUATION_SETTING,
@@ -116,6 +119,7 @@ import {
   handleWaits,
   registerWaitEffect,
   regradeGateWaitEffect,
+  scheduleWaitDueJobs,
   waitsReactor,
   type WaitEffectInput,
   type WaitsJobData,
@@ -681,25 +685,30 @@ describe("a date hold is ONE wait (hold-resume's duplicate run is retired)", () 
 });
 
 describe("a date Wait has its own job at its time", () => {
-  it("is sent ONE delayed job at bind, which fires it at its time with no sweeper tick", async () => {
-    const waiter = await session();
-    const due = at(DAY);
-    h.sent = [];
-    await deliver(await pause(waiter, { date: due }));
-    expect(await drain()).toEqual(["waiting"]);
-    const delayed = h.sent.filter(
-      (x) =>
-        x.queue === WAITS_QUEUE && (x.data as { why?: string }).why === "due"
-    );
-    expect(delayed).toHaveLength(1);
-    expect(delayed[0]!.options).toMatchObject({
-      startAfter: new Date(due),
-      singletonKey: expect.stringMatching(/^wait:.+:at:\d+$/),
-    });
-    // The queue runs it at its time; no tick, no sweep.
-    const atDue = new Date(new Date(due).getTime() + 1_000);
-    expect(await drain(atDue)).toEqual(["fired"]);
-    expect(await statusOf(waiter)).toBe("active");
+  it("the door schedules ONE delayed job at its date, which fires it at its time with no sweeper tick", async () => {
+    registerWaitScheduler(scheduleWaitDueJobs);
+    try {
+      const waiter = await session();
+      const due = at(DAY);
+      h.sent = [];
+      await deliver(await pause(waiter, { date: due }));
+      expect(await drain()).toEqual(["waiting"]);
+      const delayed = h.sent.filter(
+        (x) =>
+          x.queue === WAITS_QUEUE && (x.data as { why?: string }).why === "due"
+      );
+      expect(delayed).toHaveLength(1);
+      expect(delayed[0]!.options).toMatchObject({
+        startAfter: new Date(due),
+        singletonKey: expect.stringMatching(/^wait:.+:due-at:\d+$/),
+      });
+      // The queue runs it at its time; no tick, no sweep.
+      const atDue = new Date(new Date(due).getTime() + 1_000);
+      expect(await drain(atDue)).toEqual(["fired"]);
+      expect(await statusOf(waiter)).toBe("active");
+    } finally {
+      registerWaitScheduler(null);
+    }
   });
 });
 
