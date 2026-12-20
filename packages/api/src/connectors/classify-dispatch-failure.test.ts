@@ -277,6 +277,20 @@ describe("dispatchFailureDetail — what a failure says beyond its class", () =>
     ).toEqual({});
   });
 
+  it("a Retry-After that names no future time names no wait (the caller's backoff decides)", () => {
+    // Live 19 Dec 2026, Google connection 8848af0b: a 429 with Retry-After 0
+    // stored retryAt = the failure time, so the next run went at once.
+    for (const value of ["0", "Fri, 18 Dec 2026 11:59:00 GMT"]) {
+      expect(
+        dispatchFailureDetail({
+          errorClass: "rate_limited",
+          headers: { "Retry-After": value },
+          now: NOW,
+        })
+      ).toEqual({});
+    }
+  });
+
   it("a provider setup refusal keeps the provider's own console link", () => {
     expect(classifyDispatchFailure({ status: 403, message: SETUP_403 })).toBe(
       "provider_setup"

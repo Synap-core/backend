@@ -67,6 +67,40 @@ describe("a request about one existing object opens on it", () => {
   });
 });
 
+describe("an agent's document release opens on the document (versions plan b24e4f1a)", () => {
+  // As `proposeDocumentRelease` files it: the document is the target, the
+  // version it asks to release is in the payload.
+  const release = {
+    id: ID,
+    status: "pending",
+    proposalType: "release",
+    targetType: "document",
+    targetId: DOC,
+    data: {
+      changeType: "release",
+      release: { versionId: MADE, savedAt: null, label: null },
+    },
+  };
+
+  it("waiting or decided: the document's page, the request named", () => {
+    expect(proposalOpenTarget(release)).toEqual({
+      page: "document",
+      id: DOC,
+      change: ID,
+    });
+    for (const status of ["approved", "rejected"]) {
+      expect(proposalOpenPath({ ...release, status })).toBe(
+        `/open/document/${DOC}?change=${ID}`
+      );
+    }
+  });
+
+  it("never the version it releases, and the full card on `?details=1`", () => {
+    expect(proposalOpenTarget(release)?.id).not.toBe(MADE);
+    expect(proposalOpenPath(release, { details: true })).toBeNull();
+  });
+});
+
 describe("an approved create opens the live object it made (S6)", () => {
   const create = {
     ...base,

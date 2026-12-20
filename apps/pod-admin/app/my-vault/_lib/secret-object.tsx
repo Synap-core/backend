@@ -21,7 +21,11 @@ import { useMemo, useState } from "react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { SecretGrantView } from "@synap-core/types/vault";
 import { trpc } from "../../../lib/trpc";
-import { formatRelative, formatTimestamp } from "../../../lib/format";
+import {
+  formatRelative,
+  formatTimestamp,
+  readableError,
+} from "../../../lib/format";
 import { openIn } from "../../../lib/open-in";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../(admin)/components/confirm-modal";
@@ -104,7 +108,7 @@ export function SecretObject({
       setRevoking(null);
       addToast({
         title: t("grants.revokeFailed"),
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       });
     },
@@ -216,7 +220,7 @@ export function SecretObject({
           await remove.mutateAsync({ id });
           addToast({ title: t("danger.delete.done"), color: "default" });
           await utils.secretsVault.list.invalidate();
-          router.push("/my-vault");
+          router.push("/accounts#secrets");
         } catch (err) {
           addToast({
             title: t("danger.delete.failed"),

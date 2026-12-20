@@ -34,7 +34,10 @@
  * waiting on the person at the terminal (D-R1, `waitsOnYouAtTerminal`) — is
  * counted on the row as the Inbox counts it (`permission-sessions.ts`);
  * `notRunning` carries the other half of that population, a session handed to
- * an agent nobody runs (0497, `listSessionsNobodyRuns`, the Inbox's own read).
+ * an agent nobody runs (0497, `listSessionsNobodyRuns`, the Inbox's own read);
+ * `droppedDependency` a dependency of an open session dropped by its PR
+ * closing unmerged (`droppedPrDependency` over the dependencies section, the
+ * rule the Inbox's `listSessionsWithDroppedDependency` asks).
  *
  * ── A FAILED READ IS NOT AN EMPTY ONE ───────────────────────────────────────
  * A batched section that fails marks that section `unavailable` on every row
@@ -101,7 +104,11 @@ import { classifyPendingProposals } from "../proposals/proposal-needs-you.js";
 import { sessionIdsBlockingOpenPr } from "../dev-loop/open-pr-blocking.js";
 import { readDependencyFacts } from "../links/dependency-links.js";
 import { readOpenInboxes } from "./session-inbox.js";
-import { OPEN_SESSION_STATUSES } from "./session-statuses.js";
+import {
+  OPEN_SESSION_STATUSES,
+  isTerminalSessionStatus,
+} from "./session-statuses.js";
+import { droppedPrDependency } from "@synap-core/types/connections";
 import {
   closedNotDoneRecordedSql,
   notTakenRecordedSql,
@@ -217,6 +224,15 @@ export interface SessionUnitCounts {
    * starting the agent is the owner's.
    */
   notRunning?: boolean | null;
+  /**
+   * An open session whose PR-released dependency was closed without merging
+   * (`droppedPrDependency` over its dependencies section): THE rule's other
+   * permission input (`waitsOnYouToRun`), as the Inbox counts it
+   * (`listSessionsWithDroppedDependency`). `null` = the dependency read
+   * FAILED. Always set by `attachPathSections`; absent on a member row
+   * (`withViewerRole`): re-planning is the owner's.
+   */
+  droppedDependency?: boolean | null;
 }
 
 /**
@@ -874,6 +890,11 @@ export async function attachPathSections<R extends PathSourceRow>(
               : notRunning.value.truncated
                 ? null
                 : false,
+        droppedDependency: isTerminalSessionStatus(row.status)
+          ? false
+          : blockers.status === "ok"
+            ? droppedPrDependency(blockers.items) !== null
+            : null,
       },
     };
   });

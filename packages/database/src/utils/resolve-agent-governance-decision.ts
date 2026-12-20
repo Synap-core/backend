@@ -3573,6 +3573,8 @@ export function reasonToRung(reason: string): string {
       return "agent-set-off-automation";
     case PROPOSE_REASON.WITHDRAWS_PERSONS_ASK:
       return "withdraws-persons-ask";
+    case PROPOSE_REASON.RELEASES_BLOCKER_NOT_ITS_OWN:
+      return "releases-blocker-not-its-own";
     case PROPOSE_REASON.CRITERIA_CHANGE:
       return "criteria-change";
     case PROPOSE_REASON.POSSIBLE_DUPLICATE:

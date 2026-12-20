@@ -34,6 +34,7 @@ import {
   type ThemeMode,
   type Tokens,
 } from "./ochre-theme";
+import { COMPILED_THEME_SELECTORS } from "./theme-frame";
 
 /** The most a theme file may weigh. */
 export const MAX_THEME_BYTES = 32 * 1024;
@@ -387,8 +388,18 @@ export function compileTheme(themeCss: string, mirrorCss: string): ThemeResult {
 
   const css =
     `/* pod-admin theme file, compiled: do not edit */\n` +
-    serialise(":root:root", { ...file.root, ...radii, ...fonts }) +
-    serialise(":root.light", { ...file.light, ...colorBlocks.light }) +
-    serialise(":root.dark", { ...file.dark, ...colorBlocks.dark });
+    serialise(COMPILED_THEME_SELECTORS.root, {
+      ...file.root,
+      ...radii,
+      ...fonts,
+    }) +
+    serialise(COMPILED_THEME_SELECTORS.light, {
+      ...file.light,
+      ...colorBlocks.light,
+    }) +
+    serialise(COMPILED_THEME_SELECTORS.dark, {
+      ...file.dark,
+      ...colorBlocks.dark,
+    });
   return { ok: true, css, warnings: [] };
 }

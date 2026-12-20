@@ -3,9 +3,9 @@
  * command bar is a host slot of the one resolution (frame contract 22,
  * `HOST_SLOTS` of `@synap-core/types/renderer-resolution`). A bound bar cell
  * of the space, the project or the person, else the bundle's
- * `defaults["command-bar"]` cell, opens in pod admin's warm overlay frame;
- * otherwise, or while that cell is not ready, or when it failed, pod admin's
- * own bar (`SearchModal`).
+ * `defaults["command-bar"]` cell, opens in pod admin's warm overlay frame
+ * (while it starts, a field drawn where it will be: `barForOpening`);
+ * otherwise, or when it failed to start, pod admin's own bar (`SearchModal`).
  */
 
 import type { CommandBarContext } from "@synap-core/types/cell-bridge";
@@ -25,9 +25,9 @@ export const COMMAND_BAR_SUBJECT: RendererSubject = {
 
 /** What the resolution made of the bar. */
 export type CommandBarSlot =
-  /** Not answered yet: ⌘K opens pod admin's own bar meanwhile. */
+  /** Not answered yet: ⌘K opens the field it starts with meanwhile. */
   | { kind: "loading" }
-  /** A cell draws it: mounted warm, opened by ⌘K once it is ready. */
+  /** A cell draws it: mounted warm; ⌘K before it is ready opens the field it starts with. */
   | { kind: "cell"; cellKey: string }
   /** Pod admin's own bar. */
   | { kind: "builtin" };
@@ -119,25 +119,35 @@ export function commandBarScopeOf(
 }
 
 /**
- * Which bar THIS opening shows, decided once when it opens and kept until it
- * closes: the cell only when it was ready at ⌘K (it never waits for a boot),
- * pod admin's bar otherwise. A cell that fails while it is open hands over to
- * pod admin's bar; one that becomes ready while pod admin's bar is open does
- * not take it over.
+ * Which bar THIS opening shows, decided when it opens and kept until it
+ * closes, except that the bar it opens while the cell starts hands over:
+ *   - the cell, when it is ready at ⌘K;
+ *   - `starting` (finding 8f1259ee), while the cell starts or the slot is
+ *     still read: the field drawn where the cell will be
+ *     (`CommandBarStarting`), never pod admin's bar for a cell that is only
+ *     slow. It becomes the cell once ready, or pod admin's bar if the start
+ *     fails or no cell is named; the words typed go along;
+ *   - pod admin's bar for a failed start or no cell (a failed boot is never an
+ *     empty bar), and for the rest of an opening it began: a cell ready
+ *     meanwhile does not take it over.
+ * A cell that goes while it is open (its binding gone; the frame reports
+ * `failed` only for a start, never once ready, so an error inside a running
+ * cell stays the cell's) hands over to pod admin's bar.
  *
  * An opening that was HANDED words (Home's pill: Enter with what was typed)
  * picks its bar the same way: each bar opens on them (the cell is told them
  * as the show message's `query`, frame contract 38; pod admin's bar takes
  * them as `initialQuery`).
  */
+export type CommandBarOpening = "cell" | "starting" | "builtin";
+
 export function barForOpening(input: {
   isOpen: boolean;
   cellReady: boolean;
   cellFailed: boolean;
-  current: "cell" | "builtin" | null;
-}): "cell" | "builtin" | null {
+  current: CommandBarOpening | null;
+}): CommandBarOpening | null {
   if (!input.isOpen) return null;
-  if (input.current === "cell" && input.cellFailed) return "builtin";
-  if (input.current) return input.current;
-  return input.cellReady && !input.cellFailed ? "cell" : "builtin";
+  if (input.current === "builtin" || input.cellFailed) return "builtin";
+  return input.cellReady ? "cell" : "starting";
 }

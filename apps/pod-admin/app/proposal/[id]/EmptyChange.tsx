@@ -6,7 +6,8 @@
  * change view, so the person approved blind). In place of the change and
  * the bar: one sentence, the fields it changes by name (the pod's own
  * `review.changes` labels), and one door to the request's own page, where
- * it is read whole and decided. Never the verbs over nothing.
+ * it is read whole. Never the verbs over nothing, on the object or on the
+ * request's own page (`onItsPage`: no door back to the page it is on).
  */
 
 import Link from "next/link";
@@ -29,9 +30,12 @@ export function changedFieldLabels(
 export function EmptyChange({
   proposalId,
   changes,
+  onItsPage = false,
 }: {
   proposalId: string;
   changes: readonly ProposalChangeInput[] | undefined;
+  /** Drawn on the request's own page: its door would lead here. */
+  onItsPage?: boolean;
 }) {
   const t = proposalPageT();
   const labels = changedFieldLabels(changes);
@@ -46,13 +50,15 @@ export function EmptyChange({
           {t("emptyChange.fields", { fields: labels.join(", ") })}
         </p>
       )}
-      <Link
-        data-empty-change-door=""
-        href={requestDetailsHref(proposalId)}
-        className="self-start font-medium rq-ink underline underline-offset-2"
-      >
-        {t("emptyChange.door")}
-      </Link>
+      {!onItsPage && (
+        <Link
+          data-empty-change-door=""
+          href={requestDetailsHref(proposalId)}
+          className="self-start font-medium rq-ink underline underline-offset-2"
+        >
+          {t("emptyChange.door")}
+        </Link>
+      )}
     </div>
   );
 }

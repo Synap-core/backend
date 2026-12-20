@@ -1984,3 +1984,140 @@ describe("a run's end is an owed fact (focus_session.run_ended)", () => {
     expect(await facts(sessionId)).toHaveLength(1);
   });
 });
+
+// Pollers-vs-push plan b14ac588 Q3 (decision D1): `will_wake` ONLY when a
+// push is certain to deliver THIS wait's result (this conversation's
+// synap-bridge feed, bound to the session, waking kinds it hears): the wait
+// reads once and returns at once. Every other caller is REALLY held until its
+// timeout (the long-poll), asserted on the clock.
+describe("will_wake: the wait is not held when a push will deliver its result", () => {
+  const feed = (sessionId: string, timeoutSeconds: number) =>
+    runWithClientKey(CLIENT_KEY, () =>
+      sessionHandlers.synap_wait_for_answer!({
+        toolName: "synap_wait_for_answer",
+        args: {
+          scope: "conversation",
+          sessionId,
+          events: ["all"],
+          stamp: false,
+          timeoutSeconds,
+        },
+        userId: OWNER,
+        apiKeyScopes: ["mcp.read"],
+        agentUserId: AGENT,
+      } as never)
+    );
+  /** A session THIS conversation started, with the bridge's feed held on it. */
+  async function bridged(opts: { answer?: boolean } = {}) {
+    const s = await seed(opts);
+    await q(
+      `update focus_sessions set metadata = jsonb_build_object('clientKey', $2::text) where id = $1`,
+      [s.sessionId, CLIENT_KEY]
+    );
+    const held = feed(s.sessionId, 4);
+    // The feed's first read has run (it marks the feed held).
+    await new Promise((r) => setTimeout(r, 400));
+    return { ...s, held };
+  }
+  const agentWait = (
+    args: Record<string, unknown>,
+    clientKey = CLIENT_KEY,
+    agentUserId = AGENT
+  ) => runWithClientKey(clientKey, () => mcpWait(args, agentUserId));
+  /** The wait and how long it was held, in ms. */
+  const timed = async (call: Promise<Json>) => {
+    const started = Date.now();
+    const res = await call;
+    return { res, ms: Date.now() - started };
+  };
+  /** Held until its 1 s timeout: a long-poll, never an early return. */
+  const expectHeld = ({ res, ms }: { res: Json; ms: number }) => {
+    expect(res.status).toBe("timeout");
+    expect(ms).toBeGreaterThanOrEqual(900);
+  };
+
+  it("bridge: answers will_wake at once, never held, telling the agent to end its turn", async () => {
+    const { sessionId, held } = await bridged();
+    const answers = await timed(agentWait({ sessionId, timeoutSeconds: 30 }));
+    expect(answers.res.status).toBe("will_wake");
+    expect(answers.res.channel).toBe("bridge");
+    expect(answers.ms).toBeLessThan(2_000);
+    expect(answers.res.nextSince).toBeDefined();
+    expect(String(answers.res.next)).toMatch(/END YOUR TURN/);
+    const changes = await timed(
+      agentWait({
+        sessionId,
+        events: ["answer", "owner_message"],
+        timeoutSeconds: 30,
+      })
+    );
+    expect(changes.res.status).toBe("will_wake");
+    expect(changes.ms).toBeLessThan(2_000);
+    await held;
+  });
+
+  it("an answer already there is returned, never hidden behind will_wake", async () => {
+    const { sessionId, held } = await bridged({ answer: true });
+    const res = await agentWait({ sessionId, timeoutSeconds: 30 });
+    expect(res.status).toBe("answered");
+    expect(res.answers).toHaveLength(1);
+    expect(await pickedUpAt(sessionId)).toBeTruthy();
+    await held;
+  });
+
+  it("a kind the bridge renders no prompt for (stage_moved, all): REALLY held", async () => {
+    const { sessionId, held } = await bridged();
+    expectHeld(
+      await timed(
+        agentWait({ sessionId, events: ["stage_moved"], timeoutSeconds: 1 })
+      )
+    );
+    expectHeld(
+      await timed(agentWait({ sessionId, events: ["all"], timeoutSeconds: 1 }))
+    );
+    await held;
+  });
+
+  it("a peek, another conversation, a session the feed is not bound to: REALLY held", async () => {
+    const { sessionId, held } = await bridged();
+    expectHeld(
+      await timed(
+        agentWait({
+          sessionId,
+          stamp: false,
+          events: ["answer"],
+          timeoutSeconds: 1,
+        })
+      )
+    );
+    expectHeld(
+      await timed(
+        agentWait(
+          { sessionId, timeoutSeconds: 1 },
+          `key:${KEY_ID}|conv:claude-code:another-conversation`
+        )
+      )
+    );
+    const { sessionId: unbound } = await seed();
+    expectHeld(
+      await timed(agentWait({ sessionId: unbound, timeoutSeconds: 1 }))
+    );
+    await held;
+  });
+
+  it("a dispatch-bound agent is REALLY held: its binding wakes another run, never this wait", async () => {
+    const bound = randomUUID();
+    await q(
+      `insert into users (id, email, name, timezone, user_type, agent_type, host_user_id)
+       values ($1, 'd@example.test', 'Routine', 'UTC', 'agent', 'claude-code-routine', null)`,
+      [bound]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, state, metadata, created_at)
+       values (gen_random_uuid(), 'participant', $1, 'tool', gen_random_uuid()::text, 'dispatched_via', 'active', '{}'::jsonb, now())`,
+      [bound]
+    );
+    const { sessionId } = await seed();
+    expectHeld(await timed(mcpWait({ sessionId, timeoutSeconds: 1 }, bound)));
+  });
+});

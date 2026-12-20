@@ -22,10 +22,12 @@
  *   - `proposal_decided` — a proposal filed under the session that was
  *                          decided (approved, rejected, failed, expired,
  *                          reverted);
- *   - a pod wake          — a `wake_session` Wait on the session that FIRED:
+ *   - `session_woken`    — a `wake_session` Wait on the session that FIRED:
  *                          the pod woke its holder through the one wake door
  *                          (`wake-session-wait.ts`), e.g. a pause that asked
- *                          to wake (`hold.wake`) and that the pod resumed.
+ *                          to wake (`hold.wake`) and that the pod resumed;
+ *                          read by THE predicate the feed reads it with
+ *                          (`firedSessionWakeWhere`).
  *
  * The same sources, and the same actor rule, as the change feed's wake
  * verdict (`isWakeWorthy`): an answer the agent relayed itself, or a proposal
@@ -72,6 +74,7 @@ import { SESSION_POST_META_KEY } from "@synap-core/types/agents";
 import { DECIDED_PROPOSAL_STATUSES } from "./session-changes.js";
 import { relayedByAgent } from "./list-session-answers.js";
 import { addressedToSessionWhere } from "./session-inbox.js";
+import { firedSessionWakeWhere } from "./fired-session-wakes.js";
 
 /** The change-feed kinds that restart a finished run (see the header). */
 export const RESTART_SIGNAL_KINDS = [
@@ -79,6 +82,7 @@ export const RESTART_SIGNAL_KINDS = [
   "owner_message",
   "session_message",
   "proposal_decided",
+  "session_woken",
 ] as const satisfies readonly SessionChangeKind[];
 
 export interface SignalSession {
@@ -225,21 +229,14 @@ export async function readSessionSignalAt(p: {
       )
       .groupBy(proposals.sessionId),
     // 5. The pod's wakes: each session's own `wake_session` Waits that fired
-    //    (the subject index).
+    //    (THE predicate the feed's `session_woken` reads too).
     db
       .select({
         sessionId: waits.subjectId,
         at: msIso(drizzleSql`max(${waits.settledAt})`),
       })
       .from(waits)
-      .where(
-        and(
-          eq(waits.subjectType, "focus_session"),
-          inArray(waits.subjectId, sessionIds),
-          eq(waits.state, "fired"),
-          drizzleSql`${waits.then}->>'kind' = 'wake_session'`
-        )
-      )
+      .where(firedSessionWakeWhere(sessionIds))
       .groupBy(waits.subjectId),
   ]);
 

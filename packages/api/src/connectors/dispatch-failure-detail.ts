@@ -58,7 +58,14 @@ export function dispatchFailureDetail(args: {
   return {};
 }
 
-/** `Retry-After` (delta seconds, or an HTTP date) as an ISO time; null when absent or unreadable. */
+/**
+ * `Retry-After` (delta seconds, or an HTTP date) as an ISO time; null when
+ * absent, unreadable, or not in the future. A 429 that says "retry now"
+ * (`Retry-After: 0`, or a date already passed) names no wait: read as one, the
+ * scheduler retried at once and the page held nothing (live, 19 Dec 2026,
+ * Google connection 8848af0b: retryAt equal to the failure time). Null lets the
+ * caller's own backoff decide.
+ */
 function retryAfterAt(
   headers: Record<string, string> | null | undefined,
   now: Date
@@ -68,11 +75,12 @@ function retryAfterAt(
   )?.[1];
   if (typeof raw !== "string" || !raw.trim()) return null;
   const value = raw.trim();
-  if (/^\d+$/.test(value)) {
-    return new Date(now.getTime() + Number(value) * 1000).toISOString();
-  }
-  const at = Date.parse(value);
-  return Number.isNaN(at) ? null : new Date(at).toISOString();
+  const at = /^\d+$/.test(value)
+    ? now.getTime() + Number(value) * 1000
+    : Date.parse(value);
+  return Number.isNaN(at) || at <= now.getTime()
+    ? null
+    : new Date(at).toISOString();
 }
 
 /**

@@ -83,15 +83,30 @@
  *                          the rule, `headline` / `detail` = the words its
  *                          person reads, `escalated` = its second raise. `at`
  *                          = when it was raised.
+ *   - `session_woken`    — the pod woke the session's holder: one per
+ *                          `wake_session` Wait on it that FIRED (THE
+ *                          predicate `signalAt` reads too,
+ *                          `firedSessionWakeWhere`): a lane's run ended
+ *                          blocked or failed, the lane ended, a blocker
+ *                          delivered, the answer to a run that ended
+ *                          blocked, a pause that asked to wake and that the
+ *                          pod resumed (then beside its `status_moved`).
+ *                          `woken` = {waitId, origin (the producer:
+ *                          `lane_wake`, `blocked_by_wake`, `answer_wake`,
+ *                          `hold_wake`), bySessionId (the lane, for a lane's
+ *                          news), reason (the pod's line; a hold's own
+ *                          reason for a hold's wake)}, the reason `fenced`
+ *                          (it quotes a lane's summary or a pauser's words).
+ *                          `at` = when it fired.
  *
  * WAKE VERDICT (plan 07f8a997 W1): every event carries `wake`, THE wake rule
  * (`isWakeWorthy`, `@synap-core/types/focus-sessions`) applied for the
  * reader. True: the answer (unless the reading agent relayed it), the owner's
  * words, a `session_message` the post door marked `wake`, a decided proposal
  * (unless the reading agent decided it), a PR merged or closed, checks that
- * finished, a blocker that ended, a signal, and a `status_moved` that is a
+ * finished, a blocker that ended, a signal, a `status_moved` that is a
  * pause the pod resumed (actor system, from `paused` to a live status: a
- * hold's `until` met). False: `stage_moved`, `hold_set`, any other move.
+ * hold's `until` met), and the pod waking the session (`session_woken`). False: `stage_moved`, `hold_set`, any other move.
  *
  * CURSOR: `since` is EXCLUSIVE over each event's `at` (millisecond ISO — the
  * database's microseconds are truncated BEFORE the comparison, or a row would
@@ -103,8 +118,8 @@
  * calls. Only the pre-0382 `stage_moved` fallback sits outside the cursor.
  *
  * WAKE: a status move writes the session row, whose NOTIFY (0277) wakes a held
- * wait at once; a CI fact or a blocker's end does not touch this session's
- * row, so a held wait sees it on its fallback poll (5 s, 15 s for a
+ * wait at once; a CI fact, a blocker's end or a fired wake Wait does not
+ * touch this session's row, so a held wait sees it on its fallback poll (5 s, 15 s for a
  * conversation), as it sees a PR's merge.
  *
  * PERSON-AUTHORED TEXT (an answer, an owner message, a rejection reason) is
@@ -125,6 +140,7 @@ import {
   messages,
   proposals,
   users,
+  waits,
   MessageAuthorType,
   MessageRole,
   ProposalStatus,
@@ -156,6 +172,7 @@ import {
   type SessionChangeKind,
 } from "@synap-core/types/focus-sessions";
 import { closedNotDoneRecordedSql } from "./session-closed-as.js";
+import { firedSessionWakeWhere } from "./fired-session-wakes.js";
 import type {
   LifecycleCategory,
   RecordedHold,
@@ -362,6 +379,22 @@ type SessionChangeEventBody =
         escalated: boolean;
         /** The PR or main it is about (dev work); null otherwise. */
         url: string | null;
+      };
+    })
+  | (EventBase & {
+      kind: "session_woken";
+      /** True when `reason` is in `fenced`. */
+      untrusted: boolean;
+      /** The reason, fenced; null when there is none. */
+      fenced: string | null;
+      woken: {
+        waitId: string;
+        /** The producer (the Wait's `origin`): `lane_wake`, `hold_wake`... */
+        origin: string;
+        /** The lane whose news woke it (a `lane:` Wait); null otherwise. */
+        bySessionId: string | null;
+        /** The pod's line (a hold's wake: the hold's own reason); null when none. */
+        reason: string | null;
       };
     });
 
@@ -1224,6 +1257,57 @@ export async function listSessionChanges(p: {
           detail: typeof d.detail === "string" ? d.detail : "",
           escalated: d.escalated === true,
           url: typeof d.url === "string" ? d.url : null,
+        },
+      });
+    }
+  }
+
+  if (p.kinds.has("session_woken")) {
+    const firedAt = msIso(drizzleSql`${waits.settledAt}`);
+    const rows = await db
+      .select({
+        id: waits.id,
+        origin: waits.origin,
+        part: waits.subjectPart,
+        // The keys read, never the whole effect.
+        reason: drizzleSql<
+          string | null
+        >`coalesce(${waits.then}->'params'->>'reason', ${waits.then}->'params'->'hold'->>'reason')`,
+        at: firedAt,
+      })
+      .from(waits)
+      .where(
+        and(
+          firedSessionWakeWhere([session.id]),
+          ...(floor
+            ? [
+                // The raw column first, then the millisecond cursor.
+                drizzleSql`${waits.settledAt} > ${floor}::timestamptz`,
+                drizzleSql`${firedAt} > ${floor}`,
+              ]
+            : [])
+        )
+      )
+      .orderBy(asc(firedAt), asc(waits.id))
+      .limit(limit + 1);
+    sourceHasMore ||= rows.length > limit;
+    for (const r of rows.slice(0, limit)) {
+      const reason = r.reason?.trim() ? r.reason : null;
+      cursored.push({
+        kind: "session_woken",
+        id: `wait:${r.id}`,
+        at: r.at,
+        untrusted: reason !== null,
+        fenced: reason
+          ? fenceUntrustedData(reason, "synap session wake reason")
+          : null,
+        woken: {
+          waitId: r.id,
+          origin: r.origin,
+          bySessionId: r.part?.startsWith("lane:")
+            ? r.part.slice("lane:".length)
+            : null,
+          reason,
         },
       });
     }

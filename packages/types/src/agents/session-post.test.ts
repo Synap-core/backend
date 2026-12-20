@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   SESSION_POST_META_KEY,
+  isReplyToAsker,
   isWakeWorthySessionPostIntent,
   readSessionPost,
 } from "./index.js";
@@ -88,8 +89,54 @@ describe("wake-worthy intents", () => {
     ["handoff", true],
     ["done", false],
     ["fyi", false],
+    ["reply", false],
     [null, false],
   ])("%s → %s", (intent, wakes) => {
     expect(isWakeWorthySessionPostIntent(intent)).toBe(wakes);
   });
+});
+
+describe("a reply", () => {
+  it("is a stamp the reader keeps", () => {
+    expect(
+      readSessionPost({
+        [SESSION_POST_META_KEY]: stamp({
+          intent: "reply",
+          cause: "m1",
+          hop: 1,
+        }),
+      })?.intent
+    ).toBe("reply");
+  });
+
+  // The question FROM → TO; TO's reply goes back to FROM.
+  const question = {
+    intent: "blocked_on_you",
+    from: { sessionId: FROM },
+    to: { sessionId: TO },
+  };
+  const thanks = { ...question, intent: "done" };
+  const OTHER = "44444444-4444-4444-8444-444444444444";
+
+  it.each([
+    ["answers the question, back to its asker", question, TO, FROM, true],
+    ["answers a done post (a thanks)", thanks, TO, FROM, false],
+    ["has no cause", null, TO, FROM, false],
+    ["comes from a sender bound to no session", question, null, FROM, false],
+    [
+      "answers a post addressed to another session",
+      question,
+      OTHER,
+      FROM,
+      false,
+    ],
+    ["goes to a session that did not ask", question, TO, OTHER, false],
+  ] as const)(
+    "a reply that %s",
+    (_name, cause, fromSessionId, toSessionId, wakes) => {
+      expect(
+        isReplyToAsker(cause as never, { fromSessionId, toSessionId })
+      ).toBe(wakes);
+    }
+  );
 });

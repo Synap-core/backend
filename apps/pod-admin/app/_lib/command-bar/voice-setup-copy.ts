@@ -18,6 +18,7 @@ export const en = {
   "setup.none":
     "Nothing that writes down speech can be set up here yet. Look for one in Marketplace.",
   "setup.noneDoor": "Open Marketplace",
+  "setup.toolsPending": "Looking for tools on your computers…",
   "option.use": "Use {name}",
   "option.use.turnOn": "Your key is saved, the provider is off: turn it on.",
   "option.use.addKey": "Add your {name} key on its page.",
@@ -28,8 +29,14 @@ export const en = {
   "option.tool": "{name} on your computer",
   "option.tool.install": "Install it on one of your computers.",
   "option.tool.noComputer": "None of your computers can take it yet.",
+  "option.tool.connected": "Installed on {computer}.",
+  "option.tool.installing": "Being installed on {computer}.",
+  "option.tool.failed": "Its install on {computer} failed: open it to see why.",
   "option.tool.notDictation":
-    "It writes down audio files; dictation here does not use it yet.",
+    "It writes down audio files on your computer. This microphone does not use it yet: dictation goes through the AI service only.",
+  "mark.connected": "Connected",
+  "mark.installing": "Installing",
+  "mark.failed": "Install failed",
   "privacy.cloud":
     "Audio goes from your pod through the AI service to {name}. Neither keeps it; {name} keeps it only as long as its terms for your key say.",
   "privacy.computer":
@@ -55,6 +62,7 @@ export const fr: Catalog<typeof en> = {
   "setup.none":
     "Rien ici ne peut encore écrire la parole. Cherchez-en un dans le Marketplace.",
   "setup.noneDoor": "Ouvrir le Marketplace",
+  "setup.toolsPending": "Recherche des outils sur vos ordinateurs…",
   "option.use": "Utiliser {name}",
   "option.use.turnOn":
     "Votre clé est enregistrée, le fournisseur est désactivé : activez-le.",
@@ -67,8 +75,15 @@ export const fr: Catalog<typeof en> = {
   "option.tool.install": "Installez-le sur l’un de vos ordinateurs.",
   "option.tool.noComputer":
     "Aucun de vos ordinateurs ne peut encore l’accueillir.",
+  "option.tool.connected": "Installé sur {computer}.",
+  "option.tool.installing": "En cours d’installation sur {computer}.",
+  "option.tool.failed":
+    "Son installation sur {computer} a échoué : ouvrez-le pour voir pourquoi.",
   "option.tool.notDictation":
-    "Il écrit des fichiers audio ; la dictée ici ne l’utilise pas encore.",
+    "Il écrit des fichiers audio sur votre ordinateur. Ce micro ne l’utilise pas encore : la dictée passe uniquement par le service d’IA.",
+  "mark.connected": "Connecté",
+  "mark.installing": "Installation en cours",
+  "mark.failed": "Échec de l’installation",
   "privacy.cloud":
     "L’audio va de votre pod au service d’IA, puis à {name}. Aucun des deux ne le garde ; {name} le garde seulement aussi longtemps que ses conditions pour votre clé le prévoient.",
   "privacy.computer":

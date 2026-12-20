@@ -35,8 +35,10 @@
  * Every `events` read here takes a CONSTANT lower time bound (an unbounded
  * read of the hypertable plans every chunk): a reader that compares the clock
  * passes the earliest instant it compares with ({@link AgentEvidence}), and
- * that cuts no row the answer can tell from. One read is left unbounded, the
- * page clocks with no `since`, for the readers that SHOW the clock's value.
+ * that cuts no row the answer can tell from. The page clocks with no `since`,
+ * for the readers that SHOW the clock's value, read no `events` at all: the
+ * same two maxima per session are kept by triggers on `events`
+ * (`session_agent_clock`, 0550), one key lookup per session of the page.
  *
  * Two choices keep the twins EXACT (see the rule's header): `owedSince` is
  * compared as text, `COLLATE "C"`, only in the canonical `toISOString()` form
@@ -133,7 +135,8 @@ export interface SessionAgentEventClocksOptions {
    * window only, and `GREATEST` skips the NULL an older-only clock now reads
    * next to `started_at`, which is NOT NULL (`focus_sessions`, 0114), so the
    * class never moves. A reader that SHOWS the clock values passes nothing:
-   * they stay exact, and that read is the one left unbounded.
+   * they stay exact, read from `session_agent_clock` (0550), the projection
+   * of the same two maxima, never from the log.
    */
   since?: Date;
 }
@@ -170,23 +173,32 @@ export function sessionAgentEventClocks(
     list ? drizzleSql`SELECT ny_ev_ids.id FROM ny_ev_ids` : (sessionIds as SQL);
   const since = opts.since ? at(opts.since.getTime()) : null;
   // Bounded: the rows from `since` on, a plain constant predicate (chunk
-  // exclusion on `events`). Unbounded: the exact read the readers that SHOW
-  // the clock make (`readSessionAgentWorkAt`), the one read here with no
-  // time bound.
-  const eventsFrom = since
+  // exclusion on `events`), grouped by session. Unbounded (the readers that
+  // SHOW the clock, `readSessionAgentWorkAt`): the same two maxima from their
+  // projection, kept by triggers on `events` (`session_agent_clock`, 0550),
+  // one primary-key lookup per session. Read from the log, that pass planned
+  // and decompressed every chunk, the events not being segmented by session
+  // (founder's pod, 19 Dec 2026: one session, plan 108 ms + exec 98 ms).
+  const eventsPass = since
     ? drizzleSql`(
+          SELECT ny_ev_ee.session_id,
+                 max(ny_ev_ee.timestamp) AS write_at,
+                 max(ny_ev_ee.timestamp)
+                   FILTER (WHERE ny_ev_ee.type NOT IN (${ASKING_EVENTS})) AS work_at
+            FROM (
         SELECT ny_ev_ee.session_id, ny_ev_ee.timestamp, ny_ev_ee.type
           FROM events ny_ev_ee
          WHERE ny_ev_ee.agent_user_id IS NOT NULL
            AND ny_ev_ee.session_id IN (${ids()})
            AND ny_ev_ee.timestamp >= ${since}
-      ) ny_ev_ee`
+      ) ny_ev_ee
+           GROUP BY ny_ev_ee.session_id
+        )`
     : drizzleSql`(
-        SELECT ny_ev_ee.session_id, ny_ev_ee.timestamp, ny_ev_ee.type
-          FROM events ny_ev_ee
-         WHERE ny_ev_ee.agent_user_id IS NOT NULL
-           AND ny_ev_ee.session_id IN (${ids()})
-      ) ny_ev_ee`;
+          SELECT ny_ev_ac.session_id, ny_ev_ac.write_at, ny_ev_ac.work_at
+            FROM session_agent_clock ny_ev_ac
+           WHERE ny_ev_ac.session_id IN (${ids()})
+        )`;
   const rooms = (sessions: SQL): SQL => drizzleSql`(
     SELECT ny_ev_c.channel_id FROM focus_sessions ny_ev_c
      WHERE ny_ev_c.id IN ${sessions}
@@ -217,14 +229,7 @@ export function sessionAgentEventClocks(
              ny_ev_e.write_at, ny_ev_e.work_at,
              ny_ev_m.post_at, ny_ev_m.work_post_at
         FROM focus_sessions ny_ev_s
-        LEFT JOIN (
-          SELECT ny_ev_ee.session_id,
-                 max(ny_ev_ee.timestamp) AS write_at,
-                 max(ny_ev_ee.timestamp)
-                   FILTER (WHERE ny_ev_ee.type NOT IN (${ASKING_EVENTS})) AS work_at
-            FROM ${eventsFrom}
-           GROUP BY ny_ev_ee.session_id
-        ) ny_ev_e ON ny_ev_e.session_id = ny_ev_s.id
+        LEFT JOIN ${eventsPass} ny_ev_e ON ny_ev_e.session_id = ny_ev_s.id
         LEFT JOIN (
           SELECT ny_ev_mm.channel_id,
                  max(ny_ev_mm.timestamp) AS post_at,

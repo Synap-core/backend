@@ -105,3 +105,32 @@ export function hasBlockerEdits(edits: BlockerEdits): boolean {
     (e) => e.add.length > 0 || e.remove.length > 0
   );
 }
+
+/** The longest `removeBlockedByReason` kept on a released link. */
+export const BLOCKER_REMOVAL_REASON_MAX = 500;
+
+/**
+ * `removeBlockedByReason` (the #2030 follow-up): why the removed blockers
+ * stop holding, kept on each released link and shown on the timeline. Absent
+ * or blank = none (the release is said to have no reason). Refused, nothing
+ * changed, when it is not text or comes with no removal to explain.
+ */
+export function readRemovalReason(
+  args: Record<string, unknown>,
+  edits: BlockerEdits
+): { reason: string | undefined } | { error: string } {
+  const raw = args.removeBlockedByReason;
+  if (raw === undefined || raw === null) return { reason: undefined };
+  if (typeof raw !== "string" || raw.length > BLOCKER_REMOVAL_REASON_MAX) {
+    return {
+      error: `removeBlockedByReason must be text of at most ${BLOCKER_REMOVAL_REASON_MAX} characters — NOTHING WAS CHANGED.`,
+    };
+  }
+  if (!Object.values(edits).some((e) => e.remove.length > 0)) {
+    return {
+      error:
+        "removeBlockedByReason says why blockers are removed: send it with removeBlockedBySessionIds, removeBlockedByEntityIds or removeBlockedByTrackIds — NOTHING WAS CHANGED.",
+    };
+  }
+  return { reason: raw.trim() || undefined };
+}

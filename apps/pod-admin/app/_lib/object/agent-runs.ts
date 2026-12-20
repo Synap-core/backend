@@ -9,7 +9,8 @@
  *   • A session's run line (`sessionRunView`): the live run ("Claude on
  *     devbox · Working since …"), a handed session waiting for its agent to
  *     start ("Starting…"), an ended one (its verdict the mark, its exit code
- *     one rung down), the handed session nobody runs (`agent_not_running`),
+ *     one rung down), the handed session nobody runs (`agent_not_running`:
+ *     its agent's last run on it, when one ran, else "not started yet"),
  *     an open one with no agent on it at all (`unhanded`: one to hand it
  *     to), or nothing (OMIT). A failed holder read is `failed`, never
  *     "nothing".
@@ -52,6 +53,8 @@ export interface HolderRunnerLike {
   lastSeenAt: string | null;
   exitCode?: string | null;
   verdict?: string | null;
+  /** Why, with the verdict (the run's own words); absent on an older pod. */
+  verdictReason?: string | null;
   /** It replaced an earlier run of the session by its claim (the run fence); absent = none. */
   tookOver?: {
     epoch: number | null;
@@ -90,6 +93,17 @@ export interface RunComputer {
   name: string;
 }
 
+/** How an agent's run on the session ended, as the holder's runner said it. */
+export interface LastRun {
+  endedAt: string | null;
+  /** Its verdict token (`RUN_VERDICTS`: done, blocked, failed); null = it said none. */
+  verdict: string | null;
+  /** Why, with the verdict, in the run's own words; null = it said none. */
+  reason: string | null;
+  /** Its exit code or signal, as it said it; null = it said none. */
+  exitCode: string | null;
+}
+
 export type SessionRunView =
   /** The holder read failed: said, with a retry; never "nobody runs it". */
   | { kind: "failed" }
@@ -113,16 +127,11 @@ export type SessionRunView =
        */
       tookOver?: { epoch: number; computer: string | null; stoppedAt: string };
     }
-  | {
+  | ({
       kind: "ended";
       agent: RunAgent;
       computer: RunComputer | null;
-      endedAt: string | null;
-      /** Its verdict token (`RUN_VERDICTS`: done, blocked, failed); null = it said none. */
-      verdict: string | null;
-      /** Its exit code or signal, as it said it; null = it said none. */
-      exitCode: string | null;
-    }
+    } & LastRun)
   /** Handed, no run of it yet: its agent and "Starting…". */
   | {
       kind: "starting";
@@ -138,6 +147,12 @@ export type SessionRunView =
       /** "Agent not running" (the wait kind's word). */
       label: string;
       since: string | null;
+      /**
+       * Its agent's newest run on the session, ended: it WAS picked up, and
+       * this is how that run ended. null = no run of it ever (handed, not
+       * started yet).
+       */
+      lastRun: LastRun | null;
     };
 
 function runAgent(a: HolderAgentLike): RunAgent {
@@ -151,6 +166,16 @@ function runComputer(a: HolderAgentLike): RunComputer | null {
   return a.computer
     ? { id: a.computer.agentUserId, name: a.computer.name }
     : null;
+}
+
+/** How the holder's runner ended (it is not live). */
+function lastRunOf(runner: HolderRunnerLike): LastRun {
+  return {
+    endedAt: runner.stateSince ?? runner.lastSeenAt,
+    verdict: runner.verdict?.trim() || null,
+    reason: runner.verdictReason?.trim() || null,
+    exitCode: runner.exitCode?.trim() || null,
+  };
 }
 
 /** A session's run line (see the header). */
@@ -174,6 +199,11 @@ export function sessionRunView(
       tone: resolveWaitKindState(holder.waitKind).tone,
       label: resolveWaitKindLabel(holder.waitKind),
       since: holder.since,
+      // The holder names the agent's newest runner on the session (THE
+      // holder read keeps it for the agent it names): a run that ended is
+      // history to tell, never "nothing has picked it up" (finding 86dca58d).
+      lastRun:
+        holder.runner && !holder.runner.live ? lastRunOf(holder.runner) : null,
     };
   }
   const runner = holder.runner;
@@ -228,9 +258,7 @@ export function sessionRunView(
     kind: "ended",
     agent: runAgent(agent),
     computer: runComputer(agent),
-    endedAt: runner.stateSince ?? runner.lastSeenAt,
-    verdict: runner.verdict?.trim() || null,
-    exitCode: runner.exitCode?.trim() || null,
+    ...lastRunOf(runner),
   };
 }
 

@@ -217,6 +217,11 @@ describe("the room's actions (act)", () => {
       confirm: true,
       destructive: true,
     });
+    // A message's `run://` button starts work: it asks first.
+    expect(BLOCK_ACTIONS["trigger-automation"]).toMatchObject({
+      confirm: true,
+      destructive: false,
+    });
   });
 
   it("checks each input by its own rule", () => {

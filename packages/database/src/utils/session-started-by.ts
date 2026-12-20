@@ -34,6 +34,21 @@ export function focusSessionColumnSql(column: { name: string }): SQL {
 /** `focus_sessions.metadata` key: the agent user that started the session. */
 export const SESSION_STARTED_BY_AGENT_KEY = "startedByAgentId";
 
+/**
+ * SQL text: the agent that started the `focus_sessions` row in scope, else
+ * NULL. THE read of the stamp above, for every reader that names who
+ * started a session (the session timeline's `session_started`, a goal's
+ * history, the activity feed). They read `metadata.agentUserId`, a key no
+ * session writer stamps, so an agent's session read as started by nobody
+ * (an actor with no id). The legacy key is still read second.
+ */
+export function sessionStarterAgentIdSql(): SQL<string | null> {
+  const meta = focusSessionColumnSql(focusSessions.metadata);
+  return drizzleSql<
+    string | null
+  >`coalesce(${meta} ->> ${SESSION_STARTED_BY_AGENT_KEY}, ${meta} ->> 'agentUserId')`;
+}
+
 /** The metadata stamp for a session `agentUserId` starts (`{}` for a person). */
 export function startedByAgentPatch(
   agentUserId: string | null | undefined

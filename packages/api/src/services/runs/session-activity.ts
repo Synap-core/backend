@@ -74,7 +74,10 @@ import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
 import { isOwedSlot } from "../focus-sessions/owed-outputs.js";
 import { unreadableTargetSessionIds } from "../proposals/session-content-redaction.js";
-import { loadSessionLiveness } from "./session-liveness.js";
+import {
+  loadSessionLiveness,
+  SESSION_ACTIVITY_RULE,
+} from "./session-liveness.js";
 
 const logger = createLogger({ module: "session-activity" });
 
@@ -89,19 +92,13 @@ const NOTE_CAP = 40;
 const NOTE_TITLE_MAX = 140;
 
 /** Session lifecycle verbs worth a bookend row. Progress updates are not. */
-const LIFECYCLE_ACTIONS: ReadonlySet<string> = new Set([
-  "create",
-  "start",
-  "close",
-  "complete",
-  "cancel",
-  "revert",
-]);
+const LIFECYCLE_ACTIONS: ReadonlySet<string> = new Set<string>(
+  SESSION_ACTIVITY_RULE.lifecycleActions
+);
 
-const SESSION_SUBJECTS: ReadonlySet<string> = new Set([
-  "focus_session",
-  "session",
-]);
+const SESSION_SUBJECTS: ReadonlySet<string> = new Set<string>(
+  SESSION_ACTIVITY_RULE.sessionSubjects
+);
 
 export interface SessionActivityReader {
   userId: string;

@@ -37,9 +37,11 @@
  * as a room of that space with no roster (its people, its agents, its
  * things); no space: as a room with no space (`#` on the viewer's floor, no
  * people). A project: the people and agents of the project's spaces the
- * viewer reads, records filed in the project (`projectLensWhere`, on the
- * viewer's floor), views, documents and channels of those spaces, the
- * project first among projects. The tRPC door still needs a channel.
+ * viewer reads, records filed in the project (`recordInScopeWhere`, on the
+ * viewer's floor; a key bound to a space or granted some, `recordsInSpacesOnly`:
+ * also of one of those spaces), views, documents and channels of those
+ * spaces, the project first among projects. The tRPC door still needs a
+ * channel.
  *
  * RANKING: by the query (exact name, then prefix, then a word's prefix, then
  * anywhere; `rankMentionable`), then `@` by tier (room, space, agents) and
@@ -63,7 +65,7 @@ import { TRPCError } from "@trpc/server";
 import { protectedProcedure } from "../../trpc.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { entityLensWhere } from "../../access/entity-read-floor.js";
-import { projectLensWhere } from "../../utils/project-scope.js";
+import { recordInScopeWhere } from "../../services/retrieval/object-scope.js";
 import { escapeLikePattern } from "../../utils/like-pattern.js";
 import {
   db,
@@ -228,6 +230,12 @@ export type MentionablesPlace =
       kind: "project";
       projectId: string;
       workspaceIds: readonly string[];
+      /**
+       * A key bound to a space or granted some: the project's records of
+       * `workspaceIds` only, never one filed in the project from another of
+       * its person's spaces (as `search.records` and `find.things` keep).
+       */
+      recordsInSpacesOnly?: boolean;
     };
 
 type MentionablesQuery = Omit<
@@ -420,9 +428,15 @@ export async function listMentionables(
         updatedAt: Date | null;
       }>(entities, {
         where: and(
-          // A project: what is filed in it, on the viewer's floor.
+          // A project: what is filed in it, on the viewer's floor (THE
+          // scope `search.records` and `find.things` keep: a limited caller,
+          // its spaces only).
           place.kind === "project"
-            ? projectLensWhere(entities.id, place.projectId)
+            ? recordInScopeWhere({
+                workspaceIds: place.workspaceIds,
+                projectId: place.projectId,
+                recordsInSpacesOnly: place.recordsInSpacesOnly === true,
+              })
             : entityLensWhere(ctx.userId, ws ?? undefined, {
                 includePodWide: true,
               }),

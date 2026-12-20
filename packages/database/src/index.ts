@@ -516,6 +516,7 @@ export {
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
+  listFreshOwedEvents,
   orderOwedEvents,
   listUndeliveredOwedOf,
   pruneOwedEvents,
@@ -573,6 +574,22 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
+// The property role (founder decision D1): every meaning a kind declares on a
+// property, one store per meaning; the one declare door.
+export {
+  PROPERTY_ROLES,
+  SEMANTIC_ROLES,
+  SEMANTIC_ROLE_VALUE_TYPES,
+  isPropertyRole,
+  isSemanticRole,
+  propertyRoleOf,
+  type PropertyRole,
+  type SemanticRole,
+} from "./utils/property-role.js";
+export {
+  declarePropertyRole,
+  type DeclarePropertyRoleResult,
+} from "./services/properties/declare-property-role.js";
 // Recurring items (time plan slice 11): the ONE next-item door.
 export {
   createNextOccurrence,

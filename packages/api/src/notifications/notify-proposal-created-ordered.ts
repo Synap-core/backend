@@ -44,6 +44,8 @@ export interface PodWideProposalNotification {
   proposalType: string;
   description?: string;
   agentUserId?: string;
+  /** The session the proposal was filed in. */
+  sessionId?: string | null;
 }
 
 /**

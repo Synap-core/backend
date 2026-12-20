@@ -706,32 +706,6 @@ export interface DecisionRecordOption {
 	chosen: boolean;
 }
 export type StoredAskSlot = Record<string, unknown>;
-/**
- * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
- * contract 23): the session's title and status, the viewer's role, the asker
- * and the ONE slot the reference names, its key stamped, in the shape
- * {@link askEmbedRead} reads. A frame drawing a `:::synap-ask` card reads
- * this instead of the whole session; `askEmbedRead` over it says what it
- * says over the whole session (the seam test). `session` is the viewer's own
- * `focusSessions` read (owner floored server-side); `null` when the reference
- * names no slot, or several (never a guess): the door answers that as an
- * error, never as an empty question.
- */
-export interface AskSlotAnswer {
-	title: string | null;
-	status: string | null;
-	/** `owner` | `member`: only the owner answers. */
-	viewerRole: string | null;
-	/** The asking agent only, when the session names it. */
-	participants: Array<{
-		id: string;
-		name: string;
-	}>;
-	/** The one slot, as stored, with its key. */
-	expectedOutputs: [
-		StoredAskSlot
-	];
-}
 declare const AskSecretPurposeSchema: z.ZodObject<{
 	action: z.ZodOptional<z.ZodString>;
 	for: z.ZodString;
@@ -2197,6 +2171,8 @@ export interface DevTimelineRefs {
 	channelId?: string;
 	/** A runner: `<harness>:<conversation id>`, the conversation it is. */
 	runnerId?: string;
+	/** A record written in the session: the entity it is (its page). */
+	entityId?: string;
 }
 export interface DevTimelineEventBase {
 	/** Stable across reads — a client may key rows by it. */
@@ -2383,12 +2359,26 @@ export type DevTimelineEvent = DevTimelineEventBase & ({
 		/** The link type (`blocked_by`, `serves`, …). */
 		type: string;
 	};
+} | {
+	action: "create" | "delete" | "restore" | "update";
+	/** The title the fact recorded; null when it recorded none. */
+	entity: {
+		id: string;
+		title: string | null;
+	};
+	/**
+	 * A record written in this session: an entity fact (`entity.<action>
+	 * .completed`) whose `events` row carries the session id, by the
+	 * session's own work. `refs.entityId` opens the record.
+	 */
+	kind: "entity_written";
 });
 declare const TIMELINE_WITHHELD_SOURCES: readonly [
 	"dev_facts",
 	"decisions",
 	"runners",
-	"room_posts"
+	"room_posts",
+	"records"
 ];
 export type TimelineWithheldSource = (typeof TIMELINE_WITHHELD_SOURCES)[number];
 /** The `GET /timeline` read. Newest first. */
@@ -2413,8 +2403,8 @@ export type TimelineWire = {
 	 * grant), so their events are absent, never "nothing happened":
 	 * `dev_facts` (PR and CI facts, devbox jobs), `decisions` (proposals
 	 * filed in the session), `runners` (who worked it, on which computer),
-	 * `room_posts` (its room's posts and the ones it sent). Absent when
-	 * every source was read.
+	 * `room_posts` (its room's posts and the ones it sent), `records` (the
+	 * records written in it). Absent when every source was read.
 	 */
 	withheld?: TimelineWithheldSource[];
 } | {
@@ -3224,7 +3214,8 @@ declare const SESSION_POST_INTENTS: readonly [
 	"blocked_on_you",
 	"handoff",
 	"done",
-	"fyi"
+	"fyi",
+	"reply"
 ];
 export type SessionPostIntent = (typeof SESSION_POST_INTENTS)[number];
 declare const SESSION_POST_REF_KINDS: readonly [
@@ -6526,6 +6517,8 @@ export interface WorkspaceSettings {
 		localTerminalEnabled?: boolean;
 	};
 }
+/** What an invite admits to: one space, the whole pod, or one project as a guest. */
+export type InviteType = "pod" | "project" | "workspace";
 declare const REVIEW_PACKAGES: readonly [
 	"questions",
 	"access",
@@ -6936,6 +6929,14 @@ export interface AutomationTriggerConfig {
 	webhookSource?: {
 		name: string;
 	};
+	/**
+	 * The sender's event types it answers to (`X-GitHub-Event`…). Absent: every
+	 * delivery. Read by `readWebhookFilter` (./webhook-filter.ts), the door's and
+	 * the matcher's one reader.
+	 */
+	webhookEvents?: string[];
+	/** Per listed event, the body `action`s it answers to; absent: any. */
+	webhookActions?: Record<string, string[]>;
 	/**
 	 * Only fire for events ABOUT this entity. Enforced by the trigger matcher
 	 * (`matchRuleScopeFilters`) on the event families in
@@ -12813,6 +12814,13 @@ declare const TEMPORAL_ROLES: readonly [
 	"due"
 ];
 export type TemporalRole = (typeof TEMPORAL_ROLES)[number];
+declare const SEMANTIC_ROLES: readonly [
+	"amount",
+	"reference",
+	"title",
+	"identifier"
+];
+export type SemanticRole = (typeof SEMANTIC_ROLES)[number];
 export interface EffectiveProperty extends PropertyDef {
 	required: boolean;
 	defaultValue: unknown;
@@ -12831,6 +12839,13 @@ export interface EffectiveProperty extends PropertyDef {
 	 * compiling; `getEffectiveProperties` always sets it.
 	 */
 	temporalRole?: TemporalRole | null;
+	/**
+	 * The property role's semantic half (`amount | reference | title |
+	 * identifier`, 0551, `utils/property-role.ts`), from the link that declares
+	 * it — the NEAREST profile wins, as above. Null = none. Read the ONE role a
+	 * property holds with `propertyRoleOf` (lifecycle, temporal, semantic).
+	 */
+	semanticRole?: SemanticRole | null;
 }
 /**
  * Which layer of `getEffectiveRenderer`'s chain produced the ref.
@@ -17515,6 +17530,26 @@ export interface PropertyRelationResolutionReport {
 		reason: PropertyRelationRefusedReason;
 	}>;
 }
+export interface TemplatePropertyRolesReport {
+	declared: Array<{
+		profile: string;
+		property: string;
+		role: string;
+	}>;
+	refused: Array<{
+		profile: string;
+		property: string;
+		reason: string;
+		role: string;
+	}>;
+	/** A reused profile kept a role a person (or another template) set. */
+	kept: Array<{
+		existing: string;
+		profile: string;
+		property: string;
+		role: string;
+	}>;
+}
 declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"purpose",
 	"goal",
@@ -17739,6 +17774,12 @@ export interface ReconcileReport {
 		 * `resolve-property-relation-defs.ts`.
 		 */
 		relations?: PropertyRelationResolutionReport;
+		/**
+		 * The fields' property roles (founder decision D1,
+		 * `applyTemplatePropertyRoles`): declared, refused with why, or kept (a
+		 * reused profile's own). Absent when the definition declares none.
+		 */
+		roles?: TemplatePropertyRolesReport;
 		/** Already present (same slug, same type) — left as-is. */
 		skipped: Array<{
 			profile: string;
@@ -25443,6 +25484,20 @@ export interface AskCost {
  *                          by every client and stays.)
  */
 export type WriteAckState = "applied" | "duplicate-ignored" | "pending" | "proposed";
+/** Why a user message produced no agent turn (stable keys, never renamed). */
+export type AutoRespondSkip = "capture_part" | "channel_not_found" | "channel_type_not_is_eligible" | "enqueue_failed" | "group_room_not_summoned";
+/**
+ * What `triggerAI` did (present only when the post asked for it): an agent
+ * turn queued, or why none started. Never a silent success: a GROUP room
+ * wakes an agent only when one is named, only a `user` message starts a turn,
+ * an idempotent replay starts nothing new.
+ */
+export type PostAiTurn = {
+	status: "started";
+} | {
+	reason: AutoRespondSkip | "duplicate_post" | "not_a_user_message";
+	status: "skipped";
+};
 export interface PostChannelMessageResult {
 	success: true;
 	messageId: string;
@@ -25451,6 +25506,8 @@ export interface PostChannelMessageResult {
 	ackState: WriteAckState;
 	/** Present on a duplicate hit — the prior message id (same as `messageId`). */
 	priorMessageId?: string;
+	/** With `triggerAI`: whether an agent turn started, or why not. */
+	aiTurn?: PostAiTurn;
 	/**
 	 * An agent's `question` naming a `slotLabel`: what filing it ON the slot did
 	 * (`fileRoomQuestionOnSlot`) — `blocked` when the slot now carries the
@@ -29737,6 +29794,11 @@ export interface HolderRunner {
 	 */
 	exitCode: string | null;
 	verdict: string | null;
+	/**
+	 * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's own
+	 * one-line reason, as it wrote it. `null` = it said none, or no verdict.
+	 */
+	verdictReason: string | null;
 	/**
 	 * This run TOOK OVER from an earlier run of the session that was replaced
 	 * by its claim (0510, the run fence): its own epoch, and where the replaced
@@ -34117,6 +34179,8 @@ export type ShareResult = {
 } | {
 	anchorProjectId: string;
 	audience: ShareAudience;
+	/** The person invited, for a share with `inviteEmail`. */
+	invite?: PersonInvite;
 	resourceId: string;
 	resourceType: Target["kind"];
 	/** Rows the write statements reported (0 when everything existed). */
@@ -34127,6 +34191,50 @@ export type ShareResult = {
 	/** Plaintext link token — present ONCE, on a human's fresh link only. */
 	token?: string;
 };
+/**
+ * What a share with `inviteEmail` did about the person. `invited` = a new
+ * project invite, emailed (or not: `emailSent` false WITH `emailError`, the
+ * invite still made and its link copyable); `already_invited` = an open
+ * invite to this project and address exists (no new email: "Copy a new link"
+ * is `workspaces.regenerateInvite`); `already_member` = an account with this
+ * email already holds a seat on the project (it sees the record now).
+ */
+export interface PersonInvite {
+	status: "already_invited" | "already_member" | "invited";
+	email: string;
+	/** The invite row (`invited`, `already_invited`), else null. */
+	inviteId: string | null;
+	expiresAt: Date | null;
+	/** Did the invite email go? False when no email was attempted. */
+	emailSent: boolean;
+	/** Why the email of a NEW invite did not go; null when it went or none was attempted. */
+	emailError: string | null;
+	/**
+	 * The invite link's token — present ONCE, on a signed-in person's fresh
+	 * invite only (never for an agent's approved share or an API key), so the
+	 * owner can copy the link when no email went.
+	 */
+	token?: string;
+}
+/** One person a project's shares reach (`ShareListing.people`). */
+export interface SharePerson {
+	/** `joined`: holds a guest seat. `invited`: an open invite, not yet accepted. */
+	status: "invited" | "joined";
+	/** The seated person (`joined`); null for an invite. What `removeGuest({userId})` takes. */
+	userId: string | null;
+	/** The open invite (`invited`); null for a seat. What `removeGuest({inviteId})` takes. */
+	inviteId: string | null;
+	/** Their name, else their email. */
+	displayName: string;
+	email: string | null;
+	/** Up to two letters for an avatar. */
+	initials: string;
+	role: "guest";
+	/** When the seat was given (`joined`) or the invite sent (`invited`). */
+	invitedAt: Date;
+	/** When an open invite stops working; null for a seat. */
+	expiresAt: Date | null;
+}
 export interface ShareListing {
 	exposures: Array<{
 		anchorProjectId: string;
@@ -34191,6 +34299,17 @@ export interface ShareListing {
 	 * so there is no single number; ask the anchor listing of each project.
 	 */
 	guestCount: number | null;
+	/**
+	 * WHO this project's shares reach, for its owner/admin to manage: its GUEST
+	 * members ("joined", however they came: an invite or a link) and the open
+	 * person invites to it ("invited", not yet accepted, unexpired). Newest
+	 * first, each half capped at {@link LIST_SHARES_CAP} (`truncated`). Only on
+	 * an ANCHOR listing, whose caller administers the anchor
+	 * ({@link assertAnchorAdmin}): a guest, or a person who only writes a
+	 * record, never reads who else it reaches. `null` on a resource listing
+	 * (a record can be exposed to several projects: ask each anchor's listing).
+	 */
+	people: SharePerson[] | null;
 	/**
 	 * Does this pod hand out a page people read a publication on
 	 * (`sharePageBase`: a showcase site, `SYNAP_SHARE_PAGE_URL`; or, for a
@@ -34754,6 +34873,17 @@ export type InviteAccepted = {
 	status: "accepted";
 	type: "pod";
 	workspacesJoined: number;
+} | {
+	projectId: string;
+	/** The record the share named: where the person lands. */
+	resource: {
+		id: string;
+		type: "document" | "entity" | "view";
+	} | null;
+	/** False when the person already held a seat on the project. */
+	seated: boolean;
+	status: "accepted";
+	type: "project";
 };
 /**
  * Standard paginated response envelope.
@@ -37484,12 +37614,16 @@ export interface HoldResumeEvaluationChange {
 	from: HoldResumeEvaluationChoice;
 	to: HoldResumeEvaluationChoice;
 }
+/** Why the switch is where it is (the worker's `HoldResumeSwitch.code`). */
+export type HoldResumeEvaluationCode = "clean" | "gap" | "not_asked" | "not_zero" | "too_young";
 export interface HoldResumeEvaluationState {
 	/** What the pod setting asks: `off` only when it reads `off`. */
 	asked: HoldResumeEvaluationChoice;
 	/** Whether the evaluation IS off: the ask AND the pod's 7 clean days. */
 	off: boolean;
-	/** Why, in words (the worker's own reason). */
+	/** Why, as a code pod admin words in the person's language. */
+	code: HoldResumeEvaluationCode;
+	/** Why, in words (the worker's own reason, English, for logs and agents). */
 	reason: string;
 	/** The last change through this door; null when never changed here. */
 	lastChange: HoldResumeEvaluationChange | null;
@@ -38066,6 +38200,15 @@ export interface SessionUnitCounts {
 	 * starting the agent is the owner's.
 	 */
 	notRunning?: boolean | null;
+	/**
+	 * An open session whose PR-released dependency was closed without merging
+	 * (`droppedPrDependency` over its dependencies section): THE rule's other
+	 * permission input (`waitsOnYouToRun`), as the Inbox counts it
+	 * (`listSessionsWithDroppedDependency`). `null` = the dependency read
+	 * FAILED. Always set by `attachPathSections`; absent on a member row
+	 * (`withViewerRole`): re-planning is the owner's.
+	 */
+	droppedDependency?: boolean | null;
 }
 export type SessionInteractionType = "triggered" | "updated";
 export interface SessionInteraction {
@@ -41227,6 +41370,9 @@ export type SignalKind =
  * `waitKind` (`approval` / `answer`, the one runner order). Also a session
  * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
  * kind `agent_not_running`, the person starts it or picks another runner.
+ * Also an open session whose dependency was DROPPED, its PR closed without
+ * merging (c556973e, `permission-sessions.ts`): wait kind `decide`, the
+ * person re-plans.
  */
  | "session-permission"
 /**
@@ -41782,8 +41928,10 @@ export interface OwedSlotSignalInput {
 }
 /**
  * One session waiting for the person at the terminal
- * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
- * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ * (`listSessionsWaitingForPermission`), handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`), or
+ * whose dependency was dropped (`listSessionsWithDroppedDependency`, then
+ * `runnerState: null` and `droppedDependency`).
  */
 export interface PermissionSessionSignalInput {
 	id: string;
@@ -41805,7 +41953,16 @@ export interface PermissionSessionSignalInput {
 		agentName: string | null;
 		agentUserId: string;
 	};
-	/** When its longest-waiting live runner began to wait. */
+	/**
+	 * A dependency it waits on was DROPPED: that PR was closed without merging
+	 * (`listSessionsWithDroppedDependency`); the person re-plans.
+	 */
+	droppedDependency?: {
+		id: string;
+		kind: string;
+		releaseOn: string;
+	};
+	/** When its longest-waiting live runner began to wait (a dropped dependency: when its PR closed). */
 	since: Date;
 	projectId?: string | null;
 	/** The session's space (the per-space split reads it). */
@@ -41910,6 +42067,23 @@ export interface StatusBanner {
 	occurredAt: Date;
 	/** Distinct issues, newest first. */
 	issues: StatusBannerIssue[];
+}
+declare const NEEDS_YOU_FOLD_KEYS: readonly [
+	"needs_you",
+	"working",
+	"stopped",
+	"review_later",
+	"from_system",
+	"changes_to_review"
+];
+export type NeedsYouFoldKey = (typeof NEEDS_YOU_FOLD_KEYS)[number];
+/** The page facts a folded read states (`pageSlice`'s shape, plus the fold). */
+export interface NeedsYouPaging {
+	fold: NeedsYouFoldKey;
+	total: number;
+	offset: number;
+	/** Present ONLY while another page exists. */
+	nextOffset?: number;
 }
 /** The newest open agent question of one session's room. */
 export interface OpenSessionQuestion {
@@ -46255,6 +46429,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				name: string;
 				nextRunAt: Date | null;
+				processNames: {
+					id: string;
+					name: string;
+				}[] | null;
 				runCount: number;
 				state: Record<string, unknown>;
 				status: "active" | "archived" | "draft" | "error" | "paused";
@@ -52672,9 +52850,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				cursor?: string | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				search?: string | undefined;
 				type?: "code" | "docx" | "html" | "markdown" | "pdf" | "text" | undefined;
+				withTotal?: boolean | undefined;
+				workspaceId?: string | undefined;
 			};
 			meta: object;
 			output: {
@@ -55155,7 +55337,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				slot: string;
 			};
 			meta: object;
-			output: AskSlotAnswer;
+			output: {
+				expectedOutputs: [
+					StoredAskSlot
+				];
+				participants: Array<{
+					id: string;
+					name: string;
+				}>;
+				status: string | null;
+				title: string | null;
+				viewerRole: string | null;
+			};
 		}>;
 		attachAgent: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -63276,6 +63469,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				cursor?: number | undefined;
+				intent?: string | undefined;
 				kind?: "agent" | "automation" | "capability" | "cell" | "skill" | "template" | "view" | undefined;
 				limit?: number | undefined;
 				query?: string | undefined;
@@ -69509,6 +69703,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					semanticRole: "amount" | "identifier" | "reference" | "title" | null;
 					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
@@ -69540,6 +69735,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					profileId: string;
 					propertyDefId: string;
 					required: boolean;
+					semanticRole: "amount" | "identifier" | "reference" | "title" | null;
 					temporalRole: "at" | "due" | "end" | "start" | null;
 				};
 			};
@@ -71092,6 +71288,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				constraints?: Record<string, unknown> | undefined;
 				id: string;
 				initialStatus?: string | null | undefined;
+				role?: {
+					profileId: string;
+					role: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | null;
+				} | undefined;
 				slug?: string | undefined;
 				temporalRole?: {
 					profileId: string;
@@ -71115,6 +71315,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					valueType: PropertyValueType;
 					workspaceId: string | null;
 				};
+				role?: DeclareTemporalRoleResult | undefined;
 				temporalRole?: DeclareTemporalRoleResult | undefined;
 			};
 		}>;
@@ -72711,6 +72912,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				limit?: number | undefined;
 				offset?: number | undefined;
 				sourceIds?: string[] | undefined;
+				targetIds?: string[] | undefined;
 				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -73686,13 +73888,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		removeGuest: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				inviteId?: string | undefined;
 				projectId: string;
-				userId: string;
+				userId?: string | undefined;
 			};
 			meta: object;
 			output: {
+				invitesRevoked: number;
 				projectId: string;
-				status: "not_a_guest" | "removed";
+				status: "not_a_guest" | "not_invited" | "removed";
 			};
 		}>;
 		revokeLink: import("@trpc/server").TRPCMutationProcedure<{
@@ -73836,6 +74040,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				anchorProjectId?: string | undefined;
 				audience: "guest" | "link";
 				expiresAt?: unknown;
+				inviteEmail?: string | undefined;
 				reasoning?: string | undefined;
 				resourceId: string;
 				resourceType: "document" | "entity" | "project" | "view";
@@ -73907,6 +74112,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				revokedInvites: number;
 				revokedLinks: number;
 				status: "none" | "removed";
 			};
@@ -74243,8 +74449,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		needsYou: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				automationId?: string | undefined;
+				detail?: "full" | "lean" | undefined;
+				fold?: "changes_to_review" | "from_system" | "needs_you" | "review_later" | "stopped" | "working" | undefined;
 				include?: "context"[] | undefined;
 				limit?: number | undefined;
+				offset?: number | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				sessionId?: string | undefined;
@@ -74348,6 +74557,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					truncated: boolean;
 				}>;
 				lens: "needs-you";
+				paging?: NeedsYouPaging;
 				rows: NeedsYouClassifiedRows;
 				truncated: boolean;
 				withheld?: SignalSubRead[];
@@ -75615,6 +75825,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | {
 					documentId: string;
 					kind: "board";
+				} | {
+					channelId: string;
+					kind: "room";
 				} | {
 					kind: "proposal";
 					proposalId: string;
@@ -79333,6 +79546,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							label?: string | undefined;
 							placeholder?: string | undefined;
 							relation?: string | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -79343,6 +79557,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								enum?: string[] | undefined;
 							} | undefined;
 							required?: boolean | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							uiHints?: {
 								inputType?: string | undefined;
@@ -79559,6 +79774,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							label?: string | undefined;
 							placeholder?: string | undefined;
 							relation?: string | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -79569,6 +79785,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								enum?: string[] | undefined;
 							} | undefined;
 							required?: boolean | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							uiHints?: {
 								inputType?: string | undefined;
@@ -80673,7 +80890,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				invitedBy: string;
 				role: string;
-				type: "pod" | "workspace";
+				type: InviteType;
 				workspaceId: string | null;
 				workspaceName: string | null;
 			}[];
@@ -80690,8 +80907,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expiresAt: Date;
 				id: string;
 				invitedBy: string;
+				projectId: string | null;
+				resourceId: string | null;
+				resourceType: "document" | "entity" | "view" | null;
 				role: string;
-				type: "pod" | "workspace";
+				type: InviteType;
 				workspaceId: string | null;
 			}[];
 		}>;
@@ -80747,9 +80967,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expiresAt: Date;
 				id: string;
 				invitedBy: string;
+				projectId: string | null;
+				resourceId: string | null;
+				resourceType: "document" | "entity" | "view" | null;
 				role: string;
 				token: string;
-				type: "pod" | "workspace";
+				type: InviteType;
 				workspace: {
 					name: string;
 				} | null;
@@ -80815,6 +81038,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expired: true;
 				expiresAt?: undefined;
 				inviterName?: undefined;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle?: undefined;
 				role?: undefined;
 				type?: undefined;
 				workspaceName?: undefined;
@@ -80823,6 +81049,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expired: false;
 				expiresAt: Date;
 				inviterName: string;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle?: undefined;
 				role: string;
 				type: "workspace";
 				workspaceName: string;
@@ -80831,6 +81060,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expired: false;
 				expiresAt: Date;
 				inviterName: string;
+				projectName: string | null;
+				resource: {
+					id: string;
+					type: "document" | "entity" | "view";
+				} | null;
+				resourceTitle: string | null;
+				role: string;
+				type: "project";
+				workspaceName?: undefined;
+			} | {
+				email: string;
+				expired: false;
+				expiresAt: Date;
+				inviterName: string;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle?: undefined;
 				role: string;
 				type: "pod";
 				workspaceName?: undefined;
@@ -80913,6 +81159,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							label?: string | undefined;
 							placeholder?: string | undefined;
 							relation?: string | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							targetProfileSlug?: string | undefined;
 							valueType: string;
@@ -80922,6 +81169,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								[x: string]: unknown;
 								enum?: string[] | undefined;
 							} | undefined;
+							role?: "amount" | "at" | "due" | "end" | "identifier" | "reference" | "start" | "status" | "title" | undefined;
 							slug: string;
 							uiHints?: {
 								inputType?: string | undefined;

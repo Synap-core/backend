@@ -54,12 +54,12 @@ import {
   LockedView,
   PendingView,
 } from "./DeviceViews";
+import { hereNow, signInHref } from "../../lib/sign-in-href";
 
 const ago = (iso: string) => formatRelative(iso);
 
 function toLogin(): void {
-  const here = `${window.location.pathname}${window.location.search}`;
-  window.location.assign(`/login?return=${encodeURIComponent(here)}`);
+  window.location.assign(signInHref(hereNow()));
 }
 
 /** Read the request. A miss and a lock-out are answers; anything else failed. */
