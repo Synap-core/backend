@@ -297,10 +297,11 @@ async function drain(
     );
     if (next < 0) return out;
     const [job] = h.sent.splice(next, 1);
-    const r = await handleWaits(job!.data as WaitsJobData, now);
+    const data = job!.data as WaitsJobData;
+    const r = await handleWaits(data, now);
     if (typeof r !== "string") continue;
     if (onlySubject) {
-      const waitId = "waitId" in job!.data ? job!.data.waitId : undefined;
+      const waitId = "waitId" in data ? data.waitId : undefined;
       const row = waitId
         ? (
             await q<{ subject_id: string }>(
