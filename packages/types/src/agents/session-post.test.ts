@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   SESSION_POST_META_KEY,
-  isReplyToAsker,
+  isAnswerToTarget,
   isWakeWorthySessionPostIntent,
   readSessionPost,
 } from "./index.js";
@@ -116,11 +116,13 @@ describe("a reply", () => {
     to: { sessionId: TO },
   };
   const thanks = { ...question, intent: "done" };
+  const reply = { ...question, intent: "reply" };
   const OTHER = "44444444-4444-4444-8444-444444444444";
 
   it.each([
     ["answers the question, back to its asker", question, TO, FROM, true],
-    ["answers a done post (a thanks)", thanks, TO, FROM, false],
+    ["answers a done post (a thanks)", thanks, TO, FROM, true],
+    ["answers a reply (a conversation)", reply, TO, FROM, true],
     ["has no cause", null, TO, FROM, false],
     ["comes from a sender bound to no session", question, null, FROM, false],
     [
@@ -135,7 +137,7 @@ describe("a reply", () => {
     "a reply that %s",
     (_name, cause, fromSessionId, toSessionId, wakes) => {
       expect(
-        isReplyToAsker(cause as never, { fromSessionId, toSessionId })
+        isAnswerToTarget(cause as never, { fromSessionId, toSessionId })
       ).toBe(wakes);
     }
   );

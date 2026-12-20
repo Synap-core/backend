@@ -851,7 +851,7 @@
               "wake": { "type": "boolean" },
               "wakeHeld": {
                 "type": "string",
-                "enum": ["hop_limit", "rate_limited"]
+                "enum": ["hop_limit", "rate_limited", "chain_limit"]
               }
             },
             "required": ["intent", "from", "to", "hop", "wake"],
@@ -1685,7 +1685,7 @@
           "intent": {
             "type": "string",
             "enum": ["blocked_on_you", "handoff", "done", "fyi", "reply"],
-            "description": "An AGENT's message to ANOTHER session — the session whose room this thread is: blocked_on_you | handoff (may wake its agent) | done | fyi (never wake) | reply (answers `cause`; wakes the session that asked you). The pod stamps the sender session and the target; it never notifies the person."
+            "description": "An AGENT's message to ANOTHER session — the session whose room this thread is: blocked_on_you | handoff (may wake its agent) | done | fyi (never wake) | reply (answers `cause`; wakes the session that sent that message). Any post whose `cause` is a message the target sent you wakes it, except fyi and done. The pod stamps the sender session and the target; it never notifies the person."
           },
           "fromSessionId": {
             "type": "string",

@@ -18,16 +18,21 @@
  *     "single unclaimed session" guess: a reply address that is a guess is
  *     worse than none. Never read from the body otherwise. Harness and
  *     conversation come from the client key the door verified.
- *   - THE WAKE (plan §2 guards), stamped ONCE here so every reader agrees:
- *       · only `blocked_on_you` and `handoff` may wake (`done`/`fyi` never),
- *         and a `reply` that answers the target's own blocked_on_you or
- *         handoff post to the sender (`isReplyToAsker`). A post with a `cause` and no intent IS a reply,
- *         so an agent woken by a question answers its asker by naming it;
- *       · LOOP GUARD — a post made in a turn a coordination post started
- *         names it as `cause`; `hop` = the cause's hop + 1, and a post past
- *         {@link SESSION_POST_MAX_WAKE_HOP} is delivered with `wake: false`
- *         (`wakeHeld: hop_limit`). So A→B wakes B, B's reply to A may wake A,
- *         and A's reply to that never wakes B;
+ *   - THE WAKE (two agents can hold a conversation), stamped ONCE here so
+ *     every reader agrees:
+ *       · a post whose own intent is `fyi` or `done` NEVER wakes;
+ *       · `blocked_on_you` and `handoff` may wake the target;
+ *       · a post with a `cause` that is a message the TARGET sent to the
+ *         sender (`isAnswerToTarget`) wakes the target, whatever that
+ *         message's intent was. A post with a `cause` and no intent IS a
+ *         `reply`, so an agent woken by a question answers its asker by
+ *         naming it, and the asker's next answer wakes the other side again;
+ *       · a post to oneself is refused, so it never wakes;
+ *       · CHAIN GUARD — a post made in a turn a coordination post started
+ *         names it as `cause`; `hop` = the cause's hop + 1. A chain (the
+ *         `cause` links back to its root) wakes at most
+ *         {@link SESSION_POST_MAX_CHAIN_WAKES} times in total; the next post
+ *         is delivered with `wake: false` (`wakeHeld: chain_limit`);
  *       · RATE GUARD — at most {@link SESSION_POST_WAKE_LIMIT} waking posts
  *         per (sender session, target session) per
  *         {@link SESSION_POST_WAKE_WINDOW_MINUTES} minutes; the next is
@@ -62,7 +67,7 @@ import {
   SESSION_POST_META_KEY,
   SESSION_POST_REF_KINDS,
   SESSION_POST_REFS_MAX,
-  isReplyToAsker,
+  isAnswerToTarget,
   isSessionPostIntent,
   isWakeWorthySessionPostIntent,
   readSessionPost,
@@ -81,8 +86,10 @@ import { resolveRoomSession } from "./room-session.js";
 /** Waking posts per (sender, target) session pair inside the window. */
 export const SESSION_POST_WAKE_LIMIT = 3;
 export const SESSION_POST_WAKE_WINDOW_MINUTES = 10;
-/** The deepest wake chain: a reply to a wake may wake, a reply to that may not. */
-export const SESSION_POST_MAX_WAKE_HOP = 1;
+/** Wakes one chain (a `cause` line back to its root) may cause in total. */
+export const SESSION_POST_MAX_CHAIN_WAKES = 8;
+/** How far back a chain is followed: well past the ceiling, and a hard stop. */
+const SESSION_POST_CHAIN_WALK_MAX = 256;
 
 export interface SessionPostInput {
   /** The authenticated owner (an agent key's operator). */
@@ -301,6 +308,31 @@ async function countRecentWakes(p: {
   return Number(row?.n ?? 0);
 }
 
+/**
+ * Wakes already caused along a chain: the posts from `cause` back to the
+ * chain's root that carry `wake: true`. Walks the `cause` links in one
+ * recursive read, bounded by {@link SESSION_POST_CHAIN_WALK_MAX} steps.
+ */
+async function countChainWakes(cause: string): Promise<number> {
+  const link = drizzleSql`m.metadata->${SESSION_POST_META_KEY}`;
+  const res = await db.execute(drizzleSql`
+    with recursive chain(id, cause, woke, depth) as (
+      select m.id, ${link}->>'cause', coalesce((${link}->>'wake')::boolean, false), 1
+        from messages m
+       where m.id = ${cause}::uuid and m.deleted_at is null
+      union all
+      select m.id, ${link}->>'cause', coalesce((${link}->>'wake')::boolean, false), c.depth + 1
+        from messages m
+        join chain c on m.id = c.cause::uuid
+       where m.deleted_at is null and c.depth < ${SESSION_POST_CHAIN_WALK_MAX}
+    )
+    select count(*) filter (where woke)::int as n from chain
+  `);
+  const rows = (res as unknown as { rows?: Array<{ n: number | string }> })
+    .rows;
+  return Number(rows?.[0]?.n ?? 0);
+}
+
 export async function resolveSessionPost(
   input: SessionPostInput
 ): Promise<ResolvedSessionPost> {
@@ -345,16 +377,20 @@ export async function resolveSessionPost(
 
   let wake = false;
   let wakeHeld: SessionPostMeta["wakeHeld"];
-  if (
-    isWakeWorthySessionPostIntent(intent) ||
-    (intent === "reply" &&
-      isReplyToAsker(answered, {
+  const mayWake =
+    intent !== "fyi" &&
+    intent !== "done" &&
+    (isWakeWorthySessionPostIntent(intent) ||
+      isAnswerToTarget(answered, {
         fromSessionId,
         toSessionId: target.sessionId,
-      }))
-  ) {
-    if (hop > SESSION_POST_MAX_WAKE_HOP) {
-      wakeHeld = "hop_limit";
+      }));
+  if (mayWake) {
+    if (
+      cause &&
+      (await countChainWakes(cause)) >= SESSION_POST_MAX_CHAIN_WAKES
+    ) {
+      wakeHeld = "chain_limit";
     } else if (
       (await countRecentWakes({
         channelId: target.channelId,
@@ -390,21 +426,31 @@ export async function resolveSessionPost(
   };
 }
 
+/** The rule, in the words a held or unwoken delivery carries. */
+const WAKE_RULE =
+  "A message wakes its target when it is blocked_on_you or handoff, or when its cause is a message that session sent to you; fyi and done never wake. Caps: " +
+  `${SESSION_POST_WAKE_LIMIT} wakes per session pair per ${SESSION_POST_WAKE_WINDOW_MINUTES} minutes, ${SESSION_POST_MAX_CHAIN_WAKES} per chain.`;
+
 /**
- * The sentence a sender's reply carries when its wake-worthy post was
- * delivered WITHOUT waking anyone — `undefined` when nothing was held.
+ * The sentence a sender's reply carries when its post was delivered WITHOUT
+ * waking anyone — `undefined` when it woke, or was never meant to (an `fyi` or
+ * `done`). It states the rule and which guard held the wake.
  */
 export function sessionPostDeliveryNote(
   meta: SessionPostMeta
 ): string | undefined {
+  const inbox = "It reads this in its inbox at its next turn.";
   if (meta.wakeHeld === "rate_limited") {
-    return `Delivered without waking that session: ${SESSION_POST_WAKE_LIMIT} messages already woke it from yours in the last ${SESSION_POST_WAKE_WINDOW_MINUTES} minutes. It reads this in its inbox at its next turn.`;
+    return `Delivered without waking that session: the per-pair cap held it (${SESSION_POST_WAKE_LIMIT} messages already woke it from yours in the last ${SESSION_POST_WAKE_WINDOW_MINUTES} minutes). ${WAKE_RULE} ${inbox}`;
+  }
+  if (meta.wakeHeld === "chain_limit") {
+    return `Delivered without waking that session: the per-chain ceiling held it (this conversation already woke ${SESSION_POST_MAX_CHAIN_WAKES} times). ${WAKE_RULE} ${inbox}`;
   }
   if (meta.wakeHeld === "hop_limit") {
-    return "Delivered without waking that session: this answers a message that itself answered a wake, and a reply chain wakes at most once. It reads this in its inbox at its next turn.";
+    return `Delivered without waking that session: an older one-wake-per-chain limit held it. ${WAKE_RULE} ${inbox}`;
   }
   if (meta.intent === "reply" && !meta.wake) {
-    return "Delivered without waking that session: a reply wakes only the session that asked you, with cause = the id of its blocked_on_you or handoff message to your session and fromSessionId = that session. It reads this in its inbox at its next turn.";
+    return `Delivered without waking that session: this reply's cause is not a message that session sent to you (or you are bound to no session, so it cannot show that). Pass cause = the id of its message to your session and fromSessionId = your session. ${WAKE_RULE} ${inbox}`;
   }
   return undefined;
 }
