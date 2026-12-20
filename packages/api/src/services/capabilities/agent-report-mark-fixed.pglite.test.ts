@@ -121,6 +121,8 @@ const AGENT = randomUUID();
 const FINDING = randomUUID();
 const BARE_FINDING = randomUUID();
 const UNRECORDED_FINDING = randomUUID();
+const FINDING_KIND = randomUUID();
+const TASK_KIND = randomUUID();
 const TICKET = "a1b2c3d4-0000-4000-8000-000000000001";
 const PR = 2301;
 
@@ -131,7 +133,23 @@ let cpCalls: Array<{
   url: string;
   headers: Record<string, string>;
   body: unknown;
+  redirect: RequestRedirect | undefined;
 }> = [];
+/** When set, the CP does not answer: fetch throws this. */
+let cpThrows: Error | null = null;
+
+/** A record of `kind` carrying `props`; its id. */
+async function recordWith(
+  props: Record<string, unknown>,
+  kind: string = FINDING_KIND
+) {
+  const id = randomUUID();
+  await q(
+    `insert into entities (id, user_id, title, profile_id, properties) values ($1,$2,'A record',$3,$4::jsonb)`,
+    [id, OWNER, kind, JSON.stringify(props)]
+  );
+  return id;
+}
 let cpAnswer: { status: number; body: unknown } = { status: 200, body: {} };
 
 beforeAll(async () => {
@@ -156,6 +174,10 @@ beforeAll(async () => {
     [randomUUID(), podAdmin, OWNER]
   );
 
+  await q(
+    `insert into profiles (id, slug) values ($1,'finding'), ($2,'task')`,
+    [FINDING_KIND, TASK_KIND]
+  );
   // Findings: one from an AI report, one without a report id, one whose
   // session records no backend PR.
   for (const [id, props] of [
@@ -164,8 +186,8 @@ beforeAll(async () => {
     [UNRECORDED_FINDING, { cpTicketId: TICKET }],
   ] as const) {
     await q(
-      `insert into entities (id, user_id, title, properties) values ($1,$2,'A finding',$3::jsonb)`,
-      [id, OWNER, JSON.stringify(props)]
+      `insert into entities (id, user_id, title, profile_id, properties) values ($1,$2,'A finding',$3,$4::jsonb)`,
+      [id, OWNER, FINDING_KIND, JSON.stringify(props)]
     );
   }
   const session = (subject: string, outputs: unknown[]) =>
@@ -219,6 +241,7 @@ beforeEach(() => {
   h.rule = null;
   h.purposes = [];
   cpCalls = [];
+  cpThrows = null;
   cpAnswer = {
     status: 200,
     body: {
@@ -233,9 +256,11 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
+      if (cpThrows) throw cpThrows;
       cpCalls.push({
         url,
         headers: init.headers as Record<string, string>,
+        redirect: init.redirect,
         body: JSON.parse(String(init.body)),
       });
       return new Response(JSON.stringify(cpAnswer.body), {
@@ -406,9 +431,94 @@ describe("agent_report.mark_fixed: success", () => {
           Authorization: "Bearer pod-signed",
           "content-type": "application/json",
         },
+        redirect: "error",
         body: { pr: PR },
       },
     ]);
     expect(h.purposes).toEqual(["reports"]);
+  });
+
+  it("an approved proposal's replay runs even with a criterionKey", async () => {
+    const out = await handler()(
+      { findingId: FINDING, pr: PR, criterionKey: "c" },
+      { ...asOwner, proposalId: randomUUID() }
+    );
+    expect(out).toMatchObject({ status: "fixed", reportId: TICKET });
+    expect(cpCalls).toHaveLength(1);
+  });
+});
+
+describe("agent_report.mark_fixed: never a session criterion's check", () => {
+  it("refuses a run that carries the evaluator's criterionKey, as the person, nothing sent", async () => {
+    const out = await refusal(
+      handler()(
+        {
+          findingId: FINDING,
+          pr: PR,
+          sessionId: randomUUID(),
+          criterionKey: "c",
+        },
+        asOwner
+      )
+    );
+    expect(out).toMatchObject({
+      errorClass: "permission",
+      code: "NOT_A_CHECK",
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+});
+
+describe("agent_report.mark_fixed: the record must be a finding with a full report id", () => {
+  it("refuses a record of another kind, even carrying a cpTicketId", async () => {
+    const task = await recordWith({ cpTicketId: TICKET }, TASK_KIND);
+    const out = await refusal(handler()({ findingId: task, pr: PR }, asOwner));
+    expect(out).toMatchObject({
+      errorClass: "validation",
+      code: "NOT_A_FINDING",
+    });
+    expect(out).toMatchObject({ message: expect.stringContaining("task") });
+    expect(cpCalls).toHaveLength(0);
+  });
+
+  it.each([
+    ["a dot-dot path", ".."],
+    ["a short prefix", "a1b2c3d4"],
+    ["a slash", "a/b"],
+    ["a query", "x?y"],
+    ["an uppercase id", TICKET.toUpperCase()],
+  ])("refuses %s as the report id, nothing sent", async (_label, id) => {
+    const finding = await recordWith({ cpTicketId: id });
+    const out = await refusal(
+      handler()({ findingId: finding, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "validation",
+      code: "BAD_REPORT_ID",
+    });
+    expect(cpCalls).toHaveLength(0);
+  });
+});
+
+describe("agent_report.mark_fixed: what a refusal says about the CP", () => {
+  it("a CP that does not answer MAY have closed the report: the sentence says so", async () => {
+    cpThrows = new Error("The operation was aborted due to timeout");
+    const out = await refusal(
+      handler()({ findingId: FINDING, pr: PR }, asOwner)
+    );
+    expect(out).toMatchObject({
+      errorClass: "transient",
+      code: "CP_UNREACHABLE",
+    });
+    expect(out).toMatchObject({ message: expect.stringContaining("MAY") });
+  });
+
+  it("the CP's own error text is cut to 200 characters", async () => {
+    cpAnswer = { status: 502, body: { error: "x".repeat(1000), code: "X" } };
+    const out = await refusal(
+      handler()({ findingId: FINDING, pr: PR }, asOwner)
+    );
+    expect("message" in out && out.message).toContain("x".repeat(200));
+    expect("message" in out && out.message).not.toContain("x".repeat(201));
   });
 });

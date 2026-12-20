@@ -23,7 +23,7 @@ import {
   podCpAuthHeaders,
   readPodEnrollment,
 } from "@synap/database";
-import { entities, focusSessions } from "@synap/database/schema";
+import { entities, focusSessions, profiles } from "@synap/database/schema";
 
 import { isSecureControlPlane } from "../renderers/control-plane-transport.js";
 import { VerbRefusal } from "./verb-refusal.js";
@@ -31,6 +31,15 @@ import { VerbRefusal } from "./verb-refusal.js";
 /** The one repo whose PRs close a report (the CP's FIXES_REPORT_REPO). */
 export const FIXES_REPORT_REPO = "Synap-core/backend";
 const CP_TIMEOUT_MS = 15_000;
+/** The most of the CP's own error text a refusal repeats. */
+const CP_ERROR_MAX = 200;
+/**
+ * A report id is a FULL lowercase UUID, nothing else: it is put in the CP's
+ * URL path (encodeURIComponent leaves `..` alone), and the CP also accepts a
+ * unique PREFIX, which could match a report nobody meant.
+ */
+const REPORT_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface MarkAgentReportFixedResult {
   status: "fixed";
@@ -67,8 +76,13 @@ export async function markAgentReportFixed(input: {
 }): Promise<MarkAgentReportFixedResult> {
   // (3) The finding, and the report id its own record carries.
   const [finding] = await db
-    .select({ id: entities.id, properties: entities.properties })
+    .select({
+      id: entities.id,
+      properties: entities.properties,
+      kind: profiles.slug,
+    })
     .from(entities)
+    .leftJoin(profiles, eq(profiles.id, entities.profileId))
     .where(and(eq(entities.id, input.findingId), isNull(entities.deletedAt)))
     .limit(1);
   if (!finding) {
@@ -78,14 +92,28 @@ export async function markAgentReportFixed(input: {
       "FINDING_NOT_FOUND"
     );
   }
+  if (finding.kind !== "finding") {
+    throw new VerbRefusal(
+      `${input.findingId} is not a finding${finding.kind ? ` (it is a ${finding.kind})` : ""}: only a finding's AI report can be closed.`,
+      "validation",
+      "NOT_A_FINDING"
+    );
+  }
   const raw = (finding.properties as Record<string, unknown> | null)
     ?.cpTicketId;
-  const cpTicketId = typeof raw === "string" ? raw.trim() : "";
+  const cpTicketId = typeof raw === "string" ? raw : "";
   if (!cpTicketId) {
     throw new VerbRefusal(
       "This finding carries no Control Plane report id (cpTicketId): it did not come from an AI report, so there is no report to close.",
       "missing_field",
       "NO_REPORT_ID"
+    );
+  }
+  if (!REPORT_ID_RE.test(cpTicketId)) {
+    throw new VerbRefusal(
+      "This finding's report id (cpTicketId) is not a full report id, so nothing was sent. Fix the finding's cpTicketId to the report's full id.",
+      "validation",
+      "BAD_REPORT_ID"
     );
   }
 
@@ -151,12 +179,14 @@ export async function markAgentReportFixed(input: {
         method: "POST",
         headers: { ...auth.headers, "content-type": "application/json" },
         body: JSON.stringify({ pr: input.pr }),
+        // A redirect would carry the pod-signed token elsewhere.
+        redirect: "error",
         signal: AbortSignal.timeout(CP_TIMEOUT_MS),
       }
     );
   } catch {
     throw new VerbRefusal(
-      "The Control Plane did not answer, so the report was not closed. Retry later.",
+      "The Control Plane did not answer in time: the report MAY or may not have been closed (it can finish after we stopped waiting). Check the report on the Control Plane before running this again.",
       "transient",
       "CP_UNREACHABLE"
     );
@@ -168,7 +198,7 @@ export async function markAgentReportFixed(input: {
   const cpCode = typeof body?.code === "string" ? body.code : undefined;
   const cpSays =
     typeof body?.error === "string"
-      ? ` The Control Plane says: ${body.error}`
+      ? ` The Control Plane says: ${body.error.slice(0, CP_ERROR_MAX)}`
       : "";
 
   if (!res.ok) {

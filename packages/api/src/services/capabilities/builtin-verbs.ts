@@ -5022,6 +5022,19 @@ const agentReportMarkFixedParams = z.object({
 
 const agentReportMarkFixedHandler: BuiltinVerbHandler = async (params, ctx) => {
   const input = agentReportMarkFixedParams.parse(params);
+  // A session criterion's check (`evaluate.ts`) runs its verb with
+  // suppressProposal and NO agentUserId, so an agent could reach this verb
+  // through its own session's criterion as the person. The ctx carries no
+  // flag for that run; its parameters always do (the evaluator adds
+  // `criterionKey` after the criterion's own). This verb is never a check:
+  // refused there, unless it is an approved proposal's replay.
+  if (params.criterionKey !== undefined && !ctx.proposalId) {
+    throw new VerbRefusal(
+      "agent_report.mark_fixed is not a check: it cannot run as a session criterion.",
+      "permission",
+      "NOT_A_CHECK"
+    );
+  }
   if (ctx.agentUserId) {
     throw new VerbRefusal(
       "An agent cannot close a report itself: agent_report.mark_fixed files a proposal the person approves.",

@@ -128,11 +128,7 @@ describe("podCpAuthHeaders", () => {
     });
     expect(a?.via).toBe("pod-jwt");
     expect(a?.headers).not.toHaveProperty("X-Internal-Key");
-    // Narrow the union (internal-key headers carry no Authorization).
-    if (a?.via !== "pod-jwt" || b?.via !== "pod-jwt") {
-      throw new Error("an enrolled pod must sign a pod JWT");
-    }
-    const token = a.headers.Authorization.replace(/^Bearer /, "");
+    const token = a!.headers.Authorization!.replace(/^Bearer /, "");
     const { header, payload, verified } = decode(token);
     expect(verified).toBe(true);
     expect(header).toEqual({
@@ -147,7 +143,7 @@ describe("podCpAuthHeaders", () => {
     });
     expect(payload.exp - payload.iat).toBeLessThanOrEqual(300);
     // single use on the CP ⇒ never the same token twice
-    expect(b.headers.Authorization).not.toBe(a.headers.Authorization);
+    expect(b!.headers.Authorization).not.toBe(a!.headers.Authorization);
   });
 
   it("without a recorded issuer the audience is the CONTROL_PLANE_URL origin", async () => {

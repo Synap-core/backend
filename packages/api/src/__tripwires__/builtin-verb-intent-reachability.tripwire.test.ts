@@ -411,7 +411,7 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
   "http.allow_host":
     "Adds a host to the pod's own allow-list for http.get_json (pod config; an agent's run is always a proposal). It reaches nothing outside the pod and fetches no record, so no member of the vocabulary describes it.",
   "agent_report.mark_fixed":
-    "Tells the pod's own Control Plane that a recorded PR fixed the AI report behind a finding (operator pod only; an agent's run is always a proposal). It sends no message to a person and fetches no record, so no member of the vocabulary describes it.",
+    "Tells the pod's own Control Plane that a recorded PR fixed the AI report behind a finding (operator pod only; an agent's run is always a proposal). Its effect is the CP's: it resolves the report and posts the team's reply to the reporting agent, which no person sends and no message door routes; it fetches no record. So no member of the vocabulary describes it.",
   // ── governance calibration: pod-internal, no external world ───────────
   "governance.recommend_tighten":
     "Scans rejected proposals in the pod and files an internal calibration proposal.",
