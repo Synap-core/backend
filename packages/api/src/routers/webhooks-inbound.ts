@@ -19,6 +19,12 @@ import {
   recordInboundDelivery,
 } from "@synap/database";
 import { dispatchInboundDelivery } from "@synap/events";
+import { checkDevLoopPayload } from "@synap-core/types";
+import {
+  githubPullRequestObservation,
+  isGithubDelivery,
+} from "../services/observations/github-pr-observation.js";
+import { recordObservation } from "../services/observations/record-observation.js";
 import { moveStatus } from "../services/lifecycle/move-status.js";
 import { getBoss } from "@synap/jobs";
 import {
@@ -261,6 +267,40 @@ webhooksInboundRouter.post("/inbound/:subscriptionId", async (c) => {
     { subscriptionId, workspaceId: subscription.workspaceId },
     "Inbound webhook received"
   );
+
+  // A GitHub pull-request delivery is also the dev-loop fact the Action posts
+  // for it (same fact key, so whichever producer comes second is a duplicate).
+  // Best effort: the delivery is stored and the 2xx is owed either way.
+  if (isGithubDelivery(header)) {
+    try {
+      const mapped = githubPullRequestObservation(
+        header("x-github-event")?.trim(),
+        payload
+      );
+      if (mapped) {
+        const contract = checkDevLoopPayload(mapped.type, mapped.data);
+        if (contract.contract && !contract.ok) {
+          logger.warn(
+            { subscriptionId, deliveryId, error: contract.error },
+            "Inbound GitHub PR delivery is not a valid dev-loop fact — not recorded as one"
+          );
+        } else {
+          await recordObservation({
+            ...mapped,
+            userId: subscription.userId,
+            ...(subscription.workspaceId
+              ? { workspaceId: subscription.workspaceId }
+              : {}),
+          });
+        }
+      }
+    } catch (err) {
+      logger.warn(
+        { err, subscriptionId, deliveryId },
+        "Inbound GitHub PR delivery stored, but its dev-loop fact was not recorded"
+      );
+    }
+  }
 
   // The inline attempt; never throws. What it cannot deliver stays owed on
   // the row for the sweeper.
