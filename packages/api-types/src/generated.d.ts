@@ -706,32 +706,6 @@ export interface DecisionRecordOption {
 	chosen: boolean;
 }
 export type StoredAskSlot = Record<string, unknown>;
-/**
- * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
- * contract 23): the session's title and status, the viewer's role, the asker
- * and the ONE slot the reference names, its key stamped, in the shape
- * {@link askEmbedRead} reads. A frame drawing a `:::synap-ask` card reads
- * this instead of the whole session; `askEmbedRead` over it says what it
- * says over the whole session (the seam test). `session` is the viewer's own
- * `focusSessions` read (owner floored server-side); `null` when the reference
- * names no slot, or several (never a guess): the door answers that as an
- * error, never as an empty question.
- */
-export interface AskSlotAnswer {
-	title: string | null;
-	status: string | null;
-	/** `owner` | `member`: only the owner answers. */
-	viewerRole: string | null;
-	/** The asking agent only, when the session names it. */
-	participants: Array<{
-		id: string;
-		name: string;
-	}>;
-	/** The one slot, as stored, with its key. */
-	expectedOutputs: [
-		StoredAskSlot
-	];
-}
 declare const AskSecretPurposeSchema: z.ZodObject<{
 	action: z.ZodOptional<z.ZodString>;
 	for: z.ZodString;
@@ -37556,12 +37530,16 @@ export interface HoldResumeEvaluationChange {
 	from: HoldResumeEvaluationChoice;
 	to: HoldResumeEvaluationChoice;
 }
+/** Why the switch is where it is (the worker's `HoldResumeSwitch.code`). */
+export type HoldResumeEvaluationCode = "clean" | "gap" | "not_asked" | "not_zero" | "too_young";
 export interface HoldResumeEvaluationState {
 	/** What the pod setting asks: `off` only when it reads `off`. */
 	asked: HoldResumeEvaluationChoice;
 	/** Whether the evaluation IS off: the ask AND the pod's 7 clean days. */
 	off: boolean;
-	/** Why, in words (the worker's own reason). */
+	/** Why, as a code pod admin words in the person's language. */
+	code: HoldResumeEvaluationCode;
+	/** Why, in words (the worker's own reason, English, for logs and agents). */
 	reason: string;
 	/** The last change through this door; null when never changed here. */
 	lastChange: HoldResumeEvaluationChange | null;
@@ -55275,7 +55253,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				slot: string;
 			};
 			meta: object;
-			output: AskSlotAnswer;
+			output: {
+				expectedOutputs: [
+					StoredAskSlot
+				];
+				participants: Array<{
+					id: string;
+					name: string;
+				}>;
+				status: string | null;
+				title: string | null;
+				viewerRole: string | null;
+			};
 		}>;
 		attachAgent: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
