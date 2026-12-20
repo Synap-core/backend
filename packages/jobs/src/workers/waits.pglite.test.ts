@@ -878,7 +878,11 @@ describe("the guards", () => {
     );
     const later = offSweep(new Date(Date.now() + 2 * DAY));
     await handleWaits({}, later);
-    expect(await drain(later, waiter)).toEqual(["fired"]);
+    // The tick also judges the resume Wait (a fact Wait: it stays waiting,
+    // asserted below); only the review fires.
+    expect((await drain(later, waiter)).filter((o) => o !== "waiting")).toEqual(
+      ["fired"]
+    );
     const review = await reviewWaitOf(waiter);
     expect(review).toMatchObject({ state: "fired" });
     expect(await waitEvents(review!.id)).toEqual([
