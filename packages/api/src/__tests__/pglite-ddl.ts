@@ -175,6 +175,34 @@ export function linksUniqueEdgeDdl(): string {
   return m[0];
 }
 
+const ACCESS_REQUESTS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0465_access_requests.sql"
+);
+
+/**
+ * The migration's two unique indexes of the access-request tables, as written
+ * there: the refusal record (one row per key and permission set) and the ONE
+ * open request per key are upserts on them, so without them a filing fails
+ * quietly. Throws when the migration no longer has one.
+ */
+export function accessRequestsUniqueIndexDdl(): string {
+  const sql = readFileSync(ACCESS_REQUESTS_MIGRATION, "utf8");
+  return ["access_refusals_key_set_uidx", "access_requests_open_key_uidx"]
+    .map((name) => {
+      const m = sql.match(
+        new RegExp(`CREATE UNIQUE INDEX IF NOT EXISTS "${name}"[\\s\\S]*?;`)
+      );
+      if (!m) {
+        throw new Error(
+          `pglite-ddl: ${ACCESS_REQUESTS_MIGRATION} has no ${name} index statement.`
+        );
+      }
+      return m[0];
+    })
+    .join("\n");
+}
+
 /** A table's DDL, plus its index when the fixture must carry one (`waits`). */
 function tableWithIndexDdl(table: PgTable, ddl: string): string {
   return table === schema.waits ? `${ddl}\n${waitsUniqueIndexDdl()}` : ddl;

@@ -157,7 +157,10 @@ import { hubAuthMiddleware } from "../../hub-protocol/_middleware/auth.js";
 // at load): a scoped grant then reads narrowed, not deny-all.
 import "../../../access/grant-read.js";
 import type { HubHono, HubVariables } from "../../hub-protocol/rest/_shared.js";
-import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  accessRequestsUniqueIndexDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import { entityHandlers } from "./entity.js";
 import { createHubProtocolCaller, type McpToolContext } from "./shared.js";
 import { previewPermissionDecision } from "../../../utils/permission-check.js";
@@ -359,12 +362,7 @@ beforeAll(async () => {
   // The refusal record and the one open request per key are upserts on these
   // unique indexes (the DDL above emits none): without them a filing fails
   // quietly and "no access request" would pass for the wrong reason.
-  await h.client!.exec(
-    `create unique index if not exists access_requests_open_key_uidx
-       on access_requests (api_key_id) where status = 'open';
-     create unique index if not exists access_refusals_key_set_uidx
-       on access_refusals (api_key_id, permissions_key);`
-  );
+  await h.client!.exec(accessRequestsUniqueIndexDdl());
   await q(
     `insert into users (id, email, user_type) values ($1, 'owner@x.test', 'human'), ($2, 'member@x.test', 'human')`,
     [OWNER, MEMBER]
