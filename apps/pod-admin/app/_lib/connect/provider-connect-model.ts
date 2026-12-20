@@ -19,18 +19,11 @@
  *     reconnecting, connected but its install waits on an approval,
  *     connected, or waiting for the sign-in to finish;
  *   - the wait (`connectWaitReducer`): it ends when the provider reads
- *     connected, or connected with its install waiting on an approval (the
- *     pod reads that row `connected: false` + `pendingInstall`, so a wait on
- *     `connected` alone never ended); for a reconnect, only through a
- *     connection other than the one already listed. It also ends when the
- *     person stops it, when the sign-in tab was closed and stayed closed for
- *     a grace (the broker's page may close itself on success, so the pod is
- *     asked again first), or after the pod's own life for a pending connect;
- *   - which provider row a link's service names (`findProviderRow`): Synap AI
- *     says `gmail`, the pod's row is the broker's key `google-mail`.
+ *     connected (for a reconnect: through a connection other than the one
+ *     already listed), when the person stops it, or after the pod's own life
+ *     for a pending connect.
  */
 
-import { normalizeServiceId } from "@synap-core/types/service-marks";
 import { CONNECT_WAIT_MINUTES } from "../../(admin)/review/_lib/provide-connect";
 
 /** One provider row of `connectors.providers` — only what this reads. */
@@ -62,14 +55,7 @@ export type ProvidersRead =
 export type CardConnectionState =
   "connected" | "missing" | "expired" | "unavailable" | null;
 
-export type ConnectNote = "connected" | "expired" | "closed" | null;
-
-/**
- * How long a closed sign-in tab is given before the wait says so: the
- * broker's page may close itself once the sign-in is done, before the pod
- * has mirrored the new connection. Three re-reads at the poll pace.
- */
-export const SIGN_IN_CLOSED_GRACE_MS = 12_000;
+export type ConnectNote = "connected" | "expired" | null;
 
 export type ConnectWait =
   | { phase: "idle"; note: ConnectNote }
@@ -90,8 +76,6 @@ export type ConnectWait =
        * the id is unknown (then nothing but the person ends it).
        */
       baseline: string | null;
-      /** When the sign-in tab was first seen closed (a connect only). */
-      closedSince: number | null;
     };
 
 export type ConnectWaitEvent =
@@ -114,13 +98,6 @@ export type ConnectWaitEvent =
       now: number;
       connected: boolean;
       connectionId: string | null;
-      /**
-       * The row reads `pendingInstall`: the account IS connected at the
-       * broker, its install waits on an approval. The sign-in is done.
-       */
-      pendingInstall?: boolean;
-      /** The sign-in tab this page opened is closed now. */
-      tabClosed?: boolean;
     }
   | { type: "cancel" };
 
@@ -142,38 +119,23 @@ export function connectWaitReducer(
             blocked: event.blocked,
             reconnect: event.reconnect,
             baseline: event.baseline,
-            closedSince: null,
           }
         : state;
     case "start_failed":
       return state.phase === "starting" ? CONNECT_WAIT_IDLE : state;
     case "cancel":
       return CONNECT_WAIT_IDLE;
-    case "tick": {
+    case "tick":
       if (state.phase !== "waiting") return state;
       if (
-        (event.connected || event.pendingInstall === true) &&
+        event.connected &&
         (!state.reconnect || isNewConnection(state, event))
       ) {
         return { phase: "idle", note: "connected" };
       }
-      if (event.now - state.startedAt > CONNECT_WAIT_MINUTES * 60_000) {
-        return { phase: "idle", note: "expired" };
-      }
-      // A reconnect cannot be seen land (the same connection id), so a closed
-      // tab says nothing there: the person presses Done.
-      if (!event.tabClosed || state.reconnect) {
-        return state.closedSince === null
-          ? state
-          : { ...state, closedSince: null };
-      }
-      if (state.closedSince === null) {
-        return { ...state, closedSince: event.now };
-      }
-      return event.now - state.closedSince >= SIGN_IN_CLOSED_GRACE_MS
-        ? { phase: "idle", note: "closed" }
+      return event.now - state.startedAt > CONNECT_WAIT_MINUTES * 60_000
+        ? { phase: "idle", note: "expired" }
         : state;
-    }
   }
 }
 
@@ -229,7 +191,7 @@ export function providerConnectView(input: {
   const { answer } = read;
   if (answer.configured === false) return { kind: "no_broker" };
   if (answer.nangoStatus === "error") return { kind: "failed" };
-  const row = findProviderRow(answer.providers, providerId);
+  const row = answer.providers.find((p) => p.id === providerId);
   if (!row) return { kind: "not_offered" };
   if (row.pendingInstall && row.pendingInstall.proposalIds.length > 0) {
     return {
@@ -265,58 +227,20 @@ export function disconnectableId(view: ProviderConnectView): string | null {
     : null;
 }
 
-/**
- * The provider row a service names. The pod's rows are the broker's keys
- * (`google-mail`); Synap AI and a link may say the service's id (`gmail`).
- * The exact key first, else the one service both name through the
- * service-marks door (`normalizeServiceId`: an id or any of its aliases).
- */
+// NEGCTL stubs: the fix's exports, with the behaviour before it.
+export const SIGN_IN_CLOSED_GRACE_MS = 12_000;
 export function findProviderRow<T extends { id: string }>(
   rows: readonly T[],
   service: string
 ): T | undefined {
-  const exact = rows.find((r) => r.id === service);
-  if (exact) return exact;
-  const want = normalizeServiceId(service);
-  if (!want) return undefined;
-  return rows.find((r) => normalizeServiceId(r.id) === want);
+  return rows.find((r) => r.id === service);
 }
-
-/** The catalog reason for a refused sign-in start, by the pod's error code. */
-export type StartRefusal =
-  | "start.refused.limit"
-  | "start.refused.unavailable"
-  | "start.refused.ask"
-  | "start.failed";
-
-/**
- * `connectors.session` refuses with a code, and its message is the pod's
- * English (i18n.md §8: a detail, never the headline):
- *   FORBIDDEN            the plan's connected-account limit;
- *   PRECONDITION_FAILED  nothing set up to connect through, or the service
- *                        is not offered;
- *   BAD_REQUEST / NOT_FOUND / CONFLICT, with an ask: the ask no longer
- *                        matches (answered, withdrawn, another service);
- *   anything else        could not be opened, try again.
- */
 export function startRefusalOf(
-  code: string | null | undefined,
-  withAsk: boolean
-): StartRefusal {
-  if (code === "FORBIDDEN") return "start.refused.limit";
-  if (code === "PRECONDITION_FAILED") return "start.refused.unavailable";
-  if (
-    withAsk &&
-    (code === "BAD_REQUEST" || code === "NOT_FOUND" || code === "CONFLICT")
-  ) {
-    return "start.refused.ask";
-  }
+  _code: string | null | undefined,
+  _withAsk: boolean
+): string {
   return "start.failed";
 }
-
-/** A refused disconnect: NOT_FOUND means it is already gone. */
-export function disconnectRefusalOf(
-  code: string | null | undefined
-): "disconnect.gone" | "disconnect.failed" {
-  return code === "NOT_FOUND" ? "disconnect.gone" : "disconnect.failed";
+export function disconnectRefusalOf(_code: string | null | undefined): string {
+  return "disconnect.failed";
 }

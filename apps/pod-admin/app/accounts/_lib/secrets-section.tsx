@@ -15,13 +15,13 @@
  * secret's workspace.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, addToast } from "@heroui/react";
 import { KeyRound, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
-import { formatRelative } from "../../../lib/format";
+import { formatRelative, readableError } from "../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { SectionCard } from "../../(admin)/components/section-card";
@@ -66,19 +66,6 @@ export function SecretsSection() {
   const utils = trpc.useUtils();
   const secrets = trpc.secretsVault.list.useQuery(undefined, { retry: false });
   const [adding, setAdding] = useState(false);
-  // "Add a new secret" unmounts while the form is open: when the form folds
-  // away (Cancel, Save), focus goes back to it, never to the page body (S7).
-  const addButton = useRef<HTMLButtonElement>(null);
-  const [refocusAdd, setRefocusAdd] = useState(false);
-  useEffect(() => {
-    if (adding || !refocusAdd) return;
-    addButton.current?.focus();
-    setRefocusAdd(false);
-  }, [adding, refocusAdd]);
-  const closeForm = () => {
-    setAdding(false);
-    setRefocusAdd(true);
-  };
   const [pendingDelete, setPendingDelete] = useState<VaultSecretRow | null>(
     null
   );
@@ -91,8 +78,11 @@ export function SecretsSection() {
     onError: (err) => {
       setPendingDelete(null);
       if (redirectToLoginIfUnauthorized(err)) return;
-      // The catalog's words, never the pod's English (i18n.md §8).
-      addToast({ title: t("secrets.deleteFailed"), color: "danger" });
+      addToast({
+        title: t("secrets.deleteFailed"),
+        description: readableError(err.message),
+        color: "danger",
+      });
     },
   });
 
@@ -125,11 +115,12 @@ export function SecretsSection() {
     <div id="secrets">
       <SectionCard
         title={t("secrets.title")}
-        hint={secrets.data ? t("secrets.hint", { n: rows.length }) : undefined}
+        hint={
+          secrets.data ? t("secrets.hint", { n: rows.length }) : undefined
+        }
         actions={
           !adding && !secrets.error ? (
             <Button
-              ref={addButton}
               size="sm"
               radius="md"
               variant="flat"
@@ -145,10 +136,9 @@ export function SecretsSection() {
         {adding && (
           <div className="mb-3 rounded-lg p-3 ring-1 ring-inset ring-foreground/10">
             <NewSecretForm
-              autoFocusName
-              onCancel={closeForm}
+              onCancel={() => setAdding(false)}
               onCreated={(made) => {
-                closeForm();
+                setAdding(false);
                 addToast({
                   title: t("secrets.saved", { name: made.name }),
                   color: "success",
@@ -215,7 +205,10 @@ export function SecretsSection() {
       </SectionCard>
       {attention.length > 0 && (
         <div className="mt-5">
-          <SectionCard title={t("attention.title")} hint={t("attention.hint")}>
+          <SectionCard
+            title={t("attention.title")}
+            hint={t("attention.hint")}
+          >
             <ul className="flex flex-col gap-2.5">
               {attention.map((a) => (
                 <li key={a.key} className="flex items-start gap-2.5">

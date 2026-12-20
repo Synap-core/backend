@@ -17,9 +17,10 @@
  * pod answers metadata and the ref, never the value.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button, Input } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
+import { readableError } from "../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { NEW_SECRET_CATALOGS } from "./copy";
@@ -33,15 +34,9 @@ export function NewSecretInput({
   placeholder,
   description,
   autoFocus = false,
-  visibleLabel = false,
 }: {
   /** Its accessible name: the setting or secret it fills. */
   label: string;
-  /**
-   * Draw `label` as the field's own visible label (tied to the input), for a
-   * form that shows one; otherwise it is the accessible name only.
-   */
-  visibleLabel?: boolean;
   value: string;
   onValueChange: (value: string) => void;
   isDisabled?: boolean;
@@ -54,7 +49,7 @@ export function NewSecretInput({
       type="password"
       autoComplete="new-password"
       spellCheck="false"
-      {...(visibleLabel ? { label } : { "aria-label": label })}
+      aria-label={label}
       placeholder={placeholder}
       description={description}
       value={value}
@@ -92,11 +87,8 @@ export function NewSecretForm({
   initialName = "",
   onCreated,
   onCancel,
-  autoFocusName = false,
 }: {
   initialName?: string;
-  /** Focus the name on mount: the form replaced the control that opened it. */
-  autoFocusName?: boolean;
   onCreated: (secret: CreatedSecret) => void;
   /** Drawn as Cancel when the host can fold the form away. */
   onCancel?: () => void;
@@ -104,13 +96,6 @@ export function NewSecretForm({
   const t = useT(NEW_SECRET_CATALOGS);
   const utils = trpc.useUtils();
   const [name, setName] = useState(initialName);
-  // Opened by a control that is gone now ("Add a new secret"): focus starts
-  // on the name, never on the page body. Done here, not by the field's
-  // `autoFocus`, which react-aria defers.
-  const nameInput = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (autoFocusName) nameInput.current?.focus();
-  }, [autoFocusName]);
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const create = trpc.secretsVault.create.useMutation({
@@ -121,9 +106,7 @@ export function NewSecretForm({
     },
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
-      // The catalog's words, never the pod's English (i18n.md §8): the one
-      // refusal a person can meet here is a failed save.
-      setError(t("new.failed"));
+      setError(readableError(err.message) ?? t("new.failed"));
     },
   });
   const call = newSecretCall(name, value);
@@ -147,18 +130,21 @@ export function NewSecretForm({
         value={name}
         onValueChange={setName}
         isDisabled={busy}
-        ref={nameInput}
         data-new-secret-name=""
         classNames={{ inputWrapper: "min-h-11" }}
       />
-      <NewSecretInput
-        label={t("new.value")}
-        visibleLabel
-        value={value}
-        onValueChange={setValue}
-        isDisabled={busy}
-        description={t("new.valueHint")}
-      />
+      <div className="flex flex-col gap-1">
+        <span className="text-[12.5px] font-medium text-foreground/75">
+          {t("new.value")}
+        </span>
+        <NewSecretInput
+          label={name.trim() || t("new.value")}
+          value={value}
+          onValueChange={setValue}
+          isDisabled={busy}
+          description={t("new.valueHint")}
+        />
+      </div>
       {error && (
         <p role="alert" className="text-[12.5px] text-status-down">
           {error}

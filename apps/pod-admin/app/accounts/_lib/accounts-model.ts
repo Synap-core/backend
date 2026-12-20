@@ -20,9 +20,7 @@ export type AccountsRead =
   | { state: "failed" }
   | {
       state: "read";
-      answer: ProvidersAnswerLike & {
-        providers: readonly AccountProviderRow[];
-      };
+      answer: ProvidersAnswerLike & { providers: readonly AccountProviderRow[] };
     };
 
 export type AccountsView =
@@ -44,22 +42,14 @@ export function accountsView(read: AccountsRead): AccountsView {
   if (answer.configured === false) return { kind: "no_broker" };
   if (answer.nangoStatus === "error") return { kind: "failed" };
   const rows = answer.providers as readonly AccountProviderRow[];
-  // The pod reads a row whose install waits on an approval as
-  // `connected: false` + `pendingInstall` (`annotateProviderPendingInstall`):
-  // the account IS connected, so it is listed (waiting) and never offered
-  // again.
-  const isConnected = (r: AccountProviderRow) =>
-    r.connected || waitsOnApproval(r);
   return {
     kind: "read",
-    connected: rows.filter(isConnected).map((r) => ({
-      id: r.id,
-      waitsOnApproval: waitsOnApproval(r),
-    })),
-    connectable: rows.filter((r) => !isConnected(r)).map((r) => r.id),
+    connected: rows
+      .filter((r) => r.connected)
+      .map((r) => ({
+        id: r.id,
+        waitsOnApproval: (r.pendingInstall?.proposalIds.length ?? 0) > 0,
+      })),
+    connectable: rows.filter((r) => !r.connected).map((r) => r.id),
   };
-}
-
-function waitsOnApproval(r: AccountProviderRow): boolean {
-  return (r.pendingInstall?.proposalIds.length ?? 0) > 0;
 }
