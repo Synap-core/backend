@@ -17,8 +17,10 @@
  *     boolean; a Date becomes its ISO string), re-filtered through the SAME
  *     `projectPublishedProperties` the read uses (identity keys and id-valued
  *     properties never enter the row);
- *   - `published_document_version_id` — the latest `document_versions`
- *     checkpoint of the record's document, if it has one;
+ *   - `published_document_version_id` — the record's document's RELEASE when
+ *     it has one (`documents.released_version_id`, versions plan b24e4f1a
+ *     slice 5), so the public copy does not drift as drafts continue; a
+ *     document never released keeps the latest `document_versions` checkpoint;
  *   - for an HTML page (Surfaces P6b, `published-page.ts`): its declared reads,
  *     run as the publisher, and its anchor's brand, under the reserved key
  *     `@page` of the same snapshot — what its `window.synap.query` answers
@@ -357,7 +359,37 @@ export async function buildPublishedSnapshot(
   return projectPublishedProperties(raw);
 }
 
-/** The latest checkpoint of a record's document: what a publish pins. */
+/**
+ * What a publish pins: the document's RELEASE when it has one, else its latest
+ * checkpoint. The release pointer has no foreign key (0533 §2), so it is
+ * resolved by joining on (id, document_id, kind = 'release'): a dangling
+ * pointer, or one naming another document's row, falls back to the latest
+ * checkpoint, never to another document's text. ONE pin column
+ * (`published_document_version_id`) holds either; a pin to a superseded
+ * release stays until the next publish.
+ */
+export async function publishPinId(
+  database: Db,
+  documentId: string | null
+): Promise<string | null> {
+  if (!documentId) return null;
+  const [released] = await database
+    .select({ id: documentVersions.id })
+    .from(documents)
+    .innerJoin(
+      documentVersions,
+      and(
+        eq(documentVersions.id, documents.releasedVersionId),
+        eq(documentVersions.documentId, documents.id),
+        eq(documentVersions.kind, "release")
+      )
+    )
+    .where(eq(documents.id, documentId))
+    .limit(1);
+  return released?.id ?? (await latestCheckpointId(database, documentId));
+}
+
+/** The latest checkpoint of a record's document (a publish's fallback pin). */
 export async function latestCheckpointId(
   database: Db,
   documentId: string | null
@@ -471,7 +503,7 @@ export async function applyPublish(
   }
 ): Promise<Extract<PublishResult, { status: "published" | "republished" }>> {
   const snapshot = await buildPublishedSnapshot(database, plan);
-  const pin = await latestCheckpointId(database, plan.documentId);
+  const pin = await publishPinId(database, plan.documentId);
   // An HTML page also keeps what its published mode answers from.
   const page = (await isPageDocument(database, plan.documentId))
     ? await buildPublishedPage(database, {
