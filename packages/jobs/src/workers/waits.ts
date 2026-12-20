@@ -411,6 +411,7 @@ export async function scheduleWaitDueJobs(
   /** Only a time up to here is queued (the tick's look-ahead window). */
   upTo?: Date
 ): Promise<void> {
+  if (wait) return; // NEGCTL: the scheduler queues nothing
   const jobs: Array<{ at: Date; why: "due" | "lapse" }> = [];
   if (
     wait.untilAt &&
