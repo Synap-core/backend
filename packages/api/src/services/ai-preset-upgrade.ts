@@ -36,11 +36,6 @@
  * reach is what its app declared, governed on the app's page, so neither its
  * list nor its keys move even when they happen to equal the previous preset.
  *
- * An agent HELD by the one-limit fold (`heldByCapabilities`, decision 5:
- * its key reaches more than its capabilities allow, so it waits for a person
- * to set its access) never moves, neither its capabilities nor its keys:
- * moving them would grow its limit with no person deciding.
- *
  * No marker: a moved row no longer equals the previous preset, so a second
  * pass finds nothing (idempotent by construction, never a stamp it did not
  * earn). Run at boot (`startup-hooks.ts`), non-fatal.
@@ -54,7 +49,6 @@ import {
   GrantRepository,
   and,
   notAnAppAgent,
-  readAgentLimitFold,
 } from "@synap/database";
 import { grants as grantRows } from "@synap/database/schema";
 import {
@@ -124,9 +118,6 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
   const isEarlier = (perms: readonly string[], versions: string[][]) =>
     versions.some((v) => sameSet(perms, v));
 
-  // Held by the one-limit fold: a person decides their access, the preset
-  // never does (neither their capabilities nor their keys move).
-  const held = new Set((await readAgentLimitFold(db))?.heldByCapabilities);
   let agents = 0;
   // Agents whose capabilities equal the CURRENT preset once this pass is done
   // (moved now, or already there): only their keys may move, so a key and its
@@ -137,7 +128,6 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
     .from(users)
     .where(and(eq(users.userType, "agent"), notAnAppAgent(users.id)));
   for (const row of agentRows) {
-    if (held.has(row.id)) continue;
     const caps = (row.agentMetadata as { capabilities?: unknown } | null)
       ?.capabilities;
     if (!Array.isArray(caps) || !caps.every((c) => typeof c === "string"))

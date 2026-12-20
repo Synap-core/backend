@@ -465,15 +465,11 @@ export async function changeHolderAccess(args: {
           areaLevelsOfPermissions(change.grants.flatMap((g) => g.permissions)),
           target.hostId
         );
-        // EVERY key it holds that is not revoked, a pending or ended one
-        // too: the release below stamps it judged, so a key that comes alive
-        // later is never judged again and must not hold more than this.
-        for (const k of target.keys.filter((k) => !k.revokedAt))
+        for (const k of live)
           await replaceKeyGrants({
             keyId: k.id,
             grants: [...change.grants],
             actorId,
-            notLiveToo: true,
           });
         await releaseAgentLimitHold(db, target.agent.id);
         break;
