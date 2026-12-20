@@ -27329,6 +27329,32 @@ export interface ApprovalRunTwin {
 	/** The record's kind (profile slug). */
 	kind: string;
 }
+/**
+ * Where the proposal confirm sheet may send its result (plan 2f9239a2).
+ *
+ * An app opens `<pod-admin>/proposal/<id>?sheet=1&client_id=<id>` in a popup;
+ * the person decides on the pod. The sheet reports the decision back to the
+ * app ONLY when the pod marks that client_id trusted
+ * (`podSettings.settings.podApps.trusted[]`), and only to what the app
+ * REGISTERED: its redirect URIs. Neither the origin nor the return address
+ * ever comes from the URL (a link is attacker-writable).
+ *
+ * Fail closed: an unknown client, a revoked or removed app, an app with no
+ * registered redirect URI, a client not marked trusted, or a trusted mark
+ * given for a document the client no longer serves, all answer untrusted
+ * and carry nothing (an untrusted app learns nothing about its registration
+ * from this read).
+ *
+ * The trusted[] read is local and minimal: the trust flag's writer and its
+ * policy read live with the Apps routes. This file reads the same stored key
+ * and names it here so the two stay one rule.
+ */
+export type SheetTarget = {
+	trusted: false;
+} | {
+	redirectUris: string[];
+	trusted: true;
+};
 /** The thing work would be about: an entity the viewer can read. */
 export interface StartWorkSubject {
 	kind: "entity";
@@ -36328,6 +36354,25 @@ export interface OrchestratorHandOffState {
 	/** The one sentence a surface shows beside the switch (en). */
 	line: string;
 }
+/** A declared entry that resolves to nothing, and why: never granted. */
+export interface UnresolvedNeed {
+	entry: string;
+	source: "grants" | "tools";
+	reason: string;
+}
+/** What the runs of a playbook need. Every list sorted, each entry once. */
+export interface NeedsManifest {
+	/** The IS tool names its runs are given (the class floor plus the declared run tools). */
+	permissions: string[];
+	/** The verb ids its declared needs, intents, capabilities and grants resolve to. */
+	verbIds: string[];
+	/** What it declares that nothing on this pod serves (offered nothing, so needs nothing). */
+	unresolved: UnresolvedNeed[];
+}
+/** The part of a manifest that grants something. */
+export type NeedsGrant = Pick<NeedsManifest, "permissions" | "verbIds">;
+/** Why a verb of the manifest got no row: it asks each time. */
+export type AsksEachTimeReason = "always_asks" | "outward";
 /** May a run of this playbook start on a person's pre-approval? */
 export type PreApprovalEligibility = {
 	eligible: true;
@@ -46268,6 +46313,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string;
 				status: "proposed";
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -46282,6 +46328,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					secret: string;
 				};
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -46296,6 +46343,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					secret?: undefined;
 				};
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -58951,11 +58999,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				targetProfile?: string | undefined;
 				targetSubjectId?: string | undefined;
 				targetSubjectVersion?: number | undefined;
+				tickedVerbIds?: string[] | undefined;
 				verdict: "auto" | "deny" | "propose";
 				workspaceId?: string | undefined;
 			};
 			meta: object;
 			output: {
+				needs: {
+					allowed: string[];
+					asksEachTime: {
+						reason: AsksEachTimeReason;
+						verbId: string;
+					}[];
+					changed: {
+						added: NeedsGrant;
+						removed: NeedsGrant;
+					} | null;
+					unresolved: UnresolvedNeed[];
+				} | null;
 				rule: {
 					agentUserId: string | null;
 					createdAt: Date;
@@ -72426,12 +72487,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				clientId: string;
 			};
 			meta: object;
-			output: {
-				trusted: false;
-			} | {
-				redirectUris: string[];
-				trusted: true;
-			};
+			output: SheetTarget;
 		}>;
 		source: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
