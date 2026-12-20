@@ -23,7 +23,11 @@
  *     only in a conversation it alone speaks in (a new one when it names
  *     none, the same one on a retry), at most 3 per 10 minutes; the AI
  *     service's own key and Synap AI's own key never start one; `/chat/stream`
- *     refuses an agent.
+ *     refuses an agent;
+ *   - that grant is the key's within the AI's ONE limit (decision 5): an AI
+ *     HELD on its capabilities with a legacy `*` key carries only its
+ *     capabilities into the turn, so ceiling ∩ grant (the hub's bound) never
+ *     permits a write past them.
  */
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,6 +60,14 @@ const h = vi.hoisted(() => {
     // An outside AI's conversation rule and turn cap (DB reads, stubbed).
     ownConversation: vi.fn(async () => true),
     recentTurns: vi.fn(async () => 0),
+    // The outside AI's ONE limit (`readAgentLimit`, a DB read, stubbed).
+    limit: vi.fn(
+      async () =>
+        ({ source: "grant", permissions: ["*"] }) as {
+          source: "grant" | "capabilities";
+          permissions: string[];
+        }
+    ),
   };
 });
 
@@ -81,6 +93,8 @@ vi.mock("../../../services/chat-turns/outside-agent-turn.js", async (orig) => ({
     (h.ownConversation as (...x: unknown[]) => unknown)(...a),
   countRecentOutsideAgentTurns: (...a: unknown[]) =>
     (h.recentTurns as (...x: unknown[]) => unknown)(...a),
+  readOutsideAgentLimit: (...a: unknown[]) =>
+    (h.limit as (...x: unknown[]) => unknown)(...a),
 }));
 vi.mock("../../../services/agent-dispatch/binding-call.js", () => ({
   agentDisplayName: async () => "Claude Code",
@@ -192,6 +206,8 @@ const TURN = "55555555-5555-4555-8555-555555555555";
 const REQUEST = "66666666-6666-4666-8666-666666666666";
 
 import { runWithGrant, type KeyGrant } from "@synap/database";
+import { permits } from "@synap/governance-policy/grants";
+import { intersectKeyGrants } from "../../../services/grant-intersection.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 import { registerChatRoutes } from "./chat.js";
 
@@ -260,6 +276,7 @@ beforeEach(() => {
   h.createThread.mockClear();
   h.ownConversation.mockReset().mockResolvedValue(true);
   h.recentTurns.mockReset().mockResolvedValue(0);
+  h.limit.mockReset().mockResolvedValue({ source: "grant", permissions: ["*"] });
   h.target
     .mockReset()
     .mockResolvedValue({ ok: true, workspaceId: WS_A, channelId: CHANNEL });
@@ -514,6 +531,51 @@ describe("an outside AI runs a Synap AI turn (decision 4)", () => {
       channelId: CHANNEL,
       agentUserId: AGENT,
     });
+  });
+
+  it("a HELD AI's legacy `*` key: the turn carries its capabilities, so a write past them is outside the turn's grant", async () => {
+    h.limit.mockResolvedValue({
+      source: "capabilities",
+      permissions: ["chat.stream", "entity.note.create"],
+    });
+    const star: KeyGrant = {
+      scopes: [
+        {
+          permissions: ["*"],
+          workspaceIds: null,
+          projectIds: null,
+          entityIds: null,
+        },
+      ],
+      clientId: null,
+    };
+    const res = await call(
+      star,
+      "/chat/turns",
+      { method: "POST", body: startBody() },
+      app({ agentUserId: AGENT, keyType: "agent" })
+    );
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(h.limit).toHaveBeenCalledWith(AGENT);
+    const carried = (
+      h.calls[0]!.ctx.outsideAgentTurn as { callerGrant: KeyGrant | null }
+    ).callerGrant!;
+    // What every call of the turn is bounded by: Synap AI's ceiling (here
+    // unbounded) ∩ the carried grant, as hub auth computes it.
+    const turn = intersectKeyGrants(star, carried);
+    const write = (action: string) =>
+      turn.scopes.some((scope) =>
+        permits(scope, {
+          subject: "entity",
+          qualifier: "note",
+          action,
+          workspaceId: WS_A,
+        })
+      );
+    expect(write("create")).toBe(true);
+    expect(write("update")).toBe(false);
+    expect(write("delete")).toBe(false);
   });
 
   it("a person's own turn (no agent) carries no outsideAgentTurn", async () => {

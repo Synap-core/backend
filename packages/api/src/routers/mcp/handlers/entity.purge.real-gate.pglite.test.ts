@@ -31,7 +31,21 @@
  *    proposal stamped with the agent, nothing deleted; a TRASHED record the
  *    same, then approved and gone; the person's own call filed too; an
  *    unknown id is a JSON 404 with `code: NOT_FOUND` (an older pod answers a
- *    bare 404).
+ *    bare 404);
+ *  - the agent key's request files NO access request: the proposal is the
+ *    ask (rules out "allow this AI to purge", whose approval would put the
+ *    purge into the key, the AI's one limit, for good);
+ *  - a key pinned to space A asking for a record in space B: the same 404
+ *    as an unknown id, nothing filed, the title never answered (rules out a
+ *    filing that reads the record with the person's floor alone), while a
+ *    record in A is filed.
+ *
+ * Also on this real gate: an OUTSIDE AI's write mode inside the Synap AI
+ * turn it started (decision 4; `caller_agent` → `runWithTurnCallerAgent`).
+ * Governance judges Synap AI there; a write that applies for Synap AI on its
+ * own PROPOSES when the outside AI asks first (rules out "Synap AI's mode
+ * alone decides"), still applies outside that turn, and applies when the
+ * outside AI follows the pod default or only asks before edits.
  *
  * Stubbed on the REST rows: the key LOOKUP (`apiKeyService`, as
  * files-url.scoped-key.pglite.test.ts does) and the guest check; the grant,
@@ -146,6 +160,9 @@ import type { HubHono, HubVariables } from "../../hub-protocol/rest/_shared.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { entityHandlers } from "./entity.js";
 import { createHubProtocolCaller, type McpToolContext } from "./shared.js";
+import { previewPermissionDecision } from "../../../utils/permission-check.js";
+import { runWithTurnCallerAgent } from "@synap/database";
+import { applyAgentPosture } from "@synap/database/agent-governance";
 import {
   proposalExecRegistry,
   type ProposalExecutorArgs,
@@ -251,10 +268,11 @@ async function restPurge(entityId: string, body: Record<string, unknown> = {}) {
  */
 async function restPurgeWithAgentKey(
   entityId: string,
-  body: Record<string, unknown> = {}
+  body: Record<string, unknown> = {},
+  keyId: string = AGENT_KEY_ID
 ) {
   keyLookup.record = {
-    id: AGENT_KEY_ID,
+    id: keyId,
     userId: AGENT,
     linkedUserId: OWNER,
     parentKeyId: null,
@@ -338,6 +356,15 @@ async function expectPendingPurge(
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The refusal record and the one open request per key are upserts on these
+  // unique indexes (the DDL above emits none): without them a filing fails
+  // quietly and "no access request" would pass for the wrong reason.
+  await h.client!.exec(
+    `create unique index if not exists access_requests_open_key_uidx
+       on access_requests (api_key_id) where status = 'open';
+     create unique index if not exists access_refusals_key_set_uidx
+       on access_refusals (api_key_id, permissions_key);`
+  );
   await q(
     `insert into users (id, email, user_type) values ($1, 'owner@x.test', 'human'), ($2, 'member@x.test', 'human')`,
     [OWNER, MEMBER]
@@ -510,5 +537,141 @@ describe("delete for good: an AI asks, the person approves (decision 3)", () => 
     const r = await restPurge(randomUUID());
     expect(r.status).toBe(404);
     expect(r.body).toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("a purge request never widens the key, and never reads past its places (C3, C4)", () => {
+  it("REST, an agent key's request files NO access request: the proposal is the ask", async () => {
+    const id = await seedNote("Asked, the key never widened");
+    const r = await restPurgeWithAgentKey(id);
+    expect(r.status).toBe(202);
+    expect(r.body).toMatchObject({ status: "proposed", permanent: true });
+    const { rows } = await q<{ permissions: string[] }>(
+      `select permissions from access_requests where api_key_id = $1`,
+      [AGENT_KEY_ID]
+    );
+    expect(
+      rows.flatMap((row) => row.permissions).filter((p) => p.includes("purge"))
+    ).toEqual([]);
+  });
+
+  it("a key pinned to space A: a record in space B is the same 404 as an unknown id, nothing filed, no title; a record in A is filed", async () => {
+    const PINNED_KEY_ID = randomUUID();
+    const { rows: spaces } = await q<{ id: string }>(
+      `insert into workspaces (id, name, owner_id) values (gen_random_uuid(), 'Space A', $1), (gen_random_uuid(), 'Space B', $1) returning id`,
+      [OWNER]
+    );
+    const [A, B] = [spaces[0]!.id, spaces[1]!.id];
+    for (const ws of [A, B])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+        [ws, OWNER]
+      );
+    await q(
+      `insert into api_keys (id, user_id, linked_user_id, is_active, key_type) values ($1, $2, $3, true, 'hub_inbound')`,
+      [PINNED_KEY_ID, AGENT, OWNER]
+    );
+    await q(
+      `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, workspace_ids, created_by)
+       values (gen_random_uuid(), $1, $2, $3, $4::text[], $5, $3)`,
+      [
+        PINNED_KEY_ID,
+        AGENT,
+        OWNER,
+        `{${AI_PRESET.scopes[0]!.permissions.join(",")}}`,
+        `{${A}}`,
+      ]
+    );
+    const seedIn = async (ws: string, title: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
+         values ($1, $2, $3, $4, 'note', $5, '{}'::jsonb)`,
+        [id, OWNER, ws, NOTE_PROFILE, title]
+      );
+      return id;
+    };
+    const inB = await seedIn(B, "Secret plan in space B");
+    const inA = await seedIn(A, "Draft in space A");
+
+    const outside = await restPurgeWithAgentKey(inB, {}, PINNED_KEY_ID);
+    expect(outside.status).toBe(404);
+    expect(outside.body).toMatchObject({ code: "NOT_FOUND" });
+    expect(JSON.stringify(outside.body)).not.toContain("Secret plan");
+    const { rows: filed } = await q(
+      `select id from proposals where target_id = $1`,
+      [inB]
+    );
+    expect(filed).toHaveLength(0);
+    expect(await rowExists(inB)).toBe(true);
+
+    const inside = await restPurgeWithAgentKey(inA, {}, PINNED_KEY_ID);
+    expect(inside.status).toBe(202);
+    expect(inside.body).toMatchObject({ status: "proposed", permanent: true });
+  });
+});
+
+describe("an outside AI's write mode inside the Synap AI turn it started (decision 4)", () => {
+  const SYNAP_AI = randomUUID();
+  const OUTSIDE = randomUUID();
+  /** Synap AI creating a record, as a turn's write reaches the gate. */
+  const createNote = () =>
+    previewPermissionDecision({
+      userId: OWNER,
+      agentUserId: SYNAP_AI,
+      subjectType: "entity",
+      action: "create",
+      workspaceId: null,
+      data: { profileSlug: "note", title: "Written in the turn" },
+    });
+  const inTurnOf = <T>(agentUserId: string, fn: () => Promise<T>) =>
+    runWithTurnCallerAgent(agentUserId, fn);
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id, agent_type)
+       values ($1, 'synap-ai@x.test', 'agent', $3, 'synap'), ($2, 'outside@x.test', 'agent', $3, 'claude-code')`,
+      [SYNAP_AI, OUTSIDE, OWNER]
+    );
+    // The pod lets an AI's creates act (the pod default, and every action).
+    await q(
+      `insert into governance_rules (id, principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by)
+       values (gen_random_uuid(), 'any', 'pod', 'action', '@reversible', 'auto', 'system:pod-governance-default'),
+              (gen_random_uuid(), 'any', 'pod', 'action', '*', 'auto', 'test')`
+    );
+  });
+
+  it("baseline: Synap AI's create applies, in a turn of an outside AI on the pod default too", async () => {
+    expect(await createNote()).toEqual({ decision: "execute" });
+    expect(await inTurnOf(OUTSIDE, createNote)).toEqual({
+      decision: "execute",
+    });
+  });
+
+  it("an Ask-first outside AI: the same create in its turn PROPOSES; outside its turn it still applies", async () => {
+    const db = await h.init();
+    await applyAgentPosture({
+      db: db as never,
+      agentUserId: OUTSIDE,
+      posture: "ask-first",
+      createdBy: OWNER,
+    });
+    expect(await inTurnOf(OUTSIDE, createNote)).toEqual({
+      decision: "propose",
+    });
+    expect(await createNote()).toEqual({ decision: "execute" });
+  });
+
+  it("a Creates-only outside AI: its turn's create applies (only edits ask)", async () => {
+    const db = await h.init();
+    await applyAgentPosture({
+      db: db as never,
+      agentUserId: OUTSIDE,
+      posture: "create-with-undo",
+      createdBy: OWNER,
+    });
+    expect(await inTurnOf(OUTSIDE, createNote)).toEqual({
+      decision: "execute",
+    });
   });
 });

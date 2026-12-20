@@ -51,6 +51,8 @@ export interface RequestWriteContext {
   readonly delegatedTurnAgent?: DelegatedTurnAgent;
   /** The channel a pod-signed IS delegation was signed for (its turn's conversation). */
   readonly turnChannelId?: string;
+  /** The OUTSIDE AI that started this IS turn (`caller_agent`, decision 4). */
+  readonly turnCallerAgentUserId?: string;
   /** A1 — the session id the MCP door derived (guessed, not named). */
   readonly derivedSessionId?: string;
   /** The session the caller NAMED at the door (MCP `sessionId`, Hub `X-Session-Id`). */
@@ -313,6 +315,29 @@ export function runWithTurnChannel<T>(
 /** The channel this request's AI-service turn was signed for, if any. */
 export function getTurnChannelId(): string | undefined {
   return storage.getStore()?.turnChannelId;
+}
+
+// ═══ Concern: TURN CALLER (decision 4) ════════════════════════════════════════
+//
+// The OUTSIDE AI that started this AI-service turn (an agent key on the Hub
+// `/chat/turns` door), read from the pod-signed delegation's `caller_agent`.
+// Governance inside the turn judges Synap AI; the write gate reads this to
+// apply the outside AI's own write mode too, the stricter of the two
+// (`outside-agent-write-mode.ts`). Entered only by `authenticateIsDelegation`.
+
+/** Run `fn` with the turn's outside AI recorded; none enters no scope. */
+export function runWithTurnCallerAgent<T>(
+  agentUserId: string | null | undefined,
+  fn: () => T
+): T {
+  return agentUserId
+    ? runWithPatch({ turnCallerAgentUserId: agentUserId }, fn)
+    : fn();
+}
+
+/** The outside AI that started this request's AI-service turn, if any. */
+export function getTurnCallerAgentUserId(): string | undefined {
+  return storage.getStore()?.turnCallerAgentUserId;
 }
 
 // ═══ Concern: KEY GRANT (W1) ══════════════════════════════════════════════════

@@ -47,6 +47,7 @@ import {
   runWithDelegatedTurnAgent,
   runWithGrant,
   runWithTurnChannel,
+  runWithTurnCallerAgent,
   clientKeyForApiKey,
   requestConversationId,
   CONVERSATION_HEADER,
@@ -442,8 +443,15 @@ async function authenticateIsDelegation(
           },
           // The conversation the turn answers in reads beside its grant
           // (`grantReadPredicate`): the fence admits its thread, the rows
-          // must follow, or it reads as "Thread not found".
-          () => runWithTurnChannel(delegation.channelId, () => next())
+          // must follow, or it reads as "Thread not found". An outside AI's
+          // turn also names that AI, whose write mode the write gate applies
+          // beside Synap AI's (`outside-agent-write-mode.ts`, decision 4).
+          () =>
+            runWithTurnChannel(delegation.channelId, () =>
+              runWithTurnCallerAgent(delegation.callerAgentUserId, () =>
+                next()
+              )
+            )
         )
       )
   );

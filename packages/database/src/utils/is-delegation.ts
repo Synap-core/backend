@@ -95,6 +95,13 @@ export interface IsDelegationGrant {
    * `appGrant` (`{ scopes, clientId }`); the hub validates its shape again.
    */
   callerGrant?: Record<string, unknown> | null;
+  /**
+   * The OUTSIDE AI that started this turn (`caller_agent` claim, its user
+   * id): governance inside the turn judges Synap AI, and the write gate also
+   * applies this AI's own write mode, the stricter of the two (decision 4).
+   * Only with `ceilingRequired`.
+   */
+  callerAgentUserId?: string | null;
 }
 
 /** The biggest `app_grant` claim a delegation may carry (bytes of JSON). */
@@ -112,6 +119,8 @@ export interface VerifiedIsDelegation {
   ceilingRequired: boolean;
   /** The `caller_grant` claim: an outside AI's grant, or null. */
   callerGrant: Record<string, unknown> | null;
+  /** The `caller_agent` claim: the outside AI that started the turn, or null. */
+  callerAgentUserId: string | null;
   /** The IS origin the token was minted for. */
   audience: string;
   jti: string;
@@ -182,11 +191,21 @@ export function mintIsDelegationToken(
       );
     callerGrantClaim = { caller_grant: grant.callerGrant };
   }
+  // The outside AI itself, for its write mode: as its grant, only on a
+  // ceiling-bound turn (nothing else reads it).
+  if (grant.callerAgentUserId && !grant.ceilingRequired)
+    throw new PodIdentityError(
+      "POD_JWT_BAD_REQUEST",
+      "An outside AI is named only on a ceiling-bound turn."
+    );
   return signPodJwt(
     { audience, purpose: IS_DELEGATION_PURPOSE },
     {
       ...(appGrantClaim ?? {}),
       ...(callerGrantClaim ?? {}),
+      ...(grant.callerAgentUserId
+        ? { caller_agent: grant.callerAgentUserId }
+        : {}),
       sub: grant.operatorUserId,
       ...(grant.agentUserId ? { act: { sub: grant.agentUserId } } : {}),
       ...(grant.channelId ? { channel_id: grant.channelId } : {}),
@@ -343,6 +362,15 @@ export async function verifyIsDelegationToken(
       throw invalid("carries an invalid caller grant");
     callerGrant = raw as Record<string, unknown>;
   }
+  // FAIL CLOSED, as `caller_grant`: present means a non-empty string on a
+  // ceiling-bound turn, else the token is refused (never read as "no AI",
+  // which would skip that AI's write mode).
+  const callerAgentUserId = optionalString(payload.caller_agent);
+  if (
+    callerAgentUserId === undefined ||
+    (callerAgentUserId !== null && !ceilingRequired)
+  )
+    throw invalid("carries an invalid outside AI");
 
   return {
     operatorUserId: sub,
@@ -353,6 +381,7 @@ export async function verifyIsDelegationToken(
     appGrant,
     ceilingRequired,
     callerGrant,
+    callerAgentUserId,
     audience,
     jti: payload.jti as string,
     expiresAt: exp,
@@ -402,6 +431,7 @@ export async function refreshIsDelegationToken(
       appGrant: previous.appGrant,
       ceilingRequired: previous.ceilingRequired,
       callerGrant: previous.callerGrant,
+      callerAgentUserId: previous.callerAgentUserId,
     },
     now
   );

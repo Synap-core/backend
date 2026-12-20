@@ -12,8 +12,12 @@
  * No overlap: one deny-all scope (`permissions: []`): every door refuses it,
  * and nothing reads an empty grant as "no grant". Pure, no I/O.
  */
-import { meetScope, type GrantScope } from "@synap-core/types/grants";
-import type { KeyGrant } from "@synap/database";
+import {
+  agentKeyGrantPermissions,
+  meetScope,
+  type GrantScope,
+} from "@synap-core/types/grants";
+import type { AgentLimit, KeyGrant } from "@synap/database";
 
 export function intersectKeyGrants(
   outer: KeyGrant,
@@ -46,4 +50,37 @@ export function intersectKeyGrants(
           ],
     clientId: caller.clientId ?? null,
   };
+}
+
+/**
+ * An OUTSIDE AI's grant for the Synap AI turn it starts, bounded by its ONE
+ * limit (founder decision 5, 19 Dec 2026), as `readAgentLimit`
+ * (`@synap/database`) reads it:
+ *  - its key grant is its limit: the calling key's grant (one of the live
+ *    keys that limit is made of) is kept as it is; a key with no grant takes
+ *    the limit itself;
+ *  - an AI HELD on its stored capabilities (a key wider than them, a legacy
+ *    `*` key) until a person reviews it: its turn never reaches past those
+ *    capabilities, as its own calls do not. They are read as its keys were
+ *    minted from them (`agentKeyGrantPermissions`: every AI read beside the
+ *    listed writes) and met with the key's grant.
+ * A limit that bounds nothing leaves the key's grant as it is. Pure.
+ */
+export function boundByAgentLimit(
+  keyGrant: KeyGrant | null,
+  limit: AgentLimit
+): KeyGrant | null {
+  if (limit.source === "grant" && keyGrant) return keyGrant;
+  const permissions =
+    limit.source === "capabilities"
+      ? agentKeyGrantPermissions(limit.permissions).permissions
+      : [...(limit.permissions ?? [])];
+  if (permissions.length === 0 || permissions.includes("*")) return keyGrant;
+  const bound: KeyGrant = {
+    scopes: [
+      { permissions, workspaceIds: null, projectIds: null, entityIds: null },
+    ],
+    clientId: null,
+  };
+  return keyGrant ? intersectKeyGrants(bound, keyGrant) : bound;
 }
