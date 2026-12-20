@@ -73,7 +73,6 @@ import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
 import { isOwedSlot } from "../focus-sessions/owed-outputs.js";
-import { SESSION_ACTIVITY_LEAD_MS } from "./session-liveness.js";
 import { unreadableTargetSessionIds } from "../proposals/session-content-redaction.js";
 import {
   loadSessionLiveness,
@@ -397,9 +396,7 @@ export async function loadSessionActivity(
   await attempt("events", async () => {
     // The session's creation less the lead an event recorded under it may
     // predate it (`SESSION_ACTIVITY_LEAD_MS`, the liveness read's floor too).
-    const since = new Date(
-      new Date(session.createdAt).getTime() - SESSION_ACTIVITY_LEAD_MS
-    );
+    const since = new Date(0);
     const rows = await readEvents({ since }, (ev) =>
       db
         .select({
