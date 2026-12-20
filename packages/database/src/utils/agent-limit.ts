@@ -100,18 +100,24 @@ export interface AgentLimit {
  * free on every driver (PGlite leaks stack on each error, and the gate reads
  * the stamp on every write, so a schema without the table would run out of
  * stack after enough of them). Remembered per handle.
+ *
+ * Asked as a SELECT through the query builder, never `db.execute`: a read
+ * snapshot (`createReadSnapshot`, the governance matrix) refuses `execute`
+ * as a write, and a stubbed handle may not have it. An answer that cannot be
+ * read is "no table": the old behaviour, never a wider one.
  */
 const podSettingsPresent = new WeakMap<object, boolean>();
 async function hasPodSettings(db: DbHandle): Promise<boolean> {
   const known = podSettingsPresent.get(db);
   if (known !== undefined) return known;
-  const result: unknown = await db.execute(
-    sql`select to_regclass('pod_settings') is not null as present`
-  );
-  const rows: Array<{ present?: unknown }> = Array.isArray(result)
-    ? result
-    : ((result as { rows?: Array<{ present?: unknown }> } | null)?.rows ?? []);
-  const present = rows[0]?.present === true;
+  const rows: unknown = await db
+    .select({
+      present: sql<boolean>`to_regclass('pod_settings') is not null`,
+    })
+    .from(sql`(select 1) as probe`);
+  const present =
+    Array.isArray(rows) &&
+    (rows[0] as { present?: unknown } | undefined)?.present === true;
   podSettingsPresent.set(db, present);
   return present;
 }
@@ -454,6 +460,13 @@ export async function recordAgentLimitStanding(
   standing: "held" | "judged" | "unjudged",
   opts: { wait?: boolean } = {}
 ): Promise<boolean> {
+  // A handle that cannot write (a read snapshot throws on `update`; a stub
+  // may have none) stamps nothing: the verdict of the read still stands.
+  try {
+    if (typeof db.update !== "function") return false;
+  } catch {
+    return false;
+  }
   const [pod] = await db
     .select({ id: podSettings.id })
     .from(podSettings)
