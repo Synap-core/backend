@@ -74773,6 +74773,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
+					revision: number;
 					scope: SkillScope;
 					skillGroup: string | null;
 					slug: string | null;
@@ -75023,6 +75024,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
+					revision: number;
 					scope: SkillScope;
 					skillGroup: string | null;
 					slug: string | null;
@@ -77215,6 +77217,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
+					revision: number;
 					scope: SkillScope;
 					skillGroup: string | null;
 					slug: string | null;
