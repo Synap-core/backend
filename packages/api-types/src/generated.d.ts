@@ -77752,6 +77752,62 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: StartStageSessionResult;
 		}>;
 	}>>;
+	transcription: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		setSettings: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				allowCloud?: boolean | undefined;
+				order?: string[] | undefined;
+			};
+			meta: object;
+			output: {
+				allowCloud: boolean;
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				order: string[];
+			};
+		}>;
+		settings: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				allowCloud: boolean;
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				order: string[];
+			};
+		}>;
+	}>>;
 	trustedIssuers: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {

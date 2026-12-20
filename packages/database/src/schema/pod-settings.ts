@@ -20,6 +20,7 @@
 import { pgTable, uuid, jsonb, timestamp } from "drizzle-orm/pg-core";
 import type { AiBillingInput } from "@synap-core/types/ai-availability";
 import type { PodPurpose } from "@synap-core/types/pod-purpose";
+import type { TranscriptionSetting } from "@synap-core/types/dictation";
 
 export interface PodIntelligenceDefaults {
   /**
@@ -496,6 +497,14 @@ export interface PodSettingsBlob {
   aiAvailabilitySync?: ControlPlaneEntitlementSync;
   onboardingMilestones?: OnboardingMilestonesSetting;
   onboardingMilestonesSync?: OnboardingMilestonesSync;
+  /**
+   * The dictation engines' order and the cloud switch (WP6 S1): pointers to
+   * engines, never copies. Written only by a signed-in pod admin
+   * (`transcription.setSettings`, under a row lock); read through
+   * `readTranscriptionSettings` (`@synap-core/types/dictation`). Absent = no
+   * order, cloud allowed.
+   */
+  transcription?: TranscriptionSetting;
   /**
    * The reactions compile pass's memory (api
    * `services/reactions/reaction-rules-compile.ts`): which rule row each

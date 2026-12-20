@@ -8,7 +8,8 @@
  *
  * One door opens ONE list: the engines this viewer can reach now, each with
  * what happens to the audio (`voiceSetupView`; rule ui-composition §12).
- * Nothing is read until it opens. A provider option opens that provider's
+ * The pod's engines come with the status read the door already made; the
+ * catalog's tools are read when it opens. A provider option opens that provider's
  * page; an add option opens the existing add form, prefilled
  * (`AddProviderModal`); a computer tool opens its Marketplace page, where
  * it is installed or asked for, or, once it is on one of the viewer's
@@ -40,12 +41,13 @@ import {
   type StatusKind,
 } from "../../(admin)/components/status-pill";
 import { ICON_TIP, returnFocus } from "./command-bar-model";
-import { VOICE_DOOR_QUERY_KEY } from "./voice-door";
+import { useVoiceDoor, VOICE_DOOR_QUERY_KEY } from "./voice-door";
 import {
   VOICE_SETUP_CATALOGS,
   type VoiceSetupCopyKey,
 } from "./voice-setup-copy";
 import {
+  enginesRead,
   SETUP_READ_TIMEOUT_MS,
   TRANSCRIBE_FIND,
   voiceSetupView,
@@ -90,15 +92,17 @@ function useTimedOut(pending: boolean, attempt: number): boolean {
   return out && pending;
 }
 
-/** The engines this viewer can reach; read only while the list is open. */
+/**
+ * The engines this viewer can reach. The pod's engines come with the door's
+ * own status read (`useVoiceDoor`, asked again as the list opens so a tool
+ * installed since shows); the catalog's tools are read only while the list
+ * is open.
+ */
 function useVoiceSetup(open: boolean) {
   // What the viewer may open (`useConsoleGate`), not the console they are
   // shown: an owner with operations off keeps the provider pages and doors.
   const managesProviders = useConsoleGate() === "admin";
-  const providers = trpc.aiProviders.list.useQuery(undefined, {
-    enabled: open && managesProviders,
-    staleTime: 30_000,
-  });
+  const door = useVoiceDoor();
   const tools = trpc.knowledge.find.useQuery(
     {
       query: TRANSCRIBE_FIND.query,
@@ -107,32 +111,24 @@ function useVoiceSetup(open: boolean) {
     },
     { enabled: open, staleTime: 5 * 60_000, retry: 0 }
   );
-  // Where those tools already are: the find reads the catalog only. Asked
-  // again at every opening, so a tool installed since shows at once.
-  const installs = trpc.installations.list.useQuery(
-    {},
-    { enabled: open, staleTime: 0, retry: 0 }
-  );
   const [attempt, setAttempt] = useState(0);
+  const enginesPending = door.status.state === "loading";
   const timedOut = useTimedOut(
-    open &&
-      ((managesProviders && waiting(providers)) ||
-        waiting(tools) ||
-        waiting(installs)),
+    open && (enginesPending || waiting(tools)),
     attempt
   );
   return {
     view: voiceSetupView({
       managesProviders,
-      providers: readOf(providers, timedOut),
+      engines: enginesRead(door.status, timedOut),
       tools: readOf(tools, timedOut),
-      installs: readOf(installs, timedOut),
     }),
+    /** Ask the pod again as the list opens: a tool installed since shows at once. */
+    refresh: door.refetch,
     retry: () => {
       setAttempt((n) => n + 1);
-      if (managesProviders) void providers.refetch();
+      door.refetch();
       void tools.refetch();
-      void installs.refetch();
     },
   };
 }
@@ -177,7 +173,14 @@ export function VoiceSetupPopover({
   };
 
   const popover = (
-    <Popover placement="bottom-end" isOpen={open} onOpenChange={setOpen}>
+    <Popover
+      placement="bottom-end"
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (next) setup.refresh();
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger>
         {variant === "icon" ? (
           <Button

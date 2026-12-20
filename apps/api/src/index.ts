@@ -1348,9 +1348,11 @@ app.route("/api/files", fileUploadApp);
 
 // Dictation speech-to-text (multipart — not tRPC). Pod → IS over Hub Protocol.
 // GET|POST /api/media/transcribe — auth applied inside mediaTranscribeApp.
-// Each POST is a paid Whisper call, so it shares the AI limit with chat. Hono
-// runs middleware in registration order: this MUST precede the route mount.
-app.use("/api/media/transcribe", aiRateLimitMiddleware);
+// Each POST is a paid Whisper call, so it shares the AI limit with chat. The
+// GET is a status read (Home asks once per visit): it is NOT charged, or the
+// reads alone would spend the shared AI budget. Hono runs handlers in
+// registration order: this MUST precede the route mount.
+app.post("/api/media/transcribe", aiRateLimitMiddleware);
 app.route("/api/media", mediaTranscribeApp);
 
 // AI rate limiting — charged once per AI procedure in the request, batched or

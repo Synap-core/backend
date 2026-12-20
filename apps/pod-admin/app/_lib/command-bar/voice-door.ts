@@ -4,7 +4,9 @@
  * Whether dictation can work here: the pod's transcription door says it is
  * configured (`GET /api/media/transcribe`) and this browser can record. Read
  * once per page and kept: a pod's transcription provider does not change
- * while a page is open.
+ * while a page is open. The same answer carries the dictation engines, in
+ * the pod's order: the setup list and the Dictation section read them here,
+ * never through a second read.
  *
  * Read only while the input that carries the microphone is in view
  * (`active`): the ⌘K bar is mounted, closed, on every page, and asking on
@@ -41,6 +43,10 @@ export function useVoiceDoor({
   /** This browser can record (known after the first draw). */
   records: boolean;
   status: VoiceDoorStatus;
+  /** A read is in flight (the first, or one asked again). */
+  fetching: boolean;
+  /** Ask again now (the setup list, as it opens: a tool installed since shows). */
+  refetch: () => void;
 } {
   // Known only in the browser, after the first draw (the server has none).
   const [records, setRecords] = useState(false);
@@ -78,5 +84,7 @@ export function useVoiceDoor({
     setup: setupDoorShown(status, records),
     records,
     status,
+    fetching: read.isFetching,
+    refetch: () => void read.refetch(),
   };
 }
