@@ -2579,8 +2579,11 @@ export interface NeedsYouAccessRequest {
 	 * = 'needs_reauth'`); the ask is to reconnect it, read for its person.
 	 * `automation` / `playbook`: something a recent approval of the person's
 	 * landed whose next step is theirs alone (turn it on, enable what it uses).
+	 * `agent`: an AI whose key reaches more than its old limit allowed, held on
+	 * that old limit until its owner or an admin sets its access (one limit per
+	 * AI, founder decision 5): "Review" its access, never widened silently.
 	 */
-	subject: "api_key" | "application" | "automation" | "capability" | "issuer" | "playbook";
+	subject: "agent" | "api_key" | "application" | "automation" | "capability" | "issuer" | "playbook";
 	/** The asker's display name (the issuer's host, the app's name; a key's requested name; the broken tool's name; the landed object's name). */
 	name: string;
 	/** Where it asks from: the issuer URL, the app's requested origin, the computer asking for a key; "" for a broken connection or a landed object. */
@@ -42002,6 +42005,18 @@ export interface LandedNeedSignalInput {
 	/** When the approval that landed it was applied. */
 	landedAt: Date;
 }
+/**
+ * An AI the one-limit fold held on its old limit (its key reaches more than
+ * that limit allowed; founder decision 5), as `listHeldAgents` reads it for
+ * its owner or a pod admin.
+ */
+export interface HeldAgentSignalInput {
+	agentUserId: string;
+	/** The agent's name ("Claude Code"); "" when it has none. */
+	name: string;
+	/** When the fold held it. */
+	heldSince: Date;
+}
 /** An open invite to another space, as `listOpenSpaceInvites` reads it. */
 export interface SpaceInviteSignalInput {
 	id: string;
@@ -74439,6 +74454,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					accessRequests: {
 						applications: PendingAppRequestSignalInput[];
 						connections: BrokenConnectionSignalInput[];
+						held: HeldAgentSignalInput[];
 						issuers: PendingIssuerSignalInput[];
 						keys: PendingKeyRequestSignalInput[];
 						landed: LandedNeedSignalInput[];

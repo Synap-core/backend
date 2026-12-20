@@ -22,12 +22,15 @@
  *  - nothing saved unseen: every read carries the preview (what Allow
  *    changes, in the editor's change keys, and whether the limit rises);
  *  - one approval widens EVERY gate it crosses (founder, 7 Dec 2026: "an
- *    approval never changes nothing", ticket 3b7d2b): the key's grant, then
- *    its agent's limit (`users.agent_metadata.capabilities`, the governance
- *    gate's rung 1) and, with `raiseComputer`, the limit of the computer the
- *    agent runs on (the gate judges it too), each through the limits writer
- *    the agent editor uses (`widenAgentLimit`). `missing` counts every gate,
- *    so a request is "already allowed" only when nothing refuses it.
+ *    approval never changes nothing", ticket 3b7d2b). One limit per AI
+ *    (founder decision 5, 19 Dec 2026): the gate's rung 1 reads the key
+ *    grant (`readAgentLimit`), so Allow widens ONE thing, the key's grant —
+ *    with `raiseComputer`, the computer's keys too, the ceiling a hosted
+ *    agent's grant is written under. Only an agent the fold left on its
+ *    stored capabilities (`agent_metadata.capabilities`) has that list
+ *    widened as well, through the editor's limits writer (`widenAgentLimit`).
+ *    `missing` counts every gate, so a request is "already allowed" only
+ *    when nothing refuses it.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -476,10 +479,18 @@ export interface AllowAccessRequestResult {
   readonly request: AccessRequestView;
 }
 
-/** The limits a request crosses that this Allow widens (the computer's only when raised). */
+/**
+ * The STORED limits a request crosses that this Allow widens besides the key
+ * (the computer's only when raised). One limit per AI (decision 5): an agent
+ * or computer whose limit is its key grant has none here — the key's grant,
+ * and the computer's keys raised with it (`changeHolderAccess`, the ceiling),
+ * are the whole Allow. Only an agent still held by its capabilities (the fold
+ * left it there, or it holds no key) has its list widened too.
+ */
 function limitSteps(gap: KeyAccessGap, raiseComputer: boolean | undefined) {
   return [gap.limit, raiseComputer ? gap.hostLimit : null].filter(
-    (l): l is NonNullable<typeof l> => !!l && l.missing.length > 0
+    (l): l is NonNullable<typeof l> =>
+      !!l && l.source === "capabilities" && l.missing.length > 0
   );
 }
 

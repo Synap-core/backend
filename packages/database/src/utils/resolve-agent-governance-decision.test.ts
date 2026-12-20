@@ -25,6 +25,9 @@ import { runWithHeldWritesApproved } from "./request-write-context.js";
  * `@internal`) sorts by its age.
  * Such a read comes after the rule candidates; a queue with nothing left for
  * it reads as "no row", the switch off, as on a pod that never switched.
+ * `execute` answers the one-limit read's "is there a pod_settings table?"
+ * (`agent-limit.ts`) with no row: no table, so the pod reads as never folded
+ * and rung 1 reads the agent's stored capabilities, consuming nothing.
  *
  * This is a "given these fetched rows, does the resolver + pure engine
  * combine them correctly" unit test — it does NOT exercise the real SQL
@@ -37,6 +40,7 @@ import { runWithHeldWritesApproved } from "./request-write-context.js";
 
 function makeDb(resultsQueue: any[][]): any {
   return {
+    execute: async () => ({ rows: [] }),
     select: () => ({
       from: () => ({
         where: () => {

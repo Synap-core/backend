@@ -102,6 +102,7 @@ const AGENT_NARROWED = randomUUID(); // a person took one verb away
 const COMPUTER = randomUUID();
 const AGENT_CUSTOM = randomUUID(); // capabilities a person widened
 const AGENT_LAST = randomUUID(); // on the version just before the current one
+const AGENT_HELD = randomUUID(); // on the previous preset, held by the one-limit fold
 const PERSON = randomUUID(); // a person, holding their own key
 const APP_AGENT = randomUUID(); // an app's own agent user
 const APP = randomUUID();
@@ -113,6 +114,7 @@ const KEY_NARROWED = randomUUID(); // a person narrowed its verbs
 const KEY_TWO = randomUUID(); // two grants
 const KEY_CUSTOM = randomUUID(); // equals an earlier preset, agent's list is custom
 const KEY_LAST = randomUUID(); // the version just before the current one
+const KEY_HELD = randomUUID(); // the held agent's key, on the previous preset
 const KEY_PERSON = randomUUID(); // a person's own key on the oldest preset
 const KEY_PERSON_LAST = randomUUID(); // a person's own key, the version before
 const KEY_APP = randomUUID(); // an app's key on the version before
@@ -196,6 +198,7 @@ beforeAll(async () => {
     [COMPUTER, "c@x", OLD],
     [AGENT_LAST, "d@x", LAST],
     [AGENT_CUSTOM, "e@x", WIDENED],
+    [AGENT_HELD, "f@x", OLD],
   ] as const)
     await q(
       `insert into users (id, email, user_type, created_by_user_id, agent_type, agent_metadata)
@@ -214,6 +217,18 @@ beforeAll(async () => {
   await grant(KEY_TWO, AGENT_DEFAULT, ["entity.*.read"]);
   await grant(KEY_LAST, AGENT_LAST, LAST);
   await grant(KEY_CUSTOM, AGENT_CUSTOM, OLD);
+  await grant(KEY_HELD, AGENT_HELD, OLD);
+  // The one-limit fold held AGENT_HELD (decision 5): a person sets its access.
+  await q(`insert into pod_settings (settings) values ($1::jsonb)`, [
+    JSON.stringify({
+      agentLimitFold: {
+        foldedAt: new Date().toISOString(),
+        folded: 0,
+        heldByCapabilities: [AGENT_HELD],
+        judged: [],
+      },
+    }),
+  ]);
   await q(
     `insert into users (id, email, user_type) values ($1, 'person@x', 'human')`,
     [PERSON]
@@ -342,6 +357,18 @@ describe("a key and its agent's capabilities move together or not at all", () =>
     const rows = await liveGrants(KEY_CUSTOM);
     expect(rows).toHaveLength(1);
     expect(asSet(rows[0]!.permissions)).toEqual(asSet(OLD));
+  });
+});
+
+describe("an agent the one-limit fold held never moves (decision 5)", () => {
+  it("its capabilities and its key keep the earlier preset, though both equal it", async () => {
+    expect(asSet(await capabilitiesOf(AGENT_HELD))).toEqual(asSet(OLD));
+    expect(await revokedCount(KEY_HELD)).toBe(0);
+    const rows = await liveGrants(KEY_HELD);
+    expect(rows).toHaveLength(1);
+    expect(asSet(rows[0]!.permissions)).toEqual(asSet(OLD));
+    // Non-vacuity: the same shape on an agent that is not held moved.
+    expect(asSet(await capabilitiesOf(AGENT_DEFAULT))).toEqual(asSet(NEW));
   });
 });
 

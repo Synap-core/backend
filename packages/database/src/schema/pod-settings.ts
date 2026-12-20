@@ -451,6 +451,20 @@ export interface PodSettingsBlob {
    * and how many were given it or kept their own. Absent = not run.
    */
   synapAiDefaultReach?: { backfilledAt: string; granted: number; kept: number };
+  /**
+   * One limit per AI (founder decision 5): the one-shot fold
+   * (`foldAgentLimitsIntoGrants`, utils/agent-limit.ts) stamped when every
+   * agent's rung 1 started reading its key grant, and which agents stay on
+   * their stored capabilities (their key grant reaches a write those refuse).
+   * Absent = not folded: rung 1 reads capabilities, as before.
+   */
+  agentLimitFold?: {
+    foldedAt: string;
+    folded: number;
+    heldByCapabilities: string[];
+    /** Agents whose rung 1 reads their key grant (judged; see agent-limit.ts). */
+    judged?: string[];
+  };
   intelligenceDefaults?: PodIntelligenceDefaults;
   proactiveDefaults?: PodProactiveDefaults;
   /**

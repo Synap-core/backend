@@ -75,6 +75,10 @@ vi.mock("../services/signals/access-requests.js", async (orig) => ({
   listPendingIssuers: async (...args: unknown[]) => issuersSpy(...args),
   listPendingAppRequests: async (...args: unknown[]) => appRequestsSpy(...args),
   listPendingKeyRequests: async (...args: unknown[]) => keyRequestsSpy(...args),
+  // The AIs held on their old limit (one limit per AI): pinned by their own
+  // suite (`access-requests.pglite.test.ts`); none here (this file's db is a
+  // stub with no `pod_settings`).
+  listHeldAgents: async () => ({ rows: [], truncated: false }),
 }));
 const brokenConnectionsSpy = vi.fn();
 // The sessions waiting on a permission (D-R1): pinned by their own suites

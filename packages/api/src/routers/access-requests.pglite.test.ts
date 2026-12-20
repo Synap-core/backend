@@ -28,7 +28,15 @@
  *   - the write gate's refusal carries the request it filed.
  */
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  afterAll,
+  beforeAll,
+  beforeEach,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -102,7 +110,10 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
+  foldAgentLimitsIntoGrants,
   GrantRepository,
+  readAgentLimit,
+  readAgentLimitFold,
   runWithCallingKey,
   runWithGrant,
   runWithNamedSession,
@@ -125,6 +136,8 @@ import { signalFromAccessWiden } from "../services/signals/needs-you-union.js";
 import { decideAgentPolicy } from "@synap/governance-policy";
 import { runRefusedPermissions } from "../services/runs/run-access-refusals.js";
 import { widenAgentLimit } from "../services/access-change.js";
+import { listHeldAgents } from "../services/signals/access-requests.js";
+import { signalFromHeldAgent } from "../services/signals/needs-you-union.js";
 
 const OWNER = "owner-p3";
 const ADMIN = "admin-p3";
@@ -1029,5 +1042,237 @@ describe("access.refused — Refused lately", () => {
     expect(
       await as(OWNER).refused({ holder: { kind: "device", id: w.device } })
     ).toEqual([]);
+  });
+});
+
+describe("one limit per AI (founder decision 5): on a folded pod, Allow widens ONE thing", () => {
+  const capsOf = async (id: string) =>
+    (
+      await h.client!.query<{ caps: string[] }>(
+        `select agent_metadata->'capabilities' as caps from users where id = $1`,
+        [id]
+      )
+    ).rows[0]!.caps;
+  const fileFor = async (keyId: string, permissions: string[]) => {
+    await noteAccessRefusal({
+      keyId,
+      permissions,
+      door: "synap_list_agents",
+      now: Date.now(),
+    });
+    const [open] = await openRequests(keyId);
+    return open!.id;
+  };
+  // The gate's own decision, on the limit the resolver reads (`readAgentLimit`).
+  const gate = async (agentId: string, subjectType: string, action: string) =>
+    decideAgentPolicy({
+      subjectType,
+      action,
+      agentCapabilities: (
+        await readAgentLimit(
+          h.db as Parameters<typeof readAgentLimit>[0],
+          agentId,
+          { capabilities: await capsOf(agentId) }
+        )
+      ).permissions,
+    });
+
+  let folded: Awaited<ReturnType<typeof world>>;
+  let held: Awaited<ReturnType<typeof world>>;
+  let chooser: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => {
+    folded = await world();
+    held = await world();
+    chooser = await world();
+    // A key widened past its list before the fold (the Keys page): held.
+    await grant(held.macKey, held.mac, ["document.update"]);
+    // The same for an AI hosted on a computer (the chooser's case).
+    await grant(chooser.agentKey, chooser.agent, ["document.update"]);
+    const fold = await foldAgentLimitsIntoGrants(
+      h.db as Parameters<typeof foldAgentLimitsIntoGrants>[0]
+    );
+    expect(fold.heldByCapabilities).toContain(held.mac);
+    expect(fold.heldByCapabilities).toContain(chooser.agent);
+    expect(fold.heldByCapabilities).not.toContain(folded.mac);
+  });
+  afterAll(async () => {
+    await h.client!.exec(
+      `update pod_settings set settings = settings - 'agentLimitFold'`
+    );
+  });
+
+  it("the key's grant widens and the stored list does not: the gate lets it through", async () => {
+    expect((await gate(folded.mac, "document", "update")).verdict).toBe("deny");
+    const id = await fileFor(folded.macKey, ["document.update"]);
+    const read = await as(OWNER).requests.get({ id });
+    expect(read.missing).toEqual(["document.update"]);
+    const capsBefore = await capsOf(folded.mac);
+
+    const res = await as(OWNER).requests.allow({ id });
+    expect(res.status).toBe("applied");
+    expect(res.request).toMatchObject({ status: "allowed", missing: [] });
+    expect(await livePerms(folded.macKey)).toContain("document.update");
+    // ONE store: the list is exactly what it was.
+    expect(await capsOf(folded.mac)).toEqual(capsBefore);
+    expect((await gate(folded.mac, "document", "update")).verdict).not.toBe(
+      "deny"
+    );
+    expect((await gate(folded.mac, "document", "delete")).verdict).toBe("deny");
+  });
+
+  it("an agent the fold left on its list: Allow still widens that list, so the approval changes something", async () => {
+    expect((await gate(held.mac, "document", "update")).verdict).toBe("deny");
+    const id = await fileFor(held.macKey, ["document.update"]);
+    expect((await as(OWNER).requests.get({ id })).missing).toEqual([
+      "document.update",
+    ]);
+    const res = await as(OWNER).requests.allow({ id });
+    expect(res.status).toBe("applied");
+    expect(await capsOf(held.mac)).toContain("document.update");
+    expect((await gate(held.mac, "document", "update")).verdict).not.toBe(
+      "deny"
+    );
+  });
+
+  it("a held AI is a needs-you row for its owner (never for another member), with its door", async () => {
+    const mine = await listHeldAgents({
+      viewerId: OWNER,
+      isAdmin: async () => false,
+    });
+    expect(mine.rows.map((r) => r.agentUserId)).toContain(chooser.agent);
+    const row = mine.rows.find((r) => r.agentUserId === chooser.agent)!;
+    expect(signalFromHeldAgent(row)).toMatchObject({
+      id: `access:held-agent:${chooser.agent}`,
+      kind: "access-request",
+      target: { kind: "agent", id: chooser.agent },
+      access: { subject: "agent", from: "" },
+    });
+    const theirs = await listHeldAgents({
+      viewerId: OTHER,
+      isAdmin: async () => false,
+    });
+    expect(theirs.rows.map((r) => r.agentUserId)).not.toContain(chooser.agent);
+  });
+
+  it("choosing a preset sets its key grant whole and releases the hold: from then on the grant is its one limit", async () => {
+    // Held: its key holds document.update, its list refuses it, the gate
+    // reads the list.
+    expect((await gate(chooser.agent, "document", "update")).verdict).toBe(
+      "deny"
+    );
+    const capsBefore = await capsOf(chooser.agent);
+    const res = await as(OWNER).change({
+      holder: { kind: "agent", id: chooser.agent },
+      change: {
+        kind: "grants",
+        grants: [{ permissions: ["entity.read", "entity.create"] }],
+      },
+    });
+    expect(res.status).toBe("applied");
+    // Exactly the preset: the `document.update` the old key held is gone
+    // (a legacy widening is never read as consent).
+    expect((await livePerms(chooser.agentKey)).sort()).toEqual([
+      "entity.create",
+      "entity.read",
+    ]);
+    expect(await capsOf(chooser.agent)).toEqual(capsBefore);
+    expect(
+      (
+        await readAgentLimitFold(
+          h.db as Parameters<typeof readAgentLimitFold>[0]
+        )
+      )?.heldByCapabilities
+    ).not.toContain(chooser.agent);
+    // …and is judged: a later key is not judged again against its old list.
+    expect(
+      (
+        await readAgentLimitFold(
+          h.db as Parameters<typeof readAgentLimitFold>[0]
+        )
+      )?.judged
+    ).toContain(chooser.agent);
+    // Its row leaves needs-you.
+    expect(
+      (
+        await listHeldAgents({ viewerId: OWNER, isAdmin: async () => false })
+      ).rows.map((r) => r.agentUserId)
+    ).not.toContain(chooser.agent);
+    // The gate now reads its key grant: what the preset holds passes, the
+    // rest is refused.
+    expect((await gate(chooser.agent, "entity", "create")).verdict).not.toBe(
+      "deny"
+    );
+    expect((await gate(chooser.agent, "document", "update")).verdict).toBe(
+      "deny"
+    );
+    // The other held AI is still held (one release names one AI).
+    expect(
+      (
+        await readAgentLimitFold(
+          h.db as Parameters<typeof readAgentLimitFold>[0]
+        )
+      )?.heldByCapabilities
+    ).toContain(held.mac);
+  });
+
+  it("setting an AI's access writes its pending key too: approved later, it holds the preset, never more", async () => {
+    // Not hosted on a computer: no computer clip narrows its keys for it, so
+    // only the write itself can bring the pending key down to the preset.
+    const agent = `agent-${randomUUID()}`;
+    await addUser(agent, {
+      userType: "agent",
+      agentType: "claude-code",
+      createdBy: OWNER,
+      name: "claude-code",
+    });
+    const liveKey = await addKey(agent, "claude-code");
+    await grant(liveKey, agent, ["entity.read", "entity.create"]);
+    const w = { agent };
+    // A second key waiting for an approval (switched off), granted wider.
+    const pending = await addKey(w.agent, "claude-code@Mac (pending)");
+    await grant(pending, w.agent, [
+      "entity.read",
+      "entity.create",
+      "document.update",
+    ]);
+    await h.client!.query(
+      `update api_keys set is_active = false where id = $1`,
+      [pending]
+    );
+    const res = await as(OWNER).change({
+      holder: { kind: "agent", id: w.agent },
+      change: {
+        kind: "grants",
+        grants: [{ permissions: ["entity.read", "entity.create"] }],
+      },
+    });
+    expect(res.status).toBe("applied");
+    expect((await livePerms(pending)).sort()).toEqual([
+      "entity.create",
+      "entity.read",
+    ]);
+    // The approval comes: the key is live, and the AI (judged at the
+    // release) reads what the person chose, not the key's old grant.
+    await h.client!.query(
+      `update api_keys set is_active = true where id = $1`,
+      [pending]
+    );
+    expect((await gate(w.agent, "document", "update")).verdict).toBe("deny");
+    expect((await gate(w.agent, "entity", "create")).verdict).not.toBe("deny");
+  });
+
+  it("an AI with no working key has no grant to set: refused, nothing written", async () => {
+    const lone = `agent-${randomUUID()}`;
+    await addUser(lone, {
+      userType: "agent",
+      agentType: "claude-code",
+      createdBy: OWNER,
+    });
+    await expect(
+      as(OWNER).change({
+        holder: { kind: "agent", id: lone },
+        change: { kind: "grants", grants: [{ permissions: ["entity.read"] }] },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
