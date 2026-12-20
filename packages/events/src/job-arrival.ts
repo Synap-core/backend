@@ -130,7 +130,14 @@ export function applyArrivalNotify(boss: PgBoss): void {
   if (target[APPLIED]) return;
   target[APPLIED] = true;
 
-  const db = boss.getDb() as unknown as Executor;
+  // A test double is not a pg-boss: no adapter to hook, so no arrival push.
+  // (A real PgBoss always has getDb().executeSql; that path is unchanged.)
+  const db = (typeof boss.getDb === "function" ? boss.getDb() : undefined) as
+    Executor | undefined;
+  if (!db || typeof db.executeSql !== "function") {
+    logger.warn("pg-boss has no db adapter to hook; job arrival is not pushed");
+    return;
+  }
   const rawExecute = db.executeSql.bind(db);
 
   const notifyNow = async (name: string) => {
