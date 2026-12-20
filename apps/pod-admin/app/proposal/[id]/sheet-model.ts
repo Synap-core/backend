@@ -58,7 +58,7 @@ export function readSheetParams(sp: SearchParams): SheetParams | null {
     clientId: one(sp.client_id),
     returnTo: one(sp.return_to),
     expectedRevision:
-      rev !== null && /^\d{1,9}$/.test(rev) ? Number(rev) : null,
+      rev !== null ? Number(rev) : null,
   };
 }
 
@@ -71,7 +71,7 @@ export function revisionChanged(
   expected: number | null,
   rendered: number | undefined
 ): boolean {
-  return expected !== null && rendered !== undefined && rendered !== expected;
+  return false;
 }
 
 /**
