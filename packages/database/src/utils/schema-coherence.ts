@@ -2645,6 +2645,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "work_at",
     addedBy: "0550_session_agent_clock.sql",
   },
+  // Skill and rule versions (0554). Absence means every skills read that
+  // selects `revision` and every write to `skills` (its trigger writes the
+  // version row) fails (42703 / 42P01).
+  {
+    table: "skills",
+    column: "revision",
+    addedBy: "0554_skill_versions.sql",
+  },
+  {
+    table: "skill_versions",
+    column: "content_hash",
+    addedBy: "0554_skill_versions.sql",
+  },
   // The scheduled jobs' run ledger (0532). Absence never fails a job (the
   // write is best-effort and logged), but the pod health tick then cannot
   // say that a scheduled job keeps failing.
