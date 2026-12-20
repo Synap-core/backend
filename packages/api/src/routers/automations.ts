@@ -71,6 +71,7 @@ import {
   readAutomationAudience,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
+  readWebhookFilter,
   unfilteredAiFanoutError,
 } from "@synap-core/types/automations";
 import { rankRouteCandidates } from "../services/routing/suggest-routes.js";
@@ -780,6 +781,38 @@ function assertValidCronTimezone(
 }
 
 /**
+ * CREATE/UPDATE-DOOR GATE for a webhook trigger's event filter
+ * (`webhookEvents` / `webhookActions`) — the SAME reader the trigger matcher
+ * drops deliveries with (`readWebhookFilter`), so the door never stores a
+ * filter the matcher would read differently (it fails closed on one).
+ */
+function assertValidWebhookFilter(
+  triggerType: string,
+  triggerConfig: Record<string, unknown>
+): void {
+  if (triggerType !== "webhook") return;
+  const result = readWebhookFilter(triggerConfig);
+  if (!result.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
+  }
+}
+
+/**
+ * The write-time warning for a webhook automation with no event filter
+ * (decision D8: warn, never refuse): every delivery of its source starts it.
+ */
+function unfilteredWebhookNote(
+  triggerType: string,
+  triggerConfig: Record<string, unknown>
+): string {
+  if (triggerType !== "webhook") return "";
+  const read = readWebhookFilter(triggerConfig);
+  return read.ok && read.filter === null
+    ? ' Warning: it lists no triggerConfig.webhookEvents, so EVERY delivery of its source starts a run; list the events it acts on (e.g. ["pull_request"]).'
+    : "";
+}
+
+/**
  * CREATE/UPDATE-DOOR GATE for an AI fan-out over an unfiltered `query` — THE
  * rule (`unfilteredAiFanoutError`, @synap-core/types/automations). Only the
  * flow being submitted is checked; a stored automation is never rewritten.
@@ -840,6 +873,7 @@ async function prepareAutomationForMaterialization(
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
   assertValidCronTimezone(input.triggerType, input.triggerConfig);
+  assertValidWebhookFilter(input.triggerType, input.triggerConfig);
 
   const { resolvers, playbooksById } = await loadFlowValidationResolvers(
     database,
@@ -2940,7 +2974,7 @@ export const automationsRouter = router({
       return {
         status: "created" as const,
         id: automationId,
-        message: `Automation "${input.name}" created as ${inserted?.status ?? "draft"}${placedNote}`,
+        message: `Automation "${input.name}" created as ${inserted?.status ?? "draft"}${placedNote}${unfilteredWebhookNote(input.triggerType, input.triggerConfig)}`,
         proposalId: null as string | null,
         ...(source
           ? {
@@ -3084,6 +3118,10 @@ export const automationsRouter = router({
         assertValidDailyCap(input.triggerConfig);
         assertValidAudience(input.triggerConfig);
         assertValidCronTimezone(
+          effectiveTriggerType,
+          input.triggerConfig as Record<string, unknown>
+        );
+        assertValidWebhookFilter(
           effectiveTriggerType,
           input.triggerConfig as Record<string, unknown>
         );

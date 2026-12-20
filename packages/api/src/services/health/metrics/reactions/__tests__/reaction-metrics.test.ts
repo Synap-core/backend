@@ -36,7 +36,7 @@ const titles = new Map([
 ]);
 
 describe("REACTION_METRICS", () => {
-  it("registers the six metrics in display order, in the reactions section", () => {
+  it("registers the seven metrics in display order, in the reactions section", () => {
     expect(REACTION_METRICS.map((m) => m.key)).toEqual([
       "reactions.rule_outcomes",
       "reactions.dead_rules",
@@ -44,6 +44,7 @@ describe("REACTION_METRICS", () => {
       "reactions.automation_success",
       "reactions.never_ran",
       "reactions.ai_caps",
+      "reactions.unfiltered_webhooks",
     ]);
     for (const m of REACTION_METRICS) expect(m.section).toBe("reactions");
     expect(
@@ -55,6 +56,7 @@ describe("REACTION_METRICS", () => {
       "reactions.automation_success": "automation",
       "reactions.never_ran": "automation",
       "reactions.ai_caps": "automation",
+      "reactions.unfiltered_webhooks": "automation",
     });
   });
 });

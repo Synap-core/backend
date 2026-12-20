@@ -46,6 +46,7 @@ import { chainDepthMetric } from "../chain-depth.js";
 import { automationSuccessMetric } from "../automation-success.js";
 import { neverRanMetric } from "../never-ran.js";
 import { aiCapsMetric } from "../ai-caps.js";
+import { unfilteredWebhooksMetric } from "../unfiltered-webhooks.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const WS = "22222222-2222-4222-8222-222222222222";
@@ -418,5 +419,45 @@ describe("reactions.ai_caps", () => {
       automationsRunIn7Days: 3,
       atCapSwitchedOff: 1,
     });
+  });
+});
+
+// Pollers-vs-push plan b14ac588, decision D8: an unfiltered webhook
+// automation is named (warn, never refuse).
+describe("reactions.unfiltered_webhooks", () => {
+  it("switched-on webhook automations that list no webhookEvents, never a filtered, paused or non-webhook one", async () => {
+    await automation("GitHub pull requests and checks", {
+      trigger: "webhook",
+      triggerConfig: { webhookSubscriptionId: "sub-1" },
+    });
+    await automation("A pull request moves its change", {
+      trigger: "webhook",
+      triggerConfig: {
+        webhookSubscriptionId: "sub-2",
+        webhookEvents: ["pull_request", "workflow_run"],
+        webhookActions: { pull_request: ["opened", "closed"] },
+      },
+    });
+    await automation("Paused hook", {
+      trigger: "webhook",
+      status: "paused",
+      triggerConfig: { webhookSubscriptionId: "sub-3" },
+    });
+    await automation("Nightly", { trigger: "cron" });
+    const v = await unfilteredWebhooksMetric.read({ now });
+    expect(v.value).toBe(1);
+    expect(v.mark).toBe("attention");
+    expect(v.sample?.map((x) => x.label)).toEqual([
+      "GitHub pull requests and checks",
+    ]);
+  });
+
+  it("none unfiltered: ok", async () => {
+    await automation("Filtered", {
+      trigger: "webhook",
+      triggerConfig: { webhookEvents: ["check_suite"] },
+    });
+    const v = await unfilteredWebhooksMetric.read({ now });
+    expect(v).toMatchObject({ value: 0, mark: "ok" });
   });
 });
