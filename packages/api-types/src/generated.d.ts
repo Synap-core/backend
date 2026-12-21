@@ -32852,6 +32852,13 @@ export type CreateRuleGovernedResult = {
 	reason: string;
 	status: "denied";
 };
+/** The process an automation starts, as the Automations list shows it. */
+export interface StartsProcess {
+	playbookId: string;
+	playbookName: string;
+	/** `activator` and `link` are compiled starts; `starter` is a hand-written flow's. */
+	role: string;
+}
 declare const RUN_MARKS: readonly [
 	"done",
 	"failed",
@@ -46789,7 +46796,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: {
-				automations: {
+				automations: ({
 					agentUserId: string | null;
 					approvedByUserId: string | null;
 					approvedDefinitionHash: string | null;
@@ -46824,7 +46831,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					updatedAt: Date;
 					version: number;
 					workspaceId: string | null;
-				}[];
+				} & {
+					startsProcess?: StartsProcess | null;
+				})[];
 				nextCursor: string | null;
 			};
 		}>;
