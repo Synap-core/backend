@@ -3,7 +3,8 @@
 /**
  * Marketplace — what the catalog offers, what changed in what you installed,
  * and where the catalog comes from. One page, three views on `?tab=`
- * (UrlTabs): `catalog` (default), `updates` and `sources`.
+ * (UrlTabs): `catalog` (default), `updates` and `catalogs` (where the catalog comes
+ * from; `?tab=sources`, its old name, still lands on it).
  * What is already ON the pod (installed capabilities, their actions, skills)
  * is the Tools page (`/tools`); the old `?tab=installed` and `?tab=tools`
  * links redirect there (`console-nav.ts`).
@@ -61,6 +62,7 @@ export default function MarketplacePage() {
         {isAdmin ? (
           <UrlTabs
             param="tab"
+            aliases={{ sources: "catalogs" }}
             ariaLabel="Marketplace sections"
             tabs={[
               catalog,
@@ -75,8 +77,8 @@ export default function MarketplacePage() {
                 content: <UpdatesTab />,
               },
               {
-                key: "sources",
-                label: tabLabel("Sources", sources.data?.length),
+                key: "catalogs",
+                label: tabLabel("Catalogs", sources.data?.length),
                 content: <SourcesTab />,
               },
             ]}
