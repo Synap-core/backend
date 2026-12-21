@@ -9276,6 +9276,7 @@
           "version": { "type": "string" },
           "source": { "type": "string", "enum": ["lab-preview"] },
           "contentHash": { "type": "string" },
+          "adminUrl": { "type": ["string", "null"] },
           "previousVersion": { "type": ["string", "null"] },
           "setSha256": { "type": "string" },
           "cells": {
@@ -9299,6 +9300,7 @@
           "version",
           "source",
           "contentHash",
+          "adminUrl",
           "previousVersion",
           "setSha256",
           "cells"
