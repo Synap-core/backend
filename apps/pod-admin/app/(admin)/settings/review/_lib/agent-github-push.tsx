@@ -438,7 +438,11 @@ export function AgentGithubPushView({
             />
           </div>
           {/* A held GitHub-push cannot-run reason's door (`cannotRunDoorHref`) lands here. */}
-          <div id={GITHUB_PUSH_ANCHOR} className="scroll-mt-6" data-testid="agent-github-push">
+          <div
+            id={GITHUB_PUSH_ANCHOR}
+            className="scroll-mt-6"
+            data-testid="agent-github-push"
+          >
             {body}
           </div>
         </div>
