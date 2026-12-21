@@ -221,12 +221,6 @@ const acceptProposals = () =>
     `select id, status, target_type, proposal_type, data from proposals where target_type = 'observation' order by created_at, id`
   ).then((r) => r.rows);
 
-const proposalsOf = (sessionId: string) =>
-  q<{ id: string; status: string; data: Record<string, unknown> }>(
-    `select id, status, data from proposals where target_id = $1 order by created_at`,
-    [sessionId]
-  ).then((r) => r.rows);
-
 beforeAll(async () => {
   await h.client!.exec(pgliteTableDdl(focusSessions as unknown as PgTable));
   await h.client!.exec(

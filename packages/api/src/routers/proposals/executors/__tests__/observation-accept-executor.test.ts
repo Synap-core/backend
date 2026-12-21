@@ -11,6 +11,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 const recorded: Array<Record<string, unknown>> = [];
 let writerResult: { id: string; duplicate?: true } = { id: "evt-keyed" };
 const transitions: Array<Record<string, unknown>> = [];
+// The status the stubbed door serves for the proposal being approved.
+let storedStatus = "pending";
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
@@ -21,6 +23,11 @@ vi.mock("@synap/database", async (importOriginal) => {
       with() {
         return this;
       },
+      select: () => ({
+        from: () => ({
+          where: async () => [{ status: storedStatus }],
+        }),
+      }),
       update: () => ({
         set: (values: Record<string, unknown>) => ({
           where: () => {
@@ -53,6 +60,7 @@ function args(
   data: Record<string, unknown>,
   status = "pending"
 ): ProposalExecutorArgs {
+  storedStatus = status;
   return {
     proposal: {
       id: "p-1",
@@ -65,7 +73,6 @@ function args(
       agentUserId: null,
       sourceMessageId: null,
       subjectUserId: "owner-1",
-      status,
       data,
     },
     payload: null,

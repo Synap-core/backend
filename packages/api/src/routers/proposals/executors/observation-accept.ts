@@ -56,7 +56,11 @@ async function applyAcceptFact(
   args: ProposalExecutorArgs
 ): Promise<ProposalExecutorResult> {
   const { proposal, userId, input, deps } = args;
-  if (proposal.status === ProposalStatus.APPROVED) {
+  const [current] = await db
+    .select({ status: proposals.status })
+    .from(proposals)
+    .where(eq(proposals.id, input.proposalId));
+  if (current?.status === ProposalStatus.APPROVED) {
     return {
       success: true,
       alreadyApproved: true,
