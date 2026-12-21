@@ -198,6 +198,16 @@ export const PlacementRequestDoc = zOpenapi
         w: zOpenapi.number().optional(),
         h: zOpenapi.number().optional(),
         frameId: zOpenapi.string().optional(),
+        frame: zOpenapi
+          .object({
+            key: zOpenapi.string(),
+            title: zOpenapi.string().optional(),
+          })
+          .optional()
+          .openapi({
+            description:
+              "A conversation's frame `shape:conv-<key>`: made when the board has none, reused (and its lastActiveAt moved) when it exists; the shapes go inside it. `frameId` wins when both are given.",
+          }),
         layout: zOpenapi.enum(["stack", "grid", "flow", "freeform"]).optional(),
       })
       .optional(),

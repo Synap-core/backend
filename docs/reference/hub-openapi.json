@@ -5745,6 +5745,15 @@
               "w": { "type": "number" },
               "h": { "type": "number" },
               "frameId": { "type": "string" },
+              "frame": {
+                "type": "object",
+                "properties": {
+                  "key": { "type": "string" },
+                  "title": { "type": "string" }
+                },
+                "required": ["key"],
+                "description": "A conversation's frame `shape:conv-<key>`: made when the board has none, reused (and its lastActiveAt moved) when it exists; the shapes go inside it. `frameId` wins when both are given."
+              },
               "layout": {
                 "type": "string",
                 "enum": ["stack", "grid", "flow", "freeform"]
