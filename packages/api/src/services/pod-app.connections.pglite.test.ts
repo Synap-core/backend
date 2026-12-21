@@ -1317,9 +1317,7 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     expect(await podAppTrusted(TRUSTED)).toBe(true);
     // The exact client id, never a prefix, a sibling or a host.
     expect(await podAppTrusted(`${TRUSTED}x`)).toBe(false);
-    expect(await podAppTrusted("trusted.example.com")).toBe(
-      false
-    );
+    expect(await podAppTrusted("trusted.example.com")).toBe(false);
     // A mode change rewrites the policy blob: trust is carried over.
     await caller(ADMIN).adminSetPolicy({ mode: "all" });
     expect(await podAppTrusted(TRUSTED)).toBe(true);
