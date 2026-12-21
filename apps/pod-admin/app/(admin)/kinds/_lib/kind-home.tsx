@@ -15,7 +15,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, type ComponentType } from "react";
+import { useMemo } from "react";
+import type { LucideIcon } from "lucide-react";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { isUnitTone } from "@synap-core/types/units";
 import { trpc } from "../../../../lib/trpc";
@@ -58,7 +59,7 @@ export interface KindHomeProps {
   role: boolean;
   /** Entities of this kind, from the page's own count; null = unread. */
   recordCount: number | null;
-  mark: { Icon: ComponentType<{ size?: number }> };
+  mark: { Icon: LucideIcon };
   processes: readonly ProcessRefLike[] | null;
   processesRead: "loading" | "failed" | "ready";
   onRetryProcesses: () => void;
