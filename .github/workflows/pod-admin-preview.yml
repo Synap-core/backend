@@ -171,7 +171,7 @@ jobs:
           PR: ${{ needs.resolve.outputs.number }}
           SHA7: ${{ needs.resolve.outputs.sha7 }}
         run: |
-          IMAGE="${REGISTRY}/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/pod-admin-preview"
+          IMAGE="${REGISTRY}/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/pod-admin"
           {
             echo "image=${IMAGE}"
             echo "tag=${IMAGE}:pr-${PR}-${SHA7}"
@@ -226,7 +226,7 @@ jobs:
     timeout-minutes: 5
     # One group for every PR: the UI lab holds one preview.
     concurrency:
-      group: pod-admin-preview-ui-lab-swap
+      group: pod-admin-preview-swap-${{ github.run_id }}
       cancel-in-progress: false
     permissions: {}
     outputs:
