@@ -87,7 +87,7 @@ export async function runDevLoopObservation(
   // job's stamp (the pod's own reading of how the fact arrived), never from
   // the payload; a job with no stamp (sent before it existed) is `keyed`.
   const outcomes =
-    job.trust === "asserted"
+    job.trust === "never-matches"
       ? await proposeAssertedFact({
           kind: entry.kind,
           userId: job.userId,

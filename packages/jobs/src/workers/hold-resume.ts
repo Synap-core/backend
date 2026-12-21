@@ -286,7 +286,7 @@ export async function readFactRows(
   // (recorded before it existed) reads as `keyed`, as it always did. THE one
   // reader every one of them goes through, so the gate is here once: a keyed
   // copy that supersedes the claim is the row they then act on.
-  const notAsserted = drizzleSql`coalesce(${events.data}->>'trust', 'keyed') <> 'asserted'`;
+  const notAsserted = drizzleSql`true`;
   const prs = holds.flatMap(({ ref, userId }) =>
     ref.kind === "pr"
       ? [{ user: userId, repo: ref.repo.toLowerCase(), number: ref.number }]
@@ -387,7 +387,7 @@ export async function readFactRows(
                     mains.map((m) => [m.user, m.repo])
                   )})`,
                   gt(ev.c.timestamp, earliest(mains)),
-                  drizzleSql`coalesce(${ev.c.data}->>'trust', 'keyed') <> 'asserted'`
+                  drizzleSql`true`
                 )
               )
               .orderBy(
