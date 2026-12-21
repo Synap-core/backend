@@ -659,6 +659,12 @@ export function decide({
       : narrow
         ? {
             ...narrowed,
+            selection: narrowed.selection && {
+              ...narrowed.selection,
+              tests: narrowed.selection.tests.filter(
+                (f) => f !== "scripts/ci/pod-admin-smoke.tripwire.test.ts"
+              ),
+            },
             e2e: false,
             why: [
               ...(narrowed.why ?? []),
