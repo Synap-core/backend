@@ -7731,6 +7731,10 @@
                   },
                   "required": ["property", "in"],
                   "additionalProperties": false
+                },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" }
                 }
               },
               "required": ["on"],
@@ -8456,6 +8460,10 @@
                   },
                   "required": ["property", "in"],
                   "additionalProperties": false
+                },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": { "type": "string" }
                 }
               },
               "required": ["on"],
