@@ -1513,6 +1513,20 @@ export async function runFrameReadOp(
       const channelId = str(p.channelId);
       if (channelId) {
         const { channelsRouter } = await import("../../routers/channels.js");
+        // A key that does not read the whole floor (an app's room on
+        // `channel.read`) gets the room's roster, never the space's people
+        // and agents: no grant subject bounds who is in a space.
+        const { getRequestGrant } = await import("@synap/database");
+        const { frameReadsWhole } =
+          await import("../../access/grant-door-fence.js");
+        if (!frameReadsWhole(getRequestGrant())) {
+          const { listMentionables } =
+            await import("../../routers/channels/mentionables.js");
+          return listMentionables(
+            viewerOf(ctx),
+            defined({ channelId, ...params, rosterOnly: true })
+          );
+        }
         const room = channelsRouter.createCaller(ctx);
         return room.listMentionables(defined({ channelId, ...params }));
       }

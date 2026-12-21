@@ -425,6 +425,7 @@ export {
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   ROOM_SURFACE_CHANNEL_READS,
+  ROOM_SURFACE_GRANT,
   ROOM_SURFACE_OTHER_READS,
   ROOM_SURFACE_READ_OPS,
   roomFrameReads,
