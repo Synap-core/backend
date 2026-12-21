@@ -14,7 +14,6 @@ import { readFileSync } from "node:fs";
 const PROJECTION_MIGRATIONS = [
   "0548_event_projections.sql",
   "0549_session_activity_on_back_stamp.sql",
-  "0558_repo_state_acting_trust_only.sql",
 ] as const;
 
 /** Their text (src/testing and dist/testing both sit two levels down). */
@@ -34,6 +33,15 @@ export const SUBJECT_ENTERED_STATUS_SQL = readFileSync(
   "utf8"
 );
 
+/** The text of 0558: repo_state follows only snapshots a hold acts on (after 0556's back-stamp trigger). */
+export const REPO_STATE_ACTING_TRUST_SQL = readFileSync(
+  new URL(
+    "../../migrations/0558_repo_state_acting_trust_only.sql",
+    import.meta.url
+  ),
+  "utf8"
+);
+
 export async function installEventProjections(
   exec: (sql: string) => Promise<unknown>
 ): Promise<void> {
@@ -43,6 +51,7 @@ export async function installEventProjections(
   await exec(EVENT_PROJECTIONS_SQL);
   await exec(SESSION_AGENT_CLOCK_SQL);
   await exec(SUBJECT_ENTERED_STATUS_SQL);
+  await exec(REPO_STATE_ACTING_TRUST_SQL);
 }
 
 /**

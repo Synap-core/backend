@@ -39,6 +39,80 @@ CREATE TRIGGER trg_events_project_repo_state
   )
   EXECUTE FUNCTION synap_project_repo_state();
 
+-- The back-stamp trigger of 0556 follows the same rule: it fires only for a
+-- snapshot a hold would act on, and the newest other snapshot it falls back
+-- to is one too.
+CREATE OR REPLACE FUNCTION synap_project_repo_state_restamp()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  r       text := lower(NEW.data->>'repo');
+  ws      text := COALESCE(NEW.workspace_id, '') || '|' || COALESCE(NEW.data->>'workspaceId', '');
+  old_key text := COALESCE(OLD.session_id::text, '');
+  newest  record;
+BEGIN
+  -- The old key's row is locked FIRST: two back-stamps of snapshots in one
+  -- key would otherwise each see the other's move uncommitted and could
+  -- leave the key pointing at an event of another session. The second waits
+  -- here, then re-reads the pointer the first left.
+  PERFORM 1 FROM repo_state
+   WHERE repo = r AND user_id = NEW.user_id AND workspace_key = ws
+     AND session_key = old_key
+     FOR UPDATE;
+
+  -- The new key: as the same row inserted would project (0548), newest wins.
+  INSERT INTO repo_state AS rs
+    (repo, user_id, workspace_key, session_key, event_id, event_at)
+  VALUES (r, NEW.user_id, ws, COALESCE(NEW.session_id::text, ''), NEW.id, NEW."timestamp")
+  ON CONFLICT (repo, user_id, workspace_key, session_key) DO UPDATE
+    SET event_id = EXCLUDED.event_id, event_at = EXCLUDED.event_at
+    WHERE (rs.event_at, rs.event_id) < (EXCLUDED.event_at, EXCLUDED.event_id);
+
+  -- The old key, when it pointed at this event: its newest other snapshot.
+  IF EXISTS (
+    SELECT 1 FROM repo_state
+     WHERE repo = r AND user_id = NEW.user_id AND workspace_key = ws
+       AND session_key = old_key AND event_id = NEW.id
+  ) THEN
+    SELECT e.id, e."timestamp" INTO newest
+      FROM events e
+     WHERE e.type = 'dev.repo_snapshot'
+       AND lower(e.data->>'repo') = r
+       AND e.user_id = NEW.user_id
+       AND COALESCE(e.workspace_id, '') || '|' || COALESCE(e.data->>'workspaceId', '') = ws
+       AND COALESCE(e.session_id::text, '') = old_key
+       AND e.id <> NEW.id
+       AND COALESCE(e.data->>'trust', 'keyed') IN ('keyed', 'system')
+     ORDER BY e."timestamp" DESC, e.id DESC
+     LIMIT 1;
+    IF FOUND THEN
+      UPDATE repo_state
+         SET event_id = newest.id, event_at = newest."timestamp"
+       WHERE repo = r AND user_id = NEW.user_id AND workspace_key = ws
+         AND session_key = old_key;
+    ELSE
+      DELETE FROM repo_state
+       WHERE repo = r AND user_id = NEW.user_id AND workspace_key = ws
+         AND session_key = old_key;
+    END IF;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_events_project_repo_state_restamp ON events;
+CREATE TRIGGER trg_events_project_repo_state_restamp
+  AFTER UPDATE OF session_id ON events
+  FOR EACH ROW
+  WHEN (
+    OLD.session_id IS DISTINCT FROM NEW.session_id
+    AND NEW.type = 'dev.repo_snapshot'
+    AND NEW.data->>'repo' IS NOT NULL
+    AND COALESCE(NEW.data->>'trust', 'keyed') IN ('keyed', 'system')
+  )
+  EXECUTE FUNCTION synap_project_repo_state_restamp();
+
 -- Repair 1: a pointer on such a snapshot moves to the newest acting one.
 UPDATE repo_state rs
    SET event_id = k.id, event_at = k.ts
