@@ -1,0 +1,154 @@
+/**
+ * A run that did nothing posts no summary (L1 wave, 21 Dec 2026).
+ *
+ * Before: every completed run posted "✅ <name> ran — n steps" into its room,
+ * also a run that only read, branched and stopped. On the founder's pod that
+ * was 11,660 of 14,759 completed runs in 24 h, and run summaries were 14,883 of
+ * its 15,330 messages.
+ *
+ * Driven through the REAL `postRunSummary` door; only its reads are stubbed.
+ * The observable is the claim-and-insert transaction: a quiet run never opens
+ * it. Failures narrate whatever their steps were.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type {
+  Automation,
+  AutomationRun,
+  AutomationStepRun,
+  Channel,
+} from "@synap/database/schema";
+
+const h = vi.hoisted(() => ({
+  run: null as unknown,
+  automation: null as unknown,
+  steps: [] as unknown[],
+  transaction: null as unknown as (...args: unknown[]) => Promise<unknown>,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    db: {
+      query: {
+        automationRuns: { findFirst: async () => h.run },
+        automations: { findFirst: async () => h.automation },
+        automationStepRuns: { findMany: async () => h.steps },
+      },
+      transaction: (...args: unknown[]) => h.transaction(...args),
+    },
+  };
+});
+
+import { ChannelRepository } from "@synap/database";
+import {
+  postRunSummary,
+  ranWithoutEffect,
+} from "../../utils/post-run-summary.js";
+
+const FLOW = {
+  nodes: [
+    { id: "t", type: "trigger" },
+    { id: "route", type: "switch" },
+    { id: "wait", type: "delay" },
+    { id: "read", type: "entity_read" },
+    { id: "write", type: "output" },
+    { id: "call", type: "fetch" },
+  ],
+  edges: [],
+};
+
+const step = (
+  nodeId: string,
+  status: AutomationStepRun["status"]
+): Pick<AutomationStepRun, "nodeId" | "status"> => ({ nodeId, status });
+
+describe("ranWithoutEffect", () => {
+  it("a run that read, branched or waited, and skipped the rest, did nothing", () => {
+    expect(
+      ranWithoutEffect(
+        [
+          step("route", "completed"),
+          step("wait", "completed"),
+          step("read", "completed"),
+          step("write", "skipped"),
+          step("call", "skipped"),
+        ],
+        FLOW
+      )
+    ).toBe(true);
+    expect(ranWithoutEffect([], FLOW)).toBe(true);
+  });
+
+  it("a step that writes or reaches outside, once completed, is an effect", () => {
+    expect(
+      ranWithoutEffect(
+        [step("route", "completed"), step("write", "completed")],
+        FLOW
+      )
+    ).toBe(false);
+    expect(ranWithoutEffect([step("call", "completed")], FLOW)).toBe(false);
+  });
+
+  it("an unclear run is narrated: a node the flow no longer has, or a step not settled", () => {
+    expect(ranWithoutEffect([step("gone", "completed")], FLOW)).toBe(false);
+    expect(ranWithoutEffect([step("route", "completed")], null)).toBe(false);
+    expect(ranWithoutEffect([step("route", "failed")], FLOW)).toBe(false);
+    expect(ranWithoutEffect([step("route", "running")], FLOW)).toBe(false);
+  });
+});
+
+describe("postRunSummary: a run that did nothing posts nothing", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    h.transaction = vi.fn(async () => undefined);
+    vi.spyOn(
+      ChannelRepository.prototype,
+      "ensureAutomationRunChannel"
+    ).mockResolvedValue({ id: "room-1" } as Channel);
+    h.automation = {
+      id: "auto-1",
+      name: "A pull request moves its change",
+      createdBy: "owner-1",
+      triggerConfig: null,
+      metadata: {},
+      flowDefinition: FLOW,
+    } as unknown as Automation;
+  });
+
+  const runWith = (status: AutomationRun["status"]): AutomationRun =>
+    ({
+      id: "run-1",
+      automationId: "auto-1",
+      status,
+      summaryMessageId: null,
+      stepsCompleted: 1,
+      stepsFailed: status === "failed" ? 1 : 0,
+      startedAt: new Date("2026-12-21T01:00:00Z"),
+      completedAt: new Date("2026-12-21T01:00:01Z"),
+      subjectEntityId: null,
+      workspaceId: "ws-1",
+      triggerPayload: {},
+    }) as unknown as AutomationRun;
+
+  it("a completed run that only branched and skipped the rest: no message", async () => {
+    h.run = runWith("completed");
+    h.steps = [step("route", "completed"), step("write", "skipped")];
+    await postRunSummary("run-1");
+    expect(h.transaction).not.toHaveBeenCalled();
+  });
+
+  it("a completed run that wrote: its summary is posted", async () => {
+    h.run = runWith("completed");
+    h.steps = [step("route", "completed"), step("write", "completed")];
+    await postRunSummary("run-1");
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed run is narrated even when it wrote nothing", async () => {
+    h.run = runWith("failed");
+    h.steps = [step("route", "failed")];
+    await postRunSummary("run-1");
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+});
