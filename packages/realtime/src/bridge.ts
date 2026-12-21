@@ -277,9 +277,14 @@ export function noteReplacedDocument(data: unknown): string | null {
     return null;
   }
   try {
-    return getYjsServer()?.noteDocumentReplaced?.(d.documentId, d.revision) ?? null;
+    return (
+      getYjsServer()?.noteDocumentReplaced?.(d.documentId, d.revision) ?? null
+    );
   } catch (error) {
-    console.error("[Bridge] Failed to tell the room its document moved:", error);
+    console.error(
+      "[Bridge] Failed to tell the room its document moved:",
+      error
+    );
     return null;
   }
 }
