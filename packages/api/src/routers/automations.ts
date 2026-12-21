@@ -1716,6 +1716,7 @@ const OUTPUT_NODE_TYPES = [
   "complete_outcome",
   "post_evidence",
   "reevaluate_criterion",
+  "move_named",
   "set_state",
 ] as const satisfies readonly OutputNodeDef["data"]["outputType"][];
 
@@ -1756,6 +1757,7 @@ const OUTPUT_ACTION_SHAPES: Record<
   complete_outcome: { verb: "complete", objectKind: "outcome" },
   post_evidence: { verb: "post", objectKind: "evaluation" },
   reevaluate_criterion: { verb: "check", objectKind: "criterion" },
+  move_named: { verb: "move", objectKind: "entity" },
   set_state: { verb: "set", objectKind: "state" },
 };
 
