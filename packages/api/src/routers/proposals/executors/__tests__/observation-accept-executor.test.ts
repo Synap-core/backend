@@ -33,7 +33,8 @@ vi.mock("@synap/database", async (importOriginal) => {
           where: () => {
             transitions.push(values);
             return {
-              returning: async () => [],
+              returning: async () =>
+                storedStatus === "pending" ? [{ id: "p-1" }] : [],
               then: (resolve: (v: unknown) => unknown) => resolve(undefined),
             };
           },
@@ -176,10 +177,10 @@ describe("observation/observation.accept", () => {
     });
   });
 
-  it("an already approved request records nothing a second time", async () => {
+  it("an already approved request moves nothing a second time and says so", async () => {
     const result = await run(args(stored(), "approved"));
     expect(result).toMatchObject({ success: true, alreadyApproved: true });
-    expect(recorded).toHaveLength(0);
+    expect(transitions).toHaveLength(1);
   });
 
   it("a request that names no fact is refused, recording nothing", async () => {

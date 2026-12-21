@@ -58,21 +58,6 @@ async function applyAcceptFact(
   args: ProposalExecutorArgs
 ): Promise<ProposalExecutorResult> {
   const { proposal, userId, input, deps } = args;
-  const [current] = await db
-    .select({ status: proposals.status })
-    .from(proposals)
-    .where(eq(proposals.id, input.proposalId));
-  if (current?.status === ProposalStatus.APPROVED) {
-    return {
-      success: true,
-      alreadyApproved: true,
-      effect: {
-        applied: "none",
-        reason:
-          "Already approved: the verified copy of this fact was recorded then.",
-      },
-    };
-  }
   const stored = (proposal.data ?? {}) as Record<string, unknown>;
   const fact = acceptableFactOf(stored);
   if (!fact) {
@@ -113,12 +98,27 @@ async function applyAcceptFact(
     grant: null,
   });
 
+  // The compare-and-set IS the re-approve guard: only a pending request
+  // moves. A second approval finds it moved and says so; the writer's own
+  // copy check already made its record a no-op.
   const approvedAt = new Date();
-  await transitionProposal(db, {
+  const moved = await transitionProposal(db, {
     to: ProposalStatus.APPROVED,
+    from: [ProposalStatus.PENDING],
     set: { reviewedBy: userId, reviewedAt: approvedAt, updatedAt: approvedAt },
     where: eq(proposals.id, input.proposalId),
-  });
+  }).returning({ id: proposals.id });
+  if (moved.length === 0) {
+    return {
+      success: true,
+      alreadyApproved: true,
+      effect: {
+        applied: "none",
+        reason:
+          "Already approved: the verified copy of this fact was recorded then.",
+      },
+    };
+  }
   reportApproved(deps, proposal, input.proposalId);
   deps.emitProposalReviewed(
     input.proposalId,

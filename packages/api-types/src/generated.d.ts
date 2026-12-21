@@ -53400,9 +53400,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					automationId: string;
 					automationRunId: string;
 					chainAutomationIds?: string[] | undefined;
-					unverified?: true | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				contextEntityId?: string | null | undefined;
 				entityId: string;
@@ -53866,9 +53866,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					automationId: string;
 					automationRunId: string;
 					chainAutomationIds?: string[] | undefined;
-					unverified?: true | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				facetId: string;
 				reasoning?: string | undefined;
@@ -54415,9 +54415,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					automationId: string;
 					automationRunId: string;
 					chainAutomationIds?: string[] | undefined;
-					unverified?: true | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				expectedStatus?: string | null | undefined;
 				facetId: string;

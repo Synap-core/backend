@@ -849,17 +849,15 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
         {
           status: "ok",
           total: 2,
-          items: [401, 402].map(
-            (n): PacketWorkUnitItem => ({
-              key: null,
-              label: `#${n}`,
-              kind: "pull_request",
-              noun: "Pull request",
-              glyph: "⑂",
-              url: `https://github.com/${REPO}/pull/${n}`,
-              state: "open",
-            })
-          ),
+          items: [401, 402].map((n): PacketWorkUnitItem => ({
+            key: null,
+            label: `#${n}`,
+            kind: "pull_request",
+            noun: "Pull request",
+            glyph: "⑂",
+            url: `https://github.com/${REPO}/pull/${n}`,
+            state: "open",
+          })),
         },
         reader,
         undefined,
