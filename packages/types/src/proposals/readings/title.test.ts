@@ -389,3 +389,61 @@ describe("`generic` says whether the heading is a reading of its own", () => {
     expect(create.heading).toMatch(/^Create/);
   });
 });
+
+describe("an update says what it changes and to what", () => {
+  const entityUpdate = (properties: Record<string, unknown>, extra = {}) => {
+    const data = { entityId: "e1", properties, ...extra };
+    return proposalHeading(
+      {
+        targetType: "entity",
+        targetName: "Synap-core/backend#2063 feat(sync)",
+        targetProfileSlug: "change",
+        proposalType: "update",
+        data,
+        request: { data, summary: null },
+      },
+      data
+    );
+  };
+
+  it('a property-only update reads `Set session on "<name>"`, never a bare "Update"', () => {
+    const h = entityUpdate({ session: "3fce1a95" });
+    expect(h.heading).toBe(
+      'Set session on "Synap-core/backend#2063 feat(sync)"'
+    );
+    expect(h.generic).toBe(false);
+  });
+
+  it("an update that also changes the title keeps the generic verb + kind + name", () => {
+    const h = entityUpdate({ session: "x" }, { title: "New name" });
+    expect(h.heading).not.toMatch(/^Set /);
+    expect(h.heading).toBe(
+      'Update Change "Synap-core/backend#2063 feat(sync)"'
+    );
+  });
+
+  it("a rule reads `Update Rule`, never `Update Tool`", () => {
+    const h = proposalHeading(
+      {
+        targetType: "skill",
+        targetName: "github-ci",
+        targetProfileSlug: "rule",
+        proposalType: "update",
+      },
+      {}
+    );
+    expect(h.heading).toBe('Update Rule "github-ci"');
+  });
+
+  it("a playbook run names the playbook", () => {
+    const h = proposalHeading(
+      {
+        targetType: "playbook",
+        targetName: "Unfold a thought",
+        proposalType: "run",
+      },
+      {}
+    );
+    expect(h.heading).toContain('"Unfold a thought"');
+  });
+});

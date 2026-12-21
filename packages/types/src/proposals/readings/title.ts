@@ -43,6 +43,7 @@ import { describeMarketInstallProposal } from "./market-install.js";
 import { proposalsT } from "../copy.js";
 import {
   buildObjectActionTitle,
+  humanizeToken,
   resolveActionLabel,
 } from "../../vocabulary/index.js";
 import { captureTitle, captureView } from "./capture.js";
@@ -72,6 +73,27 @@ export interface ProposalHeading {
   generic: boolean;
 }
 
+/**
+ * The property names an entity update sets, when that is ALL it does (a
+ * payload of `{entityId, properties}`): at most three, humanized; else null.
+ */
+function propertySetKeys(
+  p: { targetType?: string | null; proposalType?: string | null },
+  payload: unknown
+): string[] | null {
+  if (p.targetType !== "entity") return null;
+  const type = String(p.proposalType ?? "");
+  if (type.slice(type.lastIndexOf(".") + 1) !== "update") return null;
+  if (!payload || typeof payload !== "object") return null;
+  const { properties, ...rest } = payload as Record<string, unknown>;
+  if (!properties || typeof properties !== "object") return null;
+  if (Object.keys(rest).some((k) => k !== "entityId" && k !== "id"))
+    return null;
+  const keys = Object.keys(properties);
+  if (keys.length === 0 || keys.length > 3) return null;
+  return keys.map((k) => humanizeToken(k).toLowerCase());
+}
+
 export function proposalHeading(
   p: {
     targetType?: string | null;
@@ -79,6 +101,8 @@ export function proposalHeading(
     targetName?: string | null;
     /** The pod's resolved refs (`objectRefs`): a name the row did not store. */
     objectRefs?: unknown;
+    /** The target's own kind as the pod read it (an entity's profile slug, a skill's `skillObjectKind`). */
+    targetProfileSlug?: string | null;
     proposalType?: string | null;
     /** The agent that filed it, as the pod resolved its name. */
     agentActorName?: string | null;
@@ -122,7 +146,11 @@ export function proposalHeading(
   const name = proposalSubjectName(p, payload);
   const kind = p.targetType
     ? proposalSubjectKind(
-        { targetType: String(p.targetType), proposalType: p.proposalType },
+        {
+          targetType: String(p.targetType),
+          targetProfileSlug: p.targetProfileSlug,
+          proposalType: p.proposalType,
+        },
         payload
       )
     : "";
@@ -173,8 +201,23 @@ export function proposalHeading(
     !special && name && readingKindOf(p) === "release"
       ? proposalsT()("proposals.reading.release.heading", { name })
       : null;
+  // An update that only sets properties says which, on what: `Set session on
+  // "<PR title>"`, never a bare "Update" over a name-less row.
+  const setProps = !special && name ? propertySetKeys(p, payload) : null;
+  const setTitle = setProps
+    ? proposalsT()("proposals.reading.setProperty.heading", {
+        verb: resolveActionLabel("set", "imperative"),
+        properties: setProps.join(", "),
+        name,
+      })
+    : null;
   const read =
-    special ?? saves?.heading ?? imported ?? moveTitle ?? releaseTitle;
+    special ??
+    saves?.heading ??
+    imported ??
+    moveTitle ??
+    releaseTitle ??
+    setTitle;
   const heading =
     read ??
     buildObjectActionTitle({
@@ -196,6 +239,7 @@ export function proposalHeading(
       imported ??
       moveTitle ??
       releaseTitle ??
+      setTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };
 }

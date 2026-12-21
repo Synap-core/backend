@@ -936,7 +936,7 @@ function clusterTitle(cluster: ProposalCluster): string {
   if (cluster.labelIsHeading && cluster.targetLabel) return cluster.targetLabel;
   return buildObjectActionTitle({
     action: cluster.proposalType,
-    objectKind: cluster.targetType,
+    objectKind: cluster.targetKind ?? cluster.targetType,
     objectName: cluster.targetLabel,
     mood: "imperative",
   });
