@@ -307,7 +307,8 @@ export const RUN_DETAIL_LEAD_MS = DAY_MS;
  */
 function eventsFeedSince(scope: LedgerScope, exactRunId?: string): Date {
   if (scope.since) return scope.since;
-  if (exactRunId) return EVENTS_EPOCH; // a run id carries no date, so no window can anchor
+  if (exactRunId)
+    return EVENTS_EPOCH; /* read-guard: a run id carries no date, so no window can anchor */
   const anchor = scope.startedBefore?.getTime() ?? Date.now();
   return new Date(anchor - RUNS_FEED_WINDOW_MS);
 }
@@ -316,7 +317,7 @@ function eventsFeedSince(scope: LedgerScope, exactRunId?: string): Date {
 function runDetailSince(run: { startedAt?: Date | null }): Date {
   const at = run.startedAt?.getTime?.();
   return at === undefined || Number.isNaN(at)
-    ? EVENTS_EPOCH // the run has no usable start
+    ? EVENTS_EPOCH /* read-guard: the run has no usable start */
     : new Date(at - RUN_DETAIL_LEAD_MS);
 }
 
