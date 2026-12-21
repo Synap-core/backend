@@ -64,6 +64,39 @@ export function scopeOf(
   return segmentScope(pathname) ?? paramScope(search?.get(SCOPE_PARAM) ?? null);
 }
 
+/**
+ * The place the TOP BAR names (the lens header, design note 39964291): the
+ * project and the space you are in, which `scopeOf` (one scope, for the
+ * sidebar) cannot say at once. A space seen through a project is BOTH; a goal
+ * is its project only (the goal is the page's own object, never the bar's);
+ * a console page opened inside a scope (`?scope=`) reads as that scope. Null
+ * is the pod. Pure.
+ */
+export interface Lens {
+  projectId: string | null;
+  spaceId: string | null;
+}
+
+const PAIR = /^\/projects\/([^/?#]+)\/spaces\/([^/?#]+)/;
+
+export function lensOf(
+  pathname: string,
+  search: URLSearchParams | null = null
+): Lens | null {
+  const pair = PAIR.exec(pathname);
+  if (pair) {
+    const projectId = decodeURIComponent(pair[1]);
+    const spaceId = decodeURIComponent(pair[2]);
+    if (UUIDISH.test(projectId) && UUIDISH.test(spaceId))
+      return { projectId, spaceId };
+  }
+  const scope = scopeOf(pathname, search);
+  if (!scope) return null;
+  return scope.kind === "project"
+    ? { projectId: scope.id, spaceId: null }
+    : { projectId: null, spaceId: scope.id };
+}
+
 /** `?scope=` value for a scope. */
 export function scopeParam(scope: SpaceNavScope): string {
   return `${scope.kind}:${scope.id}`;
@@ -182,6 +215,10 @@ export function scopeHref(
       return scope.kind === "project"
         ? projectGoalHref(scope.id, target.id)
         : `/open/track/${enc(target.id)}`;
+    case "map":
+      return `${home}/map`;
+    case "history":
+      return `${home}/history`;
     case "chat":
       return `/open/channel/${enc(target.id)}`;
     case "space":
