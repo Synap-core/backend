@@ -1000,7 +1000,7 @@ function mailOwnDefs() {
     slug,
     valueType: PropertyValueType.STRING,
     constraints: { maxLength },
-    uiHints: { label, inputType: "text", readOnly: true },
+    uiHints: { label, inputType: "text" as const, readOnly: true },
   });
   return [
     text("from", "From"),
