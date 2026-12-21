@@ -86,10 +86,10 @@ export function useGoalStanding(input: {
       label: t("goal.pillars"),
       value: (
         <ResourceRowError
- compact
- message={t("goal.pillars.failed")}
- onRetry={() => void pillarsRead.refetch()}
- />
+          compact
+          message={t("goal.pillars.failed")}
+          onRetry={() => void pillarsRead.refetch()}
+        />
       ),
     });
   } else if (pillars !== "loading" && pillars.length > 0) {
@@ -178,12 +178,12 @@ export function GoalRollup({
       )}
       {failed && (
         <div>
- <ResourceRowError
- compact
- message={t("goal.rollup.failed")}
- onRetry={onRetry}
- />
- </div>
+          <ResourceRowError
+            compact
+            message={t("goal.rollup.failed")}
+            onRetry={onRetry}
+          />
+        </div>
       )}
     </div>
   );

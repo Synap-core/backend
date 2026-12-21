@@ -35,10 +35,10 @@ export function WaysInHeader() {
       <p className="text-[13px] text-foreground/65">{t("waysIn.hint")}</p>
       {state.kind === "failed" ? (
         <ResourceRowError
- compact
- message={t("waysIn.failed")}
- onRetry={retry}
- />
+          compact
+          message={t("waysIn.failed")}
+          onRetry={retry}
+        />
       ) : mark ? (
         <p
           className={

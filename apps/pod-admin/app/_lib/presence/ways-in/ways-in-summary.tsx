@@ -38,10 +38,10 @@ export function WaysInSummary() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         {state.kind === "failed" ? (
           <ResourceRowError
- compact
- message={t("waysIn.failed")}
- onRetry={retry}
- />
+            compact
+            message={t("waysIn.failed")}
+            onRetry={retry}
+          />
         ) : state.kind === "loading" ? (
           <div className="h-5 w-1/2 rounded-md bg-foreground/[0.06] shimmer-pulse" />
         ) : (

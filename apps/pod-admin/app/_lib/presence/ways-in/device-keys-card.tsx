@@ -84,9 +84,9 @@ export function DeviceKeysCard() {
           <div className="h-10 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
         ) : list.isError ? (
           <ResourceRowError
- message={t("devices.failed")}
- onRetry={() => void list.refetch()}
- />
+            message={t("devices.failed")}
+            onRetry={() => void list.refetch()}
+          />
         ) : (
           <div className="flex flex-col gap-3">
             {rows.length === 0 ? (

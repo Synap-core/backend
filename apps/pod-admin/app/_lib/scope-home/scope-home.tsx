@@ -973,12 +973,12 @@ function HomePickerBody({
           <>
             {views.isError ? (
               <div className="px-2">
- <ResourceRowError
- compact
- message={t("home.pick.views.failed")}
- onRetry={() => void views.refetch()}
- />
- </div>
+                <ResourceRowError
+                  compact
+                  message={t("home.pick.views.failed")}
+                  onRetry={() => void views.refetch()}
+                />
+              </div>
             ) : !scope.workspaceId ||
               (!views.isLoading && choices.length === 0) ? (
               <p className="px-2 text-small text-foreground/70">
@@ -1036,14 +1036,14 @@ function HomePickerBody({
             </PickerGroupTitle>
             {pagesFailed && (
               <div className="px-2">
- <ResourceRowError
- compact
- message={t("home.pick.pages.failed")}
- onRetry={() =>
- void Promise.all(pageReads.map((r) => r.refetch()))
- }
- />
- </div>
+                <ResourceRowError
+                  compact
+                  message={t("home.pick.pages.failed")}
+                  onRetry={() =>
+                    void Promise.all(pageReads.map((r) => r.refetch()))
+                  }
+                />
+              </div>
             )}
             {shownPages.map((p) =>
               row(
