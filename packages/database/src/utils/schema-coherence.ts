@@ -2789,6 +2789,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "verdict_reason",
     addedBy: "0537_session_runners_verdict_reason.sql",
   },
+  // Why the run cannot run, as a held cannot-run code (0557). Absence means
+  // every runner stamp fails (its insert names `reason_code`).
+  {
+    table: "session_runners",
+    column: "reason_code",
+    addedBy: "0557_session_runners_reason_code.sql",
+  },
   // The run fence (0510). Absence means every runner stamp fails (its insert
   // names `run_epoch`), the liveness rule 42703s on `fenced_at`, and a
   // replaced run's writes are never refused.

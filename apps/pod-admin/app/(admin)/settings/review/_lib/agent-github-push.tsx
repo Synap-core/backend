@@ -39,6 +39,7 @@ import { trpc } from "../../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { SectionCard } from "../../../components/section-card";
+import { GITHUB_PUSH_ANCHOR } from "../../../../_lib/object/agent-runs";
 import {
   ResourceRowError,
   ResourceRowSkeleton,
@@ -436,7 +437,10 @@ export function AgentGithubPushView({
               primary={links.next === "connect"}
             />
           </div>
-          <div data-testid="agent-github-push">{body}</div>
+          {/* A held GitHub-push cannot-run reason's door (`cannotRunDoorHref`) lands here. */}
+          <div id={GITHUB_PUSH_ANCHOR} className="scroll-mt-6" data-testid="agent-github-push">
+            {body}
+          </div>
         </div>
       </SectionCard>
     </div>

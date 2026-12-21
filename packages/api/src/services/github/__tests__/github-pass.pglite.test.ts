@@ -219,6 +219,7 @@ beforeAll(async () => {
     "0510_session_runners_fence.sql",
     "0537_session_runners_verdict_reason.sql",
     "0538_session_runners_fence_actor.sql",
+    "0557_session_runners_reason_code.sql",
   ])
     await client.exec(migration(f));
   await client.exec(
@@ -624,5 +625,103 @@ describe("the pod's Control Plane credential", () => {
     const r = await door()(s, { process: p, epoch });
     expect(r.status).toBe(502);
     expect(r.body.cpCode).toBeUndefined();
+  });
+});
+
+describe("why the run cannot run is stored on it (0557)", () => {
+  const codeOf = async (s: string) =>
+    (
+      await q<{ reason_code: string | null }>(
+        `select distinct reason_code from session_runners where session_id = $1`,
+        [s]
+      )
+    ).map((r) => r.reason_code);
+
+  it("a HELD refusal of the live claimed run is stored; the pass handed out later clears it", async () => {
+    await grant(null);
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, { process: p, epoch });
+    expect(r.body.code).toBe("GITHUB_PUSH_NOT_GRANTED");
+    expect(await codeOf(s)).toEqual(["GITHUB_PUSH_NOT_GRANTED"]);
+    // The person allows it: the next pass is handed out and the reason goes.
+    await grant(["Synap-core/backend"]);
+    expect((await door()(s, { process: p, epoch })).status).toBe(200);
+    expect(await codeOf(s)).toEqual([null]);
+  });
+
+  it("a Control Plane refusal is stored by its cpCode when that code is held", async () => {
+    cpAnswer = {
+      status: 503,
+      body: { code: "CODE_HOST_NOT_VERIFIED", error: "not verified" },
+    };
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door()(s, { process: p, epoch });
+    expect(r.body).toMatchObject({
+      code: "GITHUB_MINT_REFUSED",
+      cpCode: "CODE_HOST_NOT_VERIFIED",
+    });
+    expect(await codeOf(s)).toEqual(["CODE_HOST_NOT_VERIFIED"]);
+  });
+
+  it("a TRANSIENT refusal is never stored, and clears a held one the run had", async () => {
+    await grant(null);
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    await door()(s, { process: p, epoch });
+    expect(await codeOf(s)).toEqual(["GITHUB_PUSH_NOT_GRANTED"]);
+    await grant(["Synap-core/backend"]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("ECONNREFUSED");
+      })
+    );
+    const r = await door()(s, { process: p, epoch });
+    expect(r.body.code).toBe("GITHUB_MINT_FAILED");
+    expect(await codeOf(s)).toEqual([null]);
+    // A cpCode that is itself transient: nothing stored either.
+    cpAnswer = {
+      status: 503,
+      body: { code: "CODE_HOST_VERIFY_UNAVAILABLE", error: "try later" },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(cpAnswer.body, { status: cpAnswer.status })
+      )
+    );
+    const t = await door()(s, { process: p, epoch });
+    expect(t.body.cpCode).toBe("CODE_HOST_VERIFY_UNAVAILABLE");
+    expect(await codeOf(s)).toEqual([null]);
+  });
+
+  it("a run that is not the live claimed one gets nothing stored", async () => {
+    await grant(null);
+    const s = await session();
+    const old = proc();
+    const epoch = await claim(s, old);
+    // It stopped reporting: no longer live, so the pod writes nothing on it.
+    await q(
+      `update session_runners set last_seen_at = now() - interval '2 hours' where process_key = $1`,
+      [old]
+    );
+    const r = await door()(s, { process: old, epoch });
+    expect(r.body.code).toBe("GITHUB_PUSH_NOT_GRANTED");
+    expect(await codeOf(s)).toEqual([null]);
+    // A stale epoch of a live run: nothing either.
+    const p = proc("mac-b");
+    const now = await claim(s, p);
+    await door()(s, { process: p, epoch: now + 1 });
+    expect(
+      await q<{ reason_code: string | null }>(
+        `select reason_code from session_runners where session_id = $1 and process_key = $2`,
+        [s, p]
+      )
+    ).toEqual([{ reason_code: null }]);
   });
 });

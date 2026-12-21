@@ -35,6 +35,9 @@ import type { ConnectionEventLine } from "@synap-core/types/events";
 import type { RuleRunFacts } from "./rule-runs.js";
 import {
   buildObjectActionTitle,
+  cannotRunDoor,
+  heldCannotRunCode,
+  resolveCannotRunLine,
   resolveObjectNoun,
   resolveRunnerStateLabel,
   resolveStatusLabel,
@@ -463,8 +466,16 @@ export interface Signal {
    * session was handed to that nobody runs (`listSessionsNobodyRuns`), so a
    * card names it and offers the fix of why it cannot start (pod admin reads
    * that reason off the roster by this id). Absent on every other row.
+   * `cannotRun` (0557): its newest run said, or the pod recorded, a HELD code
+   * of the one cannot-run vocabulary (`CANNOT_RUN_REASONS`): the row's `why`
+   * is that code's line, and `door` the key of what clears it (a surface maps
+   * it to its own page). Absent = no such reason known.
    */
-  notRunningAgent?: { agentUserId: string; name: string | null };
+  notRunningAgent?: {
+    agentUserId: string;
+    name: string | null;
+    cannotRun?: { code: string; door: string };
+  };
   /**
    * WHERE the row came from — the small provenance door (lens grammar §5: a
    * source is shown only when it differs from the page's scope; the client
@@ -1714,8 +1725,16 @@ export interface PermissionSessionSignalInput {
   goal: string | null;
   /** Its most urgent live runner word: `needs_permission` or `needs_answer`; `null` = nobody runs its agent. */
   runnerState: LiveRunnerState | null;
-  /** Nobody runs the agent it was handed to (0497): that agent. */
-  notRunning?: { agentUserId: string; agentName: string | null };
+  /**
+   * Nobody runs the agent it was handed to (0497): that agent, and the held
+   * cannot-run code its newest run carries (0557, `cannotRunOfLastRun`).
+   */
+  notRunning?: {
+    agentUserId: string;
+    agentName: string | null;
+    /** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
+    cannotRun?: string;
+  };
   /**
    * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
    * nobody runs it because the work is done. The row reads ready to review,
@@ -1753,6 +1772,13 @@ export function signalFromPermissionSession(
   const finished = !row.runnerState && !!row.finished;
   // A dropped dependency is the person's call: re-plan (`decide`).
   const dropped = row.runnerState ? undefined : row.droppedDependency;
+  // Why its agent's run cannot run (0557): a HELD code only, with its door.
+  const held =
+    !row.runnerState && !dropped && !finished
+      ? heldCannotRunCode(row.notRunning?.cannotRun)
+      : null;
+  const door = held ? cannotRunDoor(held) : null;
+  const cannotRun = held && door ? { code: held, door } : null;
   return {
     id: `permission:${row.id}`,
     kind: "session-permission",
@@ -1774,13 +1800,16 @@ export function signalFromPermissionSession(
         ? `${releaseOnWords(dropped.releaseOn, true)}; re-plan`
         : finished
           ? resolveStatusLabel("review_ready")
-          : resolveWaitKindLabel("agent_not_running"),
+          : cannotRun
+            ? resolveCannotRunLine({ code: cannotRun.code })
+            : resolveWaitKindLabel("agent_not_running"),
     needsYouClass: "needs_you",
     ...(row.notRunning
       ? {
           notRunningAgent: {
             agentUserId: row.notRunning.agentUserId,
             name: row.notRunning.agentName,
+            ...(cannotRun ? { cannotRun } : {}),
           },
         }
       : {}),

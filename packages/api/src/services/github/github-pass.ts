@@ -23,6 +23,12 @@
  *          Hub idempotency cache skips `/github-pass`, hub-protocol-rest.ts).
  *   LIMIT  At most `GITHUB_PASSES_PER_RUN_WINDOW` passes per (session, epoch)
  *          per `GITHUB_PASS_WINDOW_MS` (counted from the trail), else 429.
+ *   WHY    A refusal with a HELD code (`heldCannotRunCode`: the cpCode's
+ *          entry when the Control Plane gave one) is stored on the run's
+ *          runner rows as why it cannot run (0557, `recordRunPassReason`),
+ *          only while it is the session's live claimed run; a pass handed
+ *          out or a transient refusal clears it. Needs-you and the session's
+ *          "Who runs it" read it.
  *
  * A pass is NOT revoked when its run is fenced afterwards: a run that a newer
  * claim replaced keeps the token it already holds until it expires (GitHub
@@ -37,7 +43,10 @@ import {
   GITHUB_GRANT_MAX_REPOSITORIES,
   type AgentGithubPushGrant,
 } from "@synap-core/types/preferences/model";
-import type { PodCannotRunCode } from "@synap-core/types/vocabulary";
+import {
+  heldCannotRunCode,
+  type PodCannotRunCode,
+} from "@synap-core/types/vocabulary";
 import {
   and,
   count,
@@ -57,6 +66,7 @@ import {
   checkLiveClaimedRun,
   type RunFence,
 } from "../focus-sessions/run-fence.js";
+import { recordRunPassReason } from "../focus-sessions/session-runners.js";
 
 const logger = createLogger({ module: "github-pass" });
 
@@ -261,23 +271,51 @@ export function passRepositories(
   return out;
 }
 
+interface PassAsk {
+  sessionId: string;
+  ownerId: string;
+  agentUserId: string | null;
+  apiKeyId: string;
+  processKey: string;
+  epoch: number;
+  repositories?: string[];
+  workspaceId?: string | null;
+}
+
 /**
  * Hand ONE live claimed run its GitHub pass. Throws {@link GithubPassError}
  * for every refusal; the token is returned and never written anywhere.
+ * Records on the run why it cannot run (WHY, in the header): the held code
+ * of a refusal, or none once a pass is handed out or a refusal is transient.
  */
 export async function mintGithubPass(
-  p: {
-    sessionId: string;
-    ownerId: string;
-    agentUserId: string | null;
-    apiKeyId: string;
-    processKey: string;
-    epoch: number;
-    repositories?: string[];
-    workspaceId?: string | null;
-  },
+  p: PassAsk,
   database: Database = db
 ): Promise<GithubPass> {
+  const run = {
+    sessionId: p.sessionId,
+    ownerId: p.ownerId,
+    apiKeyId: p.apiKeyId,
+    processKey: p.processKey,
+    epoch: p.epoch,
+  };
+  let pass: GithubPass;
+  try {
+    pass = await mintPass(p, database);
+  } catch (err) {
+    if (err instanceof GithubPassError) {
+      await recordRunPassReason(
+        { ...run, code: heldCannotRunCode(err.code, err.cpCode) },
+        database
+      );
+    }
+    throw err;
+  }
+  await recordRunPassReason({ ...run, code: null }, database);
+  return pass;
+}
+
+async function mintPass(p: PassAsk, database: Database): Promise<GithubPass> {
   const grant = await readAgentGithubPush(p.ownerId, database);
   if (!grant) {
     throw new GithubPassError(

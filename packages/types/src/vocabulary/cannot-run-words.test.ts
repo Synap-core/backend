@@ -4,6 +4,9 @@ import {
   CANNOT_RUN_REASONS,
   cannotRunDoor,
   cannotRunKind,
+  effectiveCannotRunCode,
+  heldCannotRunCode,
+  heldCannotRunCodeOfReason,
   isCannotRunCode,
   resolveCannotRunLine,
 } from "./cannot-run-words.js";
@@ -49,5 +52,86 @@ describe("cannot-run vocabulary", () => {
       expect(isCannotRunCode(code), code).toBe(true);
     }
     expect(isCannotRunCode("NOPE")).toBe(false);
+  });
+
+  it("carries the Control Plane's code-host codes (control-plane-api#104)", () => {
+    expect(CANNOT_RUN_REASONS.CODE_HOST_NOT_VERIFIED).toMatchObject({
+      source: "control-plane",
+      kind: "held",
+      door: "pod-admin:code-host/connect",
+    });
+    expect(CANNOT_RUN_REASONS.CODE_HOST_VERIFY_UNAVAILABLE).toMatchObject({
+      source: "control-plane",
+      kind: "transient",
+      door: null,
+    });
+  });
+
+  it("a GITHUB_MINT_REFUSED with a known cpCode is decided by the cpCode", () => {
+    expect(
+      effectiveCannotRunCode("GITHUB_MINT_REFUSED", "GITHUB_MINT_DISABLED")
+    ).toBe("GITHUB_MINT_DISABLED");
+    expect(effectiveCannotRunCode("GITHUB_MINT_REFUSED", "NOPE")).toBe(
+      "GITHUB_MINT_REFUSED"
+    );
+    expect(
+      effectiveCannotRunCode("GITHUB_PUSH_NOT_GRANTED", "GITHUB_MINT_DISABLED")
+    ).toBe("GITHUB_PUSH_NOT_GRANTED");
+    expect(effectiveCannotRunCode("NOPE")).toBeNull();
+  });
+
+  it("only a held code is stored; a transient or unknown one never is", () => {
+    expect(heldCannotRunCode("GITHUB_PUSH_NOT_GRANTED")).toBe(
+      "GITHUB_PUSH_NOT_GRANTED"
+    );
+    expect(heldCannotRunCode("GITHUB_MINT_REFUSED")).toBeNull();
+    expect(
+      heldCannotRunCode("GITHUB_MINT_REFUSED", "CODE_HOST_NOT_VERIFIED")
+    ).toBe("CODE_HOST_NOT_VERIFIED");
+    expect(
+      heldCannotRunCode("GITHUB_MINT_REFUSED", "CODE_HOST_VERIFY_UNAVAILABLE")
+    ).toBeNull();
+    expect(heldCannotRunCode("GITHUB_PASS_RATE_LIMITED")).toBeNull();
+    expect(heldCannotRunCode(null)).toBeNull();
+    for (const code of CANNOT_RUN_CODES) {
+      expect(heldCannotRunCode(code), code).toBe(
+        cannotRunKind(code) === "held" ? code : null
+      );
+    }
+  });
+
+  it("reads the held code a run's end reason starts with (`<CODE>: <message>`)", () => {
+    expect(
+      heldCannotRunCodeOfReason(
+        "GITHUB_PUSH_NOT_GRANTED: The person has not allowed agents to push."
+      )
+    ).toBe("GITHUB_PUSH_NOT_GRANTED");
+    expect(heldCannotRunCodeOfReason("  CODE_HOST_NOT_CONNECTED")).toBe(
+      "CODE_HOST_NOT_CONNECTED"
+    );
+    expect(
+      heldCannotRunCodeOfReason(
+        "GITHUB_MINT_REFUSED, GITHUB_MINT_DISABLED: off"
+      )
+    ).toBe("GITHUB_MINT_DISABLED");
+    expect(
+      heldCannotRunCodeOfReason(
+        "GITHUB_MINT_REFUSED (CODE_HOST_NOT_VERIFIED): no proof"
+      )
+    ).toBe("CODE_HOST_NOT_VERIFIED");
+    // Transient, unknown, or no code at all: nothing to store.
+    expect(
+      heldCannotRunCodeOfReason("GITHUB_MINT_FAILED: the CP did not answer")
+    ).toBeNull();
+    expect(heldCannotRunCodeOfReason("GITHUB_MINT_REFUSED: 503")).toBeNull();
+    expect(heldCannotRunCodeOfReason("NOT_A_CODE: words")).toBeNull();
+    expect(
+      heldCannotRunCodeOfReason("a writable sandbox is needed")
+    ).toBeNull();
+    expect(
+      heldCannotRunCodeOfReason("GITHUB_PUSH_NOT_GRANTED and more words")
+    ).toBeNull();
+    expect(heldCannotRunCodeOfReason(null)).toBeNull();
+    expect(heldCannotRunCodeOfReason("")).toBeNull();
   });
 });

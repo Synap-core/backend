@@ -76,6 +76,7 @@ import { attachSessionLiveness } from "../session-list-rows.js";
 import { attachNextMove } from "../session-path-sections.js";
 import { readAgentsForHandoff } from "../../agent-dispatch/agents-for-handoff.js";
 import { needsYouItems, needsYouReason } from "@synap-core/types/units";
+import { resolveCannotRunLine } from "@synap-core/types/vocabulary";
 import { projectContinuationPacket } from "../continuation-packet.js";
 import {
   NOBODY_RUNNING_AFTER_MS,
@@ -752,6 +753,71 @@ describe("nobody is running it: the SESSION decides, never the agent's served st
         [S]
       );
       expect(await finished()).toEqual({ sessions: [S], finished: [] });
+    } finally {
+      await cleanUp([S]);
+    }
+  });
+
+  it("its run cannot run for a HELD reason (0557): Needs-you says the vocabulary's line with its door, the holder's runner carries the code; a transient code reads 'Agent not running'", async () => {
+    // The pod refused Codex its GitHub pass (GITHUB_PUSH_NOT_GRANTED, 20 Dec
+    // 2026) and the person read only "Agent not running".
+    const HERMES = await stampedAgent("Hermes");
+    const S = await handedPastWindow(HERMES);
+    const row = async () => {
+      const { sessions: rows } = await listSessionsWaitingOnYouToRun({
+        userId: OWNER,
+        sessionId: S,
+      });
+      return rows.map((r) => {
+        const s = signalFromPermissionSession(r);
+        return [s.waitKind, s.why, s.notRunningAgent?.cannotRun ?? null];
+      });
+    };
+    try {
+      await runOf(S, HERMES, "ended");
+      await q(
+        `update session_runners set verdict = 'blocked', verdict_reason = 'GITHUB_PUSH_NOT_GRANTED: not allowed', reason_code = 'GITHUB_PUSH_NOT_GRANTED' where session_id = $1`,
+        [S]
+      );
+      const [nobody] = (
+        await listSessionsNobodyRuns({ userId: OWNER, sessionIds: [S] })
+      ).sessions;
+      expect(nobody?.cannotRun).toBe("GITHUB_PUSH_NOT_GRANTED");
+      expect(await row()).toEqual([
+        [
+          "agent_not_running",
+          resolveCannotRunLine({ code: "GITHUB_PUSH_NOT_GRANTED" }),
+          {
+            code: "GITHUB_PUSH_NOT_GRANTED",
+            door: "pod-admin:settings/review#github-push",
+          },
+        ],
+      ]);
+      // "Who runs it" reads the same code off the holder's runner.
+      expect(await read(S)).toMatchObject({
+        status: "ok",
+        holder: {
+          waitKind: "agent_not_running",
+          runner: { live: false, reasonCode: "GITHUB_PUSH_NOT_GRANTED" },
+        },
+      });
+      // A transient code (never written by the pod, here by hand): nothing
+      // held, the row reads "Agent not running" with no door.
+      await q(
+        `update session_runners set reason_code = 'GITHUB_MINT_FAILED' where session_id = $1`,
+        [S]
+      );
+      expect(await row()).toEqual([
+        ["agent_not_running", "Agent not running", null],
+      ]);
+      // Replaced (fenced): its held reason is that run's, not the session's.
+      await q(
+        `update session_runners set reason_code = 'GITHUB_PUSH_NOT_GRANTED', fenced_at = now(), fenced_by = 'stop' where session_id = $1`,
+        [S]
+      );
+      expect(await row()).toEqual([
+        ["agent_not_running", "Agent not running", null],
+      ]);
     } finally {
       await cleanUp([S]);
     }

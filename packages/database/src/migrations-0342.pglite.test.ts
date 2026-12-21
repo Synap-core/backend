@@ -52,6 +52,10 @@ const M0538 = readFileSync(
   resolve(HERE, "../migrations/0538_session_runners_fence_actor.sql"),
   "utf8"
 );
+const M0557 = readFileSync(
+  resolve(HERE, "../migrations/0557_session_runners_reason_code.sql"),
+  "utf8"
+);
 const BASELINE = readFileSync(
   resolve(HERE, "../migrations/0000_baseline_schema.sql"),
   "utf8"
@@ -82,10 +86,12 @@ describe("migration 0342 — session_runners", () => {
     await pg.exec(M0537);
     await pg.exec(M0538);
     await pg.exec(M0538);
+    await pg.exec(M0557);
+    await pg.exec(M0557);
     const cols = await pg.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns WHERE table_name = 'session_runners'`
     );
-    expect(declaredColumns.length).toBe(28);
+    expect(declaredColumns.length).toBe(29);
     expect(cols.rows.map((r) => r.column_name).sort()).toEqual(
       [...declaredColumns].sort()
     );
@@ -151,7 +157,9 @@ describe("migration 0342 — session_runners", () => {
     };
     const fromBaseline = await shape(baselineCreate);
     expect(fromBaseline).toEqual(
-      await shape(M0342 + M0373 + M0384 + M0389 + M0497 + M0510 + M0537 + M0538)
+      await shape(
+        M0342 + M0373 + M0384 + M0389 + M0497 + M0510 + M0537 + M0538 + M0557
+      )
     );
     expect(fromBaseline.pk).toEqual([
       "client_key",
@@ -176,6 +184,7 @@ describe("migration 0342 — session_runners", () => {
         "fenced_by_user_id",
         "fenced_by_agent_id",
         "verdict_reason",
+        "reason_code",
       ])
     );
   }, 60_000);

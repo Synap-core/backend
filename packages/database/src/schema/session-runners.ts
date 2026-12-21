@@ -135,6 +135,13 @@ export const sessionRunners = pgTable(
      * reason, decoded, at most 300 characters. NULL = none said, or no verdict.
      */
     verdictReason: text("verdict_reason"),
+    /**
+     * Why the run CANNOT run (0557): a HELD code of the one cannot-run
+     * vocabulary (`CANNOT_RUN_REASONS`), from its end report's reason
+     * (`"<CODE>: <message>"`) or written by the pod when it refuses the run
+     * its GitHub pass. Never a transient code. NULL = no held reason known.
+     */
+    reasonCode: text("reason_code"),
     /** The program that launched it (0497, `RUN_LAUNCHERS`); NULL = unknown. */
     launchedBy: text("launched_by"),
     /**
