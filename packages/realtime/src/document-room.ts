@@ -84,6 +84,7 @@ export function applyDocumentRoomPlan(
       meta.delete(ROOM_META_KEYS.seedRevision);
       meta.delete(ROOM_META_KEYS.loadError);
     });
+    trackRoomEdits(ydoc);
     return;
   }
   ydoc.transact(() => {
@@ -91,6 +92,88 @@ export function applyDocumentRoomPlan(
     meta.set(ROOM_META_KEYS.seedRevision, plan.revision);
     meta.delete(ROOM_META_KEYS.loadError);
   });
+  trackRoomEdits(ydoc);
+}
+
+// ---------------------------------------------------------------------------
+// An ALREADY-OPEN room whose document was replaced by another writer
+// ---------------------------------------------------------------------------
+//
+// `planDocumentRoomLoad` runs once, when the room opens. A writer other than
+// the room (an agent edit, an approved proposal, a restore) that claims a new
+// `content_revision` while the room is open used to leave the live Y.Doc on the
+// old text: nobody re-ran the plan, and the room never learned the revision
+// moved. `document:content-replaced` (emitted by every such writer after its
+// claim commits) reaches the bridge, which calls `markRoomReplaced`: the room
+// is told, through the SAME `synap-room` contract a fresh room uses, to be
+// re-seeded (`seedRevision` ahead of `revision`; one client seeds, as at load).
+//
+// A person's unsaved typing is never overwritten silently: the room is only
+// re-seeded while it holds NO edits since its last seed / write-back. A room
+// with edits is left alone (the client's own `document:content-replaced`
+// banner, which blocks write-back, owns that case).
+
+const roomEdits = new WeakMap<Y.Doc, { dirty: boolean }>();
+
+/**
+ * Watch a room for content edits since its last seed / write-back. Edits are
+ * any change outside the `synap-room` map; a change to the map's `revision`
+ * key alone (a seed, a write-back, a reload) marks the content as settled.
+ * Idempotent. A room that is not tracked is treated as dirty (fail safe).
+ */
+export function trackRoomEdits(ydoc: Y.Doc): void {
+  if (roomEdits.has(ydoc)) return;
+  const state = { dirty: false };
+  roomEdits.set(ydoc, state);
+  const meta = roomMeta(ydoc);
+  ydoc.on("afterTransaction", (tr: Y.Transaction) => {
+    let content = false;
+    let settled = false;
+    for (const [type, keys] of tr.changed) {
+      if (type === meta) {
+        if (keys.has(ROOM_META_KEYS.revision)) settled = true;
+      } else {
+        content = true;
+      }
+    }
+    if (content) state.dirty = true;
+    else if (settled) state.dirty = false;
+  });
+}
+
+export type RoomReplacedOutcome =
+  /** The room was asked to re-seed the markdown of the new revision. */
+  | "reseed"
+  /** Already at (or past) that revision, or already asked for it. */
+  | "current"
+  /** The room holds unsaved edits: left untouched, never clobbered. */
+  | "kept-edits"
+  /** The room failed to load: it takes no signal. */
+  | "load-failed";
+
+/**
+ * Tell an OPEN room its document now holds `revision`. See the block above.
+ * Sets `seedRevision`, so every client's room-meta reader reports
+ * `roomNeedsSeed` (revision !== seedRevision) and one of them seeds the
+ * stored markdown, exactly as it does for a room opened over a stale cache.
+ */
+export function markRoomReplaced(
+  ydoc: Y.Doc,
+  revision: number
+): RoomReplacedOutcome {
+  const meta = roomMeta(ydoc);
+  if (meta.get(ROOM_META_KEYS.loadError) !== undefined) return "load-failed";
+  const have = meta.get(ROOM_META_KEYS.revision);
+  if (typeof have === "number" && have >= revision) return "current";
+  const asked = meta.get(ROOM_META_KEYS.seedRevision);
+  if (typeof asked === "number" && asked >= revision) return "current";
+  const edits = roomEdits.get(ydoc);
+  if (!edits || edits.dirty) return "kept-edits";
+  ydoc.transact(() => {
+    meta.set(ROOM_META_KEYS.seedRevision, revision);
+    meta.delete(ROOM_META_KEYS.seedClaim);
+  });
+  return "reseed";
 }
 
 /**
