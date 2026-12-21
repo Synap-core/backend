@@ -1680,8 +1680,11 @@ export async function executeOutputStep(
         ownerId,
         workspaceId,
         // A trigger from a source with only a shared secret makes the fact
-        // `asserted`, whoever owns the automation (an agent's own flow too).
-        ...(triggerIsUnverifiedSource(context.trigger?.payload)
+        // `asserted`, whoever owns the automation (an agent's own flow too),
+        // and so does a chain that passed through one (an earlier hop that
+        // was not an observation carried the mark on).
+        ...(triggerIsUnverifiedSource(context.trigger?.payload) ||
+        automationContext.unverified
           ? { unverifiedSource: true as const }
           : {}),
         automationContext: {
@@ -1690,6 +1693,9 @@ export async function executeOutputStep(
           chainDepth: automationContext.chainDepth,
           rootRunId: automationContext.rootRunId,
           chainAutomationIds: automationContext.chainAutomationIds,
+          ...(automationContext.unverified
+            ? { unverified: true as const }
+            : {}),
           // The author names the fact's actor and its hop's producer
           // (attribution: unchanged by the owner's approval, 0466).
           actorAgentUserId:
