@@ -83,7 +83,8 @@ const NAMES: ProcessNames = {
 function draw(
   automation: typeof DAILY_DIGEST,
   editable: boolean,
-  processNames: ProcessNames = NAMES
+  processNames: ProcessNames = NAMES,
+  startOf: { id: string; name: string } | null = null
 ) {
   act(() => {
     root = createRoot(host);
@@ -93,6 +94,7 @@ function draw(
         automation={automation}
         editable={editable}
         processNames={processNames}
+        startOf={startOf}
       />
     );
   });
@@ -128,6 +130,34 @@ async function press(button: HTMLButtonElement | undefined) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
+
+describe("a start a process compiled", () => {
+  it("reads the sentence with no change door, says whose start it is and opens the process", () => {
+    draw(DAILY_DIGEST, true, NAMES, { id: "pb-1", name: "Weekly review" });
+    expect(
+      buttons().filter((b) =>
+        b.getAttribute("aria-label")?.startsWith("Change")
+      )
+    ).toHaveLength(0);
+    const line = host.querySelector("[data-compiled-start]");
+    expect(line?.textContent).toContain(
+      "This is how Weekly review starts. Change it on the process."
+    );
+    const door = line?.querySelector("a");
+    expect(door?.getAttribute("href")).toContain("pb-1");
+    expect(host.textContent).toContain("When");
+  });
+
+  it("an ordinary automation shows no such line and keeps its change doors", () => {
+    draw(DAILY_DIGEST, true);
+    expect(host.querySelector("[data-compiled-start]")).toBeNull();
+    expect(
+      buttons().filter((b) =>
+        b.getAttribute("aria-label")?.startsWith("Change")
+      )
+    ).toHaveLength(3);
+  });
+});
 
 describe("the sentence, edited in place", () => {
   it("draws When and Then, each line the person may change a door to change it", () => {

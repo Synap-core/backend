@@ -158,6 +158,13 @@ export function AutomationObject({
     });
   }
 
+  // A start a process compiled is changed on the process: no Pause / Turn on.
+  const startOf = rule.compiledStartOf
+    ? {
+        id: rule.compiledStartOf.playbookId,
+        name: rule.compiledStartOf.playbookName,
+      }
+    : null;
   const canPause = rule.status === "active";
   const when = ruleWhenWords(
     rule.triggerType,
@@ -190,7 +197,7 @@ export function AutomationObject({
           summary: automationSummary(rule),
           status: machinePill("automation", rule.status),
           breadcrumb: frame.breadcrumb?.(rule.name),
-          primaryAction: canPause ? (
+          primaryAction: startOf ? undefined : canPause ? (
             <Button
               size="sm"
               radius="md"
@@ -253,6 +260,7 @@ export function AutomationObject({
                     }}
                     editable={editInPlace}
                     processNames={processNames}
+                    startOf={startOf}
                   />
                 </div>
                 {/* Narrow screens read the verdict first; wide ones keep it beside. */}
