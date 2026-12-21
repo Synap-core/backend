@@ -54,8 +54,12 @@ import {
   type Reactor,
 } from "@synap/events";
 import {
+  actsOnTrust,
+  retireAcceptFactProposals,
+} from "./accept-unverified-fact.js";
+import {
   DEV_LOOP_OBSERVATION_QUEUE,
-  DEV_LOOP_SEND_OPTIONS,
+  sweepSendOptions,
   type DevLoopObservationJobData,
 } from "@synap/jobs/workers/dev-loop-worker.js";
 
@@ -213,6 +217,12 @@ export interface RecordObservationInput {
    * agent acts, else `asserted`.
    */
   trust?: ObservationTrust;
+  /**
+   * The "accept an unverified fact" proposal this write IS the approval of
+   * (`accept-unverified-fact.ts`): it is not withdrawn as stale when the
+   * verified copy lands, the approval settles it itself.
+   */
+  acceptedProposalId?: string;
 }
 
 /** How long a copy waits for the first copy's write to land (in flight). */
@@ -427,7 +437,8 @@ export async function recordObservation(
     async (
       tx
     ): Promise<
-      { prior: string } | { owed: OwedEvent; supersedes?: string }
+      | { prior: string }
+      | { owed: OwedEvent; supersedes?: string; factKey: string | null }
     > => {
       // A merge posted with its time is a copy of one keyed the old way
       // (number only, before 0555): that row IS its key, so the same rules
@@ -508,7 +519,7 @@ export async function recordObservation(
             trust: decision.held.trust,
           });
         }
-        return { owed, supersedes: decision.eventId };
+        return { owed, supersedes: decision.eventId, factKey };
       } else if (factKey && decision.kind === "corroborate") {
         await recordObservationCopy(tx, factKey, {
           eventId: owed.id,
@@ -516,7 +527,7 @@ export async function recordObservation(
           trust,
         });
       }
-      return { owed };
+      return { owed, factKey: factKey ?? null };
     }
   );
   if ("prior" in recorded) {
@@ -535,6 +546,17 @@ export async function recordObservation(
   // reactors hear THIS event once, as they hear any: a superseded claim's
   // event is not delivered again.
   await dispatchOwed(owed);
+  // A verified copy settled the fact: a pending "accept it?" proposal of it is
+  // stale (never throws: it cannot cost the fact).
+  if (actsOnTrust(trust) && recorded.factKey) {
+    await retireAcceptFactProposals({
+      userId,
+      factKey: recorded.factKey,
+      ...(input.acceptedProposalId
+        ? { exceptProposalId: input.acceptedProposalId }
+        : {}),
+    });
+  }
   return {
     id: owed.id,
     ...(recorded.supersedes ? { supersedes: recorded.supersedes } : {}),
@@ -649,7 +671,12 @@ export const observationTriggerReactor: Reactor = {
 export const observationSweepReactor: Reactor = {
   id: "observation-sweep",
   observations: true,
-  match: (payload) => DEV_LOOP_ACTED_ON.has(payload.observationType ?? ""),
+  // The facts it acts on, and the ones a reaction WOULD act on were they not
+  // unverified: a person is asked about those (`proposeAssertedFact`).
+  match: (payload) =>
+    DEV_LOOP_ACTED_ON.has(payload.observationType ?? "") ||
+    (!actsOnTrust(payload.observationContext?.trust) &&
+      holdDevFactOf(payload.observationType ?? "", payload.data) !== null),
   async handler(payload, { boss }) {
     const type = payload.observationType;
     if (!type || !payload.eventId) return;
@@ -670,8 +697,11 @@ export const observationSweepReactor: Reactor = {
         // The sweep gates on it: an `asserted` fact files a proposal.
         trust: producer?.trust ?? null,
         factKey: producer?.factKey ?? null,
+        subjectType: payload.subjectType,
+        workspaceId: payload.workspaceId ?? null,
+        occurredAt: producer?.occurredAt ?? null,
       } satisfies DevLoopObservationJobData,
-      DEV_LOOP_SEND_OPTIONS
+      sweepSendOptions(payload.eventId)
     );
   },
 };

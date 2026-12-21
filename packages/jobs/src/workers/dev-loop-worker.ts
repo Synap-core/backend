@@ -12,7 +12,7 @@
  * Failure posture: a job that starts before the runner is registered waits
  * for it, then THROWS (pg-boss records a failed job — never a silent done).
  * A runner failure is logged and RE-THROWN, so pg-boss retries it
- * (`DEV_LOOP_SEND_OPTIONS`): no producer replays a fact it already delivered
+ * (`sweepSendOptions`): no producer replays a fact it already delivered
  * (the devbox marks a PR seen, GitHub posts once), and the sweeper is
  * idempotent (a settled slot is skipped), so a retry is the only way a
  * transient error is not permanent.
@@ -53,14 +53,30 @@ export interface DevLoopObservationJobData {
   trust?: string | null;
   /** The fact's key, when it has one: the proposal's idempotency key. */
   factKey?: string | null;
+  /**
+   * What an "accept it?" proposal needs to record the same fact again as a
+   * verified one (`accept-unverified-fact.ts`): its subject type, its space
+   * and when it says it happened. Absent on a job sent before they existed.
+   */
+  subjectType?: string | null;
+  workspaceId?: string | null;
+  occurredAt?: string | null;
 }
 
 /** pg-boss send options of the queue: a failed sweep is retried, backing off. */
-export const DEV_LOOP_SEND_OPTIONS: PgBoss.SendOptions = {
+const SWEEP_SEND_BASE: PgBoss.SendOptions = {
   retryLimit: 3,
   retryDelay: 30,
   retryBackoff: true,
 };
+
+/**
+ * The options of one fact's job: one queued job per fact (`singletonKey`), so
+ * a fact delivered twice at once is swept (or asked about) once.
+ */
+export function sweepSendOptions(eventId: string): PgBoss.SendOptions {
+  return { ...SWEEP_SEND_BASE, singletonKey: `sweep:${eventId}` };
+}
 
 type DevLoopRunner = (input: DevLoopObservationJobData) => Promise<unknown>;
 

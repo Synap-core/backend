@@ -498,6 +498,7 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
             // has none, and a reader treats that as `keyed`.
             ...(p.trust ? { trust: p.trust } : {}),
             ...(p.factKey ? { factKey: p.factKey } : {}),
+            occurredAt: row.createdAt.toISOString(),
           },
         }
       : {}),

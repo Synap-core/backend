@@ -49,6 +49,7 @@ import {
   sweepMergedPullRequest,
   type MergeSweepOutcome,
 } from "./merge-sweeper.js";
+import { actsOnTrust } from "../observations/accept-unverified-fact.js";
 import { proposeAssertedFact } from "./propose-asserted-pr.js";
 import { postSweepNotices } from "./sweep-notice.js";
 
@@ -73,45 +74,57 @@ export async function runDevLoopObservation(
   job: DevLoopObservationJobData
 ): Promise<DevLoopRunResult> {
   const entry = SWEEPS[job.eventType as keyof typeof SWEEPS];
-  if (!entry) return { status: "ignored", eventType: job.eventType };
-  const parsed = pullRequestEventSchema.safeParse(job.data);
-  if (!parsed.success) {
+  // A fact the pod does not act on (`asserted`: a shared secret and nothing
+  // else): it files ONE proposal for the person when a reaction WOULD have
+  // acted on it, and sweeps nothing (`propose-asserted-pr.ts`). Read from the
+  // job's stamp (the pod's own reading of how the fact arrived), never from
+  // the payload; a job with no stamp (sent before it existed) is `keyed`.
+  const unverified = !actsOnTrust(job.trust);
+  if (!entry && !unverified)
+    return { status: "ignored", eventType: job.eventType };
+  const parsed = entry ? pullRequestEventSchema.safeParse(job.data) : null;
+  if (parsed && !parsed.success) {
     return {
       status: "invalid",
       error: parsed.error.issues.map((i) => i.message).join("; "),
     };
   }
-  // THE GATE, before anything acts: a fact from a source that holds only a
-  // shared secret (`asserted`) completes and withdraws nothing. It files a
-  // proposal for the person instead (`propose-asserted-pr.ts`). Read from the
-  // job's stamp (the pod's own reading of how the fact arrived), never from
-  // the payload; a job with no stamp (sent before it existed) is `keyed`.
-  const outcomes =
-    job.trust === "asserted"
-      ? await proposeAssertedFact({
-          kind: entry.kind,
-          userId: job.userId,
-          producerAgentUserId: job.producerAgentUserId,
-          event: parsed.data,
+  const event = parsed?.success ? parsed.data : null;
+  const outcomes = unverified
+    ? await proposeAssertedFact({
+        kind: entry?.kind ?? null,
+        userId: job.userId,
+        producerAgentUserId: job.producerAgentUserId,
+        event,
+        fact: {
+          type: job.eventType,
+          data: job.data,
           eventId: job.eventId,
           factKey: job.factKey ?? null,
-        })
-      : await runWithGrant(
-          job.grant as unknown as KeyGrant | null | undefined,
-          () =>
-            entry.sweep({
-              userId: job.userId,
-              producerAgentUserId: job.producerAgentUserId,
-              event: parsed.data,
-            })
-        );
+          subjectType: job.subjectType ?? null,
+          workspaceId: job.workspaceId ?? null,
+          occurredAt: job.occurredAt ?? null,
+        },
+      })
+    : await runWithGrant(
+        job.grant as unknown as KeyGrant | null | undefined,
+        () =>
+          entry!.sweep({
+            userId: job.userId,
+            producerAgentUserId: job.producerAgentUserId,
+            event: event!,
+          })
+      );
   // Outside the grant: the pod reports what it did; the key writes nothing.
-  await postSweepNotices({
-    kind: entry.kind,
-    event: parsed.data,
-    eventId: job.eventId,
-    outcomes,
-  });
+  if (entry && event) {
+    await postSweepNotices({
+      kind: entry.kind,
+      event,
+      eventId: job.eventId,
+      outcomes,
+      ...(unverified ? { unverified: true as const } : {}),
+    });
+  }
   const failed = outcomes.filter((o) => o.result === "failed");
   if (failed.length > 0) {
     throw new Error(
