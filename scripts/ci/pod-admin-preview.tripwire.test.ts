@@ -73,6 +73,13 @@ describe("pod-admin-preview.yml", () => {
     expect(WF.match(/^ {6}packages: write$/gm)).toHaveLength(2);
     // The secret is read by the swap job only; the job that runs PR code has none.
     expect(jobBlock("build")).not.toContain("secrets.");
+    // No registry login (the only credential) before the render smoke, which
+    // runs PR code from the checkout.
+    const build = jobBlock("build");
+    expect(build).toContain("docker/login-action");
+    expect(build.indexOf("docker/login-action")).toBeGreaterThan(
+      build.indexOf("scripts/ci/pod-admin-smoke.mjs")
+    );
     expect(jobBlock("swap")).toContain("secrets.LAB_PREVIEW_TOKEN");
   });
 
