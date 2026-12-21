@@ -178,7 +178,7 @@ const surface = { kind: "cell", typeKey: "cell:pkg:open" };
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-function read(body: unknown, asUser = A, keyWorkspaceId?: string) {
+async function read(body: unknown, asUser = A, keyWorkspaceId?: string) {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
     c.set("userId", asUser);

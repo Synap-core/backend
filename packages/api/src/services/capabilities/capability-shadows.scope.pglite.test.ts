@@ -10,8 +10,6 @@
  * the shadow SET is injected (`load`), the stored rows are asserted.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -55,39 +53,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db };
 });
 
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
   retireCapabilityShadows,
   shadowRetireAuthority,
   type CapabilityShadow,
 } from "./capability-shadows.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk =
-      c.primary && type === "uuid"
-        ? " primary key default gen_random_uuid()"
-        : c.primary
-          ? " primary key"
-          : "";
-    const def =
-      c.name === "approved"
-        ? " default false"
-        : c.name === "created_at" || c.name === "updated_at"
-          ? " default now()"
-          : c.name === "status" && type === "text"
-            ? " default 'active'"
-            : c.name === "metadata" || c.name === "config"
-              ? " default '{}'::jsonb"
-              : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 /** Owner of SPACE, and nothing more: not a pod admin. */
 const SPACE_OWNER = "22222222-2222-4222-8222-222222222222";
@@ -111,16 +82,10 @@ async function skillAt(scope: "pod" | "workspace" | "user" | null) {
 }
 
 beforeAll(async () => {
-  const schema = await import("@synap/database/schema");
-  const seen = new Set<string>();
-  for (const v of Object.values(schema)) {
-    if (!is(v, PgTable)) continue;
-    const name = getTableConfig(v).name;
-    if (seen.has(name)) continue;
-    seen.add(name);
-    await h.client!.exec(ddlFor(v));
-  }
-  expect(seen.has("skills")).toBe(true);
+  await h.client!.exec(pgliteAllTablesDdl());
+  expect((await q("select to_regclass('skills') as t")).rows[0]).toMatchObject({
+    t: "skills",
+  });
   await q(
     `insert into users (id, email, name) values ($1, 'owner@example.com', 'Space owner'), ($2, 'admin@example.com', 'Pod admin')`,
     [SPACE_OWNER, POD_ADMIN]

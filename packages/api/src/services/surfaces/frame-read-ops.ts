@@ -300,10 +300,14 @@ export async function readProjectEntitiesCount(
   p: Params,
   inSpaces?: readonly string[]
 ): Promise<unknown> {
-  const { countEntities } = await import("../../routers/entities/read.js");
+  const { countEntities, entityListCountInput } =
+    await import("../../routers/entities/read.js");
+  // Parsed as the procedure's input is, so its defaults are filled in.
   return countEntities(
-    defined({ ...entitiesCountParams("entities.count", p), projectId }),
-    { ...viewerCtx, workspaceId: null },
+    entityListCountInput.parse(
+      defined({ ...entitiesCountParams("entities.count", p), projectId })
+    ),
+    { userId: viewerOf(viewerCtx).userId, workspaceId: null },
     inSpaces
   );
 }
@@ -348,7 +352,7 @@ export async function readProjectEntitiesWindow(
   return entitiesWindowAnswer(
     await readEntitiesWindow(
       defined({ ...entitiesWindowParams("entities.window", p), projectId }),
-      viewerCtx,
+      { userId: viewerOf(viewerCtx).userId },
       inSpaces
     )
   );

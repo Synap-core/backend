@@ -205,7 +205,7 @@ const entityListInput = paginatedInput.extend({
  * `entities.count`'s input: the list's filters, without the page or the row
  * shape. A count answers exactly what the list would page through.
  */
-const entityListCountInput = entityListInput.omit({
+export const entityListCountInput = entityListInput.omit({
   limit: true,
   offset: true,
   includeFacets: true,
