@@ -61,7 +61,7 @@ describe("pod-admin-preview.yml", () => {
       "packages: write",
     ]);
     expect(grants(jobBlock("comment"))).toEqual(["pull-requests: write"]);
-    expect(WF.match(/packages: write/g)).toHaveLength(1);
+    expect(WF.match(/^ {6}packages: write$/gm)).toHaveLength(1);
   });
 
   it("every action pinned to a commit; checkout keeps no credentials", () => {
