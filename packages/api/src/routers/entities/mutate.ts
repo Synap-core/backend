@@ -28,7 +28,9 @@ import {
   assertNoUnfiledAskDefinition,
   getActingAgentUserId,
   entityFactWorkspaceId,
+  retireProposalsSatisfiedBy,
 } from "@synap/database";
+import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
 import {
   moveStatus,
@@ -928,6 +930,28 @@ export const mutateProcs = {
             "[entities.update] undo record NOT stamped on the auto-approve receipt — this write cannot be undone"
           );
         }
+      }
+
+      // The entity changed, by whichever writer reached this door: an agent's
+      // pending update of fields it now already holds would change nothing when
+      // approved. Retired by the ONE retire rule (fact `entity_updated`), never
+      // the proposal whose approval made this very write. Best-effort: the
+      // write is committed.
+      try {
+        const expired = await retireProposalsSatisfiedBy(
+          {
+            kind: "entity_updated",
+            entityId: input.id,
+            landedByProposalId: factProposalId ?? null,
+          },
+          database
+        );
+        if (expired.length) markProposalNotificationsActioned(expired);
+      } catch (err) {
+        logger.warn(
+          { err, entityId: input.id },
+          "[entities.update] pending updates the entity now satisfies were not retired"
+        );
       }
 
       // 3c. Auto-sync entity_id properties → relations (non-blocking)

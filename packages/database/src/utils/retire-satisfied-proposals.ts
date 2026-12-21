@@ -34,6 +34,16 @@
  *     run's move retires nothing yet (next step: a status-only
  *     `focus_session/update` / `track/update` whose `expectedStatus` is no
  *     longer the status).
+ *   - `entity_updated`: an entity was written (any writer, through the one
+ *     `entities.update` door). The undecided agent `entity/update` proposals on
+ *     it whose EVERY proposed field the entity already holds change nothing
+ *     when approved: ended `lifecycle_move` ("a later change made it
+ *     unnecessary"). Only a patch of `title` and `properties` (and
+ *     `deleteProperties`) is judged; any other key (a body, a kind change, a
+ *     home) keeps the proposal, and so does an empty patch. Same bounds as
+ *     every fact below, including never the proposal whose approval made the
+ *     write. Read at the write, and at the sweep (`expireLapsedProposals`) for
+ *     a proposal filed after the entity already held its values.
  *   - `record_landed`: a created record exists; the agent's other undecided
  *     creates of the SAME record (`createdRecordIdentity`, the rule the dedup
  *     hash applies), same owner, are ended `record_landed`.
@@ -121,6 +131,13 @@ export type SatisfyingFact =
        * status is retired.
        */
       lifecycle?: { readonly options: readonly LifecycleOption[] } | null;
+    }
+  | {
+      kind: "entity_updated";
+      /** The entity that was written (or is being swept). */
+      entityId: string;
+      /** The proposal whose approval made the write, when one did. */
+      landedByProposalId?: string | null;
     }
   | {
       kind: "record_landed";
@@ -232,6 +249,15 @@ async function planFor(
           : {}),
       };
     }
+    case "entity_updated": {
+      const ids = await updatesTheEntityAlreadyHolds(fact.entityId, executor);
+      if (ids.length === 0) return null;
+      return {
+        where: inArray(proposals.id, ids),
+        ended: { reason: "lifecycle_move" },
+        landedBy: fact.landedByProposalId ?? null,
+      };
+    }
     case "record_landed": {
       const ids = await sameRecordCreates(fact, executor);
       if (ids.length === 0) return null;
@@ -275,6 +301,91 @@ function stillHolds(
         isNull(entities.deletedAt),
         eq(entities.status, t.to)
       )})`;
+}
+
+/** The patch keys whose "already held" test is defined; any other key keeps the proposal. */
+const JUDGED_PATCH_KEYS = new Set([
+  "entityId",
+  "title",
+  "properties",
+  "deleteProperties",
+]);
+
+/**
+ * The agent's undecided `entity/update` proposals on `entityId` whose every
+ * proposed field the entity holds NOW (stable-stringify equality, per property
+ * key). Conservative by construction: a patch with a key it cannot judge, an
+ * empty patch, or a property the entity does not hold equal, is not listed.
+ * Reads the patch only (`data -> 'data'`) and the entity's three fields.
+ */
+async function updatesTheEntityAlreadyHolds(
+  entityId: string,
+  executor: Executor
+): Promise<string[]> {
+  const [entity] = await executor
+    .select({ title: entities.title, properties: entities.properties })
+    .from(entities)
+    .where(and(eq(entities.id, entityId), isNull(entities.deletedAt)))
+    .limit(1);
+  if (!entity) return [];
+  const held =
+    entity.properties &&
+    typeof entity.properties === "object" &&
+    !Array.isArray(entity.properties)
+      ? (entity.properties as Record<string, unknown>)
+      : {};
+  const candidates = await executor
+    .select({
+      id: proposals.id,
+      patch: sql<unknown>`${proposals.data} -> 'data'`,
+    })
+    .from(proposals)
+    .where(
+      and(
+        inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
+        eq(proposals.targetType, "entity"),
+        eq(proposals.proposalType, "update"),
+        eq(proposals.targetId, entityId),
+        isNotNull(proposals.agentUserId)
+      )
+    );
+  return candidates
+    .filter((c) => {
+      const patch = c.patch;
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+        return false;
+      }
+      const p = patch as Record<string, unknown>;
+      const keys = Object.keys(p).filter((k) => p[k] !== undefined);
+      if (keys.some((k) => !JUDGED_PATCH_KEYS.has(k))) return false;
+      let judged = 0;
+      if ("title" in p) {
+        if (p.title !== entity.title) return false;
+        judged++;
+      }
+      if ("properties" in p) {
+        const props = p.properties;
+        if (!props || typeof props !== "object" || Array.isArray(props)) {
+          return false;
+        }
+        for (const [k, v] of Object.entries(props)) {
+          if (!(k in held) || stableStringify(held[k]) !== stableStringify(v)) {
+            return false;
+          }
+          judged++;
+        }
+      }
+      if ("deleteProperties" in p) {
+        const del = p.deleteProperties;
+        if (!Array.isArray(del)) return false;
+        for (const k of del) {
+          if (typeof k !== "string" || k in held) return false;
+          judged++;
+        }
+      }
+      return judged > 0;
+    })
+    .map((c) => c.id);
 }
 
 /**
