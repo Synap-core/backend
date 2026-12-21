@@ -238,11 +238,7 @@ import {
   runFrameReadOp,
 } from "./frame-read-ops.js";
 import { shortMemo } from "./short-memo.js";
-import {
-  frameRoomOnlyRefusal,
-  judgeRoomRead,
-  type RoomVerdict,
-} from "./frame-room-grant.js";
+import { judgeRoomRead, type RoomVerdict } from "./frame-room-grant.js";
 import { TRPCError } from "@trpc/server";
 import {
   assertUserRateLimit,
@@ -399,7 +395,6 @@ export class FrameReadError extends Error {
       | typeof FRAME_SPACE_NARROW_REFUSED
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN"
-      | "FRAME_ROOM_ONLY"
       | "FRAME_ROOM_PERMISSION",
     message: string,
     /** The permissions a refused key lacks, when permissions would open it. */
@@ -1103,22 +1098,6 @@ export async function frameRead(
     agentUserId: ctx.agentUserId,
     keyWorkspaceId: ctx.keyWorkspaceId,
   });
-  // A key that does not read the whole frame floor (a pod app's key, pinned
-  // to spaces) is admitted by the fence on `channel.read` and reads a ROOM
-  // only: refused every other surface here, FIRST, before anything is loaded
-  // or logged (`FRAME_READ`, `frame-room-grant.ts`).
-  if (input.surface.kind !== "room") {
-    const roomOnly = frameRoomOnlyRefusal(principal.grant);
-    if (roomOnly) {
-      throw new FrameReadError(
-        403,
-        "FRAME_ROOM_ONLY",
-        roomOnly.message,
-        roomOnly.missing
-      );
-    }
-  }
-
   // The project filter (frame contract 18): a cell in a space, alone, on an op
   // the pod can narrow. Judged by shape here; the project itself below, after
   // the space (so a refusal never tells a project exists).

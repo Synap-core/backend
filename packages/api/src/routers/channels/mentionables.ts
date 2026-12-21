@@ -246,7 +246,8 @@ type MentionablesQuery = Omit<
    * The people and agents of the room's own roster only, never the space's
    * (a key bounded by a grant: no grant subject bounds who is in a space, so
    * a key that reads one room reads that room's roster and no more; finding
-   * aaacfde6). The `#` things are read through the grant either way.
+   * aaacfde6). The `#` things are read through the grant either way. No
+   * email is used or matched either: a nameless person is "Member".
    */
   rosterOnly?: boolean;
 };
@@ -585,7 +586,7 @@ export async function listMentionables(
       row.name?.trim() ||
       (kind === "ai_agent"
         ? UNNAMED_AGENT_NAME
-        : row.email?.trim() || "Member"),
+        : (!input.rosterOnly && row.email?.trim()) || "Member"),
     kind,
     ...(row.avatarUrl ? { avatarUrl: row.avatarUrl } : {}),
   });
@@ -599,7 +600,10 @@ export async function listMentionables(
       item: person(r, kind),
       tier: 0,
       at: 0,
-      also: kind === "human" ? (r.email ?? undefined) : undefined,
+      also:
+        kind === "human" && !input.rosterOnly
+          ? (r.email ?? undefined)
+          : undefined,
     });
   }
   for (const r of spacePeople)

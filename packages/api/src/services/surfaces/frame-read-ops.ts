@@ -1498,9 +1498,20 @@ export async function runFrameReadOp(
     }
     case "chat.members": {
       const { channelsRouter } = await import("../../routers/channels.js");
-      return channelsRouter.createCaller(ctx).listRoomMembers({
+      const answer = await channelsRouter.createCaller(ctx).listRoomMembers({
         channelId: required(op, "a channelId", str(p.channelId)),
       });
+      // A key bounded by a grant (an app's room on `channel.read`) never
+      // receives a member's email: no grant subject reaches a person's
+      // address. A whole-floor caller (pod admin) reads it as before.
+      const { getRequestGrant } = await import("@synap/database");
+      const { frameReadsWhole } =
+        await import("../../access/grant-door-fence.js");
+      if (frameReadsWhole(getRequestGrant())) return answer;
+      return {
+        ...answer,
+        members: answer.members.map(({ email: _email, ...rest }) => rest),
+      };
     }
     // The room's composer `@` and `#`, and search in the room (frame
     // contract 37): the procedures the app's own room reads, as the viewer

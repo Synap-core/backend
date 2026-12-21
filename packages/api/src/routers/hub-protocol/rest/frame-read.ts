@@ -47,6 +47,8 @@ import {
   frameRead,
   FrameReadError,
 } from "../../../services/surfaces/frame-read.js";
+import { getRequestGrant } from "@synap/database";
+import { frameRoomOnlyRefusal } from "../../../services/surfaces/frame-room-grant.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -177,6 +179,25 @@ export function registerFrameReadRoutes(app: HubHono): void {
     const keyType = (c.get("keyType") as string | undefined) ?? null;
     const keyWorkspaceId =
       (c.get("keyWorkspaceId") as string | null | undefined) ?? null;
+    // A key that does not read the whole frame floor (a pod app's key, pinned
+    // to spaces) is admitted by the fence on `channel.read` and reads a ROOM
+    // only: every other surface is refused here, FIRST, before anything is
+    // loaded or logged (`FRAME_READ`, `frame-room-grant.ts`). This is the one
+    // door the fence widened; in-process callers of `frameRead` (the published
+    // page) are not judged here.
+    if (parsed.data.surface.kind !== "room") {
+      const roomOnly = frameRoomOnlyRefusal(getRequestGrant());
+      if (roomOnly) {
+        return c.json(
+          {
+            error: roomOnly.message,
+            code: "FRAME_ROOM_ONLY",
+            missing: roomOnly.missing,
+          },
+          403
+        );
+      }
+    }
     try {
       const ctx = await createHubProtocolCallerContext(
         userId,
