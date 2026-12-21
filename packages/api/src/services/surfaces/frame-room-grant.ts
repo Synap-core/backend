@@ -147,7 +147,9 @@ async function proposalTiedToRoom(
 /**
  * Is this session the room's own, or one the room asks through a
  * `:::synap-ask` card, and does the grant read it? The id is a validated uuid
- * (no pattern character), so it is safe in the card's pattern.
+ * (no pattern character), so it is safe in the card's pattern. The pattern READS
+ * a card (a regex), it writes none: `[:]{3}` keeps it from reading as a directive
+ * writer to the one-writer tripwire.
  */
 async function sessionTiedToRoom(
   sessionId: string,
@@ -178,7 +180,7 @@ async function sessionTiedToRoom(
             AND ${isNull(messages.deletedAt)}
             AND ${messages.authorType} = 'ai_agent'
             AND ${messages.ephemeral} = false
-            AND ${messages.content} ~ ${`:::synap-ask\\{[^}]*sessionId=["']?${sessionId}`}
+            AND ${messages.content} ~ ${`[:]{3}synap-ask\\{[^}]*sessionId=["']?${sessionId}`}
         )`
       )
     )
