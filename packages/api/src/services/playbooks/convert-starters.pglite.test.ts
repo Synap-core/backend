@@ -37,6 +37,7 @@ import {
   playbookActivatorSentence,
   toBackendTrigger,
   toFlowDefinition,
+  type RuleSentenceValue,
 } from "@synap-core/types/automations";
 import type { PlaybookActivator, PlaybookParam } from "@synap/playbooks";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
@@ -83,7 +84,9 @@ describe("activator params: compile", () => {
   it("passes the params to the compiled playbook_run step", () => {
     const built = decl(weekdays({ params: { audience: "A", count: "10" } }));
     if (!("sentence" in built)) throw new Error(JSON.stringify(built));
-    const flow = toFlowDefinition(built.sentence.actions);
+    const flow = toFlowDefinition(
+      (built.sentence as RuleSentenceValue).actions
+    );
     const run = flow.nodes.find((n) => n.type === "playbook_run")!;
     expect((run.data as { paramsMapping: unknown }).paramsMapping).toEqual({
       audience: "A",
@@ -94,7 +97,8 @@ describe("activator params: compile", () => {
   it("an activator without params compiles byte-identical to before", () => {
     const built = decl(weekdays());
     if (!("sentence" in built)) throw new Error("no sentence");
-    const cfg = built.sentence.actions[0]!.config as Record<string, unknown>;
+    const cfg = (built.sentence as RuleSentenceValue).actions[0]!
+      .config as Record<string, unknown>;
     expect(Object.keys(cfg).sort()).toEqual(
       ["__actionKey", "__nodeType", "__playbookId"].sort()
     );
@@ -251,7 +255,7 @@ describe("planStarterConversion", () => {
       mode: "run",
       on: "created",
     });
-    const trig = toBackendTrigger(sentence.trigger, sentence.conditions);
+    const trig = toBackendTrigger(sentence.trigger!, sentence.conditions);
     const starter = cronStarter({
       triggerType: trig.triggerType,
       triggerConfig: trig.triggerConfig,

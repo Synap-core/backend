@@ -43,6 +43,7 @@ import {
   BOOKKEEPING_KEYS,
   isSentenceCron,
   toBackendTrigger,
+  type RuleSentenceValue,
 } from "@synap-core/types/automations";
 import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
 import { readPlaybookParams, type PlaybookActivator } from "@synap/playbooks";
@@ -284,10 +285,10 @@ export function planStarterConversion(input: {
       continue;
     }
     if ("manual" in built) continue;
-    const compiled = toBackendTrigger(
-      built.sentence.trigger,
-      built.sentence.conditions
-    );
+    // A compiled rule's sentence (`TemplateRuleDecl.sentence` is stored JSON).
+    const sentence = built.sentence as RuleSentenceValue | undefined;
+    if (!sentence?.trigger) continue;
+    const compiled = toBackendTrigger(sentence.trigger, sentence.conditions);
     if (
       triggerFingerprint(compiled.triggerType, compiled.triggerConfig) !== want
     ) {
