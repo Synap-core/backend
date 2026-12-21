@@ -71,6 +71,7 @@ vi.mock("../../utils/automation-governance.js", async (importOriginal) => {
 });
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
 import * as schema from "@synap/database/schema";
 import { buildStoredConstraints, declareLifecycle } from "@synap/database";
 import { executeOutputStep } from "./output.js";
@@ -90,39 +91,6 @@ const THEIRS = randomUUID();
 const OTHER = randomUUID();
 const TWIN_A = "abcdef12-0000-4000-8000-000000000001";
 const TWIN_B = "abcdef12-0000-4000-8000-000000000002";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const isArray = t.endsWith("[]");
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = isArray && !base.endsWith("[]") ? `${base}[]` : base;
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    let def = "";
-    if (c.name === "created_at" || c.name === "updated_at")
-      def = " default now()";
-    else if (
-      c.hasDefault &&
-      c.default !== undefined &&
-      typeof c.default !== "object"
-    ) {
-      const d = c.default as unknown;
-      def =
-        typeof d === "string"
-          ? ` default '${d.replace(/'/g, "''")}'`
-          : ` default ${String(d)}`;
-    } else if (c.hasDefault && type === "jsonb") def = ` default '{}'::jsonb`;
-    else if (c.hasDefault && type.endsWith("[]")) def = ` default '{}'`;
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const ctx = {
   trigger: { payload: {}, subject: null },
@@ -209,7 +177,7 @@ beforeAll(async () => {
   for (const t of new Map(
     tables.map((t) => [getTableConfig(t).name, t])
   ).values())
-    await h.client!.exec(ddlFor(t));
+    await h.client!.exec(pgliteTableDdl(t));
   await h.client!.exec(`
     insert into profiles (id, slug, display_name, profile_kind, is_active, workspace_id) values
       ('${KIND}', 'thing', 'Thing', 'kind', true, null),
