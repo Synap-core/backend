@@ -424,7 +424,7 @@ What changes for an operator when a pod updates past a release. Newest first.
   [`docs/marketplace-source.md`](../docs/marketplace-source.md).
 - **Synap's catalog signature.** The pod checks Synap's catalog against a
   signed index once its release carries Synap's root keys; until then it says
-  "Synap's catalog isn't signed yet" in Marketplace › Sources and blocks
+  "Synap's catalog isn't signed yet" in Marketplace › Catalogs and blocks
   nothing. The check only reports until `SYNAP_CATALOG_ENFORCE_SIGNATURE=1`.
   A private mirror or re-signed catalog sets its own index keys in
   `SYNAP_CATALOG_PUBLIC_KEYS` (logged at boot); an air-gapped pod whose
