@@ -2662,6 +2662,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "entered_at",
     addedBy: "0556_subject_entered_status.sql",
   },
+  // Keyed by role and status, with the latest-move pointer (0558). Absence
+  // means every transition event's insert fails (its trigger writes them) and
+  // the status board's time in column and the touch evidence reads fail.
+  {
+    table: "subject_entered_status",
+    column: "role_key",
+    addedBy: "0558_subject_entered_status_ext.sql",
+  },
+  {
+    table: "subject_entered_status",
+    column: "to_status",
+    addedBy: "0558_subject_entered_status_ext.sql",
+  },
+  {
+    table: "subject_entered_status",
+    column: "move_occurred_at",
+    addedBy: "0558_subject_entered_status_ext.sql",
+  },
   // The needs-you agent clock's projection (0550). Absence means every insert
   // into `events` by an agent in a session fails (its trigger writes it), and
   // the runs feed's and liveness card's agent clock reads fail.
@@ -4181,7 +4199,7 @@ export async function validateSchemaCoherence(): Promise<void> {
     );
   }
 
-  // Projection floor (0548, 0549, 0550, 0556): the database keeps the event log's
+  // Projection floor (0548, 0549, 0550, 0556, 0558): the database keeps the event log's
   // projections. Without these triggers they stop moving and no error says so.
   const missingEventTriggers = await findMissingEventTriggers();
   if (missingEventTriggers.length > 0) {
