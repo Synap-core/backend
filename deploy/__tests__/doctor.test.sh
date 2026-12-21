@@ -325,15 +325,22 @@ chmod +x "$TMP/bin/systemctl"; export FAKE_SYSD="$TMP/sysd"
   || bad "doctor units: install failed: $(tail -2 "$TMP/units.out")"
 units_line() { jq -r '[.checks[] | select(.check == "units" and .severity == "ok")][0].message // ""' "$TMP/out"; }
 echo disabled > "$TMP/sysd/unit-synap-update.timer"; rm -f "$DEPLOY/state/update-policy.json" "$DEPLOY/state/update-setting/updates.json"
-SYSD_RUN="$TMP/run-systemd" doctor healthy --json
+# The pod's default is auto on (founder, 21 Dec 2026): heal turns the timer
+# on, so a default-on pod whose timer is still off is a finding too.
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json; rc=$?
 units_line | grep -q "automatic updates off (timer disabled)" && units_line | grep -q "the pod's update setting is not applied here yet" \
-  && ! finding units "automatic updates are on" \
-  && ok "units: no pod setting file, timer off: says the pod's setting is not applied here yet (never 'nobody chose'), no finding" || bad "units untouched: $(units_line) $(jq -c .findings "$TMP/out")"
+  && [ "$rc" != 0 ] && finding units "automatic updates are on \\(auto true by default: .*\\) but synap-update.timer is disabled: heal turns it on within 2 min" \
+  && ok "units: no pod setting file (default on), timer off: says the setting is not applied here yet, a finding naming heal" || bad "units default/no file: rc=$rc $(units_line) $(jq -c .findings "$TMP/out")"
 mkdir -p "$DEPLOY/state/update-setting"
 echo '{"version":1,"auto":true,"channel":"stable","explicit":false,"updatedAt":"2026-12-11T10:00:00Z"}' > "$DEPLOY/state/update-setting/updates.json"
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json; rc=$?
+units_line | grep -q "the pod's owner never chose" && [ "$rc" != 0 ] && finding units "automatic updates are on .*default is on.* but synap-update.timer is disabled" \
+  && ok "units: a pod file that says explicit:false: the default (on) decides, timer off is a finding" || bad "units never chosen: rc=$rc $(units_line) $(jq -c .findings "$TMP/out")"
+echo masked > "$TMP/sysd/unit-synap-update.timer"
 SYSD_RUN="$TMP/run-systemd" doctor healthy --json
-units_line | grep -q "the pod's owner never chose" && ! finding units "automatic updates are on" \
-  && ok "units: a pod file that says explicit:false: the owner never chose, no finding" || bad "units never chosen: $(units_line) $(jq -c .findings "$TMP/out")"
+! finding units "automatic updates are on" \
+  && ok "units: default on, timer masked: no finding (masking is the operator's off)" || bad "units default masked: $(jq -c .findings "$TMP/out")"
+echo disabled > "$TMP/sysd/unit-synap-update.timer"
 echo '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}' > "$DEPLOY/state/update-setting/updates.json"
 SYSD_RUN="$TMP/run-systemd" doctor healthy --json; rc=$?
 [ "$rc" != 0 ] && finding units "automatic updates are on .*pod's update setting.* but synap-update.timer is disabled: heal turns it on within 2 min \\(the pod's setting keeps deciding\\)" \
