@@ -16126,6 +16126,8 @@ export interface ProcessAutomation {
 	role: ProcessAutomationRole;
 	/** event | cron | webhook | manual. */
 	triggerType: string;
+	/** The trigger's settings (the cron expression, the event pattern): what the sentence "when" is said from. */
+	triggerConfig: Record<string, unknown> | null;
 	/** draft | active | paused | archived | error. */
 	status: string;
 	sortOrder: number | null;
@@ -46610,6 +46612,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId: string | null;
 				approvedByUserId: string | null;
 				approvedDefinitionHash: string | null;
+				compiledStartOf: {
+					playbookId: string;
+					playbookName: string;
+					role: string;
+				} | null;
 				createdAt: Date;
 				createdBy: string;
 				description: string | null;

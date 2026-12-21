@@ -10,7 +10,7 @@
  * Real: the automations router doors, `readCompiledStartOwner`. Tables:
  * derived DDL of users, automations, playbooks, playbook_automations.
  */
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -54,7 +54,6 @@ import {
 } from "drizzle-orm/pg-core";
 import { is } from "drizzle-orm";
 import * as database from "@synap/database";
-import { TRPCError } from "@trpc/server";
 import { automationsRouter } from "./automations.js";
 import type { Context } from "../types/context.js";
 
