@@ -130,90 +130,92 @@ export function registerRendererBundlesRoutes(app: HubHono): void {
         c.json({ error: "The bundle definition is too large." }, 413),
     }),
     async (c) => {
-    if (!c.get("userId")) return c.json({ error: "Unauthorized" }, 401);
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
-    }
-    if (!isLabPod()) {
-      return c.json(
-        {
-          error:
-            "This pod is not a lab pod: an unsigned renderer bundle preview is allowed only on a lab pod. Official bundles install through the catalog.",
-        },
-        403
-      );
-    }
-    try {
-      await assertPodAdmin(c.get("userId") as string);
-    } catch (err) {
-      if (errCode(err) === "FORBIDDEN") {
+      if (!c.get("userId")) return c.json({ error: "Unauthorized" }, 401);
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
         return c.json(
-          { error: "Only a pod admin (or their agent) can preview a bundle." },
+          { error: "Insufficient scope: hub-protocol.write required" },
           403
         );
       }
-      logger.error({ err }, "renderer lab preview: pod admin check failed");
-      return c.json(
-        { error: "Could not check your access." },
-        httpStatusForTrpcError(err)
-      );
-    }
+      if (!isLabPod()) {
+        return c.json(
+          {
+            error:
+              "This pod is not a lab pod: an unsigned renderer bundle preview is allowed only on a lab pod. Official bundles install through the catalog.",
+          },
+          403
+        );
+      }
+      try {
+        await assertPodAdmin(c.get("userId") as string);
+      } catch (err) {
+        if (errCode(err) === "FORBIDDEN") {
+          return c.json(
+            {
+              error: "Only a pod admin (or their agent) can preview a bundle.",
+            },
+            403
+          );
+        }
+        logger.error({ err }, "renderer lab preview: pod admin check failed");
+        return c.json(
+          { error: "Could not check your access." },
+          httpStatusForTrpcError(err)
+        );
+      }
 
-    let definition: unknown;
-    try {
-      definition = await c.req.json();
-    } catch {
-      return c.json(
-        { error: "The body must be the bundle definition JSON." },
-        400
-      );
-    }
-    if (
-      typeof definition !== "object" ||
-      definition === null ||
-      Array.isArray(definition)
-    ) {
-      return c.json(
-        { error: "The body must be the bundle definition JSON." },
-        400
-      );
-    }
+      let definition: unknown;
+      try {
+        definition = await c.req.json();
+      } catch {
+        return c.json(
+          { error: "The body must be the bundle definition JSON." },
+          400
+        );
+      }
+      if (
+        typeof definition !== "object" ||
+        definition === null ||
+        Array.isArray(definition)
+      ) {
+        return c.json(
+          { error: "The body must be the bundle definition JSON." },
+          400
+        );
+      }
 
-    try {
-      const contentHash = rendererBundleContentHash(
-        definition as Record<string, unknown>
-      );
-      const out = await installRendererBundle(definition, {
-        userId: c.get("userId") as string,
-        source: LAB_PREVIEW_SOURCE,
-        version: labPreviewVersion(contentHash),
-        contentHash,
-        labPreview: true,
-      });
-      return c.json(
-        {
-          ok: true as const,
+      try {
+        const contentHash = rendererBundleContentHash(
+          definition as Record<string, unknown>
+        );
+        const out = await installRendererBundle(definition, {
+          userId: c.get("userId") as string,
           source: LAB_PREVIEW_SOURCE,
-          adminUrl: rendererAdminUrl(),
-          ...out,
-        },
-        200
-      );
-    } catch (err) {
-      logger.warn({ err }, "renderer lab preview refused or failed");
-      return c.json(
-        {
-          error:
-            err instanceof Error
-              ? err.message
-              : "The preview could not be installed.",
-        },
-        httpStatusForTrpcError(err)
-      );
-    }
+          version: labPreviewVersion(contentHash),
+          contentHash,
+          labPreview: true,
+        });
+        return c.json(
+          {
+            ok: true as const,
+            source: LAB_PREVIEW_SOURCE,
+            adminUrl: rendererAdminUrl(),
+            ...out,
+          },
+          200
+        );
+      } catch (err) {
+        logger.warn({ err }, "renderer lab preview refused or failed");
+        return c.json(
+          {
+            error:
+              err instanceof Error
+                ? err.message
+                : "The preview could not be installed.",
+          },
+          httpStatusForTrpcError(err)
+        );
+      }
     }
   );
 }

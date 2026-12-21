@@ -684,7 +684,10 @@ describe("a newer version", () => {
       preview,
       SLUG,
     ]);
-    await setRendererBundleUpdatesPaused(person(), { slug: SLUG, paused: true });
+    await setRendererBundleUpdatesPaused(person(), {
+      slug: SLUG,
+      paused: true,
+    });
     cp.calls = [];
     expect(
       await syncRendererBundleUpdates({
