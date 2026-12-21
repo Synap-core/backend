@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Display › Views and boards, drawn for the screenshot harness
- * (`app/_lib/__shots__/README.md`): the real page body, three states, fixture
+ * (the readme in `app/_lib/__shots__`): the real page body, three states, fixture
  * views only. Without `SHOTS_OUT` this still proves each state draws what it
  * says and writes no file.
  */

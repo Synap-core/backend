@@ -1,5 +1,5 @@
 /**
- * A fake tRPC client for the screenshot harness (`README.md` beside this
+ * A fake tRPC client for the screenshot harness (readme beside this
  * file). It replaces `lib/trpc` in a `*.shot.dom.test.tsx` so a page body
  * renders with fixtures and no pod.
  *

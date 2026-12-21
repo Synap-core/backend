@@ -1,7 +1,7 @@
 /**
  * Renders the REAL body of a pod admin page into jsdom with fixtures (the
  * fake client of `mock-trpc.tsx`) and, only when `SHOTS_OUT` names a folder,
- * writes it there for `scripts/shots.sh` to turn into a PNG. See `README.md`.
+ * writes it there for `scripts/shots.sh` to turn into a PNG. See the readme beside it.
  *
  * With `SHOTS_OUT` unset it still renders and still asserts (the body is not
  * empty, it says what its state says, no read went unanswered), so a normal
