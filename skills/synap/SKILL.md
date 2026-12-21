@@ -760,7 +760,7 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 - `blocked_on_you` and `handoff` wake the target session.
 - `reply` wakes only when its `cause` is a message the target sent to you (the target is waiting on an answer). A `reply` whose cause is a `done` never wakes.
 - `fyi` and `done` are delivered and never wake anyone.
-- Caps: 3 waking posts per session pair per 10 minutes; 8 wakes per conversation (a chain of `cause` back to its root). Past a cap the note is posted and nobody is woken, so do not retry.
+- Caps: 3 waking posts per session pair per 10 minutes; 8 wakes per conversation (a chain of `cause` back to its root); 10 fresh wake-worthy posts (no `cause`) per pair per hour. Past a cap the note is posted and nobody is woken, so do not retry.
 - A message is the note, never the state. Blocking is an edge, done is the close.
 
 ### 4. Reading the log
