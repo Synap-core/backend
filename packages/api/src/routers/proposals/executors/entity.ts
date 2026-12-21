@@ -108,7 +108,13 @@ type EntityApproverCaller = ReturnType<
  */
 async function entityApproverCaller(
   userId: string,
-  workspaceId: string | null
+  workspaceId: string | null,
+  /**
+   * The proposal this approval replays: the internal channel
+   * (`governanceProposalId`) `entities.update` reads, so its write-time retire
+   * never ends the very proposal being approved.
+   */
+  governanceProposalId?: string
 ): Promise<EntityApproverCaller> {
   let workspaceRole = "owner";
   if (workspaceId) {
@@ -127,6 +133,7 @@ async function entityApproverCaller(
     userId,
     workspaceId,
     workspaceRole,
+    ...(governanceProposalId ? { governanceProposalId } : {}),
   } as unknown as Context);
 }
 
@@ -765,7 +772,8 @@ export function registerEntityExecutors(): void {
       // Membership + pod-wide rules: see `entityApproverCaller`.
       const entityCaller = await entityApproverCaller(
         userId,
-        proposal.workspaceId ?? null
+        proposal.workspaceId ?? null,
+        input.proposalId
       );
 
       // A governed MOVE (`entities.moveToWorkspace`) files under this same
