@@ -50,7 +50,7 @@ export interface SpaceNavShape {
 }
 
 /** The pod's sections a scope's sidebar opens, filtered to the scope. */
-export const SPACE_NAV_SECTIONS = ["data", "display", "engine"] as const;
+export const SPACE_NAV_SECTIONS = ["display", "data", "engine"] as const;
 export type SpaceNavSection = (typeof SPACE_NAV_SECTIONS)[number];
 
 /** Where a row leads. Hosts map each to a route. */
