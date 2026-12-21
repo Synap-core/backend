@@ -1,4 +1,4 @@
--- Migration: 0554_subject_entered_status.sql
+-- Migration: 0556_subject_entered_status.sql
 --
 -- Two event-log projection fixes (design "One event log that scales", pod
 -- document 4bf699b6, option L1).

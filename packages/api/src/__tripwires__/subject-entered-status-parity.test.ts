@@ -1,8 +1,8 @@
 /**
- * `subject_entered_status` (0554) is kept by a trigger whose rule names the
+ * `subject_entered_status` (0556) is kept by a trigger whose rule names the
  * transition event types in SQL, twice: the trigger's `WHEN` and the
  * backfill. `lastTransitionAt` reads the projection instead of the log since
- * 0554, so a transition type added to TRANSITION_EVENT_TYPES (@synap/events)
+ * 0556, so a transition type added to TRANSITION_EVENT_TYPES (@synap/events)
  * and not to the SQL would never project: that subject's "since" would read
  * as unmeasured forever, and no error would say so.
  *

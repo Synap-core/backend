@@ -202,7 +202,7 @@ beforeAll(async () => {
   expect(tables.length).toBeGreaterThan(50);
   for (const t of tables) await client.exec(ddlFor(t));
   // The event projections, as on a pod: `lastTransitionAt` reads
-  // `subject_entered_status` (0554), kept by its trigger on `events`.
+  // `subject_entered_status` (0556), kept by its trigger on `events`.
   await installEventProjections((sql) => client.exec(sql));
   holder.db = drizzle(client, { schema });
 

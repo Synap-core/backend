@@ -1,5 +1,5 @@
 /**
- * Projections of the `events` log (0548, 0549, 0554; design "One event log that
+ * Projections of the `events` log (0548, 0549, 0556; design "One event log that
  * scales", pod document 4bf699b6, option L1). Each row POINTS at the newest
  * event of its key (`event_id`, `event_at`); it is written by triggers on
  * `events` (AFTER INSERT, and for `session_activity` also AFTER UPDATE OF
@@ -72,7 +72,7 @@ export const sessionActivity = pgTable(
 );
 
 /**
- * When each subject last ENTERED its status (0554): a pointer to its newest
+ * When each subject last ENTERED its status (0556): a pointer to its newest
  * transition event (`<subject>.transition.completed`), an entity's own
  * lifecycle only (a role's move is the facet's), a re-hold (`from` = `to`)
  * never. Read by `lastTransitionAt` (`services/status/status-facts.ts`)

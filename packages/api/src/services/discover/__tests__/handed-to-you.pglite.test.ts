@@ -159,7 +159,7 @@ beforeAll(async () => {
     await h.client!.exec(ddlFor(t as PgTable));
   }
   expect(seen.size).toBeGreaterThan(50);
-  // `quietSince` is read from when each session entered its status (0554):
+  // `quietSince` is read from when each session entered its status (0556):
   // the projection table and trigger, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));
   await q(

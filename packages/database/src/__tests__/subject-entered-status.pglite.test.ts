@@ -1,14 +1,14 @@
 /**
- * REAL-POSTGRES (PGlite) test of 0554's two projection fixes.
+ * REAL-POSTGRES (PGlite) test of 0556's two projection fixes.
  *
  * 1. `subject_entered_status` equals the log read it replaces
  *    (`lastTransitionAt`'s: the newest transition event per subject, an
  *    entity's own lifecycle only, never a re-hold), through both doors that
- *    write it: the backfill (events already there when 0554 runs) and the
+ *    write it: the backfill (events already there when 0556 runs) and the
  *    insert trigger (events written after). The fixture holds every case
  *    that tells the rule apart: several moves, a newer re-hold, a newer role
  *    move, two subject types sharing an id, a subject with only a re-hold.
- *    The scan below is the log read `lastTransitionAt` made before 0554.
+ *    The scan below is the log read `lastTransitionAt` made before 0556.
  *
  * 2. `repo_state` follows a snapshot stamped with a session after it was
  *    written (finding e107b425): the snapshot projects under its new key,
@@ -64,7 +64,7 @@ async function insert(
   return id;
 }
 
-/** The log read `lastTransitionAt` made before 0554, every subject at once. */
+/** The log read `lastTransitionAt` made before 0556, every subject at once. */
 const LOG_SCAN = `
   SELECT subject_type, subject_id, max("timestamp") AS at
     FROM events
@@ -172,7 +172,7 @@ async function fixture(pg: PGlite, offset: number) {
   return ids;
 }
 
-describe("0554 subject_entered_status: the log read, kept by a trigger", () => {
+describe("0556 subject_entered_status: the log read, kept by a trigger", () => {
   let pg: PGlite;
   let before: Awaited<ReturnType<typeof fixture>>;
   let after: Awaited<ReturnType<typeof fixture>>;
@@ -181,8 +181,8 @@ describe("0554 subject_entered_status: the log read, kept by a trigger", () => {
     pg = new PGlite();
     await pg.exec(ddlFor(events as unknown as PgTable));
     await pg.exec(migration("0548_event_projections.sql"));
-    before = await fixture(pg, 0); // read by 0554's backfill
-    await pg.exec(migration("0554_subject_entered_status.sql"));
+    before = await fixture(pg, 0); // read by 0556's backfill
+    await pg.exec(migration("0556_subject_entered_status.sql"));
     after = await fixture(pg, 100); // written by its trigger
   }, 120_000);
 
@@ -231,7 +231,7 @@ describe("0554 subject_entered_status: the log read, kept by a trigger", () => {
   });
 });
 
-describe("0554 repo_state follows a back-stamped snapshot (finding e107b425)", () => {
+describe("0556 repo_state follows a back-stamped snapshot (finding e107b425)", () => {
   let pg: PGlite;
   const snap = (
     repo: string,
@@ -262,7 +262,7 @@ describe("0554 repo_state follows a back-stamped snapshot (finding e107b425)", (
     pg = new PGlite();
     await pg.exec(ddlFor(events as unknown as PgTable));
     await pg.exec(migration("0548_event_projections.sql"));
-    await pg.exec(migration("0554_subject_entered_status.sql"));
+    await pg.exec(migration("0556_subject_entered_status.sql"));
   }, 120_000);
 
   it("the new key takes the snapshot; the old key falls back to its newest other one", async () => {

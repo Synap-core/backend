@@ -7416,10 +7416,10 @@ CREATE TABLE IF NOT EXISTS "session_agent_clock" (
   "work_at"    timestamptz
 );
 
--- 0554: when each subject last entered its status, a pointer to its newest
--- transition event, written by a trigger on `events` (0554 creates the
+-- 0556: when each subject last entered its status, a pointer to its newest
+-- transition event, written by a trigger on `events` (0556 creates the
 -- functions and the triggers, and backfills). Mirrors
--- 0554_subject_entered_status.sql's table.
+-- 0556_subject_entered_status.sql's table.
 CREATE TABLE IF NOT EXISTS "subject_entered_status" (
   "subject_type" text        NOT NULL,
   "subject_id"   text        NOT NULL,

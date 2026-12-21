@@ -2655,12 +2655,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "subject_key",
     addedBy: "0548_event_projections.sql",
   },
-  // When each subject last entered its status (0554). Absence means every
+  // When each subject last entered its status (0556). Absence means every
   // transition event's insert fails (its trigger writes it).
   {
     table: "subject_entered_status",
     column: "entered_at",
-    addedBy: "0554_subject_entered_status.sql",
+    addedBy: "0556_subject_entered_status.sql",
   },
   // The needs-you agent clock's projection (0550). Absence means every insert
   // into `events` by an agent in a session fails (its trigger writes it), and
@@ -4044,11 +4044,11 @@ export const REQUIRED_EVENT_TRIGGERS: ReadonlyArray<{
   },
   {
     name: "trg_events_project_subject_entered_status",
-    addedBy: "0554_subject_entered_status.sql",
+    addedBy: "0556_subject_entered_status.sql",
   },
   {
     name: "trg_events_project_repo_state_restamp",
-    addedBy: "0554_subject_entered_status.sql",
+    addedBy: "0556_subject_entered_status.sql",
   },
 ];
 
@@ -4174,7 +4174,7 @@ export async function validateSchemaCoherence(): Promise<void> {
     );
   }
 
-  // Projection floor (0548, 0549, 0550, 0554): the database keeps the event log's
+  // Projection floor (0548, 0549, 0550, 0556): the database keeps the event log's
   // projections. Without these triggers they stop moving and no error says so.
   const missingEventTriggers = await findMissingEventTriggers();
   if (missingEventTriggers.length > 0) {

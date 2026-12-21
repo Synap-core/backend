@@ -129,7 +129,7 @@ function textArrayLiteral(xs: readonly string[]): string {
  * events carry their DELIVERY time (the sweeper, up to ~90 s after the move).
  * A re-hold is not an entry ({@link enteredStatusSql}).
  *
- * Read from the projection `subject_entered_status` (0554), kept by a trigger
+ * Read from the projection `subject_entered_status` (0556), kept by a trigger
  * on `events` under this same rule, one key lookup per subject. Read from the
  * log, the newest move ever has no time bound, and every call planned every
  * chunk of the hypertable (about 75 ms of planning, founder's pod, 19 Dec
