@@ -23,6 +23,12 @@
  *          Hub idempotency cache skips `/github-pass`, hub-protocol-rest.ts).
  *   LIMIT  At most `GITHUB_PASSES_PER_RUN_WINDOW` passes per (session, epoch)
  *          per `GITHUB_PASS_WINDOW_MS` (counted from the trail), else 429.
+ *   WHY    A refusal with a HELD code (`heldCannotRunCode`: the cpCode's
+ *          entry when the Control Plane gave one) is stored on the run's
+ *          runner rows as why it cannot run (0557, `recordRunPassReason`),
+ *          only while it is the session's live claimed run; a pass handed
+ *          out or a transient refusal clears it. Needs-you and the session's
+ *          "Who runs it" read it.
  *
  * A pass is NOT revoked when its run is fenced afterwards: a run that a newer
  * claim replaced keeps the token it already holds until it expires (GitHub
@@ -37,18 +43,23 @@ import {
   GITHUB_GRANT_MAX_REPOSITORIES,
   type AgentGithubPushGrant,
 } from "@synap-core/types/preferences/model";
-import type { PodCannotRunCode } from "@synap-core/types/vocabulary";
+import {
+  cannotRunCodesClearedBy,
+  heldCannotRunCode,
+  type PodCannotRunCode,
+} from "@synap-core/types/vocabulary";
 import {
   and,
   count,
   db,
   drizzleSql,
   eq,
+  inArray,
   podCpAuthHeaders,
   readPodEnrollment,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
-import { userPreferences } from "@synap/database/schema";
+import { sessionRunners, userPreferences } from "@synap/database/schema";
 import { dispatchOwed, oweEvent } from "@synap/events";
 
 import { GITHUB_PASS_PERMISSIONS } from "../../connectors/github-app-permissions.js";
@@ -57,6 +68,7 @@ import {
   checkLiveClaimedRun,
   type RunFence,
 } from "../focus-sessions/run-fence.js";
+import { recordRunPassReason } from "../focus-sessions/session-runners.js";
 
 const logger = createLogger({ module: "github-pass" });
 
@@ -126,9 +138,15 @@ export async function readAgentGithubPush(
     : null;
 }
 
+/** The door the grant is (`CANNOT_RUN_DOORS`): the codes it clears come from the vocabulary. */
+export const GITHUB_GRANT_DOOR = "pod-admin:settings/review#github-push";
+
 /**
  * Set (or with `null`, withdraw) the person's grant. The CALLER must already
- * be the signed-in person: this writes, it does not ask.
+ * be the signed-in person: this writes, it does not ask. A grant written is
+ * the person using its door: every stored cannot-run reason of their runs
+ * that this door clears (`cannotRunCodesClearedBy`) stops holding, in one
+ * bounded UPDATE (the person's rows that hold a reason, a partial index).
  */
 export async function setAgentGithubPush(
   p: { userId: string; repositories: string[] | null; now?: Date },
@@ -173,7 +191,96 @@ export async function setAgentGithubPush(
       target: userPreferences.userId,
       set: { agentGithubPush: grant, updatedAt: new Date() },
     });
+  if (grant) await clearGrantReasons(p.userId, database);
   return grant;
+}
+
+// ── The pod's Control Plane, for GitHub ────────────────────────────────────
+
+/**
+ * The pod's Control Plane and the pod-signed headers (purpose `github`) for a
+ * GitHub call: ONE home, used by the pass and the code-host doors
+ * (`code-host.ts`). Throws {@link GithubPassError} GITHUB_NO_CONTROL_PLANE
+ * (no secure Control Plane) or GITHUB_POD_NOT_ENROLLED (no enrolled key: the
+ * Control Plane answers a pod-signed token only, never a legacy credential).
+ */
+export async function githubControlPlane(): Promise<{
+  /** The Control Plane's origin, no trailing slash. */
+  base: string;
+  podId: string;
+  headers: Record<string, string>;
+}> {
+  const base = controlPlaneBaseUrl();
+  if (!base || !isSecureControlPlane(base)) {
+    throw new GithubPassError(
+      503,
+      "GITHUB_NO_CONTROL_PLANE",
+      "This pod has no secure Control Plane to mint GitHub tokens."
+    );
+  }
+  let podId: string | null = null;
+  let auth: Awaited<ReturnType<typeof podCpAuthHeaders>> = null;
+  try {
+    podId = readPodEnrollment()?.podId ?? null;
+    auth = podId
+      ? await podCpAuthHeaders({ purpose: "github", controlPlaneUrl: base })
+      : null;
+  } catch {
+    auth = null;
+  }
+  // The Control Plane mints for a pod-signed token only.
+  if (!podId || !auth || auth.via !== "pod-jwt") {
+    throw new GithubPassError(
+      412,
+      "GITHUB_POD_NOT_ENROLLED",
+      "This pod has no enrolled key, so its Control Plane will not mint GitHub tokens for it."
+    );
+  }
+  return { base: base.replace(/\/$/, ""), podId, headers: auth.headers };
+}
+
+/**
+ * The pod's status for a Control Plane refusal. A refusal the Control Plane
+ * DECIDED (it answered a JSON error code, even on a 503 such as
+ * GITHUB_MINT_DISABLED) is a failed dependency the caller can act on: 424
+ * keeps `cpCode` past the egress sanitizer, which rewrites every 5xx body. A
+ * 5xx with no code (a crash, a proxy page) stays 502; a 429 stays 429; any
+ * other refusal is 403.
+ */
+export function cpRefusalStatus(
+  status: number,
+  cpCode: string | null
+): 403 | 424 | 429 | 502 {
+  return status === 429 ? 429 : status >= 500 ? (cpCode ? 424 : 502) : 403;
+}
+
+/**
+ * The person used the grant's door: their runs' reasons it clears no longer
+ * hold (0557). The next pass decides again. Telemetry: never fails the grant.
+ */
+async function clearGrantReasons(
+  userId: string,
+  database: Database
+): Promise<void> {
+  try {
+    await database
+      .update(sessionRunners)
+      .set({ reasonCode: null })
+      .where(
+        and(
+          eq(sessionRunners.userId, userId),
+          inArray(
+            sessionRunners.reasonCode,
+            cannotRunCodesClearedBy(GITHUB_GRANT_DOOR)
+          )
+        )
+      );
+  } catch (err) {
+    logger.warn(
+      { err: err instanceof Error ? err.message : "unknown" },
+      "github grant: stored cannot-run reasons not cleared"
+    );
+  }
 }
 
 // ── The pass ────────────────────────────────────────────────────────────────
@@ -202,23 +309,51 @@ export function passRepositories(
   return out;
 }
 
+interface PassAsk {
+  sessionId: string;
+  ownerId: string;
+  agentUserId: string | null;
+  apiKeyId: string;
+  processKey: string;
+  epoch: number;
+  repositories?: string[];
+  workspaceId?: string | null;
+}
+
 /**
  * Hand ONE live claimed run its GitHub pass. Throws {@link GithubPassError}
  * for every refusal; the token is returned and never written anywhere.
+ * Records on the run why it cannot run (WHY, in the header): the held code
+ * of a refusal, or none once a pass is handed out or a refusal is transient.
  */
 export async function mintGithubPass(
-  p: {
-    sessionId: string;
-    ownerId: string;
-    agentUserId: string | null;
-    apiKeyId: string;
-    processKey: string;
-    epoch: number;
-    repositories?: string[];
-    workspaceId?: string | null;
-  },
+  p: PassAsk,
   database: Database = db
 ): Promise<GithubPass> {
+  const run = {
+    sessionId: p.sessionId,
+    ownerId: p.ownerId,
+    apiKeyId: p.apiKeyId,
+    processKey: p.processKey,
+    epoch: p.epoch,
+  };
+  let pass: GithubPass;
+  try {
+    pass = await mintPass(p, database);
+  } catch (err) {
+    if (err instanceof GithubPassError) {
+      await recordRunPassReason(
+        { ...run, code: heldCannotRunCode(err.code, err.cpCode) },
+        database
+      );
+    }
+    throw err;
+  }
+  await recordRunPassReason({ ...run, code: null }, database);
+  return pass;
+}
+
+async function mintPass(p: PassAsk, database: Database): Promise<GithubPass> {
   const grant = await readAgentGithubPush(p.ownerId, database);
   if (!grant) {
     throw new GithubPassError(
@@ -312,40 +447,14 @@ export async function mintGithubPass(
     );
   }
 
-  const base = controlPlaneBaseUrl();
-  if (!base || !isSecureControlPlane(base)) {
-    throw new GithubPassError(
-      503,
-      "GITHUB_NO_CONTROL_PLANE",
-      "This pod has no secure Control Plane to mint GitHub tokens."
-    );
-  }
-  let podId: string | null = null;
-  let auth: Awaited<ReturnType<typeof podCpAuthHeaders>> = null;
-  try {
-    podId = readPodEnrollment()?.podId ?? null;
-    auth = podId
-      ? await podCpAuthHeaders({ purpose: "github", controlPlaneUrl: base })
-      : null;
-  } catch {
-    auth = null;
-  }
-  // The Control Plane mints for a pod-signed token only.
-  if (!podId || !auth || auth.via !== "pod-jwt") {
-    throw new GithubPassError(
-      412,
-      "GITHUB_POD_NOT_ENROLLED",
-      "This pod has no enrolled key, so its Control Plane will not mint GitHub tokens for it."
-    );
-  }
-
+  const cp = await githubControlPlane();
   let res: Response;
   try {
     res = await fetch(
-      `${base.replace(/\/$/, "")}/pods/${encodeURIComponent(podId)}/github/installation-token`,
+      `${cp.base}/pods/${encodeURIComponent(cp.podId)}/github/installation-token`,
       {
         method: "POST",
-        headers: { ...auth.headers, "content-type": "application/json" },
+        headers: { ...cp.headers, "content-type": "application/json" },
         body: JSON.stringify({
           podUserId: p.ownerId,
           sessionId: p.sessionId,
@@ -372,12 +481,9 @@ export async function mintGithubPass(
   } | null;
   if (!res.ok) {
     const cpCode = typeof body?.code === "string" ? body.code : null;
-    // A refusal the Control Plane DECIDED (it answered a JSON error code, even
-    // on a 503 such as GITHUB_MINT_DISABLED) is a failed dependency the caller
-    // can act on: 424 keeps `cpCode` past the egress sanitizer, which rewrites
-    // every 5xx body. A 5xx with no code (a crash, a proxy page) stays 502.
+    const status = cpRefusalStatus(res.status, cpCode);
     throw new GithubPassError(
-      res.status === 429 ? 429 : res.status >= 500 ? (cpCode ? 424 : 502) : 403,
+      status,
       "GITHUB_MINT_REFUSED",
       `The Control Plane refused the GitHub token${cpCode ? ` (${cpCode})` : ""}${
         typeof body?.error === "string" ? `: ${body.error}` : "."

@@ -211,6 +211,7 @@ export const hubAutomationsRouter = router({
         state: z.record(z.string(), z.unknown()).optional(),
         /** WHY — shown to the reviewer when an agent's edit is proposed. */
         reasoning: z.string().max(2000).optional(),
+        expectedVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -226,6 +227,9 @@ export const hubAutomationsRouter = router({
       const caller = regularAutomationsRouter.createCaller(callerContext);
       return caller.update({
         ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+        ...(input.expectedVersion !== undefined
+          ? { expectedVersion: input.expectedVersion }
+          : {}),
         id: input.id,
         workspaceId: input.workspaceId ?? null,
         name: input.name,

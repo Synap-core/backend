@@ -1,24 +1,12 @@
 /**
  * An automation read as a sentence (When / If / Then) and the edits its
- * Overview makes in place (founder, 18 Dec 2026, decision proposal 010b4e32;
- * plan f051d7d0, option A).
- *
- * The sentence is a VIEW of the stored steps, never a second copy: every word
- * and every edit goes through `@synap-core/types/automations` (`sentenceFit`,
- * `flowToSentenceActions`, `toFlowDefinition(actions, base)`, `toBackendTrigger`,
- * `ruleWhenWords`, `ruleThenWords`, `cronWords`). This file only picks what
- * the page shows and builds the ONE update the governed door takes
- * (`automations.update`).
- *
- * Its Then is the whole graph, read-only, as an outline (`outline`): each
- * condition an "If" with its "Otherwise", each switch one line per case, each
- * followed by its steps one level in, as deep as the graph goes within a cap
- * (`OUTLINE_MAX_DEPTH`, `OUTLINE_MAX_LINES`). Past the cap, or for a step no
- * path from the trigger reaches, the page says so in ONE line with a door to
- * the map, never claims it. A step that starts a process names it, through the
- * shared THEN rule (`ruleThenWords`) fed the names the page read: a stored
- * label ("Run process") never stands in for the name. Only the steps that are
- * one straight line (`then`) are edited in place; a branch never is.
+ * Overview makes in place. The sentence is a VIEW of the stored steps, never
+ * a second copy: every word and edit goes through
+ * `@synap-core/types/automations`; this file only picks what the page shows
+ * and builds the ONE update the governed door takes (`automations.update`).
+ * Then is the whole graph as a read-only outline within a cap; what the
+ * outline cannot show says so in one line with a door to the map. Only the
+ * steps of one straight line are edited in place.
  *
  * Pure: no React, no tRPC.
  */

@@ -22,6 +22,18 @@ describe("shortDescription / runLine", () => {
   });
 });
 
+describe("runLine reads a machine key as words", () => {
+  it("never prints a raw error key", () => {
+    expect(
+      runLine({
+        status: "failed",
+        startedAt: null,
+        errorMessage: "run.step_failed",
+      }).secondary
+    ).toBe("Step failed");
+  });
+});
+
 describe("automationSummary", () => {
   const base = {
     status: "active",

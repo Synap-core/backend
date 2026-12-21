@@ -71,6 +71,7 @@ export const en = {
   "renderer.needsInput":
     "This cell needs something to draw: pick a record or view",
   "renderer.partly": "Showing the default: couldn’t read this kind’s choice.",
+  "renderer.partly.retry": "Try again",
   "renderer.needsKit": "This needs parts this pod doesn’t have.",
   "renderer.refused.mark": "Not drawn",
   "renderer.refused.line": "This can’t run here.",
@@ -147,6 +148,7 @@ export const fr: Catalog<typeof en> = {
     "Cette cellule a besoin de quelque chose à afficher : choisissez une fiche ou une vue",
   "renderer.partly":
     "Affichage par défaut : le choix de ce type n’a pas pu être lu.",
+  "renderer.partly.retry": "Réessayer",
   "renderer.needsKit":
     "Cet élément a besoin de parties que ce pod ne possède pas.",
   "renderer.refused.mark": "Non affiché",

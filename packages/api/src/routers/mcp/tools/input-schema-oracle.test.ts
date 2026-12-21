@@ -130,7 +130,11 @@ const RELEASE_ON_PR =
 const REPLY_WAKES_ASKER =
   "a reply wakes the session that asked (finding 1c64219e, plan ee2121e6 A): SESSION_POST_INTENTS gains `reply`, the default with a `cause`, after the manifest was frozen";
 
+const REPLY_CONVERSES =
+  "a message with a `cause` wakes the session that sent its cause, so two agents can hold a conversation (caps: 3 per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_post_message.properties.cause.description": REPLY_CONVERSES,
   "synap_update_session.properties.reason": RETIRE_REASON,
   "synap_update_session.properties.retireOutput.description": RETIRE_REASON,
   "synap_post_message.properties.intent.enum": REPLY_WAKES_ASKER,

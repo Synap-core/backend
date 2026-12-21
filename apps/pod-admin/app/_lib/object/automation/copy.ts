@@ -34,6 +34,9 @@ export const en = {
   "edit.save": "Save",
   "edit.cancel": "Cancel",
   "edit.removeStep": "Remove this step",
+  "edit.removeConfirm": "Remove “{step}”? The automation stops doing it.",
+  "edit.removeYes": "Yes, remove it",
+  "edit.removeKeep": "Keep it",
   "edit.frequency": "How often",
   "edit.time": "At",
   "edit.days": "On",
@@ -59,8 +62,6 @@ export const en = {
   "runs.tryAgain": "Try again",
   "runs.tally": "{ok} of the latest {n} went through",
   "runs.failedTally": "{failed} of the latest {n} failed",
-  "runs.lastRun": "Last run {when}",
-  "runs.nextRun": "Next run {when}",
   "focus.stopped": "Turned off after failing",
   "focus.stoppedHint": "Fix what made it fail, then turn it back on.",
   "focus.latestFailed": "The latest run failed",
@@ -79,7 +80,11 @@ export const en = {
   "focus.silent": "Quiet for longer than usual",
   "focus.silentHint":
     "No run since {when}. What sets it off may have stopped: check its trigger.",
+  "focus.notRunning": "Turned off",
+  "focus.notRunningHint":
+    "It is {status}: it starts no run until it is turned on.",
   "focus.clear": "Running well",
+  "failures.openFailed": "Open the failed run",
   "focus.neverRan": "It hasn’t run yet",
   "focus.neverRanHint": "It runs the first time its trigger happens.",
   "failures.label": "Latest failures",
@@ -113,6 +118,10 @@ export const fr: Catalog<typeof en> = {
   "edit.save": "Enregistrer",
   "edit.cancel": "Annuler",
   "edit.removeStep": "Retirer cette étape",
+  "edit.removeConfirm":
+    "Retirer « {step} » ? L’automatisation cesse de le faire.",
+  "edit.removeYes": "Oui, la retirer",
+  "edit.removeKeep": "La garder",
   "edit.frequency": "À quelle fréquence",
   "edit.time": "À",
   "edit.days": "Le",
@@ -140,8 +149,6 @@ export const fr: Catalog<typeof en> = {
   "runs.tryAgain": "Réessayer",
   "runs.tally": "{ok} des {n} dernières ont abouti",
   "runs.failedTally": "{failed} des {n} dernières ont échoué",
-  "runs.lastRun": "Dernière exécution {when}",
-  "runs.nextRun": "Prochaine exécution {when}",
   "focus.stopped": "Arrêtée après des échecs",
   "focus.stoppedHint": "Corrigez ce qui l’a fait échouer, puis réactivez-la.",
   "focus.latestFailed": "La dernière exécution a échoué",
@@ -161,7 +168,11 @@ export const fr: Catalog<typeof en> = {
   "focus.silent": "Silencieuse plus longtemps que d’habitude",
   "focus.silentHint":
     "Aucune exécution depuis {when}. Ce qui la déclenche s’est peut-être arrêté : vérifiez son déclencheur.",
+  "focus.notRunning": "Désactivée",
+  "focus.notRunningHint":
+    "Elle est {status} : elle ne lance aucune exécution tant qu’elle n’est pas réactivée.",
   "focus.clear": "Tout va bien",
+  "failures.openFailed": "Ouvrir l’exécution échouée",
   "focus.neverRan": "Elle ne s’est pas encore exécutée",
   "focus.neverRanHint":
     "Elle s’exécute la première fois que son déclencheur se produit.",

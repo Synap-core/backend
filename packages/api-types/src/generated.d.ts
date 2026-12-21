@@ -29747,6 +29747,13 @@ export interface SessionRunner {
 	 */
 	verdictReason?: string | null;
 	/**
+	 * Why the run cannot run (0557): a HELD code of the one cannot-run
+	 * vocabulary (`CANNOT_RUN_REASONS`), from its end report or the pod's
+	 * refusal of its GitHub pass. `null` = none known; absent on a row not
+	 * built by the loader.
+	 */
+	reasonCode?: string | null;
+	/**
 	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
 	 * claim order; `null` = not a worker's run. Absent on a row not built by
 	 * the loader.
@@ -29838,6 +29845,13 @@ export interface HolderRunner {
 	 * one-line reason, as it wrote it. `null` = it said none, or no verdict.
 	 */
 	verdictReason: string | null;
+	/**
+	 * Why it cannot run (0557): a HELD code of the one cannot-run vocabulary
+	 * (`CANNOT_RUN_REASONS`), from its end report or the pod's refusal of its
+	 * GitHub pass; a surface reads its line and door there. `null` = none
+	 * known, or the run was replaced.
+	 */
+	reasonCode: string | null;
 	/**
 	 * This run TOOK OVER from an earlier run of the session that was replaced
 	 * by its claim (0510, the run fence): its own epoch, and where the replaced
@@ -41671,9 +41685,17 @@ export interface Signal {
 	 * session was handed to that nobody runs (`listSessionsNobodyRuns`), so a
 	 * card names it and offers the fix of why it cannot start (pod admin reads
 	 * that reason off the roster by this id). Absent on every other row.
+	 * `cannotRun` (0557): its newest run said, or the pod recorded, a HELD code
+	 * of the one cannot-run vocabulary (`CANNOT_RUN_REASONS`): the row's `why`
+	 * is that code's line, and `door` the key of what clears it (a surface maps
+	 * it to its own page). Absent = no such reason known.
 	 */
 	notRunningAgent?: {
 		agentUserId: string;
+		cannotRun?: {
+			code: string;
+			door: string;
+		};
 		name: string | null;
 	};
 	/**
@@ -41978,10 +42000,15 @@ export interface PermissionSessionSignalInput {
 	goal: string | null;
 	/** Its most urgent live runner word: `needs_permission` or `needs_answer`; `null` = nobody runs its agent. */
 	runnerState: LiveRunnerState | null;
-	/** Nobody runs the agent it was handed to (0497): that agent. */
+	/**
+	 * Nobody runs the agent it was handed to (0497): that agent, and the held
+	 * cannot-run code its newest run carries (0557, `cannotRunOfLastRun`).
+	 */
 	notRunning?: {
 		agentName: string | null;
 		agentUserId: string;
+		/** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
+		cannotRun?: string;
 	};
 	/**
 	 * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
@@ -46851,6 +46878,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				description?: string | undefined;
+				expectedVersion?: number | undefined;
 				flowDefinition?: {
 					edges: Record<string, unknown>[];
 					nodes: Record<string, unknown>[];
@@ -68603,10 +68631,53 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				grant: AgentGithubPushGrant | null;
 			};
 		}>;
+		codeHostConnections: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				connected: boolean;
+				connections: {
+					account: {
+						login: string;
+						type: string;
+					};
+					connectedAs: string;
+					host: string;
+					installationId: string;
+					provider: string;
+					repositories?: {
+						names: string[];
+						selection: "all" | "selected";
+						truncated: boolean;
+					} | {
+						error: string;
+					} | undefined;
+					verifiedAs: string;
+					verifiedAt: string;
+				}[];
+			};
+		}>;
+		connectCodeHost: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				authorizeUrl: string;
+				expiresAt: string;
+			};
+		}>;
 		consoleView: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
 			output: ConsoleView;
+		}>;
+		disconnectCodeHost: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				installationId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				removed: number;
+			};
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;

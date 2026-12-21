@@ -140,6 +140,29 @@ describe("the sentence, edited in place", () => {
     expect(doors.filter((l) => l?.startsWith("Change: "))).toHaveLength(3);
   });
 
+  it("the outline is a list, one item per line", () => {
+    draw(PR_MOVES, false);
+    const list = host.querySelector("ul[role=list]");
+    expect(list).not.toBeNull();
+    expect(list!.querySelectorAll(":scope > li").length).toBeGreaterThan(1);
+  });
+
+  it("Remove this step asks first and saves nothing until confirmed", async () => {
+    h.update.mockResolvedValue({ status: "updated" });
+    draw(DAILY_DIGEST, true);
+    await press(byLabel("Change: Create a report"));
+    const remove = byText("Remove this step");
+    expect(remove).toBeDefined();
+    await press(remove);
+    expect(h.update).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("The automation stops doing it.");
+    await press(byText("Keep it"));
+    expect(h.update).not.toHaveBeenCalled();
+    await press(byText("Remove this step"));
+    await press(byText("Yes, remove it"));
+    expect(h.update).toHaveBeenCalledTimes(1);
+  });
+
   it("offers no change where the person may not edit (the receiver card)", () => {
     draw(DAILY_DIGEST, false);
     expect(buttons()).toHaveLength(0);

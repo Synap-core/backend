@@ -46,6 +46,13 @@
  * a run born on a session already handed hands nothing new), a fact about
  * the run, not about the hand.
  *
+ * WHY IT CANNOT RUN (0557): the named agent's newest run on the session
+ * carries a HELD cannot-run code (`session_runners.reason_code`, from its
+ * end report or the pod's refusal of its GitHub pass) and was not replaced:
+ * the row names that code ({@link cannotRunOfLastRun}), so Needs-you says the
+ * vocabulary's line and its door instead of "Agent not running". A transient
+ * code is never stored; one that reads back anyway names nothing.
+ *
  * The agent's wake is THE wake rule's (`deriveAgentWake`, read through the
  * hand-off roster's derivation, `readAgentWakes`); nothing here re-derives
  * it. Only the candidates' handed agents are read, for the person whose
@@ -73,6 +80,10 @@ import {
 } from "@synap/database";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
 import type { AgentWake } from "@synap-core/types/agents";
+import {
+  heldCannotRunCode,
+  type CannotRunCode,
+} from "@synap-core/types/vocabulary";
 import { WAKE_LEASE_MS } from "../computer-waker.js";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
@@ -182,6 +193,18 @@ export function finishedSinceHanded(
   return at;
 }
 
+/**
+ * Why the named agent's newest run on the session cannot run (0557): its
+ * held cannot-run code, when that run was not replaced (`fenced`). null =
+ * none known, a transient or unknown code, or a replaced run. Pure.
+ */
+export function cannotRunOfLastRun(
+  lastRun: { reasonCode?: unknown; fenced?: unknown } | null
+): CannotRunCode | null {
+  if (!lastRun || lastRun.fenced === true) return null;
+  return heldCannotRunCode(lastRun.reasonCode);
+}
+
 /** One session nobody runs, as the needs-you row and the holder read it. */
 export interface NobodyRunningSession {
   id: string;
@@ -194,6 +217,8 @@ export interface NobodyRunningSession {
   agentName: string | null;
   /** Since when it waits on the person. */
   since: Date;
+  /** Why its agent's newest run cannot run (0557, {@link cannotRunOfLastRun}); null = not known. */
+  cannotRun: CannotRunCode | null;
 }
 
 /**
@@ -358,6 +383,7 @@ export async function listSessionsNobodyRuns(q: {
       'state', last_sr.state,
       'verdict', last_sr.verdict,
       'fenced', last_sr.fenced_at IS NOT NULL,
+      'reasonCode', last_sr.reason_code,
       'at', ${lastWord})
     FROM session_runners last_sr
     WHERE last_sr.session_id = ${outer(focusSessions.id)}
@@ -411,8 +437,13 @@ export async function listSessionsNobodyRuns(q: {
       agentName: a.name,
     };
     const done = finishedSinceHanded(r.lastRun, handed);
-    if (done) finished.push({ ...row, since: done });
-    else sessions.push({ ...row, since });
+    if (done) finished.push({ ...row, since: done, cannotRun: null });
+    else
+      sessions.push({
+        ...row,
+        since,
+        cannotRun: cannotRunOfLastRun(r.lastRun),
+      });
   }
   return { sessions, finished, truncated: truncatedScan };
 }
