@@ -22,6 +22,7 @@
  */
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import {
   Button,
@@ -91,6 +92,7 @@ import {
 } from "./source-page-model";
 import { SourceRulesPanel } from "./source-rules-panel";
 import { SourceTrailPanel } from "./source-trail-panel";
+import { DisconnectModal } from "./disconnect-connection";
 import { useConnectionFacts } from "./use-source-name";
 
 const FEED_PAGE = 30;
@@ -165,11 +167,47 @@ export function SourcePage({ connectionId }: { connectionId: string }) {
           >
             {t("notYours.back")}
           </Link>
+          <RemoveOrphan connectionId={connectionId} />
         </ObjectPage>
       </PageShell>
     );
   }
   return <SourceBody connectionId={connectionId} rows={rows} crumbs={crumbs} />;
+}
+
+/**
+ * A connection whose tool was removed brings nothing in, so it has no rows and
+ * no page of its own: its owner (a pod admin reads it) can still remove it
+ * from here.
+ */
+function RemoveOrphan({ connectionId }: { connectionId: string }) {
+  const t = useT(SOURCE_CATALOGS);
+  const router = useRouter();
+  const facts = useConnectionFacts().factsOf(connectionId);
+  const [open, setOpen] = useState(false);
+  if (!facts?.orphan || !facts.ownedByCaller) return null;
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="flat"
+        color="danger"
+        radius="md"
+        className="self-start"
+        onPress={() => setOpen(true)}
+      >
+        {t("disconnect.orphanItem")}
+      </Button>
+      <DisconnectModal
+        brokerConnectionId={facts.connectionId}
+        name={facts.sourceName}
+        orphan
+        isOpen={open}
+        onClose={() => setOpen(false)}
+        onDone={() => router.push(navHref("sources"))}
+      />
+    </>
+  );
 }
 
 function SourceBody({
@@ -194,6 +232,8 @@ function SourceBody({
   });
   const syncNow = trpc.connectors.syncNow.useMutation();
   const utils = trpc.useUtils();
+  const router = useRouter();
+  const [disconnecting, setDisconnecting] = useState(false);
 
   const kinds = useMemo(() => [...new Set(rows.map((r) => r.kind))], [rows]);
   const [picked, setPicked] = useState<string | null>(null);
@@ -362,6 +402,18 @@ function SourceBody({
                         </DropdownItem>,
                       ]
                     : []),
+                  ...(connection?.ownedByCaller
+                    ? [
+                        <DropdownItem
+                          key="disconnect"
+                          className="text-danger"
+                          color="danger"
+                          onPress={() => setDisconnecting(true)}
+                        >
+                          {t("disconnect.item")}
+                        </DropdownItem>,
+                      ]
+                    : []),
                 ]}
               </DropdownMenu>
             </Dropdown>
@@ -371,6 +423,16 @@ function SourceBody({
         rail={rail}
         railLabel={name}
       >
+        {connection?.ownedByCaller && (
+          <DisconnectModal
+            brokerConnectionId={connection.connectionId}
+            name={name}
+            orphan={connection.orphan}
+            isOpen={disconnecting}
+            onClose={() => setDisconnecting(false)}
+            onDone={() => router.push(navHref("sources"))}
+          />
+        )}
         {state.failure?.detail && (
           <FailureDetails detail={state.failure.detail} />
         )}
