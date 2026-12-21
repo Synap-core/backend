@@ -19,9 +19,11 @@
  *    index query (rules out "filtered after the floor, a short page") and
  *    the finds, which cannot apply it, are `skipped` (rules out "unfiltered
  *    rows"); a `-word` goes to the index and lifts no row (rules out "the
- *    excluded word scored as wanted"); a quoted phrase is one phrase, never
- *    kind words; an all-negative query searches nothing (rules out "the
- *    whole index minus a word").
+ *    excluded word scored as wanted"), and the finds still answer without
+ *    the rows that carry it (rules out "a `-word` hides the playbooks,
+ *    sessions and goals"); a quoted phrase is one phrase, never kind words,
+ *    and the finds read it as their words; an all-negative query searches
+ *    nothing (rules out "the whole index minus a word").
  */
 import { describe, expect, it } from "vitest";
 import type { Principal } from "../../access/door.js";
@@ -499,8 +501,30 @@ describe("the grammar: filters, phrases, exclusions (lane C2)", () => {
     expect(a.rows.map((r) => r.id)).toEqual(["t1"]);
   });
 
-  it("a -word goes to the index as typed and lifts no row; the finds are skipped", async () => {
+  it("a -word goes to the index as typed and lifts no row; the finds still answer, without the rows carrying it", async () => {
+    const goal = (id: string, title: string) => ({
+      kind: "goal",
+      id,
+      title,
+      why: null,
+      workspaceId: null,
+      score: 3,
+      confidence: 1,
+      termCoverage: { hit: 1, of: 1 },
+    });
     const { d, calls } = deps({
+      find: async () =>
+        ({
+          ok: true,
+          result: {
+            goals: {
+              matches: [
+                goal("g1", "Pricing review"),
+                goal("g2", "Pricing principles"),
+              ],
+            },
+          },
+        }) as never,
       index: async () => ({
         results: [
           hit("p1", "entities", "Pricing", 20),
@@ -517,9 +541,12 @@ describe("the grammar: filters, phrases, exclusions (lane C2)", () => {
     );
     expect(calls.index[0]).toMatchObject({ query: "pricing -principles" });
     // "Pricing" is scored on the wanted word only (it passes, however low the
-    // index ranked it); "Principles" matches only the excluded word.
-    expect(a.rows.map((r) => r.id)).toEqual(["p1"]);
-    expect(calls.find).toHaveLength(0);
+    // index ranked it); "Principles" matches only the excluded word. The
+    // finds are asked the wanted word; their row carrying the excluded word
+    // is dropped.
+    expect(a.rows.map((r) => r.id).sort()).toEqual(["g1", "p1"]);
+    expect((calls.find[0] as { intent: string }).intent).toBe("pricing");
+    expect(a.sources.find((s) => s.source === "find")?.state).toBe("ok");
     expect(a.understood.exclude).toEqual(["principles"]);
   });
 
@@ -562,7 +589,11 @@ describe("the grammar: filters, phrases, exclusions (lane C2)", () => {
       kinds: [],
       phrases: ["task force"],
     });
-    expect(calls.find).toHaveLength(0);
+    // The finds still answer, reading the phrase as its words.
+    expect((calls.find[0] as { intent: string }).intent).toBe(
+      "acme task force"
+    );
+    expect(a.sources.find((s) => s.source === "find")?.state).toBe("ok");
   });
 
   it("a scope prefix narrows the collections and leaves the words", async () => {

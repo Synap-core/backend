@@ -26,8 +26,10 @@
  *    query (`buildFilter`), before the database floor, so a page stays full;
  *    only the collections whose index holds the field are read (today
  *    `entities`, derived from the collection schemas). The database finds
- *    cannot apply them, nor phrases or exclusions: such a query does not ask
- *    them and says so (`find` is `skipped`), never unfiltered rows;
+ *    cannot apply them, nor a scope prefix: such a query does not ask them
+ *    and says so (`find` is `skipped`), never unfiltered rows. The finds DO
+ *    read phrases (as their words) and exclusions (their rows whose title
+ *    carries an excluded word are dropped);
  *  - PHRASES and `-` EXCLUSIONS go to the index in `q` as typed (`"road
  *    map"`, `-draft`, `-"old plan"`; Typesense 0.25.2 reads both, probe
  *    789bf465); a row is scored on the WANTED words only (`wantedWords`);
@@ -505,12 +507,24 @@ export async function paletteSearch(
     const kept = await deps.floor(principal, res.results, input.scope);
     return { rows: indexRows(kept, terms, browse), status };
   };
+  // The finds cannot leave out an excluded word: a row whose title carries
+  // one (a whole word, or a phrase's words in a row) is dropped here.
+  const excluded = parsed.exclude
+    .map((e) => searchWords(e).join(" "))
+    .filter(Boolean);
+  const carriesExcluded = (title: string) => {
+    const words = ` ${searchWords(title).join(" ")} `;
+    return excluded.some((x) => words.includes(` ${x} `));
+  };
   const runFind = async (): Promise<{
     rows: PaletteRow[];
     status: PaletteSourceStatus;
   }> => {
     const found = await deps.find({
-      intent: parsed.rest,
+      // A phrase is searched as its words (the finds' substring match already
+      // reads them together); an excluded word is not asked, its rows are
+      // dropped below.
+      intent: [parsed.rest, ...parsed.phrases].filter(Boolean).join(" "),
       workspaceId,
       userId: principal.userId,
       ...(principal.agentUserId ? { agentUserId: principal.agentUserId } : {}),
@@ -540,6 +554,7 @@ export async function paletteSearch(
         continue;
       }
       for (const m of block.matches) {
+        if (carriesExcluded(m.title)) continue;
         const coverage =
           m.termCoverage.of > 0 ? m.termCoverage.hit / m.termCoverage.of : 0;
         rows.push({
@@ -577,8 +592,9 @@ export async function paletteSearch(
     return { rows, status };
   };
 
-  // The finds read plain words only: a filter, a phrase, an exclusion or a
-  // scope they cannot apply skips them (said in `sources`), never unfiltered.
+  // The finds read words and phrases, and their rows lose an excluded word
+  // (above). A filter or a scope they cannot apply skips them (said in
+  // `sources`), never unfiltered rows.
   const skipFind =
     browse ||
     nothingToSearch ||
@@ -586,9 +602,7 @@ export async function paletteSearch(
     parsed.kinds.length > 0 ||
     parsed.viewTypes.length > 0 ||
     parsed.scope !== null ||
-    filtered.length > 0 ||
-    parsed.phrases.length > 0 ||
-    parsed.exclude.length > 0;
+    filtered.length > 0;
   const skipped = (source: "index" | "find") =>
     Promise.resolve({
       rows: [] as PaletteRow[],
