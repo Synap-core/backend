@@ -14,10 +14,14 @@
  *   2. TIE: the two ops that name an object by id are tied to THIS room, and
  *      the row must pass the grant's own read clause (`grantReadPredicate`):
  *        proposals.get  a request filed from this channel
- *                       (`proposals.thread_id`);
+ *                       (`proposals.thread_id`), or by this room's session
+ *                       (`proposals.session_id` = a `focus_sessions` row whose
+ *                       `channel_id` is the room);
  *        sessions.ask   a session of this channel (`focus_sessions.
- *                       channel_id`), or one a message of this channel asks
- *                       through a `:::synap-ask{sessionId=...}` card.
+ *                       channel_id`), or one an AGENT-authored, non-ephemeral
+ *                       message of this channel asks through a
+ *                       `:::synap-ask{sessionId=...}` card (a person's post
+ *                       of a card ties nothing).
  *      Any other id is 404, told apart from nothing.
  *
  * The tie runs for EVERY room caller, a person included: a room reads its one
@@ -35,8 +39,10 @@ import {
   drizzleSql,
   eq,
   focusSessions,
+  inArray,
   isNull,
   messages,
+  or,
   proposals,
 } from "@synap/database";
 import type { KeyGrant } from "@synap/database";
@@ -121,7 +127,16 @@ async function proposalTiedToRoom(
     .where(
       and(
         eq(proposals.id, proposalId),
-        eq(proposals.threadId, channelId),
+        or(
+          eq(proposals.threadId, channelId),
+          inArray(
+            proposals.sessionId,
+            db
+              .select({ id: focusSessions.id })
+              .from(focusSessions)
+              .where(eq(focusSessions.channelId, channelId))
+          )
+        ),
         grantReadPredicate(proposals)
       )
     )
@@ -161,6 +176,8 @@ async function sessionTiedToRoom(
           SELECT 1 FROM ${messages}
           WHERE ${messages.channelId} = ${channelId}
             AND ${isNull(messages.deletedAt)}
+            AND ${messages.authorType} = 'ai_agent'
+            AND ${messages.ephemeral} = false
             AND ${messages.content} ~ ${`:::synap-ask\\{[^}]*sessionId=["']?${sessionId}`}
         )`
       )

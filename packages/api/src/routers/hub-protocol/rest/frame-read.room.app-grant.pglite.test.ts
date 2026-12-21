@@ -32,7 +32,12 @@
  *  - the space's people leaking into `@` through `chat.mentionables` for a key
  *    bounded by a grant (the roster alone);
  *  - the full key (`*`) losing its cell reads (regression), and the tie being
- *    skipped for a caller with no grant (a room reads its one conversation).
+ *    skipped for a caller with no grant (a room reads its one conversation);
+ *  - the review round (21 Dec 2026): a member's email in `chat.members` /
+ *    `chat.mentionables`, the session holder and runners in `sessions.room`,
+ *    an out-of-grant sub-thread in `includeBranches`, a session tied by a
+ *    PERSON's post of an ask card, and the room-only refusal living in the
+ *    frame service (the published page calls `frameRead` directly).
  */
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Hono } from "hono";
@@ -131,6 +136,12 @@ const S_ROOM = randomUUID(); // the session of C_A (its channel_id)
 const S_EMBEDDED = randomUUID(); // a session of A asked by a card in a C_A message
 const S_A_OTHER = randomUUID(); // a session of A, tied to nothing of this room
 const S_B = randomUUID(); // a session of B
+const S_CHILD = randomUUID(); // a session spawned from S_ROOM (a child of the room)
+const S_ASKED_BY_PERSON = randomUUID(); // asked by a card a PERSON posted in C_A
+const C_BRANCH_A = randomUUID(); // a sub-thread of C_A in space A
+const C_BRANCH_B = randomUUID(); // a sub-thread of C_A in space B (out of grant)
+const CELL = "room-fence-cell"; // a real cell of space A declaring entities.list
+const P_BY_SESSION = randomUUID(); // a request of A filed by S_ROOM, no thread
 const P_ROOM = randomUUID(); // a request of A filed from C_A
 const P_A_OTHER_THREAD = randomUUID(); // a request of A filed from C_A2
 const P_B = randomUUID(); // a request of B, no thread
@@ -150,6 +161,8 @@ const KEYS = {
     workspaceIds: [WS_A] as string[] | null,
   },
   KF: { id: randomUUID(), permissions: ["*"], workspaceIds: null },
+  // No grant row at all: a caller the fence does not bound.
+  KN: { id: randomUUID(), permissions: null, workspaceIds: null },
 } as const;
 type KeyName = keyof typeof KEYS;
 
@@ -181,19 +194,35 @@ async function session(o: {
   );
 }
 
-async function proposal(id: string, ws: string, threadId: string | null) {
+async function proposal(
+  id: string,
+  ws: string,
+  threadId: string | null,
+  sessionId: string | null = null
+) {
   await q(
-    `insert into proposals (id, created_by, workspace_id, thread_id, proposal_type, target_type, target_id, data, status, created_at, updated_at)
-     values ($1,$2,$3,$4,'create','entity',null,$5::jsonb,'pending',now(),now())`,
-    [id, OWNER, ws, threadId, JSON.stringify({ profileSlug: "note" })]
+    `insert into proposals (id, created_by, workspace_id, thread_id, session_id, proposal_type, target_type, target_id, data, status, created_at, updated_at)
+     values ($1,$2,$3,$4,$6,'create','entity',null,$5::jsonb,'pending',now(),now())`,
+    [
+      id,
+      OWNER,
+      ws,
+      threadId,
+      JSON.stringify({ profileSlug: "note" }),
+      sessionId,
+    ]
   );
 }
 
-async function message(channelId: string, content: string) {
+async function message(
+  channelId: string,
+  content: string,
+  authorType: "human" | "ai_agent" = "human"
+) {
   await q(
-    `insert into messages (id, channel_id, role, content, user_id, "timestamp", hash)
-     values (gen_random_uuid(), $1, 'user', $2, $3, now(), $4)`,
-    [channelId, content, OWNER, randomUUID()]
+    `insert into messages (id, channel_id, role, content, user_id, author_type, "timestamp", hash)
+     values (gen_random_uuid(), $1, 'user', $2, $3, $5, now(), $4)`,
+    [channelId, content, OWNER, randomUUID(), authorType]
   );
 }
 
@@ -251,19 +280,52 @@ beforeAll(async () => {
     [C_A, OWNER]
   );
   await message(C_A, "Hello room");
+  // An ask card tied by who wrote it: the AGENT's ties a session, a PERSON's
+  // post of the same card ties nothing.
   await message(
     C_A,
-    `Please answer :::synap-ask{sessionId="${S_EMBEDDED}" slot="${SLOT}"}\n:::`
+    `Please answer :::synap-ask{sessionId="${S_EMBEDDED}" slot="${SLOT}"}\n:::`,
+    "ai_agent"
+  );
+  await message(
+    C_A,
+    `Look :::synap-ask{sessionId="${S_ASKED_BY_PERSON}" slot="${SLOT}"}\n:::`,
+    "human"
   );
   await session({ id: S_ROOM, ws: WS_A, channelId: C_A, slot: true });
   await session({ id: S_EMBEDDED, ws: WS_A, slot: true });
   await session({ id: S_A_OTHER, ws: WS_A, channelId: C_A2, slot: true });
   await session({ id: S_B, ws: WS_B, slot: true });
+  await session({ id: S_ASKED_BY_PERSON, ws: WS_A, slot: true });
+  await session({ id: S_CHILD, ws: WS_A });
+  await q(
+    `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, state, created_at)
+     values (gen_random_uuid(), $3, 'session', $1, 'session', $2, 'spawned_from', '{}'::jsonb, 'active', now())`,
+    [S_CHILD, S_ROOM, WS_A]
+  );
+  await q(
+    `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title, parent_channel_id)
+     values ($1,$3,$4,'group','workspace','active','Branch A',$5),
+            ($2,$3,$6,'group','workspace','active','Branch B',$5)`,
+    [C_BRANCH_A, C_BRANCH_B, OWNER, WS_A, C_A, WS_B]
+  );
+  await q(
+    `insert into renderer_bundles (slug, version, set_sha256, react_version, source, installed_by)
+     values ('synap-renderers','1.0.0','a','19','synap',$1)`,
+    [OWNER]
+  );
+  await q(
+    `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, content_kind, is_active, reads, trust_level)
+     values ($1, $2, 'Room fence cell', 'frame', 'export default () => null', 'widget', true, $3::jsonb, 'installed')`,
+    [CELL, WS_A, JSON.stringify([{ op: "entities.list", workspaceId: WS_A }])]
+  );
   await proposal(P_ROOM, WS_A, C_A);
   await proposal(P_A_OTHER_THREAD, WS_A, C_A2);
   await proposal(P_B, WS_B, null);
   await proposal(P_B_ON_ROOM, WS_B, C_A);
+  await proposal(P_BY_SESSION, WS_A, null, S_ROOM);
   for (const k of Object.values(KEYS)) {
+    if (!k.permissions) continue;
     await q(
       `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, workspace_ids, created_by)
        values ($1,$2,$3,$4,$5::text[],$6::uuid[],$4)`,
@@ -375,7 +437,28 @@ describe("a pod app's room on channel.read, bounded by the room", () => {
     }
   });
 
-  it("K1 on a cell, a page or a board: refused FIRST, naming what would open it, nothing logged", async () => {
+  it("K1 on a REAL cell of space A declaring entities.list for A: refused FIRST (room only), nothing logged; the full key reads the same cell", async () => {
+    const before = await logCount();
+    const refused = await frame(
+      "K1",
+      { kind: "cell", typeKey: CELL },
+      "entities.list",
+      { workspaceId: WS_A }
+    );
+    expect(refused.status, refused.text).toBe(403);
+    expect(refused.body.code).toBe("FRAME_ROOM_ONLY");
+    expect(await logCount()).toBe(before);
+    // Reachability: without the refusal this read is one the pod answers.
+    const full = await frame(
+      "KF",
+      { kind: "cell", typeKey: CELL },
+      "entities.list",
+      { workspaceId: WS_A }
+    );
+    expect(full.status, full.text).toBe(200);
+  });
+
+  it("K1 on a cell, a page or a board: refused FIRST, naming only what the key lacks, nothing logged", async () => {
     const before = await logCount();
     for (const surface of [
       { kind: "cell", typeKey: "anything" },
@@ -386,9 +469,13 @@ describe("a pod app's room on channel.read, bounded by the room", () => {
       const r = await frame("K1", surface, "entities.list", {});
       expect(r.status, r.text).toBe(403);
       expect(r.body.code).toBe("FRAME_ROOM_ONLY");
+      // `missing` is what K1 lacks of the ten: it holds channel, proposal and
+      // session, so those are never listed.
       expect(r.body.missing).toEqual(
-        expect.arrayContaining(["entity.read", "channel.read"])
+        expect.arrayContaining(["entity.read", "document.read", "view.read"])
       );
+      for (const held of ["channel.read", "proposal.read", "session.read"])
+        expect(r.body.missing).not.toContain(held);
     }
     expect(await logCount()).toBe(before);
   });
@@ -483,5 +570,122 @@ describe("a pod app's room on channel.read, bounded by the room", () => {
       slot: SLOT,
     });
     expect(elsewhere.status, elsewhere.text).toBe(404);
+  });
+
+  it("a request filed by this room's SESSION (proposals.session_id) is tied; K1 reads it, a bare request of the same space is not", async () => {
+    const ok = await frame("K1", room(), "proposals.get", { id: P_BY_SESSION });
+    expect(ok.status, ok.text).toBe(200);
+    const none = await frame("K1", room(), "proposals.get", {
+      id: P_A_OTHER_THREAD,
+    });
+    expect(none.status, none.text).toBe(404);
+  });
+
+  it("an ask card tied by an AGENT's message ties its session; the same card posted by a PERSON ties nothing", async () => {
+    const agent = await frame("K1", room(), "sessions.ask", {
+      id: S_EMBEDDED,
+      slot: SLOT,
+    });
+    expect(agent.status, agent.text).toBe(200);
+    for (const key of ["K1", "KF"] as const) {
+      const person = await frame(key, room(), "sessions.ask", {
+        id: S_ASKED_BY_PERSON,
+        slot: SLOT,
+      });
+      expect(person.status, `${key}: ${person.text}`).toBe(404);
+    }
+  });
+
+  it("a true no-grant caller (no grant row) keeps the tie: a room reads its one conversation", async () => {
+    const other = await frame("KN", room(), "proposals.get", {
+      id: P_A_OTHER_THREAD,
+    });
+    expect(other.status, other.text).toBe(404);
+    const elsewhere = await frame("KN", room(), "sessions.ask", {
+      id: S_A_OTHER,
+      slot: SLOT,
+    });
+    expect(elsewhere.status, elsewhere.text).toBe(404);
+    const own = await frame("KN", room(), "proposals.get", { id: P_ROOM });
+    expect(own.status, own.text).toBe(200);
+  });
+
+  it("no member's email reaches a key bounded by a grant (chat.members, chat.mentionables); the whole floor still reads it", async () => {
+    const keysOf = (v: unknown, out: string[] = []): string[] => {
+      if (Array.isArray(v)) v.forEach((x) => keysOf(x, out));
+      else if (v && typeof v === "object")
+        for (const [k, x] of Object.entries(v)) {
+          out.push(k);
+          keysOf(x, out);
+        }
+      return out;
+    };
+    for (const op of ["chat.members", "chat.mentionables"]) {
+      const r = await frame("K1", room(), op, { channelId: C_A });
+      expect(r.status, `${op}: ${r.text}`).toBe(200);
+      expect(keysOf(r.body), op).not.toContain("email");
+      expect(r.text, op).not.toContain("example.test");
+    }
+    const whole = await frame("KF", room(), "chat.members", {
+      channelId: C_A,
+    });
+    expect(whole.status, whole.text).toBe(200);
+    expect(whole.text).toContain("owner@example.test");
+  });
+
+  it("sessions.room for a key without agent.read: the child is listed, its holder and runners are absent", async () => {
+    const r = await frame("K1", room(), "sessions.room", { channelId: C_A });
+    expect(r.status, r.text).toBe(200);
+    // Non-vacuity: the spawned child is there to be stripped.
+    expect(r.text).toContain(S_CHILD);
+    expect(r.text).not.toContain('"holder"');
+    expect(r.text).not.toContain('"runners"');
+  });
+
+  it("includeBranches: a sub-thread of another space is never listed to a key bounded by a grant; the full key lists both", async () => {
+    const bounded = await frame("K1", room(), "chat.channel", {
+      channelId: C_A,
+      includeBranches: true,
+    });
+    expect(bounded.status, bounded.text).toBe(200);
+    expect(bounded.text).toContain(C_BRANCH_A);
+    expect(bounded.text).not.toContain(C_BRANCH_B);
+    const whole = await frame("KF", room(), "chat.channel", {
+      channelId: C_A,
+      includeBranches: true,
+    });
+    expect(whole.text).toContain(C_BRANCH_A);
+    expect(whole.text).toContain(C_BRANCH_B);
+  });
+
+  it("the room-only refusal is the REST door's, not frameRead's: a page read in process under an agent's ['entity.read'] grant is not refused as room-only", async () => {
+    // The published page calls `frameRead` itself on a document surface with
+    // an agent key's grant. A missing page is 404 (the read went on to load
+    // it); a refusal placed in `frameRead` would answer FRAME_ROOM_ONLY.
+    const { frameRead, FrameReadError } =
+      await import("../../../services/surfaces/frame-read.js");
+    const { grantOfScope, runWithGrant } = await import("@synap/database");
+    const grant = grantOfScope({
+      permissions: ["entity.read"],
+      workspaceIds: null,
+    } as never);
+    let caught: unknown;
+    try {
+      await runWithGrant(grant, () =>
+        frameRead(
+          { userId: OWNER, agentUserId: AGENT, keyWorkspaceId: null } as never,
+          {
+            surface: { kind: "document", id: randomUUID() },
+            op: "entities.list",
+            params: {},
+          }
+        )
+      );
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(FrameReadError);
+    expect((caught as { code: string }).code).not.toBe("FRAME_ROOM_ONLY");
+    expect((caught as { status: number }).status).toBe(404);
   });
 });
