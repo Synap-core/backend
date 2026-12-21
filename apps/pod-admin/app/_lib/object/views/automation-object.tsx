@@ -297,7 +297,7 @@ export function AutomationObject({
                   objectId: id,
                 }}
                 workspaceId={rule.workspaceId ?? null}
-                title={rule.name}
+                title={headerName}
                 hostSelects={stepPanel}
                 fallback={
                   <div className="flex flex-col gap-4">
