@@ -22,7 +22,6 @@
 
 import { randomUUID } from "node:crypto";
 import { createLogger } from "@synap-core/core";
-import type { PullRequestEvent } from "@synap-core/types";
 import { DAY_MS } from "@synap-core/types/time";
 import {
   and,
@@ -62,18 +61,18 @@ export interface ProposeAssertedInput extends SweepInput {
 /** The sentence a proposal carries: it names the unverified source. */
 function sentence(
   kind: "merged" | "closed",
-  event: PullRequestEvent,
+  event: SweepInput["event"],
   slotKey: string
 ): { summary: string; reasoning: string } {
-  const pr = `${event.repo}#${event.number}`;
+  const what = `${event.repo}#${event.number}`;
   return kind === "merged"
     ? {
-        summary: `Unverified source says ${pr} merged: mark "${slotKey}" done?`,
-        reasoning: `A source that holds only a shared secret reported that ${pr} merged. The pod recorded it but did not act on it. Approve if it is true.`,
+        summary: `Unverified source says ${what} merged: mark "${slotKey}" done?`,
+        reasoning: `A source that holds only a shared secret reported that ${what} merged. The pod recorded it but did not act on it. Approve if it is true.`,
       }
     : {
-        summary: `Unverified source says ${pr} closed unmerged: withdraw "${slotKey}"?`,
-        reasoning: `A source that holds only a shared secret reported that ${pr} closed without merging. The pod recorded it but did not act on it. Approve if it is true.`,
+        summary: `Unverified source says ${what} closed unmerged: withdraw "${slotKey}"?`,
+        reasoning: `A source that holds only a shared secret reported that ${what} closed without merging. The pod recorded it but did not act on it. Approve if it is true.`,
       };
 }
 
@@ -103,7 +102,7 @@ async function alreadyProposed(
  * Files the proposals for one unverified PR fact; returns what the sweep
  * would have reported (`proposed`, or the outcome that needs no proposal).
  */
-export async function proposeAssertedPullRequest(
+export async function proposeAssertedFact(
   input: ProposeAssertedInput
 ): Promise<MergeSweepOutcome[]> {
   const { userId, event, kind } = input;
@@ -173,7 +172,7 @@ export async function proposeAssertedPullRequest(
     } catch (err) {
       logger.error(
         { err, sessionId: base.sessionId, slotKey },
-        "unverified PR fact: filing the proposal failed"
+        "unverified fact: filing the proposal failed"
       );
       outcomes.push({
         ...base,

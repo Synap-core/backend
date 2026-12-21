@@ -49,7 +49,7 @@ import {
   sweepMergedPullRequest,
   type MergeSweepOutcome,
 } from "./merge-sweeper.js";
-import { proposeAssertedPullRequest } from "./propose-asserted-pr.js";
+import { proposeAssertedFact } from "./propose-asserted-pr.js";
 import { postSweepNotices } from "./sweep-notice.js";
 
 export type DevLoopRunResult =
@@ -88,7 +88,7 @@ export async function runDevLoopObservation(
   // the payload; a job with no stamp (sent before it existed) is `keyed`.
   const outcomes =
     job.trust === "asserted"
-      ? await proposeAssertedPullRequest({
+      ? await proposeAssertedFact({
           kind: entry.kind,
           userId: job.userId,
           producerAgentUserId: job.producerAgentUserId,

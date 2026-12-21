@@ -109,7 +109,7 @@ vi.mock("../../../lib/event-helpers.js", () => ({
   logEvent: async () => undefined,
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import {
   events,
   focusSessions,
@@ -120,24 +120,12 @@ import {
   OUTCOME_MET_REACTION_ID,
   registerReactionStateSource,
 } from "@synap/jobs/utils/reactions.js";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { runDevLoopObservation } from "../run-observation.js";
 
 const USER = "user-1";
 const AGENT = "agent-ci";
 const URL255 = "https://github.com/Synap-core/backend/pull/255";
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -205,16 +193,22 @@ const proposalsOf = (sessionId: string) =>
   ).then((r) => r.rows);
 
 beforeAll(async () => {
-  await h.client!.exec(ddlFor(focusSessions as unknown as PgTable));
-  await h.client!.exec(ddlFor(lifecycleTransitionOutbox as unknown as PgTable));
-  await h.client!.exec(ddlFor(events as unknown as PgTable));
-  await h.client!.exec(ddlFor(proposals as unknown as PgTable));
+  await h.client!.exec(pgliteTableDdl(focusSessions as unknown as PgTable));
+  await h.client!.exec(
+    pgliteTableDdl(lifecycleTransitionOutbox as unknown as PgTable)
+  );
+  await h.client!.exec(pgliteTableDdl(events as unknown as PgTable));
+  await h.client!.exec(pgliteTableDdl(proposals as unknown as PgTable));
 }, 120_000);
 afterAll(async () => {
   await h.client?.close();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Each test starts with no session and no proposal: a leftover session that
+  // names the same PR would be swept (or proposed) too.
+  await q(`delete from proposals`);
+  await q(`delete from focus_sessions`);
   h.perm.length = 0;
   registerReactionStateSource(
     async () => new Map([[OUTCOME_MET_REACTION_ID, false]])

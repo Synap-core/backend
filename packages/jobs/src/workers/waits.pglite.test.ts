@@ -641,17 +641,19 @@ describe("each ref kind fires its Wait through the effect's door", () => {
     }
 
     it("a fact from a source with only a shared secret (trust asserted) does not fire it; the keyed copy does", async () => {
+      // Its own PR: the facts of the sibling tests stay in the table.
+      const SECRET_ONLY = "pr:synap-core/backend#49";
       const waiter = await session();
-      await deliver(await pause(waiter, { moves: PR }));
+      await deliver(await pause(waiter, { moves: SECRET_ONLY }));
       expect(await drain()).toEqual(["waiting"]);
 
-      const claim = await merged("u1", 47, "asserted");
-      await wakeWaits({ refs: [PR] }, { eventId: claim });
+      const claim = await merged("u1", 49, "asserted");
+      await wakeWaits({ refs: [SECRET_ONLY] }, { eventId: claim });
       expect(await drain()).toEqual(["waiting"]);
       expect(await statusOf(waiter)).toBe("paused");
 
-      const keyed = await merged("u1", 47, "keyed");
-      await wakeWaits({ refs: [PR] }, { eventId: keyed });
+      const keyed = await merged("u1", 49, "keyed");
+      await wakeWaits({ refs: [SECRET_ONLY] }, { eventId: keyed });
       expect(await drain()).toEqual(["fired"]);
       expect(await statusOf(waiter)).toBe("active");
     });
