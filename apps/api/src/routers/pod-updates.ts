@@ -50,44 +50,6 @@ export interface PodUpdatesDeps {
   }): Promise<void>;
 }
 
-/**
- * The ONE writer of the pod's update setting: the owner's `PUT /settings` and
- * the Control Plane's signed door (`POST /api/provision/update-settings`) both
- * land here, so there is no second writer. Stores the full effective setting,
- * then writes the host's setting file from it (explicit: someone just chose).
- * Returns null when the stored setting cannot be read (nothing is written).
- * A failed host-file write never fails the save: the reconcile retries.
- */
-export async function applyPodUpdateSettings(
-  deps: Pick<
-    PodUpdatesDeps,
-    "readSettingsRaw" | "writeSettings" | "writeHostSetting" | "warn"
-  >,
-  patch: Partial<PodUpdateSettings>
-): Promise<{ previous: PodUpdateSettings; next: PodUpdateSettings } | null> {
-  let previous;
-  try {
-    previous = resolvePodUpdateSettings(await deps.readSettingsRaw());
-  } catch {
-    return null;
-  }
-  const next: PodUpdateSettings = {
-    auto: patch.auto ?? previous.auto,
-    channel: patch.channel ?? previous.channel,
-  };
-  await deps.writeSettings(next);
-  // The host follows the stored value, so the file is written from it.
-  try {
-    await deps.writeHostSetting(resolvePodUpdateSettings(next));
-  } catch (err) {
-    deps.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "Pod update setting saved, but the host's setting file could not be written (the reconcile retries within 10 min)"
-    );
-  }
-  return { previous, next };
-}
-
 export function createPodUpdatesRouter(deps: PodUpdatesDeps) {
   const router = new Hono();
   router.use("*", ...deps.authenticate);
@@ -127,9 +89,27 @@ export function createPodUpdatesRouter(deps: PodUpdatesDeps) {
     if (!(await deps.isPodAdmin(userId))) {
       return c.json({ error: "forbidden" }, 403);
     }
-    const applied = await applyPodUpdateSettings(deps, patch);
-    if (!applied) return c.json({ error: "settings_unavailable" }, 503);
-    const { previous, next } = applied;
+    let previous;
+    try {
+      previous = resolvePodUpdateSettings(await deps.readSettingsRaw());
+    } catch {
+      return c.json({ error: "settings_unavailable" }, 503);
+    }
+    const next: PodUpdateSettings = {
+      auto: patch.auto ?? previous.auto,
+      channel: patch.channel ?? previous.channel,
+    };
+    await deps.writeSettings(next);
+    // The host follows the stored value, so the file is written from it
+    // (explicit: the owner just chose). Never fails the save.
+    try {
+      await deps.writeHostSetting(resolvePodUpdateSettings(next));
+    } catch (err) {
+      deps.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Pod update setting saved, but the host's setting file could not be written (the reconcile retries within 10 min)"
+      );
+    }
     await deps.audit({
       userId,
       change: "pod_updates.settings_changed",
