@@ -71,23 +71,44 @@ describe("navHref", () => {
   });
 });
 
-describe("Pages is a peer of Views and Building blocks (founder, 20 Dec 2026)", () => {
-  it("is its own section between Views and Building blocks (what a person looks at before the machinery), never a page of Data", () => {
+describe("Display holds Views, Pages and Building blocks (founder, 21 Dec 2026)", () => {
+  it("is one section between Data and Engine, listing the three pages, never three peer sections or a page of Data", () => {
     const pod = NAV_GROUPS.find((g) => g.id === "pod");
     expect(pod?.sections.map((s) => s.id)).toEqual([
       "data",
-      "views",
-      "pages",
-      "buildingBlocks",
+      "display",
       "engine",
       "tools",
       "knowhow",
     ]);
+    const display = NAV_SECTIONS.find((s) => s.id === "display");
+    expect(display?.pages).toEqual(["views", "pages", "buildingBlocks"]);
+    // No page of its own: the row opens its first page.
+    expect(display?.landing).toBeUndefined();
+    expect(display?.href).toBe("/views");
+    expect(
+      NAV_SECTIONS.filter(
+        (s) => s.id === "views" || s.id === "pages" || s.id === "buildingBlocks"
+      )
+    ).toEqual([]);
     const data = NAV_SECTIONS.find((s) => s.id === "data");
-    expect(data?.pages).not.toContain("pages");
-    const pages = NAV_SECTIONS.find((s) => s.id === "pages");
-    expect(pages?.landing).toBe("pages");
-    expect(pages?.href).toBe("/pages");
+    expect(data?.pages).toEqual(["kinds", "entities", "documents"]);
+  });
+
+  it("shows a member the section with Pages only, opening on it", () => {
+    const rows = navFor("member").flatMap((g) => g.sections);
+    const row = rows.find((s) => s.section.id === "display");
+    expect(row?.href).toBe("/pages");
+    expect(row?.pages.map((p) => p.id)).toEqual(["pages"]);
+    const admin = navFor("admin")
+      .flatMap((g) => g.sections)
+      .find((s) => s.section.id === "display");
+    expect(admin?.href).toBe("/views");
+    expect(admin?.pages.map((p) => p.id)).toEqual([
+      "views",
+      "pages",
+      "buildingBlocks",
+    ]);
   });
 });
 
@@ -100,18 +121,7 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     expect(sections("admin")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      [
-        "Your pod",
-        [
-          "data",
-          "views",
-          "pages",
-          "buildingBlocks",
-          "engine",
-          "tools",
-          "knowhow",
-        ],
-      ],
+      ["Your pod", ["data", "display", "engine", "tools", "knowhow"]],
       ["Team", ["people", "agents", "permissions"]],
       ["Your network", ["apps", "devices", "sources", "aiProviders"]],
       ["Running the pod", ["marketplace", "status", "safety", "updates"]],
@@ -120,29 +130,18 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
 
   it("shows an owner who keeps operations off the full member console (founder, 15 Dec 2026)", () => {
     // Shown the member console, the admin gate kept: the full Your pod and
-    // Team groups, and Apps and Devices from Your network, each section
+    // Team groups, and Apps, Devices and Sources from Your network, each section
     // whole and leading where an admin's does (they open every page).
-    // Sources, AI providers and Running the pod stay out.
+    // AI providers and Running the pod stay out.
     const owner = navFor("member", "admin");
     expect(
       owner.map((g) => [g.label, g.sections.map((s) => s.section.id)])
     ).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      [
-        "Your pod",
-        [
-          "data",
-          "views",
-          "pages",
-          "buildingBlocks",
-          "engine",
-          "tools",
-          "knowhow",
-        ],
-      ],
+      ["Your pod", ["data", "display", "engine", "tools", "knowhow"]],
       ["Team", ["people", "agents", "permissions"]],
-      ["Your network", ["apps", "devices"]],
+      ["Your network", ["apps", "devices", "sources"]],
     ]);
     const admin = navFor("admin").flatMap((g) => g.sections);
     for (const view of owner.flatMap((g) => g.sections)) {
@@ -157,15 +156,14 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
 
   it("shows a plain member the same console with only the doors they may open", () => {
     // No dead doors: a section is drawn when a page under it is the
-    // member's to open, and lists only those. Views, Building blocks,
-    // Agents and Permissions hold none, so they are omitted; Data holds
-    // Documents, and Pages is a section of its own; Apps and Devices lead to the member's own self-service pages.
+    // member's to open, and lists only those. Agents and Permissions hold
+    // none, so they are omitted; Data holds Documents, Display Pages only; Apps and Devices lead to the member's own self-service pages, Sources to their own list.
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["data", "pages", "engine", "tools", "knowhow"]],
+      ["Your pod", ["data", "display", "engine", "tools", "knowhow"]],
       ["Team", ["people"]],
-      ["Your network", ["apps", "devices"]],
+      ["Your network", ["apps", "devices", "sources"]],
     ]);
     const rows = navFor("member").flatMap((g) => g.sections);
     const row = (id: string) => rows.find((s) => s.section.id === id);
@@ -178,7 +176,7 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     // row lands on Documents, its first page; Pages is a peer section.
     expect(row("data")?.href).toBe("/documents");
     expect(row("data")?.pages.map((p) => p.id)).toEqual(["documents"]);
-    expect(row("pages")?.href).toBe("/pages");
+    expect(row("display")?.href).toBe("/pages");
     expect(row("tools")?.href).toBe("/tools");
     expect(row("knowhow")?.href).toBe("/knowhow/skills");
     // Personalities is an admin page: not listed.
@@ -188,13 +186,12 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     expect(row("devices")?.href).toBe("/my-devices");
   });
 
-  it("keeps Sources, AI providers and Running the pod out of the member console, whoever is shown it", () => {
+  it("keeps AI providers and Running the pod out of the member console, whoever is shown it", () => {
     for (const opens of ["member", "admin"] as const) {
       const ids = navFor("member", opens).flatMap((g) =>
         g.sections.map((s) => s.section.id)
       );
       for (const id of [
-        "sources",
         "aiProviders",
         "marketplace",
         "status",
@@ -211,6 +208,13 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     for (const id of ["sources", "aiProviders", "marketplace", "status"]) {
       expect(admin, id).toContain(id);
     }
+  });
+
+  it("lists Sources in the member menu: their own sources", () => {
+    const ids = navFor("member").flatMap((g) =>
+      g.sections.map((s) => s.section.id)
+    );
+    expect(ids).toContain("sources");
   });
 
   it("keeps Marketplace open to a member by link, out of their menu", () => {
@@ -267,9 +271,9 @@ describe("activeSectionId", () => {
     expect(activeSectionId("/devices/d1")).toBe("devices");
     expect(activeSectionId("/my-devices")).toBe("devices");
     expect(activeSectionId("/my-connections")).toBe("apps");
-    expect(activeSectionId("/building-blocks/in-use")).toBe("buildingBlocks");
-    expect(activeSectionId("/views")).toBe("views");
-    expect(activeSectionId("/pages")).toBe("pages");
+    expect(activeSectionId("/building-blocks/in-use")).toBe("display");
+    expect(activeSectionId("/views")).toBe("display");
+    expect(activeSectionId("/pages")).toBe("display");
     expect(activeSectionId("/members")).toBe("people");
     expect(activeSectionId("/agents/a1")).toBe("agents");
     expect(activeSectionId("/access")).toBe("permissions");
@@ -573,13 +577,14 @@ describe("Views and Building blocks (founder, 19-20 Dec 2026)", () => {
       .flatMap((g) => g.sections)
       .find((s) => s.section.id === id);
 
-  it("are two plain admin rows, each landing on its own page, never a member's", () => {
-    for (const [id, href] of [
-      ["views", "/views"],
-      ["buildingBlocks", "/building-blocks"],
-    ] as const) {
-      expect(row(id, "admin")?.href, id).toBe(href);
-      expect(row(id, "admin")?.pages, id).toEqual([]);
+  it("are three pages of the Display section for an admin, none a member's row of its own", () => {
+    expect(row("display", "admin")?.pages.map((p) => p.href)).toEqual([
+      "/views",
+      "/pages",
+      "/building-blocks",
+    ]);
+    for (const id of ["views", "buildingBlocks"]) {
+      expect(row(id, "admin"), id).toBeUndefined();
       expect(row(id, "member"), id).toBeUndefined();
     }
   });
@@ -595,10 +600,11 @@ describe("Views and Building blocks (founder, 19-20 Dec 2026)", () => {
     expect(activeNavId("/building-blocks/renderers")).toBe("buildingBlocks");
   });
 
-  it("is not named Display anywhere in the nav, and the old name is no address", () => {
+  it("says Display only as the section's name, and the old Display page is no address", () => {
+    // The section is Display (founder, 21 Dec 2026); no page item or href is.
     const words = NAV_ITEMS.flatMap((i) => [i.id, i.label, i.href]);
     expect(words.filter((w) => /display/i.test(w))).toEqual([]);
-    expect(NAV_SECTIONS.map((s) => s.id)).not.toContain("display");
+    expect(navSection("display").label).toBe("Display");
   });
 
   it("keeps Pages out of Data: a member's page, the Documents list with an html preset", () => {
@@ -722,6 +728,8 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
         "review",
         "rules",
         "skills",
+        // Sources: their own list (route-policy).
+        "sources",
         "spaces",
         "tools",
         // Engine, Tools and Know-how came back to the member console

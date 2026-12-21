@@ -315,6 +315,12 @@ export {
   type AppReadScope,
   type AppType,
 } from "./utils/app-record.js";
+export {
+  MAIL_KIND,
+  MAIL_SOURCE_KINDS,
+  type MailProvenance,
+  type MailSourceKind,
+} from "./utils/mail-record.js";
 
 // Machine-written property defs (read-only in every editor) + their pass
 export {

@@ -35,7 +35,8 @@ on:
     # runs nothing (each job's `if:` and its own concurrency group).
     types: [opened, synchronize, reopened, labeled, converted_to_draft]
 
-# Least privilege. The only secrets are the ones ci.yml's own PR jobs pass to
+# Least privilege. The pod secrets (SYNAP_POD_URL, SYNAP_OBS_KEY) reach only
+# the early job's last step. The other secrets are the ones ci.yml's own PR jobs pass to
 # .github/actions/monorepo-setup: the read-only Synap Reader App key (or the
 # CROSS_REPO_TOKEN fallback) that lays out the private sibling checkouts the
 # cross-repo tripwires read. A fork's PR never reaches a job.
@@ -110,7 +111,18 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           EXIT: ${{ steps.ratchet.outputs.exit }}
-        run: node scripts/ci/draft-tests.mjs report --log="$RUNNER_TEMP/early/ratchet.log" --exit="$EXIT"
+        run: node scripts/ci/draft-tests.mjs report --log="$RUNNER_TEMP/early/ratchet.log" --exit="$EXIT" --post-out="$RUNNER_TEMP/early/post.json"
+
+      # A RED verdict goes to the PR author's pod session (the PR body's
+      # `Pod session:` line, read from the event payload: no GitHub API token).
+      # Never fails the job; SYNAP_EARLY_TRIPWIRE_POST=off turns it off.
+      - name: Tell the PR author's pod session (red only)
+        if: ${{ !cancelled() && vars.SYNAP_EARLY_TRIPWIRE_POST != 'off' }}
+        continue-on-error: true
+        env:
+          SYNAP_POD_URL: ${{ secrets.SYNAP_POD_URL }}
+          SYNAP_OBS_KEY: ${{ secrets.SYNAP_OBS_KEY }}
+        run: node scripts/pod-observation.mjs early --input="$RUNNER_TEMP/early/post.json"
 
   targeted-tests:
     name: Draft tests (run-tests label)

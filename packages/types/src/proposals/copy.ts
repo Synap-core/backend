@@ -144,6 +144,8 @@ export const en = {
   "proposals.failure.why.unreachable": "{agent} isn’t working on this anymore",
   "proposals.failure.why.unreachableUnnamed":
     "The AI isn’t working on this anymore",
+  "proposals.failure.why.changedSince":
+    "The item changed since: ask for a fresh change",
   "proposals.failure.why.retries_done":
     "Tried {max, plural, one {once} other {# times}} on its own",
   "proposals.failure.why.awaiting_connection":
@@ -292,6 +294,8 @@ export const fr: Catalog<typeof en> = {
     "L’IA n’a pas réussi à le corriger, deux fois",
   "proposals.failure.why.unreachable": "{agent} ne travaille plus dessus",
   "proposals.failure.why.unreachableUnnamed": "L’IA ne travaille plus dessus",
+  "proposals.failure.why.changedSince":
+    "L’élément a changé depuis\u00a0: demandez une nouvelle modification",
   "proposals.failure.why.retries_done":
     "Essayé {max, plural, one {une fois} other {# fois}} automatiquement",
   "proposals.failure.why.awaiting_connection":

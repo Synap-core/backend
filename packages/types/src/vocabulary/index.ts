@@ -134,6 +134,9 @@ export * from "./draft-words.js";
 /** Which words of a search name a kind or a view type, and the words left (`./kind-words.ts`). */
 export * from "./kind-words.js";
 
+/** THE search grammar: scopes, signs, phrases, filters, negation and kind words of a typed query (`./search-grammar.ts`). */
+export * from "./search-grammar.js";
+
 /**
  * Words a sentence-cased token must still spell the way people write them —
  * the casing of a NAME (a product, a format), not of a sentence. Deliberately
@@ -746,6 +749,12 @@ const ACTION_VERB_ROWS = {
   // The design door (`design.apply`, matched on its last segment): an
   // agent's ops applied to a design. Humanized, the receipt said "Apply".
   apply: { imperative: "Apply", past: "Applied" },
+  // A board change (`whiteboard/update_shapes`, `delete_shapes`): without rows
+  // the proposalType humanized to "Update shapes" in every language, composed
+  // `Update shapes Whiteboard "…"`. Like `section_update`, the verb names the
+  // PART it acts on, and `ACTION_OBJECT_PREPOSITIONS` joins it to its board.
+  update_shapes: { imperative: "Update shapes", past: "Updated shapes" },
+  delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =
@@ -777,6 +786,8 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   refresher_section_update: "in",
   widen_scopes: "for",
   wear_role: "for",
+  update_shapes: "in",
+  delete_shapes: "in",
 } satisfies Readonly<Record<string, TitlePreposition>>;
 
 /**

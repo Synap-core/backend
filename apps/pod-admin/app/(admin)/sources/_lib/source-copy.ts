@@ -181,13 +181,17 @@ export const en = {
   "rules.form.needsValue": "Fill every value.",
   "rules.noTemplate":
     "None of these rules tests a value you can change, so a new rule can’t start from one.",
-  // The Sources list's door.
-  "list.title": "Your sources",
-  "list.hint":
-    "What you connected that brings records in; open one to steer it",
-  "list.failed": "Couldn’t read your sources.",
-  "list.empty":
-    "None of your connections brings records in yet. Connect a tool that does, from its page in Tools.",
+  // Disconnect, from the connection's own page.
+  "disconnect.item": "Disconnect",
+  "disconnect.title": "Disconnect {name}",
+  "disconnect.consequence":
+    "Synap stops reading from this account. What it already brought stays in the pod.",
+  "disconnect.confirm": "Disconnect",
+  "disconnect.done": "Disconnected.",
+  "disconnect.failed": "Couldn’t disconnect it",
+  "disconnect.orphanConsequence":
+    "Its tool was removed, so this connection brings nothing in. Removing it disconnects the account; what it already brought stays in the pod.",
+  "disconnect.orphanItem": "Remove connection",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -354,12 +358,16 @@ export const fr: Catalog<typeof en> = {
   "rules.form.needsValue": "Remplissez chaque valeur.",
   "rules.noTemplate":
     "Aucune de ces règles ne teste une valeur modifiable : une nouvelle règle ne peut partir d’aucune.",
-  "list.title": "Vos sources",
-  "list.hint":
-    "Ce que vous avez connecté et qui apporte des éléments ; ouvrez-en une pour la piloter",
-  "list.failed": "Impossible de lire vos sources.",
-  "list.empty":
-    "Aucune de vos connexions n’apporte encore d’éléments. Connectez un outil qui le fait, depuis sa page dans Outils.",
+  "disconnect.item": "Déconnecter",
+  "disconnect.title": "Déconnecter {name}",
+  "disconnect.consequence":
+    "Synap cesse de lire ce compte. Ce qu’il a déjà apporté reste dans le serveur.",
+  "disconnect.confirm": "Déconnecter",
+  "disconnect.done": "Déconnectée.",
+  "disconnect.failed": "Impossible de la déconnecter",
+  "disconnect.orphanConsequence":
+    "Son outil a été retiré : cette connexion n’apporte plus rien. La retirer déconnecte le compte ; ce qu’elle a déjà apporté reste dans le serveur.",
+  "disconnect.orphanItem": "Retirer la connexion",
 };
 
 export const SOURCE_CATALOGS = { en, fr };

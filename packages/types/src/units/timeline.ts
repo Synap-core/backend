@@ -403,6 +403,12 @@ export type TimelineWire =
       };
       events: DevTimelineEvent[];
       truncated: boolean;
+      /**
+       * No fact key of the PR was found, so the read covered the last year
+       * only: an empty list is then not "no such PR". Absent when the PR's own
+       * first fact anchored the window.
+       */
+      windowLimited?: boolean;
     };
 
 /** `recordedAt` when the pod recorded it late, else nothing (the wire rule). */

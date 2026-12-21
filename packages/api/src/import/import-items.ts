@@ -210,10 +210,16 @@ export function importProposalToComposite(proposal: ImportProposal): {
     const { content, ...restProps } = it.properties as {
       content?: unknown;
     } & Record<string, unknown>;
+    // A FILE's note (`sourceFile` set: one file, one item) always gets a body
+    // document, whatever its length: pod admin reads the body only from the
+    // document, so a short note kept as `properties.content` looked empty.
+    // Rows of a table or export (no `sourceFile`) keep the heuristic.
+    const isFileNote = Boolean(it.sourceFile);
+    const hasBody = typeof content === "string" && content.trim().length > 0;
     const isLongForm =
       typeof content === "string" &&
       content.length > 0 &&
-      shouldMaterializeAsDocument(content);
+      (isFileNote ? hasBody : shouldMaterializeAsDocument(content));
     const properties =
       typeof content === "string" && content.length > 0 && !isLongForm
         ? { ...restProps, content }
@@ -224,6 +230,7 @@ export function importProposalToComposite(proposal: ImportProposal): {
       title: it.title,
       properties,
       ...(isLongForm ? { content: content as string } : {}),
+      ...(isLongForm && isFileNote ? { bodyAsDocument: true } : {}),
       ref: it.tempId,
       ...(it.facets && it.facets.length > 0 ? { facets: it.facets } : {}),
       ...(it.existingEntityId ? { existingEntityId: it.existingEntityId } : {}),

@@ -258,8 +258,6 @@ export interface HostLine {
   params: { channel: string; window: string };
   /** The server's own policy decides: the switch and the channel are not the owner's to change here. */
   overridden: boolean;
-  /** Shows `sudo synap units install` under the sentence. */
-  installCommand: boolean;
   /** A link to the manual update, when that is the next step. */
   door: HostDoor | null;
 }
@@ -319,7 +317,6 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
     extra: {
       params?: Partial<HostLine["params"]>;
       overridden?: boolean;
-      installCommand?: boolean;
       door?: HostDoor;
     } = {}
   ): HostLine => ({
@@ -328,7 +325,6 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
     kind: mark ? MARK_KIND[mark] : "unknown",
     params: { channel: "", window: "", ...extra.params },
     overridden: extra.overridden ?? false,
-    installCommand: extra.installCommand ?? false,
     door: extra.door ?? null,
   });
 
@@ -363,19 +359,8 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
   if (pod.read === "invalid") {
     return line("unreadable", "unreadable", { door: "update-now" });
   }
-  // An untouched pod keeps its timer as installed: calm, never a warning.
-  if (!explicit && settings.auto && timer !== "enabled") {
-    return line("hostOff", "notScheduled", { door: "update-now" });
-  }
-  if (explicit && settings.auto && timer !== "enabled") {
-    // Installing the timer only helps when there is none to start.
-    return timer === "disabled" || timer === "not-installed"
-      ? line("timerOff", "notRunning", {
-          installCommand: true,
-          door: "update-now",
-        })
-      : line("timerInactive", "notRunning", { door: "update-now" });
-  }
+  // The owner's choice has not reached the host yet: until it has, the
+  // timer is not the host's answer to it.
   if (
     explicit &&
     (pod.read === "absent" ||
@@ -383,6 +368,22 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
         (pod.auto !== settings.auto || pod.channel !== settings.channel)))
   ) {
     return line("pending", "waiting");
+  }
+  // Auto on (the owner's choice or the pod's default) and a timer the
+  // server's own heal turns on every 2 min (`synap`
+  // _heal_auto_update_converge): the host wrote this report AFTER trying, so
+  // a timer still off here is one the server could not turn on. Never a
+  // command for the owner to run on the server (founder, 21 Dec 2026).
+  if (settings.auto && (timer === "disabled" || timer === "not-installed")) {
+    return line("timerOff", "notRunning", { door: "update-now" });
+  }
+  if (explicit && settings.auto && timer !== "enabled") {
+    return line("timerInactive", "notRunning", { door: "update-now" });
+  }
+  // An untouched pod whose server keeps the timer masked or has no systemd:
+  // the server's choice, calm, never a warning.
+  if (!explicit && settings.auto && timer !== "enabled") {
+    return line("hostOff", "notScheduled", { door: "update-now" });
   }
   if (effective.auto && timer === "enabled") {
     return line("on", "scheduled", { params: effectiveParams });

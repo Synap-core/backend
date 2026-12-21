@@ -292,6 +292,15 @@ describe("French: sentences agree with the noun", () => {
     );
   });
 
+  it("a board change reads in French, shapes and board, never English", () => {
+    expect(title("update_shapes", "whiteboard", "Plan")).toBe(
+      `Modifier des formes dans le tableau blanc ${quoted("Plan")}`
+    );
+    expect(title("delete_shapes", "whiteboard")).toBe(
+      "Supprimer des formes dans le tableau blanc"
+    );
+  });
+
   it("a lead, a bare verb, a missing verb", () => {
     expect(title("held_writes", null, "Claude Code, 2026-10-27")).toBe(
       `Écritures en attente de revue${NBSP}: Claude Code, 2026-10-27`

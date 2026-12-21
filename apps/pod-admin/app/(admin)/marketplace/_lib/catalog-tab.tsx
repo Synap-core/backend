@@ -197,7 +197,7 @@ export function CatalogTab({
             <>
               {tm("noSource.body")}{" "}
               <Link
-                href={navHref("marketplace", { tab: "sources" })}
+                href={navHref("marketplace", { tab: "catalogs" })}
                 className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {tm("noSource.link")}

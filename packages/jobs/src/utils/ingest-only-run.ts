@@ -19,8 +19,11 @@
  * runs. Anything not on the allow-lists below (a capability, a command, a
  * playbook run, a fetch, a delay, a loop, an entity or facet write that may be
  * PROPOSED, a notification, a channel message, a session update) keeps its run
- * session. A new node or output type is therefore NOT ingest-only until it is
- * added here on purpose.
+ * session. A new node type is NOT ingest-only until `workers/node-effects.ts`
+ * (the ONE list of step types that write nothing) classifies it read-only, and
+ * the dry run's coverage test makes every executor step type be classified
+ * there on purpose. A new output type is NOT ingest-only until it is added
+ * here on purpose.
  *
  * What still records a failed ingest-only run, with no session: the run row
  * (`automation_runs.status = 'failed'`, `error_message`, step rows), which the
@@ -29,22 +32,15 @@
  * automation-health warden already read. Pure: no DB.
  */
 
-/** Node types that neither write nor wait: control flow and reads. */
-const INGEST_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
-  "trigger",
-  "condition",
-  "guard",
-  "switch",
-  "select",
-  "transform",
-  "compute",
-  "query",
-  "entity_read",
-  "related_entities",
-  "messages_query",
-  "runs_query",
-  "proposals_query",
-]);
+import { READ_ONLY_NODE_TYPES } from "../workers/node-effects.js";
+
+/**
+ * Node types that neither write nor wait: the dry run's read-only step types,
+ * except a `loop`, which stays out as it always has (it keeps its run session).
+ */
+const INGEST_ONLY_NODE_TYPES: ReadonlySet<string> = new Set(
+  [...READ_ONLY_NODE_TYPES].filter((t) => t !== "loop")
+);
 
 /**
  * `output` node types that store without review: an observation reports what

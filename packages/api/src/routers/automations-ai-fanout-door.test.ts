@@ -7,6 +7,15 @@
  * Real: `automationsRouter.create` → `prepareAutomationForMaterialization`.
  * DB mocked: an INSERT reaching the mock proves the flow passed validation.
  */
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockGetDb } = vi.hoisted(() => ({ mockGetDb: vi.fn() }));

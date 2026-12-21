@@ -2432,6 +2432,12 @@ export type TimelineWire = {
 		url: string;
 	};
 	truncated: boolean;
+	/**
+	 * No fact key of the PR was found, so the read covered the last year
+	 * only: an empty list is then not "no such PR". Absent when the PR's own
+	 * first fact anchored the window.
+	 */
+	windowLimited?: boolean;
 };
 /** A part as read: the value, or that its read failed. */
 export type RequestContextPart<T> = {
@@ -14352,6 +14358,12 @@ export interface CompositeCreateEntityOp {
 	 */
 	content?: string;
 	/**
+	 * Make `content` the entity's body document whatever its length (the
+	 * long-form heuristic is skipped). Set by the import for a file's note, so a
+	 * short note is not left as a `content` property pod admin cannot show whole.
+	 */
+	bodyAsDocument?: boolean;
+	/**
 	 * Link to an EXISTING entity instead of creating one. When set, the writer
 	 * registers this op's ref → existingEntityId (so relations can target it) and
 	 * skips creation. Lets a graph mix new and pre-existing entities (capture's
@@ -16134,6 +16146,8 @@ export interface ProcessAutomation {
 	role: ProcessAutomationRole;
 	/** event | cron | webhook | manual. */
 	triggerType: string;
+	/** The trigger's settings (the cron expression, the event pattern): what the sentence "when" is said from. Optional: a reader built before it (sample data, an older pod) leaves it out. */
+	triggerConfig?: Record<string, unknown> | null;
 	/** draft | active | paused | archived | error. */
 	status: string;
 	sortOrder: number | null;
@@ -23826,6 +23840,18 @@ export interface Context {
 	governanceProposalId?: string;
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * A door that materializes an IMPORT graph (the approval of a proposal
+	 * carrying `PROJECT_PLACEMENT_EXPLICIT_ONLY`, `/import/apply`) sets it so
+	 * `entities.create` resolves project placement with `explicitOnly`: a record
+	 * files into a project only when its op named one, never into the project of
+	 * `ctx.sessionId` (the import's run inherits its parent's project; a vault
+	 * import of 31 records leaked into the founder's real project, finding
+	 * 53961544). Absent everywhere else: an agent's own capture still files into
+	 * its session's project.
+	 */
+	projectPlacementExplicitOnly?: true;
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A proposal executor calling a router through `createCaller` sets it when
 	 * `applyProposalApproval` already checked the proof of presence for this
 	 * approval, so the procedure does not ask again (`proofCheckedByApproval`,
@@ -27359,6 +27385,29 @@ export interface ApprovalRunTwin {
 	/** The record's kind (profile slug). */
 	kind: string;
 }
+/**
+ * Where the proposal confirm sheet may send its result (plan 2f9239a2).
+ *
+ * An app opens `<pod-admin>/proposal/<id>?sheet=1&client_id=<id>` in a popup;
+ * the person decides on the pod. The sheet reports the decision back to the
+ * app ONLY when the pod marks that client_id trusted, and only to what the
+ * app REGISTERED: its redirect URIs. Neither the origin nor the return
+ * address ever comes from the URL (a link is attacker-writable).
+ *
+ * ONE trust rule: `podAppTrusted` (routers/oauth/app-client.ts: exact
+ * client_id, lapses with the document, never a Synap app). This file adds
+ * only the registered redirect URIs of a trusted client.
+ *
+ * Fail closed: untrusted, or trusted with no registered redirect URI, answers
+ * `{ trusted: false }` and carries nothing (an untrusted app learns nothing
+ * about its registration from this read).
+ */
+export type SheetTarget = {
+	trusted: false;
+} | {
+	redirectUris: string[];
+	trusted: true;
+};
 /** The thing work would be about: an entity the viewer can read. */
 export interface StartWorkSubject {
 	kind: "entity";
@@ -36830,6 +36879,8 @@ export type ImportQualityReport = {
 		extractedEmpty?: number;
 		/** Of those: no body and no description. */
 		extractedWithoutBody?: number;
+		/** Of those: no passage of their note was quoted and found in it (hollow). */
+		extractedWithoutExcerpt?: number;
 		/** Empty files: nothing to import, skipped and named. */
 		filesEmpty?: number;
 		filesFailed?: number;
@@ -36837,6 +36888,8 @@ export type ImportQualityReport = {
 		filesNotStructured?: number;
 		filesProcessed?: number;
 		foldedFiles?: number;
+		/** Fields dropped as invented: a status the note never states, "Other". */
+		inventedFieldsDropped?: number;
 		linkedExisting: number;
 		/**
 		 * What the run would lose or blur, counted so a high score cannot hide
@@ -36847,6 +36900,8 @@ export type ImportQualityReport = {
 		pathTwins?: number;
 		/** Files whose text is proposed as an update of a name-matched record. */
 		proposedUpdates?: number;
+		/** Records folded into their file note because they restated it. */
+		restatementsFolded?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
@@ -46595,6 +46650,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId: string | null;
 				approvedByUserId: string | null;
 				approvedDefinitionHash: string | null;
+				compiledStartOf: {
+					playbookId: string;
+					playbookName: string;
+					role: string;
+				} | null;
 				createdAt: Date;
 				createdBy: string;
 				description: string | null;
@@ -52254,6 +52314,33 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				truncated: boolean;
 			};
 		}>;
+		sources: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				whose?: "everyone" | "mine" | undefined;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				sources: {
+					binding: string | null;
+					href: string | null;
+					id: string;
+					intakes: {
+						lastArrivalAt: string | null;
+						mode: "feed" | "pull" | "push";
+						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+						type: string;
+					}[];
+					name: string;
+					ownerUserId: string | null;
+					provider: string;
+					state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+					store: "connection" | "source_config" | "tool_webhook" | "webhook_subscription";
+					workspaceId: string | null;
+				}[];
+				unavailable: ("connection" | "source_config" | "tool_webhook" | "webhook_subscription")[];
+			};
+		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -53566,6 +53653,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId?: string | undefined;
 				approvalDuplicate?: "ask_reviewer" | "keep_both" | undefined;
 				approvalReviewedTwinIds?: string[] | undefined;
+				bodyAsDocument?: boolean | undefined;
 				content?: string | undefined;
 				description?: string | undefined;
 				documentId?: string | undefined;
@@ -71978,6 +72066,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				sessionOutputs?: ProposalSessionName[];
 				sessionPrivate?: true;
 				sessionStage?: ProposalSessionName;
+				sessionStatus?: string;
 				setup?: ProposalSetup;
 				sourceMessageId: string | null;
 				status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72143,6 +72232,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72244,6 +72334,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72598,6 +72689,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				success: boolean;
 			};
+		}>;
+		sheetTarget: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				clientId: string;
+			};
+			meta: object;
+			output: SheetTarget;
 		}>;
 		source: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

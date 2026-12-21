@@ -378,7 +378,7 @@ describe("on /open/session/:id, Open room ends in the side panel, never the room
     );
     expect(panel).not.toBeNull();
     // The side panel's own width and place, beside the page, not over it.
-    expect(panel!.className).toContain("w-[370px]");
+    expect(panel!.style.width).toBe("370px");
     expect(panel!.className).toContain("sticky");
     expect(panel!.hasAttribute("data-beside-overlay")).toBe(false);
     // The session page is still drawn, and nothing navigated.
@@ -401,7 +401,7 @@ describe("from 640 to 1024 px the room opens OVER the session page; a phone gets
     expect(panel!.hasAttribute("data-beside-overlay")).toBe(true);
     expect(panel!.className).toContain("fixed");
     expect(panel!.className).toContain("right-0");
-    expect(panel!.className).toContain("w-[370px]");
+    expect(panel!.style.width).toBe("370px");
     // The session page is still mounted under it, and nothing navigated.
     expect(button("Open room")).toBeTruthy();
     expect(h.href).toBe(BESIDE);

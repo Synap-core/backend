@@ -18,6 +18,8 @@ Every automation has:
 | `webhook` | `{ webhookSubscriptionId }`  | External service sends data          |
 | `manual`  | `{}`                         | User-triggered from UI               |
 
+A `webhook` trigger also takes `webhookEvents` (the sender's event types) and `webhookActions` (per event); set them, or every delivery of the source starts a run. How facts reach reactions, and why not to poll: `system/synap/event-backbone`.
+
 ### Event Patterns
 
 Format: `{subjectType}.{action}.completed`

@@ -2075,6 +2075,12 @@ export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
   /^\/webhooks\/[^/]+\/.+$/,
   /^\/calendar\/feed(?:\/rotate)?\/?$/,
   /^\/agents\/sync\/?$/,
+  // `GET /connectors/sources` (Sources U2, 21 Dec 2026): one list over the
+  // person's connections, webhook subscriptions, tool webhooks and feed
+  // source configs, in EVERY space they belong to (`listSources`), with no
+  // grant narrowing; a key pinned to one space would see the others' webhook
+  // and feed rows. Pod admin reads it over tRPC (`connectors.sources`).
+  /^\/connectors\/sources\/?$/,
 ];
 
 /**

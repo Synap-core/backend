@@ -155,6 +155,7 @@ import {
 } from "@synap/database";
 import { readEvents, type EventsSource } from "@synap/database/read-events";
 import type { SQLWrapper } from "drizzle-orm";
+import { EARLY_TRIPWIRES_WORKFLOW } from "@synap-core/types";
 import { checksOf } from "./checks-finished.js";
 import type { ChecksFinished } from "./checks-finished.js";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
@@ -343,6 +344,8 @@ type SessionChangeEventBody =
   | (EventBase & {
       kind: "checks_finished";
       checks: ChecksFinished;
+      /** A red Early tripwires verdict: failing files + fix hints, fenced. */
+      earlyFenced?: string | null;
     })
   | (EventBase & {
       kind: "status_moved" | "hold_set";
@@ -556,7 +559,7 @@ export function sessionFactsFirstReadSince(
 function firstSettledRunWhere(ev: EventsSource, ci: string, floor: string) {
   const e = ev.c;
   const key = (data: SQLWrapper) =>
-    drizzleSql`coalesce('pr:' || (${data}->>'pr'), 'wf:' || (${data}->>'workflow'), '')`;
+    drizzleSql`case when ${data}->>'workflow' = ${EARLY_TRIPWIRES_WORKFLOW} then 'early:' || coalesce(${data}->>'pr', '') else coalesce('pr:' || (${data}->>'pr'), 'wf:' || (${data}->>'workflow'), '') end`;
   const heard = (t: string) =>
     drizzleSql.raw(
       `coalesce((${t}.data->>'ingestedAt')::timestamptz, ${t}.timestamp)`
@@ -762,6 +765,19 @@ export async function readSessionOutcomeFacts(p: {
             at: r.at,
             ...unverifiedMark(r.trust),
             checks,
+            ...(checks.early
+              ? {
+                  earlyFenced: fenceUntrustedData(
+                    checks.early
+                      .map(
+                        (f) =>
+                          `${f.file ?? "(unknown file)"}${f.hint ? `: ${f.hint}` : ""}`
+                      )
+                      .join("\n"),
+                    "github actions early tripwires failure"
+                  ),
+                }
+              : {}),
           },
         });
       }

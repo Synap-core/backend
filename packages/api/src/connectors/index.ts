@@ -581,7 +581,7 @@ function warnDeprecatedNangoSource(source: "env" | "legacy-settings"): void {
   connectorsLogger.warn(
     { source },
     source === "env"
-      ? "Nango is configured via the NANGO_* ENV tier (deprecated). Migrate the key into the vault (run migrateNangoEnvToVault or re-save it in Settings → Connectors) so it hot-reloads without a pod restart."
+      ? "Nango is configured via the NANGO_* ENV tier (deprecated). Migrate the key into the vault (run migrateNangoEnvToVault or re-save it in Security) so it hot-reloads without a pod restart."
       : "Nango is configured via the LEGACY plaintext workspaces.settings.nango tier (deprecated). Migrate it into the vault."
   );
 }

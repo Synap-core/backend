@@ -4,7 +4,7 @@
  *
  * A space's app IS `/workspaces/<id>` and a project's IS `/projects/<id>`:
  * on those pages the side nav is the scope's own (`spaceNav`). A row that
- * opens a console page inside the scope (Views, Building blocks, Data,
+ * opens a console page inside the scope (Data, Display,
  * Engine, and the
  * lists their panels open) carries `?scope=workspace:<id>`, so the sidebar
  * stays the space's there too, and the page reads the same parameter as
@@ -30,6 +30,7 @@ import {
   type NavSectionView,
 } from "../../../../lib/console-nav";
 import { blocksLandingHref } from "../../display/_lib/display-tabs";
+import { projectGoalHref, projectSpaceHref } from "../../../_lib/lens/hrefs";
 import { spaceTabShown } from "../../workspaces/[id]/_lib/space-tabs";
 
 export const SCOPE_PARAM = "scope";
@@ -94,48 +95,42 @@ export function sectionOfPath(pathname: string): SpaceNavSection | null {
 }
 
 /**
- * A section's page inside a scope. Data, Engine, Views and Building blocks
- * read the scope itself (`?scope=`; Views and Building blocks through
- * `display-where.ts`, for a space and a project alike). A space also sets
- * their Space chip (`?space=`), so a link written before the scope was read
- * lands filtered too.
+ * A section's page inside a scope. Data, Engine and Display read the scope
+ * itself (`?scope=`; Views and Building blocks through `display-where.ts`,
+ * for a space and a project alike). A space also sets their Space chip
+ * (`?space=`), so a link written before the scope was read lands filtered
+ * too.
  */
 export function sectionHref(
   scope: SpaceNavScope,
   section: SpaceNavSection
 ): string {
-  if (section === "pages") {
-    return withScope(
-      "/pages",
-      scope,
-      scope.kind === "workspace" ? { space: scope.id } : {}
-    );
-  }
-  if (section === "views" || section === "buildingBlocks") {
-    // Building blocks opens its first part directly: `/building-blocks`
-    // redirects and would drop the query.
-    return withScope(
-      section === "views" ? "/views" : blocksLandingHref(),
-      scope,
-      scope.kind === "workspace" ? { space: scope.id } : {}
-    );
+  if (section === "display") {
+    // Display opens its first page, Views (it has no page of its own).
+    return withScope("/views", scope, spaceParam(scope));
   }
   return withScope(`/${section}`, scope);
 }
+
+const spaceParam = (scope: SpaceNavScope): Record<string, string> =>
+  scope.kind === "workspace" ? { space: scope.id } : {};
 
 /**
  * One page of the pod sidebar's list (console-nav `NavItem`), opened inside
  * the scope: the scope rides along (`?scope=`, so the scope's sidebar
  * stays), and a page whose list filters by space (`spaceFilter`) opens
  * filtered to a space. Views and Building blocks read the scope itself, a
- * project's included (`display-where.ts`); another list a project cannot
- * filter opens whole with the project's sidebar kept.
+ * project's included (`display-where.ts`), and Views also takes the space
+ * chip; another list a project cannot filter opens whole with the project's
+ * sidebar kept. Building blocks opens its first part directly:
+ * `/building-blocks` redirects and would drop the query.
  */
 export function scopedPageHref(scope: SpaceNavScope, page: NavItem): string {
+  const path = page.id === "buildingBlocks" ? blocksLandingHref() : page.href;
   return withScope(
-    page.href,
+    path,
     scope,
-    page.spaceFilter && scope.kind === "workspace" ? { space: scope.id } : {}
+    page.spaceFilter || page.id === "views" ? spaceParam(scope) : {}
   );
 }
 
@@ -150,7 +145,7 @@ export function scopedSectionView(
   view: NavSectionView
 ): NavSectionView {
   const section = view.section.id as SpaceNavSection;
-  // The section's own page (Data, Engine) or landing (Views, Building blocks) reads the
+  // The section's own page (Data, Engine, Display's Views) reads the
   // scope itself; a viewer sent to a page of the list instead goes there.
   const ownPage = view.href === view.section.href;
   const landing = view.pages.find((p) => p.href === view.href);
@@ -182,11 +177,20 @@ export function scopeHref(
     case "section":
       return sectionHref(scope, target.section);
     case "goal":
-      return `/open/track/${enc(target.id)}`;
+      // Inside a project a goal opens in the project (design note 94361622
+      // §6); a space has no goals of its own, its row keeps the outside page.
+      return scope.kind === "project"
+        ? projectGoalHref(scope.id, target.id)
+        : `/open/track/${enc(target.id)}`;
     case "chat":
       return `/open/channel/${enc(target.id)}`;
     case "space":
-      return `/workspaces/${enc(target.id)}`;
+      // A space opened from a project stays in the project (founder, 21 Dec
+      // 2026): the project's part of that space. A plain /workspaces/<id>
+      // stays the whole space.
+      return scope.kind === "project"
+        ? projectSpaceHref(scope.id, target.id)
+        : `/workspaces/${enc(target.id)}`;
   }
 }
 

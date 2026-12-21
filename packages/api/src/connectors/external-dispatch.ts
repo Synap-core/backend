@@ -285,19 +285,23 @@ export function classifyDispatchFailure(args: {
 
 /**
  * Teach-in-response affordance for the no-credential/no-connection error
- * family below. No stable deep link to Settings → Connectors exists yet
- * (verified: `synap-app/packages/headless/src/deep-link-constants` has no
- * `settings/connectors` path) — point the agent at the user instead of
- * fabricating a URL.
+ * family below: the connect link for the service (pod admin's one landing,
+ * `/accounts/connect?service=`), or the place to start when the pod has no
+ * public URL.
  */
-const CONNECT_AFFORDANCE =
-  " Ask the user to connect it in Settings → Connectors.";
+function connectAffordance(service?: string): string {
+  const link = service ? accountsConnectUrl({ service }) : null;
+  return link
+    ? ` Ask the user to connect it here: ${link}`
+    : " Ask the user to connect it in Sources › Add a source.";
+}
 
 // Re-exported so existing importers of `EXTERNAL_DISPATCH_SOURCE` from this
 // module keep working; the canonical definition lives in the dependency-free
 // leaf module below (see its docstring for why it's split out).
 export { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { refuseWorkerSendPastCeiling } from "../services/playbooks/worker-send-ceiling.js";
+import { accountsConnectUrl } from "../utils/pod-admin-origin.js";
 import {
   doNotContactRefusal,
   readRecipientDoNotContact,
@@ -474,7 +478,7 @@ export async function resolveNangoCall(
           errorCode: "bad_request",
           errorClass: "auth",
           connectionId: accountHint,
-          error: `Your "${providerConfigKey}" connection needs to be reconnected — its credential could not be refreshed (${byId.error}).${CONNECT_AFFORDANCE}`,
+          error: `Your "${providerConfigKey}" connection needs to be reconnected — its credential could not be refreshed (${byId.error}).${connectAffordance(providerConfigKey)}`,
         },
       };
     }
@@ -519,8 +523,8 @@ export async function resolveNangoCall(
         errorCode: "not_found",
         error:
           pick.reason === "hint_mismatch"
-            ? `The selected "${providerConfigKey}" account is not among your live connections — it may have been disconnected. Pick another account or reconnect it.${CONNECT_AFFORDANCE}`
-            : `No connection found for provider "${providerConfigKey}".${CONNECT_AFFORDANCE}`,
+            ? `The selected "${providerConfigKey}" account is not among your live connections — it may have been disconnected. Pick another account or reconnect it.${connectAffordance(providerConfigKey)}`
+            : `No connection found for provider "${providerConfigKey}".${connectAffordance(providerConfigKey)}`,
       },
     };
   }
@@ -643,7 +647,7 @@ async function resolveBoundCredentialRef(
         .limit(1);
       if (!row || !serves(row)) {
         throw new NoBoundCredential(
-          `Connection "${selector.connectionId}" is not a valid connection for "${tool.name}".${CONNECT_AFFORDANCE}`
+          `Connection "${selector.connectionId}" is not a valid connection for "${tool.name}".${connectAffordance()}`
         );
       }
       // A nango:// tool's connection is a Nango ACCOUNT: keep the tool's own

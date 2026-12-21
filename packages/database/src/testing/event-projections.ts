@@ -3,9 +3,11 @@
  * composite keys): put the event projections in place as a pod has them
  * (`repo_state`, `session_activity`, `session_agent_clock`,
  * `subject_entered_status`, their triggers on `events`: 0548, then 0549's
- * back-stamp trigger, then 0550, then 0556), from the
+ * back-stamp trigger, then 0550, then 0556, then 0558), from the
  * migration files themselves, so a test never runs a hand-copied twin of
- * them. Call it once `events` exists; rows already in `events` are
+ * them. REBUILD of `subject_entered_status`: `TRUNCATE subject_entered_status`,
+ * then run 0558's SQL again (0556's SQL alone no longer works on a populated
+ * table: its ON CONFLICT key changed to four columns). Call it once `events` exists; rows already in `events` are
  * backfilled.
  */
 import { readFileSync } from "node:fs";
@@ -33,6 +35,15 @@ export const SUBJECT_ENTERED_STATUS_SQL = readFileSync(
   "utf8"
 );
 
+/** The text of 0558: the entered-status projection keyed by role and status, with the second pointer. */
+export const SUBJECT_ENTERED_STATUS_EXT_SQL = readFileSync(
+  new URL(
+    "../../migrations/0558_subject_entered_status_ext.sql",
+    import.meta.url
+  ),
+  "utf8"
+);
+
 /** The text of 0559: repo_state follows only snapshots a hold acts on (after 0556's back-stamp trigger). */
 export const REPO_STATE_ACTING_TRUST_SQL = readFileSync(
   new URL(
@@ -51,6 +62,7 @@ export async function installEventProjections(
   await exec(EVENT_PROJECTIONS_SQL);
   await exec(SESSION_AGENT_CLOCK_SQL);
   await exec(SUBJECT_ENTERED_STATUS_SQL);
+  await exec(SUBJECT_ENTERED_STATUS_EXT_SQL);
   await exec(REPO_STATE_ACTING_TRUST_SQL);
 }
 
