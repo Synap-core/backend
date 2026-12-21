@@ -1,13 +1,18 @@
 /**
- * Projections of the `events` log (0548; design "One event log that scales",
- * pod document 4bf699b6, option L1). Each row POINTS at the newest event of
- * its key (`event_id`, `event_at`); it is written by an AFTER INSERT trigger
- * on `events` in the event's own transaction, never by application code.
+ * Projections of the `events` log (0548, 0549, 0556; design "One event log that
+ * scales", pod document 4bf699b6, option L1). Each row POINTS at the newest
+ * event of its key (`event_id`, `event_at`); it is written by triggers on
+ * `events` (AFTER INSERT, and for `session_activity` also AFTER UPDATE OF
+ * `session_id`: a back-stamp) in the event's own transaction, never by
+ * application code.
  *
- * A reader joins the pointed event by (id, timestamp) inside its own time
- * window, through the read door (`@synap/database/read-events`), and applies
- * the visibility floor it applies to the log: a projection never shows an
- * event the log would not. Internal: no door reads a projection alone.
+ * A reader reads the pointers of its keys, then their events by key
+ * (`id`, `timestamp`) inside its own time window, through the read door
+ * (`@synap/database/read-events`), under the visibility floor it applies to
+ * the log: a projection never shows an event the log would not. Internal: no
+ * door reads a projection alone, except `subject_entered_status`, whose
+ * reader (`lastTransitionAt`) read the log under no floor either: it answers
+ * only for subjects its caller already sees.
  */
 import {
   pgTable,
@@ -42,7 +47,7 @@ export const repoState = pgTable(
 /**
  * The newest ACTIVITY event per session, writer and space: a `.completed`
  * event recorded in the session, its own bookkeeping excluded except the
- * lifecycle bookends (`LIVENESS_LIFECYCLE_ACTIONS`).
+ * lifecycle bookends (`SESSION_ACTIVITY_RULE`, `session-liveness.ts`).
  */
 export const sessionActivity = pgTable(
   "session_activity",
@@ -64,4 +69,25 @@ export const sessionActivity = pgTable(
       columns: [t.sessionId, t.userId, t.workspaceKey, t.subjectKey],
     }),
   ]
+);
+
+/**
+ * When each subject last ENTERED its status (0556): a pointer to its newest
+ * transition event (`<subject>.transition.completed`), an entity's own
+ * lifecycle only (a role's move is the facet's), a re-hold (`from` = `to`)
+ * never. Read by `lastTransitionAt` (`services/status/status-facts.ts`)
+ * instead of the log, which it read with no time bound.
+ */
+export const subjectEnteredStatus = pgTable(
+  "subject_entered_status",
+  {
+    subjectType: text("subject_type").notNull(),
+    subjectId: text("subject_id").notNull(),
+    eventId: uuid("event_id").notNull(),
+    enteredAt: timestamp("entered_at", {
+      mode: "date",
+      withTimezone: true,
+    }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.subjectType, t.subjectId] })]
 );

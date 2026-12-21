@@ -1,29 +1,15 @@
 "use client";
 
 /**
- * The gallery / list switch above a place that keeps its own page and draws
- * a list (Views and boards, Single objects). The three console sections
- * (Looks, Cells, Pages) draw galleries of previews and have no switch
- * (founder-validated design, 6 Dec 2026: the Layout switch was cut); the
- * sidebar replaced the part switch.
+ * The ONE gallery / list switch (Views, Documents, Pages, the attached
+ * surfaces), kept per person (`useDisplayLayout`). The frame draws it in its
+ * row of controls where a place draws a list (`placeDrawsList`); the two
+ * collections outside the frame (Documents and Pages) draw it in their own.
  */
-import { usePathname } from "next/navigation";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ViewSwitch } from "../../components/view-switch";
 import { CATALOGS } from "./copy";
-import { activeDisplayPlace, placeDrawsList } from "./display-tabs";
 import { useDisplayLayout } from "./use-display-layout";
-
-export function DisplayToolbarEnd() {
-  const pathname = usePathname() ?? "";
-  const place = activeDisplayPlace(pathname);
-  if (place === null || !placeDrawsList(place)) return null;
-  return (
-    <div className="mb-4 flex justify-end">
-      <DisplayLayoutSwitch />
-    </div>
-  );
-}
 
 /** The one gallery / list switch, kept per person. */
 export function DisplayLayoutSwitch() {

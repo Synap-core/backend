@@ -25,7 +25,7 @@ import { ArrowRight, CheckCircle2, CircleAlert, Clock } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { trpc } from "../../../lib/trpc";
-import { navHref } from "../../../lib/console-nav";
+import { myComputerHref, navHref } from "../../../lib/console-nav";
 import { readableError } from "../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useRequestInstallation } from "../presence/use-sensitive-actions";
@@ -49,10 +49,6 @@ const CATALOGS = { en, fr };
 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
-
-/** A computer's own page for its person. */
-export const myComputerHref = (id: string) =>
-  `/my-devices/${encodeURIComponent(id)}`;
 
 /**
  * The section, read from `installations.forCapability`. Draws nothing for a

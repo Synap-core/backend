@@ -30,7 +30,7 @@
  *        deny    → reported with the rung's reason.
  *
  * `validate: true` stops after step 3 and writes nothing. A call-level
- * `idempotencyKey` replays the first call's receipt instead of acting twice.
+ * A retry is held by the write wrapper, not here.
  */
 
 import { randomUUID } from "node:crypto";
@@ -72,14 +72,6 @@ import {
 import { statusMoveActorFor } from "../lifecycle/move-status.js";
 import { ownWorkOrganiseForTaskClose } from "../governance/own-organise.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
-import {
-  computeWriteContentHash,
-  deterministicUuidFromKey,
-} from "../../utils/write-door-idempotency.js";
-import {
-  recallIdempotentResult,
-  rememberIdempotentResult,
-} from "../../routers/hub-protocol/_middleware/idempotency.js";
 import { moveHoldInputShape } from "../lifecycle/hold-input.js";
 
 export const UPDATE_ENTITIES_MAX = UPDATE_PACK_MAX_ITEMS;
@@ -106,7 +98,7 @@ export const UpdateEntitiesItemSchema = z.object({
 
 export const UpdateEntitiesInputSchema = z.object({
   items: z.array(UpdateEntitiesItemSchema).min(1).max(UPDATE_ENTITIES_MAX),
-  /** Replays the first call's receipt instead of acting twice. */
+  /** Read by the write wrapper (it pins a retry to the first answer). */
   idempotencyKey: z.string().min(8).max(256).optional(),
   /** Dry run: the per-item verdict, nothing written. */
   validate: z.boolean().optional(),
@@ -135,8 +127,6 @@ export interface UpdateEntitiesResult {
   batchId: string;
   /** Present on a dry run: nothing was written. */
   validated?: true;
-  /** Present when this answer is the receipt of an earlier identical call. */
-  replayed?: true;
   /** Every item in request order, with the verdict it got (and why, when not executed). */
   items: Array<{ id: string; verdict: UpdateEntitiesVerdict; reason?: string }>;
   /** Written now, in request order. Empty on a dry run. */
@@ -235,22 +225,9 @@ export async function updateEntities(
   }
   const agentUserId = params.agentUserId ?? ctx.agentUserId ?? undefined;
 
-  // Idempotency: the key is partitioned by principal AND payload, so a reused
-  // key with a different body is a different call, never a stale answer.
-  const contentHash = computeWriteContentHash("entities.updateMany", {
-    items: params.items,
-  });
-  const idemKey =
-    params.idempotencyKey && !params.validate
-      ? `body:entities.updateMany:${userId}:${params.idempotencyKey}:${contentHash}`
-      : undefined;
-  if (idemKey) {
-    const prior = await recallIdempotentResult(idemKey);
-    if (prior) {
-      return { ...(JSON.parse(prior) as UpdateEntitiesResult), replayed: true };
-    }
-  }
-  const batchId = idemKey ? deterministicUuidFromKey(idemKey) : randomUUID();
+  // A retry of the call is held by the write wrapper (MCP tool / Hub route,
+  // write_receipts); the service keeps no store of its own.
+  const batchId = randomUUID();
 
   const plan = await planItems({ ...params, userId, agentUserId });
   const result: UpdateEntitiesResult = {
@@ -333,7 +310,6 @@ export async function updateEntities(
     });
   }
 
-  if (idemKey) await rememberIdempotentResult(idemKey, JSON.stringify(result));
   return result;
 }
 

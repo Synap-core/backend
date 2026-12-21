@@ -11,7 +11,11 @@
  *   K  a grant the person set is kept as it is;
  *   B  a MANAGED pod gives every member the same default ONCE (stamped: a
  *      person who later takes their AI's access away is not given it back);
- *      a self-serve pod is left as it is.
+ *      a self-serve pod is left as it is;
+ *   N  one limit per AI (decision 5): a Synap AI whose list a person narrowed
+ *      before it held a key is never widened by the default reach minted
+ *      after the fold (the managed-pod backfill, an invite): it is held to
+ *      its list and surfaced for review.
  *
  * Seams replaced, and why: the event store and `auditLog` write through the
  * postgres-js client this harness has not (recorders); the team-person bridge
@@ -69,17 +73,33 @@ vi.mock("@synap/events", async (importOriginal) => ({
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { permits, type GrantRequest } from "@synap-core/types/grants";
+import {
+  AI_PRESET_ALWAYS_ASKS,
+  aiDefaultCapabilities,
+  matchGrantRole,
+  permits,
+  type GrantRequest,
+} from "@synap-core/types/grants";
 import { acceptInviteFor } from "../routers/workspaces/accept-invite-for.js";
 import {
   backfillManagedPodSynapAiReach,
   ensureSynapAiKey,
+  grantOwnerSynapAiDefaultReach,
+  grantPodOwnerSynapAiReachIfNeverSet,
   grantSynapAiDefaultReach,
   resolveSynapAiCeiling,
   SYNAP_AI_DEFAULT_PERMISSIONS,
   synapAiGate,
 } from "./synap-ai-ceiling.js";
 import { replaceKeyGrants } from "./key-grant-change.js";
+import { ensurePersonalAgentUser } from "../utils/personal-agent-user.js";
+import { listHeldAgents } from "./signals/access-requests.js";
+import {
+  foldAgentLimitsIntoGrants,
+  readAgentLimit,
+  readAgentLimitFold,
+} from "@synap/database";
+import { decideAgentPolicy } from "@synap/governance-policy";
 
 const OWNER = "human-owner";
 const ISSUER = "https://pod.test.synap.live";
@@ -174,7 +194,7 @@ beforeEach(async () => {
 });
 
 describe("J — a person who joins can chat from a pod app at once", () => {
-  it("their Synap AI is connected with the default reach: records and documents, never a delete or a review", async () => {
+  it("their Synap AI is connected with the default reach: records and documents, a soft delete only, never a review", async () => {
     const NEWBIE = "human-newbie";
     await addHuman(NEWBIE);
     // Before joining, the chat door asks them to connect their AI.
@@ -226,7 +246,8 @@ describe("J — a person who joins can chat from a pod app at once", () => {
         action: "delete",
         ...at,
       })
-    ).toBe(false);
+      // Normal holds the SOFT delete (Undo restores it; governance decides whether it asks).
+    ).toBe(true);
     expect(
       mayDo(scopes, { subject: "document", action: "delete", ...at })
     ).toBe(false);
@@ -323,5 +344,207 @@ describe("B — a managed pod gives every member the default once", () => {
       skipped: "already-ran",
     });
     expect((await ceilingOf(EARLY)).status).toBe("none");
+  });
+});
+
+describe("N — a narrowed Synap AI is never widened by its default reach (one limit per AI)", () => {
+  /** Its person narrowed its list before it held a key: reads only. */
+  const NARROWED = ["entity.*.read", "document.read"];
+  type Db = Parameters<typeof readAgentLimit>[0];
+
+  /** The person's Synap AI, made keyless, its list narrowed. */
+  async function narrowedAi(personId: string): Promise<string> {
+    await addHuman(personId);
+    const agentUserId = await ensurePersonalAgentUser(personId);
+    await q(
+      `update users set agent_metadata = coalesce(agent_metadata, '{}'::jsonb) || $2::jsonb where id = $1`,
+      [agentUserId, JSON.stringify({ capabilities: NARROWED })]
+    );
+    return agentUserId;
+  }
+  /** Rung 1 as the gate reads it, and its verdict on a write. */
+  async function gate(
+    agentUserId: string,
+    subjectType: string,
+    action: string
+  ) {
+    const [row] = await q<{ caps: string[] }>(
+      `select agent_metadata->'capabilities' as caps from users where id = $1`,
+      [agentUserId]
+    );
+    const limit = await readAgentLimit(h.db as Db, agentUserId, {
+      capabilities: row!.caps,
+    });
+    return {
+      limit,
+      verdict: decideAgentPolicy({
+        subjectType,
+        action,
+        agentCapabilities: limit.permissions,
+      }).verdict,
+    };
+  }
+  async function expectHeld(personId: string, agentUserId: string) {
+    // Its key now holds the default reach…
+    expect((await ceilingOf(personId)).status).toBe("ok");
+    // …and rung 1 still reads its narrowed list: no create, no update.
+    const create = await gate(agentUserId, "entity", "create");
+    expect(create.limit).toEqual({
+      source: "capabilities",
+      permissions: NARROWED,
+    });
+    expect(create.verdict).toBe("deny");
+    expect((await gate(agentUserId, "document", "update")).verdict).toBe(
+      "deny"
+    );
+    // Held, and a "Review this AI's access" row for its person.
+    expect(
+      (await readAgentLimitFold(h.db as Db))?.heldByCapabilities
+    ).toContain(agentUserId);
+    expect(
+      (
+        await listHeldAgents({ viewerId: personId, isAdmin: async () => false })
+      ).rows.map((r) => r.agentUserId)
+    ).toContain(agentUserId);
+  }
+
+  it("the managed-pod backfill runs after the pod was folded: the key it mints does not widen the AI", async () => {
+    const PERSON = "human-narrowed-backfill";
+    const agentUserId = await narrowedAi(PERSON);
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+      [PERSON]
+    );
+    await q(`insert into pod_settings (settings) values ($1::jsonb)`, [
+      JSON.stringify({
+        managedBy: {
+          userId: "human-manager",
+          since: "2026-12-15T00:00:00.000Z",
+          ownerUserId: OWNER,
+          inviteId: null,
+        },
+      }),
+    ]);
+    // Folded while it held no granted key: nothing to judge then.
+    const fold = await foldAgentLimitsIntoGrants(h.db as Db);
+    expect(fold.heldByCapabilities).not.toContain(agentUserId);
+
+    expect(await backfillManagedPodSynapAiReach()).toMatchObject({
+      failed: [],
+    });
+    await expectHeld(PERSON, agentUserId);
+  });
+
+  it("a person who joins by invite after the fold: the key the invite mints does not widen the AI", async () => {
+    const PERSON = "human-narrowed-invite";
+    const agentUserId = await narrowedAi(PERSON);
+    await q(`insert into pod_settings (settings) values ('{}'::jsonb)`);
+    await foldAgentLimitsIntoGrants(h.db as Db);
+
+    await acceptInviteFor(await podInvite(`${PERSON}@x`), {
+      id: PERSON,
+      email: `${PERSON}@x`,
+    });
+    await expectHeld(PERSON, agentUserId);
+  });
+
+  it("an AI on its default list (nothing narrowed) is judged on its key: the default reach works", async () => {
+    const PERSON = "human-default-ai";
+    await addHuman(PERSON);
+    const agentUserId = await ensurePersonalAgentUser(PERSON);
+    await q(`insert into pod_settings (settings) values ('{}'::jsonb)`);
+    await foldAgentLimitsIntoGrants(h.db as Db);
+    await acceptInviteFor(await podInvite(`${PERSON}@x`), {
+      id: PERSON,
+      email: `${PERSON}@x`,
+    });
+    const create = await gate(agentUserId, "entity", "create");
+    expect(create.limit.source).toBe("grant");
+    expect(create.verdict).not.toBe("deny");
+    // Normal holds the soft delete (it proposes); an act the preset leaves out is refused.
+    expect((await gate(agentUserId, "entity", "delete")).verdict).not.toBe(
+      "deny"
+    );
+    expect((await gate(agentUserId, "entity", "merge")).verdict).toBe("deny");
+    const mark = await readAgentLimitFold(h.db as Db);
+    expect(mark?.judged).toContain(agentUserId);
+    expect(mark?.heldByCapabilities).not.toContain(agentUserId);
+  });
+});
+
+describe("P — the default reach IS the Normal preset", () => {
+  it("is the AI preset itself, not a second list", () => {
+    expect([...SYNAP_AI_DEFAULT_PERMISSIONS]).toEqual(aiDefaultCapabilities());
+    expect(SYNAP_AI_DEFAULT_PERMISSIONS).toContain("market.search");
+    expect(SYNAP_AI_DEFAULT_PERMISSIONS).toContain("market.install");
+  });
+
+  it("a new AI holds the market verbs by name and the acts that always ask, and never a purge or an approval", async () => {
+    const NORMAL = "human-normal";
+    await addHuman(NORMAL);
+    expect(await grantSynapAiDefaultReach(NORMAL)).toBe("granted");
+    const ceiling = await ceilingOf(NORMAL);
+    const scopes = ceiling.status === "ok" ? ceiling.grant.scopes : [];
+    const held = scopes.flatMap((s) => [...s.permissions]);
+    for (const verb of [
+      "market.search",
+      "market.install",
+      ...Object.keys(AI_PRESET_ALWAYS_ASKS),
+    ])
+      expect(held).toContain(verb);
+    expect(held).not.toContain("*");
+    expect(held).not.toContain("proposal.approve");
+    expect(held.some((p) => p.endsWith(".purge"))).toBe(false);
+    // The stored grant reads back as the AI preset.
+    expect(matchGrantRole({ permissions: held } as never)?.id).toBe(
+      "agent-read-propose"
+    );
+  });
+});
+
+describe("O — the owner's Synap AI is connected when the owner is seeded", () => {
+  it("is open for the owner and keeps a grant already set", async () => {
+    const SELF = "human-self-serve-owner";
+    await addHuman(SELF);
+    expect(await synapAiGate(SELF, ISSUER)).toMatchObject({ open: false });
+    expect(await grantOwnerSynapAiDefaultReach(SELF)).toEqual({
+      result: "granted",
+    });
+    expect(await synapAiGate(SELF, ISSUER)).toEqual({ open: true });
+    expect(await grantOwnerSynapAiDefaultReach(SELF)).toEqual({
+      result: "kept",
+    });
+  });
+});
+
+describe("Q — the boot pass gives the owner's Synap AI its reach once, never back", () => {
+  it("grants an owner whose AI never held a grant; a revoked grant is not given back", async () => {
+    const BOOT_OWNER = "human-boot-owner";
+    await addHuman(BOOT_OWNER);
+    const ws = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug) values ($1, 'Pod Admin', $2, 'pod-admin')`,
+      [ws, BOOT_OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), ws, BOOT_OWNER]
+    );
+    expect(await grantPodOwnerSynapAiReachIfNeverSet()).toEqual({
+      result: "granted",
+    });
+    expect(await synapAiGate(BOOT_OWNER, ISSUER)).toEqual({ open: true });
+    expect(await grantPodOwnerSynapAiReachIfNeverSet()).toEqual({
+      skipped: "had-a-grant",
+    });
+    const { agentUserId } = await ensureSynapAiKey(BOOT_OWNER);
+    await q(
+      `update grants set revoked_at = now() where principal_user_id = $1`,
+      [agentUserId]
+    );
+    expect(await grantPodOwnerSynapAiReachIfNeverSet()).toEqual({
+      skipped: "had-a-grant",
+    });
+    expect((await ceilingOf(BOOT_OWNER)).status).toBe("none");
   });
 });

@@ -8,6 +8,8 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
+import { createLogger } from "@synap-core/core";
+import { isUuid } from "@synap-core/types/property-render";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
@@ -69,6 +71,7 @@ import {
   readAutomationAudience,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
+  readWebhookFilter,
   unfilteredAiFanoutError,
 } from "@synap-core/types/automations";
 import { rankRouteCandidates } from "../services/routing/suggest-routes.js";
@@ -452,6 +455,47 @@ export function playbookValidationAccess(
   return workspaceId ? access.withLens(workspaceId) : access;
 }
 
+/**
+ * The names of the processes a flow's `playbook_run` steps start BY ID, as the
+ * caller may read them: ONE `IN (...)` read for the whole flow, floored by the
+ * access layer, so a page names every step without one call per step
+ * (automation page, wave c9674a99, 19 Dec 2026). A process the caller cannot
+ * read, or that no longer exists, is absent: the page says so, never "Run".
+ * A FAILED read is `null`, never `[]`: the automation still loads, and the
+ * page says the names could not be read instead of calling every process gone.
+ */
+async function readFlowProcessNames(
+  ctx: Parameters<typeof AccessContext.from>[0],
+  flowDefinition: unknown
+): Promise<Array<{ id: string; name: string }> | null> {
+  const nodes = (flowDefinition as { nodes?: unknown } | null)?.nodes;
+  const ids = new Set<string>();
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    const n = node as { type?: unknown; data?: { playbookId?: unknown } };
+    const id = n?.type === "playbook_run" ? n.data?.playbookId : undefined;
+    // A malformed id would fail the uuid column's cast: it names nothing.
+    if (typeof id === "string" && isUuid(id)) ids.add(id);
+  }
+  if (ids.size === 0) return [];
+  try {
+    return await scopedDb(AccessContext.from(ctx)).findMany<{
+      id: string;
+      name: string;
+    }>(playbooks, {
+      columns: { id: true, name: true },
+      where: inArray(playbooks.id, [...ids]),
+    });
+  } catch (err) {
+    processNamesLog.error(
+      { err },
+      "automations.get: process names read failed"
+    );
+    return null;
+  }
+}
+
+const processNamesLog = createLogger({ module: "automations-process-names" });
+
 /** A playbook a flow's `playbook_run` node names BY ID, with its home. */
 type ReferencedPlaybook = {
   id: string;
@@ -737,6 +781,38 @@ function assertValidCronTimezone(
 }
 
 /**
+ * CREATE/UPDATE-DOOR GATE for a webhook trigger's event filter
+ * (`webhookEvents` / `webhookActions`) — the SAME reader the trigger matcher
+ * drops deliveries with (`readWebhookFilter`), so the door never stores a
+ * filter the matcher would read differently (it fails closed on one).
+ */
+function assertValidWebhookFilter(
+  triggerType: string,
+  triggerConfig: Record<string, unknown>
+): void {
+  if (triggerType !== "webhook") return;
+  const result = readWebhookFilter(triggerConfig);
+  if (!result.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
+  }
+}
+
+/**
+ * The write-time warning for a webhook automation with no event filter
+ * (decision D8: warn, never refuse): every delivery of its source starts it.
+ */
+function unfilteredWebhookNote(
+  triggerType: string,
+  triggerConfig: Record<string, unknown>
+): string {
+  if (triggerType !== "webhook") return "";
+  const read = readWebhookFilter(triggerConfig);
+  return read.ok && read.filter === null
+    ? " Warning: no triggerConfig.webhookEvents, so EVERY delivery of its source starts a run; list the events it acts on."
+    : "";
+}
+
+/**
  * CREATE/UPDATE-DOOR GATE for an AI fan-out over an unfiltered `query` — THE
  * rule (`unfilteredAiFanoutError`, @synap-core/types/automations). Only the
  * flow being submitted is checked; a stored automation is never rewritten.
@@ -797,6 +873,7 @@ async function prepareAutomationForMaterialization(
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
   assertValidCronTimezone(input.triggerType, input.triggerConfig);
+  assertValidWebhookFilter(input.triggerType, input.triggerConfig);
 
   const { resolvers, playbooksById } = await loadFlowValidationResolvers(
     database,
@@ -919,9 +996,11 @@ async function proposeAgentActivation(
   userId: Parameters<typeof checkPermissionOrPropose>[0]["userId"],
   automation: AutomationDefinitionRow,
   update?: Record<string, unknown>,
-  reasoning?: string
+  reasoning?: string,
+  /** The agent the caller already resolved (create); else the request scope. */
+  knownAgentUserId?: string | null
 ): Promise<{ status: "proposed"; proposalId: string; message: string } | null> {
-  const agentUserId = getActingAgentUserId();
+  const agentUserId = knownAgentUserId ?? getActingAgentUserId();
   if (!agentUserId) return null;
   const perm = await checkPermissionOrPropose({
     userId,
@@ -951,6 +1030,13 @@ async function proposeAgentActivation(
     };
   }
   return null;
+}
+
+/** Carried as the `cause` of the CONFLICT a stale `expectedVersion` raises. */
+export class StaleAutomationVersionError extends Error {
+  constructor(readonly currentVersion: number) {
+    super(`stale automation version, current ${currentVersion}`);
+  }
 }
 
 /**
@@ -2561,7 +2647,10 @@ export const automationsRouter = router({
           message: "Automation not found",
         });
       }
-      return row;
+      return {
+        ...row,
+        processNames: await readFlowProcessNames(ctx, row.flowDefinition),
+      };
     }),
 
   /**
@@ -2876,6 +2965,34 @@ export const automationsRouter = router({
       );
       const automationId = inserted?.id ?? null;
 
+      // B2a: an agent's create is born draft and could never run until a
+      // person switched it on, with no card telling them so. File the
+      // existing `automation/activate` proposal (the same door `activate`
+      // uses) so it reaches Needs-you. An explicit `draft` request is the
+      // agent's "prepare, do not run": no card.
+      const activation =
+        agentUserId &&
+        automationId &&
+        inserted?.status === "draft" &&
+        input.status !== "draft"
+          ? await proposeAgentActivation(
+              ctx.userId!,
+              {
+                id: automationId,
+                workspaceId: input.workspaceId ?? null,
+                createdBy: owner.ownerId,
+                flowDefinition: input.flowDefinition,
+                triggerType: input.triggerType,
+                triggerConfig: input.triggerConfig,
+                approvedByUserId: null,
+                approvedDefinitionHash: null,
+              },
+              undefined,
+              input.reasoning,
+              agentUserId
+            )
+          : null;
+
       // The source it listens to, so the caller can point the sender at it —
       // or, when the space has none yet, what binds it. Never a secret: a
       // source is a person's credential (inbound-source.ts).
@@ -2894,8 +3011,13 @@ export const automationsRouter = router({
       return {
         status: "created" as const,
         id: automationId,
-        message: `Automation "${input.name}" created as ${inserted?.status ?? "draft"}${placedNote}`,
+        message: `Automation "${input.name}" created as ${inserted?.status ?? "draft"}${placedNote}${unfilteredWebhookNote(input.triggerType, input.triggerConfig)}${
+          activation
+            ? "; activation proposed for review (it runs once a person approves)"
+            : ""
+        }`,
         proposalId: null as string | null,
+        ...(activation ? { activationProposalId: activation.proposalId } : {}),
         ...(source
           ? {
               webhookSource: {
@@ -2913,7 +3035,7 @@ export const automationsRouter = router({
                 webhookSource: {
                   bound: false as const,
                   name: declared.name,
-                  next: `This space has no webhook source named "${declared.name}" yet: a person creates it in the pod-admin app (space Connections, Webhook sources), and this automation binds to it then.`,
+                  next: `This space has no webhook source named "${declared.name}" yet: a person creates it in the pod-admin app (space Connections, Webhook sources), and this automation binds to it then. To have the pod mint it and set its URL and secret in the site's host, file inbound_source.connect (name "${declared.name}", workspaceId, host project, urlEnvKey, secretEnvKey): a person approves it on the console.`,
                 },
               }
             : {}),
@@ -2946,6 +3068,11 @@ export const automationsRouter = router({
         state: z.record(z.string(), z.unknown()).optional(),
         /** WHY — shown to the reviewer when an agent's edit is proposed. */
         reasoning: z.string().max(2000).optional(),
+        /**
+         * The `version` the editor read. Stale against the stored one: refused
+         * with the current version, nothing written or proposed.
+         */
+        expectedVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -2956,7 +3083,7 @@ export const automationsRouter = router({
       // The reason rides beside the change, never inside it: a replayed
       // proposal's update carries only the definition. A shallow copy, so the
       // flow normalized below is the same object in both.
-      const { reasoning, ...change } = input;
+      const { reasoning, expectedVersion: _expected, ...change } = input;
 
       // Load by id ALONE, then gate on the row's real workspace — never the
       // request-supplied workspaceId (that gates nothing).
@@ -2992,16 +3119,17 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
       });
 
-      // An agent moving an automation to `active` proposes the whole update.
-      if (input.status === "active" && existing.status !== "active") {
-        const { workspaceId: _ws, ...update } = change;
-        const proposed = await proposeAgentActivation(
-          ctx.userId,
-          existing,
-          update,
-          reasoning
-        );
-        if (proposed) return proposed;
+      // An edit made against an older definition than the stored one is
+      // refused: two writers editing one flow must not overwrite each other.
+      if (
+        input.expectedVersion !== undefined &&
+        input.expectedVersion !== (existing.version ?? 1)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `This automation changed since you read it: it is now at version ${existing.version ?? 1} (you edited version ${input.expectedVersion}). Read it again, apply your change to the current definition and resend.`,
+          cause: new StaleAutomationVersionError(existing.version ?? 1),
+        });
       }
 
       // Validate event pattern on update too
@@ -3041,8 +3169,22 @@ export const automationsRouter = router({
           effectiveTriggerType,
           input.triggerConfig as Record<string, unknown>
         );
+        assertValidWebhookFilter(
+          effectiveTriggerType,
+          input.triggerConfig as Record<string, unknown>
+        );
         // A malformed source declaration is refused before any proposal.
         declaredWebhookSource(effectiveTriggerType, input.triggerConfig);
+      } else if (
+        input.triggerType === "webhook" &&
+        existing.triggerType !== "webhook"
+      ) {
+        // Switched to a webhook trigger on the config it already has: that
+        // config's filter is read by the matcher from now on.
+        assertValidWebhookFilter(
+          "webhook",
+          (existing.triggerConfig ?? {}) as unknown as Record<string, unknown>
+        );
       }
 
       // Node-contract + catalog validation — only the NEW flow being submitted
@@ -3151,6 +3293,20 @@ export const automationsRouter = router({
           code: "CONFLICT",
           message: automationStatusConflict(existing.status),
         });
+      }
+
+      // An agent moving an automation to `active` proposes the whole update,
+      // once everything the request carries has passed validation: a refused
+      // definition never reaches a reviewer.
+      if (input.status === "active" && existing.status !== "active") {
+        const { workspaceId: _ws, ...update } = change;
+        const proposed = await proposeAgentActivation(
+          ctx.userId,
+          existing,
+          update,
+          reasoning
+        );
+        if (proposed) return proposed;
       }
 
       const updates: AutomationColumnsPatch = {
@@ -3326,7 +3482,16 @@ export const automationsRouter = router({
 
       return {
         status: "updated",
-        message: `Automation updated`,
+        message: `Automation updated${
+          input.triggerType !== undefined || input.triggerConfig !== undefined
+            ? unfilteredWebhookNote(
+                input.triggerType ?? existing.triggerType,
+                (input.triggerConfig ??
+                  existing.triggerConfig ??
+                  {}) as unknown as Record<string, unknown>
+              )
+            : ""
+        }`,
       };
     }),
 
@@ -3567,6 +3732,7 @@ export const automationsRouter = router({
         subjectType: "automation",
         action: "update",
         workspaceId: existing.workspaceId,
+        stopsOnly: true,
       });
 
       const paused = await setAutomationStatus(database, {

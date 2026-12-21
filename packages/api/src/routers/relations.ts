@@ -296,6 +296,16 @@ export const relationsRouter = router({
           .min(1)
           .max(RELATIONS_LIST_MAX_SOURCE_IDS)
           .optional(),
+        /**
+         * Only the edges whose TARGET is one of these things (their incoming
+         * links). With `sourceIds` too, an edge matching either set: both
+         * with the same ids = every edge touching them. Narrows, never widens.
+         */
+        targetIds: z
+          .array(z.string().uuid())
+          .min(1)
+          .max(RELATIONS_LIST_MAX_SOURCE_IDS)
+          .optional(),
         /** Explicit read lens; omitted uses the active workspace header. */
         workspaceId: z.string().uuid().nullable().optional(),
         limit: z.number().min(1).max(500).default(100),
@@ -312,12 +322,32 @@ export const relationsRouter = router({
       // merge slices the page — a dependency never shifts or drops a relation.
       const window = input.offset + input.limit;
       const sources = input.sourceIds ? new Set(input.sourceIds) : null;
+      const targets = input.targetIds ? new Set(input.targetIds) : null;
+      // An edge is kept when its source is asked OR its target is asked.
+      const endsAsked = sources || targets;
+      const keepsEdge = (r: {
+        sourceEntityId: string | null;
+        targetEntityId: string | null;
+      }) =>
+        (sources !== null &&
+          r.sourceEntityId !== null &&
+          sources.has(r.sourceEntityId)) ||
+        (targets !== null &&
+          r.targetEntityId !== null &&
+          targets.has(r.targetEntityId));
       const [relationRows, dependencyRows] = await Promise.all([
         scopedDb(access).findMany<typeof relations.$inferSelect>(relations, {
           where: and(
             input.type ? eq(relations.type, input.type) : undefined,
-            sources
-              ? inArray(relations.sourceEntityId, [...sources])
+            endsAsked
+              ? or(
+                  sources
+                    ? inArray(relations.sourceEntityId, [...sources])
+                    : undefined,
+                  targets
+                    ? inArray(relations.targetEntityId, [...targets])
+                    : undefined
+                )
               : undefined
           ),
           // `id` is the unique tiebreak, and it is NOT optional. Postgres gives no
@@ -334,18 +364,16 @@ export const relationsRouter = router({
         // A dependency's SOURCE side follows its relation reading (blocks or
         // depends_on), not the link's `from`: read the edges touching the
         // asked things (bounded by them, so not windowed in SQL) and keep the
-        // ones whose source is one of them.
-        sources
+        // ones whose source (or target) is one of them.
+        endsAsked
           ? readDependencyRelations({
               access,
               type: input.type,
-              touching: { entityIds: [...sources], mode: "either" },
-            }).then((rows) =>
-              rows.filter(
-                (r) =>
-                  r.sourceEntityId !== null && sources.has(r.sourceEntityId)
-              )
-            )
+              touching: {
+                entityIds: [...(sources ?? []), ...(targets ?? [])],
+                mode: "either",
+              },
+            }).then((rows) => rows.filter(keepsEdge))
           : readDependencyRelations({
               access,
               type: input.type,

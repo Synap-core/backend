@@ -946,6 +946,24 @@ export function sidesOf(base, head, cwd = undefined) {
 // `src/x/foo.ts` → `src/x/foo.test.ts`, `src/x/foo.*.test.ts` that exist
 // (paths relative to the working directory: the repository root).
 export function siblingTests(path) {
+  // A migration's readers cannot be found by import or sibling name: the
+  // migrations-04xx tests exec `BASELINE.slice(marker)` of the .sql they
+  // read(name) by file name (backend#2180: 5 of them red on main's full
+  // suite, none selected). So the tests that NAME the .sql in their text.
+  if (/^packages\/database\/migrations\/[^/]+\.sql$/.test(path)) {
+    const src = "packages/database/src";
+    const walk = (d) =>
+      readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]
+      );
+    return existsSync(src)
+      ? walk(src).filter(
+          (f) =>
+            TEST_FILE.test(f) &&
+            readFileSync(f, "utf8").includes(basename(path))
+        )
+      : [];
+  }
   const dir = dirname(path);
   const stem = basename(path).replace(/\.(ts|tsx|mts|mjs|js)$/, "");
   if (!existsSync(dir)) return [];

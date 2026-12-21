@@ -119,7 +119,7 @@ export const PostMessageRequestSchema = z
       .enum(SESSION_POST_INTENTS)
       .optional()
       .describe(
-        "An AGENT's message to ANOTHER session — the session whose room this thread is: blocked_on_you | handoff (may wake its agent) | done | fyi (never wake). The pod stamps the sender session and the target; it never notifies the person."
+        "An AGENT's message to ANOTHER session — the session whose room this thread is: blocked_on_you | handoff (may wake its agent) | done | fyi (never wake) | reply (answers `cause`; wakes the session that sent that message). Any post whose `cause` is a message the target sent you wakes it, except fyi and done. The pod stamps the sender session and the target; it never notifies the person."
       ),
     fromSessionId: z
       .string()
@@ -146,7 +146,7 @@ export const PostMessageRequestSchema = z
       .uuid()
       .optional()
       .describe(
-        "With intent: the id of the session_message that woke you, when this replies to it."
+        "With intent: the id of the session_message that woke you, when this replies to it. With no intent the post is a reply."
       ),
   })
   .openapi("PostMessageRequest");
@@ -169,7 +169,15 @@ export const PostMessageResponseSchema = z
         to: z.object({ sessionId: z.string() }),
         hop: z.number().int(),
         wake: z.boolean(),
-        wakeHeld: z.enum(["hop_limit", "rate_limited"]).optional(),
+        wakeHeld: z
+          .enum([
+            "hop_limit",
+            "rate_limited",
+            "chain_limit",
+            "fresh_limit",
+            "conversation_done",
+          ])
+          .optional(),
       })
       .optional()
       .describe(

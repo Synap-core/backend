@@ -15,6 +15,7 @@ describe("session post intent words", () => {
     ["handoff", "Handoff"],
     ["done", "Done"],
     ["fyi", "FYI"],
+    ["reply", "Reply"],
   ])("%s → %s", (intent, words) => {
     expect(resolveSessionPostIntentLabel(intent)).toBe(words);
   });

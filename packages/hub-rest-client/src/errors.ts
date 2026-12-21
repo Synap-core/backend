@@ -27,6 +27,58 @@ export class HubApiError extends Error {
   get isServerError(): boolean {
     return this.statusCode >= 500;
   }
+
+  /**
+   * The pod's machine `code` when its body carries one (`IN_PROGRESS`,
+   * `IDEMPOTENCY_KEY_REUSED`, `WRITE_LOOKUP_FAILED`...), else undefined.
+   */
+  get code(): string | undefined {
+    const b = this.body;
+    return b &&
+      typeof b === "object" &&
+      typeof (b as { code?: unknown }).code === "string"
+      ? (b as { code: string }).code
+      : undefined;
+  }
+
+  /** 422 `IDEMPOTENCY_KEY_REUSED`: that key already ran another request; nothing changed. Use a new key. */
+  get isIdempotencyKeyReused(): boolean {
+    return this.statusCode === 422 && this.code === "IDEMPOTENCY_KEY_REUSED";
+  }
+
+  /** 409 `IN_PROGRESS` with no operation to follow: the same request still runs; ask again later. */
+  get isInProgress(): boolean {
+    return this.statusCode === 409 && this.code === "IN_PROGRESS";
+  }
+
+  /** 503 `WRITE_LOOKUP_FAILED`: the pod could not check for a prior write and sent nothing; safe to retry. */
+  get isWriteLookupFailed(): boolean {
+    return this.statusCode === 503 && this.code === "WRITE_LOOKUP_FAILED";
+  }
+}
+
+/**
+ * A guarded write the pod accepted (202 `outcome: "pending"`) that was still
+ * running when this client stopped waiting for it (`pendingWaitMs`). It is NOT
+ * an unknown outcome: the pod keeps running it, never runs it twice, and keeps
+ * its answer. Read it with `client.getOperation(operationId)`, or send the same
+ * request again to get its answer.
+ */
+export class HubWritePendingError extends Error {
+  readonly outcome = "pending" as const;
+  readonly method: string;
+  readonly path: string;
+  readonly operationId: string;
+
+  constructor(opts: { method: string; path: string; operationId: string }) {
+    super(
+      `Hub ${opts.method} ${opts.path}: still running on the pod (operation ${opts.operationId}). It will not run twice: read it with getOperation(), or send the same request again.`
+    );
+    this.name = "HubWritePendingError";
+    this.method = opts.method;
+    this.path = opts.path;
+    this.operationId = opts.operationId;
+  }
 }
 
 /**

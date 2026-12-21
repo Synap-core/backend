@@ -13,6 +13,9 @@ describe("permissionLabel — one permission in words (moved from pod admin's co
     ["proposal.approve", "Approve changes waiting for your review"],
     ["entity.post.archive", "Archive posts"],
     ["entity.*", "Read, create, edit and delete everything in it"],
+    // The soft delete (Undo restores it), never a purge (permission model B.2).
+    ["entity.*.delete", "Delete everything in it, with Undo"],
+    ["entity.post.delete", "Delete posts, with Undo"],
     ["capability.publish_post.run", "Publish posts with your tools"],
     ["facet.attach", "Add roles to records"],
     ["facet.delete", "Remove roles from records"],

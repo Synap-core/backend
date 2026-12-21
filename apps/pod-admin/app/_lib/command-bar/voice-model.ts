@@ -12,17 +12,41 @@
  * draws no control: never a dead one.
  */
 
+import type { DictationEngine } from "@synap-core/types/dictation";
+
 import type { Words } from "./attach-model";
 
 /** The door's ceiling for one recording (`MAX_TRANSCRIBE_BYTES`). */
 export const VOICE_MAX_BYTES = 25 * 1024 * 1024;
 export const VOICE_MAX_WORDS = "25 MB";
 
-/** What `GET /api/media/transcribe` answered, as the input reads it. */
+/**
+ * What `GET /api/media/transcribe` answered, as the input reads it. The
+ * engines (`@synap-core/types/dictation`), in the pod's order, are there
+ * when the pod could read them; absent, they are unknown, never "none".
+ */
 export type VoiceDoorStatus =
   | { state: "loading" }
   | { state: "failed" }
-  | { state: "answered"; available: boolean };
+  | {
+      state: "answered";
+      available: boolean;
+      engines?: readonly DictationEngine[];
+      /** The engine dictation uses now. */
+      defaultEngineId?: string | null;
+    };
+
+function isEngine(value: unknown): value is DictationEngine {
+  if (!value || typeof value !== "object") return false;
+  const e = value as Partial<DictationEngine>;
+  return (
+    typeof e.id === "string" &&
+    typeof e.label === "string" &&
+    typeof e.state === "string" &&
+    !!e.privacy &&
+    typeof e.privacy === "object"
+  );
+}
 
 /** Reads the status door's reply. Anything but a 200 body is a failed read. */
 export function voiceDoorStatus(
@@ -30,10 +54,22 @@ export function voiceDoorStatus(
   body: unknown
 ): Exclude<VoiceDoorStatus, { state: "loading" }> {
   if (!ok || !body || typeof body !== "object") return { state: "failed" };
-  const available = (body as { available?: unknown }).available;
-  return typeof available === "boolean"
-    ? { state: "answered", available }
-    : { state: "failed" };
+  const answer = body as {
+    available?: unknown;
+    engines?: unknown;
+    defaultEngineId?: unknown;
+  };
+  if (typeof answer.available !== "boolean") return { state: "failed" };
+  return {
+    state: "answered",
+    available: answer.available,
+    ...(Array.isArray(answer.engines)
+      ? { engines: answer.engines.filter(isEngine) }
+      : {}),
+    ...(typeof answer.defaultEngineId === "string"
+      ? { defaultEngineId: answer.defaultEngineId }
+      : {}),
+  };
 }
 
 /** Whether the microphone is drawn. */

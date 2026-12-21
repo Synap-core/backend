@@ -24,6 +24,17 @@
  * A row that left something out says so (`listDetail: "lean"` and what it
  * left out, `listOmitted`), so a reader that needs the whole proposal knows
  * to read it; `detail: "full"` on the list returns every row whole.
+ *
+ * SUMMARY (`detail: "summary"`, asked for by a reader that draws only a
+ * heading, a requester and a verdict, e.g. pod admin's Requests page): the
+ * lean row, and also without any text longer than
+ * {@link LIST_SUMMARY_TEXT_MAX} inside `data`, `request` or `review`, each
+ * named in `listOmitted.texts`. WHY: one pending document edit (proposal
+ * 23c77e7e, 19 Dec 2026) carried its document body three times (`data`,
+ * the copy on `request.data`, the review's changes): 1.3 MB of the 5.0 MB
+ * Requests page read, refetched on every refresh. Not the default: the
+ * document editor's inline suggestions and the web review board read bodies
+ * from list rows (finding 9b2f9d5f).
  */
 
 /** Operations a list row carries before it leaves them out. */
@@ -32,12 +43,23 @@ export const LIST_LEAN_OPERATIONS_MAX = 100;
 export const LIST_LEAN_RELATIONS_MAX = 100;
 
 /**
- * What a lean row left out, by part (each a count). A type literal, not an
- * interface: the list's output type spells it out where it is read.
+ * A text a SUMMARY row carries before it leaves it out, in characters. A
+ * heading, a name or a reason is far shorter (the median whole list row read
+ * live is about 5 KB); a body is far longer (the bodies on the live Requests
+ * page were 40 KB to 160 KB). A row of a summary list never draws a body.
+ */
+export const LIST_SUMMARY_TEXT_MAX = 16_384;
+
+/**
+ * What a lean row left out, by part: operations and links as counts, texts
+ * as the paths they were read at (`data.data.ops[0].content`). A type
+ * literal, not an interface: the list's output type spells it out where it
+ * is read.
  */
 export type ListOmitted = {
   operations?: number;
   relations?: number;
+  texts?: string[];
 };
 
 type Obj = Record<string, unknown>;
@@ -56,18 +78,75 @@ function leanPayload(data: unknown): { data: unknown; operations: number } {
 }
 
 /**
+ * `value` without the texts longer than {@link LIST_SUMMARY_TEXT_MAX}: a key
+ * holding one is left out of its object, an array item holding one becomes
+ * `null` (the array keeps its order). Each path left out is pushed on `left`.
+ * Copy on write: a part with no such text is returned as it was.
+ */
+function withoutLongTexts(
+  value: unknown,
+  path: string,
+  left: string[]
+): unknown {
+  const tooLong = (v: unknown): boolean =>
+    typeof v === "string" && v.length > LIST_SUMMARY_TEXT_MAX;
+  if (Array.isArray(value)) {
+    let out: unknown[] | undefined;
+    value.forEach((item, i) => {
+      const at = `${path}[${i}]`;
+      let next: unknown;
+      if (tooLong(item)) {
+        left.push(at);
+        next = null;
+      } else {
+        next = withoutLongTexts(item, at, left);
+      }
+      if (next !== item) {
+        out ??= value.slice();
+        out[i] = next;
+      }
+    });
+    return out ?? value;
+  }
+  if (isObj(value)) {
+    let out: Obj | undefined;
+    for (const [key, item] of Object.entries(value)) {
+      const at = `${path}.${key}`;
+      if (tooLong(item)) {
+        left.push(at);
+        out ??= { ...value };
+        delete out[key];
+        continue;
+      }
+      const next = withoutLongTexts(item, at, left);
+      if (next !== item) {
+        out ??= { ...value };
+        out[key] = next;
+      }
+    }
+    return out ?? value;
+  }
+  return value;
+}
+
+/**
  * The row as a list carries it: whole when it is of an ordinary size, else
- * without the parts past their bound, marked.
+ * without the parts past their bound, marked. `texts` (a summary list): also
+ * without its long texts.
  */
 export function leanListRow<
   R extends { data?: unknown; request?: unknown; review?: unknown },
 >(
   row: R,
-  /** `detail: "full"`: the row whole, whatever its size. */
-  opts: { whole?: boolean } = {}
+  /**
+   * `whole` (`detail: "full"`): the row whole, whatever its size. `texts`
+   * (`detail: "summary"`): also leave out every text past
+   * {@link LIST_SUMMARY_TEXT_MAX}.
+   */
+  opts: { whole?: boolean; texts?: boolean } = {}
 ): R & {
   listDetail?: "lean";
-  listOmitted?: { operations?: number; relations?: number };
+  listOmitted?: { operations?: number; relations?: number; texts?: string[] };
 } {
   if (opts.whole) return row;
   const omitted: ListOmitted = {};
@@ -92,12 +171,24 @@ export function leanListRow<
       omitted.relations = relations.length;
     }
   }
-  if (omitted.operations === undefined && omitted.relations === undefined) {
+  let lean = data.data;
+  if (opts.texts) {
+    const texts: string[] = [];
+    lean = withoutLongTexts(lean, "data", texts);
+    request = withoutLongTexts(request, "request", texts);
+    review = withoutLongTexts(review, "review", texts);
+    if (texts.length > 0) omitted.texts = texts;
+  }
+  if (
+    omitted.operations === undefined &&
+    omitted.relations === undefined &&
+    omitted.texts === undefined
+  ) {
     return row;
   }
   return {
     ...row,
-    data: data.data,
+    data: lean,
     request,
     review,
     listDetail: "lean",

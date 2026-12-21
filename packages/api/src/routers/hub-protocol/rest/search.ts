@@ -20,6 +20,7 @@ import {
   type HubHono,
   httpStatusForTrpcError,
 } from "./_shared.js";
+import { leanSearchHits, parseSearchDetail } from "./_search-lean.js";
 
 export function registerSearchRoutes(app: HubHono): void {
   // ── OpenAPI metadata ─────────────────────────────────────────────────────
@@ -134,6 +135,7 @@ export function registerSearchRoutes(app: HubHono): void {
           | "documents"
           | "views"
           | "projects"
+          | "channels"
           | "chat_threads"
           | "agents",
         query,
@@ -165,6 +167,9 @@ export function registerSearchRoutes(app: HubHono): void {
     const collections = c.req.query("collections"); // comma-separated
     const limit = c.req.query("limit");
     const page = c.req.query("page");
+    // `detail=lean` drops each hit's whole indexed text (finding 30a2d989);
+    // the default stays full: the public SDK and stored skill code may read it.
+    const detail = parseSearchDetail(c.req.query("detail"));
     if (!userId || !query) {
       return c.json({ error: "userId and query are required" }, 400);
     }
@@ -184,6 +189,7 @@ export function registerSearchRoutes(app: HubHono): void {
               | "documents"
               | "views"
               | "projects"
+              | "channels"
               | "chat_threads"
               | "agents"
             )[])
@@ -191,7 +197,7 @@ export function registerSearchRoutes(app: HubHono): void {
         limit: limit ? parseInt(limit, 10) : 20,
         page: page ? parseInt(page, 10) : 1,
       });
-      return c.json(result);
+      return c.json(detail === "full" ? result : leanSearchHits(result));
     } catch (err) {
       logger.error({ err }, "search failed");
       return c.json(

@@ -15,6 +15,16 @@
  * POST /api/hub/chat/stream — DEPRECATED until synap-chat moves to the turns
  * door: the same turn as `/api/external/chat/stream`, raw IS frames, nothing
  * journaled (`services/chat-turns/stream-chat-request.ts`).
+ *
+ * AN OUTSIDE AI (an agent key; founder decision 4, 19 Dec 2026) may run a
+ * Synap AI turn on `/chat/turns` too, bounded by its OWN grant AND Synap AI's
+ * (`outsideAgentTurn` in the context → `caller_grant` on the delegation → the
+ * hub intersects; `services/chat-turns/outside-agent-turn.ts`). Only in a
+ * conversation it alone speaks in, its text fenced as untrusted data, at most
+ * 3 turns per 10 minutes. It follows (`events`) and stops (`cancel`) only its
+ * own turns. The AI service itself, and Synap AI's own key, never start one
+ * (a turn waking itself). `/chat/stream` refuses an agent: it has none of
+ * these bounds.
  */
 import { z } from "@hono/zod-openapi";
 import type { Context as HonoContext } from "hono";
@@ -39,6 +49,17 @@ import {
 import { readOwnAiConversation } from "../../../services/chat-turns/app-turn-reach.js";
 import { synapAiGate } from "../../../services/synap-ai-ceiling.js";
 import { isAgentCaller } from "../../../services/library/agent-door.js";
+import { agentDisplayName } from "../../../services/agent-dispatch/binding-call.js";
+import { resolveTurnAgentUserId } from "../../../services/messaging/turn-principal.js";
+import { stableUuidFromSeed } from "../../../services/chat-turns/stable-uuid-from-seed.js";
+import {
+  OUTSIDE_AGENT_TURN_LIMIT,
+  countRecentOutsideAgentTurns,
+  isOutsideAgentConversation,
+  outsideAgentTurnCapMessage,
+  readOutsideAgentLimit,
+} from "../../../services/chat-turns/outside-agent-turn.js";
+import { boundByAgentLimit } from "../../../services/grant-intersection.js";
 import { markServedRequest } from "../../../access/guest-containment.js";
 import {
   chatThreadTitle,
@@ -115,19 +136,39 @@ export const appChatTurnBodySchema = channelSendMessageInputSchema
     newChannelId: z.string().uuid().optional(),
   });
 
-/** An agent credential never starts or follows an app's turn: it speaks as the person. */
-function refuseAgent(
-  c: HonoContext<{ Variables: HubVariables }>
-): Response | null {
-  return isAgentCaller({
-    agentUserId: c.get("agentUserId") as string | undefined,
-    keyType: c.get("keyType") as string | undefined,
-  })
-    ? c.json(
-        { error: "An agent cannot use an app's chat turns. Post in a room." },
-        403
-      )
-    : null;
+/**
+ * Who starts or follows this turn: the person (their own session or an app),
+ * or an OUTSIDE AI (an agent key, decision 4). A refusal for the AI service's
+ * own key (a turn of Synap AI waking Synap AI) and for Synap AI's own key.
+ */
+async function turnCaller(
+  c: HonoContext<{ Variables: HubVariables }>,
+  userId: string
+): Promise<{ agentUserId: string | null } | Response> {
+  const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
+  const keyType = c.get("keyType") as string | undefined;
+  if (!isAgentCaller({ agentUserId, keyType })) return { agentUserId: null };
+  if (keyType === "is_internal" || !agentUserId) {
+    return c.json(
+      {
+        error:
+          "Synap AI cannot start a turn of itself from its own turn. Post in a room.",
+      },
+      403
+    );
+  }
+  if (
+    agentUserId === (await resolveTurnAgentUserId({ principalUserId: userId }))
+  ) {
+    return c.json(
+      {
+        error:
+          "This is Synap AI's own key: it cannot start a turn of itself. Post in a room.",
+      },
+      403
+    );
+  }
+  return { agentUserId };
 }
 
 /**
@@ -138,7 +179,8 @@ function refuseAgent(
 async function findAppTurn(
   turnId: string,
   userId: string,
-  grant: KeyGrant | undefined
+  grant: KeyGrant | undefined,
+  agentUserId: string | null = null
 ): Promise<DurableChatTurn | undefined> {
   const turn = await getChatTurnForUser({ turnId, userId });
   if (!turn) return undefined;
@@ -147,7 +189,18 @@ async function findAppTurn(
   const reached = channel.workspaceId
     ? chatStreamPermitted(grant, channel.workspaceId)
     : chatStreamPermittedSomewhere(grant);
-  return reached ? turn : undefined;
+  if (!reached) return undefined;
+  // An outside AI follows only turns in a conversation it alone speaks in:
+  // never the person's own conversations.
+  if (
+    agentUserId &&
+    !(await isOutsideAgentConversation({
+      channelId: turn.channelId,
+      agentUserId,
+    }))
+  )
+    return undefined;
+  return turn;
 }
 
 const ErrorSchema = z.object({ error: z.string() });
@@ -194,9 +247,10 @@ export function registerChatRoutes(app: HubHono): void {
         403
       );
     }
-    const agentRefusal = refuseAgent(c);
-    if (agentRefusal) return agentRefusal;
     const userId = c.get("userId") as string;
+    const caller = await turnCaller(c, userId);
+    if (caller instanceof Response) return caller;
+    const { agentUserId } = caller;
 
     let body: z.infer<typeof appChatTurnBodySchema>;
     try {
@@ -219,6 +273,17 @@ export function registerChatRoutes(app: HubHono): void {
         400
       );
     }
+    // An outside AI that names no conversation starts its own, never the
+    // person's AI thread. Derived from its retry key, so a retry of the same
+    // turn lands in the same conversation.
+    if (agentUserId && !body.channelId && !body.newChannelId) {
+      body = {
+        ...body,
+        newChannelId: stableUuidFromSeed(
+          `outside-agent-turn:${agentUserId}:${body.clientRequestId}`
+        ),
+      };
+    }
 
     // The ONE resolver of the chat doors: an explicit channel must be an
     // active one the person reads; none = the person's own AI thread.
@@ -234,6 +299,23 @@ export function registerChatRoutes(app: HubHono): void {
       const channel = await readOwnAiConversation(target.channelId, userId);
       if (!channel) return c.json({ error: "Channel not found" }, 404);
       channelWorkspaceId = channel.workspaceId;
+      // An outside AI runs turns only where it alone speaks: the person's
+      // conversations (and their history) stay out of its reach.
+      if (
+        agentUserId &&
+        !(await isOutsideAgentConversation({
+          channelId: target.channelId,
+          agentUserId,
+        }))
+      ) {
+        return c.json(
+          {
+            error:
+              "An AI runs Synap AI turns only in a conversation it started. Send no channel (or a newChannelId) to start one.",
+          },
+          403
+        );
+      }
     }
 
     // The grant: `chat.stream` in the turn's workspace AND in the
@@ -270,6 +352,16 @@ export function registerChatRoutes(app: HubHono): void {
         409
       );
     }
+    // The wake cap agents already meet (3 per pair per 10 minutes). A retry
+    // of a turn already started reconnects and is not counted.
+    if (
+      agentUserId &&
+      !prior &&
+      (await countRecentOutsideAgentTurns({ userId, agentUserId })) >=
+        OUTSIDE_AGENT_TURN_LIMIT
+    ) {
+      return c.json({ error: outsideAgentTurnCapMessage() }, 429);
+    }
 
     // A new conversation is made only now, once every refusal above is past.
     if (target.create) {
@@ -295,6 +387,22 @@ export function registerChatRoutes(app: HubHono): void {
       workspaceId: target.workspaceId,
       projectId: null,
       appTurn: true,
+      // An outside AI's turn: fenced text, and its grant bounds the turn with
+      // Synap AI's ceiling (decision 4). Set HERE, never from the body.
+      ...(agentUserId
+        ? {
+            outsideAgentTurn: {
+              agentUserId,
+              agentName: await agentDisplayName(agentUserId),
+              // The key's grant within the AI's ONE limit (decision 5): a
+              // held AI's wider key never reaches past its capabilities.
+              callerGrant: boundByAgentLimit(
+                grant ?? null,
+                await readOutsideAgentLimit(agentUserId)
+              ),
+            },
+          }
+        : {}),
     };
     const { newChannelId: _created, ...turn } = body;
     return streamChatTurn(c, {
@@ -339,8 +447,9 @@ export function registerChatRoutes(app: HubHono): void {
         403
       );
     }
-    const agentRefusal = refuseAgent(c);
-    if (agentRefusal) return agentRefusal;
+    const userId = c.get("userId") as string;
+    const caller = await turnCaller(c, userId);
+    if (caller instanceof Response) return caller;
     const turnId = requireUuidParam(c, "turnId");
     if (turnId instanceof Response) return turnId;
     const after = parseAfterSeq(c.req.query("after"));
@@ -349,8 +458,9 @@ export function registerChatRoutes(app: HubHono): void {
     }
     const turn = await findAppTurn(
       turnId,
-      c.get("userId") as string,
-      getRequestGrant()
+      userId,
+      getRequestGrant(),
+      caller.agentUserId
     );
     if (!turn) return c.json({ error: "Chat turn not found" }, 404);
     return chatTurnEventsResponse(c, turn, after);
@@ -390,6 +500,22 @@ export function registerChatRoutes(app: HubHono): void {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
       return c.json(
         { error: "Insufficient scope: hub-protocol.write required" },
+        403
+      );
+    }
+    // An agent runs a Synap AI turn on /chat/turns only, bounded by its own
+    // grant too (decision 4); this deprecated door has none of those bounds.
+    if (
+      isAgentCaller({
+        agentUserId: c.get("agentUserId") as string | undefined,
+        keyType: c.get("keyType") as string | undefined,
+      })
+    ) {
+      return c.json(
+        {
+          error:
+            "An AI runs a Synap AI turn with POST /chat/turns (bounded by its own access). This door is for apps.",
+        },
         403
       );
     }
@@ -446,12 +572,17 @@ export function registerChatRoutes(app: HubHono): void {
         403
       );
     }
-    const agentRefusal = refuseAgent(c);
-    if (agentRefusal) return agentRefusal;
+    const userId = c.get("userId") as string;
+    const caller = await turnCaller(c, userId);
+    if (caller instanceof Response) return caller;
     const turnId = requireUuidParam(c, "turnId");
     if (turnId instanceof Response) return turnId;
-    const userId = c.get("userId") as string;
-    const turn = await findAppTurn(turnId, userId, getRequestGrant());
+    const turn = await findAppTurn(
+      turnId,
+      userId,
+      getRequestGrant(),
+      caller.agentUserId
+    );
     if (!turn) {
       return c.json({ error: "Chat turn not found or no longer active" }, 404);
     }

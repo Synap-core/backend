@@ -32,7 +32,10 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@heroui/react";
 import { Play } from "lucide-react";
-import { ruleWhenWords } from "@synap-core/types/automations";
+import {
+  ruleWhenWords,
+  storedTriggerLabel,
+} from "@synap-core/types/automations";
 import {
   buildObjectActionTitle,
   nounInSentence,
@@ -63,6 +66,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { CATALOGS as AUTOMATION_CATALOGS } from "../automation/copy";
 import { MAP_TAB, SentenceSection } from "../automation/sentence-section";
 import { RunsColumn } from "../automation/runs-column";
+import type { ProcessNames } from "../automation/sentence-model";
 import type { ObjectFrame } from "./object-frame";
 import { RenderedObject } from "../content/rendered-object";
 import {
@@ -70,6 +74,15 @@ import {
   stepPanelFrame,
   useStepSelection,
 } from "../step-panel/step-panel";
+
+/** The names `automations.get` read for its steps; null: the read failed. */
+function processNamesOf(
+  rows: ReadonlyArray<{ id: string; name: string }> | null | undefined
+): ProcessNames {
+  return rows
+    ? { state: "ready", byId: new Map(rows.map((r) => [r.id, r.name])) }
+    : { state: "failed" };
+}
 
 /** Runs the Runs tab lists — the same window the console's run drawer reads. */
 const RUNS_SHOWN = 25;
@@ -148,13 +161,17 @@ export function AutomationObject({
   const canPause = rule.status === "active";
   const when = ruleWhenWords(
     rule.triggerType,
-    rule.triggerConfig as Record<string, unknown> | null
+    rule.triggerConfig as Record<string, unknown> | null,
+    null,
+    storedTriggerLabel(rule.flowDefinition)
   );
   const spaceName = rule.workspaceId
     ? (spaces.data ?? []).find((s) => s.id === rule.workspaceId)?.name
     : null;
   const description = shortDescription(rule.description);
   const runRows = runs.data?.runs ?? [];
+  // The processes its steps start, named by the same read (`automations.get`).
+  const processNames = processNamesOf(rule.processNames);
   const shown =
     stepPanel && onMap
       ? stepPanelFrame(
@@ -235,9 +252,11 @@ export function AutomationObject({
                       description: rule.description,
                     }}
                     editable={editInPlace}
+                    processNames={processNames}
                   />
                 </div>
-                <aside className="flex w-full min-w-0 flex-col border-t border-foreground/[0.06] pt-6 lg:w-[320px] lg:shrink-0 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+                {/* Narrow screens read the verdict first; wide ones keep it beside. */}
+                <aside className="order-first flex w-full min-w-0 flex-col border-b border-foreground/[0.06] pb-6 lg:order-none lg:w-[320px] lg:shrink-0 lg:border-b-0 lg:border-l lg:pb-0 lg:pl-6">
                   <RunsColumn
                     automation={rule}
                     runs={runRows}

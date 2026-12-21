@@ -57,11 +57,17 @@ import {
   withLoginHint,
   withoutFederatedSignIn,
 } from "../../lib/login-hint";
+import { flowDestination, signInHref } from "../../lib/sign-in-href";
 import { SignInCard } from "./sign-in-card";
 
 interface LoginFormProps {
   returnTo: string;
   initialFlowId: string | null;
+  /**
+   * The address carries a flow id but no `return` (Kratos' own redirect):
+   * the flow's `return_to` and `refresh` say where this sign-in leads.
+   */
+  destinationFromFlow?: boolean;
   /** Re-authenticate an existing session (Kratos `refresh=true`). */
   refresh?: boolean;
   /** Only a credential at this pod confirms: no Synap Cloud button. */
@@ -75,15 +81,35 @@ interface LoginFormProps {
 export function LoginForm({
   returnTo,
   initialFlowId,
+  destinationFromFlow = false,
   refresh = false,
   podCredentialOnly = false,
   serverSession,
   loginHint = null,
 }: LoginFormProps) {
   const router = useRouter();
+  // What the flow behind `?flow=` said about this sign-in, kept for that
+  // flow id only (`destinationFromFlow`).
+  const [fromFlow, setFromFlow] = useState<{
+    flowId: string;
+    returnTo: string | null;
+    refresh: boolean;
+  } | null>(null);
+  const recovered =
+    destinationFromFlow && fromFlow && fromFlow.flowId === initialFlowId
+      ? fromFlow
+      : null;
+  const destination = recovered?.returnTo ?? returnTo;
+  const isRefresh = refresh || recovered?.refresh === true;
+  // Read by the callbacks below, so learning the destination from the flow
+  // does not re-run the mount effect (which would fetch the flow again).
+  const destinationRef = useRef(destination);
+  useEffect(() => {
+    destinationRef.current = destination;
+  }, [destination]);
   const reason = podCredentialOnly
-    ? `${signInAgainReason(returnTo)} Use your password or passkey.`
-    : signInAgainReason(returnTo);
+    ? `${signInAgainReason(destination)} Use your password or passkey.`
+    : signInAgainReason(destination);
   const [flow, setFlow] = useState<KratosFlow | null>(null);
   const [flowKind, setFlowKind] = useState<SelfServiceFlowKind>("login");
   // Kratos replaces the account-linking banner with the password error after a
@@ -116,12 +142,13 @@ export function LoginForm({
     return () => clearInterval(timer);
   }, [unconfirmed]);
 
-  // `returnTo` is always a path on this origin (`lib/safe-return-to.ts`), so
-  // an in-app navigation is enough and keeps the Next.js bundle.
+  // The destination is always a path on this origin (`lib/safe-return-to.ts`,
+  // `flowDestination`), so an in-app navigation is enough and keeps the
+  // Next.js bundle.
   const goReturn = useCallback(() => {
-    router.replace(returnTo);
+    router.replace(destinationRef.current);
     router.refresh();
-  }, [returnTo, router]);
+  }, [router]);
 
   // Where a federated round trip brings the browser back: this page for a
   // first sign-in, the destination for a re-auth (`loginFlowReturnTo`).
@@ -130,10 +157,10 @@ export function LoginForm({
       loginFlowReturnTo({
         href: window.location.href,
         origin: window.location.origin,
-        returnTo,
+        returnTo: destinationRef.current,
         refresh: asRefresh,
       }),
-    [returnTo]
+    []
   );
 
   // Kratos refused a new flow because this browser is already signed in.
@@ -170,6 +197,19 @@ export function LoginForm({
           }
           loaded = r.flow;
           kind = r.kind as SelfServiceFlowKind;
+          if (destinationFromFlow && !cancelled) {
+            const to = flowDestination(
+              loaded.return_to,
+              window.location.origin
+            );
+            // Before the flow renders: the callbacks read it from the ref.
+            if (to) destinationRef.current = to;
+            setFromFlow({
+              flowId: initialFlowId,
+              returnTo: to,
+              refresh: loaded.refresh === true,
+            });
+          }
         } else {
           // A first sign-in returns HERE after a federated (oidc) round trip,
           // where the server sees the session and routes on; a re-auth
@@ -209,6 +249,9 @@ export function LoginForm({
     };
   }, [
     initialFlowId,
+    destinationFromFlow,
+    // The destination is read through a ref: a new `return` still starts over.
+    returnTo,
     loginHint,
     onExistingSession,
     refresh,
@@ -281,8 +324,8 @@ export function LoginForm({
             r.structuralError.id &&
             FLOW_RESET_ERROR_IDS.has(r.structuralError.id)
           ) {
-            const fresh = await createLoginFlow(flowReturnTo(refresh), {
-              refresh,
+            const fresh = await createLoginFlow(flowReturnTo(isRefresh), {
+              refresh: isRefresh,
             });
             if (fresh.existingSession) {
               onExistingSession();
@@ -308,7 +351,7 @@ export function LoginForm({
         setSubmitting(false);
       }
     },
-    [flow, goReturn, onExistingSession, refresh, flowReturnTo]
+    [flow, goReturn, onExistingSession, isRefresh, flowReturnTo]
   );
 
   const classified = useMemo<SignInState>(
@@ -333,15 +376,18 @@ export function LoginForm({
     signIn.kind === "self_registration_disabled" ||
     (flowKind === "registration" && flow !== null);
 
-  // Start over on a fresh login flow (drops `?flow=`; the mount effect re-runs).
+  // Start over on a fresh login flow (drops `?flow=`; the mount effect
+  // re-runs). A re-auth stays a re-auth: without `refresh=1` a signed-in
+  // person would be sent on without confirming it's them.
   const backToSignIn = useCallback(() => {
     setError(null);
     router.replace(
-      returnTo === "/"
-        ? "/login"
-        : `/login?return=${encodeURIComponent(returnTo)}`
+      signInHref(destination, {
+        refresh: isRefresh,
+        credential: podCredentialOnly ? "pod" : undefined,
+      })
     );
-  }, [returnTo, router]);
+  }, [destination, isRefresh, podCredentialOnly, router]);
 
   const onSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -354,7 +400,7 @@ export function LoginForm({
   return (
     <SignInCard>
       {loading ? (
-        <SignInHeader refresh={refresh} reason={reason} />
+        <SignInHeader refresh={isRefresh} reason={reason} />
       ) : unconfirmed ? (
         <UnconfirmedPanel
           failure={unconfirmed}
@@ -405,7 +451,7 @@ export function LoginForm({
           onRetry={backToSignIn}
         />
       ) : (
-        <SignInHeader refresh={refresh} reason={reason} />
+        <SignInHeader refresh={isRefresh} reason={reason} />
       )}
 
       {loading ? (
@@ -446,7 +492,7 @@ export function LoginForm({
       )}
 
       {/* The one door to every way back in that works on this pod. */}
-      {!loading && !refresh ? (
+      {!loading && !isRefresh ? (
         <a
           href="/recovery"
           className="self-start rounded-sm text-[12.5px] text-foreground/65 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"

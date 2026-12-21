@@ -190,7 +190,13 @@ describe("EventRepository.activityStats — pulse-band aggregate", () => {
     expect(sql).toContain("today_total");
     expect(sql).toContain("week_total");
     // week bounds the scan; both instants are passed as ISO params.
-    expect(params).toEqual(["user-1", week.toISOString(), today.toISOString()]);
+    // The last is the read door's window (the week's bound, `since`).
+    expect(params).toEqual([
+      "user-1",
+      week.toISOString(),
+      today.toISOString(),
+      week.toISOString(),
+    ]);
   });
 
   it("excludes pending-proposal events exactly as the feed does", async () => {
@@ -250,7 +256,13 @@ describe("EventRepository.activityStats — pulse-band aggregate", () => {
       "COALESCE(workspace_id, data->>'workspaceId') IS NULL"
     );
     // null adds no param — the clamp is a literal IS NULL.
-    expect(params).toEqual(["user-1", week.toISOString(), today.toISOString()]);
+    // The last is the read door's window (the week's bound, `since`).
+    expect(params).toEqual([
+      "user-1",
+      week.toISOString(),
+      today.toISOString(),
+      week.toISOString(),
+    ]);
   });
 
   it("maps string counts into the typed two-window shape", async () => {

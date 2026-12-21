@@ -133,6 +133,37 @@ describe("fate reaches the pure doors, one row per kind", () => {
     });
     expect(basic.waits).toEqual({ waits: true, reason: "gate" });
   });
+
+  // Review 8a3cf0d7: the codec never passed `waits` into the fate, so agents
+  // read an end date on the requests the sweep never ends.
+  it("a request something waits on gets no end date, in both views", () => {
+    const waited = {
+      ...raw(ONE_PER_KIND[3].row),
+      waits: { waits: true, reason: "owed_slot" },
+    };
+    expect(toProposalBasic(waited).fate).toEqual({ kind: "until_decided" });
+    expect(withProposalClass(waited).fate).toEqual({ kind: "until_decided" });
+    const free = { ...raw(ONE_PER_KIND[3].row), waits: { waits: false } };
+    expect(toProposalBasic(free).fate).toMatchObject({
+      kind: "until_decided",
+      endsAt: expect.any(String),
+    });
+  });
+
+  it("forwards the fate its list door stamped (it read the newest Later), never re-derives it", () => {
+    const stamped = {
+      kind: "review_later" as const,
+      since: new Date(NOW - DAY).toISOString(),
+      endsAt: new Date(NOW + 20 * DAY).toISOString(),
+    };
+    const row = { ...raw(ONE_PER_KIND[2].row), fate: stamped };
+    expect(toProposalBasic(row).fate).toEqual(stamped);
+    expect(withProposalClass(row).fate).toEqual(stamped);
+    // A decided row has none, whatever was stamped.
+    expect(
+      toProposalBasic({ ...row, status: "approved" }).fate
+    ).toBeUndefined();
+  });
 });
 
 const readSrc = (rel: string) =>
@@ -148,6 +179,9 @@ describe("the doors that batch-join stamp fate and waits (source scan)", () => {
     expect(src).toMatch(
       /\.\.\.proposalWaitsFields\(row\.id,\s*waitsByProposal\)/
     );
+    // The newest Later, the end clock's other touch (`unansweredEndsAt`).
+    expect(src).toMatch(/lastSetAsideUntil:\s*setAsideByProposal\.get\(/);
+    expect(src).toMatch(/newestSetAsideUntil\(/);
     expect(src).toMatch(/resolveProposalWaits\(rows,/);
     expect(src).toMatch(/\.\.\.supersededByFields\(row\)/);
   });
@@ -160,6 +194,11 @@ describe("the doors that batch-join stamp fate and waits (source scan)", () => {
       const src = readSrc(rel);
       expect(src, rel).toMatch(/resolveProposalWaits\(/);
       expect(src, rel).toMatch(/proposalWaitsFields\(row\.id,\s*waits\)/);
+      // The fate is stamped here, with what waits on it and the newest Later.
+      expect(src, rel).toMatch(/newestSetAsideUntil\(/);
+      expect(src, rel).toMatch(
+        /\.\.\.proposalFateFields\(\{[^}]*waits:\s*waits\.get\([^}]*lastSetAsideUntil:\s*later\.get\(/
+      );
     }
   });
 });

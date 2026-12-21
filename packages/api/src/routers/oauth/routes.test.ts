@@ -288,6 +288,7 @@ vi.mock("../../services/pod-app-policy.js", async (importOriginal) => {
     managed: false,
     allowUnverified: podAppPolicy.allowUnverified,
     approved: [],
+    trusted: [],
     changedBy: null,
     changedAt: null,
   });
@@ -2164,6 +2165,8 @@ describe("CIMD clients", () => {
     expect(body.synap_app).toEqual({
       id: APP_PUBLIC_ID,
       manageUrl: `${POD_ADMIN}/apps/${APP_PUBLIC_ID}`,
+      // Additive: no pod admin trusted this app.
+      trusted: false,
     });
     // Flipped on purpose in PB3 (was: no refresh_token): a pod app's code
     // starts a refresh family for its connection.
@@ -2189,7 +2192,11 @@ describe("CIMD clients", () => {
         code_verifier: VERIFIER,
       });
       expect(res.status).toBe(200);
-      expect(body.synap_app).toEqual({ id: APP_PUBLIC_ID, manageUrl: null });
+      expect(body.synap_app).toEqual({
+        id: APP_PUBLIC_ID,
+        manageUrl: null,
+        trusted: false,
+      });
       process.env.POD_ADMIN_URL = POD_ADMIN;
     }
   });

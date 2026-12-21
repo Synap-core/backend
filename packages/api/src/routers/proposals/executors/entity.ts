@@ -68,6 +68,8 @@ import {
   type IdentityReceipt,
 } from "./identity-resolution.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
+import { purgeEntityForGood } from "../../../services/entities/purge-entity.js";
 import { markProposalNotificationsActioned } from "../../../notifications/mark-proposal-notifications-actioned.js";
 import {
   attachSourceBlob,
@@ -884,6 +886,7 @@ export function registerEntityExecutors(): void {
   // `before`) is refused, not overwritten. `data.outcomes[ref]` records each.
   registerProposalExecutor({
     key: "entity/update_pack",
+    holdsItemDecisions: true,
     async execute({ proposal, userId, input, deps }) {
       if (await itemPackAlreadyApproved(input.proposalId)) {
         return { success: true, alreadyApproved: true };
@@ -1009,6 +1012,68 @@ export function registerEntityExecutors(): void {
       });
 
       // Report to IS telemetry (fire-and-forget — never blocks)
+      reportApproved(deps, proposal, input.proposalId);
+
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return { success: true };
+    },
+  });
+
+  // ── entity / purge ───────────────────────────────────────────────────────
+  // Delete for good, approved (founder decision 3, 19 Dec 2026). An AI asked
+  // (`requestEntityPurge`); this is the only way its request applies. It
+  // runs the pod admin's permanent delete (`purgeEntityForGood`, the body of
+  // `entities.adminDelete`) AS THE APPROVER, with the same authority that door
+  // requires: a pod admin. An agent credential never reaches here
+  // (`refuseAgentProposalApprover`). No undo: the row and its documents go.
+  registerProposalExecutor({
+    key: "entity/purge",
+    async execute({ proposal, payload, userId, input, deps }) {
+      void payload;
+      const innerData = ((proposal.data as Record<string, unknown>)?.data ??
+        {}) as Record<string, unknown>;
+      const entityId = (innerData.id as string) || proposal.targetId;
+      if (!entityId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This delete-for-good request names no record.",
+        });
+      }
+      if (!(await isPodAdmin(userId))) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only a pod admin can approve deleting a record for good. Nothing was deleted.",
+        });
+      }
+      const purged = await purgeEntityForGood(entityId);
+      if (!purged) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message:
+            "This record no longer exists (it was already deleted for good).",
+        });
+      }
+      logger.info(
+        { entityId, type: purged.type, approvedBy: userId },
+        "entity/purge approved: entity permanently deleted"
+      );
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+
       reportApproved(deps, proposal, input.proposalId);
 
       deps.emitProposalReviewed(

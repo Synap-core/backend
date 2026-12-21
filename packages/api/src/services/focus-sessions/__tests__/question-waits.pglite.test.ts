@@ -102,17 +102,17 @@ import {
   proposals,
   users,
 } from "@synap/database/schema";
-import { db, setSessionStatus } from "@synap/database";
+import { db, registerWaitScheduler, setSessionStatus } from "@synap/database";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import { ASK_LAPSE_DAYS } from "@synap-core/types/ask/envelope";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
   WAITS_QUEUE,
-  WAITS_SWEEP_MINUTE,
   evaluateWait,
   handleWaits,
   registerAskCloser,
+  scheduleWaitDueJobs,
   waitsReactor,
   type WaitsJobData,
 } from "@synap/jobs/workers/waits.js";
@@ -139,6 +139,9 @@ function ddlFor(table: PgTable): string {
   });
   return `create table "${cfg.name}" (${cols.join(", ")});`;
 }
+
+/** A minute the sweeper may run on (it sweeps on every tick now). */
+const WAITS_SWEEP_MINUTE = 7;
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -664,6 +667,36 @@ describe("the lapse (plan W4: back to the agent)", () => {
     ).toEqual([
       `“${QUESTION}” went back to the agent: nobody answered it in ${ASK_LAPSE_DAYS + 1} days.`,
     ]);
+  });
+
+  it("its lapse has its own job at its time: it lapses there with no sweeper tick", async () => {
+    registerWaitScheduler(scheduleWaitDueJobs);
+    try {
+      const s = await session();
+      const p = await proposal(s);
+      h.sent = [];
+      await ask(s, { moves: `proposal:${p}` });
+      const lapseJobs = h.sent.filter(
+        (x) =>
+          x.queue === WAITS_QUEUE &&
+          (x.data as { why?: string }).why === "lapse"
+      );
+      expect(lapseJobs).toHaveLength(1);
+      const startAfter = (lapseJobs[0]!.options as { startAfter: Date })
+        .startAfter;
+      expect(startAfter).toBeInstanceOf(Date);
+      expect(startAfter.getTime()).toBeGreaterThan(Date.now());
+      h.sent = [];
+      // The queue runs that one job when it is due: nothing else ran.
+      const r = await handleWaits(
+        lapseJobs[0]!.data as WaitsJobData,
+        new Date(startAfter.getTime() + 1_000)
+      );
+      expect(r).toBe("lapsed");
+      expect((await askWaitsOf(s))[0]).toMatchObject({ state: "lapsed" });
+    } finally {
+      registerWaitScheduler(null);
+    }
   });
 
   it("not lapsed yet: the tick leaves it waiting", async () => {

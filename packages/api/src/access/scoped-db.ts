@@ -67,7 +67,7 @@ export class ScopedDb {
     const scoped = withVisibility(
       withVisibility(
         visibilityPredicate(entry.rule, this.access),
-        grantReadPredicate(entry.table)
+        grantReadPredicate(entry.table, this.access.userId)
       ),
       where
     );
@@ -83,7 +83,7 @@ export class ScopedDb {
     const scoped = withVisibility(
       withVisibility(
         visibilityPredicate(entry.rule, this.access),
-        grantReadPredicate(entry.table)
+        grantReadPredicate(entry.table, this.access.userId)
       ),
       where
     );
@@ -97,7 +97,7 @@ export class ScopedDb {
     const entry = getVisibilityEntry(table);
     return withVisibility(
       visibilityPredicate(entry.rule, this.access),
-      grantReadPredicate(entry.table)
+      grantReadPredicate(entry.table, this.access.userId)
     );
   }
 

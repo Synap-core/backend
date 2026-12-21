@@ -301,6 +301,7 @@ beforeAll(async () => {
   await h.client!.exec(migration("0510_session_runners_fence.sql"));
   await h.client!.exec(migration("0537_session_runners_verdict_reason.sql"));
   await h.client!.exec(migration("0538_session_runners_fence_actor.sql"));
+  await h.client!.exec(migration("0557_session_runners_reason_code.sql"));
   // The event outbox as shipped (its dedupe index): a run's end owes its
   // fact there, keyed on the run.
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
@@ -1380,6 +1381,62 @@ describe("a worker's run on its runner row (0497)", () => {
     });
   });
 
+  it("an end whose reason starts with a HELD cannot-run code stores that code (0557); a transient or no code stores none", async () => {
+    const codeOf = async (sessionId: string) =>
+      (
+        await q<{ reason_code: string | null }>(
+          `select reason_code from session_runners where session_id = $1 and process_key = $2`,
+          [sessionId, RUN]
+        )
+      ).rows[0]?.reason_code;
+    const end = (sessionId: string, reason: string) =>
+      call(report(OWNER), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-runner": "synap-worker/1.20.0",
+          "x-synap-run-exit": "0",
+          "x-synap-run-verdict": "blocked",
+          "x-synap-run-reason": encodeURIComponent(reason),
+        },
+      });
+    // A run that died before its first call: its end report creates the row.
+    const held = await seed();
+    await end(
+      held.sessionId,
+      "GITHUB_PUSH_NOT_GRANTED: The person has not allowed agents to push."
+    );
+    expect(await codeOf(held.sessionId)).toBe("GITHUB_PUSH_NOT_GRANTED");
+    expect((await loadSessionRunners(held.sessionId))[0]).toMatchObject({
+      verdict: "blocked",
+      reasonCode: "GITHUB_PUSH_NOT_GRANTED",
+    });
+    // A row the run made while busy: the end moves it, the cpCode decides.
+    const viaCp = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: { "x-synap-session": viaCp.sessionId },
+    });
+    expect(await codeOf(viaCp.sessionId)).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    await end(
+      viaCp.sessionId,
+      "GITHUB_MINT_REFUSED, GITHUB_MINT_DISABLED: minting is off"
+    );
+    expect(await codeOf(viaCp.sessionId)).toBe("GITHUB_MINT_DISABLED");
+    // A transient code is never stored as blocking; neither are plain words.
+    const transient = await seed();
+    await end(transient.sessionId, "GITHUB_MINT_FAILED: the CP did not answer");
+    expect(await codeOf(transient.sessionId)).toBeNull();
+    expect((await loadSessionRunners(transient.sessionId))[0]).toMatchObject({
+      verdictReason: "GITHUB_MINT_FAILED: the CP did not answer",
+      reasonCode: null,
+    });
+    const words = await seed();
+    await end(words.sessionId, "a writable sandbox is needed");
+    expect(await codeOf(words.sessionId)).toBeNull();
+  });
+
   it("a reason never stands without its verdict: alone it is not stored, and a new verdict brings its own", async () => {
     const { sessionId } = await seed();
     const reasonOf = async () =>
@@ -1982,5 +2039,142 @@ describe("a run's end is an owed fact (focus_session.run_ended)", () => {
     });
     expect(await row()).toMatchObject({ state: "ended", verdict: "blocked" });
     expect(await facts(sessionId)).toHaveLength(1);
+  });
+});
+
+// Pollers-vs-push plan b14ac588 Q3 (decision D1): `will_wake` ONLY when a
+// push is certain to deliver THIS wait's result (this conversation's
+// synap-bridge feed, bound to the session, waking kinds it hears): the wait
+// reads once and returns at once. Every other caller is REALLY held until its
+// timeout (the long-poll), asserted on the clock.
+describe("will_wake: the wait is not held when a push will deliver its result", () => {
+  const feed = (sessionId: string, timeoutSeconds: number) =>
+    runWithClientKey(CLIENT_KEY, () =>
+      sessionHandlers.synap_wait_for_answer!({
+        toolName: "synap_wait_for_answer",
+        args: {
+          scope: "conversation",
+          sessionId,
+          events: ["all"],
+          stamp: false,
+          timeoutSeconds,
+        },
+        userId: OWNER,
+        apiKeyScopes: ["mcp.read"],
+        agentUserId: AGENT,
+      } as never)
+    );
+  /** A session THIS conversation started, with the bridge's feed held on it. */
+  async function bridged(opts: { answer?: boolean } = {}) {
+    const s = await seed(opts);
+    await q(
+      `update focus_sessions set metadata = jsonb_build_object('clientKey', $2::text) where id = $1`,
+      [s.sessionId, CLIENT_KEY]
+    );
+    const held = feed(s.sessionId, 4);
+    // The feed's first read has run (it marks the feed held).
+    await new Promise((r) => setTimeout(r, 400));
+    return { ...s, held };
+  }
+  const agentWait = (
+    args: Record<string, unknown>,
+    clientKey = CLIENT_KEY,
+    agentUserId = AGENT
+  ) => runWithClientKey(clientKey, () => mcpWait(args, agentUserId));
+  /** The wait and how long it was held, in ms. */
+  const timed = async (call: Promise<Json>) => {
+    const started = Date.now();
+    const res = await call;
+    return { res, ms: Date.now() - started };
+  };
+  /** Held until its 1 s timeout: a long-poll, never an early return. */
+  const expectHeld = ({ res, ms }: { res: Json; ms: number }) => {
+    expect(res.status).toBe("timeout");
+    expect(ms).toBeGreaterThanOrEqual(900);
+  };
+
+  it("bridge: answers will_wake at once, never held, telling the agent to end its turn", async () => {
+    const { sessionId, held } = await bridged();
+    const answers = await timed(agentWait({ sessionId, timeoutSeconds: 30 }));
+    expect(answers.res.status).toBe("will_wake");
+    expect(answers.res.channel).toBe("bridge");
+    expect(answers.ms).toBeLessThan(2_000);
+    expect(answers.res.nextSince).toBeDefined();
+    expect(String(answers.res.next)).toMatch(/END YOUR TURN/);
+    const changes = await timed(
+      agentWait({
+        sessionId,
+        events: ["answer", "owner_message"],
+        timeoutSeconds: 30,
+      })
+    );
+    expect(changes.res.status).toBe("will_wake");
+    expect(changes.ms).toBeLessThan(2_000);
+    await held;
+  });
+
+  it("an answer already there is returned, never hidden behind will_wake", async () => {
+    const { sessionId, held } = await bridged({ answer: true });
+    const res = await agentWait({ sessionId, timeoutSeconds: 30 });
+    expect(res.status).toBe("answered");
+    expect(res.answers).toHaveLength(1);
+    expect(await pickedUpAt(sessionId)).toBeTruthy();
+    await held;
+  });
+
+  it("a kind the bridge renders no prompt for (stage_moved, all): REALLY held", async () => {
+    const { sessionId, held } = await bridged();
+    expectHeld(
+      await timed(
+        agentWait({ sessionId, events: ["stage_moved"], timeoutSeconds: 1 })
+      )
+    );
+    expectHeld(
+      await timed(agentWait({ sessionId, events: ["all"], timeoutSeconds: 1 }))
+    );
+    await held;
+  });
+
+  it("a peek, another conversation, a session the feed is not bound to: REALLY held", async () => {
+    const { sessionId, held } = await bridged();
+    expectHeld(
+      await timed(
+        agentWait({
+          sessionId,
+          stamp: false,
+          events: ["answer"],
+          timeoutSeconds: 1,
+        })
+      )
+    );
+    expectHeld(
+      await timed(
+        agentWait(
+          { sessionId, timeoutSeconds: 1 },
+          `key:${KEY_ID}|conv:claude-code:another-conversation`
+        )
+      )
+    );
+    const { sessionId: unbound } = await seed();
+    expectHeld(
+      await timed(agentWait({ sessionId: unbound, timeoutSeconds: 1 }))
+    );
+    await held;
+  });
+
+  it("a dispatch-bound agent is REALLY held: its binding wakes another run, never this wait", async () => {
+    const bound = randomUUID();
+    await q(
+      `insert into users (id, email, name, timezone, user_type, agent_type, host_user_id)
+       values ($1, 'd@example.test', 'Routine', 'UTC', 'agent', 'claude-code-routine', null)`,
+      [bound]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, state, metadata, created_at)
+       values (gen_random_uuid(), 'participant', $1, 'tool', gen_random_uuid()::text, 'dispatched_via', 'active', '{}'::jsonb, now())`,
+      [bound]
+    );
+    const { sessionId } = await seed();
+    expectHeld(await timed(mcpWait({ sessionId, timeoutSeconds: 1 }, bound)));
   });
 });

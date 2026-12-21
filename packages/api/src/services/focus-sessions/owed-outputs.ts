@@ -732,10 +732,9 @@ export async function listOwedSlots(
         ]
       : [owedSlotOrder()];
 
-  // The needs-you lens reads each session's agent evidence from ONE grouped
-  // pass (`sessionAgentEventClocks`) over the PAGE, never per session (the
-  // events hypertable is not segmented by session) and never over every
-  // candidate. The page's ids are chosen ONCE, in a CTE with the page's own
+  // The needs-you lens reads each session's agent evidence ONCE for the PAGE
+  // (`sessionAgentEventClocks`), never per session or per slot and never
+  // over every candidate. The page's ids are chosen ONCE, in a CTE with the page's own
   // WHERE, order and limit (`ny_page`); the clocks and the page both read it.
   const pageIds = params.needsYouLens
     ? db.$with("ny_page").as(
@@ -747,10 +746,10 @@ export async function listOwedSlots(
           .limit(limit)
       )
     : undefined;
-  // The clocks feed only the rule's class (`projectOwedSlots`), so they read
-  // `events` and room posts since the stopped clock, as the count does: a
-  // constant time bound on the hypertable that never moves the class. Taken
-  // before the class's own clock, so it can only read MORE rows, never fewer.
+  // The clocks feed only the rule's class (`projectOwedSlots`), so they count
+  // agent events and room posts since the stopped clock, as the count does:
+  // an older one never moves the class. Taken before the class's own clock,
+  // so it can only see MORE, never less.
   const clocks = pageIds
     ? sessionAgentEventClocks(
         "focus_sessions",
@@ -939,10 +938,9 @@ export async function countNeedsYouOwed(
       ? drizzleSql`focus_sessions.id = ANY(${uuidArrayParam(blockingIds)})`
       : drizzleSql`false`;
   // The owing ids are bound ONCE (`ny_owing`), read by the clocks and the
-  // slot pass. The clocks read `events` and room posts only since the
-  // stopped clock (a constant time bound on the hypertable): the class
-  // compares them with nothing older, so it never moves
-  // (`sessionAgentEventClocks` `since`, a session with no start excepted).
+  // slot pass. The clocks count agent events and room posts only since the
+  // stopped clock: the class compares them with nothing older, so it never
+  // moves (`sessionAgentEventClocks` `since`).
   const clocks = sessionAgentEventClocks(
     "focus_sessions",
     drizzleSql`SELECT ny_owing.id FROM ny_owing`,

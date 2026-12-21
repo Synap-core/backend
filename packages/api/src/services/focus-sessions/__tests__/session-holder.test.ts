@@ -418,17 +418,20 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
       live: true,
       exitCode: null,
       verdict: null,
+      verdictReason: null,
+      reasonCode: null,
     });
   });
 
-  it("an ended runner carries how it ended: its exit code and its verdict", () => {
+  it("an ended runner carries how it ended: its exit code, its verdict and the run's reason", () => {
     const h = deriveSessionHolder(
       facts({
         runners: [
           {
             ...at(A, "ended", false, "claude-code", "claude-opus-4"),
-            exitCode: "SIGTERM",
-            verdict: "failed",
+            exitCode: "0",
+            verdict: "blocked",
+            verdictReason: "a writable sandbox is needed",
           },
         ],
       })
@@ -436,8 +439,9 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
     expect(h.runner).toMatchObject({
       live: false,
       state: "ended",
-      exitCode: "SIGTERM",
-      verdict: "failed",
+      exitCode: "0",
+      verdict: "blocked",
+      verdictReason: "a writable sandbox is needed",
     });
   });
 

@@ -42,7 +42,12 @@ import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
 import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
 import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter-operators";
-import { readAutomationAudience } from "@synap-core/types/automations";
+import {
+  readAutomationAudience,
+  readWebhookFilter,
+  webhookActionOf,
+  webhookDeliveryMatches,
+} from "@synap-core/types/automations";
 import {
   chainCauseOf,
   type AutomationChainCause,
@@ -201,12 +206,22 @@ export function resolveAutomationEventFingerprintId(input: {
    * id, provenance that must never change dedupe.
    */
   durableEventId?: string | null;
+  /**
+   * An OBSERVATION's fact key (`observationFactKey`): every copy of one fact
+   * (a supersede, another person's copy) names the same fact, whatever its
+   * source, sha, workspace or session, so it IS the fingerprint. Below a
+   * durable id, above every payload candidate.
+   */
+  factKey?: string | null;
 }): string {
   if (
     typeof input.durableEventId === "string" &&
     input.durableEventId.trim().length > 0
   ) {
     return `event:${input.durableEventId.trim()}`;
+  }
+  if (typeof input.factKey === "string" && input.factKey.trim().length > 0) {
+    return `fact:${input.factKey.trim()}`;
   }
   const data = input.data ?? {};
   const candidates: unknown[] = [
@@ -328,6 +343,12 @@ interface TriggerMatchPayload {
    * emit arrives first. Unset: `eventId` is provenance only.
    */
   durable?: boolean;
+  /**
+   * An observation's fact key: the claim fingerprint when set (see
+   * `resolveAutomationEventFingerprintId`), so a rule fires once per fact
+   * however many copies are recorded.
+   */
+  factKey?: string | null;
   /**
    * CONFUSED-DEPUTY GUARD (the causal-chain producer). The userId of the actor
    * that PRODUCED the triggering event — the agent (or human) whose write/observation
@@ -1343,6 +1364,10 @@ export async function handleAutomationTriggerMatch(job: {
   // A durable event (`event_outbox`, plan E2): its id is the fact's, and the
   // claim fingerprint (`resolveAutomationEventFingerprintId`).
   const durable = job.data.durable === true;
+  const factKey =
+    typeof job.data.factKey === "string" && job.data.factKey.trim().length > 0
+      ? job.data.factKey.trim()
+      : null;
 
   // ── F2 depth floor across the agent boundary ───────────────────────────
   // An agent's Hub writes carry the focus session (sessionId) but NO
@@ -1574,8 +1599,9 @@ export async function handleAutomationTriggerMatch(job: {
   // the caller against the subscription's per-subscription secret. The event
   // carries `data = { subscriptionId, payload, event?, deliveryId? }`. It fires
   // automations with triggerType="webhook" whose
-  // triggerConfig.webhookSubscriptionId equals the delivering subscription. There is no event-pattern/filter grammar for
-  // webhooks — the binding IS the subscription id — so these are selected
+  // triggerConfig.webhookSubscriptionId equals the delivering subscription,
+  // narrowed by its event filter (`webhookEvents` / `webhookActions`, applied
+  // below before any run) — so these are selected
   // separately, but fired through the SAME run-creation door as event/cron/
   // manual runs (see `fireAutomation` below). Scoped by `workspaceMatch`
   // (identical to the event set) so a subscription can only fire automations in
@@ -1763,6 +1789,7 @@ export async function handleAutomationTriggerMatch(job: {
       subjectId,
       data,
       durableEventId: durable ? triggerEventId : null,
+      factKey,
     });
     const claimKey = buildAutomationEventClaimKey({
       automationId,
@@ -1855,9 +1882,36 @@ export async function handleAutomationTriggerMatch(job: {
   // — DATA, never a URL the engine fetches. No entity subject exists for an
   // external webhook, so the run degrades to its per-type feed (the intended
   // `per_entity` fallback).
+  //
+  // The EVENT FILTER (pollers plan b14ac588, G1): an automation that lists
+  // `webhookEvents` (and per event `webhookActions`) is dropped HERE, before
+  // the dispatcher, so a delivery it does not answer to writes no run row and
+  // queues no job. None listed: every delivery, as before (pod health names
+  // such an automation). A stored filter the reader refuses fails CLOSED.
+  const webhookDelivery = {
+    event: typeof data?.event === "string" ? data.event : null,
+    action: webhookActionOf(data?.payload),
+  };
+  const filteredWebhookAutomations = webhookAutomations.filter((automation) => {
+    const read = readWebhookFilter(automation.triggerConfig);
+    if (!read.ok) {
+      logger.warn(
+        { automationId: automation.id, error: read.error },
+        "Webhook automation skipped — its event filter cannot be read"
+      );
+      return false;
+    }
+    if (read.filter && !webhookDelivery.event) {
+      logger.warn(
+        { automationId: automation.id, webhookSubscriptionId },
+        "Webhook automation skipped — it filters on events and the delivery named none (no event header)"
+      );
+    }
+    return webhookDeliveryMatches(read.filter, webhookDelivery);
+  });
   const webhookDecisions = decideDispatch({
     cause,
-    automations: webhookAutomations.map((automation) => ({
+    automations: filteredWebhookAutomations.map((automation) => ({
       id: automation.id,
       automation,
       match: () => true as const,

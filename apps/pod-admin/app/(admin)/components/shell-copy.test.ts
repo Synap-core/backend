@@ -59,16 +59,24 @@ describe("the shell's catalogs", () => {
     }
   });
 
-  it("says Display's parts in Display's own words, in both languages", () => {
-    const parts = [
-      ["displayViews", "tab.views"],
-      ["displayPages", "tab.pages"],
-      ["displayLooks", "tab.looks"],
-      ["displayBlocks", "tab.blocks"],
-    ] as const;
-    for (const [id, tab] of parts) {
-      expect(en[`nav.page.${id}`], id).toBe(displayEn[tab]);
-      expect(fr[`nav.page.${id}`], id).toBe(displayFr[tab]);
+  it("says Views and Building blocks as the Views and Building blocks pages do, in both languages", () => {
+    // The Display section's pages and the pages' own titles are one word.
+    expect(en["nav.page.views"]).toBe(displayEn["tab.views"]);
+    expect(fr["nav.page.views"]).toBe(displayFr["tab.views"]);
+    expect(en["nav.page.buildingBlocks"]).toBe(displayEn["tab.blocks"]);
+    expect(fr["nav.page.buildingBlocks"]).toBe(displayFr["tab.blocks"]);
+  });
+
+  it("has the word 'Display' (or its French) only as the Display section's own name", () => {
+    // The founder named the section on 21 Dec 2026; the registry noun for a
+    // renderer is also "Display", so nowhere else in the shell says it.
+    for (const [key, text] of Object.entries({ ...en })) {
+      if (key === "nav.section.display") continue;
+      expect(`${key} ${text}`, key).not.toMatch(/display/i);
+    }
+    for (const [key, text] of Object.entries({ ...fr })) {
+      if (key === "nav.section.display") continue;
+      expect(`${key} ${text}`, key).not.toMatch(/apparence|affichage/i);
     }
   });
 
@@ -82,7 +90,8 @@ describe("the shell's catalogs", () => {
   });
 
   it("gives every section with a page of its own its line, and each of its pages one", () => {
-    const hubs = NAV_SECTIONS.filter((s) => !s.landing);
+    // Display has no page of its own: its row opens Views (a member's, Pages).
+    const hubs = NAV_SECTIONS.filter((s) => !s.landing && s.id !== "display");
     expect(hubs.map((s) => s.id)).toEqual([
       "data",
       "engine",

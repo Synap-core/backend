@@ -289,15 +289,19 @@ await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);`,
       ).toHaveLength(1);
     });
 
-    it("counts a constant SQL bound, not a correlated one; ignores a DELETE", () => {
+    it("counts a constant SQL bound, not a correlated one or the clock; ignores a DELETE", () => {
       const tpl = (bound: string) =>
         `${IMPORTS}const p = drizzleSql\`EXISTS (SELECT 1 FROM events e WHERE e.subject_id = \${id} AND ${bound})\`;`;
-      expect(
-        sitesIn(
-          tpl("e.timestamp >= now() - interval '1 day'"),
-          "events-unbounded"
-        )
-      ).toHaveLength(0);
+      // The clock is no constant to the planner: every chunk is planned and
+      // dropped only at startup (176 ms against 1.2 ms bound by a parameter,
+      // founder's pod, 19 Dec 2026).
+      for (const clock of [
+        "e.timestamp >= now() - interval '1 day'",
+        "e.timestamp >= NOW() - (${days}::int * interval '1 day')",
+        "e.timestamp > current_timestamp - interval '1 hour'",
+        "e.timestamp >= (now() - make_interval(days => 7))",
+      ])
+        expect(sitesIn(tpl(clock), "events-unbounded"), clock).toHaveLength(1);
       expect(
         sitesIn(tpl("e.timestamp >= ${since}"), "events-unbounded")
       ).toHaveLength(0);
@@ -819,7 +823,9 @@ const FIXED: Array<{
 
 /** One real offender per pattern the scan must keep seeing (fix it: pin another). */
 const KNOWN_POSITIVE: Record<ReadPattern, string> = {
-  "events-unbounded": "packages/database/src/repositories/event-repository.ts",
+  // event-repository.ts was the pin until the events read door (batch B1) moved
+  // its readers; hold-resume.ts is the last batch's (E), so it stays.
+  "events-unbounded": "packages/jobs/src/workers/hold-resume.ts",
   // session-interactions.ts was the pin until backend#1381 fixed it (now in FIXED).
   "key-cast-to-text":
     "packages/api/src/services/diagnose/automation-dispatch.ts",

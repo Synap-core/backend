@@ -62,7 +62,6 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/routers/capabilities.ts": 1,
   "api/src/routers/capability-containers.ts": 2,
   "api/src/routers/captures.ts": 2,
-  "api/src/routers/documents.ts": 2,
   "api/src/routers/tools.ts": 1,
   "api/src/services/agent-dispatch/hand-off-playbook.ts": 2,
   "api/src/services/capabilities/addon.ts": 5,

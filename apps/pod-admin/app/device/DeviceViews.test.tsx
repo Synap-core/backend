@@ -85,6 +85,12 @@ const text = (html: string) =>
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ");
 
+/** Each agent row's preset chip, as its words ("Access Normal"). */
+const chips = (html: string) =>
+  [...html.matchAll(/data-testid="device-preset"[\s\S]*?<\/button>/g)].map(
+    (m) => text(`<div ${m[0]}`).trim()
+  );
+
 describe("pending", () => {
   it("shows the code to compare, the computer, its agents, access and both actions", () => {
     const t = text(pending());
@@ -309,17 +315,17 @@ const dutyPicker: PendingViewProps["dutyPicker"] = (slot) => (
 );
 
 describe("page-shows-agents (0395)", () => {
+  const seatedHtml = (over: Partial<PendingViewProps> = {}) =>
+    pending({
+      request: SEATED,
+      reuseId: "m-1",
+      actions: [ADD],
+      onActions: noop,
+      dutyPicker,
+      ...over,
+    });
   const seated = (over: Partial<PendingViewProps> = {}) =>
-    text(
-      pending({
-        request: SEATED,
-        reuseId: "m-1",
-        actions: [ADD],
-        onActions: noop,
-        dutyPicker,
-        ...over,
-      })
-    );
+    text(seatedHtml(over));
 
   it("shows the computer, its agents with last seen, and the one agent being added with its duty and permission choice", () => {
     const t = seated();
@@ -343,8 +349,10 @@ describe("page-shows-agents (0395)", () => {
     );
     expect(t).toContain("Add a duty…");
     expect(t).not.toContain("Job (optional)");
-    expect(t).toContain("How the added agents' changes land");
-    expect(t).toContain("Normal (recommended)");
+    // How it may act: ONE preset chip on its row (the one access chooser's
+    // presets, founder 19 Dec 2026), never the page-wide write-mode radio.
+    expect(chips(seatedHtml())).toEqual(["Access Normal"]);
+    expect(t).not.toContain("How the added agents' changes land");
     expect(t).toContain("Nothing else on devbox changes.");
     // Never the hostname "Reconnect devbox" of 2 Nov.
     expect(t).not.toContain("Reconnect devbox");
@@ -354,7 +362,7 @@ describe("page-shows-agents (0395)", () => {
   });
 
   it("a duty chosen for the added agent names it, and shows the write mode it suggests (D6)", () => {
-    const t = seated({
+    const over: Partial<PendingViewProps> = {
       actions: [
         {
           ...ADD,
@@ -363,15 +371,16 @@ describe("page-shows-agents (0395)", () => {
           writeMode: "ask-first",
         },
       ],
-    });
+    };
+    const t = seated(over);
     expect(t).toContain("Add Reviewer · Claude Code on devbox · agent");
-    expect(t).toContain(
-      "How Reviewer · Claude Code on devbox · agent’s changes land (its duty suggests this)"
-    );
+    // The duty's suggestion is the row's preset, said before Approve.
+    expect(chips(seatedHtml(over))).toEqual(["Access Ask first"]);
+    expect(t).toContain("Its duty suggests this.");
   });
 
   it("reconnecting ONE agent keeps its permission unless changed, and lists the rest as kept", () => {
-    const t = seated({
+    const over: Partial<PendingViewProps> = {
       actions: [
         { ...ADD, action: "reconnect", agentId: "a-codex", agentType: "codex" },
       ],
@@ -387,10 +396,12 @@ describe("page-shows-agents (0395)", () => {
           },
         ],
       },
-    });
+    };
+    const t = seated(over);
     expect(t).toContain("Reconnect Codex on devbox?");
-    expect(t).toContain("Keeps its permission: Ask first.");
-    expect(t).toContain("Change its permission…");
+    expect(chips(seatedHtml(over))).toEqual(["Access Ask first"]);
+    expect(t).toContain("Keeps its access: Ask first.");
+    expect(t).not.toContain("Change its permission…");
     // One OS user on the computer: names carry no seat.
     expect(t).toContain("CRM worker · Claude Code on devbox · seen 2m ago");
     // No added agent: no question about added agents.
@@ -492,5 +503,45 @@ describe("This wasn't me", () => {
     expect(await sendDecision(denyDecision(REQUEST, "ABCDEFGH"), fake)).toBe(
       "This request was already decided."
     );
+  });
+});
+
+describe("one preset chip per agent row (the one access chooser)", () => {
+  const rows = (over: Partial<PendingViewProps> = {}) =>
+    pending({
+      request: SEATED,
+      reuseId: "m-1",
+      actions: [ADD],
+      onActions: noop,
+      dutyPicker,
+      ...over,
+    });
+
+  it("offers only the presets the approval can store: never Read & suggest or Full access over Normal's grant", () => {
+    const html = rows();
+    expect(chips(html)).toEqual(["Access Normal"]);
+    expect(text(html)).not.toContain("Read & suggest");
+    expect(text(html)).not.toContain("Full access");
+  });
+
+  it("a mode no preset says shows as set by hand, never as Normal", () => {
+    expect(
+      chips(rows({ actions: [{ ...ADD, writeMode: "create-with-undo" }] }))
+    ).toEqual(["Access Creates only (set by hand)"]);
+  });
+
+  it("a request for an access no preset gives keeps the write-mode choice, with no chip", () => {
+    const html = rows({
+      request: { ...SEATED, accessName: "Full access" },
+      actions: [{ ...ADD, writeMode: "ask-first" }],
+    });
+    expect(html).not.toContain('data-testid="device-preset"');
+    expect(text(html)).toContain("How the added agents' changes land");
+  });
+
+  it("a new computer still asks its own mode, and each row carries its chip", () => {
+    const html = rows({ reuseId: null });
+    expect(text(html)).toContain("How its agents' changes land");
+    expect(chips(html)).toEqual(["Access Normal"]);
   });
 });

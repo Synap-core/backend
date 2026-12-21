@@ -20,6 +20,8 @@ export const en = {
   "session.stage": "Moves to the step",
   "session.completes": "Marks done",
   "session.withdraws": "Withdraws",
+  // The agent's own words for a withdrawal (untrusted text, drawn plain).
+  "session.retireReason": "Why",
   "session.outputs": "Outputs",
   "session.criteria": "What counts as done",
   "session.goal": "Files it into the goal",
@@ -309,7 +311,7 @@ export const en = {
   "record.otherItem": "Another item (not named here)",
   // On the object, a request whose change draws nothing: its rows by name,
   // and its own page, never the verbs over an empty view.
-  "emptyChange.text": "This change can’t be drawn here.",
+  "emptyChange.text": "This change can’t be shown here.",
   "emptyChange.fields": "It changes: {fields}",
   "emptyChange.door": "See the request",
   "live.changed": "What changed",
@@ -366,9 +368,17 @@ export const en = {
   "vault.records": "{n, plural, one {# record} other {# records}}",
   "vault.projectLeftOut": "Its project is left out.",
   "vault.showAll": "Show all {n}",
+  // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.sentBack": "Your answer was sent back. This window closes.",
+  "confirmSheet.close": "You can close this window.",
+  "confirmSheet.changed": "This request changed; review it again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.sentBack":
+    "Votre réponse a été renvoyée. Cette fenêtre se ferme.",
+  "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "deferredWrites.count":
     "{n, plural, one {# écriture} many {# d’écritures} other {# écritures}}",
   "deferredWrites.showAll":
@@ -380,6 +390,7 @@ export const fr: Catalog<typeof en> = {
   "session.stage": "Passe à l’étape",
   "session.completes": "Marque comme fait",
   "session.withdraws": "Retire",
+  "session.retireReason": "Pourquoi",
   "session.outputs": "Livrables",
   "session.criteria": "Ce qui compte comme fini",
   "session.goal": "La classe dans l’objectif",

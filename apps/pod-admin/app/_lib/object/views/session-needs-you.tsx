@@ -181,6 +181,22 @@ export function useSessionSignals(
 }
 
 /**
+ * Does a question wait on the person on this session's page (an ask Needs
+ * you draws with its answer)? The header's status move then steps back, so
+ * the answer is the page's one filled button (`primaryMoveFilled`). The SAME
+ * read Needs you draws from (cached, never a second request).
+ */
+export function useSessionAsksWait(
+  sessionId: string,
+  enabled: boolean
+): boolean {
+  const signals = useSessionSignals(sessionId, { enabled });
+  return sessionAskRows(signals.data?.signals ?? []).some(
+    (r) => r.detail?.kind === "ask"
+  );
+}
+
+/**
  * The work's own next move, as the page's header offers it (`sessionMoves`):
  * a row about the work itself (a draft to accept, work waiting for its
  * review, work paused too long) offers the same move, through the same
@@ -249,6 +265,7 @@ export function NeedsYouSection({
       </SectionCard>
     ) : null;
   }
+  const firstAsk = owed.find((r) => r.detail?.kind === "ask")?.key ?? null;
   const settle = (key: string) =>
     setAnsweredAt((prev) => new Map(prev).set(key, Date.now()));
   const shown = all ? owed : owed.slice(0, ASKS_SHOWN);
@@ -277,6 +294,9 @@ export function NeedsYouSection({
                 onClose={() => settle(row.key)}
                 sessionDoor={false}
                 roomId={channelId}
+                // Only the first question's answer is filled (one filled
+                // button at rest, review 8a3cf0d7); the rest are flat.
+                lead={row.key === firstAsk}
               />
             ) : (
               <OwedRow
@@ -862,7 +882,9 @@ export function ProposedChangesSection({
           <ApproveAllButton
             plan={plan}
             needsInput={
-              plan.apart.filter((a) => a.reason === "needs_input").length
+              plan.apart.filter(
+                (a) => a.reason === "needs_input" || a.reason === "unnamed"
+              ).length
             }
             titleOf={(id) => headingOf.get(id) ?? id}
             onDone={(failed) => {

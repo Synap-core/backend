@@ -45,12 +45,15 @@ import {
   max,
   inArray,
   drizzleSql,
-  events,
   links,
   focusSessions,
   automationRuns,
   uuidFromTextSql,
+  min,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
+import { DAY_MS } from "@synap-core/types/time";
+import { SESSION_FACT_LEAD_DAYS } from "./session-changes.js";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "session-interactions" });
@@ -103,9 +106,23 @@ export async function readSessionInteractions(
   // so its page holds no run and `events` is not read at all; joined in one
   // statement, the planner hashed every page session's events (~395 ms a
   // call on the live pod, 0 rows, finding cf5143ee).
-  // No time bound on `events`: nothing proves the triggering event's
-  // timestamp lies in a window this query can name, so each chunk's key
-  // index is probed instead, for the named events only.
+  // THE TIME BOUND on `events`: both reads select events stamped with a
+  // session of the page (`events.session_id` IN page). A session's own write
+  // cannot precede the session (measured 14 Dec: 0 of 231,249), but a dev
+  // fact whose `session_id` the observation door DERIVED (a PR or CI event of
+  // the session's branch) can: up to 3.03 days measured. So the bound is the
+  // OLDEST page session's `created_at` less `SESSION_FACT_LEAD_DAYS`, the lead
+  // session-changes already reads those facts with: an interaction between
+  // two long-lived sessions is still found, and a derived fact is never hidden.
+  const [oldest] = await database
+    .select({ at: min(focusSessions.createdAt) })
+    .from(focusSessions)
+    .where(inArray(focusSessions.id, page));
+  // No page session row (every one deleted): no event can be theirs to show.
+  if (!oldest?.at) return [];
+  const since = new Date(
+    new Date(oldest.at).getTime() - SESSION_FACT_LEAD_DAYS * DAY_MS
+  );
   const triggerEventText = drizzleSql<string>`coalesce(${automationRuns.triggerEventId}::text, ${focusSessions.metadata}->'automationChainContext'->>'triggerEventId')`;
   const triggerEvent = uuidFromTextSql(triggerEventText);
   const runIdText = drizzleSql<string>`${focusSessions.metadata}->>'automationRunId'`;
@@ -127,15 +144,18 @@ export async function readSessionInteractions(
         )
       );
     if (runs.length === 0) return [];
-    const fired = await database
-      .select({ id: events.id, from: events.sessionId, at: events.timestamp })
-      .from(events)
-      .where(
-        and(
-          inArray(events.id, [...new Set(runs.map((r) => r.trigger))]),
-          inArray(events.sessionId, page)
+    const fired = await readEvents({ since }, (ev) =>
+      database
+        .select({ id: ev.c.id, from: ev.c.sessionId, at: ev.c.timestamp })
+        .from(ev.from)
+        .where(
+          and(
+            inArray(ev.c.id, [...new Set(runs.map((r) => r.trigger))]),
+            ev.where,
+            inArray(ev.c.sessionId, page)
+          )
         )
-      );
+    );
     const byId = new Map(fired.map((e) => [String(e.id), e]));
     // One row per (writer, run), as the grouped join counted them.
     const pairs = new Map<
@@ -159,31 +179,34 @@ export async function readSessionInteractions(
   })();
 
   // UPDATED — B's writes on the outputs A produced.
-  const updated = database
-    .select({
-      from: links.fromId,
-      to: events.sessionId,
-      n: count(),
-      last: max(events.timestamp),
-    })
-    .from(events)
-    .innerJoin(
-      links,
-      and(
-        eq(links.toId, events.subjectId),
-        eq(links.toType, events.subjectType),
-        eq(links.linkType, "produced"),
-        eq(links.fromType, "session")
+  const updated = readEvents({ since }, (ev) =>
+    database
+      .select({
+        from: links.fromId,
+        to: ev.c.sessionId,
+        n: count(),
+        last: max(ev.c.timestamp),
+      })
+      .from(ev.from)
+      .innerJoin(
+        links,
+        and(
+          eq(links.toId, ev.c.subjectId),
+          eq(links.toType, ev.c.subjectType),
+          eq(links.linkType, "produced"),
+          eq(links.fromType, "session")
+        )
       )
-    )
-    .where(
-      and(
-        inArray(events.sessionId, page),
-        inArray(links.fromId, page),
-        ne(links.fromId, drizzleSql`${events.sessionId}::text`)
+      .where(
+        and(
+          ev.where,
+          inArray(ev.c.sessionId, page),
+          inArray(links.fromId, page),
+          ne(links.fromId, drizzleSql`${ev.c.sessionId}::text`)
+        )
       )
-    )
-    .groupBy(links.fromId, events.sessionId);
+      .groupBy(links.fromId, ev.c.sessionId)
+  );
 
   const [triggeredRows, updatedRows] = await Promise.all([triggered, updated]);
   const out: SessionInteraction[] = [];

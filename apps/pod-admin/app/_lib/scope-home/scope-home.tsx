@@ -786,7 +786,7 @@ function HomePickerBody({
     ? t("home.pick.why.replace", {
         kept:
           home.state === "surface" && home.surface.type === "view"
-            ? "display"
+            ? "views"
             : "other",
         current: currentName,
         name: scope.name,
@@ -1019,7 +1019,7 @@ function HomePickerBody({
                       total: viewsTotal,
                     })}{" "}
                     <Link
-                      href="/display/views"
+                      href="/views"
                       className="text-primary underline-offset-2 hover:underline"
                     >
                       {t("home.pick.views.all")}

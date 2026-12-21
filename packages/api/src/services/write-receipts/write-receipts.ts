@@ -24,7 +24,7 @@
  * DECISIONS (named so they can be overridden):
  *   - EXPIRY is computed in the database from the row's `created_at` (the claim
  *     time) and the caller's window: an explicit key 24 h, a derived content
- *     hash 10 min (`WRITE_IDEMPOTENCY_WINDOW_MS`). An expired `done` row is
+ *     hash 10 min. An expired `done` row is
  *     TAKEN OVER (`UPDATE … WHERE` still expired), so a genuinely repeated
  *     identical write after the window runs again. No JS Date is ever bound
  *     into a predicate (postgres.js crashes on it on the pod image:

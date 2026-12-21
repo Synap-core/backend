@@ -63,6 +63,26 @@ export interface UpdateChannelData {
   mergedAt?: Date;
 }
 
+/** What a channel write tells a listener (`onChannelWrite`). */
+export interface ChannelWrite {
+  action: "create" | "update" | "delete";
+  channelId: string;
+}
+type ChannelWriteListener = (write: ChannelWrite) => void | Promise<void>;
+const channelWriteListeners: ChannelWriteListener[] = [];
+
+/**
+ * Hear every channel write the repository makes (create, update, archive,
+ * merge). The repository's own event bus is hookless on purpose (its
+ * `channels.*.completed` rows must not reach peer sync or the SSE stream), so
+ * a post-write effect that needs the write, such as search indexing
+ * (finding f038f9b1), registers here once at startup. A listener that throws
+ * is logged and never fails the write.
+ */
+export function onChannelWrite(listener: ChannelWriteListener): void {
+  channelWriteListeners.push(listener);
+}
+
 export class ChannelRepository {
   private eventRepo: EventRepository;
 
@@ -662,5 +682,12 @@ export class ChannelRepository {
       timestamp: new Date(),
       metadata: {},
     });
+    for (const listener of channelWriteListeners) {
+      try {
+        await listener({ action, channelId });
+      } catch (err) {
+        console.error("Channel write listener error:", err);
+      }
+    }
   }
 }

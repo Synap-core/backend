@@ -21,9 +21,11 @@
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
  *   - It reports `ready` once the cell says so, and `failed` when the cell
- *     cannot run (no source, no host modules, refused, an error, or no word
- *     in time): the host then opens pod admin's own bar instead. A failed
- *     boot is never shown as an empty bar.
+ *     cannot START (no source, no host modules, refused, an error before it
+ *     is ready, or no word in time): the host then opens pod admin's own bar
+ *     instead. A failed boot is never shown as an empty bar. An error the
+ *     cell reports once it is ready stays inside it (it draws its own failed
+ *     rows): the bar it started stays the bar.
  */
 
 import {
@@ -42,6 +44,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
+import { personThemeFrameCss } from "../../../lib/theme-frame";
 import { moduleCellSource } from "../object/content/markdown-model";
 import { useHostModules } from "../object/content/use-host-modules";
 import {
@@ -54,6 +57,15 @@ import {
 import { useFrameLinkDoor } from "../object/content/frame-link-door";
 import { useFrameModuleDoor } from "../object/content/frame-module-door";
 import { frameT } from "../object/content/frame-copy";
+
+/**
+ * Where the bar sits, open: the overlay over the page and the box the cell
+ * draws in. Shared with the field drawn while the cell starts
+ * (`CommandBarStarting`), so the hand-over to the cell does not move.
+ */
+export const COMMAND_BAR_OVERLAY_CLASS =
+  "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]";
+export const COMMAND_BAR_BOX_CLASS = "relative w-[min(760px,92vw)]";
 
 /** The bar's height until the cell says its own, and the most it takes. */
 export const COMMAND_BAR_INITIAL_HEIGHT = 440;
@@ -161,6 +173,8 @@ export function CommandBarFrame({
             theme: themeRef.current,
             externalHosts: source.externalHosts ?? [],
             hostModules: ready.modules,
+            // The person's theme over the host's tokens (`frameTokensWithBrand`).
+            themeCss: personThemeFrameCss(),
             // Its ⌘K closes the bar (`closesCommandBar`).
             hotkeys: true,
           })
@@ -193,8 +207,14 @@ export function CommandBarFrame({
       podLens: true,
       theme: () => themeRef.current,
       locale: () => localeRef.current,
+      // Only a failed START falls back: once ready, an error the cell
+      // reports (a read it could not make) is its own to draw.
       onStatus: (s) =>
-        setStatus(moduleFrameStatusOf(s) === "ready" ? "ready" : "failed"),
+        setStatus((current) =>
+          moduleFrameStatusOf(s) === "ready" || current === "ready"
+            ? "ready"
+            : "failed"
+        ),
       onResize: (h) =>
         setHeight(
           Math.max(
@@ -294,7 +314,7 @@ export function CommandBarFrame({
         aria-hidden={open ? undefined : true}
         className={
           open
-            ? "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]"
+            ? COMMAND_BAR_OVERLAY_CLASS
             : "pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-0"
         }
         onMouseDown={(e) => {
@@ -308,7 +328,7 @@ export function CommandBarFrame({
           // Placement only: the cell draws its own surface (field, list,
           // card). A card here too drew a box around the palette's own
           // (founder, 11 Dec 2026). Width for a one-list palette.
-          className="relative w-[min(760px,92vw)]"
+          className={COMMAND_BAR_BOX_CLASS}
         >
           {guard("start")}
           {srcDoc && (

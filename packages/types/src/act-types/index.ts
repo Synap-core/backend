@@ -19,7 +19,9 @@
  * pay, publish. The pod cannot take them back, so the governance engine
  * (`@synap/governance-policy`, rung 2.52 `IRREVERSIBLE_ACT`) floors them: no
  * rule, posture, ownership, default list or pod switch lets an agent do one
- * without a person's yes. They are never "silent".
+ * without a person's yes, with ONE exception: a `capability.run` that carries
+ * its capability's own governance (below). Everywhere else they are never
+ * "silent".
  *
  * WHY TRASH AND ARCHIVE ARE `tidy` (founder's archive split, 17 Dec 2026):
  * a soft delete or an archive keeps the row and is restored with Undo, and the
@@ -34,12 +36,13 @@
  * tripwire `governance-policy/src/act-types.tripwire.test.ts` derives the set
  * of governed doors and fails on a door missing here or a stale one.
  *
- * NOT YET FLOORED: a capability RUN judged by the capability gate
- * (`@synap/capability-gate`, rung 2.7). Every outside message an agent sends
- * (`gateMessagingSend`) and every connected-service verb goes through it, and
- * a person's own "auto" approval row naming the verb still runs it without
- * asking. The run's act type is its VERB's (a Gmail send, a compute spend),
- * which only the gate can read; classifying verbs there is the next lane and
+ * NOT FLOORED BY 2.52: a capability RUN judged by the capability gate
+ * (`@synap/capability-gate`, rung 2.7). Every connected-service verb goes
+ * through it, and so does the verb `messaging.send` (which is not a door of
+ * its own: it runs as `capability.run`, and its proposal, when one is filed,
+ * is the classified door `messaging/messaging.external.send`). A person's own
+ * "auto" approval row naming the verb still runs it without asking. The
+ * run's act type is its VERB's (a Gmail send, a compute spend), which only the gate can read; classifying verbs there is the next lane and
  * waits on the founder's answer (it stops live approval rows). The door
  * `capability/run` itself is classified fail-closed as `send_outside`, which
  * floors a run judged WITHOUT that gate (the rules store).
@@ -135,6 +138,7 @@ export const ACT_TYPE_BY_DOOR = {
   "document/update": "create_edit",
   "entity/create": "create_edit",
   "entity/delete": "tidy", // soft delete: to the trash, restored with Undo
+  "entity/purge": "delete", // delete for good: nothing left to restore
   "entity/renderer.set": "create_edit",
   "entity/restore": "tidy",
   "entity/update": "create_edit",
@@ -234,6 +238,9 @@ export const ACT_TYPE_BY_DOOR = {
   "capability/capability.run": "send_outside", // fail closed: see the header
   "capability/run": "send_outside", // fail closed: see the header
   "document/user_edit": "create_edit",
+  // An agent's ask that a version become the document's next release: inside
+  // the pod (a person approves it; publishing outside is a share).
+  "document/release": "create_edit",
   "focus_session/dev.deploy_approval": "publish", // ships to production
   "focus_session/playbook.stage_gate": "tidy", // resumes a paused run
   "track/playbook.stage_gate": "tidy",
@@ -273,11 +280,14 @@ export type ClassifiedDoor = keyof typeof ACT_TYPE_BY_DOOR;
 
 /**
  * The act type of a governance EVENT KEY (`${subjectType}.${action}`, the key
- * the engine judges), or `null` when the key is not a governed door (a read,
- * a legacy alias). The subject never holds a dot, so the first dot splits it
- * from an action that may (`capability.capability.run`). A plural subject
- * (`workspaces.delete`, which one router passes) reads as its singular, as the
- * gate does when it files the proposal.
+ * the engine judges), or `null` when the key is not in
+ * {@link ACT_TYPE_BY_DOOR} (a read, a legacy alias, a grant-only subject such
+ * as `messaging.send`). `null` means "no act type", never "safe": rung 2.52
+ * skips it, and the other rungs judge the write. The subject never holds a
+ * dot, so the first dot splits it from an action that may
+ * (`capability.capability.run`). A plural subject (`workspaces.delete`, which
+ * one router passes) reads as its singular, as the gate does when it files
+ * the proposal.
  */
 export function actTypeOfEventKey(eventKey: string): ActType | null {
   const dot = eventKey.indexOf(".");

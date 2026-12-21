@@ -76,6 +76,7 @@ import {
   inArray,
   drizzleSql,
   getWorkspaceMembership,
+  normalizeEnumOptions,
   automations as automationsTable,
 } from "@synap/database";
 import {
@@ -172,6 +173,7 @@ import {
   type InstalledToolWebhook,
 } from "../webhooks/provision-inbound-webhook.js";
 import { requireUserId } from "../../utils/user-scoped.js";
+import { attachTemplateInstallContext } from "../../utils/template-install-failure.js";
 import {
   capabilityDependenciesOf,
   capabilityElementOf,
@@ -909,7 +911,7 @@ function refuseTakeover(
  * field the pod-wide kind already has, would change that kind for every
  * space (`assertNoPodWideKindChange`). Refused the same way.
  */
-async function assertNoTakeover(
+export async function assertNoTakeover(
   source: CatalogSource,
   kind: CatalogKind,
   definition: Record<string, unknown>,
@@ -1089,7 +1091,7 @@ async function assertNoTakeover(
 
   if (kind === "template") {
     await assertNoNamedClash(source, definition, target);
-    await assertNoPodWideKindChange(source, definition);
+    await assertNoPodWideKindChange(source, definition, target);
   }
 }
 
@@ -1227,34 +1229,72 @@ async function assertNoNamedClash(
   }
 }
 
-/** See `assertNoTakeover`: a template may not change a pod-wide kind. */
+/**
+ * The options of one field, as a comparable string: the same keys with the same
+ * categories, in any order. Labels and tones are not part of it — they do not
+ * change what a value means for another space. Empty when there are none.
+ */
+function optionsSignature(...candidates: unknown[]): string {
+  for (const c of candidates) {
+    const options = normalizeEnumOptions(c);
+    if (options) {
+      return options
+        .map((o) => `${o.key}\u0000${o.category ?? ""}`)
+        .sort()
+        .join("\u0001");
+    }
+  }
+  return "";
+}
+
+/**
+ * See `assertNoTakeover`: a template may not change a pod-wide kind. Two things
+ * are let through, because neither changes the kind for anyone else:
+ * - options identical to what the pod already has for the field (the same keys
+ *   and categories, in any order) — an overlay may restate them;
+ * - a kind this same package (same source + slug) created earlier, which is its
+ *   own upgrade. A template-created kind is owned by the space it came from
+ *   (`profiles.owner_id`), and that space carries the package's stamp
+ *   (`workspaces.package_slug`).
+ */
 async function assertNoPodWideKindChange(
   source: CatalogSource,
-  definition: Record<string, unknown>
+  definition: Record<string, unknown>,
+  target: { packageSlug: string }
 ): Promise<void> {
   const withLifecycle = new Set<string>();
-  const withOptions = new Map<string, string[]>();
+  /** kind slug → field slug → the options this template declares for it. */
+  const withOptions = new Map<string, Map<string, string>>();
   for (const p of bagsOf(definition.profiles)) {
     const slug = textOf(p.slug);
     if (!slug) continue;
     if (p.lifecycle) withLifecycle.add(slug);
-    const fields = [
-      ...bagsOf(p.properties).filter(
-        (f) =>
-          (Array.isArray(f.enumValues) && f.enumValues.length > 0) ||
-          (Array.isArray(f.enumOptions) && f.enumOptions.length > 0)
-      ),
-      ...bagsOf(p.propertyDefs).filter((f) => {
-        const options = bagOf(f.constraints)?.enum;
-        return Array.isArray(options) && options.length > 0;
-      }),
-    ].flatMap((f) => textOf(f.slug) ?? []);
-    if (fields.length > 0) withOptions.set(slug, fields);
+    const declared = new Map<string, string>();
+    for (const f of bagsOf(p.properties)) {
+      const fieldSlug = textOf(f.slug);
+      const signature = optionsSignature(f.enumOptions, f.enumValues);
+      if (fieldSlug && signature) declared.set(fieldSlug, signature);
+    }
+    for (const f of bagsOf(p.propertyDefs)) {
+      const fieldSlug = textOf(f.slug);
+      const constraints = bagOf(f.constraints);
+      const signature = optionsSignature(
+        constraints?.enumOptions,
+        constraints?.enum
+      );
+      if (fieldSlug && signature) declared.set(fieldSlug, signature);
+    }
+    if (declared.size > 0) withOptions.set(slug, declared);
   }
   const slugs = [...new Set([...withLifecycle, ...withOptions.keys()])];
   if (slugs.length === 0) return;
   const podWide = await db
-    .select({ id: profiles.id, slug: profiles.slug })
+    .select({
+      id: profiles.id,
+      slug: profiles.slug,
+      ownerKind: profiles.ownerKind,
+      ownerId: profiles.ownerId,
+    })
     .from(profiles)
     .where(
       and(
@@ -1264,6 +1304,14 @@ async function assertNoPodWideKindChange(
     )
     .limit(slugs.length);
   for (const shared of podWide) {
+    if (shared.ownerKind === "workspace" && shared.ownerId) {
+      const [owner] = await db
+        .select({ packageSlug: workspaces.packageSlug })
+        .from(workspaces)
+        .where(eq(workspaces.id, shared.ownerId))
+        .limit(1);
+      if (owner?.packageSlug === target.packageSlug) continue;
+    }
     if (withLifecycle.has(shared.slug)) {
       refuseTakeover(
         source,
@@ -1272,20 +1320,28 @@ async function assertNoPodWideKindChange(
         "every space on this pod shares"
       );
     }
-    const fields = withOptions.get(shared.slug);
-    if (!fields?.length) continue;
-    const [field] = await db
-      .select({ slug: propertyDefs.slug })
+    const declared = withOptions.get(shared.slug);
+    if (!declared?.size) continue;
+    const existing = await db
+      .select({
+        slug: propertyDefs.slug,
+        constraints: propertyDefs.constraints,
+      })
       .from(propertyDefs)
       .where(
         and(
           eq(propertyDefs.profileId, shared.id),
           isNull(propertyDefs.workspaceId),
-          inArray(propertyDefs.slug, fields)
+          inArray(propertyDefs.slug, [...declared.keys()])
         )
       )
-      .limit(1);
-    if (field) {
+      .limit(declared.size);
+    for (const field of existing) {
+      const live = bagOf(field.constraints);
+      const same =
+        optionsSignature(live?.enumOptions, live?.enum) ===
+        declared.get(field.slug);
+      if (same) continue;
       refuseTakeover(
         source,
         `new options for "${field.slug}" on the kind`,
@@ -1678,11 +1734,39 @@ export async function applyMarketInstall(
       // (runMarketInstall), so every path that reaches here acts on a human's
       // authority — the operator's own call, or the approver's.
       const { applyTemplate } = await import("../template-apply/index.js");
+      // Check-then-apply: every dependency of the package is checked BEFORE
+      // the first one is written, and ONE refusal names every part that would
+      // fail (`pack-install-plan.ts`). A template install is not atomic and
+      // there is no uninstall, so a later part failing must never be found
+      // out after the earlier ones landed.
+      const { assertPackInstallPlan } = await import("./pack-install-plan.js");
+      await assertPackInstallPlan({
+        definition: definition as unknown as { dependencies?: [] },
+        userId: input.userId,
+        source: source.official ? undefined : source.id,
+        workspaceId: input.workspaceId,
+        selfSlug: pslug,
+      });
+      // A layer-1 failure (dependencies, compose, the create door) throws
+      // before any space exists. It is marked with the template it was
+      // installing, so an approval that fails says which template, step and
+      // kind (`utils/template-install-failure.ts`, report 7aed31fc) instead of
+      // "an internal error occurred". The error is otherwise untouched (same
+      // object, class and message): every door that maps it keeps its answer.
+      // The catalog's name only from Synap's own catalog: a source a person
+      // added names itself, and its words never reach that sentence.
+      const installing = {
+        slug: input.slug,
+        name: source.official ? (entry?.name ?? null) : null,
+      };
       const applied = await applyTemplate({
         definition,
         layerTwoBody: postBody,
         actor: { userId: input.userId, scopes: [] },
         source: "market.install",
+        // Its dependencies resolve from the official catalog, then from the
+        // source this package came from (never the other way round).
+        ...(source.official ? {} : { catalogSource: source.id }),
         // A body the pod resolved from a catalog carries that catalog's
         // version — an added source's verified listing included (its bytes
         // were checked against the listed sha256 and content version). Only a
@@ -1748,6 +1832,8 @@ export async function applyMarketInstall(
           }
           return { projectId: resolved.projectId };
         },
+      }).catch((err: unknown) => {
+        throw attachTemplateInstallContext(err, installing);
       });
 
       // ONE SHAPE ACROSS THE INSTALL DOORS: `layers[]` is the same
@@ -2449,6 +2535,33 @@ export async function assertApproverMayInstall(input: {
   });
 }
 
+/** Longest description a request card carries (one line, said whole). */
+const CARD_DESCRIPTION_MAX = 280;
+
+/**
+ * The words a `capability.install` request card names its package with: the
+ * catalog row's `name` and `description` (one line, clamped), each only when
+ * the row has it. From the catalog, never from the caller. Additive keys on
+ * `data`: every existing key keeps its meaning (`slug`, `kind`, …).
+ */
+export function marketInstallCardWords(
+  entry: Pick<CatalogCacheRowFull, "name" | "description"> | null
+): { name?: string; description?: string } {
+  const name = entry?.name?.trim();
+  const description = entry?.description?.replace(/\s+/g, " ").trim();
+  return {
+    ...(name ? { name } : {}),
+    ...(description
+      ? {
+          description:
+            description.length > CARD_DESCRIPTION_MAX
+              ? `${description.slice(0, CARD_DESCRIPTION_MAX - 1).trimEnd()}…`
+              : description,
+        }
+      : {}),
+  };
+}
+
 /**
  * Entry point for the `market.install` builtin verb and the console's
  * `marketplace.install`. The source's trust level decides first
@@ -2584,6 +2697,10 @@ export async function runMarketInstall(
       data: {
         slug: input.slug,
         kind: input.kind,
+        // The package's catalog name, so the request reads `Install
+        // automation "Weekly digest"`; with no catalog row (a renderer pack)
+        // the title reader names it by its slug (`proposalSubjectName`).
+        ...(entry?.name ? { targetName: entry.name } : {}),
         // `entry` is null for any by-key re-resolve (opt-in capability, or an
         // automation/template with no cache row); the approve-executor re-resolves
         // the definition via applyMarketInstall, so version here is informational.
@@ -2597,6 +2714,14 @@ export async function runMarketInstall(
         // against revision; the executor re-derives it from the package.
         installReach: reach ?? "pod",
         params: input.params ?? {},
+        // What the card names: the package's catalog name and its one-line
+        // description, read here from the catalog row (never from the
+        // caller), so a template install reads "Install the Finance space"
+        // with what it is (`describeMarketInstallProposal`,
+        // `@synap-core/types/proposals`) instead of "Install Tool". Pinned
+        // against revision with the slug (`PROTECTED_FIELDS_BY_TYPE`): the
+        // card's words cannot be moved off the package it installs.
+        ...marketInstallCardWords(entry),
         ...(notices.length > 0 ? { risks: notices } : {}),
         ...(input.projectId ? { projectId: input.projectId } : {}),
         ...(input.projectName ? { projectName: input.projectName } : {}),

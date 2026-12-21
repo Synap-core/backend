@@ -16,8 +16,9 @@
  *  - an approval replay refuses a twin RECORD with candidates, `keep_both`
  *    lands it — the reviewer owns the twin (B2b);
  *  - an agent cannot pass the reviewer's flag — rules out a renamed forceCreate;
- *  - the same agent's identical retry is the retry class, not floored: the
- *    retry dedup answers it with the first write before the gate;
+ *  - the same agent's identical re-create is no longer answered before the
+ *    gate (a client retry is held by the write wrapper, not by this door): it
+ *    meets the duplicate floor like any same-name twin;
  *  - an event's identity is title + start: an approval replay of a same-title
  *    event on another date lands, the same instant still refuses.
  */
@@ -155,7 +156,7 @@ beforeAll(async () => {
      values ($1,$2,'person',$3,'Ada Lovelace','{}'::jsonb,null, now() - interval '1 day')`,
     [ADA, USER, personId]
   );
-  // A record the SAME agent created a moment ago (the retry class).
+  // A record the SAME agent created a moment ago.
   await q(
     `insert into entities (id, user_id, agent_user_id, type, profile_id, title, properties, workspace_id)
      values ($1,$2,$3,'person',$4,'Bo Retry','{"city":"Paris"}'::jsonb,null)`,
@@ -391,26 +392,24 @@ describe("entities.create: the one duplicate door", () => {
       title: "Ada Lovelace",
       agentUserId: AGENT,
       source: "ai",
-      // Not an exact retry of the first row's filing (that one landed through
-      // the recorded gate): the retry dedup would answer it before the gate.
       properties: { city: "London" },
       approvalDuplicate: "keep_both",
     });
     expect(gateArgs().possibleDuplicate).toBe(true);
   });
 
-  it("the same agent's identical retry is the retry class, not floored", async () => {
-    const answer = await create({
+  it("the same agent's identical re-create is not answered before the gate: it meets the duplicate floor", async () => {
+    await create({
       title: "Bo Retry",
       agentUserId: AGENT,
       source: "ai",
       properties: { city: "Paris" },
     });
-    // The retry-safe dedup answers an exact retry with the first write before
-    // the duplicate floor and the gate (W3, founder decision 2026-10-22): no
-    // proposal, no second row, no receipt.
-    expect(answer).toMatchObject({ id: RETRY, ackState: "duplicate-ignored" });
-    expect(h.gate).not.toHaveBeenCalled();
+    // No per-door retry lookup: a retried call is collapsed by the write
+    // wrapper (write-receipt tests), so here the identical create reaches the
+    // gate and is floored as a possible twin of the row it already made.
+    expect(h.gate).toHaveBeenCalled();
+    expect(gateArgs().possibleDuplicate).toBe(true);
   });
 
   it("older same-name rows of OTHER kinds never crowd out the same-kind twin (S1)", async () => {

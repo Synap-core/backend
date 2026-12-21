@@ -358,7 +358,7 @@ import {
   CONTEXT_CARD_REFRESH_QUEUE,
 } from "./context-card-refresh.js";
 
-import { applyWorkPolicy } from "./work-policy.js";
+import { applyWorkPolicy, startArrivalWakeups } from "./work-policy.js";
 
 const logger = createLogger({ module: "workers" });
 
@@ -689,6 +689,11 @@ export async function registerAllWorkers(): Promise<void> {
   // Every `boss.work` below polls as work-policy.ts says: the hot event
   // queues drain their backlog, schedule-only queues poll slowly (95a2b0fb).
   applyWorkPolicy(boss);
+  // A job's arrival wakes its worker at once; the idle poll is the floor
+  // (pollers plan step 6, D5). Non-fatal: without it the poll still works.
+  startArrivalWakeups(boss).catch((err) => {
+    logger.warn({ err }, "Job arrival listener failed; workers poll instead");
+  });
 
   // Reconcile system-owned profile contracts on every worker deployment, not
   // just when a new workspace is created. This lets existing pods receive
@@ -963,8 +968,8 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: inbound-delivery-sweeper");
 
-  // Hold resume (cron: hourly — a paused thing whose hold date has come goes
-  // back to the status it left; and, sent by its reactor on every transition,
+  // Hold resume (no cron of its own: the waits sweeper sends the sweep of the
+  // holds no Wait serves; and, sent by its reactor on every transition,
   // the holds that waited on the thing that moved; status-flow W4). Its
   // REACTOR is not registered here: a reactor runs in the process that
   // appends the event, so apps/api's side-effect-reactors starter registers
@@ -975,8 +980,8 @@ export async function registerAllWorkers(): Promise<void> {
   logger.info("Registered worker: hold-resume");
 
   // Waits (Waits plan W2): a fact's keys fan out to one job per waiting Wait,
-  // each evaluated and fired through its effect's door; the minute tick
-  // (cron) fires dates and lapses, with a 10-minute safety net; one job at
+  // each evaluated and fired through its effect's door; the one sweeper
+  // (cron, every 5 minutes) fires dates and lapses and is the safety net; one job at
   // boot backfills the live holds' Waits. Its REACTOR: as hold-resume's.
   await boss.work(WAITS_QUEUE, async ([job]: any[]) =>
     handleWaits((job?.data ?? {}) as WaitsJobData)

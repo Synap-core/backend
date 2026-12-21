@@ -15,7 +15,7 @@ import {
 } from "@synap-core/types/i18n";
 
 export const en = {
-  list: "My vault",
+  list: "Secrets",
   loading: "Loading this secret…",
   retry: "Try again",
   "status.compromised": "Marked compromised",
@@ -93,7 +93,7 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  list: "Mon coffre",
+  list: "Secrets",
   loading: "Chargement du secret…",
   retry: "Réessayer",
   "status.compromised": "Marqué compromis",

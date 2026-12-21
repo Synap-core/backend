@@ -212,8 +212,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  // A clean table: the content-hash idempotency window would otherwise answer a
-  // later test with an earlier test's row.
+  // A clean table: each test counts its own rows.
   await h.client!.exec("delete from documents");
   h.propose = false;
   h.deny = false;
@@ -238,16 +237,6 @@ describe("hub documents.createDocument — an agent's question definition", () =
     expect(body).toContain(`sessionId="${SESSION}"`);
     expect(body).toContain(`slot="which-database"`);
     expect(body).not.toContain("```json");
-    expect(h.askSlots).toHaveLength(1);
-  });
-
-  it("a replay of the same write dedupes and files nothing more", async () => {
-    const a = await create(agent());
-    const b = await create(agent());
-    expect(b).toMatchObject({
-      ackState: "duplicate-ignored",
-      documentId: a.documentId,
-    });
     expect(h.askSlots).toHaveLength(1);
   });
 

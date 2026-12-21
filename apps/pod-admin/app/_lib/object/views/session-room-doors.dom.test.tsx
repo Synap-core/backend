@@ -21,11 +21,13 @@
  * The switch is reachable from the panel itself (its More).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, type ReactElement, type ReactNode } from "react";
+import { act, useState, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 const h = vi.hoisted(() => ({
   pushed: [] as string[],
+  /** Pages the router replaced this one with. */
+  routerReplaced: [] as string[],
   /** The session page's address, as the fake window holds it. */
   href: "",
   /** The window's width, in CSS px, for the media queries. */
@@ -77,7 +79,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/open/session/6f1c2c1e-0000-4000-8000-000000000001",
   useRouter: () => ({
     push: (href: string) => void h.pushed.push(href),
-    replace() {},
+    replace: (href: string) => void h.routerReplaced.push(href),
   }),
   // Next keeps it in step with replaceState: here, the fake window's address.
   useSearchParams: () => new URL(h.href, "http://pod.invalid").searchParams,
@@ -107,6 +109,7 @@ import { besideKey } from "../../beside/beside-model";
 import { BESIDE_FRAME, BesidePageContext } from "../../beside/beside-frame";
 import { en as BESIDE_WORDS } from "../../beside/copy";
 import { RoomSection } from "./session-body";
+import { useOpenBesideOnArrival } from "../../beside/beside-door";
 import { RoomDoor } from "./session-needs-you";
 import { ConversationDoor } from "../../../(admin)/review/_lib/ask-answer";
 
@@ -126,6 +129,7 @@ let replaced: string[] = [];
 
 beforeEach(() => {
   h.pushed = [];
+  h.routerReplaced = [];
   h.href = PAGE;
   h.width = 1280;
   replaced = [];
@@ -262,6 +266,55 @@ const LINK_DOORS: Array<[string, ReactElement, string]> = [
   ],
 ];
 
+/** A session page asked for its room (`?view=room`), its room id known or not yet. */
+function ArrivingPage({
+  asked,
+  roomId,
+}: {
+  asked: boolean;
+  roomId: string | null;
+}) {
+  useOpenBesideOnArrival(
+    asked,
+    "channel",
+    roomId,
+    roomId ? `/open/channel/${roomId}` : null
+  );
+  return <p>Session</p>;
+}
+
+describe("a door asking for the session's room opens it beside on arrival (finding fe236a17)", () => {
+  it("once the room is known, it opens beside the session, once", () => {
+    let setRoom: (id: string | null) => void = () => {};
+    function Loading() {
+      const [roomId, set] = useState<string | null>(null);
+      setRoom = set;
+      return <ArrivingPage asked roomId={roomId} />;
+    }
+    mount(<Loading />);
+    expect(replaced).toEqual([]);
+    act(() => setRoom(ROOM));
+    expect(replaced).toEqual([BESIDE]);
+    // The session read again (a refetch): the panel is not opened twice.
+    act(() => setRoom(null));
+    act(() => setRoom(ROOM));
+    expect(replaced).toEqual([BESIDE]);
+    expect(h.routerReplaced).toEqual([]);
+  });
+
+  it("where nothing opens beside (a phone), the room's page replaces the session page", () => {
+    mount(<ArrivingPage asked roomId={ROOM} />, { wide: false });
+    expect(replaced).toEqual([]);
+    expect(h.routerReplaced).toEqual([ROOM_PAGE]);
+  });
+
+  it("not asked, nothing opens", () => {
+    mount(<ArrivingPage asked={false} roomId={ROOM} />);
+    expect(replaced).toEqual([]);
+    expect(h.routerReplaced).toEqual([]);
+  });
+});
+
 describe("the Room card's Open room opens the room beside the session", () => {
   it("a click opens it in the side panel, the session page stays", () => {
     mount(ROOM_CARD);
@@ -325,7 +378,7 @@ describe("on /open/session/:id, Open room ends in the side panel, never the room
     );
     expect(panel).not.toBeNull();
     // The side panel's own width and place, beside the page, not over it.
-    expect(panel!.className).toContain("w-[370px]");
+    expect(panel!.style.width).toBe("370px");
     expect(panel!.className).toContain("sticky");
     expect(panel!.hasAttribute("data-beside-overlay")).toBe(false);
     // The session page is still drawn, and nothing navigated.
@@ -348,7 +401,7 @@ describe("from 640 to 1024 px the room opens OVER the session page; a phone gets
     expect(panel!.hasAttribute("data-beside-overlay")).toBe(true);
     expect(panel!.className).toContain("fixed");
     expect(panel!.className).toContain("right-0");
-    expect(panel!.className).toContain("w-[370px]");
+    expect(panel!.style.width).toBe("370px");
     // The session page is still mounted under it, and nothing navigated.
     expect(button("Open room")).toBeTruthy();
     expect(h.href).toBe(BESIDE);

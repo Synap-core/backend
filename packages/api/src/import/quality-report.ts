@@ -65,6 +65,12 @@ export type ImportQualityReport = {
     extractedWithoutBody?: number;
     /** Of those: nothing of their own (no body, description or field). */
     extractedEmpty?: number;
+    /** Of those: no passage of their note was quoted and found in it (hollow). */
+    extractedWithoutExcerpt?: number;
+    /** Fields dropped as invented: a status the note never states, "Other". */
+    inventedFieldsDropped?: number;
+    /** Records folded into their file note because they restated it. */
+    restatementsFolded?: number;
   };
   hierarchy: {
     containerCount: number;
@@ -524,6 +530,45 @@ export function buildImportQualityReport(
     });
   }
 
+  // What the structuring got wrong and the code put right: counted, so a
+  // run the model filled with hollow, invented or restated records cannot
+  // read "looks solid" (round 21: the proposal scored 95, an independent
+  // read 75).
+  const num = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) ? v : undefined;
+  const withoutExcerpt = num(stats.extractedWithoutExcerpt);
+  const inventedFields = num(stats.inventedFieldsDropped);
+  const dropped = stats.extractedDropped as Record<string, unknown> | undefined;
+  const restatements = num(dropped?.["restates-note"]);
+  const hollowShare =
+    withoutExcerpt !== undefined && extracted > 0
+      ? Math.min(1, withoutExcerpt / extracted)
+      : 0;
+  if (withoutExcerpt && withoutExcerpt > 0) {
+    findings.push({
+      id: "hollow-extracted",
+      severity: "warn",
+      message: `${withoutExcerpt} of ${extracted} record(s) drawn out of notes carry no passage of their note: a reader opens a title and nothing else.`,
+      metric: withoutExcerpt,
+    });
+  }
+  if (inventedFields && inventedFields > 0) {
+    findings.push({
+      id: "invented-fields",
+      severity: "warn",
+      message: `${inventedFields} field(s) the AI filled were dropped: a status, confidence or verdict the note never states, or a catch-all ("Other"). The records start at their kind's default.`,
+      metric: inventedFields,
+    });
+  }
+  if (restatements && restatements > 0) {
+    findings.push({
+      id: "restated-notes",
+      severity: "warn",
+      message: `${restatements} record(s) restated their file's note and were folded into it.`,
+      metric: restatements,
+    });
+  }
+
   if (linkedExisting > 0) {
     findings.push({
       id: "linked-existing",
@@ -552,6 +597,9 @@ export function buildImportQualityReport(
     score -= Math.min(10, integrity.pathTwins.length * 2);
   }
   if (extracted > 0) score -= Math.round(Math.min(20, emptyShare * 40));
+  score -= Math.round(Math.min(15, hollowShare * 20));
+  score -= Math.min(5, inventedFields ?? 0);
+  score -= Math.min(5, restatements ?? 0);
   if (creates.length === 0) score = Math.min(score, 15);
   score = Math.max(0, Math.min(100, score));
 
@@ -607,6 +655,15 @@ export function buildImportQualityReport(
         : {}),
       ...(input.fileRefs
         ? { extracted, extractedWithoutBody, extractedEmpty }
+        : {}),
+      ...(withoutExcerpt !== undefined
+        ? { extractedWithoutExcerpt: withoutExcerpt }
+        : {}),
+      ...(inventedFields !== undefined
+        ? { inventedFieldsDropped: inventedFields }
+        : {}),
+      ...(restatements !== undefined
+        ? { restatementsFolded: restatements }
         : {}),
     },
     hierarchy: {

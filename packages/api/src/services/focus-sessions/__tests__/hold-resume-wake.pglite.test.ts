@@ -161,6 +161,10 @@ import {
 import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
 import { holdResumeFollowUp } from "../../lifecycle/hold-resume-follow-up.js";
 import {
+  listSessionChanges,
+  type SessionChangeKind,
+} from "../session-changes.js";
+import {
   WAKE_FAILED_AGAIN_MAX_S,
   WAKE_FAILED_AGAIN_MIN_S,
   WAKE_HELD_AGAIN_S,
@@ -624,6 +628,86 @@ describe("a hold that asked to wake its agent: its wake Wait", () => {
     expect(h.triggers[1]!.userMessageId).toBe(h.triggers[0]!.userMessageId);
     expect(await roomOf(channelId)).toHaveLength(1);
     expect(await noteMarksOf(channelId)).toEqual(["woken"]);
+  });
+});
+
+describe("every client hears the wake: the change feed's `session_woken` (plan ee2121e6 §E)", () => {
+  /** The feed as a bridge reads it: status moves and the pod's wakes. */
+  const feed = async (sessionId: string, since: Date | null = null) => {
+    const page = await listSessionChanges({
+      sessionId,
+      userId: OWNER,
+      kinds: new Set<SessionChangeKind>(["status_moved", "session_woken"]),
+      since,
+    });
+    if (!page) throw new Error("the session is not readable");
+    return page;
+  };
+  const wokenOf = (page: Awaited<ReturnType<typeof feed>>) =>
+    page.events.filter((e) => e.kind === "session_woken");
+
+  it("a hold's wake: its resume and ONE session_woken in one page, both waking; evaluated again or delivered again, still one", async () => {
+    const thing = randomUUID();
+    const { sessionId } = await session();
+    await pauseUntilMoved(sessionId, thing, true);
+    expect(await moved(thing)).toMatchObject({ resumed: 1 });
+    // Resumed, its wake not run yet: no pod wake to tell.
+    expect(wokenOf(await feed(sessionId))).toEqual([]);
+
+    const w = await wakeWaitOf(sessionId);
+    expect(await evaluate(w!.id)).toBe("fired");
+    const page = await feed(sessionId);
+    const resume = page.events.find(
+      (e) => e.kind === "status_moved" && e.move.from === "paused"
+    );
+    expect(resume).toMatchObject({ wake: true, move: { to: "active" } });
+    const woken = wokenOf(page);
+    expect(woken).toHaveLength(1);
+    expect(woken[0]).toMatchObject({
+      id: `wait:${w!.id}`,
+      wake: true,
+      untrusted: true,
+      woken: {
+        waitId: w!.id,
+        origin: "hold_wake",
+        bySessionId: null,
+        // A hold's wake says the hold's own reason, fenced as data.
+        reason: "Waits for the signed contract",
+      },
+    });
+    expect(
+      woken[0]!.kind === "session_woken" ? woken[0]!.fenced : null
+    ).toMatch(
+      /BEGIN UNTRUSTED CONTENT[\s\S]*Waits for the signed contract[\s\S]*END UNTRUSTED CONTENT/
+    );
+    // The same page, the order of what happened: the resume, then its wake.
+    expect(page.events.indexOf(resume!)).toBeLessThan(
+      page.events.indexOf(woken[0]!)
+    );
+
+    // Evaluated again, and the move delivered again: still one.
+    expect(await evaluate(w!.id, "sweep")).toBe("ended");
+    expect(await moved(thing)).toMatchObject({ resumed: 0 });
+    expect(wokenOf(await feed(sessionId))).toHaveLength(1);
+    // The cursor is exclusive: past the wake, nothing to tell.
+    expect(wokenOf(await feed(sessionId, new Date(woken[0]!.at)))).toEqual([]);
+  });
+
+  it("a wake that ended without waking (a person's own resume) is not told", async () => {
+    const { sessionId } = await session();
+    await pauseUntilMoved(sessionId, randomUUID(), true);
+    await setSessionStatus(
+      h.db as never,
+      {
+        sessionId,
+        from: "paused",
+        to: "active",
+        actor: { kind: "human", userId: OWNER },
+      } as never
+    );
+    const w = await wakeWaitOf(sessionId);
+    expect(await evaluate(w!.id)).toBe("superseded");
+    expect(wokenOf(await feed(sessionId))).toEqual([]);
   });
 });
 

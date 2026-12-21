@@ -112,3 +112,40 @@ describe("search filter_by: caller strings cannot alter the filter", () => {
     );
   });
 });
+
+describe("search filter_by: a project's spaces", () => {
+  const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+  it("narrows a non-entity collection to the spaces, after the floor", () => {
+    expect(
+      build({ userId: USER, collection: "views", workspaceIds: [A, B] })
+    ).toBe(`(userId:=\`${USER}\`) && (workspaceId:=[\`${A}\`,\`${B}\`])`);
+  });
+
+  it("leaves entities alone (a record is filed in a project by a relation)", () => {
+    expect(
+      build({ userId: USER, collection: "entities", workspaceIds: [A] })
+    ).toBe(`(userId:=\`${USER}\`)`);
+  });
+
+  it("a single space wins over the list; an empty list matches no row", () => {
+    expect(
+      build({
+        userId: USER,
+        collection: "views",
+        workspaceId: A,
+        workspaceIds: [B],
+      })
+    ).not.toContain(B);
+    expect(
+      build({ userId: USER, collection: "views", workspaceIds: [] })
+    ).toContain("__no_space__");
+  });
+
+  it("a hostile space id is refused", () => {
+    expect(() =>
+      build({ userId: USER, collection: "views", workspaceIds: [HOSTILE] })
+    ).toThrow(InvalidSearchFilterError);
+  });
+});

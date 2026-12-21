@@ -140,8 +140,10 @@ export function DecidedLine({
    */
   details?: string | null;
   /**
-   * Decided here, the line takes the keyboard focus the pressed button had
-   * (it unmounted): its Undo, else the line itself (review 0d30741a).
+   * Decided here, the line itself takes the keyboard focus the pressed
+   * button had (it unmounted; review 0d30741a), never its Undo: a second
+   * Enter on the spot would take the decision back (review 8a3cf0d7). Undo
+   * is one Tab away.
    */
   takeFocus?: boolean;
   /** The pod answered the Undo: the host reads the request again. */
@@ -150,11 +152,7 @@ export function DecidedLine({
   const locale = useConsoleLocale();
   const lineRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!takeFocus) return;
-    const line = lineRef.current;
-    if (!line) return;
-    const undo = line.querySelector<HTMLElement>('[data-verb="undo"]');
-    (undo ?? line).focus();
+    if (takeFocus) lineRef.current?.focus();
   }, [takeFocus]);
   const Mark = view.mark === "approved" ? Check : X;
   const when = decidedAt
@@ -165,7 +163,8 @@ export function DecidedLine({
       ref={lineRef}
       tabIndex={takeFocus ? -1 : undefined}
       data-decided-line={view.mark}
-      aria-live="polite"
+      // Focused, it is read once; a live region too would say it twice.
+      aria-live={takeFocus ? undefined : "polite"}
       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-foreground/80"
     >
       <Mark

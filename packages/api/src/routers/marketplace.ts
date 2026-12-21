@@ -108,6 +108,10 @@ import {
 } from "../services/capabilities/market-risk.js";
 import { resolvePreflightComposeTarget } from "../services/preflight-compose-target.js";
 import { resolveDependencyProfiles } from "../services/dependency-profiles.js";
+import {
+  planPackInstall,
+  type PlanMember,
+} from "../services/capabilities/pack-install-plan.js";
 import { assertPackageTierAccess } from "../utils/tier-check.js";
 
 const logger = createLogger({ module: "marketplace-router" });
@@ -337,6 +341,28 @@ function openUrlOf(entry: {
   return entry.listing?.installUrl ?? entry.listing?.homepageUrl ?? null;
 }
 
+/**
+ * The rows that serve an intent, by the ONE test `findByIntent` uses
+ * (`catalogRowsServingIntent`, read with the gap installer's `provides`
+ * reader), never a second matcher. Loaded on demand, as the other services
+ * this router reaches for one procedure.
+ */
+async function servingIntent<
+  E extends {
+    slug: string;
+    name: string;
+    description: string | null;
+    definition: Record<string, unknown> | null;
+  },
+>(rows: readonly E[], intent: string): Promise<E[]> {
+  const [{ catalogRowsServingIntent }, { declaredProvides }] =
+    await Promise.all([
+      import("../services/capabilities/intent-ranking.js"),
+      import("../services/capabilities/propose-intent-gap-install.js"),
+    ]);
+  return catalogRowsServingIntent(rows, intent, declaredProvides);
+}
+
 export interface MarketplacePreflight extends MarketInstallSummary {
   kind: CatalogKind;
   slug: string;
@@ -351,6 +377,8 @@ export interface MarketplacePreflight extends MarketInstallSummary {
   blockers: string[];
   /** Template only: the write-free workspace plan (profiles, links, views). */
   report: WorkspacePreflightReport | null;
+  /** Template only: the install order, each part and what it would do. */
+  plan: PlanMember[];
   /** What the package brings: code, network reach, connectors. */
   risks: MarketRisks;
   /** The extra confirms the install will ask for (a trusted source only). */
@@ -818,7 +846,10 @@ export const marketplaceRouter = router({
    * Browse the pod's catalog across the sources that may serve now (a source
    * that is off, awaiting a key re-approval or past its index's expiry lists
    * nothing; Synap's catalog stays listed through a signature freeze). Ranked by the shared term matcher when `query` is set,
-   * alphabetical otherwise; offset-paged by `cursor`.
+   * alphabetical otherwise; offset-paged by `cursor`. `intent` keeps only
+   * the packages that serve that intent slug (`transcribe_media`), by the
+   * one test `findByIntent` uses (`catalogRowsServingIntent`): one that
+   * declares it in `provides` first, then one whose words name it.
    */
   list: protectedProcedure
     .input(
@@ -827,6 +858,8 @@ export const marketplaceRouter = router({
           query: z.string().max(200).optional(),
           kind: kindSchema.optional(),
           source: sourceRefSchema.optional(),
+          /** An intent slug (`transcribe_media`): only the packages that serve it. */
+          intent: z.string().max(100).optional(),
           limit: z.number().int().min(1).max(100).default(60),
           cursor: z.number().int().min(0).default(0),
         })
@@ -836,6 +869,7 @@ export const marketplaceRouter = router({
       const limit = input?.limit ?? 60;
       const offset = input?.cursor ?? 0;
       const query = input?.query?.trim() || undefined;
+      const intent = input?.intent?.trim() || undefined;
       const { views, wire } = await sourcesWithViews();
       const readable = views.filter((v) => readableBy(ctx, v));
       // Synap's catalog stays listed through a signature freeze (only its
@@ -855,12 +889,13 @@ export const marketplaceRouter = router({
         // Every match: the page is cut below, after the total is known.
         limit: query ? Number.POSITIVE_INFINITY : undefined,
       });
-      const ordered = query
+      const ranked = query
         ? matches
         : [...matches].sort(
             (a, b) =>
               a.name.localeCompare(b.name) || a.slug.localeCompare(b.slug)
           );
+      const ordered = intent ? await servingIntent(ranked, intent) : ranked;
       const page = ordered.slice(offset, offset + limit);
       return {
         entries: page.map((e) => {
@@ -1095,7 +1130,27 @@ export const marketplaceRouter = router({
       // Required `params` are not blockers: the confirm step collects them.
 
       let report: WorkspacePreflightReport | null = null;
+      // The order the install would run in, and what it would refuse: every
+      // dependency is checked before the first is written.
+      let plan: PlanMember[] = [];
       if (input.kind === "template") {
+        const planned = await planPackInstall({
+          definition: definition as {
+            dependencies?: Array<{
+              slug: string;
+              kind?: string;
+              relation?: string;
+            }>;
+          },
+          userId: ctx.userId,
+          source: view.source.official ? undefined : view.source.id,
+          workspaceId: input.workspaceId ?? null,
+          selfSlug: input.slug,
+        });
+        plan = planned.plan;
+        for (const f of planned.failures) {
+          blockers.push(`${f.kind} "${f.slug}": ${f.reason}`);
+        }
         report = await preflightWorkspaceFromDefinition({
           definition: definition as unknown as WorkspaceDefinitionInput,
           userId: ctx.userId,
@@ -1109,7 +1164,9 @@ export const marketplaceRouter = router({
             },
             userId: ctx.userId,
           }),
-          dependencyProfiles: await resolveDependencyProfiles(definition),
+          dependencyProfiles: await resolveDependencyProfiles(definition, {
+            source: view.source.official ? undefined : view.source.id,
+          }),
         });
         if (!report.ok) {
           blockers.push(
@@ -1130,6 +1187,7 @@ export const marketplaceRouter = router({
         ok: blockers.length === 0,
         blockers,
         report,
+        plan,
         risks: { ...risks, connections: shownConnections },
         // The extra confirm is the trusted-source rule; Synap's own catalog
         // discloses the same facts without asking twice.

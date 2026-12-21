@@ -895,6 +895,28 @@ describe("buildJudgeMaterial — fair budget", () => {
     );
   });
 
+  it("LAST RESORT: headers alone over the budget — the whole body is cut, bounded, and the note counts it", () => {
+    // Item headers are overhead, never cut by the fair shares: 40 titles of
+    // 500 chars (~20.6k) cannot fit 16000 whatever the content gets. Only the
+    // whole-body cut (`whole`) keeps the material under the IS cap (the IS
+    // refuses anything over it).
+    const produced = Array.from({ length: 40 }, (_, i) => ({
+      kind: "document",
+      title: `T${i}-${"t".repeat(500)}`,
+      text: `body ${i}`,
+    }));
+    const material = buildJudgeMaterial(S, [], undefined, produced);
+    expect(material.length).toBeLessThanOrEqual(MATERIAL_MAX);
+    // The whole cut is one more section, on both sides of the count.
+    expect(material).toMatch(
+      /^NOTE: CLIPPED MATERIAL — \d+ of 41 sections below (was|were) cut/
+    );
+    // Cut from the end, marked, the start kept.
+    expect(material).toMatch(/\[clipped: \d+ chars omitted\]…$/);
+    expect(material).toContain(`### document: T0-`);
+    expect(material).not.toContain("### document: T39-");
+  });
+
   it("an oversized POSTED EVIDENCE head no longer pushes the produced documents and the room out (finding d294ec18)", () => {
     // The live shape: many evidence keys with long details, sent beside the
     // work. The evidence was a fixed, unbudgeted head; the whole body was

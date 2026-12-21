@@ -55,7 +55,13 @@ export type PodCpPurpose =
    * (`POST /pods/:id/github/installation-token`); the CP accepts a pod-signed
    * token only for it.
    */
-  | "github";
+  | "github"
+  /**
+   * The operator's own pod closing one AI report by its merged backend PR
+   * (`POST /pods/:id/agent-reports/:reportId/fixed`, verb
+   * `agent_report.mark_fixed`); the CP accepts a pod-signed token only for it.
+   */
+  | "reports";
 
 /** The credential a call site used before R1-b (its transition fallback). */
 export type PodCpLegacyCredential = "internal-key" | "relay-key";

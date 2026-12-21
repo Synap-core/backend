@@ -6,6 +6,28 @@ import { z } from "@hono/zod-openapi";
 import { uuidQueryParam } from "./_openapi.js";
 import { WireEntitySchema } from "./entity.js";
 
+/**
+ * One end of an edge, named: `{ id, title, kind }` when the caller may read
+ * that entity by itself (the `GET /entities/{id}` floor, the key's grant
+ * included), `{ id }` alone when it may not. `kind` present ⇔ readable.
+ */
+export const WireRelationEndSchema = z
+  .object({
+    id: z.string(),
+    title: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("Absent when the caller may not read this entity."),
+    kind: z
+      .string()
+      .optional()
+      .describe(
+        "The entity's kind (profile slug). Absent when the caller may not read this entity."
+      ),
+  })
+  .openapi("RelationEnd");
+
 /** Wire shape of a relation row. */
 export const WireRelationSchema = z
   .object({
@@ -17,6 +39,15 @@ export const WireRelationSchema = z
     type: z.string(),
     metadata: z.record(z.string(), z.unknown()).optional(),
     createdAt: z.union([z.string(), z.date()]).optional(),
+    ends: z
+      .object({
+        source: WireRelationEndSchema.nullable(),
+        target: WireRelationEndSchema.nullable(),
+      })
+      .optional()
+      .describe(
+        "With `includeEnds=true`: the edge's two ends, each named when the caller may read it (`null` for a cell end). Absent otherwise."
+      ),
   })
   .openapi("Relation");
 
@@ -86,6 +117,18 @@ export const ListRelationsQuerySchema = z
       .optional()
       .describe(
         "Comma-separated entity ids, at most 200: only the edges whose source is one of them (the links of a page of rows in one call). Not with `entityId`."
+      ),
+    targetIds: z
+      .string()
+      .optional()
+      .describe(
+        "Comma-separated entity ids, at most 200: only the edges whose target is one of them (their incoming links). With `sourceIds`, an edge matching either set: the same ids in both = every edge touching them. Not with `entityId`."
+      ),
+    includeEnds: z
+      .enum(["true", "false"])
+      .optional()
+      .describe(
+        "`true` = each edge row also carries `ends: { source, target }`, each `{ id, title, kind }` when you may read that entity and `{ id }` alone when you may not. One read per page. Default `false`. 400 with `entityId`."
       ),
     limit: z.string().optional().describe("Page size, 1-200 (default 100)."),
     offset: z

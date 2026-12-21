@@ -54,6 +54,20 @@ describe("the review page heading", () => {
     ).toBe("Create server");
   });
 
+  it("a board change names its shapes and its board, not 'Update shapes Whiteboard'", () => {
+    const row = {
+      targetType: "whiteboard",
+      targetName: "Roadmap",
+      proposalType: "update_shapes",
+    };
+    expect(proposalHeading(row, {}).heading).toBe(
+      'Update shapes in Whiteboard "Roadmap"'
+    );
+    expect(
+      proposalHeading({ ...row, proposalType: "delete_shapes" }, {}).heading
+    ).toBe('Delete shapes in Whiteboard "Roadmap"');
+  });
+
   it("an app/connect request reads '<app> asks for access', one line per space", () => {
     const h = proposalHeading(appConnectRow, payload);
     expect(h.heading).toBe("synap.live asks for access");
@@ -256,6 +270,43 @@ describe("the heading names the object once", () => {
       {}
     );
     expect(h.title).toBe("Create server");
+  });
+});
+
+describe("a package install names the package it installs (finding bc420849)", () => {
+  /** The row `market.install` files for an agent (`marketplace-install.ts`). */
+  const installRow = {
+    targetType: "capability",
+    targetId: "market:renderer-bundle:synap-renderers",
+    targetName: null,
+    proposalType: "capability.install",
+  };
+
+  it("a renderer pack reads as one, by its slug, never 'Install Tool'", () => {
+    const h = proposalHeading(installRow, {
+      slug: "synap-renderers",
+      kind: "renderer-bundle",
+      version: "h-63d10edd06dd",
+      installReach: "pod",
+    });
+    expect(h.heading).toBe('Install Renderer pack "synap-renderers"');
+    expect(h.title).toBe('Install "synap-renderers"');
+    expect(h.heading).not.toMatch(/Tool/);
+  });
+
+  it("a catalog package reads its kind and the name the filing door stored", () => {
+    // The stored `data.targetName` reaches the reader as the request's
+    // `targetName` (`buildRequestFromProposal`).
+    const h = proposalHeading(
+      {
+        ...installRow,
+        targetId: "market:automation:weekly-digest",
+        targetName: "Weekly digest",
+      },
+      { slug: "weekly-digest", kind: "automation", installReach: "workspace" }
+    );
+    expect(h.heading).toBe('Install Automation "Weekly digest"');
+    expect(h.title).toBe('Install "Weekly digest"');
   });
 });
 

@@ -196,3 +196,42 @@ describe("security.provider_link_issued — the registry owns the words", () => 
     expect(`${setup.title}${setup.body}`).not.toMatch(/https?:|#code=/);
   });
 });
+
+// Review of backend#2050: a criterion spent by CLIPPED judge verdicts was not
+// failed, the judge saw only part of the work; the push must not say "still
+// not passing". The producer's data is pinned in
+// `session-attention-notifications.pglite.test.ts`.
+describe("session.criterion_escalated — the words follow `spentBy`", () => {
+  const def = getNotificationDef("session.criterion_escalated")!;
+  const data = {
+    sessionTitle: "Write the report",
+    criterionStatement: "Docs updated",
+    attempts: 2,
+  };
+
+  it("spent by attempts: checked N times and still not passing", () => {
+    expect(
+      renderNotificationText(def, { ...data, spentBy: "attempts" })
+    ).toEqual({
+      title: "Needs your call: Write the report",
+      body: "Docs updated — checked 2 times and still not passing. Mark it pass or fail.",
+    });
+  });
+
+  it("no spentBy (a producer from before): the same words as attempts", () => {
+    expect(renderNotificationText(def, data).body).toBe(
+      "Docs updated — checked 2 times and still not passing. Mark it pass or fail."
+    );
+  });
+
+  it("spent by clipped material: the judge saw only part of the work, never 'still not passing'", () => {
+    const { body } = renderNotificationText(def, {
+      ...data,
+      spentBy: "clipped",
+    });
+    expect(body).toBe(
+      "Docs updated — the AI judge could see only part of the work, so it needs your call. Mark it pass or fail."
+    );
+    expect(body).not.toContain("still not passing");
+  });
+});

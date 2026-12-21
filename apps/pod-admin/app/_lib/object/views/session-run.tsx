@@ -17,7 +17,13 @@
  *     "Details");
  *   • nobody runs it (`agent_not_running`): ONE line, the mark, why its
  *     agent can't start (the reason's words, never a second mark) and the
- *     agent; for the owner the fix as one sentence and ONE filled act: hand
+ *     agent; when its run said, or the pod recorded, a held cannot-run code
+ *     (0557, `cannotRunOf`), that code's line is the why, with a door to the
+ *     page that clears it when pod admin has one (`cannotRunDoorHref`); under it what really ran: its last run's verdict, when and the
+ *     run's own reason ("Last run · Blocked · 5 min ago · …"), or, only when
+ *     no run of it ever was and no fix sentence says more, "Nothing has
+ *     picked it up" (finding 86dca58d);
+ *     for the owner the fix as one sentence and ONE filled act: hand
  *     it to another agent that takes the person's work AND this session's
  *     (`agentUsers.roster` `allowedWork` ∋ `sessionWorkProtocol`) through
  *     `focusSessions.attachAgent` with `removeAgentId` (one act, with Undo),
@@ -53,6 +59,7 @@ import {
   resolveAgentWakeRefusalFix,
   resolveAgentWakeRefusalLabel,
   resolveAgentWakeStateLabel,
+  resolveCannotRunLine,
   resolveObjectNoun,
   resolveWorkProtocolLabel,
 } from "@synap-core/types/vocabulary";
@@ -75,12 +82,15 @@ import { toneFillClass, toneTextClass } from "../../tone";
 import { objectPage } from "../content/markdown-model";
 import {
   TAKES_ANCHOR,
+  cannotRunOf,
   handOffCandidates,
   handOffRefusalWords,
   handOverInput,
   noTakerDoor,
   notRunningActs,
   notRunningFixOf,
+  type CannotRunWhy,
+  type LastRun,
   type NotRunningAct,
   type WakeFixDoorKind,
   type RosterAgentLike,
@@ -193,7 +203,7 @@ export function SessionRunSection({
       ) : (
         <div className="flex flex-col gap-2" data-run="not-running">
           <NotRunningLine view={view} why={null} locale={locale} />
-          <p className="text-[12.5px] text-foreground/65">{t("run.nobody")}</p>
+          <SinceHanded view={view} locale={locale} />
         </div>
       );
       break;
@@ -231,7 +241,8 @@ function Line({ children, data }: { children: ReactNode; data?: string }) {
 /**
  * "● Agent not running · Paused · Claude on devbox": ONE line. Why its agent
  * can't start is a word in the mark's ink beside it, never a second mark
- * stacked under it.
+ * stacked under it. A held cannot-run reason its run carries (`cannotRun`)
+ * is that why, more precise than the wake's, with its door.
  */
 function NotRunningLine({
   view,
@@ -245,17 +256,111 @@ function NotRunningLine({
   return (
     <Line data="not-running-line">
       <RunMark tone={view.tone} label={view.label} />
-      {why && (
+      {view.cannotRun ? (
         <>
           <Sep />
-          <span className={`font-medium ${toneTextClass("warning")}`}>
-            {resolveAgentWakeRefusalLabel(why, locale)}
-          </span>
+          <CannotRunWords why={view.cannotRun} locale={locale} />
         </>
+      ) : (
+        why && (
+          <>
+            <Sep />
+            <span className={`font-medium ${toneTextClass("warning")}`}>
+              {resolveAgentWakeRefusalLabel(why, locale)}
+            </span>
+          </>
+        )
       )}
       <Sep />
       <Where agent={view.agent} computer={view.computer} />
     </Line>
+  );
+}
+
+/**
+ * Why its run cannot run, in the vocabulary's words (`resolveCannotRunLine`,
+ * en + fr), and the page that clears it as a door when pod admin has one; a
+ * door it cannot map shows the line alone.
+ */
+function CannotRunWords({
+  why,
+  locale,
+}: {
+  why: CannotRunWhy;
+  locale: Locale;
+}) {
+  const t = objectViewsT();
+  return (
+    <>
+      <span
+        className={`font-medium ${toneTextClass("warning")}`}
+        data-run="cannot-run"
+        data-code={why.code}
+      >
+        {resolveCannotRunLine({ code: why.code, locale })}
+      </span>
+      {why.href && (
+        <Link href={why.href} className={DOOR} data-run="cannot-run-door">
+          {t("run.door.cannotRun")}
+        </Link>
+      )}
+    </>
+  );
+}
+
+/**
+ * "Last run · Blocked · 5 min ago · <its reason>": how a run ended, its
+ * verdict the mark, the run's own reason as it wrote it (content, never
+ * translated).
+ */
+function LastRunWords({ run, locale }: { run: LastRun; locale: Locale }) {
+  const t = objectViewsT();
+  const pill = statusPillFor(run.verdict ?? "ended");
+  const when = run.endedAt
+    ? formatRelative(run.endedAt, Date.now(), { locale })
+    : "";
+  return (
+    <>
+      <span>{t("run.lastRun")}</span>
+      {pill && <StatusPill kind={pill.kind} label={pill.label} />}
+      {when && (
+        <time dateTime={run.endedAt ?? undefined} className="tabular-nums">
+          {when}
+        </time>
+      )}
+      {run.reason && (
+        <>
+          <Sep />
+          <span>{run.reason}</span>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * Under a not-running line, what happened since the hand-over: its agent's
+ * last run when one ran, else "Nothing has picked it up".
+ */
+function SinceHanded({
+  view,
+  locale,
+}: {
+  view: Extract<SessionRunView, { kind: "not_running" }>;
+  locale: Locale;
+}) {
+  const t = objectViewsT();
+  if (!view.lastRun)
+    return (
+      <p className="text-[12.5px] text-foreground/65">{t("run.nobody")}</p>
+    );
+  return (
+    <p
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-foreground/65"
+      data-run="last-run"
+    >
+      <LastRunWords run={view.lastRun} locale={locale} />
+    </p>
   );
 }
 
@@ -268,20 +373,10 @@ function EndedRun({
   locale: Locale;
 }) {
   const t = objectViewsT();
-  const pill = statusPillFor(view.verdict ?? "ended");
-  const when = view.endedAt
-    ? formatRelative(view.endedAt, Date.now(), { locale })
-    : "";
   return (
     <details className="text-[12.5px] text-foreground/65" data-run="ended">
-      <summary className="flex cursor-pointer select-none items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-        <span>{t("run.lastRun")}</span>
-        {pill && <StatusPill kind={pill.kind} label={pill.label} />}
-        {when && (
-          <time dateTime={view.endedAt ?? undefined} className="tabular-nums">
-            {when}
-          </time>
-        )}
+      <summary className="flex cursor-pointer select-none flex-wrap items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+        <LastRunWords run={view} locale={locale} />
       </summary>
       <div className="mt-1.5 flex flex-col gap-1 pl-3">
         <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -630,7 +725,9 @@ function NotRunning({
     );
   };
 
-  const fix = why ? resolveAgentWakeRefusalFix(why, locale) : null;
+  // A held cannot-run reason says its own fix (its line and door).
+  const fix =
+    why && !view.cannotRun ? resolveAgentWakeRefusalFix(why, locale) : null;
   const refusalNode = refusal && (
     <WriteRefusal title={refusal.title} detail={refusal.detail} />
   );
@@ -641,6 +738,7 @@ function NotRunning({
     return (
       <div className="flex flex-col items-start gap-2" data-run="explain">
         <NotRunningLine view={view} why={why} locale={locale} />
+        {view.lastRun && <SinceHanded view={view} locale={locale} />}
         {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
         <p className="text-[12.5px] text-foreground/75">
           {t("run.noTaker", {
@@ -671,9 +769,9 @@ function NotRunning({
   return (
     <div className="flex flex-col gap-2" data-run="not-running">
       <NotRunningLine view={view} why={why} locale={locale} />
-      <p className="text-[12.5px] text-foreground/65">
-        {fix ?? t("run.nobody")}
-      </p>
+      {/* What ran, then what to do; "nothing picked it up" only without a fix. */}
+      {(view.lastRun || !fix) && <SinceHanded view={view} locale={locale} />}
+      {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
       {refusalNode}
       <div className="flex flex-wrap items-center gap-2">
         {act(acts.primary, !quiet)}
@@ -876,7 +974,12 @@ function fixDoorLabel(kind: WakeFixDoorKind | undefined): string {
 export function NotRunningReason({
   agent,
 }: {
-  agent: { agentUserId: string; name: string | null };
+  agent: {
+    agentUserId: string;
+    name: string | null;
+    /** Its run's held cannot-run code and door (0557); absent = not known. */
+    cannotRun?: { code: string; door: string } | null;
+  };
 }) {
   const t = objectViewsT();
   const locale = useConsoleLocale();
@@ -895,6 +998,46 @@ export function NotRunningReason({
   const name =
     agent.name?.trim() ||
     (fix?.own ? nameOf(fix.own) : resolveObjectNoun("agent"));
+  // Its run's held reason, when the row carries one: that is the why and the
+  // door, ahead of the wake's.
+  const cannotRun = cannotRunOf(agent.cannotRun?.code);
+  if (cannotRun) {
+    return (
+      <div
+        className="flex flex-wrap items-center gap-x-2 gap-y-1.5"
+        data-not-running=""
+      >
+        <p className="flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-foreground/75">
+          <span
+            className={`font-medium ${toneTextClass("warning")}`}
+            data-run="cannot-run"
+            data-code={cannotRun.code}
+          >
+            {resolveCannotRunLine({ code: cannotRun.code, locale })}
+          </span>
+          <Sep />
+          {agentHref ? (
+            <Link href={agentHref} className={DOOR}>
+              {name}
+            </Link>
+          ) : (
+            <span>{name}</span>
+          )}
+        </p>
+        {cannotRun.href && (
+          <Button
+            as={Link}
+            href={cannotRun.href}
+            size="sm"
+            radius="md"
+            variant="flat"
+          >
+            {t("run.door.cannotRun")}
+          </Button>
+        )}
+      </div>
+    );
+  }
   return (
     <div
       className="flex flex-wrap items-center gap-x-2 gap-y-1.5"

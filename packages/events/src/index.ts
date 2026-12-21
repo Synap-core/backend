@@ -65,6 +65,7 @@ export {
 // ============================================================================
 
 export { getBoss, startBoss, stopBoss, boss } from "./boss.js";
+export { PGBOSS_SCHEMA } from "./boss-schema.js";
 export {
   PROCESS_ROLES,
   PROCESS_ROLE_ENV,
@@ -78,6 +79,7 @@ export {
   emitSideEffects,
   fanOutSideEffects,
   enqueueDocumentPassages,
+  enqueueSearchIndex,
   type SideEffectPayload,
 } from "./side-effects.js";
 
@@ -112,12 +114,19 @@ export {
   oweAndDispatch,
   dispatchOwed,
   dispatchDueOwedEvents,
+  dispatchFreshOwedEvents,
   MESSAGE_FACT_DOOR,
   WAIT_FACT_DOOR,
   type OwedFact,
   type OwedEvent,
   type OweExecutor,
 } from "./owed-events.js";
+export {
+  startOutboxOwedListener,
+  OUTBOX_OWED_CHANNEL,
+  type NotifySource as OutboxNotifySource,
+  type OutboxOwedListenerOptions,
+} from "./outbox-owed-listener.js";
 
 // Reactor registry — a new reaction = registerReactor(...), never an edit to
 // emitSideEffects. getReactors() is exposed for tests/introspection.
@@ -151,3 +160,14 @@ export type { ImportFileProgressEvent } from "@synap-core/types/events";
 
 // Note: SynapEvent schema and event metadata types are in @synap-core/core
 // to break the circular dependency between the database and events packages.
+
+// A job's ARRIVAL pushed to its worker (pollers plan step 6, D5).
+export {
+  applyArrivalNotify,
+  wakeQueueWhenNextDue,
+  insertedJobs,
+  startJobArrivalListener,
+  JOB_ARRIVAL_CHANNEL,
+  DELAYED_WAKE_HORIZON_MS,
+  type JobArrivalListenerOptions,
+} from "./job-arrival.js";

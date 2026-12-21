@@ -107,6 +107,9 @@ export interface IntelligenceServicePreferences {
   defaultCompanionAgentId?: string;
 }
 
+/** The most repositories one grant names (the door refuses more). */
+export const GITHUB_GRANT_MAX_REPOSITORIES = 20;
+
 /**
  * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
  * person lets their agents push to GitHub from their computers, through a

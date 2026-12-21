@@ -8,7 +8,7 @@
  * arrow lists, for this viewer), so a page added to the nav is a page the
  * bar finds. Inside a space or a project, that scope's own pages come first,
  * from the scope's sidebar derivation (`spaceNav` with no reads: its Home,
- * its Settings, and Display, Data and Engine opened inside it,
+ * its Settings, and Views, Building blocks, Data and Engine opened inside it,
  * `scopedSectionView`). Its chats, goals and spaces are objects the cell
  * finds itself, not pages.
  *
@@ -81,13 +81,22 @@ function sectionPages(
   where: string | null
 ): CommandBarPage[] {
   const name = words.section(view.section);
+  // A section with no page of its own opens its first page (Display opens
+  // Views): the page's entry, which already carries the section's name as
+  // its subtitle and keyword, stands for both. Kept apart, the bar's one
+  // entry per path would hide "Views" behind "Display".
+  const opensAPage = view.pages.some((p) => p.href === view.href);
   return [
-    {
-      id: `${prefix}section:${view.section.id}`,
-      title: name,
-      path: view.href,
-      ...(where ? { subtitle: where, keywords: [where] } : {}),
-    },
+    ...(opensAPage
+      ? []
+      : [
+          {
+            id: `${prefix}section:${view.section.id}`,
+            title: name,
+            path: view.href,
+            ...(where ? { subtitle: where, keywords: [where] } : {}),
+          },
+        ]),
     ...view.pages.map((item) => ({
       id: `${prefix}page:${item.id}`,
       title: words.page(item),
@@ -98,7 +107,7 @@ function sectionPages(
   ];
 }
 
-/** The scope's own pages: its Home, its Display, Data and Engine, its Settings. */
+/** The scope's own pages: its Home, its Views, Building blocks, Data and Engine, its Settings. */
 function scopePages(
   scope: SpaceNavScope,
   role: NavAudience,

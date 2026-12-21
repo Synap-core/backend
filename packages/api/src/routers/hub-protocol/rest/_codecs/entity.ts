@@ -121,10 +121,42 @@ export const WireWorkspaceRefSchema = z
 export type WireWorkspaceRef = z.infer<typeof WireWorkspaceRefSchema>;
 
 /**
+ * One link of a listed row (`includeRelations=true`): the edge, its direction
+ * from the row, and the other end, named only when the caller may read it.
+ */
+export const WireRowLinkSchema = z
+  .object({
+    id: z
+      .string()
+      .describe(
+        "The edge id (`DELETE /relations/{id}` takes it, a dependency's included)."
+      ),
+    type: z.string().describe("The relation type slug."),
+    direction: z
+      .enum(["outgoing", "incoming"])
+      .describe(
+        "`outgoing` = this row is the edge's source; `incoming` = its target."
+      ),
+    other: z
+      .object({
+        id: z.string(),
+        title: z.string().nullable().optional(),
+        kind: z.string().optional(),
+      })
+      .describe(
+        "The other end: `{ id, title, kind }` when you may read it, `{ id }` alone when you may not."
+      ),
+    createdAt: z.string(),
+  })
+  .openapi("EntityRowLink");
+export type WireRowLink = z.infer<typeof WireRowLinkSchema>;
+
+/**
  * A `GET /entities` row: the entity wire shape, plus its role facets when the
  * caller asked `includeFacets=true` and the row wears at least one, its
- * linked files when it asked `includeMedia=true` and the row links one, and
- * its space when it asked `includeWorkspace=true`.
+ * linked files when it asked `includeMedia=true` and the row links one, its
+ * space when it asked `includeWorkspace=true`, and its links when it asked
+ * `includeRelations=true`.
  */
 export const WireListedEntitySchema = WireEntitySchema.extend({
   facetSlugs: z
@@ -149,6 +181,18 @@ export const WireListedEntitySchema = WireEntitySchema.extend({
     .optional()
     .describe(
       "With `includeWorkspace=true`: the space the row lives in, `{ id, name }`; `null` for a pod-wide row (no space). Absent without `includeWorkspace`, or when the row's space no longer exists."
+    ),
+  relations: z
+    .array(WireRowLinkSchema)
+    .optional()
+    .describe(
+      "With `includeRelations=true`: the row's links, both directions, newest first, capped (see `includeRelations`); `[]` when it has none. Absent otherwise."
+    ),
+  relationsTruncated: z
+    .literal(true)
+    .optional()
+    .describe(
+      "With `includeRelations=true`: present when the row has more links than `relations` carries."
     ),
 }).openapi("ListedEntity");
 export type WireListedEntity = z.infer<typeof WireListedEntitySchema>;

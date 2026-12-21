@@ -101,6 +101,11 @@ export interface KratosFlow {
   state?: string;
   ui: KratosUi;
   return_to?: string;
+  /**
+   * A login flow that re-authenticates a signed-in person (Kratos v1.3.1
+   * `login.Flow.Refresh`, `json:"refresh"`).
+   */
+  refresh?: boolean;
 }
 
 export interface KratosSession {

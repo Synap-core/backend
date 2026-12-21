@@ -376,7 +376,6 @@ describe("content is drawn, never injected", () => {
           "_lib",
           "cell-console.tsx"
         ),
-        join("app", "(admin)", "display", "pages", "_lib", "page-console.tsx"),
         join("app", "_lib", "object", "views", "session-body.tsx"),
         // A scope's Home bound to a page: its page runs as a record's
         // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).
@@ -541,17 +540,6 @@ describe("content is drawn, never injected", () => {
         // the same way: `view-view-change.test.tsx`, `proposed-board.test.ts`.
         join("app", "proposal", "[id]", "ProposedBoardRendered.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
-        // Display's open look, its "Real data" view only: the kind's latest
-        // record drawn as its card and its detail, mounted only when the
-        // person picks that view (`look-console.test.tsx`).
-        join(
-          "app",
-          "(admin)",
-          "display",
-          "_lib",
-          "kind-looks",
-          "look-console.tsx"
-        ),
         // Display's cell page, its Preview of ONE kept version: in review
         // mode, sample data unless the person opts in, one frame per page
         // (`module-frame-review.test.tsx`).

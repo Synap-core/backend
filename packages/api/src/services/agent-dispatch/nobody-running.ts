@@ -46,6 +46,13 @@
  * a run born on a session already handed hands nothing new), a fact about
  * the run, not about the hand.
  *
+ * WHY IT CANNOT RUN (0557): the named agent's newest run on the session
+ * carries a HELD cannot-run code (`session_runners.reason_code`, from its
+ * end report or the pod's refusal of its GitHub pass) and was not replaced:
+ * the row names that code ({@link cannotRunOfLastRun}), so Needs-you says the
+ * vocabulary's line and its door instead of "Agent not running". A transient
+ * code is never stored; one that reads back anyway names nothing.
+ *
  * The agent's wake is THE wake rule's (`deriveAgentWake`, read through the
  * hand-off roster's derivation, `readAgentWakes`); nothing here re-derives
  * it. Only the candidates' handed agents are read, for the person whose
@@ -73,6 +80,10 @@ import {
 } from "@synap/database";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
 import type { AgentWake } from "@synap-core/types/agents";
+import {
+  heldCannotRunCode,
+  type CannotRunCode,
+} from "@synap-core/types/vocabulary";
 import { WAKE_LEASE_MS } from "../computer-waker.js";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
@@ -155,7 +166,8 @@ export async function agentsWithLiveRun(
  * The named agent's newest run on the session FINISHED its work since it was
  * handed (plan 25a50ba4 L2, finding 78c71db2): its newest runner row there
  * said `ended` with the verdict `done` (`RUN_VERDICTS`), was not replaced
- * (`fenced_at`), and was last heard at or after the hand. Nobody runs it
+ * (`fenced_at`), and its last word (seen, or its end report) came at or
+ * after the hand. Nobody runs it
  * because the work is done: the person reviews it, never "Agent not
  * running". A newer hand (the person handed it again) is a new run owed.
  * Pure.
@@ -181,6 +193,18 @@ export function finishedSinceHanded(
   return at;
 }
 
+/**
+ * Why the named agent's newest run on the session cannot run (0557): its
+ * held cannot-run code, when that run was not replaced (`fenced`). null =
+ * none known, a transient or unknown code, or a replaced run. Pure.
+ */
+export function cannotRunOfLastRun(
+  lastRun: { reasonCode?: unknown; fenced?: unknown } | null
+): CannotRunCode | null {
+  if (!lastRun || lastRun.fenced === true) return null;
+  return heldCannotRunCode(lastRun.reasonCode);
+}
+
 /** One session nobody runs, as the needs-you row and the holder read it. */
 export interface NobodyRunningSession {
   id: string;
@@ -193,6 +217,8 @@ export interface NobodyRunningSession {
   agentName: string | null;
   /** Since when it waits on the person. */
   since: Date;
+  /** Why its agent's newest run cannot run (0557, {@link cannotRunOfLastRun}); null = not known. */
+  cannotRun: CannotRunCode | null;
 }
 
 /**
@@ -348,16 +374,21 @@ export async function listSessionsNobodyRuns(q: {
   const handedAt = sessionHandedAtSql(namedAgent);
   // The named agent's NEWEST run on the session, whatever it says: whether it
   // finished its work ({@link finishedSinceHanded}). Qualified ids, as above.
+  // Its clock is its LAST WORD: the end report stamps `state_reported_at`,
+  // not `last_seen_at` (`reportRunnerState`), so a run that said `done` after
+  // its last call is dated by that end, never before a hand made in between.
+  const lastWord = drizzleSql`greatest(last_sr.last_seen_at, last_sr.state_reported_at)`;
   const lastRun = drizzleSql<Record<string, unknown> | null>`(
     SELECT json_build_object(
       'state', last_sr.state,
       'verdict', last_sr.verdict,
       'fenced', last_sr.fenced_at IS NOT NULL,
-      'at', last_sr.last_seen_at)
+      'reasonCode', last_sr.reason_code,
+      'at', ${lastWord})
     FROM session_runners last_sr
     WHERE last_sr.session_id = ${outer(focusSessions.id)}
       AND last_sr.agent_user_id = ${namedAgent}
-    ORDER BY last_sr.last_seen_at DESC
+    ORDER BY ${lastWord} DESC
     LIMIT 1)`;
 
   // 3. The handed candidates' facts, in ONE read.
@@ -406,8 +437,13 @@ export async function listSessionsNobodyRuns(q: {
       agentName: a.name,
     };
     const done = finishedSinceHanded(r.lastRun, handed);
-    if (done) finished.push({ ...row, since: done });
-    else sessions.push({ ...row, since });
+    if (done) finished.push({ ...row, since: done, cannotRun: null });
+    else
+      sessions.push({
+        ...row,
+        since,
+        cannotRun: cannotRunOfLastRun(r.lastRun),
+      });
   }
   return { sessions, finished, truncated: truncatedScan };
 }

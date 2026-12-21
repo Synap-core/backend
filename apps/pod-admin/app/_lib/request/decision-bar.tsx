@@ -95,8 +95,14 @@ export function DecisionBar({
   toolEdits = null,
   quietReceipt = false,
   hunks = null,
+  verbs = null,
 }: {
   proposal: ProposalReviewData;
+  /**
+   * The request names its own two verbs (a document release asks "Release"
+   * / "Not now"): the same approve and the same Refuse, worded for it.
+   */
+  verbs?: { approve: string; reject: string } | null;
   /**
    * A document edit decided change by change on the document
    * (`useDocumentHunks`): Approve says "Approve all", Reject "Reject all",
@@ -202,11 +208,13 @@ export function DecisionBar({
       : null;
   const plan = perChange?.plan ?? null;
   const partial =
-    plan?.kind === "partial" ? revisedDocumentData(p.data, plan.ops) : null;
+    perChange && plan?.kind === "partial"
+      ? revisedDocumentData(p.data, plan.ops, perChange.counts.total)
+      : null;
   const rejectButton = (
     <RefuseTrigger
       kind="proposal"
-      label={perChange ? t("hunks.rejectAll") : undefined}
+      label={perChange ? t("hunks.rejectAll") : (verbs?.reject ?? undefined)}
       isDisabled={busy}
       autoFocus={returnTo === "reject"}
       onPress={() => setStep("rejecting")}
@@ -298,7 +306,9 @@ export function DecisionBar({
           ? (mode.choice.stops.find((s) => s.key === stopAt)?.label ??
             mode.choice.approve.label)
           : mode.choice.approve.label
-        : resolveActionLabel(resume ? "resume" : "approve");
+        : !resume && verbs
+          ? verbs.approve
+          : resolveActionLabel(resume ? "resume" : "approve");
   const approve = () => {
     setPartPressed(false);
     if (withEdits) decision.approveWithChanges({ ...toolEdits }, choice);

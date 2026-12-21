@@ -110,6 +110,7 @@ const DEV_ACTION: Readonly<Record<DevTimelineEvent["kind"], string>> = {
   runner_seen: "run",
   room_post: "post",
   link_released: "unlink",
+  entity_written: "update", // refined by the fact's own action below
 };
 
 function decisionAction(decision: string): string {
@@ -121,6 +122,7 @@ function decisionAction(decision: string): string {
 function devDoor(e: DevTimelineEvent): LensDoor | null {
   if (e.refs.proposalId) return { kind: "proposal", id: e.refs.proposalId };
   if (e.kind === "child_started") return { kind: "session", id: e.child.id };
+  if (e.kind === "entity_written") return { kind: "entity", id: e.entity.id };
   if (e.refs.sessionId) return { kind: "session", id: e.refs.sessionId };
   return null;
 }
@@ -194,7 +196,9 @@ export function entryOf(
   const action =
     e.kind === "decision_answered"
       ? decisionAction(e.decision)
-      : DEV_ACTION[e.kind];
+      : e.kind === "entity_written"
+        ? e.action
+        : DEV_ACTION[e.kind];
   return {
     ...base,
     ...(e.recordedAt ? { recordedAt: e.recordedAt } : {}),

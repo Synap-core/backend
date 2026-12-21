@@ -13,6 +13,7 @@ import type { StartStepId } from "@synap-core/types/onboarding/start";
 import { HostName } from "../../_lib/host-name";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { startStepNumber } from "./start-model";
+import { StartStepTrail } from "./step-trail";
 
 export function StartIsland({
   step,
@@ -30,20 +31,7 @@ export function StartIsland({
     <ReceiverShell podHost={podHost} identity={identity} width="sm">
       <CardBody className="gap-4 p-5 sm:p-6">
         <div className="flex items-center gap-3 text-[12px] text-foreground/65">
-          <span className="flex flex-1 gap-1" aria-hidden>
-            {Array.from({ length: of }, (_, i) => (
-              <i
-                key={i}
-                className={`h-1 flex-1 rounded-full ${
-                  i < n - 1
-                    ? "bg-primary/60"
-                    : i === n - 1
-                      ? "bg-primary"
-                      : "bg-foreground/10"
-                }`}
-              />
-            ))}
-          </span>
+          <StartStepTrail n={n} of={of} className="flex-1" />
           <span className="tabular">
             Step {n} of {of}
           </span>

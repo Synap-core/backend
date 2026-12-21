@@ -2,17 +2,26 @@
 /**
  * The sentence edited in place, on the host: a line the person may change is
  * the door to change it; Save sends ONE update through the governed door and
- * says what changed; an agent's "proposed" is said as sent for review; a
- * partial automation says so with a door to its map. Each row rules out one
- * way it breaks: a save that sends the wrong steps, a "proposed" read as
- * saved, an edit offered where the person may not edit, a partial automation
- * that hides it.
+ * says what changed; an agent's "proposed" is said as sent for review;
+ * branches are drawn read-only; a step that starts a process names it with a
+ * door to it; a graph past the outline's cap says so with a door to its map.
+ * Each row rules out one way it breaks: a save that sends the wrong steps, a
+ * "proposed" read as saved, an edit offered where the person may not edit, a
+ * process shown as a bare "Run", a partial automation that hides it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
-import { DAILY_DIGEST, PR_MOVES } from "./sentence.fixture";
+import {
+  COLLECTER_PLAYBOOK_ID,
+  COLLECTER_PLAYBOOK_NAME,
+  COLLECTER_SOIREES,
+  DAILY_DIGEST,
+  MERGED_PR_SETTLES,
+  PR_MOVES,
+} from "./sentence.fixture";
+import type { ProcessNames } from "./sentence-model";
 
 const ID = "22222222-2222-4222-8222-222222222222";
 
@@ -66,11 +75,25 @@ afterEach(() => {
   host.remove();
 });
 
-function draw(automation: typeof DAILY_DIGEST, editable: boolean) {
+const NAMES: ProcessNames = {
+  state: "ready",
+  byId: new Map([[COLLECTER_PLAYBOOK_ID, COLLECTER_PLAYBOOK_NAME]]),
+};
+
+function draw(
+  automation: typeof DAILY_DIGEST,
+  editable: boolean,
+  processNames: ProcessNames = NAMES
+) {
   act(() => {
     root = createRoot(host);
     root.render(
-      <SentenceSection id={ID} automation={automation} editable={editable} />
+      <SentenceSection
+        id={ID}
+        automation={automation}
+        editable={editable}
+        processNames={processNames}
+      />
     );
   });
 }
@@ -115,6 +138,29 @@ describe("the sentence, edited in place", () => {
     expect(text).toContain("Create a report");
     const doors = buttons().map((b) => b.getAttribute("aria-label"));
     expect(doors.filter((l) => l?.startsWith("Change: "))).toHaveLength(3);
+  });
+
+  it("the outline is a list, one item per line", () => {
+    draw(PR_MOVES, false);
+    const list = host.querySelector("ul[role=list]");
+    expect(list).not.toBeNull();
+    expect(list!.querySelectorAll(":scope > li").length).toBeGreaterThan(1);
+  });
+
+  it("Remove this step asks first and saves nothing until confirmed", async () => {
+    h.update.mockResolvedValue({ status: "updated" });
+    draw(DAILY_DIGEST, true);
+    await press(byLabel("Change: Create a report"));
+    const remove = byText("Remove this step");
+    expect(remove).toBeDefined();
+    await press(remove);
+    expect(h.update).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("The automation stops doing it.");
+    await press(byText("Keep it"));
+    expect(h.update).not.toHaveBeenCalled();
+    await press(byText("Remove this step"));
+    await press(byText("Yes, remove it"));
+    expect(h.update).toHaveBeenCalledTimes(1);
   });
 
   it("offers no change where the person may not edit (the receiver card)", () => {
@@ -193,17 +239,64 @@ describe("the sentence, edited in place", () => {
     expect(h.toast).not.toHaveBeenCalled();
   });
 
-  it("an automation with branches says so in ONE line, with a door to its map that keeps the rest of the address", () => {
+  it("an automation with branches draws each case and its steps, read-only, and no map line when nothing is left out", () => {
     draw(PR_MOVES, true);
     const text = host.textContent ?? "";
-    expect(text).toContain("Has branches the sentence can’t show.");
-    const door = [...host.querySelectorAll("a")].find(
-      (a) => a.textContent === "Open the map"
-    );
-    expect(door?.getAttribute("href")).toBe(
-      "/automations/rule-1?focus=x&tab=map"
-    );
-    // A webhook When is shown, never offered to change.
+    expect(text).toContain("What happened to it");
+    expect(text).toContain("When “opened:false”");
+    expect(text).toContain("Record dev.pr_opened");
+    expect(text).toContain("When “closed:true”");
+    expect(text).toContain("Record dev.pr_merged");
+    expect(text).not.toContain("Open the map");
+    // A webhook When and a branched step are shown, never offered to change.
     expect(buttons()).toHaveLength(0);
+  });
+
+  it("a branch line is its keyword as its own element, then the author's label exactly as written", () => {
+    draw(MERGED_PR_SETTLES, false);
+    const text = host.textContent ?? "";
+    expect(text).toContain("A pull request merged");
+    const keywords = [...host.querySelectorAll("[data-outline-keyword]")];
+    expect(keywords.map((k) => k.textContent)).toEqual(["If", "If", "If"]);
+    // The label is never re-cased: a name keeps its capitals.
+    expect(keywords.map((k) => k.nextElementSibling?.textContent)).toEqual([
+      "It merged into the default branch",
+      "It has a change",
+      "Its change is not Merged yet",
+    ]);
+  });
+
+  it("a switch's cases read When + the case's label, an Otherwise its keyword alone", () => {
+    draw(PR_MOVES, false);
+    const cases = [...host.querySelectorAll("[data-outline-keyword]")].map(
+      (k) => [k.textContent, k.nextElementSibling?.textContent ?? null]
+    );
+    expect(cases).toEqual([
+      ["When", "“opened:false”"],
+      ["When", "“closed:true”"],
+    ]);
+  });
+
+  it("a step that starts a process names it, and the name is the door to the process", () => {
+    draw(COLLECTER_SOIREES, false);
+    const door = [...host.querySelectorAll("a")].find(
+      (a) => a.textContent === COLLECTER_PLAYBOOK_NAME
+    );
+    expect(door?.getAttribute("href")).toContain(COLLECTER_PLAYBOOK_ID);
+    expect(host.textContent).toContain(`Run “${COLLECTER_PLAYBOOK_NAME}”`);
+  });
+
+  it("a process the pod cannot find, or a names read that failed, says so, never a bare Run", () => {
+    draw(COLLECTER_SOIREES, false, { state: "ready", byId: new Map() });
+    expect(host.textContent).toContain(
+      "Run a process that no longer exists or that you can’t open"
+    );
+    expect(host.querySelectorAll("a")).toHaveLength(0);
+    act(() => root?.unmount());
+    root = null;
+    draw(COLLECTER_SOIREES, false, { state: "failed" });
+    expect(host.textContent).toContain(
+      "Run a process (its name couldn’t be read)"
+    );
   });
 });

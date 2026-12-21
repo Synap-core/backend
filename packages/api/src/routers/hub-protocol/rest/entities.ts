@@ -53,6 +53,12 @@ import {
   loadLinkedFileRefs,
 } from "../../../utils/stored-file-access.js";
 import { ENTITY_LIST_MAX_FILTERS } from "../../../utils/entity-list-filters.js";
+import {
+  MAX_RELATIONS_PER_ROW,
+  MAX_RELATION_TYPE_FILTER,
+  loadRowLinks,
+  parseCommaList,
+} from "../../../services/links/relation-ends.js";
 import { parseEntityListFiltersInput } from "../../../utils/entity-list-filters-input.js";
 
 import {
@@ -1155,6 +1161,29 @@ export function registerEntitiesRoutes(app: HubHono): void {
               "the space it lives in, `null` for a pod-wide row. Names only " +
               "the spaces of the rows returned. Default `false`. 400 with `q`."
           ),
+        includeRelations: z
+          .enum(["true", "false"])
+          .optional()
+          .describe(
+            "`true` = each row also carries `relations`: its links, both " +
+              "directions, newest first, at most " +
+              `${MAX_RELATIONS_PER_ROW} ` +
+              "per row (`relationsTruncated: true` when it has more), each " +
+              "`{ id, type, direction: 'outgoing'|'incoming', other, createdAt }` " +
+              "where `other` is `{ id, title, kind }` when you may read that " +
+              "entity and `{ id }` alone when you may not. Only edges you may " +
+              "read (the `GET /relations` rule). Loaded in a bounded number of " +
+              "reads per page. Default `false`. 400 with `q`."
+          ),
+        relationTypes: z
+          .string()
+          .optional()
+          .describe(
+            "With `includeRelations=true`: comma-separated relation type " +
+              `slugs (at most ${MAX_RELATION_TYPE_FILTER}); only those links ` +
+              "are carried (and counted against the per-row cap). 400 " +
+              "without `includeRelations=true`."
+          ),
         projection: z
           .enum(["full", "lean"])
           .optional()
@@ -1198,8 +1227,9 @@ export function registerEntitiesRoutes(app: HubHono): void {
           "that is not valid (malformed JSON, more than " +
           `${ENTITY_LIST_MAX_FILTERS} clauses, a property filter without ` +
           "`profileSlug`, an unknown or secret property), or a date window, " +
-          "`sort`, `filters`, `includeFacets`, `includeMedia` or " +
-          "`includeWorkspace` combined with `q`.",
+          "`sort`, `filters`, `includeFacets`, `includeMedia`, " +
+          "`includeWorkspace` or `includeRelations` combined with `q`, or " +
+          "`relationTypes` without `includeRelations=true`.",
         content: { "application/json": { schema: ErrorSchema } },
       },
       401: {
@@ -1299,8 +1329,49 @@ export function registerEntitiesRoutes(app: HubHono): void {
           : { ...r, workspace: { id: r.workspaceId, name } };
       });
     };
+    const includeRelations = query.includeRelations === "true";
+    const relationTypes = parseCommaList(query.relationTypes);
+    if (relationTypes && !includeRelations) {
+      return c.json(
+        {
+          error:
+            "relationTypes filters the links of includeRelations=true; ask for includeRelations=true too.",
+        },
+        400
+      );
+    }
+    if (relationTypes && relationTypes.length > MAX_RELATION_TYPE_FILTER) {
+      return c.json(
+        {
+          error: `relationTypes takes at most ${MAX_RELATION_TYPE_FILTER} relation types.`,
+        },
+        400
+      );
+    }
+    // Each row's links, read once the page is final (like media): the edges
+    // through the `relations` rule (the key's grant ANDed), the other end
+    // named only when the caller may read it by itself (`loadRowLinks`).
+    const withRelations = async (
+      page: WireListedEntity[]
+    ): Promise<WireListedEntity[]> => {
+      if (!includeRelations) return page;
+      const links = await loadRowLinks(
+        userId,
+        page.flatMap((r) => (r.id ? [r.id] : [])),
+        relationTypes ? { types: relationTypes } : {}
+      );
+      return page.map((r) => {
+        const row = r.id ? links.get(r.id) : undefined;
+        if (!row) return r;
+        return {
+          ...r,
+          relations: row.links,
+          ...(row.truncated ? { relationsTruncated: true as const } : {}),
+        };
+      });
+    };
     const annotate = async (page: WireListedEntity[]) =>
-      withWorkspace(await withMedia(page));
+      withRelations(await withWorkspace(await withMedia(page)));
 
     // FILTERS (APP-ACCESS plan §3 R2): the view filter grammar, capped. The
     // shape is checked here (a 400 the caller can read); `entities.list`
@@ -1427,6 +1498,16 @@ export function registerEntitiesRoutes(app: HubHono): void {
         {
           error:
             "projection=lean cannot be combined with q or scope=all — list one lens (a workspaceId, a projectId, or none) without q.",
+        },
+        400
+      );
+    }
+    // The `q` branch returns search documents, not list rows.
+    if (includeRelations && q.length > 0) {
+      return c.json(
+        {
+          error:
+            "includeRelations cannot be combined with q — full-text search results are not list rows. List without q.",
         },
         400
       );
@@ -3714,7 +3795,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
     description:
       "Deletes an entity by id via the canonical entities.delete procedure. For " +
       "agent keys this is proposal-gated (returns { status: 'proposed', proposalId }); " +
-      "auto-approved contexts complete inline. Acting identity is bound to the principal.",
+      "auto-approved contexts complete inline. Acting identity is bound to the principal. " +
+      "To delete it FOR GOOD, ask with POST /entities/{entityId}/purge-request.",
     request: {
       params: z.object({ entityId: uuidPathParam }),
       query: z.object({
@@ -3817,6 +3899,158 @@ export function registerEntitiesRoutes(app: HubHono): void {
       logger.error({ err, entityId }, "deleteEntity failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  // ── POST /entities/:entityId/purge-request ──────────────────────────────
+  // ASK to delete an entity FOR GOOD (founder decision 3, 19 Dec 2026). Its
+  // own route, never a flag on DELETE: an older pod would strip an unknown
+  // flag and file a soft delete instead, while this path answers a plain 404
+  // there. It never deletes: it files one `entity/purge` proposal (hub
+  // `entities.deleteEntity` with `permanent` → `requestEntityPurge`),
+  // whoever calls, whatever the pod mode or rules; approving it (a pod admin)
+  // removes the record and its documents with no undo. Not a teardown door
+  // (`GRANT_DESTRUCTIVE_REST_WRITES`): nothing is removed here, and the path
+  // has no `purge` segment of its own.
+  const purgeRequestRoute = createRoute({
+    method: "post",
+    path: "/entities/{entityId}/purge-request",
+    tags: ["Entities"],
+    summary: "Ask to delete an entity for good",
+    description:
+      "Files a request to delete the entity permanently (no undo once approved). Always " +
+      "`{ status: 'proposed', proposalId, reviewUrl }` for every caller, whatever the pod's " +
+      "mode or rules: nothing is deleted until a pod admin approves it. Works on a record " +
+      "already in the trash. 404 `{ error, code: 'NOT_FOUND' }` when no record the caller may " +
+      "write has this id.",
+    request: {
+      params: z.object({ entityId: uuidPathParam }),
+      body: {
+        required: false,
+        content: {
+          "application/json": {
+            schema: z.object({
+              reasoning: z.string().max(2000).optional(),
+              workspaceId: z.string().uuid().optional(),
+              userId: z.string().optional(),
+              agentUserId: z.string().optional(),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      ...trpcErrorResponses,
+      // Always a proposal (`jsonGoverned` answers 202), never a 200.
+      202: {
+        description:
+          "The request, filed — `{ status: 'proposed', proposalType: 'purge', permanent: true, proposalId, reviewUrl, summary }`",
+        content: { "application/json": { schema: z.object({}).passthrough() } },
+      },
+      400: {
+        description: "Bad request",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      403: {
+        description: "Forbidden",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      404: {
+        description: "No such record",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      500: {
+        description: "Internal error",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+    },
+  });
+
+  app.openapi(purgeRequestRoute, async (c): Promise<any> => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    const { entityId } = c.req.valid("param");
+    const body = (c.req.valid("json") ?? {}) as {
+      reasoning?: string;
+      workspaceId?: string;
+      userId?: string;
+      agentUserId?: string;
+    };
+    const authUserId = c.get("userId") as string | undefined;
+    if (!authUserId) return c.json({ error: "Unauthenticated" }, 403);
+    const userId = actingUserIdFor(c, body.userId);
+    if (!userId) {
+      return c.json(
+        { error: "userId does not match the authenticated session" },
+        403
+      );
+    }
+    const notFound = () =>
+      c.json(
+        {
+          error: `Entity not found: ${entityId}. It does not exist, was already deleted for good, or is not visible to this key.`,
+          code: "NOT_FOUND",
+        },
+        404
+      );
+    try {
+      // The same write-target floor as DELETE, a trashed record included.
+      const target = await db.query.entities.findFirst({
+        where: and(
+          eq(entities.id, entityId),
+          accessScopeWhere({
+            workspaceIdColumn: entities.workspaceId,
+            entityIdColumn: entities.id,
+            ownerColumn: entities.userId,
+            userId,
+          })
+        ),
+        columns: { id: true, workspaceId: true },
+      });
+      if (!target) return notFound();
+      const effectiveWorkspaceId = target.workspaceId ?? null;
+      if (body.workspaceId && body.workspaceId !== effectiveWorkspaceId) {
+        return c.json(
+          { error: "workspaceId does not match the entity's workspace" },
+          400
+        );
+      }
+      if (
+        effectiveWorkspaceId &&
+        !(await verifyWorkspaceReadAccess(userId, effectiveWorkspaceId))
+      ) {
+        return c.json({ error: "Access denied to entity's workspace" }, 403);
+      }
+      const ctxAgentUserId = c.get("agentUserId") as string | undefined;
+      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
+      if ("error" in actorResolution)
+        return c.json({ error: actorResolution.error }, 400);
+
+      const caller = await getCaller(c, {
+        workspaceId: effectiveWorkspaceId,
+        userId,
+      });
+      const result = await caller.entities.deleteEntity({
+        entityId,
+        userId,
+        permanent: true,
+        ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
+        ...(body.reasoning ? { reasoning: body.reasoning } : {}),
+      });
+      return jsonGoverned(c, result);
+    } catch (err) {
+      const code = (err as { code?: unknown })?.code;
+      if (code === "NOT_FOUND") return notFound();
+      logger.error({ err, entityId }, "purge request failed");
+      return c.json(
+        {
+          error: err instanceof Error ? err.message : "Unknown error",
+          ...(typeof code === "string" ? { code } : {}),
+        },
         httpStatusForTrpcError(err)
       );
     }

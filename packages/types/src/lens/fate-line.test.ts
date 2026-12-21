@@ -75,11 +75,35 @@ describe("proposalFateConsequence — what ignoring it does", () => {
     const line = proposalFateConsequence({
       kind: "review_later",
       since: inHours(-1),
+      endsAt: inHours(24 * 6),
     });
     expect(line).toBe(
       "Out of your count. Ends after 14 days if nobody decides."
     );
     expect(line).not.toContain("In Review later");
+    // From a door that stamps no end: its class says whether it ages.
+    expect(
+      proposalFateConsequence(
+        { kind: "review_later", since: inHours(-1) },
+        { proposalClass: "objectWork", proposalType: "update" }
+      )
+    ).toBe("Out of your count. Ends after 14 days if nobody decides.");
+  });
+
+  it("a row in Review later that nothing ends never says it ends (review 8a3cf0d7)", () => {
+    // The server stamps no end on a request a job waits on.
+    expect(
+      proposalFateConsequence(
+        { kind: "review_later", since: inHours(-1) },
+        { proposalClass: "objectWork", proposalType: "update", waits: true }
+      )
+    ).toBe("Out of your count. Stays until you decide.");
+    expect(
+      proposalFateConsequence(
+        { kind: "review_later", since: inHours(-1) },
+        { proposalClass: "objectWork", proposalType: "playbook.stage_gate" }
+      )
+    ).toBe("Out of your count. Stays until you decide.");
   });
 
   it("objectWork still waiting says when it leaves the count, and when it ends (plan W5)", () => {

@@ -150,6 +150,16 @@ describe("the Versions section", () => {
     expect(html).toContain('aria-label="Make release 3 from the working copy"');
   });
 
+  it("no Make release when the last save is already a release, with the reason", () => {
+    const html = draw({
+      canRelease: true,
+      model: { ...model, lastSaved: { id: "r-2", at: AGO(10) } },
+    });
+    expect(html).not.toContain("data-make-release");
+    expect(html).toContain('data-release-already="r-2"');
+    expect(html).toContain("This save is already release 2.");
+  });
+
   it("caps the releases beside the feed and offers Show all", () => {
     const many: VersionsModel = {
       ...model,
