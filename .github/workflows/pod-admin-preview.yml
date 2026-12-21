@@ -20,7 +20,7 @@ name: Pod admin preview
 # prune    when the PR closes, deletes that PR's pr-<n>-* tags. Retention: a
 #          preview image lives until its PR closes; nothing else deletes them.
 #
-# Reset the lab (an admin, on the UI lab's server):
+# Reset the lab (ask the founder; an admin runs it on the UI lab's server):
 #   synap lab preview pod-admin --reset
 
 on:
@@ -119,10 +119,9 @@ jobs:
             LIVE="$(gh api "repos/${REPO}/issues/comments/${ID}" --jq .body | grep -o 'live:[0-9a-f]\{7\}' | head -n1 | cut -d: -f2 || true)"
           fi
           {
-            [ -z "${UI_LAB_ADMIN_URL:-}" ] || echo "Preview: ${UI_LAB_ADMIN_URL}"
-            echo
             if [ -n "$LIVE" ]; then
               echo "Building ${SHA7}… the UI lab still shows ${LIVE}."
+              [ -z "${UI_LAB_ADMIN_URL:-}" ] || { echo; echo "Preview: ${UI_LAB_ADMIN_URL}"; }
             else
               echo "Building ${SHA7}… the UI lab still shows nothing from this PR."
             fi
@@ -308,15 +307,15 @@ jobs:
             LIVE="$(gh api "repos/${REPO}/issues/comments/${ID}" --jq .body | grep -o 'live:[0-9a-f]\{7\}' | head -n1 | cut -d: -f2 || true)"
           fi
           PREVIOUS="${LIVE:-nothing from this PR}"
-          RESET="Reset (an admin, on the UI lab's server): \`synap lab preview pod-admin --reset\`"
+          RESET="Reset: ask the founder (\`synap lab preview pod-admin --reset\`)"
           URL="${ADMIN_URL:-${UI_LAB_ADMIN_URL:-}}"
           # shellcheck disable=SC2016 # jq's \(...) is not shell
           STEP="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" \
             --jq '[.jobs[] | select(.conclusion=="failure") | .name as $j | (.steps[] | select(.conclusion=="failure") | "\($j) / \(.name)")] | .[0] // empty' || true)"
           if [ "$BUILD" = "success" ] && [ "$SWAP" = "success" ] && [ "$SWAP_RESULT" = "swapped" ]; then
             LIVE="$SHA7"
-            STATE="Live ${SHA7} at $(date -u +'%H:%M UTC') — the UI lab shows one preview at a time; the last build wins."
-            EXTRA="Image: \`${TAG}\`"$'\n\n'"${RESET}"
+            STATE="Live: ${SHA7}, $(date -u +'%H:%M') UTC. It replaces ${PREVIOUS}; the UI lab holds one preview and the last build wins."
+            EXTRA="${RESET}"
           elif [ "$BUILD" = "success" ] && [ "$SWAP" = "success" ]; then
             URL=""
             STATE="No preview yet: this repo is not connected to the UI lab. Nothing is wrong with your change. An admin sets LAB_PREVIEW_TOKEN, SYNAP_CP_URL and UI_LAB_POD_ID, then re-runs the Pod admin preview workflow."
@@ -326,12 +325,12 @@ jobs:
             EXTRA=""
           else
             REASON="${SWAP_REASON:-see ${RUN_URL}}"
-            STATE="Preview failed at ${STEP:-the workflow}: ${REASON}. The UI lab still shows the previous preview. Fix and push; a push rebuilds."
-            EXTRA="${RESET}"
+            STATE="Preview of ${SHA7} failed: ${REASON}. The UI lab still shows ${PREVIOUS}. Push a fix to rebuild (failed step: ${STEP:-the workflow})."
+            EXTRA=""
           fi
           {
-            [ -z "$URL" ] || { echo "Preview: ${URL}"; echo; }
             echo "$STATE"
+            if [ -n "$LIVE" ] && [ -n "$URL" ]; then echo; echo "Preview: ${URL}"; fi
             if [ -n "$EXTRA" ]; then echo; echo "$EXTRA"; fi
             echo
             echo "$MARK"
