@@ -310,3 +310,71 @@ describe("approved skill edits never overwrite a newer version", () => {
     expect(Object.keys(rows[0]?.base ?? {})).toEqual(["body"]);
   });
 });
+
+describe("a skill's delivery (every turn) and expired rules", () => {
+  const autoLoad = async (id: string) =>
+    (
+      await q<{ on: string | null; approved: boolean }>(
+        `select metadata->>'autoLoad' as on, approved from skills where id = $1`,
+        [id]
+      )
+    ).rows[0]!;
+
+  it("the person sets it, and takes it back, without re-approval", async () => {
+    const id = await seedSkill("house-delivery");
+    await skills().update({ id, everyTurn: true });
+    expect(await autoLoad(id)).toEqual({ on: "true", approved: true });
+    await skills().update({ id, everyTurn: false });
+    expect(await autoLoad(id)).toEqual({ on: "false", approved: true });
+  });
+
+  it("an agent's turning it on is proposed, lands on approval and needs a yes again", async () => {
+    const id = await seedSkill("house-delivery-agent");
+    const pid = await proposalId(
+      await asAgent(() => skills().update({ id, everyTurn: true }))
+    );
+    expect((await autoLoad(id)).on).toBeNull();
+    await approve(pid);
+    expect((await autoLoad(id)).on).toBe("true");
+  });
+
+  it("refuses a skill too long to ever be sent every turn", async () => {
+    const id = await seedSkill("house-delivery-long");
+    await expect(
+      skills().update({ id, body: "x".repeat(24_000), everyTurn: true })
+    ).rejects.toThrow(/too long to send every turn/);
+    expect((await autoLoad(id)).on).toBeNull();
+  });
+
+  it("lists and opens an expired rule only when the owner asks", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into skills (id, user_id, slug, name, body, kind, scope, approved, category, metadata)
+       values ($1, $2, 'rules/ended', 'Ended', 'Never.', 'instruction', 'pod', true, 'rule', $3)`,
+      [
+        id,
+        USER,
+        JSON.stringify({ rule: { expiresAt: "2020-01-01T00:00:00.000Z" } }),
+      ]
+    );
+    const ids = async (includeExpired?: boolean) =>
+      (
+        await skills().list({
+          allSpaces: true,
+          limit: 100,
+          ...(includeExpired ? { includeExpired } : {}),
+        })
+      ).skills.map((s) => s.id);
+    expect(await ids()).not.toContain(id);
+    expect(await ids(true)).toContain(id);
+    await expect(skills().get({ id, allSpaces: true })).rejects.toThrow(
+      /not found/i
+    );
+    const opened = await skills().get({
+      id,
+      allSpaces: true,
+      includeExpired: true,
+    });
+    expect(opened.skill.id).toBe(id);
+  });
+});
