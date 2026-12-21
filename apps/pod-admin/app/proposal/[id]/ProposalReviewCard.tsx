@@ -83,6 +83,7 @@ import {
   useHunkDecisions,
   type DocumentHunkReview,
 } from "./DocumentUpdateChanges";
+import { keptOfHunks } from "./document-hunks-model";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
 import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
@@ -1260,12 +1261,13 @@ export function ProposalReviewBody({
           viewerCanReview: (p as { viewerCanReview?: boolean | null })
             .viewerCanReview,
           rule: decidingRule(p.governanceRule, locale),
-          kept: keptOfItems({
-            proposalType: p.proposalType ? String(p.proposalType) : null,
-            targetType: p.targetType ? String(p.targetType) : null,
-            data: p.data,
-            request: { data: p.request.data },
-          }),
+          kept:
+            keptOfItems({
+              proposalType: p.proposalType ? String(p.proposalType) : null,
+              targetType: p.targetType ? String(p.targetType) : null,
+              data: p.data,
+              request: { data: p.request.data },
+            }) ?? keptOfHunks(p.data),
         })
       : null;
   const decidedAt =
