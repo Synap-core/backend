@@ -80,6 +80,10 @@ vi.mock("../../../lib/trpc", async () => {
             refetch() {},
           }),
         },
+        // The confirm sheet's read; never enabled off the sheet.
+        sheetTarget: {
+          useQuery: () => ({ data: undefined, isError: false }),
+        },
         approvalProgress: {
           useQuery: () => ({
             data: null,
