@@ -19,8 +19,8 @@
  * ("Couldn't read this cell"), the cell drawn small, and, when there is
  * nothing to draw (a cell made for a subject it is not given here,
  * `cellSubjectOf`; a cell with no small preview, an HTML page or an app's
- * cell; no cell at all, a built-in or Synap's default look), NO tile: the
- * card stays compact, its header already says what it is (founder, 20 Dec
+ * cell; no cell at all, a built-in or Synap's default look), the quiet
+ * tile (the mark, no text), the same box as a drawn one (founder, 20 and 21 Dec
  * 2026: one empty-preview treatment, not three phrasings in 128px boxes). A
  * failed read is never folded into that.
  *
@@ -178,13 +178,14 @@ export function CellThumb({
   const draws = isModule && !needsSubject;
   // Outside a gallery's budget a tile never runs a frame.
   const framed = near && !!budget?.framed.has(id);
-  // Nothing to draw: no tile, the card stays compact.
+  // Nothing to draw: the quiet tile (the mark, no text), same box as a
+  // drawn one.
   const compact =
     cellKey === null ||
     (!query.isError && (needsSubject || (query.data !== undefined && !draws)));
   let body: ReactNode;
   if (compact) {
-    body = null;
+    body = <IdentityMark Icon={Icon} color={color} />;
   } else if (query.isError) {
     body = (
       <IdentityMark Icon={Icon} color={color} label={t("preview.failed")} />
@@ -208,13 +209,7 @@ export function CellThumb({
       ref={box}
       aria-hidden
       inert
-      // Compact: `hidden` keeps the observed box (it reports off screen, so a
-      // tile with nothing to draw frees its frame) and takes no room.
-      className={
-        compact
-          ? "hidden"
-          : `relative ${GALLERY_TILE} w-full overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]`
-      }
+      className={`relative ${GALLERY_TILE} w-full overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]`}
     >
       {body}
     </div>

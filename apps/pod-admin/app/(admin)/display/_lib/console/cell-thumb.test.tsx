@@ -116,25 +116,23 @@ describe("a preview's states", () => {
     expect(out).toContain("shimmer-pulse");
   });
 
-  it("a cell with no small preview draws no tile: the card stays compact", () => {
+  it("a cell with no small preview keeps the tile, with the mark alone and no word", () => {
     h.get = { data: { source: "html" }, isLoading: false, isError: false };
     const out = one();
-    expect(out).not.toContain("aspect-[3/2]");
-    expect(out).toContain('class="hidden"');
+    expect(out).toContain("aspect-[3/2]");
+    expect(out).not.toContain('class="hidden"');
+    expect(out).not.toContain(en["preview.failed"]);
     expect(runs(out)).toBe(0);
-    // Non-vacuity: a module cell keeps its preview tile.
-    h.get = { data: { source: "module" }, isLoading: false, isError: false };
-    expect(one()).toContain("aspect-[3/2]");
   });
 
-  it("a cell made for a subject draws no tile and never runs bare", () => {
+  it("a cell made for a subject keeps a quiet tile and never runs bare", () => {
     h.get = {
       data: { source: "module", contentKind: "collection" },
       isLoading: false,
       isError: false,
     };
     const out = one();
-    expect(out).not.toContain("aspect-[3/2]");
+    expect(out).toContain("aspect-[3/2]");
     expect(runs(out)).toBe(0);
     // Non-vacuity: the same module cell with no subject does run.
     h.get = {
@@ -145,9 +143,9 @@ describe("a preview's states", () => {
     expect(runs(one())).toBe(1);
   });
 
-  it("no cell to draw: no tile, no phrase", () => {
+  it("no cell to draw: the quiet tile, no phrase", () => {
     const out = one(null);
-    expect(out).not.toContain("aspect-[3/2]");
-    expect(out).toContain('class="hidden"');
+    expect(out).toContain("aspect-[3/2]");
+    expect(out).not.toContain('class="hidden"');
   });
 });

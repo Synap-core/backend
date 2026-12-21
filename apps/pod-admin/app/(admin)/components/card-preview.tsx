@@ -24,7 +24,7 @@ import {
   type ObjectTone,
 } from "@synap-core/types/vocabulary";
 import { objectMark } from "../../_lib/object/kind-icon";
-import { GALLERY_TILE } from "./gallery-card";
+import { GALLERY_TILE, QuietTile } from "./gallery-card";
 import {
   PREVIEW_GIVE_UP_MS,
   resolvePreviewState,
@@ -155,7 +155,8 @@ function Skeleton({ shape }: { shape: SkeletonShape }) {
 
 /**
  * The thumbnail box for one state; pure, so each state is tested as drawn.
- * `cant-draw` draws no box at all: the card stays compact.
+ * `cant-draw` draws the card's quiet tile (the mark, no text), so every card
+ * keeps one anatomy.
  */
 export function CardPreviewView({
   state,
@@ -167,7 +168,9 @@ export function CardPreviewView({
   /** The picture a real source gave (state `drawn` only). */
   drawn?: ReactNode;
 }) {
-  if (state === "cant-draw") return null;
+  if (state === "cant-draw") {
+    return <QuietTile Icon={mark.Icon} color={mark.color} />;
+  }
   return (
     <div
       aria-hidden
