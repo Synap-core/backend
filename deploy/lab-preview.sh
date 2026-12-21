@@ -1,29 +1,10 @@
 #!/bin/sh
-# ============================================================================
-# Lab preview of the console (POSIX sh) — UI loop wave, 21 Dec 2026
-# ============================================================================
-#   lab-preview.sh preview <image-ref>   run this pod-admin image on the pod
-#   lab-preview.sh reset                 put the release's pod-admin image back
-#
-# ONE implementation for two doors: `synap lab preview pod-admin <ref>|--reset`
-# on the host, and pod-agent's `lab-preview` command inside its container
-# (deploy dir at /deploy, like configure-pod.sh).
-#
-# Only a LAB pod (deploy/.env has SYNAP_LAB_POD=1, written by the control
-# plane's lab provisioning) runs it; anything else is refused before any
-# change. The image must be ghcr.io/synap-core/pod-admin:<tag> or @sha256:<64
-# hex>, nothing else (the ref is used as a docker argument and an .env value).
-#
-# preview: pull -> the console render smoke on a throwaway container (the one
-# `synap update` runs; a failure refuses the image and nothing changes) ->
-# remember the image in use in state/lab-preview.json -> set the pod-admin
-# image pin in .env (envcfg_write_raw, the engine's own writer) -> recreate
-# ONLY pod-admin through the host (host_compose). If the host cannot recreate
-# it, the remembered image is put back and recreated again.
-# reset: put the remembered image back the same way and drop the marker.
-# A later `synap update` rewrites the release block (the pod-admin pin with
-# it) and removes state/lab-preview.json: the release wins.
-# ============================================================================
+# lab-preview.sh preview <image-ref> | reset
+# Runs a pod-admin image on the UI lab, or puts the release's image back.
+# Refused unless SYNAP_LAB_POD=1 is in deploy/.env (lab pods only).
+# Ref: ghcr.io/synap-core/pod-admin-preview:<tag> or @sha256:<64 hex>; a
+# released ghcr.io/synap-core/pod-admin ref is also valid.
+# A later `synap update` removes the preview: the release wins.
 set -u
 
 DEPLOY_DIR="${SYNAP_DEPLOY_DIR:-$(cd "$(dirname "$0")" && pwd)}"
@@ -43,7 +24,7 @@ done
 # shellcheck source=/dev/null
 . "$DEPLOY_DIR/host-request.sh"
 
-LAB_IMAGE_RE='^ghcr\.io/synap-core/pod-admin(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$'
+LAB_IMAGE_RE='^ghcr\.io/synap-core/pod-admin(-preview)?(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$'
 KEY=SYNAP_IMAGE_POD_ADMIN
 
 lab_valid_ref() {
@@ -53,7 +34,7 @@ lab_valid_ref() {
 
 lab_require() {
     [ "$(envcfg_value SYNAP_LAB_POD)" = 1 ] \
-        || die "this pod is not a lab pod (SYNAP_LAB_POD=1 is not set in its .env): a console preview is refused. Nothing was changed."
+        || die "this pod is not a UI lab (SYNAP_LAB_POD=1 is not set in its .env): a preview is refused. Nothing was changed."
 }
 
 state_field() { # <key> — a string field of the one-line JSON this script wrote
@@ -93,7 +74,7 @@ recreate() { host_compose --recreate --no-deps pod-admin; }
 do_preview() {
     _p_img="${1:-}"
     lab_require
-    lab_valid_ref "$_p_img" || die "'$_p_img' is not ghcr.io/synap-core/pod-admin:<tag> or ghcr.io/synap-core/pod-admin@sha256:<64 hex>. Nothing was changed."
+    lab_valid_ref "$_p_img" || die "'$_p_img' is not ghcr.io/synap-core/pod-admin-preview:<tag> or @sha256:<64 hex> (a released pod-admin ref also works). Nothing was changed."
     log "pulling $_p_img"
     docker pull -q "$_p_img" >/dev/null || die "could not pull $_p_img. Nothing was changed."
     log "console render smoke on a throwaway container"
@@ -144,5 +125,5 @@ do_reset() {
 case "${1:-}" in
     preview) shift; do_preview "$@" ;;
     reset)   do_reset ;;
-    *) echo "usage: lab-preview.sh preview <ghcr.io/synap-core/pod-admin:<tag>|@sha256:<hex>> | reset" >&2; exit 2 ;;
+    *) echo "usage: lab-preview.sh preview <ghcr.io/synap-core/pod-admin-preview:<tag>|@sha256:<hex>> | reset" >&2; exit 2 ;;
 esac

@@ -5650,7 +5650,7 @@ _ue_rollback() { # <reason>  — never returns
     exit 1
 }
 
-# ── the console-only fast path (decision D4, UI loop wave, 21 Dec 2026) ───────
+# ── the console-only fast path (decision D4) ───────
 # A release whose images differ from the installed ones ONLY in
 # SYNAP_IMAGE_POD_ADMIN (same backend, pod-agent and every other digest, same
 # migration level and minFrom, same deploy files) changes nothing the database,
@@ -6999,17 +6999,15 @@ cmd_restore() {
     exit 1
 }
 
-# `synap lab preview pod-admin <image-ref> | --reset` — a LAB pod runs a pod-admin
-# build before it is released (UI loop wave, 21 Dec 2026). deploy/lab-preview.sh
-# is the one implementation (pod-agent's `lab-preview` command runs it too): it
-# refuses unless .env has SYNAP_LAB_POD=1, takes only ghcr.io/synap-core/pod-admin
-# refs, and recreates pod-admin alone through the host compose request.
+# `synap lab preview pod-admin <image-ref> | --reset` — the UI lab runs a pod-admin
+# build before it is released. deploy/lab-preview.sh is the one implementation
+# (pod-agent's `lab-preview` command runs it too).
 cmd_lab() {
     local deploy_dir sub="${1:-}" svc="${2:-}"
     deploy_dir="$(get_deploy_dir)"
     if [ -z "$deploy_dir" ]; then echo -e "${RED}Error: Not in Synap installation directory${NC}"; exit 1; fi
     if [ "$sub" != preview ] || [ "$svc" != pod-admin ] || [ $# -ne 3 ]; then
-        echo "Usage: synap lab preview pod-admin <ghcr.io/synap-core/pod-admin:<tag>|@sha256:<hex>>" >&2
+        echo "Usage: synap lab preview pod-admin <ghcr.io/synap-core/pod-admin-preview:<tag>|@sha256:<hex>>" >&2
         echo "       synap lab preview pod-admin --reset" >&2
         exit 2
     fi

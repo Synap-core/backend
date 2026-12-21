@@ -1,8 +1,8 @@
 "use strict";
 
-// UI loop wave (21 Dec 2026): `lab-preview` runs a pod-admin build on a lab pod.
+// `lab-preview` runs a pod-admin build on the UI lab.
 // The order's image ends up as a docker argument and an .env value, so the
-// payload is strict; a pod that is not a lab refuses before anything runs.
+// payload is strict; a pod that is not a UI lab refuses before anything runs.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -19,7 +19,19 @@ const {
 const DIGEST = "a".repeat(64);
 const ok = (image) => ({ service: "pod-admin", image });
 
-test("accepts a tag and a digest of the pod-admin repository, and reset", () => {
+test("accepts a tag and a digest of the pod-admin-preview package, the released pod-admin package, and reset", () => {
+  assert.deepEqual(
+    validateLabPreviewPayload(
+      ok("ghcr.io/synap-core/pod-admin-preview:pr-12-abc1234")
+    ),
+    { image: "ghcr.io/synap-core/pod-admin-preview:pr-12-abc1234" }
+  );
+  assert.deepEqual(
+    validateLabPreviewPayload(
+      ok(`ghcr.io/synap-core/pod-admin-preview@sha256:${DIGEST}`)
+    ),
+    { image: `ghcr.io/synap-core/pod-admin-preview@sha256:${DIGEST}` }
+  );
   assert.deepEqual(
     validateLabPreviewPayload(ok("ghcr.io/synap-core/pod-admin:pr-12-abc1234")),
     {
@@ -56,6 +68,9 @@ test("refuses every other image, service and shape with a 400", () => {
     ok("ghcr.io/synap-core/pod-admin:$(id)"),
     ok("evil.io/synap-core/pod-admin:tag"),
     ok("ghcr.io/synap-core/pod-admin-evil:tag"),
+    ok("ghcr.io/synap-core/pod-admin-preview"),
+    ok("ghcr.io/synap-core/pod-admin-preview-evil:tag"),
+    ok("ghcr.io/synap-core/pod-admin-preview:t;id"),
     ok("ghcr.io/synap-core/pod-admin@sha256:abc"),
     ok(`ghcr.io/synap-core/pod-admin:t@sha256:${DIGEST}`),
     ok(`GHCR.io/synap-core/pod-admin:t`),
@@ -107,7 +122,7 @@ test("only SYNAP_LAB_POD=1 makes a lab pod; a missing .env, 0, true or a prefix 
   }
 });
 
-test("a non-lab pod refuses with 403 NOT_A_LAB_POD", () => {
+test("a pod that is not the UI lab refuses with 403 NOT_A_LAB_POD", () => {
   assert.throws(
     () => assertLabPod(deployDir("DOMAIN=x\n")),
     (e) => e.code === "NOT_A_LAB_POD" && commandErrorStatus(e) === 403

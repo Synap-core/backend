@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D4 (UI loop wave, 21 Dec 2026): a release that differs from the running one
+# D4: a release that differs from the running one
 # ONLY in the console image takes the fast path (no dump, no migrations, no
 # backend canary; pod-admin alone is recreated). ANY doubt = the full path.
 #

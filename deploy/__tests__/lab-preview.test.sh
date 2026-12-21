@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# UI loop wave (21 Dec 2026): `synap lab preview pod-admin <image>|--reset` and
+# `synap lab preview pod-admin <image>|--reset` and
 # pod-agent's `lab-preview` run ONE script, deploy/lab-preview.sh.
 #
 # The REAL script, env-config.sh and update-lock.sh in a scratch deploy dir; a
 # fake docker (pull, run = the console smoke) and a stub host_compose that logs
 # what the host would be asked. Covered:
 #   R. refusal: a pod without SYNAP_LAB_POD=1 changes nothing and calls nothing
-#   V. ref validation: only ghcr.io/synap-core/pod-admin:<tag>|@sha256:<hex>
+#   V. ref validation: only ghcr.io/synap-core/pod-admin[-preview]:<tag>|@sha256:<hex>
 #   P. preview: pull, smoke, the pin set, the previous image remembered, ONLY
 #      pod-admin recreated; a failed smoke or recreate leaves/puts the previous back
 #   X. reset, and `synap update` (the real _ue_write_release_env) clearing a preview
@@ -52,10 +52,10 @@ calls() { grep -c "^$1" "$FAKE_LOG" 2>/dev/null || true; }
 # R. refusal
 fresh 0
 out="$(run preview "$IMG")"; rc=$?
-[ "$rc" != 0 ] && echo "$out" | grep -q "not a lab pod" && cmp -s "$D/.env" "$TMP/env.start" && [ ! -f "$FAKE_LOG" ] && [ ! -f "$D/state/lab-preview.json" ] \
-  && ok "a non-lab pod refuses a preview: .env untouched, no docker, no recreate" || bad "non-lab preview was not refused cleanly: rc=$rc $out"
+[ "$rc" != 0 ] && echo "$out" | grep -q "not a UI lab" && cmp -s "$D/.env" "$TMP/env.start" && [ ! -f "$FAKE_LOG" ] && [ ! -f "$D/state/lab-preview.json" ] \
+  && ok "a pod that is not the UI lab refuses a preview: .env untouched, no docker, no recreate" || bad "non-lab preview was not refused cleanly: rc=$rc $out"
 out="$(run reset)"; rc=$?
-[ "$rc" != 0 ] && echo "$out" | grep -q "not a lab pod" && ok "a non-lab pod refuses a reset" || bad "non-lab reset not refused: $out"
+[ "$rc" != 0 ] && echo "$out" | grep -q "not a UI lab" && ok "a pod that is not the UI lab refuses a reset" || bad "non-lab reset not refused: $out"
 fresh 0; sed -i.bak 's/^SYNAP_LAB_POD=.*//' "$D/.env"; echo "SYNAP_LAB_POD=0" >> "$D/.env"
 out="$(run preview "$IMG")"; rc=$?
 [ "$rc" != 0 ] && [ ! -f "$FAKE_LOG" ] && ok "SYNAP_LAB_POD=0 is not a lab" || bad "SYNAP_LAB_POD=0 treated as lab"
@@ -65,7 +65,7 @@ fresh 1
 for ref in "" "ghcr.io/synap-core/backend:pr-1" "ghcr.io/synap-core/pod-admin" "ghcr.io/synap-core/pod-admin:" "evil.io/synap-core/pod-admin:t" \
            'ghcr.io/synap-core/pod-admin:t;id' 'ghcr.io/synap-core/pod-admin:$(id)' "ghcr.io/synap-core/pod-admin@sha256:abc" "ghcr.io/synap-core/pod-admin:a b" \
            "ghcr.io/synap-core/pod-admin:t
-SYNAP_LAB_POD=0" "ghcr.io/synap-core/pod-admin-x:t"; do
+SYNAP_LAB_POD=0" "ghcr.io/synap-core/pod-admin-x:t" "ghcr.io/synap-core/pod-admin-preview" "ghcr.io/synap-core/pod-admin-preview-x:t" 'ghcr.io/synap-core/pod-admin-preview:t;id'; do
     out="$(run preview "$ref")"; rc=$?
     if [ "$rc" != 0 ] && cmp -s "$D/.env" "$TMP/env.start" && [ ! -f "$FAKE_LOG" ]; then :; else bad "ref '$ref' was not refused cleanly (rc=$rc)"; fi
 done
@@ -82,9 +82,9 @@ grep -qx "docker pull -q $IMG" "$FAKE_LOG" && grep -q "^docker run --rm --name s
 [ "$(calls host_compose)" = 1 ] && grep -qx "host_compose --recreate --no-deps pod-admin" "$FAKE_LOG" && ok "ONLY pod-admin is recreated (host_compose --recreate --no-deps pod-admin)" || bad "recreate wrong: $(grep host_compose "$FAKE_LOG")"
 grep -q "^DOMAIN=x.test" "$D/.env" && grep -q "^SYNAP_IMAGE_BACKEND=" "$D/.env" && [ "$(grep -c '^SYNAP_IMAGE_POD_ADMIN=' "$D/.env")" = 1 ] && ok "nothing else in .env moved" || bad ".env damaged: $(cat "$D/.env")"
 # a second preview keeps the ORIGINAL image to go back to
-IMG2=ghcr.io/synap-core/pod-admin:pr-8-def5678
+IMG2=ghcr.io/synap-core/pod-admin-preview:pr-8-def5678   # the preview package
 run preview "$IMG2" >/dev/null
-[ "$(pin)" = "$IMG2" ] && [ "$(jq -r .previous "$D/state/lab-preview.json")" = "$REL" ] && ok "a second preview still remembers the release's image" || bad "second preview lost the original: $(cat "$D/state/lab-preview.json")"
+[ "$(pin)" = "$IMG2" ] && [ "$(jq -r .previous "$D/state/lab-preview.json")" = "$REL" ] && ok "a second preview (from the preview package) still remembers the release's image" || bad "second preview lost the original: $(cat "$D/state/lab-preview.json")"
 
 # P. a failed smoke changes nothing; a failed pull too
 fresh 1

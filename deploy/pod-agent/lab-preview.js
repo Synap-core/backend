@@ -1,24 +1,19 @@
 "use strict";
 
 /**
- * `lab-preview` (UI loop wave, 21 Dec 2026): run a pod-admin build on a LAB
- * pod before it is released. The agent only validates the order and hands it to
- * deploy/lab-preview.sh (the same script `synap lab preview` runs).
+ * `lab-preview`: run a pod-admin build on the UI lab before it is released.
+ * The agent validates the order and hands it to deploy/lab-preview.sh (the
+ * script `synap lab preview` runs); the pod must be a UI lab (SYNAP_LAB_POD=1).
  *
- *   {service: "pod-admin", image: "ghcr.io/synap-core/pod-admin:<tag>"}   or @sha256:<64 hex>
+ *   {service: "pod-admin", image: "ghcr.io/synap-core/pod-admin-preview:<tag>"}  or @sha256:<64 hex>
  *   {service: "pod-admin", reset: true}
- *
- * Two gates, both before anything runs: the payload is strict (the image ends
- * up as a docker argument and an .env value), and the pod must be a lab pod:
- * deploy/.env has SYNAP_LAB_POD=1, a key only the control plane's lab
- * provisioning writes (the script checks it again).
  */
 
 const fs = require("fs");
 const path = require("path");
 
 const LAB_IMAGE_PATTERN =
-  /^ghcr\.io\/synap-core\/pod-admin(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$/;
+  /^ghcr\.io\/synap-core\/pod-admin(?:-preview)?(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$/;
 
 function labError(code, message) {
   const error = new Error(message);
@@ -47,7 +42,7 @@ function validateLabPreviewPayload(payload) {
     !LAB_IMAGE_PATTERN.test(payload.image)
   ) {
     throw bad(
-      "lab-preview image must be ghcr.io/synap-core/pod-admin:<tag> or @sha256:<64 hex>"
+      "lab-preview image must be ghcr.io/synap-core/pod-admin-preview:<tag> or @sha256:<64 hex>"
     );
   }
   return { image: payload.image };
@@ -73,7 +68,7 @@ function assertLabPod(deployDir, readFile) {
   if (!isLabPodEnv(deployDir, readFile)) {
     throw labError(
       "NOT_A_LAB_POD",
-      "lab-preview is refused: this pod is not a lab pod (SYNAP_LAB_POD=1 is not set)"
+      "lab-preview is refused: this pod is not a UI lab (SYNAP_LAB_POD=1 is not set)"
     );
   }
 }

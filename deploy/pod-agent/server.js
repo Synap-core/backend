@@ -229,7 +229,6 @@ const COMMANDS = {
     script: "update-agent.sh",
     args: (p) => [p.callbackUrl || "", p.callbackJwt || ""],
   },
-  // A LAB pod runs a pod-admin build before it is released (lab-preview.js).
   "lab-preview": {
     script: "lab-preview.sh",
     args: (p) => labPreviewArgs(p),
