@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   readFails: false,
   writes: [] as unknown[],
   hostWrites: [] as unknown[],
+  audits: [] as unknown[],
 }));
 
 vi.mock("@synap-core/core", () => {
@@ -38,6 +39,9 @@ vi.mock("./pod-updates-deps.js", () => ({
       h.hostWrites.push(setting);
     },
     warn() {},
+    audit: async (entry: unknown) => {
+      h.audits.push(entry);
+    },
   },
 }));
 vi.mock("./provision-intelligence-probe.js", () => ({
@@ -73,7 +77,9 @@ vi.mock("@synap/database", () => ({
   eq: vi.fn(),
   TrustedIssuerService: vi.fn(),
 }));
-vi.mock("@synap/database/api-key-revocation", () => ({ revokeApiKeys: vi.fn() }));
+vi.mock("@synap/database/api-key-revocation", () => ({
+  revokeApiKeys: vi.fn(),
+}));
 vi.mock("@synap/database/schema", () => ({
   workspaces: {},
   intelligenceServices: {},
@@ -105,6 +111,7 @@ beforeEach(() => {
   h.readFails = false;
   h.writes = [];
   h.hostWrites = [];
+  h.audits = [];
 });
 
 describe("POST /api/provision/update-settings", () => {
@@ -115,6 +122,19 @@ describe("POST /api/provision/update-settings", () => {
     expect(h.writes).toEqual([{ auto: false, channel: "fast" }]);
     expect(h.hostWrites).toEqual([
       { auto: false, channel: "fast", explicit: true },
+    ]);
+    // The same audit row as the owner's PUT, the Control Plane as the actor.
+    expect(h.audits).toEqual([
+      {
+        userId: "control-plane",
+        change: "pod_updates.settings_changed",
+        data: {
+          actor: "control-plane",
+          issuer: "https://api.synap.live",
+          from: { auto: false, channel: "stable" },
+          to: { auto: false, channel: "fast" },
+        },
+      },
     ]);
     expect(h.jwtOpts[0]).toMatchObject({
       pinnedIssuer: "https://api.synap.live",
@@ -138,6 +158,7 @@ describe("POST /api/provision/update-settings", () => {
     h.claims = { type: "update-settings", podId: "pod-2", channel: "fast" };
     expect((await post()).status).toBe(403);
     expect(h.writes).toEqual([]);
+    expect(h.audits).toEqual([]);
   });
 
   it("a pod with no Control Plane link: 403, nothing written", async () => {
