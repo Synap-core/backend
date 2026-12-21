@@ -163,6 +163,7 @@ describe("shapeAgentSpend — NULL cost is 'unknown', never $0", () => {
 const USER = "e0000000-0000-4000-8000-0000000000d1";
 const OTHER_USER = "e0000000-0000-4000-8000-0000000000d2";
 const WS = "e0000000-0000-4000-8000-0000000000d3";
+const EDGE_USER = "e0000000-0000-4000-8000-0000000000d4";
 
 async function checkDb(): Promise<boolean> {
   try {
@@ -185,10 +186,24 @@ describe("agentRuns.summary — live-PG gate", () => {
 });
 
 async function cleanup() {
-  for (const id of [USER, OTHER_USER]) {
+  for (const id of [USER, OTHER_USER, EDGE_USER]) {
     await db.execute(drizzleSql`DELETE FROM events WHERE user_id = ${id}`);
     await db.delete(users).where(eq(users.id, id));
   }
+}
+
+/** Insert one `agentRun.create.completed` event at an exact instant. */
+async function insertRunAt(userId: string, at: Date) {
+  await db.execute(drizzleSql`
+    INSERT INTO events (
+      id, timestamp, type, subject_id, subject_type, data, source, user_id,
+      is_agent, cost_usd, tokens_in, tokens_out, run_status, workspace_id
+    ) VALUES (
+      ${randomUUID()}, ${at.toISOString()}, 'agentRun.create.completed',
+      ${randomUUID()}, 'agent_run', ${drizzleSql`'{}'::jsonb`}, 'api', ${userId},
+      true, ${"0.100000"}, 1, 1, 'succeeded', ${null}
+    )
+  `);
 }
 
 /** Insert one `agentRun.create.completed` event directly (the write door lives in the hub REST layer, which is out of scope here). */
@@ -318,5 +333,47 @@ describe.skipIf(!dbAvailable)("agentRuns.summary — SQL aggregate", () => {
     });
     expect(out.total.runCount).toBe(1);
     expect(out.total.costUsd).toBeCloseTo(99, 6);
+  });
+
+  it("the window starts at a UTC midnight, to the millisecond (injected now)", async () => {
+    await db
+      .insert(users)
+      .values({
+        id: EDGE_USER,
+        email: "spend-summary-edge@test.synap",
+        userType: "human",
+      })
+      .onConflictDoNothing();
+    const now = new Date("2026-08-18T09:30:00.000Z");
+    const midnight = (daysBack: number) =>
+      Date.UTC(2026, 7, 18) - daysBack * 86_400_000;
+    // exactly on each edge, and 1 ms before it
+    for (const daysBack of [0, 6]) {
+      await insertRunAt(EDGE_USER, new Date(midnight(daysBack)));
+      await insertRunAt(EDGE_USER, new Date(midnight(daysBack) - 1));
+    }
+    const repo = getEventRepository();
+
+    const one = await repo.summarizeAgentRuns({
+      userId: EDGE_USER,
+      days: 1,
+      now,
+    });
+    expect(one.total.runCount).toBe(1); // today's midnight in, 1 ms earlier out
+    expect(one.days).toHaveLength(1);
+    expect(one.days[0]?.runCount).toBe(1);
+
+    const seven = await repo.summarizeAgentRuns({
+      userId: EDGE_USER,
+      days: 7,
+      now,
+    });
+    // in: the -6 day 00:00, yesterday 23:59:59.999 (1 ms before today's
+    // midnight is still inside a 7-day window) and today 00:00;
+    // out: only the 1 ms before the -6 day's midnight
+    expect(seven.total.runCount).toBe(3);
+    expect(seven.days.map((d) => d.runCount)).toEqual([1, 0, 0, 0, 0, 1, 1]);
+    expect(seven.days[0]?.day).toBe("2026-08-12");
+    expect(seven.days[5]?.day).toBe("2026-08-17");
   });
 });
