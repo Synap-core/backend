@@ -272,7 +272,7 @@ describe("Use it for…, confirm", () => {
       /<input[^>]*value="pod"[^>]*checked|<input[^>]*checked[^>]*value="pod"/
     );
     expect(out).toMatch(
-      /href="\/display\/blocks\/cells\/generated%3Adeal-board"[^>]*data-current="struck"|data-current="struck"[^>]*href="\/display\/blocks\/cells\/generated%3Adeal-board"/
+      /href="\/building-blocks\/cells\/generated%3Adeal-board"[^>]*data-current="struck"|data-current="struck"[^>]*href="\/building-blocks\/cells\/generated%3Adeal-board"/
     );
     expect(out).toContain("<s ");
     expect(out.indexOf("Deal dashboard · The pod (new)")).toBeLessThan(

@@ -1,7 +1,7 @@
 /**
  * The words of setting up dictation (`voice-setup-model.ts`): the door in
  * the input when the pod cannot write down speech yet, and the Dictation
- * section of AI providers. Catalogs (`@synap-core/types/i18n`): English is
+ * section of AI providers (its engines in order, the cloud switch). Catalogs (`@synap-core/types/i18n`): English is
  * the source and the type. DRAFT French ("vous"), awaiting the founder's
  * review. Its own catalog, beside the input's (`copy.ts`), so the two can
  * change apart.
@@ -50,6 +50,28 @@ export const en = {
   "card.notSetUpLine":
     "The input shows no microphone until something can write down speech.",
   "card.failed": "Couldn’t read whether this pod can write down speech.",
+  "engines.label": "Engines, in order",
+  "engines.failed": "Couldn’t read this pod’s dictation engines.",
+  "engines.inUse": "In use",
+  "engines.state.ready": "Ready",
+  "engines.state.not-ready": "Not ready",
+  "engines.state.not-used-yet": "Not used yet",
+  "engines.reason.no_key": "No key saved.",
+  "engines.reason.turned_off": "Turned off.",
+  "engines.reason.service_not_using": "The AI service has not taken it up.",
+  "engines.reason.installing": "Being installed on {computer}.",
+  "engines.reason.install_failed": "Its install on {computer} failed.",
+  "engines.reason.no_dictation_recipe":
+    "Installed on {computer}. Dictation cannot use it yet.",
+  "engines.cloudOff": "Cloud is off for this pod.",
+  "engines.up": "Move {name} up",
+  "engines.down": "Move {name} down",
+  "engines.saveFailed": "Couldn’t save the order",
+  "cloud.label": "Allow cloud engines",
+  "cloud.hint": "Off: audio is never sent to an outside service.",
+  "cloud.saveFailed": "Couldn’t change the cloud switch",
+  "engines.notRouted":
+    "Dictation does not follow this order or the cloud switch yet: the AI service picks its provider by its own priority.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -97,6 +119,30 @@ export const fr: Catalog<typeof en> = {
   "card.notSetUpLine":
     "Le champ n’affiche pas de micro tant que rien ne peut écrire la parole.",
   "card.failed": "Impossible de savoir si ce pod peut écrire la parole.",
+  "engines.label": "Moteurs, dans l’ordre",
+  "engines.failed": "Impossible de lire les moteurs de dictée de ce pod.",
+  "engines.inUse": "Utilisé",
+  "engines.state.ready": "Prêt",
+  "engines.state.not-ready": "Pas prêt",
+  "engines.state.not-used-yet": "Pas encore utilisé",
+  "engines.reason.no_key": "Aucune clé enregistrée.",
+  "engines.reason.turned_off": "Désactivé.",
+  "engines.reason.service_not_using":
+    "Le service d’IA ne l’a pas encore pris en compte.",
+  "engines.reason.installing": "En cours d’installation sur {computer}.",
+  "engines.reason.install_failed": "Son installation sur {computer} a échoué.",
+  "engines.reason.no_dictation_recipe":
+    "Installé sur {computer}. La dictée ne peut pas encore l’utiliser.",
+  "engines.cloudOff": "Le cloud est désactivé pour ce pod.",
+  "engines.up": "Monter {name}",
+  "engines.down": "Descendre {name}",
+  "engines.saveFailed": "Impossible d’enregistrer l’ordre",
+  "cloud.label": "Autoriser les moteurs cloud",
+  "cloud.hint":
+    "Désactivé : l’audio n’est jamais envoyé à un service extérieur.",
+  "cloud.saveFailed": "Impossible de changer le réglage cloud",
+  "engines.notRouted":
+    "La dictée ne suit pas encore cet ordre ni le réglage cloud : le service d’IA choisit son fournisseur selon sa propre priorité.",
 };
 
 export type VoiceSetupCopyKey = keyof typeof en;

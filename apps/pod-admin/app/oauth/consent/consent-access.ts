@@ -1524,6 +1524,19 @@ export function sameDraft(a: ConsentDraft, b: ConsentDraft): boolean {
   );
 }
 
+/**
+ * Is the draft what the app asks for (the one preset an app is offered,
+ * lead default 20 Dec 2026: an app cannot suggest, so never "Read &
+ * suggest"; the three lines below are its Customise)? "asks", or null once
+ * a line narrowed it.
+ */
+export function appPickOf(
+  draft: ConsentDraft,
+  asked: ConsentDraft
+): "asks" | null {
+  return sameDraft(draft, asked) ? "asks" : null;
+}
+
 // ─── The W3d consent contract (pod document be6caecc, v1.2) ──────────────────
 //
 // `getOAuthConsentContext().app.access` (and, for the app page,

@@ -11,11 +11,11 @@
  *   <name>
  *   Home
  *   Goals ›  Spaces ›  (a project; empty ones omitted)
- *   Display ›  Data ›  Engine ›   the pod's sections, filtered to the scope
+ *   Views · Pages · Building blocks · Data › · Engine ›   the pod's sections, filtered to the scope
  *   Chats ›            (a space; always shown)
  *   Settings           (a space)
  *
- * Display, Data and Engine ARE the pod sidebar's sections (founder, 9 Dec
+ * Views, Pages, Building blocks, Data and Engine ARE the pod sidebar's sections (founder, 9 Dec
  * 2026: "reuse the same capabilities already done by the main product
  * sidebar"): the same section views (`sectionFor`, console-nav), the same
  * row and arrow (`SidebarSection`, `DrawerSection`), the same words and
@@ -430,7 +430,7 @@ function ReadyNav({
 }
 
 /**
- * Display, Data and Engine as the pod's sidebar draws them: its section
+ * Views, Building blocks, Data and Engine as the pod's sidebar draws them: its section
  * views for this viewer (`sectionFor`: a section they cannot open is not
  * drawn), its row and arrow, its words, its open lists (one memory for both
  * sidebars), each door opened inside the scope. Lit by the pod sidebar's

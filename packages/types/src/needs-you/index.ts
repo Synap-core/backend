@@ -594,6 +594,9 @@ export interface NeedsYouAccessRequest {
    * = 'needs_reauth'`); the ask is to reconnect it, read for its person.
    * `automation` / `playbook`: something a recent approval of the person's
    * landed whose next step is theirs alone (turn it on, enable what it uses).
+   * `agent`: an AI whose key reaches more than its old limit allowed, held on
+   * that old limit until its owner or an admin sets its access (one limit per
+   * AI, founder decision 5): "Review" its access, never widened silently.
    */
   subject:
     | "issuer"
@@ -601,7 +604,8 @@ export interface NeedsYouAccessRequest {
     | "api_key"
     | "capability"
     | "automation"
-    | "playbook";
+    | "playbook"
+    | "agent";
   /** The asker's display name (the issuer's host, the app's name; a key's requested name; the broken tool's name; the landed object's name). */
   name: string;
   /** Where it asks from: the issuer URL, the app's requested origin, the computer asking for a key; "" for a broken connection or a landed object. */

@@ -37,7 +37,7 @@ const BASELINE: Record<string, number> = {
   // KEEP: capture idempotency key (a retry within seconds; dedupe day).
   "packages/api/src/routers/capture.ts": 1,
   // KEEP: capture correlation and idempotency keys (dedupe day).
-  "packages/api/src/routers/mcp/handlers/capture.ts": 2,
+  "packages/api/src/routers/mcp/handlers/capture.ts": 1,
   // TO MOVE: an ask's label shows the UTC date to the person.
   "packages/api/src/services/agent-templates/self-heal.ts": 1,
   // KEEP: the degraded-capture sweep's per-day AI budget (budget day, UTC).

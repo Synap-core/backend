@@ -1,35 +1,59 @@
 /**
  * The rules of setting up dictation (`voice-setup-model.ts`): when the input
  * draws its setup door instead of the microphone, and which engines that
- * door offers to whom, each with what happens to the audio.
+ * door offers to whom, each with what happens to the audio. The engines are
+ * the pod's (`GET /api/media/transcribe`, `engines`); the catalog's tools
+ * are the find's.
  *
  * Not covered: the popover, the add form and the reads themselves (no
- * browser and no pod here): dogfood.
+ * browser and no pod here): dogfood. Which engines the pod derives is
+ * `@synap/api` `services/dictation/engines.test.ts`.
  */
 import { describe, expect, it } from "vitest";
+import type { DictationEngine } from "@synap-core/types/dictation";
 
 import { micShown } from "./voice-model";
 import { en } from "./voice-setup-copy";
 import {
   computerTools,
+  enginesRead,
   setupDoorShown,
-  toolOnComputers,
-  transcribes,
   TRANSCRIBE_INTENT,
   voiceSetupView,
-  type ComputerInstallLike,
   type FindAnswerLike,
-  type SetupProviderLike,
   type VoiceSetupView,
 } from "./voice-setup-model";
 
-const provider = (
-  over: Partial<SetupProviderLike> = {}
-): SetupProviderLike => ({
-  providerId: "groq",
-  name: "Groq",
-  enabled: true,
-  hasApiKey: true,
+const CLOUD = {
+  leavesPod: true,
+  reachesThirdParty: true,
+  allowedByPolicy: true,
+};
+
+/** A provider engine as the pod answers it. */
+const provider = (over: Partial<DictationEngine> = {}): DictationEngine => ({
+  id: "provider:groq",
+  kind: "provider",
+  label: "Groq",
+  where: "cloud",
+  privacy: CLOUD,
+  state: "not-ready",
+  reason: "service_not_using",
+  setupHref: "/intelligence?section=service",
+  ...over,
+});
+
+/** A tool engine: on one of the viewer's computers. */
+const installed = (over: Partial<DictationEngine> = {}): DictationEngine => ({
+  id: "tool:media-transcribe",
+  kind: "tool",
+  label: "Transcribe on your computer",
+  where: "computer",
+  privacy: { leavesPod: true, reachesThirdParty: false, allowedByPolicy: true },
+  state: "not-used-yet",
+  reason: "no_dictation_recipe",
+  setupHref: "/my-devices/mac-1",
+  computer: { id: "mac-1", name: "MacBook" },
   ...over,
 });
 
@@ -52,19 +76,7 @@ const FOUND_TOOL: FindAnswerLike = {
 
 const NO_TOOL: FindAnswerLike = { intents: { matches: [] } };
 
-type VoiceSetupInstalls = Parameters<typeof voiceSetupView>[0]["installs"];
-
-const NO_INSTALL: VoiceSetupInstalls = read<readonly ComputerInstallLike[]>([]);
-
-const install = (
-  over: Partial<ComputerInstallLike> = {}
-): ComputerInstallLike => ({
-  computerId: "mac-1",
-  computerName: "MacBook",
-  capabilityKey: "media-transcribe",
-  status: "installed",
-  ...over,
-});
+const NO_ENGINE = read<readonly DictationEngine[]>([]);
 
 function options(view: VoiceSetupView) {
   if (view.state !== "options") throw new Error(`no options: ${view.state}`);
@@ -96,42 +108,41 @@ describe("the setup door in the input", () => {
   });
 });
 
-describe("which providers write down speech", () => {
-  it("the default ids do, without a transcription model", () => {
-    expect(transcribes(provider({ providerId: "groq" }))).toBe(true);
-    expect(transcribes(provider({ providerId: "openai" }))).toBe(true);
-    expect(transcribes(provider({ providerId: "anthropic" }))).toBe(false);
+describe("the engines, as the door's status carries them", () => {
+  it("an answer with engines is read; one without is a failed read, never none", () => {
+    expect(
+      enginesRead(
+        { state: "answered", available: false, engines: [provider()] },
+        false
+      )
+    ).toEqual(read([provider()]));
+    expect(enginesRead({ state: "answered", available: false }, false)).toEqual(
+      { state: "failed" }
+    );
   });
 
-  it("any provider does once it names a transcription model (PR #2062)", () => {
-    expect(
-      transcribes(
-        provider({ providerId: "my-whisper", transcriptionModel: "whisper-x" })
-      )
-    ).toBe(true);
-    expect(
-      transcribes(
-        provider({ providerId: "my-whisper", transcriptionModel: "  " })
-      )
-    ).toBe(false);
-    expect(
-      transcribes(
-        provider({ providerId: "my-whisper", transcriptionModel: null })
-      )
-    ).toBe(false);
+  it("loading waits, until the read is past its time", () => {
+    expect(enginesRead({ state: "loading" }, false)).toEqual({
+      state: "loading",
+    });
+    expect(enginesRead({ state: "loading" }, true)).toEqual({
+      state: "failed",
+    });
+    expect(enginesRead({ state: "failed" }, false)).toEqual({
+      state: "failed",
+    });
   });
 });
 
 describe("what an admin is offered", () => {
+  const admin = (
+    engines: readonly DictationEngine[],
+    tools: Parameters<typeof voiceSetupView>[0]["tools"] = read(NO_TOOL)
+  ) =>
+    voiceSetupView({ managesProviders: true, engines: read(engines), tools });
+
   it("a pod with no provider: add Groq or OpenAI with a key, each saying where audio goes", () => {
-    const list = options(
-      voiceSetupView({
-        managesProviders: true,
-        providers: read([]),
-        installs: NO_INSTALL,
-        tools: read(NO_TOOL),
-      })
-    );
+    const list = options(admin([]));
     expect(list.map((o) => o.id)).toEqual(["add:groq", "add:openai"]);
     for (const o of list) {
       expect(o.engine).toBe("add-provider");
@@ -140,14 +151,14 @@ describe("what an admin is offered", () => {
     }
   });
 
-  it("a provider that writes down speech but is off: turn it on, on its page", () => {
+  it("a provider that is off: turn it on, on its page", () => {
     const [first] = options(
-      voiceSetupView({
-        managesProviders: true,
-        providers: read([provider({ enabled: false })]),
-        installs: NO_INSTALL,
-        tools: read(NO_TOOL),
-      })
+      admin([
+        provider({
+          reason: "turned_off",
+          setupHref: "/intelligence/providers/groq",
+        }),
+      ])
     );
     expect(first).toMatchObject({
       id: "provider:groq",
@@ -159,12 +170,12 @@ describe("what an admin is offered", () => {
 
   it("a provider with no key: give it one on its page; never offered as ready", () => {
     const [first] = options(
-      voiceSetupView({
-        managesProviders: true,
-        providers: read([provider({ hasApiKey: false })]),
-        installs: NO_INSTALL,
-        tools: read(NO_TOOL),
-      })
+      admin([
+        provider({
+          reason: "no_key",
+          setupHref: "/intelligence/providers/groq",
+        }),
+      ])
     );
     expect(first).toMatchObject({
       engine: "add-provider",
@@ -174,81 +185,47 @@ describe("what an admin is offered", () => {
   });
 
   it("a ready provider the service has not taken up: the door is the service", () => {
-    const [first] = options(
-      voiceSetupView({
-        managesProviders: true,
-        providers: read([provider()]),
-        installs: NO_INSTALL,
-        tools: read(NO_TOOL),
-      })
-    );
+    const [first] = options(admin([provider()]));
     expect(first).toMatchObject({
       next: { key: "option.use.checkService" },
       action: { kind: "open", href: "/intelligence?section=service" },
     });
   });
 
-  it("a provider already on the pod is not offered again as an add", () => {
+  it("a provider already on the pod is not offered again as an add, in the pod's order", () => {
     const ids = options(
-      voiceSetupView({
-        managesProviders: true,
-        providers: read([provider({ enabled: false })]),
-        installs: NO_INSTALL,
-        tools: read(NO_TOOL),
-      })
+      admin([
+        provider({ id: "provider:my-whisper", label: "Mine" }),
+        provider({ reason: "turned_off" }),
+      ])
     ).map((o) => o.id);
-    expect(ids).toEqual(["provider:groq", "add:openai"]);
-  });
-
-  it("a provider that cannot write down speech is never offered", () => {
-    const ids = options(
-      voiceSetupView({
-        managesProviders: true,
-        providers: read([
-          provider({ providerId: "anthropic", name: "Anthropic" }),
-        ]),
-        installs: NO_INSTALL,
-        tools: read(NO_TOOL),
-      })
-    ).map((o) => o.id);
-    expect(ids).not.toContain("provider:anthropic");
+    expect(ids).toEqual(["provider:my-whisper", "provider:groq", "add:openai"]);
   });
 
   it("the computer tool comes after the providers, with its limit said", () => {
-    const list = options(
-      voiceSetupView({
-        managesProviders: true,
-        providers: read([]),
-        installs: NO_INSTALL,
-        tools: read(FOUND_TOOL),
-      })
-    );
-    const tool = list.at(-1)!;
+    const tool = options(admin([], read(FOUND_TOOL))).at(-1)!;
     expect(tool).toMatchObject({
       id: "tool:media-transcribe",
       engine: "computer-tool",
       privacy: { key: "privacy.computer" },
       caveat: { key: "option.tool.notDictation" },
-      action: { kind: "open", href: "/marketplace/media-transcribe" },
+      action: {
+        kind: "open",
+        href: "/marketplace/media-transcribe",
+        market: { kind: "capability", slug: "media-transcribe" },
+      },
     });
   });
 
   it("the provider options stand when the tools read failed", () => {
-    const view = voiceSetupView({
-      managesProviders: true,
-      providers: read([]),
-      installs: NO_INSTALL,
-      tools: { state: "failed" },
-    });
-    expect(options(view).length).toBe(2);
+    expect(options(admin([], { state: "failed" })).length).toBe(2);
   });
 
-  it("a failed providers read is said, never shown as nothing to choose", () => {
+  it("a failed engines read is said, never shown as nothing to choose", () => {
     expect(
       voiceSetupView({
         managesProviders: true,
-        providers: { state: "failed" },
-        installs: NO_INSTALL,
+        engines: { state: "failed" },
         tools: read(FOUND_TOOL),
       })
     ).toEqual({ state: "failed" });
@@ -256,49 +233,34 @@ describe("what an admin is offered", () => {
 });
 
 describe("what a member is offered", () => {
+  const member = (
+    tools: Parameters<typeof voiceSetupView>[0]["tools"],
+    engines: Parameters<typeof voiceSetupView>[0]["engines"] = NO_ENGINE
+  ) => voiceSetupView({ managesProviders: false, engines, tools });
+
   it("only the computer tool: providers are an admin's to change", () => {
     const list = options(
-      voiceSetupView({
-        managesProviders: false,
-        providers: { state: "loading" },
-        installs: NO_INSTALL,
-        tools: read(FOUND_TOOL),
-      })
+      member(read(FOUND_TOOL), read([provider({ reason: "no_key" })]))
     );
     expect(list.map((o) => o.engine)).toEqual(["computer-tool"]);
   });
 
   it("nothing reachable: says so, with the door to Marketplace", () => {
-    expect(
-      voiceSetupView({
-        managesProviders: false,
-        providers: { state: "loading" },
-        installs: NO_INSTALL,
-        tools: read(NO_TOOL),
-      })
-    ).toEqual({ state: "none", installHref: "/marketplace" });
+    expect(member(read(NO_TOOL))).toEqual({
+      state: "none",
+      installHref: "/marketplace",
+    });
   });
 
   it("a failed tools read is said", () => {
-    expect(
-      voiceSetupView({
-        managesProviders: false,
-        providers: { state: "loading" },
-        installs: NO_INSTALL,
-        tools: { state: "failed" },
-      })
-    ).toEqual({ state: "failed" });
+    expect(member({ state: "failed" })).toEqual({ state: "failed" });
   });
 
-  it("waits while the tools are read", () => {
-    expect(
-      voiceSetupView({
-        managesProviders: false,
-        providers: { state: "loading" },
-        installs: NO_INSTALL,
-        tools: { state: "loading" },
-      })
-    ).toEqual({ state: "loading" });
+  it("waits while the tools are read, and while the engines are", () => {
+    expect(member({ state: "loading" })).toEqual({ state: "loading" });
+    expect(member(read(NO_TOOL), { state: "loading" })).toEqual({
+      state: "loading",
+    });
   });
 });
 
@@ -339,8 +301,7 @@ describe("the computer tools found for the intent", () => {
     const [tool] = options(
       voiceSetupView({
         managesProviders: false,
-        providers: { state: "loading" },
-        installs: NO_INSTALL,
+        engines: NO_ENGINE,
         tools: read({
           ...FOUND_TOOL,
           marketplace: {
@@ -361,19 +322,23 @@ describe("the computer tools found for the intent", () => {
   });
 });
 
-describe("a computer tool already on the viewer's computers", () => {
-  const member = (installs: readonly ComputerInstallLike[]) =>
+describe("a computer tool already on the viewer's computers (the pod's engine)", () => {
+  const member = (
+    engine: DictationEngine,
+    tools: Parameters<typeof voiceSetupView>[0]["tools"] = read(FOUND_TOOL)
+  ) =>
     options(
       voiceSetupView({
         managesProviders: false,
-        providers: { state: "loading" },
-        tools: read(FOUND_TOOL),
-        installs: read(installs),
+        engines: read([engine]),
+        tools,
       })
-    )[0]!;
+    );
 
-  it("installed: marked Connected, its computer is the door, never the Marketplace entry", () => {
-    expect(member([install()])).toMatchObject({
+  it("installed: marked Connected, its computer is the door, never the Marketplace entry, listed once", () => {
+    const list = member(installed());
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({
       id: "tool:media-transcribe",
       mark: "connected",
       next: { key: "option.tool.connected", vars: { computer: "MacBook" } },
@@ -383,57 +348,36 @@ describe("a computer tool already on the viewer's computers", () => {
   });
 
   it("connected still says the microphone does not use it: dictation goes through the AI service only", () => {
-    const tool = member([install()]);
-    expect(tool.caveat?.key).toBe("option.tool.notDictation");
+    const [tool] = member(installed());
+    expect(tool!.caveat?.key).toBe("option.tool.notDictation");
     expect(en["option.tool.notDictation"]).toMatch(/AI service only/);
   });
 
-  it("the founder's pod: failed on one computer, installed on another, reads Connected on the one that has it", () => {
-    const tool = member([
-      install({
-        computerId: "devbox",
-        computerName: "devbox",
-        status: "failed",
-      }),
-      install(),
-    ]);
-    expect(tool.mark).toBe("connected");
-    expect(tool.next.vars).toEqual({ computer: "MacBook" });
+  it("on its way: marked installing; failed: marked failed, the computer says why", () => {
+    expect(
+      member(installed({ state: "not-ready", reason: "installing" }))[0]!.mark
+    ).toBe("installing");
+    const [failed] = member(
+      installed({ state: "not-ready", reason: "install_failed" })
+    );
+    expect(failed!.mark).toBe("failed");
+    expect(failed!.action).toEqual({ kind: "open", href: "/my-devices/mac-1" });
   });
 
-  it("on its way: marked installing; failed alone: marked failed, the computer says why", () => {
-    expect(member([install({ status: "planned" })]).mark).toBe("installing");
-    expect(member([install({ status: "updating" })]).mark).toBe("installing");
-    const failed = member([install({ status: "failed" })]);
-    expect(failed.mark).toBe("failed");
-    expect(failed.action).toEqual({ kind: "open", href: "/my-devices/mac-1" });
-  });
-
-  it("another tool's installation, or one being removed, does not count", () => {
-    const tool = member([
-      install({ capabilityKey: "media-ffmpeg" }),
-      install({ status: "removing" }),
-    ]);
-    expect(tool.mark).toBeUndefined();
-    expect(tool.action).toEqual({
-      kind: "open",
-      href: "/marketplace/media-transcribe",
+  it("is offered even while the catalog's tools are read, or when their read failed", () => {
+    const view = voiceSetupView({
+      managesProviders: false,
+      engines: read([installed()]),
+      tools: { state: "failed" },
     });
-  });
-
-  it("toolOnComputers: null when it is on none", () => {
-    expect(toolOnComputers("media-transcribe", [])).toBeNull();
-  });
-
-  it("a failed installations read is a failed tools read, never 'not installed'", () => {
+    expect(options(view).map((o) => o.id)).toEqual(["tool:media-transcribe"]);
     expect(
       voiceSetupView({
         managesProviders: false,
-        providers: { state: "loading" },
-        tools: read(FOUND_TOOL),
-        installs: { state: "failed" },
+        engines: read([installed()]),
+        tools: { state: "loading" },
       })
-    ).toEqual({ state: "failed" });
+    ).toMatchObject({ state: "options", toolsPending: true });
   });
 });
 
@@ -441,9 +385,8 @@ describe("the list does not wait on the slow read", () => {
   it("an admin's provider options are drawn while the tools are still read", () => {
     const view = voiceSetupView({
       managesProviders: true,
-      providers: read([]),
+      engines: NO_ENGINE,
       tools: { state: "loading" },
-      installs: NO_INSTALL,
     });
     expect(view).toMatchObject({ state: "options", toolsPending: true });
     expect(options(view).map((o) => o.id)).toEqual(["add:groq", "add:openai"]);
@@ -453,26 +396,10 @@ describe("the list does not wait on the slow read", () => {
     expect(
       voiceSetupView({
         managesProviders: true,
-        providers: read([]),
+        engines: NO_ENGINE,
         tools: read(FOUND_TOOL),
-        installs: NO_INSTALL,
       })
     ).toMatchObject({ state: "options", toolsPending: false });
-  });
-
-  it("a member waits for the installations too, then sees the empty answer with its Marketplace door", () => {
-    const member = (installs: VoiceSetupInstalls) =>
-      voiceSetupView({
-        managesProviders: false,
-        providers: { state: "loading" },
-        tools: read(NO_TOOL),
-        installs,
-      });
-    expect(member({ state: "loading" })).toEqual({ state: "loading" });
-    expect(member(NO_INSTALL)).toEqual({
-      state: "none",
-      installHref: "/marketplace",
-    });
   });
 });
 
@@ -481,5 +408,9 @@ describe("the words", () => {
     expect(en["privacy.cloud"]).toMatch(/goes from your pod/);
     expect(en["privacy.cloud"]).toMatch(/keeps/);
     expect(en["privacy.computer"]).toMatch(/your own computer only/);
+  });
+
+  it("the engine list says dictation does not follow its order yet", () => {
+    expect(en["engines.notRouted"]).toMatch(/does not follow this order/);
   });
 });

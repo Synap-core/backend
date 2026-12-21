@@ -98,6 +98,8 @@ function CalibrationInner() {
       agentOnly: true,
       excludeBookkeeping: true,
       limit: 200,
+      // The model reads kinds and rules, never a body.
+      detail: "summary",
     },
     { staleTime: 30_000 }
   );

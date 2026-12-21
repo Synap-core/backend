@@ -553,6 +553,8 @@ describe("the read allowlist", () => {
         "files.image",
         "sessions.outputs",
         "chat.memberCandidates",
+        // Frame contract 51: the palette door.
+        "palette.search",
       ].sort()
     );
   });

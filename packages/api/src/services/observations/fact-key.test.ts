@@ -5,7 +5,7 @@
  * or split the wrong pairs.
  */
 import { describe, it, expect } from "vitest";
-import { observationFactKey } from "./fact-key.js";
+import { observationFactKey, observationLegacyFactKey } from "./fact-key.js";
 
 const PR = {
   repo: "Synap-core/backend",
@@ -15,7 +15,7 @@ const PR = {
 const AT = new Date("2026-10-28T20:04:31Z");
 
 describe("observationFactKey", () => {
-  it("a merge is one fact per PR, whoever reports it and whenever", () => {
+  it("a merge is one fact per PR and merge time, whoever reports it", () => {
     const webhook = observationFactKey(
       "dev.pr_merged",
       { ...PR, source: "github-webhook", sha: "a".repeat(40) },
@@ -24,10 +24,34 @@ describe("observationFactKey", () => {
     const gapFiller = observationFactKey(
       "dev.pr_merged",
       { ...PR, repo: "synap-core/BACKEND", source: "devbox-pr-gap-filler" },
-      undefined
+      new Date(AT.getTime())
     );
-    expect(webhook).toBe("dev.pr_merged:synap-core/backend#12");
+    expect(webhook).toBe(
+      "dev.pr_merged:synap-core/backend#12@2026-10-28T20:04:31.000Z"
+    );
     expect(gapFiller).toBe(webhook);
+  });
+
+  it("a merge keyed on its time: another time is another fact; no time keeps the number-only key", () => {
+    const timed = observationFactKey("dev.pr_merged", PR, AT);
+    expect(
+      observationFactKey("dev.pr_merged", PR, new Date("2026-10-29T00:00:00Z"))
+    ).not.toBe(timed);
+    expect(observationFactKey("dev.pr_merged", PR)).toBe(
+      "dev.pr_merged:synap-core/backend#12"
+    );
+  });
+
+  it("the legacy key of a timed merge is its number-only key; nothing else has one", () => {
+    expect(observationLegacyFactKey("dev.pr_merged", PR, AT)).toBe(
+      "dev.pr_merged:synap-core/backend#12"
+    );
+    // No time: the key already is that spelling.
+    expect(observationLegacyFactKey("dev.pr_merged", PR)).toBeNull();
+    expect(observationLegacyFactKey("dev.pr_closed", PR, AT)).toBeNull();
+    expect(
+      observationLegacyFactKey("dev.pr_merged", { repo: "x/y" }, AT)
+    ).toBeNull();
   });
 
   it("a merge of another PR, or in another repo, is another fact", () => {

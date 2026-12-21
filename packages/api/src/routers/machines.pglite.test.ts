@@ -187,7 +187,7 @@ describe("machines.list", () => {
       platform: "linux",
       keyTtlDays: null,
       effectiveKeyTtlDays: 90,
-      accessName: "AI — read & propose",
+      accessName: "Normal",
       // A new computer is the person's own unless the approver says so (0388).
       belongsTo: "person",
     });

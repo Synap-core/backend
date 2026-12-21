@@ -136,6 +136,7 @@ import {
   currentDocumentSha256,
   describeAppSignIn,
   describePodAppActsAs,
+  podAppTrusted,
   grantsDecision,
   isAppClientId,
   loadLiveApp,
@@ -1475,7 +1476,8 @@ export async function getOAuthConsentContext(
       actsAs: describePodAppActsAs(
         req.client.clientId,
         req.client.clientName,
-        permissions
+        permissions,
+        await podAppTrusted(req.client.clientId)
       ),
       homepage: req.client.clientUri ?? null,
       permissions: offer.map((item) => ({

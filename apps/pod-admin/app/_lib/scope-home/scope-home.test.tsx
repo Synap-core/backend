@@ -528,7 +528,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(dialog).toContain("Brand already opens on this.");
   });
 
-  it("another choice says what it replaces, and that a view stays in Display", () => {
+  it("another choice says what it replaces, and that a view stays in Views", () => {
     h.effective = attachedHome({
       surface: { type: "view", id: HOME_VIEW },
       body: "bento",
@@ -539,7 +539,7 @@ describe("the picker (lane H3 prototype)", () => {
     );
     const dialog = out.slice(out.indexOf('role="dialog"'));
     expect(dialog).toContain(
-      "Replaces Cockpit for everyone who opens Brand; Cockpit stays in Display."
+      "Replaces Cockpit for everyone who opens Brand; Cockpit stays in Views."
     );
     expect(dialog).toMatch(
       new RegExp(
@@ -603,7 +603,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(out).not.toContain("Show all 120 views");
     // The paged-read note waits until the list is open: never two show-alls.
     expect(out).not.toContain("Showing");
-    expect(out).not.toContain('href="/display/views"');
+    expect(out).not.toContain('href="/views"');
     expect(out).toContain('type="search"');
     // No words yet: the read carries none; with words it carries them.
     expect(h.viewsAsked.at(-1)).toEqual({
@@ -646,7 +646,7 @@ describe("the picker (lane H3 prototype)", () => {
     expect(out).toContain("View 4");
     expect(out).not.toContain("Show all");
     expect(out).toContain("Showing 5 of 120 views");
-    expect(out).toContain('href="/display/views"');
+    expect(out).toContain('href="/views"');
     h.views = ok({
       items: [{ id: "v0", name: "Only", type: "table" }],
       total: 1,

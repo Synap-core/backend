@@ -33,6 +33,20 @@ export function generalSpaceName(locale: string | null | undefined): string {
   return (locale ?? "").toLowerCase().startsWith("fr") ? "Général" : "General";
 }
 
+/**
+ * What `ensureGeneralSpace` makes, as a query can find it: both locale names,
+ * the `personal` type and the pod-visible setting it inserts (it sets no
+ * `systemSlug`, and must not: a system space is hidden elsewhere). The ONE
+ * identity of "the plain General space", so onboarding's count of a person's
+ * own spaces (`countNonSystemSpaces`) leaves it out.
+ */
+export const GENERAL_SPACE_NAMES: readonly string[] = [
+  generalSpaceName("en"),
+  generalSpaceName("fr"),
+];
+export const GENERAL_SPACE_TYPE = "personal" as const;
+export const GENERAL_SPACE_VISIBILITY = "pod_visible" as const;
+
 /** Has the pod ever held a domain space (archived included)? */
 export async function podHasDomainSpace(executor: Executor): Promise<boolean> {
   const rows: Array<{
@@ -79,8 +93,8 @@ export async function ensureGeneralSpace(
     id: workspaceId,
     ownerId: input.ownerId,
     name: generalSpaceName(owner?.locale),
-    workspaceType: "personal",
-    settings: { workspaceVisibility: "pod_visible" },
+    workspaceType: GENERAL_SPACE_TYPE,
+    settings: { workspaceVisibility: GENERAL_SPACE_VISIBILITY },
   });
   await executor.insert(workspaceMembers).values({
     workspaceId,

@@ -2596,6 +2596,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "event_id",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
   },
+  // The claim's trust and its principal (0555, connected sources wave 1).
+  // Absence means every fact with a key fails at its claim (the door selects
+  // and writes both), and the observation door refuses the fact.
+  {
+    table: "observation_keys",
+    column: "trust",
+    addedBy: "0555_observation_key_trust.sql",
+  },
+  {
+    table: "observation_keys",
+    column: "legacy_key",
+    addedBy: "0555_observation_key_trust.sql",
+  },
+  {
+    table: "observation_key_copies",
+    column: "trust",
+    addedBy: "0555_observation_key_trust.sql",
+  },
   // The event outbox (0502, durable-events plan E2). Absence means every door
   // that owes its fact (`oweEvent`, in the caller's transaction) fails, and
   // the write it belongs to rolls back with it.
@@ -2651,6 +2669,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_agent_clock",
     column: "work_at",
     addedBy: "0550_session_agent_clock.sql",
+  },
+  // Skill and rule versions (0554). Absence means every skills read that
+  // selects `revision` and every write to `skills` (its trigger writes the
+  // version row) fails (42703 / 42P01).
+  {
+    table: "skills",
+    column: "revision",
+    addedBy: "0554_skill_versions.sql",
+  },
+  {
+    table: "skill_versions",
+    column: "content_hash",
+    addedBy: "0554_skill_versions.sql",
   },
   // The scheduled jobs' run ledger (0532). Absence never fails a job (the
   // write is best-effort and logged), but the pod health tick then cannot

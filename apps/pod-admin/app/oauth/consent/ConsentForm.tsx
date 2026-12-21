@@ -12,6 +12,9 @@ import {
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import { ReceiverShell } from "../../_lib/receiver-shell";
+import { PresetRadio } from "../../_lib/access/access-preset-radio";
+import { AGENT_ACCESS_CATALOGS } from "../../_lib/access/agent-access-copy";
+import { useT } from "../../../lib/i18n/locale-provider";
 import { HostName } from "../../_lib/host-name";
 import {
   Accordion,
@@ -63,6 +66,7 @@ import {
   heldPermissionsOf,
   contractDraft,
   contractOf,
+  appPickOf,
   firstDraft,
   heldOfContract,
   namesOfNamed,
@@ -238,18 +242,21 @@ export function ConsentForm({
     [app, contract, spaceHint]
   );
   const [draft, setDraft] = useState<ConsentDraft | null>(null);
+  // What it asks for: the draft the screen starts on, kept so the preset
+  // row can say when the person is back on it.
+  const [asked, setAsked] = useState<ConsentDraft | null>(null);
   useEffect(() => {
     if (app && offer) {
       // A re-consent starts from what the connection holds, a first consent
       // from the app's declared defaults (`firstDraft`, writes only for an
       // app Synap checked).
-      setDraft(
-        contract
-          ? contractDraft(contract, offer, { verified: app.verified })
-          : reconsentDraft(heldAccessOf(app.approved), offer, {
-              verified: app.verified,
-            })
-      );
+      const start = contract
+        ? contractDraft(contract, offer, { verified: app.verified })
+        : reconsentDraft(heldAccessOf(app.approved), offer, {
+            verified: app.verified,
+          });
+      setDraft(start);
+      setAsked(start);
     }
   }, [app, offer, contract]);
   // A re-consent says what changes first; its title and buttons follow.
@@ -571,6 +578,7 @@ export function ConsentForm({
                   registeredAt={context.data.registeredAt}
                   redirectHost={context.data.redirectHost}
                   draft={draft}
+                  asked={asked}
                   onDraft={setDraft}
                   onSpaceCreated={() => void context.refetch()}
                   busy={busy}
@@ -1021,6 +1029,46 @@ export function useConsentModel(app: ConsentApp, spaceHint?: string) {
 }
 
 /**
+ * The one preset row on an app's first consent (founder, 19 Dec 2026: the
+ * same chooser shell on every screen that sets an AI's access): "What it
+ * asks for", pre-selected, bounded by the offer. An app is never offered
+ * "Read & suggest" (lead default, 20 Dec 2026: an app cannot suggest, it
+ * holds no posture). The three lines below are its Customise: a change
+ * there leaves the preset off, and picking it again puts the draft back.
+ */
+export function AppPresetRow({
+  asked,
+  draft,
+  onDraft,
+  isDisabled,
+}: {
+  asked: ConsentDraft;
+  draft: ConsentDraft;
+  onDraft: (next: ConsentDraft) => void;
+  isDisabled?: boolean;
+}) {
+  const t = useT(AGENT_ACCESS_CATALOGS);
+  return (
+    <PresetRadio
+      label={t("chooser.howMuch")}
+      value={appPickOf(draft, asked)}
+      isDisabled={isDisabled}
+      customNote={t("chooser.custom")}
+      testId="consent-presets"
+      options={[
+        {
+          id: "asks",
+          name: t("preset.asks.name"),
+          line: t("preset.asks.line"),
+          recommended: t("chooser.recommended"),
+        },
+      ]}
+      onChange={() => onDraft(asked)}
+    />
+  );
+}
+
+/**
  * A pod app's consent (design A, ui-design 814c0b8d): the live headline,
  * then three lines, "It can", "In" and "It changes things in", each with one
  * door. A re-consent first says what changes, each with a door that narrows
@@ -1034,6 +1082,7 @@ export function AppConsent({
   registeredAt,
   redirectHost,
   draft,
+  asked,
   onDraft,
   onSpaceCreated,
   busy,
@@ -1044,6 +1093,13 @@ export function AppConsent({
   spaceHint,
 }: {
   app: ConsentApp;
+  /**
+   * What it asks for (the draft the screen started on): with it, a first
+   * consent leads with the one preset row ("What it asks for", pre-selected;
+   * `AppPresetRow`). The three lines
+   * below are its Customise.
+   */
+  asked?: ConsentDraft | null;
   /** The launch's space, listed first (order only, never sent). */
   spaceHint?: string;
   /** What the app calls itself: the domain for an app Synap has not checked. */
@@ -1087,6 +1143,14 @@ export function AppConsent({
           draft={draft}
           busy={busy}
           onDraft={onDraft}
+        />
+      ) : null}
+      {asked && held.kind === "none" && !confirming ? (
+        <AppPresetRow
+          asked={asked}
+          draft={draft}
+          onDraft={onDraft}
+          isDisabled={busy}
         />
       ) : null}
       {/* The ONE access sentence over the draft: the grant the token will

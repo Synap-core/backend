@@ -37,6 +37,7 @@ import {
   GITHUB_GRANT_MAX_REPOSITORIES,
   type AgentGithubPushGrant,
 } from "@synap-core/types/preferences/model";
+import type { PodCannotRunCode } from "@synap-core/types/vocabulary";
 import {
   and,
   count,
@@ -87,23 +88,12 @@ export function isGithubRepository(value: string): boolean {
 
 const CP_TIMEOUT_MS = 15_000;
 
-export type GithubPassRefusalCode =
-  | "GITHUB_PUSH_NOT_GRANTED"
-  | "GITHUB_REPOS_NOT_GRANTED"
-  | "GITHUB_REPOS_ONE_OWNER"
-  | "GITHUB_PASS_RATE_LIMITED"
-  | "RUN_SUPERSEDED"
-  | "RUN_NOT_CLAIMED"
-  | "RUN_NOT_LIVE"
-  | "SESSION_NOT_YOURS"
-  | "GITHUB_POD_NOT_ENROLLED"
-  | "GITHUB_NO_CONTROL_PLANE"
-  | "GITHUB_MINT_REFUSED"
-  | "GITHUB_MINT_FAILED";
+/** The pod's refusal codes come from the one cannot-run vocabulary (`@synap-core/types/vocabulary`). */
+export type GithubPassRefusalCode = PodCannotRunCode;
 
 export class GithubPassError extends Error {
   constructor(
-    readonly status: 400 | 403 | 409 | 412 | 429 | 502 | 503,
+    readonly status: 400 | 403 | 409 | 412 | 424 | 429 | 502 | 503,
     readonly code: GithubPassRefusalCode,
     message: string,
     /** RUN_SUPERSEDED: the fence, when one replaced the run. */
@@ -382,8 +372,12 @@ export async function mintGithubPass(
   } | null;
   if (!res.ok) {
     const cpCode = typeof body?.code === "string" ? body.code : null;
+    // A refusal the Control Plane DECIDED (it answered a JSON error code, even
+    // on a 503 such as GITHUB_MINT_DISABLED) is a failed dependency the caller
+    // can act on: 424 keeps `cpCode` past the egress sanitizer, which rewrites
+    // every 5xx body. A 5xx with no code (a crash, a proxy page) stays 502.
     throw new GithubPassError(
-      res.status === 429 ? 429 : res.status >= 500 ? 502 : 403,
+      res.status === 429 ? 429 : res.status >= 500 ? (cpCode ? 424 : 502) : 403,
       "GITHUB_MINT_REFUSED",
       `The Control Plane refused the GitHub token${cpCode ? ` (${cpCode})` : ""}${
         typeof body?.error === "string" ? `: ${body.error}` : "."

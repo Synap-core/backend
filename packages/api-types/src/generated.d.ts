@@ -2579,8 +2579,11 @@ export interface NeedsYouAccessRequest {
 	 * = 'needs_reauth'`); the ask is to reconnect it, read for its person.
 	 * `automation` / `playbook`: something a recent approval of the person's
 	 * landed whose next step is theirs alone (turn it on, enable what it uses).
+	 * `agent`: an AI whose key reaches more than its old limit allowed, held on
+	 * that old limit until its owner or an admin sets its access (one limit per
+	 * AI, founder decision 5): "Review" its access, never widened silently.
 	 */
-	subject: "api_key" | "application" | "automation" | "capability" | "issuer" | "playbook";
+	subject: "agent" | "api_key" | "application" | "automation" | "capability" | "issuer" | "playbook";
 	/** The asker's display name (the issuer's host, the app's name; a key's requested name; the broken tool's name; the landed object's name). */
 	name: string;
 	/** Where it asks from: the issuer URL, the app's requested origin, the computer asking for a key; "" for a broken connection or a landed object. */
@@ -8489,6 +8492,12 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"bucket",
 		"count"
 	];
+	readonly "palette.search": readonly [
+		"query",
+		"kinds",
+		"viewTypes",
+		"limit"
+	];
 	readonly "playbook.process": readonly [
 		"playbookId",
 		"playbookIds"
@@ -8998,6 +9007,18 @@ export interface CatalogSyncStamp {
 	 * told about, so template health must not call it `unlisted`.
 	 */
 	retirementsUnreported?: true;
+}
+/**
+ * One app a pod admin marked trusted, per pod, revocable. Names the app by its
+ * exact OAuth `client_id` (never a redirect host). It holds only for the
+ * description document it was given on (`documentSha256`): a changed document
+ * makes trust lapse until an admin trusts it again.
+ */
+export interface PodAppTrust {
+	clientId: string;
+	documentSha256: string;
+	trustedBy: string;
+	trustedAt: string;
 }
 export type PodAppsMode = "all" | "approved_only" | "synap_only";
 /**
@@ -23724,6 +23745,20 @@ export interface Context {
 	 */
 	appTurn?: boolean;
 	/**
+	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+	 * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
+	 * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
+	 * persisted and sent fenced as untrusted data, and its grant
+	 * (`callerGrant`, null for a key with no grant) bounds the turn with the
+	 * ceiling (`caller_grant` on the IS delegation).
+	 */
+	outsideAgentTurn?: {
+		/** The agent as a person reads it (the fence's source line). */
+		agentName: string;
+		agentUserId: string;
+		callerGrant: KeyGrant | null;
+	};
+	/**
 	 * The authenticating API key's type (`user_pat` | `service` | `agent` | …) and
 	 * its workspace binding, threaded from api-key-auth middleware. They let the
 	 * hub-protocol tRPC surface apply the SAME service-key workspace confinement
@@ -25302,8 +25337,6 @@ export interface UpdateEntitiesResult {
 	batchId: string;
 	/** Present on a dry run: nothing was written. */
 	validated?: true;
-	/** Present when this answer is the receipt of an earlier identical call. */
-	replayed?: true;
 	/** Every item in request order, with the verdict it got (and why, when not executed). */
 	items: Array<{
 		id: string;
@@ -25433,38 +25466,21 @@ export interface AskCost {
 	perAgentPerDayCap: number;
 }
 /**
- * Acknowledgment integrity for the single-write MCP doors (C1).
+ * Acknowledgment integrity for the write doors: the shared pieces.
  *
- * THE BUG CLASS THIS CLOSES: a write LANDS on the server, but the CLIENT perceives
- * a failure (a dropped connection, a timeout, a torn response). The agent, seeing
- * "failure", RE-EMITS the same call — and a second row is written. Graph-capture
- * already closed this with a content-hash idempotency key
- * (`pending-capture-dedup.ts` `computeCaptureGraphIdempotencyKey`), and the
- * proposal SSOT hash-dedups identical AGENT proposals. But the single-write doors
- * (`post_message`, `remember_fact`, `create_document`, direct `run_capability`)
- * still duplicated on the AUTO-APPROVED / operator DIRECT-WRITE path — no proposal,
- * so no SSOT dedup — and no door told the caller "this was a replay, here's the
- * prior id" so it could stop retrying.
+ * A retried write is held by the ONE write wrapper (`routers/mcp/write-receipt.ts`,
+ * `routers/hub-protocol/_middleware/guarded-write.ts`,
+ * `services/write-receipts/write-requests.ts`; plan 7684aee5 A): the per-door
+ * lookups (remember_fact, create_document, create_entity, post_message's content
+ * window, the capture text key, `entities.updateMany`) are retired (PR 4).
+ * What stays here: (1) a canonical, order-independent content-hash derivation
+ * (the key stamped on a document or proposal, `computeWriteContentHash`),
+ * (2) the `WriteAckState` contract a door stamps on its receipt, and (3) the
+ * deterministic id an explicit key derives. The key is NEVER derived from a
+ * random id or a timestamp (a retry would mint a new one).
  *
- * This module is the shared half: (1) a canonical, order-independent content-hash
- * derivation — the SAME idiom as `computeCaptureGraphIdempotencyKey`, generalized
- * so every door folds every content field the same way; (2) the `WriteAckState`
- * contract each door stamps on its receipt so the client can tell `applied` from
- * `proposed` from `duplicate-ignored`. The STORAGE/lookup is per-door (each door
- * already has a queryable surface — the message row, the fact row, the document
- * row / proposal, all owner-floored) and lives in the door itself.
- *
- * TWO WRITES CAN'T COLLIDE: `computeWriteContentHash` folds every content-bearing
- * field through the recursive key-sort, so any difference in any field changes the
- * digest → a different key → a separate write. A byte-identical re-submit
- * reproduces the SAME key → the door's lookup returns the prior row instead of
- * writing again. The key is NEVER derived from a random id or a timestamp (a retry
- * would mint a new one → not idempotent) — that is the whole point.
- *
- * BEST-EFFORT: every door wraps its idempotency lookup so a lookup hiccup DEGRADES
- * to a normal write — it must never block a real write. Idempotency is orthogonal
- * to governance: a governed write still proposes; this is about the re-submit, not
- * about the approval.
+ * NEVER bind a JS Date into a DB predicate on the pod: postgres.js 3.4.8 crashes
+ * on it on the pod image; compute a cutoff in-DB (`now() - interval`).
  */
 /**
  * The client-vs-server truth of a write, stamped on every single-write door's
@@ -25589,6 +25605,15 @@ export interface SearchResponse {
 	results: SearchResult[];
 	found: number;
 	searchTimeMs: number;
+	/**
+	 * Collections the index refused to search (an `error` in its answer), so a
+	 * caller can tell "found nothing" from "could not search". Absent when all
+	 * were searched.
+	 */
+	failedCollections?: Array<{
+		collection: string;
+		error: string;
+	}>;
 	facetCounts?: Record<string, Record<string, number>>;
 }
 export type FeedQueryPlanFailure = "credential-read-failed" | "planner-failed" | "relay-credential-missing" | "relay-credential-unresolved";
@@ -28304,6 +28329,12 @@ export interface AdminPodApproval extends PodAppApproval {
 	 * The app's description document changed since it was approved: members
 	 * see the consent screen again until an admin approves it once more.
 	 */
+	lapsed: boolean;
+}
+/** A trust as the pod admin reads it. */
+export interface AdminPodTrust extends PodAppTrust {
+	domain: string | null;
+	/** The app's description changed since it was trusted: trust is paused until trusted again. */
 	lapsed: boolean;
 }
 /** An app the company uses, as every member reads it (`apps.podApproved`). */
@@ -36325,6 +36356,25 @@ export interface OrchestratorHandOffState {
 	/** The one sentence a surface shows beside the switch (en). */
 	line: string;
 }
+/** A declared entry that resolves to nothing, and why: never granted. */
+export interface UnresolvedNeed {
+	entry: string;
+	source: "grants" | "tools";
+	reason: string;
+}
+/** What the runs of a playbook need. Every list sorted, each entry once. */
+export interface NeedsManifest {
+	/** The IS tool names its runs are given (the class floor plus the declared run tools). */
+	permissions: string[];
+	/** The verb ids its declared needs, intents, capabilities and grants resolve to. */
+	verbIds: string[];
+	/** What it declares that nothing on this pod serves (offered nothing, so needs nothing). */
+	unresolved: UnresolvedNeed[];
+}
+/** The part of a manifest that grants something. */
+export type NeedsGrant = Pick<NeedsManifest, "permissions" | "verbIds">;
+/** Why a verb of the manifest got no row: it asks each time. */
+export type AsksEachTimeReason = "always_asks" | "outward";
 /** May a run of this playbook start on a person's pre-approval? */
 export type PreApprovalEligibility = {
 	eligible: true;
@@ -42002,6 +42052,18 @@ export interface LandedNeedSignalInput {
 	/** When the approval that landed it was applied. */
 	landedAt: Date;
 }
+/**
+ * An AI the one-limit fold held on its old limit (its key reaches more than
+ * that limit allowed; founder decision 5), as `listHeldAgents` reads it for
+ * its owner or a pod admin.
+ */
+export interface HeldAgentSignalInput {
+	agentUserId: string;
+	/** The agent's name ("Claude Code"); "" when it has none. */
+	name: string;
+	/** When the fold held it. */
+	heldSince: Date;
+}
 /** An open invite to another space, as `listOpenSpaceInvites` reads it. */
 export interface SpaceInviteSignalInput {
 	id: string;
@@ -42304,6 +42366,41 @@ export interface MarketSetupNeed {
 	provider: string;
 	who: "admin";
 }
+/**
+ * The whole install plan of a package, checked BEFORE anything is written.
+ *
+ * A pack's dependencies install one after another, and a template install is
+ * not atomic: a later part that failed (a takeover refused, a definition that
+ * does not verify, a kind that conflicts) left the earlier ones written, and a
+ * failed one could leave an empty space. There is no uninstall, so the answer
+ * is check-then-apply, not rollback: `planPackInstall` walks the dependency
+ * graph in the order the resolver installs it, runs for every member the checks
+ * its real install would run, and `assertPackInstallPlan` refuses with one
+ * error naming EVERY failing member when any would fail.
+ *
+ * Writes nothing. Mirrors `package-dependency-resolver.ts` decision for
+ * decision (official first, then the package's own source; a `require` left
+ * absent is fatal only for a package from an added source), and reads the same
+ * lookups. Not checked here: a check that depends on what an EARLIER member
+ * writes (two members declaring the same new kind), which only the apply sees.
+ *
+ * Checked per member installed from an added source (it goes through
+ * `applyMarketInstall`): the listing, its definition fetch and digest, the
+ * trust decision, `assertNoTakeover` (names, capability keys, the pod-wide
+ * kind guard), the kind resolution (`resolveDependencyProfiles`) and the
+ * workspace pre-check `/packages/preflight` runs. A member from Synap's own
+ * catalog is checked for presence and resolution only: its definition is
+ * Synap's, and the create door still validates it.
+ */
+export type PlanAction = "absent" | "compose" | "found" | "install";
+/** One member of an install plan, in install order (dependencies first). */
+export interface PlanMember {
+	slug: string;
+	kind: string;
+	action: PlanAction;
+	/** `synap` for the official catalog, else the added source's id. */
+	source: string;
+}
 /** Where a source stands, in one token the console can draw. */
 export type MarketplaceSourceState = "bad_signature" | "expired" | "invalid" | "key_changed" | "off" | "ok" | "pending" | "unreachable";
 export interface MarketplaceSource {
@@ -42349,6 +42446,8 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 	blockers: string[];
 	/** Template only: the write-free workspace plan (profiles, links, views). */
 	report: WorkspacePreflightReport | null;
+	/** Template only: the install order, each part and what it would do. */
+	plan: PlanMember[];
 	/** What the package brings: code, network reach, connectors. */
 	risks: MarketRisks;
 	/** The extra confirms the install will ask for (a trusted source only). */
@@ -45178,6 +45277,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -45287,6 +45387,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -45333,6 +45434,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -45351,6 +45453,71 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
+			};
+		}>;
+		adminTrustApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
+			};
+		}>;
+		adminUntrustApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId: string;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -46253,6 +46420,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string;
 				status: "proposed";
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -46267,6 +46435,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					secret: string;
 				};
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -46281,6 +46450,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					secret?: undefined;
 				};
 			} | {
+				activationProposalId?: string | undefined;
 				id: string | null;
 				message: string;
 				proposalId: string | null;
@@ -52615,30 +52785,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
-		adminListPages: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				attached?: boolean | undefined;
-				limit?: number | undefined;
-				offset?: number | undefined;
-				projectId?: string | undefined;
-				search?: string | undefined;
-				type?: "document" | "html" | undefined;
-				workspaceId?: string | null | undefined;
-			};
-			meta: object;
-			output: {
-				items: {
-					attachedCount: number;
-					id: string;
-					title: string;
-					type: string;
-					updatedAt: Date;
-					workspaceId: string | null;
-					workspaceName: string | null;
-				}[];
-				total: number;
-			};
-		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				content?: string | undefined;
@@ -52836,6 +52982,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				offset?: number | undefined;
 				search?: string | undefined;
 				type?: "code" | "docx" | "html" | "markdown" | "pdf" | "text" | undefined;
+				types?: ("code" | "docx" | "html" | "markdown" | "pdf" | "text")[] | undefined;
 				withTotal?: boolean | undefined;
 				workspaceId?: string | undefined;
 			};
@@ -53425,7 +53572,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				ackState?: undefined;
 				deduplicated: boolean;
 				entity: {
 					checksum: string | null;
@@ -53460,7 +53606,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				message: string;
 				status: string;
 			} | {
-				ackState?: undefined;
 				contentDropped: boolean;
 				deduplicated: boolean;
 				entity: {
@@ -53516,49 +53661,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				status: string;
 			} | {
-				ackState: "duplicate-ignored";
-				deduplicated?: undefined;
-				entity: {
-					checksum: string | null;
-					createdAt: Date;
-					deletedAt: Date | null;
-					documentId: string | null;
-					facetSlugs?: string[] | undefined;
-					facets?: {
-						facetId: string;
-						properties: Record<string, unknown>;
-						slug: string;
-						status: string | null;
-					}[] | undefined;
-					filePath: string | null;
-					fileSize: number | null;
-					fileType: string | null;
-					fileUrl: string | null;
-					id: string;
-					preview: string | null;
-					profileId: string | null;
-					properties: Record<string, unknown>;
-					systemData?: Record<string, unknown> | undefined;
-					title: string | null;
-					type: string;
-					updatedAt: Date;
-					userId: string;
-					version: number;
-					workspaceId: string | null;
-				} | null;
-				facets: {
-					error?: string;
-					facetId?: string;
-					outcome: string;
-					proposalId?: string;
-					slug: string;
-					status: string;
-				}[];
-				id: string;
-				message: string;
-				status: string;
-			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				deferred?: true | undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
@@ -53582,7 +53684,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 				workspaceId: string | null;
 			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				deferred?: true | undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
@@ -53606,7 +53707,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 				workspaceId: string | null;
 			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
 				entity: {
@@ -53651,7 +53751,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 				unmodeled?: any;
 			} | {
-				ackState?: undefined;
 				deduplicated?: undefined;
 				duplicateCheck?: DuplicateCheck | undefined;
 				entity: {
@@ -58935,11 +59034,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				targetProfile?: string | undefined;
 				targetSubjectId?: string | undefined;
 				targetSubjectVersion?: number | undefined;
+				tickedVerbIds?: string[] | undefined;
 				verdict: "auto" | "deny" | "propose";
 				workspaceId?: string | undefined;
 			};
 			meta: object;
 			output: {
+				needs: {
+					allowed: string[];
+					asksEachTime: {
+						reason: AsksEachTimeReason;
+						verbId: string;
+					}[];
+					changed: {
+						added: NeedsGrant;
+						removed: NeedsGrant;
+					} | null;
+					unresolved: UnresolvedNeed[];
+				} | null;
 				rule: {
 					agentUserId: string | null;
 					createdAt: Date;
@@ -68926,7 +69038,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				request: {
 					id: string;
-					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
+					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
 				};
 			} | {
 				action: {
@@ -71860,7 +71972,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				classifyNeedsYou?: boolean | undefined;
 				correlationId?: string | undefined;
 				cursor?: string | undefined;
-				detail?: "full" | "lean" | undefined;
+				detail?: "full" | "lean" | "summary" | undefined;
 				excludeBookkeeping?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
@@ -71920,6 +72032,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					listOmitted?: {
 						operations?: number;
 						relations?: number;
+						texts?: string[];
 					};
 					needsYouClass?: "changes_to_review" | "needs_you" | "review_later" | "working" | undefined;
 					nodeId: string | null;
@@ -72020,6 +72133,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					listOmitted?: {
 						operations?: number;
 						relations?: number;
+						texts?: string[];
 					};
 					needsYouClass?: "changes_to_review" | "needs_you" | "review_later" | "working" | undefined;
 					nodeId: string | null;
@@ -74436,6 +74550,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					accessRequests: {
 						applications: PendingAppRequestSignalInput[];
 						connections: BrokenConnectionSignalInput[];
+						held: HeldAgentSignalInput[];
 						issuers: PendingIssuerSignalInput[];
 						keys: PendingKeyRequestSignalInput[];
 						landed: LandedNeedSignalInput[];
@@ -74773,6 +74888,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
+					revision: number;
 					scope: SkillScope;
 					skillGroup: string | null;
 					slug: string | null;
@@ -75023,6 +75139,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
+					revision: number;
 					scope: SkillScope;
 					skillGroup: string | null;
 					slug: string | null;
@@ -77215,6 +77332,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
+					revision: number;
 					scope: SkillScope;
 					skillGroup: string | null;
 					slug: string | null;
@@ -77750,6 +77868,62 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: StartStageSessionResult;
+		}>;
+	}>>;
+	transcription: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		setSettings: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				allowCloud?: boolean | undefined;
+				order?: string[] | undefined;
+			};
+			meta: object;
+			output: {
+				allowCloud: boolean;
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				order: string[];
+			};
+		}>;
+		settings: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				allowCloud: boolean;
+				canManage: boolean;
+				changedAt: string | null;
+				changedBy: string | null;
+				order: string[];
+			};
 		}>;
 	}>>;
 	trustedIssuers: import("@trpc/server").TRPCBuiltRouter<{

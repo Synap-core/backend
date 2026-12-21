@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * One item of a Display section (a look, a cell, a page) as its OWN full
+ * One item of a Building blocks section (a look, a cell) as its OWN full
  * page (founder, 7 Dec 2026; design validated 6 Dec 2026): ONE header (the
- * trail Display › its section, the section's last crumb with a menu of its
+ * trail Building blocks › its section, the section's last crumb with a menu of its
  * siblings; the item's mark and name as the page's h1, ONE state badge, at
  * most one primary and a ⋯ menu), the CANVAS (the thing itself, with a
  * switch between its views) and ONE inspector beside it (tabs by type; in
@@ -360,7 +360,7 @@ export function ObjectConsole<K extends string>({
 
 /**
  * The item page's trail (page-grammar §5: the trail IS "where am I", no
- * "← Back"): Display › its section (the list it was opened from, with its
+ * "← Back"): Building blocks › its section (the list it was opened from, with its
  * filters), then a menu of the section's other items.
  */
 export function ConsoleTrail({ back }: { back: ConsoleBack }) {
@@ -370,8 +370,8 @@ export function ConsoleTrail({ back }: { back: ConsoleBack }) {
     <nav aria-label={t("trail.label")}>
       <ol className="flex min-w-0 flex-wrap items-center gap-1">
         <li className="flex items-center gap-1">
-          <Link href={navHref("display")} className={crumb}>
-            {navLabel("display")}
+          <Link href={navHref("buildingBlocks")} className={crumb}>
+            {navLabel("buildingBlocks")}
           </Link>
           <ChevronRight className="h-3 w-3 text-foreground/55" aria-hidden />
         </li>

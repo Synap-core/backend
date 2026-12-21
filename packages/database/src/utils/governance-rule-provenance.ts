@@ -75,6 +75,13 @@ export const GRANT_EXEC_MODE_CREATED_BY_PREFIX = "system:grant-exec-mode:";
  */
 export const SESSION_GRANT_CREATED_BY_PREFIX = "system:session-grant:";
 
+/**
+ * A rule a playbook's approval wrote from its needs manifest (`needsOf`): one
+ * `auto` row per verb the person let its runs use, pinned to the playbook at
+ * the approved version. Format: `system:needs-approval:<user id>`.
+ */
+export const NEEDS_APPROVAL_CREATED_BY_PREFIX = "system:needs-approval:";
+
 /** Stamp for the human-authored door. Idempotent: never double-prefixes. */
 export function authoredCreatedBy(userId: string): string {
   return userId.startsWith(AUTHORED_CREATED_BY_PREFIX)

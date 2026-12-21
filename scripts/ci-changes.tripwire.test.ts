@@ -48,6 +48,7 @@ import {
   TESTED_SCOPE_STEP,
   TESTED_STEP,
   decide,
+  siblingTests,
   queueFull,
   isDocsOnly,
   isImageInput,
@@ -419,6 +420,16 @@ describe("ci-changes: every check runs unless a narrow match says otherwise", ()
       ".claude/rules/guards-and-tests.md",
     ])
       expect(isDocsOnly(f), f).toBe(false);
+  });
+
+  it("a changed baseline .sql selects the migrations tests that read it by name (backend#2180)", () => {
+    const got = siblingTests(
+      "packages/database/migrations/0000_baseline_schema.sql"
+    );
+    for (const n of ["0469", "0476", "0506", "0528", "0534"])
+      expect(got, n).toContain(
+        `packages/database/src/migrations-${n}.pglite.test.ts`
+      );
   });
 
   it("a negctl branch runs only its test files and their siblings", () => {

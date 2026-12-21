@@ -106,7 +106,7 @@ describe("the sections are the bundle's health-section cell", () => {
   it("no bundle: why, with a door to the renderers, no Retry, no frame", () => {
     const out = sections(status([], null));
     expect(out).toContain("This pod has no renderers yet");
-    expect(out).toContain('href="/display/blocks/renderers"');
+    expect(out).toContain('href="/building-blocks/renderers"');
     expect(out).not.toContain("Retry");
     expect(out).not.toContain("<iframe");
     expect(out).not.toContain("All good");

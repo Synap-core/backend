@@ -112,6 +112,7 @@ import { automationsRouter } from "./routers/automations.js";
 import { knowledgeRouter } from "./routers/knowledge.js";
 import { onboardingRouter } from "./routers/onboarding.js";
 import { onboardingMilestonesRouter } from "./routers/onboarding-milestones.js";
+import { transcriptionRouter } from "./routers/transcription.js";
 import { aiAvailabilityRouter } from "./routers/ai-availability.js";
 // Previously mounted ONLY via the dynamic `registerRouter` registry (so they
 // were served but invisible to codegen). Folded into coreRouter so root.ts is
@@ -272,6 +273,9 @@ export const coreRouter = router({
   onboarding: onboardingRouter,
   // Settings › Privacy: share setup milestones with the CP (plan §5, OQ3).
   onboardingMilestones: onboardingMilestonesRouter,
+  // Dictation engines: their order and the cloud switch (WP6 S1); the
+  // engines are read at GET /api/media/transcribe.
+  transcription: transcriptionRouter,
   // This pod's AI availability for the caller, and the re-check an app
   // calls after a top-up (W3 C4).
   aiAvailability: aiAvailabilityRouter,

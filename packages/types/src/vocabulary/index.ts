@@ -101,6 +101,9 @@ export * from "./tool-labels.js";
 /** The shell's destination words and the Inbox's filters (founder 2A / 3A). */
 export * from "./destinations.js";
 
+/** Why an agent's run cannot start: code, held or transient, words, the door that clears it. */
+export * from "./cannot-run-words.js";
+
 /** A document embed's noun and label (`resolveEmbedWords`, over `describeEmbed`). */
 export * from "./embed-words.js";
 
@@ -127,6 +130,9 @@ export * from "./package-words.js";
 
 /** A draft decided in place: its state from the proposal's status, approve / discard (`./draft-words.ts`). */
 export * from "./draft-words.js";
+
+/** Which words of a search name a kind or a view type, and the words left (`./kind-words.ts`). */
+export * from "./kind-words.js";
 
 /**
  * Words a sentence-cased token must still spell the way people write them —

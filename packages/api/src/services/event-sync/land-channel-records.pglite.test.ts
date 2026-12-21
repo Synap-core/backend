@@ -277,3 +277,82 @@ describe("a synced thread lands as ONE channel with its messages", () => {
     expect(again.bound).toBe(true);
   });
 });
+
+// Finding ecfa9a1e: imported mail read "You" on every message (no surface
+// could name who sent it) and an HTML mail showed only its plain footer. Each
+// message now keeps its sender; a re-read corrects what an earlier run stored.
+describe("each synced message keeps who wrote it, and a re-read repairs history", () => {
+  const rowsOf = (channelId: string) =>
+    q<{
+      external_message_id: string;
+      content: string;
+      sender: Record<string, unknown> | null;
+    }>(
+      `select external_message_id, content, metadata -> 'sender' as sender
+         from messages where channel_id = $1 order by timestamp`,
+      [channelId]
+    );
+
+  it("stores each message's sender as the provider names them", async () => {
+    const landed = await landChannelRecord(thread("s1"), CTX, stamp);
+    const [inbound, outbound] = await rowsOf(landed.channelId!);
+    expect(inbound!.sender).toEqual({
+      name: "Ana Lima",
+      externalId: "ana@acme-corp.io",
+      externalSource: "gmail",
+      synapUserId: null,
+    });
+    // No display name: the address names them.
+    expect(outbound!.sender).toMatchObject({
+      name: "owner@perso.me",
+      externalId: "owner@perso.me",
+    });
+  });
+
+  it("a re-read corrects the text and sender an earlier run stored, owing no fact and no second row", async () => {
+    const first = await landChannelRecord(
+      thread("s2", {
+        messages: thread("s2").messages.map((m, i) =>
+          i === 0 ? { ...m, text: "Unsubscribe From This List" } : m
+        ),
+      }),
+      CTX,
+      stamp
+    );
+    // Rows written before the sender was kept carry none.
+    await q(
+      `update messages set metadata = metadata - 'sender' where channel_id = $1`,
+      [first.channelId]
+    );
+    const facts = (await factsOf(first.channelId!)).length;
+
+    const again = await landChannelRecord(thread("s2"), CTX, stamp);
+    expect(again).toMatchObject({ recorded: 0, refreshed: 2 });
+    expect(again.factIds.size).toBe(0);
+    expect(await factsOf(first.channelId!)).toHaveLength(facts);
+    const rows = await rowsOf(first.channelId!);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      content: "Here is the proposal.",
+      sender: { name: "Ana Lima", externalId: "ana@acme-corp.io" },
+    });
+    expect(rows[1]!.sender).toMatchObject({ externalId: "owner@perso.me" });
+
+    // Nothing differs any more: nothing is written.
+    const settled = await landChannelRecord(thread("s2"), CTX, stamp);
+    expect(settled).toMatchObject({ recorded: 0, refreshed: 0 });
+  });
+
+  it("never rewrites a row another path wrote (the echo of a message the pod sent)", async () => {
+    const first = await landChannelRecord(thread("s3"), CTX, stamp);
+    await q(
+      `update messages set hash = 'pod-send-hash', content = 'What I wrote in the pod.'
+        where channel_id = $1 and external_message_id = 's3-2'`,
+      [first.channelId]
+    );
+    const again = await landChannelRecord(thread("s3"), CTX, stamp);
+    expect(again.refreshed).toBe(0);
+    const rows = await rowsOf(first.channelId!);
+    expect(rows[1]!.content).toBe("What I wrote in the pod.");
+  });
+});

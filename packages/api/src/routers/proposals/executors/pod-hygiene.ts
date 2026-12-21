@@ -613,6 +613,7 @@ export function registerPodHygieneExecutors(): void {
 
   registerProposalExecutor({
     key: "pod_hygiene/cleanup_pack",
+    holdsItemDecisions: true,
     async execute(args): Promise<ProposalExecutorResult> {
       if (await alreadyApproved(args.input.proposalId)) {
         return { success: true, alreadyApproved: true };

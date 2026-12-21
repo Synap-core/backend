@@ -54,6 +54,7 @@ export type NavIconName =
   | "Cog"
   | "BookOpen"
   | "FileText"
+  | "Presentation"
   | "GraduationCap"
   | "VenetianMask";
 
@@ -97,12 +98,11 @@ export interface NavItem {
    */
   within?: string;
   /**
-   * Its list reads `?space=<id>` as a filter (Display's shared Space chip
-   * on Pages, Looks and Building blocks; the Entities and Processes lists):
-   * a space's own sidebar opens it filtered to that space
-   * (`scope-nav/scope.ts`). A page without it (Views and boards keeps its
-   * own Space chip, unread from the address) opens unfiltered there, the
-   * space's sidebar kept.
+   * Its list reads `?space=<id>` as a filter (the Space chip of Documents,
+   * Pages and Building blocks; the Entities and Processes lists): a space's
+   * own sidebar opens it filtered to that space (`scope-nav/scope.ts`). A
+   * page without it (Views keeps its own Space chip, unread from the
+   * address) opens unfiltered there, the space's sidebar kept.
    */
   spaceFilter?: true;
 }
@@ -284,47 +284,22 @@ export const NAV_PAGES = [
     audience: "admin",
   },
   {
-    // How the pod's content is shown, in one place: views and boards,
-    // pages, how kinds look, attached surfaces, cells and renderers
-    // (founder, 29 Nov 2026, plan ed393d79 W2, decision D1). The Display
-    // section lands here and lists its four parts below.
-    id: "display",
-    href: "/display",
-    label: "Display",
+    // Every view of the pod: tables, boards, calendars, whiteboards
+    // (founder, 19-20 Dec 2026: the sidebar says what the backend holds; the
+    // old Display page is gone, this and Building blocks are its parts).
+    id: "views",
+    href: "/views",
+    label: "Views",
     icon: "LayoutDashboard",
     audience: "admin",
   },
   {
-    // Display's four parts (display/_lib/display-tabs.ts), listed under the
-    // Display section. Their words equal Display's own catalog (`tab.*`),
-    // pinned by shell-copy.test.
-    id: "displayViews",
-    href: "/display/views",
-    label: "Views and boards",
-    icon: "LayoutDashboard",
-    audience: "admin",
-  },
-  {
-    id: "displayPages",
-    href: "/display/pages",
-    label: "Pages",
-    icon: "LayoutDashboard",
-    audience: "admin",
-    spaceFilter: true,
-  },
-  {
-    id: "displayLooks",
-    href: "/display/looks",
-    label: "Looks",
-    icon: "LayoutDashboard",
-    audience: "admin",
-    spaceFilter: true,
-  },
-  {
-    id: "displayBlocks",
-    href: "/display/blocks",
+    // The cells and the renderers that draw the pod's content. Its Space
+    // chip (Cells) reads `?space=`; Renderers is the pod's.
+    id: "buildingBlocks",
+    href: "/building-blocks",
     label: "Building blocks",
-    icon: "LayoutDashboard",
+    icon: "Grid3x3",
     audience: "admin",
     spaceFilter: true,
   },
@@ -348,6 +323,18 @@ export const NAV_PAGES = [
     label: "Documents",
     icon: "FileText",
     kind: "document",
+    audience: "member",
+    spaceFilter: true,
+  },
+  {
+    // The HTML pages of the pod: slides, reports, any web page (documents of
+    // type html). The same collection as Documents with an html preset, so a
+    // member opens it too: its reads are the person's own floor
+    // (route-policy MEMBER_CONSOLE_PATHS says how).
+    id: "pages",
+    href: "/pages",
+    label: "Pages",
+    icon: "Presentation",
     audience: "member",
     spaceFilter: true,
   },
@@ -856,6 +843,33 @@ export const NAV_GROUPS = [
         pages: ["kinds", "entities", "documents"],
       },
       {
+        id: "views",
+        label: "Views",
+        icon: "LayoutDashboard",
+        href: "/views",
+        landing: "views",
+        pages: [],
+      },
+      {
+        // The HTML pages of the pod: a peer of Views and Building blocks, not
+        // a part of Data (founder, 20 Dec 2026). A member's too: its page is
+        // the Documents collection with an html preset.
+        id: "pages",
+        label: "Pages",
+        icon: "Presentation",
+        href: "/pages",
+        landing: "pages",
+        pages: [],
+      },
+      {
+        id: "buildingBlocks",
+        label: "Building blocks",
+        icon: "Grid3x3",
+        href: "/building-blocks",
+        landing: "buildingBlocks",
+        pages: [],
+      },
+      {
         id: "engine",
         label: "Engine",
         icon: "Cog",
@@ -880,19 +894,6 @@ export const NAV_GROUPS = [
         icon: "BookOpen",
         href: "/knowhow",
         pages: ["skills", "rules", "personalities"],
-      },
-      {
-        id: "display",
-        label: "Display",
-        icon: "LayoutDashboard",
-        href: "/display",
-        landing: "display",
-        pages: [
-          "displayViews",
-          "displayPages",
-          "displayLooks",
-          "displayBlocks",
-        ],
       },
     ],
   },

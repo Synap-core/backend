@@ -21,6 +21,7 @@ import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { SynapEventSchema, type SynapEvent } from "@synap-core/core";
 import { reportedModelColumns } from "../utils/request-write-context.js";
+import { DAY_MS } from "@synap-core/types/time";
 
 /**
  * Event Hook Callback Type
@@ -660,10 +661,13 @@ export class EventRepository {
     let query = `
       SELECT * FROM events
       WHERE user_id = $1
-      AND timestamp >= NOW() - ($2 || ' days')::INTERVAL
+      AND timestamp >= $2::timestamptz
     `;
 
-    const params: unknown[] = [userId, days];
+    // A constant instant, never the clock: `events` is a hypertable, and a
+    // `now()` bound plans every chunk (rule read-performance).
+    const since = new Date(Date.now() - Number(days) * DAY_MS).toISOString();
+    const params: unknown[] = [userId, since];
     let paramIndex = 3;
 
     if (eventTypes && eventTypes.length > 0) {

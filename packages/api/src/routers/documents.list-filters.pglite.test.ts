@@ -249,6 +249,43 @@ describe("documents.list: the default call answers as before", () => {
   });
 });
 
+describe("documents.list: types (Documents and Pages are two presets of one list)", () => {
+  const NOT_HTML = ["markdown", "text", "code", "pdf", "docx"] as const;
+
+  it("lists everything but html when given every other type", async () => {
+    const res = await caller(OWNER).list({ types: [...NOT_HTML] });
+    expect(titles(res)).not.toContain("Launch deck");
+    expect(titles(res)).toHaveLength(DOCS.length - 1);
+  });
+
+  it("lists only the given types, and none of the others", async () => {
+    const res = await caller(OWNER).list({ types: ["pdf", "html"] });
+    expect(titles(res).sort()).toEqual(
+      DOCS.filter((d) => d.type === "pdf" || d.type === "html")
+        .map((d) => d.title)
+        .sort()
+    );
+  });
+
+  it("only narrows the floor: a viewer lists none of another space's files", async () => {
+    const res = await caller(VIEWER).list({ types: [...NOT_HTML] });
+    expect(titles(res).sort()).toEqual(
+      DOCS.filter((d) => d.ws === WS_A && d.type !== "html")
+        .map((d) => d.title)
+        .sort()
+    );
+  });
+
+  it("counts the same set it lists", async () => {
+    const res = await caller(OWNER).list({
+      types: [...NOT_HTML],
+      withTotal: true,
+      limit: 2,
+    });
+    expect(res.pagination.total).toBe(DOCS.length - 1);
+  });
+});
+
 describe("documents.list: filters", () => {
   it("finds words in the title, case ignored", async () => {
     const res = await caller(OWNER).list({ search: "launch" });

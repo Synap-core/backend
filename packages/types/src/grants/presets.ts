@@ -22,7 +22,8 @@ import type { KeyUseId } from "./key-uses.js";
 import type { KeyScope } from "./access-levels.js";
 
 /**
- * "AI — read & propose" — the limits every NEW AI agent starts with (founder
+ * "Normal" (called "AI — read & propose" until 19 Dec 2026) — the limits every
+ * NEW AI agent starts with (founder
  * Option A, 2026-10-11): read everything, create and change anything, never
  * delete, never approve, no secret reads (it may store one it holds), keys,
  * space administration or governance.
@@ -350,6 +351,30 @@ const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
 /** The preset id every surface and test names the AI default by. */
 export const AI_READ_PROPOSE_ROLE_ID = "agent-read-propose";
 
+/**
+ * "Read & suggest" (founder, 19 Dec 2026, decision 1): reads, plus the
+ * create and update writes the AI preset holds, the marketplace verbs
+ * (AI_MARKET_VERBS: search it, ask to install) and the acts that always ask
+ * (AI_PRESET_ALWAYS_ASKS: connect, share, members), and nothing else: no
+ * other gate verb (no run, no transition), no inside-class act (no delete,
+ * archive or new space). The last two are held so they become proposals,
+ * never refusals (decision 2; an install from the market always proposes). Paired with the ask-first posture (`AGENT_ACCESS_PRESETS`),
+ * so every change it makes is a proposal the person approves.
+ * Its CONTENT is the backend lane's to tune (AI_PRESET_EXCLUSIONS still
+ * applies: it is built from the same lists).
+ */
+export const AI_READ_SUGGEST_ROLE_ID = "agent-read-suggest";
+
+const AI_READ_SUGGEST_PERMISSIONS: readonly string[] =
+  normalizeGrantPermissions([
+    ...AI_READ_SUBJECTS.map((s) => `${s}.read`),
+    ...Object.entries(AI_WRITE_SUBJECTS).flatMap(([s, actions]) =>
+      actions.map((a) => `${s}.${a}`)
+    ),
+    ...AI_MARKET_VERBS,
+    ...Object.keys(AI_PRESET_ALWAYS_ASKS),
+  ]);
+
 export interface GrantRole {
   /** Stable id (a preset slug, or a stored role's uuid). */
   readonly id: string;
@@ -381,10 +406,18 @@ export const GRANT_PRESETS: readonly GrantRole[] = [
   },
   {
     id: AI_READ_PROPOSE_ROLE_ID,
-    name: "AI — read & propose",
+    // Founder, 19 Dec 2026 (decision 1): the AI default is called Normal.
+    name: "Normal",
     description:
       "Reads everything and creates or changes records, documents, sessions, links, views and kinds; runs playbooks and may reject a proposal. May store a credential it already holds, never read one. Archives, deletes with Undo and makes spaces like you would; never purges, never approves, and holds no keys or space settings; an AI on it asks you before it shares, changes members or connects an account. Your pod's mode decides which of its other writes ask you first.",
     grant: { permissions: AI_READ_PROPOSE_PERMISSIONS },
+  },
+  {
+    id: AI_READ_SUGGEST_ROLE_ID,
+    name: "Read & suggest",
+    description:
+      "Reads everything and suggests new or changed records, documents, sessions, links, views and kinds; may search the marketplace and ask to install from it, and asks before it shares, changes members or connects an account. Each one waits for your approval. Never deletes, archives, runs or approves.",
+    grant: { permissions: AI_READ_SUGGEST_PERMISSIONS },
   },
   {
     id: "full-access",
@@ -394,6 +427,27 @@ export const GRANT_PRESETS: readonly GrantRole[] = [
     grant: { permissions: ["*"] },
   },
 ];
+
+/**
+ * Names a preset was called before, by id: a key's stored grant label, or an
+ * older pod's `accessName`, may still say them. Renamed on 19 Dec 2026.
+ */
+const LEGACY_PRESET_NAMES: Readonly<Record<string, string>> = {
+  "AI — read & propose": AI_READ_PROPOSE_ROLE_ID,
+};
+
+/**
+ * The built-in preset a NAME stands for (a device request's `accessName`, a
+ * grant's label): its current name, or a name it was called before. The ONE
+ * door for matching a preset by name; undefined for a name no preset has.
+ */
+export function grantPresetByName(
+  name: string | null | undefined
+): GrantRole | undefined {
+  if (!name) return undefined;
+  const id = LEGACY_PRESET_NAMES[name];
+  return GRANT_PRESETS.find((p) => p.name === name || p.id === id);
+}
 
 /** Every catalog subject, read (`entity.*.read`, `document.read`, …). */
 const READ_EVERY_CATALOG_SUBJECT: readonly string[] = normalizeGrantPermissions(
@@ -612,4 +666,84 @@ export function agentKeyGrantPermissions(
     ]),
     dropped,
   };
+}
+
+// ─── Agent access presets: the one choice for every agent ───────────────
+
+/**
+ * How much an AI may do, as ONE choice (founder, 19 Dec 2026, decision 1:
+ * "one way for all agents, base defaults, override by exception"). Each is a
+ * built-in role (its grant, the single limit of the AI's key) plus a posture
+ * (how its writes land, `applyAgentPosture`):
+ *  - `normal` — the AI default, pre-selected: Normal's grant, the pod's mode
+ *    decides what asks (no posture);
+ *  - `ask-first` — Normal's grant, and every change asks first;
+ *  - `read-suggest` — reads, and suggestions that each wait for approval.
+ * Full access is never one of these: it is offered only for a person's own
+ * key, never to an AI on first connect.
+ */
+export const AGENT_ACCESS_PRESET_IDS = [
+  "normal",
+  "ask-first",
+  "read-suggest",
+] as const;
+export type AgentAccessPresetId = (typeof AGENT_ACCESS_PRESET_IDS)[number];
+
+/** The posture a preset sets (the `ask-first` posture, or none). */
+export type AgentAccessPosture = "ask-first" | null;
+
+export interface AgentAccessPreset {
+  readonly id: AgentAccessPresetId;
+  /** The built-in role (`GRANT_PRESETS`) whose grant it gives. */
+  readonly roleId: string;
+  /** How its writes land: `ask-first`, or null to follow the pod's mode. */
+  readonly posture: AgentAccessPosture;
+}
+
+export const AGENT_ACCESS_PRESETS: readonly AgentAccessPreset[] = [
+  { id: "normal", roleId: AI_READ_PROPOSE_ROLE_ID, posture: null },
+  { id: "ask-first", roleId: AI_READ_PROPOSE_ROLE_ID, posture: "ask-first" },
+  {
+    id: "read-suggest",
+    roleId: AI_READ_SUGGEST_ROLE_ID,
+    posture: "ask-first",
+  },
+];
+
+/** The preset an AI starts on, pre-selected wherever one is chosen. */
+export const DEFAULT_AGENT_ACCESS_PRESET: AgentAccessPresetId = "normal";
+
+export function isAgentAccessPresetId(v: unknown): v is AgentAccessPresetId {
+  return (
+    typeof v === "string" &&
+    (AGENT_ACCESS_PRESET_IDS as readonly string[]).includes(v)
+  );
+}
+
+/** A preset by id, with the role whose grant it gives. */
+export function agentAccessPreset(
+  id: AgentAccessPresetId
+): AgentAccessPreset & { readonly role: GrantRole } {
+  const preset = AGENT_ACCESS_PRESETS.find((p) => p.id === id)!;
+  const role = GRANT_PRESETS.find((r) => r.id === preset.roleId)!;
+  return { ...preset, role };
+}
+
+/**
+ * Which preset an AI is on, from its live grant permissions and its posture:
+ * the preset whose role's permissions equal them (as sets) and whose posture
+ * is the same. `create-with-undo` and every other posture match none. Null =
+ * custom (it was changed under Customise).
+ */
+export function agentAccessPresetOf(
+  permissions: readonly string[],
+  posture: string | null | undefined
+): AgentAccessPresetId | null {
+  const role = matchGrantRole({ permissions }, GRANT_PRESETS);
+  if (!role) return null;
+  const p = posture ?? null;
+  return (
+    AGENT_ACCESS_PRESETS.find((x) => x.roleId === role.id && x.posture === p)
+      ?.id ?? null
+  );
 }

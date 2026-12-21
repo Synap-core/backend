@@ -4,7 +4,10 @@
  * more keeps the rows; a change of filters draws no old rows), each row is
  * one door to the document's page, the page asks `documents.list` with the
  * filters of its address as an infinite list with no placeholder, and the
- * default state holds ONE filled act, "New document".
+ * default state holds ONE filled act, "New document". The Pages preset of
+ * the same component asks for html alone, draws no Type chip and no act to
+ * make a blank page (nothing can edit one), and invites the person to ask
+ * their AI when it is empty.
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,7 +80,7 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 
 import { en as displayEn } from "../../display/_lib/copy";
-import { en } from "./copy";
+import { en, fr as frCatalog } from "./copy";
 import { en as hubEn } from "../../components/section-hub-copy";
 import { DocumentsPage } from "./documents-page";
 
@@ -92,7 +95,7 @@ const ROWS = [
   {
     id: DOC_B,
     title: "Launch deck",
-    type: "html",
+    type: "pdf",
     workspaceId: null,
     updatedAt: new Date("2026-12-15T10:00:00Z"),
   },
@@ -116,6 +119,7 @@ const failedFirst: Read = {
   data: undefined,
 };
 const draw = () => renderToStaticMarkup(<DocumentsPage />);
+const drawPages = () => renderToStaticMarkup(<DocumentsPage preset="pages" />);
 const count = (html: string, text: string) => html.split(text).length - 1;
 
 beforeEach(() => {
@@ -154,7 +158,7 @@ describe("DocumentsPage", () => {
     }
     // A failed read after a filter change is this list's first answer:
     // FAILED with Retry, never the previous filter's rows as "partial".
-    h.search = "type=html";
+    h.search = "type=file";
     h.list = failedFirst;
     const html = draw();
     expect(html).toContain(en["list.failed"]);
@@ -207,7 +211,7 @@ describe("DocumentsPage", () => {
   });
 
   it("offers Clear filters when the filters match nothing", () => {
-    h.search = "type=html";
+    h.search = "type=file";
     h.list = answered([]);
     const html = draw();
     expect(html).toContain(en["list.noMatch"]);
@@ -225,7 +229,9 @@ describe("DocumentsPage", () => {
     expect(html).not.toContain("Pod-wide");
     // The vocabulary's words for the formats.
     expect(html).toContain(">Text<");
-    expect(html).toContain(">HTML artifact<");
+    expect(html).toContain(">PDF<");
+    // HTML pages are the Pages list's, never named here.
+    expect(html).not.toContain(">HTML artifact<");
     expect(html).toContain(hubEn["page.documents"]);
   });
 
@@ -242,14 +248,31 @@ describe("DocumentsPage", () => {
   });
 
   it("asks the list with its count and the filters of its address", () => {
-    h.search = `space=${SPACE}&type=html`;
+    h.search = `space=${SPACE}&type=file`;
     draw();
     expect(h.asked.at(-1)).toEqual({
       limit: 25,
       withTotal: true,
       workspaceId: SPACE,
-      type: "html",
+      types: ["code", "pdf", "docx"],
     });
+  });
+
+  it("asks for everything but html when no type is chosen", () => {
+    draw();
+    expect(h.asked.at(-1)).toEqual({
+      limit: 25,
+      withTotal: true,
+      types: ["markdown", "text", "code", "pdf", "docx"],
+    });
+  });
+
+  it("offers Text and File on the Type chip, and no html option", () => {
+    const html = draw();
+    expect(html).toContain(
+      `aria-label="${en["filter.type"]}: ${en["filter.type.all"]}"`
+    );
+    expect(html).not.toContain(">HTML artifact<");
   });
 
   it("holds one filled act, New document, in every state", () => {
@@ -329,7 +352,9 @@ describe("DocumentsPage as a grid or a list", () => {
     // A card: title, the type's word, the space as its own door, when it changed.
     expect(html).toContain("Launch brief");
     expect(html).toContain(">Text<");
-    expect(html).toContain(">HTML artifact<");
+    expect(html).toContain(">PDF<");
+    // HTML pages are the Pages list's, never named here.
+    expect(html).not.toContain(">HTML artifact<");
     expect(count(html, `href="/open/workspace/${SPACE}"`)).toBe(1);
     expect(count(html, `href="/open/document/${DOC_A}"`)).toBe(1);
     expect(count(html, `href="/open/document/${DOC_B}"`)).toBe(1);
@@ -345,13 +370,13 @@ describe("DocumentsPage as a grid or a list", () => {
     expect(count(html, `href="/open/document/${DOC_A}"`)).toBe(1);
   });
 
-  it("holds the one switch in the sticky row, before the one filled act", () => {
+  it("holds the one switch in the one toolbar row (not a sticky band), before the one filled act", () => {
     for (const modes of [undefined, { display: "list" }]) {
       h.modes = modes;
       const html = draw();
       expect(count(html, `aria-label="${displayEn["layout.label"]}"`)).toBe(1);
       const at = (needle: string) => html.indexOf(needle);
-      expect(at(displayEn["layout.label"])).toBeGreaterThan(at("sticky"));
+      expect(html).not.toContain("sticky");
       expect(at(displayEn["layout.label"])).toBeLessThan(
         at(`>${en["new.label"]}<`)
       );
@@ -389,5 +414,95 @@ describe("DocumentsPage as a grid or a list", () => {
     const html = draw();
     expect(html).toContain(en["row.spaceFailed"]);
     expect(html).not.toContain(`href="/open/workspace/${SPACE}"`);
+  });
+});
+
+describe("Pages: the same list with the html preset", () => {
+  it("asks for html alone, with the address's space, and draws its own title and line", () => {
+    h.search = `space=${SPACE}&type=file`;
+    const html = drawPages();
+    expect(h.asked.at(-1)).toEqual({
+      limit: 25,
+      withTotal: true,
+      workspaceId: SPACE,
+      type: "html",
+    });
+    expect(html).toContain(">Pages<");
+    expect(html).toContain(en["pages.description"]);
+    expect(html).toContain(en["pages.search.label"]);
+  });
+
+  it("draws no Type chip and no act to make a blank page", () => {
+    for (const list of [answered(ROWS), answered([]), failedFirst]) {
+      h.list = list;
+      const html = drawPages();
+      // No Type chip ("Type: All types") and no Type column: every row is a
+      // page.
+      expect(html).not.toContain(`>${en["col.type"]}<`);
+      expect(html).not.toContain(
+        `aria-label="${en["filter.type"]}: ${en["filter.type.all"]}"`
+      );
+      expect(html).not.toContain(`>${en["new.label"]}<`);
+      expect(html).not.toContain(`>${en["list.emptyAct"]}<`);
+      expect(html).not.toContain("bg-primary");
+    }
+  });
+
+  it("invites the person to ask their AI when empty, in its own words", () => {
+    h.list = answered([]);
+    const html = drawPages();
+    expect(html).toContain(en["pages.list.empty"]);
+    expect(html).not.toContain(en["list.empty"]);
+  });
+
+  it("says a failed read is the Pages' words with Retry, never an empty list", () => {
+    h.list = failedFirst;
+    const html = drawPages();
+    expect(html).toContain(en["pages.list.failed"]);
+    expect(html).toContain('role="alert"');
+    expect(html).not.toContain(en["pages.list.empty"]);
+  });
+
+  it("opens each row on the document's page, the same door as Documents", () => {
+    h.list = answered([{ ...ROWS[1], type: "html" }]);
+    const html = drawPages();
+    expect(count(html, `href="/open/document/${DOC_B}"`)).toBe(1);
+    // The product word is Page: "HTML artifact" is jargon, drawn nowhere.
+    expect(html).not.toContain("HTML artifact");
+  });
+
+  it("wears its own page glyph, not the text document's, in the list and the grid", () => {
+    h.list = answered([{ ...ROWS[1], type: "html" }]);
+    for (const modes of [{ display: "list" }, undefined]) {
+      h.modes = modes;
+      const html = drawPages();
+      expect(html).toContain("lucide-presentation");
+      expect(html).not.toContain("lucide-file-text");
+      // Gallery: no type chip either.
+      expect(html).not.toContain(">HTML artifact<");
+    }
+    h.list = answered(ROWS);
+    h.modes = { display: "list" };
+    expect(draw()).toContain("lucide-file-text");
+  });
+
+  it("has a French word for every Pages key", () => {
+    for (const key of Object.keys(en).filter((k) => k.startsWith("pages."))) {
+      expect(frCatalog[key as keyof typeof frCatalog], key).toBeTruthy();
+    }
+  });
+});
+
+describe("one frame for the collection pages (founder's pod, 20 Dec 2026)", () => {
+  it("Documents and Pages share the wide column, a flat list and no repeated heading", () => {
+    for (const html of [draw(), drawPages()]) {
+      expect(html).toContain("max-w-[1480px]");
+      expect(html).not.toContain("max-w-[1100px]");
+      // The H1 names the list: no second heading ("Documents 99+") under it.
+      expect(html).not.toContain("<h3");
+      expect(html).not.toContain("sticky");
+      // A flat section (a plain <section>), not a card inside the page.
+      expect(html).toMatch(/<section aria-label="(Documents|Pages)"/);
+    }
   });
 });

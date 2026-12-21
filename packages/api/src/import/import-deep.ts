@@ -459,6 +459,34 @@ export const variantTitleKey = (s: unknown): string => {
 };
 
 /** Spread home fields onto a create_entity op (omit keys when unset). */
+/**
+ * Give the note made for `srcRef` the description of a record that only
+ * restated it (`extracted-records.ts` rule 6, finding e05f534c). A fold never
+ * loses text: when the note already has a description (another stand-in's),
+ * this one is added after it, once, never cut. The note's body is its file's
+ * text and is never touched. Mutates `operations`.
+ */
+export function describeSourceNote(
+  operations: CompositeProposalOperation[],
+  srcRef: string,
+  description: string
+): void {
+  const note = operations.find(
+    (op) => op.op === "create_entity" && op.ref === srcRef
+  );
+  if (!note || note.op !== "create_entity") return;
+  const added = description.trim();
+  if (!added) return;
+  const own =
+    typeof note.description === "string" ? note.description.trim() : "";
+  if (!own) {
+    note.description = added;
+    return;
+  }
+  if (own.includes(added)) return;
+  note.description = `${own}\n\n${added}`;
+}
+
 function applyHomeFields(
   op: CompositeCreateEntityOp,
   home: ItemHome
@@ -715,6 +743,7 @@ export async function deepStructureImportItems(
     "section-copy": 0,
     "no-own-content": 0,
     "over-note-cap": 0,
+    "restates-note": 0,
   };
   let sectionCopiesRemoved = 0;
   const kindCorrected: Record<string, number> = {};
@@ -839,6 +868,9 @@ export async function deepStructureImportItems(
       res.entities.map((e) => [e.tempId, e.profileSlug] as const)
     );
     const linksByTempId = new Map<string, number>();
+    // Links that point TO a record from another of the note (rule 6: a
+    // stand-in for the note has its facts hanging off it).
+    const inboundByTempId = new Map<string, number>();
     const personLinked = new Set<string>();
     for (const rel of res.relations ?? []) {
       const a = rel.sourceTempId;
@@ -847,6 +879,7 @@ export async function deepStructureImportItems(
         continue;
       linksByTempId.set(a, (linksByTempId.get(a) ?? 0) + 1);
       linksByTempId.set(b, (linksByTempId.get(b) ?? 0) + 1);
+      inboundByTempId.set(b, (inboundByTempId.get(b) ?? 0) + 1);
       if (!GENERIC_LINK_TYPES.has(rel.relationType || "")) {
         if (modelSlugByTempId.get(a) === "person") personLinked.add(b);
         if (modelSlugByTempId.get(b) === "person") personLinked.add(a);
@@ -887,6 +920,13 @@ export async function deepStructureImportItems(
           ...(opts.kindShapes ? { kinds: opts.kindShapes } : {}),
           linkedToRecord: (linksByTempId.get(e.tempId) ?? 0) > 0,
           linkedToPerson: personLinked.has(e.tempId),
+          // Rule 6 needs the note it restates: only a note made here.
+          ...(srcRef
+            ? {
+                linkedFromRecords: inboundByTempId.get(e.tempId) ?? 0,
+                sourceTitle: items[i].title,
+              }
+            : {}),
         }
       );
       return { e, rawTitle, titleIsBody, title, verdict };
@@ -913,6 +953,14 @@ export async function deepStructureImportItems(
         ]++;
         // Its links (the model's relations) land on its source note.
         if (srcRef) localToRef.set(e.tempId, srcRef);
+        // A stand-in for the note (rule 6): its own description goes to the
+        // note, added to any it has (finding e05f534c).
+        if (
+          verdict.dropReason === "restates-note" &&
+          srcRef &&
+          verdict.description
+        )
+          describeSourceNote(operations, srcRef, verdict.description);
         continue;
       }
       if (verdict.copiedSection) sectionCopiesRemoved++;

@@ -925,10 +925,12 @@ async function runStartupHooksInner(): Promise<void> {
   }
 
   // THE AI PRESET'S INSIDE CLASS (founder, 17 Dec 2026; finding af8320f0):
-  // agents and keys still carrying the untouched previous preset move to the
-  // new one, so a connected AI's key stops refusing what the pod's mode
-  // applies. A list or key a person narrowed never matches, so never widens.
-  // Idempotent without a marker; non-fatal.
+  // an AGENT whose capabilities still equal an untouched earlier preset moves
+  // to the new one, and its keys only together with them (never a person's
+  // or an app's key), so a connected AI's key stops refusing what the pod's
+  // mode applies. A list or key a person narrowed never matches, so never
+  // widens; an agent the one-limit fold holds (below) never moves. Idempotent
+  // without a marker; non-fatal.
   try {
     const { upgradeUntouchedAiPreset } = await import("@synap/api");
     const moved = await upgradeUntouchedAiPreset();
@@ -1019,6 +1021,58 @@ async function runStartupHooksInner(): Promise<void> {
     logger.warn(
       { err },
       "Failed to backfill the managed pod's Synap AI default reach on startup (non-fatal)"
+    );
+  }
+
+  // ONE LIMIT PER AI (founder decision 5, 19 Dec 2026): from this stamp on,
+  // an agent's rung-1 limit is its key grant, not `agent_metadata.capabilities`.
+  // ONCE per pod, after the preset upgrade (an agent's key moves only with
+  // its capabilities, so the two copies agree) AND after the managed-pod Synap AI backfill above, so the keys
+  // that backfill mints are judged here with the rest. Rewrites no key and no
+  // capability: an agent whose key reaches a write its capabilities refuse
+  // stays on them (listed in the stamp). An agent with no granted key yet is
+  // judged at its first one (`readAgentLimit`). Until it stamps, rung 1 reads
+  // capabilities as before. Non-fatal; retried.
+  try {
+    const { foldAgentLimitsIntoGrants } = await import("@synap/database");
+    const fold = await foldAgentLimitsIntoGrants(db);
+    if (!fold.skipped) {
+      logger.info(
+        {
+          folded: fold.folded,
+          heldByCapabilities: fold.heldByCapabilities.length,
+        },
+        "Folded each AI's limit into its key grant"
+      );
+      if (fold.heldByCapabilities.length > 0)
+        logger.warn(
+          { agents: fold.heldByCapabilities },
+          "Agents whose key grant reaches writes their capabilities refuse stay limited by their capabilities until a person sets their access"
+        );
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to fold agent limits into key grants (non-fatal; rung 1 keeps reading capabilities; retried at the next boot)"
+    );
+  }
+
+  // The pod OWNER's Synap AI starts on the default reach (Normal) when it never held a grant: a claim whose grant
+  // failed, or an owner seeded before this. A grant ever held (even revoked) is never given back. Never throws.
+  try {
+    const { grantPodOwnerSynapAiReachIfNeverSet } = await import("@synap/api");
+    const result = await grantPodOwnerSynapAiReachIfNeverSet();
+    if ("error" in result)
+      logger.warn(
+        result,
+        "The pod owner's Synap AI default reach was not given on startup (non-fatal)"
+      );
+    else if ("result" in result && result.result === "granted")
+      logger.info(result, "The pod owner's Synap AI default reach given");
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to give the pod owner's Synap AI default reach on startup (non-fatal)"
     );
   }
 

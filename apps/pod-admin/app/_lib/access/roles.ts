@@ -23,6 +23,7 @@
 import {
   ACCESS_AREAS,
   AI_READ_PROPOSE_ROLE_ID,
+  AI_READ_SUGGEST_ROLE_ID,
   GRANT_PRESETS,
   MEMBER_ROLES,
   areaLevelsOfPermissions,
@@ -45,12 +46,13 @@ import type { en } from "./roles-copy";
 
 export type RolesT = TFunction<typeof en>;
 
-/** The role every new agent starts with, called Standard. */
+/** The role every new agent starts with, called Normal (Standard until 19 Dec 2026). */
 export const STANDARD_ROLE_ID = AI_READ_PROPOSE_ROLE_ID;
 
-/** The built-in roles, in the order a person meets them: Standard first. */
+/** The built-in roles, in the order a person meets them: Normal first. */
 const BUILT_IN_ORDER: readonly string[] = [
   STANDARD_ROLE_ID,
+  AI_READ_SUGGEST_ROLE_ID,
   "read-only-site",
   "full-access",
 ];
@@ -83,7 +85,11 @@ export function roleName(
   return role.name;
 }
 
-type PresetId = "agent-read-propose" | "read-only-site" | "full-access";
+type PresetId =
+  | "agent-read-propose"
+  | "agent-read-suggest"
+  | "read-only-site"
+  | "full-access";
 
 /** What a role allows, area by area (None · See · Change · Full). */
 export function roleLevels(

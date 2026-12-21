@@ -47,15 +47,17 @@ const stored = (over: Partial<GrantRole> & { id: string }): GrantRole => ({
 });
 
 describe("the built-in roles", () => {
-  it("lead with Standard, the role every new agent starts with, under its product name", () => {
+  it("lead with Normal, the role every new agent starts with, under its product name", () => {
     const roles = builtInRoles();
     expect(roles.map((r) => r.id)).toEqual([
       AI_READ_PROPOSE_ROLE_ID,
+      "agent-read-suggest",
       "read-only-site",
       "full-access",
     ]);
     expect(roles.map((r) => roleName(t, r))).toEqual([
-      "Standard",
+      "Normal",
+      "Read & suggest",
       "Read-only site",
       "Full access",
     ]);
@@ -207,9 +209,7 @@ describe("who holds a role", () => {
 
   it("names a built-in role plainly (a value match is how it is held); Same access as only for a custom one", () => {
     const standard = roles.find((r) => r.id === AI_READ_PROPOSE_ROLE_ID)!;
-    expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe(
-      "Standard"
-    );
+    expect(heldRoleLabel(t, roleOfAgent(READ, "a1")!, standard)).toBe("Normal");
     const writer = roles.find((r) => r.id === "r1")!;
     // Made from it: its name.
     expect(heldRoleLabel(t, roleOfAgent(READ, "a2")!, writer)).toBe(

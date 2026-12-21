@@ -8,7 +8,8 @@
  *
  * One door opens ONE list: the engines this viewer can reach now, each with
  * what happens to the audio (`voiceSetupView`; rule ui-composition §12).
- * Nothing is read until it opens. A provider option opens that provider's
+ * The pod's engines come with the status read the door already made; the
+ * catalog's tools are read when it opens. A provider option opens that provider's
  * page; an add option opens the existing add form, prefilled
  * (`AddProviderModal`); a computer tool opens its Marketplace page, where
  * it is installed or asked for, or, once it is on one of the viewer's
@@ -29,23 +30,34 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Cpu, Laptop, Mic, Plus, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { type DOMAttributes, useEffect, useRef, useState } from "react";
+import {
+  type DOMAttributes,
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleGate } from "../../(admin)/components/side-nav-role";
+import {
+  useMarketplaceModal,
+  type MarketplaceModalRequest,
+} from "../../(admin)/marketplace/_lib/marketplace-modal";
 import { AddProviderModal } from "../../(admin)/intelligence/_lib/add-provider-modal";
 import {
   StatusPill,
   type StatusKind,
 } from "../../(admin)/components/status-pill";
 import { ICON_TIP, returnFocus } from "./command-bar-model";
-import { VOICE_DOOR_QUERY_KEY } from "./voice-door";
+import { useVoiceDoor, VOICE_DOOR_QUERY_KEY } from "./voice-door";
 import {
   VOICE_SETUP_CATALOGS,
   type VoiceSetupCopyKey,
 } from "./voice-setup-copy";
 import {
+  enginesRead,
   SETUP_READ_TIMEOUT_MS,
   TRANSCRIBE_FIND,
   voiceSetupView,
@@ -55,6 +67,7 @@ import {
   type ToolMark,
   type TranscribingPreset,
   type VoiceSetupView,
+  TRANSCRIBE_INTENT,
 } from "./voice-setup-model";
 
 interface QueryLike<T> {
@@ -90,15 +103,17 @@ function useTimedOut(pending: boolean, attempt: number): boolean {
   return out && pending;
 }
 
-/** The engines this viewer can reach; read only while the list is open. */
+/**
+ * The engines this viewer can reach. The pod's engines come with the door's
+ * own status read (`useVoiceDoor`, asked again as the list opens so a tool
+ * installed since shows); the catalog's tools are read only while the list
+ * is open.
+ */
 function useVoiceSetup(open: boolean) {
   // What the viewer may open (`useConsoleGate`), not the console they are
   // shown: an owner with operations off keeps the provider pages and doors.
   const managesProviders = useConsoleGate() === "admin";
-  const providers = trpc.aiProviders.list.useQuery(undefined, {
-    enabled: open && managesProviders,
-    staleTime: 30_000,
-  });
+  const door = useVoiceDoor();
   const tools = trpc.knowledge.find.useQuery(
     {
       query: TRANSCRIBE_FIND.query,
@@ -107,32 +122,24 @@ function useVoiceSetup(open: boolean) {
     },
     { enabled: open, staleTime: 5 * 60_000, retry: 0 }
   );
-  // Where those tools already are: the find reads the catalog only. Asked
-  // again at every opening, so a tool installed since shows at once.
-  const installs = trpc.installations.list.useQuery(
-    {},
-    { enabled: open, staleTime: 0, retry: 0 }
-  );
   const [attempt, setAttempt] = useState(0);
+  const enginesPending = door.status.state === "loading";
   const timedOut = useTimedOut(
-    open &&
-      ((managesProviders && waiting(providers)) ||
-        waiting(tools) ||
-        waiting(installs)),
+    open && (enginesPending || waiting(tools)),
     attempt
   );
   return {
     view: voiceSetupView({
       managesProviders,
-      providers: readOf(providers, timedOut),
+      engines: enginesRead(door.status, timedOut),
       tools: readOf(tools, timedOut),
-      installs: readOf(installs, timedOut),
     }),
+    /** Ask the pod again as the list opens: a tool installed since shows at once. */
+    refresh: door.refetch,
     retry: () => {
       setAttempt((n) => n + 1);
-      if (managesProviders) void providers.refetch();
+      door.refetch();
       void tools.refetch();
-      void installs.refetch();
     },
   };
 }
@@ -177,7 +184,14 @@ export function VoiceSetupPopover({
   };
 
   const popover = (
-    <Popover placement="bottom-end" isOpen={open} onOpenChange={setOpen}>
+    <Popover
+      placement="bottom-end"
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (next) setup.refresh();
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger>
         {variant === "icon" ? (
           <Button
@@ -257,6 +271,23 @@ export function VoiceSetupPopover({
   );
 }
 
+/**
+ * The Marketplace in the modal where the page has one: the link stays what
+ * it is (new tab, copy address) and the plain click opens the modal, then
+ * reads the door again once a tool was added. Without the modal (the ⌘K
+ * cell sits outside it) the link goes to the Marketplace page.
+ */
+function useShowInModal(onLeave: () => void) {
+  const market = useMarketplaceModal();
+  return (e: ReactMouseEvent, request: MarketplaceModalRequest) => {
+    if (!market || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)
+      return;
+    e.preventDefault();
+    onLeave();
+    market.open({ ...request, invalidate: [VOICE_DOOR_QUERY_KEY] });
+  };
+}
+
 function SetupList({
   titleProps,
   view,
@@ -274,6 +305,7 @@ function SetupList({
   const t = useT(VOICE_SETUP_CATALOGS);
   const words = t as (key: string, vars?: Record<string, string>) => string;
   const say = (w: SetupWords) => words(w.key, w.vars);
+  const showInModal = useShowInModal(onLeave);
   return (
     <div className="flex flex-col gap-3" data-voice-setup={view.state}>
       <div className="flex flex-col gap-0.5 px-1">
@@ -309,6 +341,9 @@ function SetupList({
             size="sm"
             radius="md"
             variant="flat"
+            onClick={(e: ReactMouseEvent) =>
+              showInModal(e, { filter: { intent: TRANSCRIBE_INTENT } })
+            }
             onPress={onLeave}
           >
             {t("setup.noneDoor")}
@@ -357,6 +392,7 @@ function OptionDoor({
   onLeave: () => void;
 }) {
   const Icon = ENGINE_ICON[option.engine];
+  const showInModal = useShowInModal(onLeave);
   const className =
     "flex w-full items-start gap-3 rounded-medium px-2 py-2.5 text-left transition-colors hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
   const body = (
@@ -409,7 +445,9 @@ function OptionDoor({
       href={action.href}
       data-voice-setup-option={option.id}
       className={className}
-      onClick={onLeave}
+      onClick={(e) =>
+        action.market ? showInModal(e, { entry: action.market }) : onLeave()
+      }
     >
       {body}
     </Link>

@@ -975,6 +975,15 @@ export interface RecordInboundMessageArgs {
    */
   senderKeyId?: string;
   /**
+   * Who wrote the message, as the provider names them (a mail's From): stored
+   * as `metadata.sender` (`name`, `externalId` = the address, `externalSource`
+   * = the provider, `synapUserId` null) so a surface names the sender, never
+   * the row's owner (`externalSpeakerName`, `@synap-core/types/activity`;
+   * finding ecfa9a1e). A keyed sender lookup (`senderExternalId` +
+   * `senderKeyId`) wins over it.
+   */
+  from?: { name?: string | null; address: string };
+  /**
    * The native message id from the external provider (e.g. Discord snowflake,
    * Unipile message id). Stored as `messages.external_message_id`: one row per
    * provider message per channel (`messages_channel_ext_msg_uniq`), so the
@@ -1171,6 +1180,104 @@ async function externalMessageFactData(
   };
 }
 
+/** The `messages.hash` of an inbound delivery: sha256(provider:seed). */
+export function inboundDeliveryHash(provider: string, seed: string): string {
+  return createHash("sha256").update(`${provider}:${seed}`).digest("hex");
+}
+
+/** `metadata.sender` for a provider-named writer (`RecordInboundMessageArgs.from`). */
+export function fromSenderMetadata(
+  from: RecordInboundMessageArgs["from"],
+  provider: string
+): Record<string, unknown> | undefined {
+  const address = from?.address?.trim();
+  if (!address) return undefined;
+  return {
+    name: from?.name?.trim() || address,
+    externalId: address,
+    externalSource: provider,
+    synapUserId: null,
+  };
+}
+
+/** What a sync's earlier write of a message holds, as `refreshSyncedMessage` compares it. */
+export interface StoredSyncedMessage {
+  id: string;
+  /** Its `messages.hash`: whose write it is (`inboundDeliveryHash`). */
+  hash: string | null;
+  content: string;
+  /** Its `metadata.sender`, or null. */
+  sender: Record<string, unknown> | null;
+}
+
+/**
+ * Bring a message an earlier sync stored up to what the provider now says:
+ * its text and its sender (`metadata.sender`), when either differs. The
+ * re-read of a source ("Bring in again from…") repairs history this way:
+ * messages stored before the sync kept their sender, or before the mail text
+ * rule read an HTML mail's text, are matched by their provider id and
+ * corrected in place (finding ecfa9a1e). Never a second row, never a fact (a
+ * correction, not news); the search index is refreshed when the text
+ * changed. A sender a keyed lookup linked to a pod user is kept.
+ *
+ * Only the row this same delivery wrote is touched (its `hash` is
+ * `inboundDeliveryHash(provider, idempotencySeed)`): a message the pod sent
+ * and the provider echoed back keeps the words the person wrote. Returns true
+ * when the row was written.
+ */
+export async function refreshSyncedMessage(args: {
+  stored: StoredSyncedMessage;
+  provider: string;
+  /** The seed the sync records this message with (`RecordInboundMessageArgs.idempotencySeed`). */
+  idempotencySeed: string;
+  text: string;
+  from?: RecordInboundMessageArgs["from"];
+}): Promise<boolean> {
+  const { stored } = args;
+  if (
+    stored.hash !== inboundDeliveryHash(args.provider, args.idempotencySeed)
+  ) {
+    return false;
+  }
+  const sender = fromSenderMetadata(args.from, args.provider);
+  const senderChanged =
+    !!sender &&
+    !stored.sender?.synapUserId &&
+    (stored.sender?.name !== sender.name ||
+      stored.sender?.externalId !== sender.externalId);
+  const textChanged = stored.content !== args.text;
+  if (!senderChanged && !textChanged) return false;
+  await db
+    .update(messages)
+    .set({
+      ...(textChanged ? { content: args.text } : {}),
+      // Only the `sender` key: a sibling key stamped meanwhile (a pin, a
+      // reaction) is kept.
+      ...(senderChanged
+        ? {
+            metadata: drizzleSql`COALESCE(${messages.metadata}, '{}'::jsonb) || jsonb_build_object('sender', ${JSON.stringify(sender)}::jsonb)`,
+          }
+        : {}),
+    })
+    .where(and(eq(messages.id, stored.id), isNull(messages.deletedAt)));
+  if (textChanged) {
+    try {
+      await getBoss().send("search-index", {
+        collection: "messages",
+        operation: "upsert",
+        documentId: stored.id,
+        timestamp: Date.now(),
+      });
+    } catch (err) {
+      logger.warn(
+        { err, messageId: stored.id },
+        "search-index enqueue failed (non-fatal)"
+      );
+    }
+  }
+  return true;
+}
+
 /**
  * Resolve-or-create the EXTERNAL channel, dedup-insert the message with its
  * direction, and owe `external_message.received` (inbound; with `isReply`,
@@ -1234,9 +1341,7 @@ export async function recordInboundMessage(
   // messages.hash; global UNIQUE (0218) makes the insert below race-safe for
   // both domains (tamper hashes include UUID id so they never collide with
   // intentional inbound seeds in practice).
-  const inboundHash = createHash("sha256")
-    .update(`${args.provider}:${args.idempotencySeed}`)
-    .digest("hex");
+  const inboundHash = inboundDeliveryHash(args.provider, args.idempotencySeed);
 
   // Resolve sender attribution (best-effort — never blocks recording).
   let senderMetadata: Record<string, unknown> | undefined;
@@ -1259,6 +1364,8 @@ export async function recordInboundMessage(
       );
     }
   }
+
+  senderMetadata ??= fromSenderMetadata(args.from, args.provider);
 
   // RFC reply-threading headers (carry-and-store; see RecordInboundMessageArgs).
   const rfcHeaders =

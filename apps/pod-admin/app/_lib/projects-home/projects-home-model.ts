@@ -36,10 +36,6 @@ export const POD_HEALTH_ANCHOR = "pod-health";
 /** Rows of "Needs you" and of "Agents at work" (mockup: 3 each). */
 export const HOME_REQUESTS_CAP = 3;
 export const HOME_AGENTS_CAP = 3;
-/** Rows under the pill before "Show all results". */
-export const PILL_RESULTS_CAP = 6;
-/** The same, once the routes (Start work, Keep) follow the found rows. */
-export const PILL_RESULTS_CAP_WITH_ROUTES = 4;
 
 // ─── A section's read ───────────────────────────────────────────────────────
 

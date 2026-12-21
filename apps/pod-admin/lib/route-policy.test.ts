@@ -145,6 +145,8 @@ describe("member console", () => {
     "/marketplace",
     // Data › Documents: the member's own floor (founder, plan v4 D5).
     "/documents",
+    // Data › Pages: the same floored door with an html preset.
+    "/pages",
     // One catalog package's page: a member's install there is a request.
     "/marketplace/linear",
     "/marketplace/crm-pack",
@@ -183,6 +185,10 @@ describe("member console", () => {
     "/marketplace/linear/x",
     "/marketplacex",
     "/display",
+    // The old Display's two parts stay admin (pod admin reads).
+    "/views",
+    "/building-blocks",
+    "/building-blocks/cells",
     "/data",
     "/kinds",
     "/entities",

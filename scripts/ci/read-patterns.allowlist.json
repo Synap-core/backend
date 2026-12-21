@@ -61,37 +61,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/api/src/services/focus-sessions/provide-secret-grant.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); resolveAskingAgent",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/focus-sessions/session-interactions.ts": {
-        "count": 2,
-        "reason": "cheap on the founder's pod, kept; triggered, readSessionInteractions updated; 1 of 2 sites not seen",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 127,
-          "meanMs": 141.4,
-          "totalS": 18.0,
-          "sharePct": 0.006
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/focus-sessions/session-usage.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); aggregateCapabilityRuns eventRows",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
       "packages/api/src/services/lifecycle/status-groups.ts": {
         "count": 1,
         "reason": "cheap on the founder's pod, kept; thingsInColumns lastMove; same statements as the key-cast entry of this file (lastMove subquery + join); cheap",

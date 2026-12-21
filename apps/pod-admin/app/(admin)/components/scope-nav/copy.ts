@@ -2,7 +2,7 @@
  * The words of a space's or a project's own sidebar (plan c3968cb8 §4), as
  * catalogs (`@synap-core/types/i18n`): English is the source and the type.
  * Kind names are NOT here: they come from the vocabulary door through
- * `spaceNav`; Display, Data, Engine and their pages are the pod sidebar's
+ * `spaceNav`; Views, Building blocks, Data, Engine and their pages are the pod sidebar's
  * own words (`components/copy.ts`, `nav.section.*`, `nav.page.*`). DRAFT
  * French ("vous"), awaiting the founder's review.
  */

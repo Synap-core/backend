@@ -56,6 +56,10 @@ export async function recordObservationFromAutomation(
     data: obs.data,
     userId: input.ownerId,
     ...(actorAgentUserId ? { agentUserId: actorAgentUserId } : {}),
+    // A human-owned automation proves nothing about what it was told: its
+    // step has neither a key's grant nor an acting agent. An agent-owned one
+    // acts as that agent (`keyed`).
+    trust: actorAgentUserId ? "keyed" : "asserted",
     workspaceId: input.workspaceId,
     ...(obs.occurredAt ? { occurredAt: obs.occurredAt } : {}),
     automationContext: input.automationContext,

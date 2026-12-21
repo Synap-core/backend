@@ -10,14 +10,15 @@
  *    roster row, named by a generated address, is lifted out);
  *  - its page reads and changes ITS KEY's grant (decision 9bd40dfc: a turn
  *    reads under that one grant), never the agent's limits;
- *  - Change opens the key editor on that same key (saved through
- *    `apiKeys.setGrants`, the one writer);
+ *  - Change opens the ONE access chooser on that same key (saved through
+ *    `apiKeys.setGrants`, the one writer, and its posture), never the
+ *    kind-by-kind grid;
  *  - the editor offers a row for EVERY family of the grant catalog (derived
  *    from `GRANT_SUBJECT_CATALOG`, itself pinned to the access layer's read
  *    subjects by the api tripwire `grant-catalog-coverage`), and the space
  *    limit.
- * NOT covered: a click (no DOM here); the save itself is `KeyPermissionsModal`
- * (`key-edit-model.test.ts` pins what it sends).
+ * NOT covered: a click (no DOM here); the chooser's clicks and what it
+ * sends are `_lib/access/agent-access-chooser.dom.test.tsx`.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -29,6 +30,8 @@ const h = vi.hoisted(() => ({
   reads: [] as Array<{ path: string; input: unknown }>,
   /** The props the key editor was opened with. */
   editor: [] as Array<Record<string, unknown>>,
+  /** The props the access chooser was opened with. */
+  chooser: [] as Array<Record<string, unknown>>,
   /** Open the Synap AI editor on render (no click in node). */
   choosing: false,
   /** The agent page's `?tab=` (Runs on when empty). */
@@ -82,6 +85,26 @@ vi.mock("../../keys/_lib/key-permissions-modal", () => ({
     return <div data-testid="key-editor">{String(props.keyId)}</div>;
   },
 }));
+// The chooser's dialog is a modal (it draws nothing in node): record what it
+// was given; its inline form (the connect step) renders for real.
+vi.mock("../../../_lib/access/agent-access-chooser", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../_lib/access/agent-access-chooser")
+    >();
+  return {
+    AgentAccessChooser: (
+      props: Parameters<typeof actual.AgentAccessChooser>[0]
+    ) => {
+      h.chooser.push(props as unknown as Record<string, unknown>);
+      return props.variant === "inline" ? (
+        <actual.AgentAccessChooser {...props} />
+      ) : props.isOpen ? (
+        <div data-testid="access-chooser">{String(props.keyId)}</div>
+      ) : null;
+    },
+  };
+});
 // `SynapAiAccess` opens its editor from a click; in node, open it on render.
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
@@ -114,6 +137,7 @@ const ADDRESS = "agent-orchestrator-11111111@synap.agent";
 function answer() {
   h.reads.length = 0;
   h.editor.length = 0;
+  h.chooser.length = 0;
   h.choosing = false;
   h.tab = "";
   h.answers.clear();
@@ -201,7 +225,7 @@ describe("Agents: the person's Synap AI comes first, as Synap AI", () => {
       ],
     });
     const page = text(renderToStaticMarkup(<AgentsPage />));
-    expect(page).toContain("Standard");
+    expect(page).toContain("Normal");
     expect(page).not.toContain("Same access as");
     // No per-row access read any more: one roles read answers every row.
     expect(holdersRead()).toEqual([]);
@@ -239,17 +263,21 @@ describe("/agents/[id] for Synap AI: what it may do is its key's grant", () => {
     }
   });
 
-  it("Change opens the key editor on THAT key (saved through apiKeys.setGrants)", () => {
+  it("Change opens the one access chooser on THAT key and its agent, never the grid", () => {
     answer();
     h.choosing = true;
     const html = renderToStaticMarkup(<SynapAiAccess keyId={KEY} />);
-    expect(html).toContain('data-testid="key-editor"');
-    expect(h.editor).toHaveLength(1);
-    expect(h.editor[0]).toMatchObject({
+    expect(html).toContain('data-testid="access-chooser"');
+    expect(html).not.toContain('data-testid="key-editor"');
+    expect(h.editor).toHaveLength(0);
+    expect(h.chooser.at(-1)).toMatchObject({
       keyId: KEY,
-      keyName: "Synap AI",
-      confinedSpaceId: null,
+      agentUserId: h.id,
+      name: "Synap AI",
+      isOpen: true,
     });
+    // Never offered Full access: an AI is no person's own key.
+    expect(h.chooser.at(-1)!.personKey).toBeFalsy();
   });
 });
 
@@ -408,9 +436,9 @@ describe("Agents: grouped by how they run", () => {
   });
 });
 
-// A person's Synap AI with no role yet (access unset, synap-ai-ceiling.ts):
-// the role picker with the AI default chosen, then Connect; the raw editor
-// one step away, under Customise.
+// A person's Synap AI with no access yet (unset, synap-ai-ceiling.ts): the
+// one access chooser, inline, with Normal chosen, then Connect; the grid one
+// step away, under Customise.
 describe("/agents/[id]: connecting the person's Synap AI", () => {
   const unset = () => {
     answer();
@@ -421,27 +449,37 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
       agentUserId: h.id,
       grants: [],
     });
+    h.answers.set("agentUsers.governance", { postures: { pod: null } });
+    h.answers.set("governanceRules.podMode", { mode: "optimistic" });
     h.tab = "may";
     return renderToStaticMarkup(<AgentPage />);
   };
 
-  it("offers the roles with the AI default pre-selected, Connect and Customise", () => {
+  it("offers the presets with Normal pre-selected, Connect and Customise", () => {
     const html = unset();
     const page = text(html);
-    expect(page).toContain("Choose its role");
-    expect(page).toContain("Default for AI");
+    expect(page).toContain("Choose what it may do");
+    expect(page).toContain("Recommended");
     // The ONE checked choice is the AI default (never the first listed).
-    const checked = [
-      ...html.matchAll(
-        /role="radio" aria-checked="true"[^>]*>((?:(?!<\/button>)[\s\S])*)<\/button>/g
-      ),
-    ].map((m) => text(m[1]!));
+    const radios = [...html.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map(
+      (m) => m[0]
+    );
+    expect(radios.map((r) => /value="([^"]+)"/.exec(r)?.[1])).toEqual([
+      "normal",
+      "ask-first",
+      "read-suggest",
+    ]);
+    const checked = radios.filter((r) => /\schecked(=|\s|>|\/)/.test(r));
     expect(checked).toHaveLength(1);
-    expect(checked[0]).toContain("Standard");
-    // Permissions' name for the preset, never its system name.
+    expect(checked[0]).toContain('value="normal"');
+    expect(page).toContain("Normal");
+    expect(page).toContain("Ask first");
+    expect(page).toContain("Read & suggest");
+    // Its product name, never the preset's old system name.
     expect(page).not.toContain("AI — read & propose");
-    expect(page).toContain("Read-only site");
     expect(page).not.toContain("Full access");
+    // The grid never shows by default.
+    expect(html).not.toContain('data-testid="key-editor"');
     expect(page).toMatch(/\bConnect\b/);
     expect(page).toContain("Customise");
     // Nothing to know or show yet: only Runs on and May do.
@@ -456,7 +494,7 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     answer();
     h.tab = "may";
     const page = text(renderToStaticMarkup(<AgentPage />));
-    expect(page).not.toContain("Choose its role");
+    expect(page).not.toContain("Choose what it may do");
   });
 
   it("an ordinary agent never gets the picker (empty limits are full access, never unset)", () => {
@@ -465,7 +503,7 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     h.tab = "may";
     try {
       const page = text(renderToStaticMarkup(<AgentPage />));
-      expect(page).not.toContain("Choose its role");
+      expect(page).not.toContain("Choose what it may do");
       expect(page).not.toContain("Not connected");
     } finally {
       h.id = "11111111-1111-4111-8111-111111111111";
@@ -653,11 +691,11 @@ describe("Agents: each row's role is the pod's answer, as a door", () => {
 
   // UX review r3 (13 Dec 2026, W3 d1fe3388): a built-in role held by value
   // reads as its plain name, as Permissions calls it.
-  it("the same access as the AI preset reads Standard, opening Standard's page", () => {
+  it("the same access as the AI preset reads Normal, opening Normal's page", () => {
     const html = holders([
       { roleId: AI_READ_PROPOSE_ROLE_ID, match: "value", ids: [OTHER] },
     ]);
-    expect(text(html)).toContain("Standard");
+    expect(text(html)).toContain("Normal");
     expect(text(html)).not.toContain("Same access as");
     expect(html).toContain(
       `href="/permissions/roles/${AI_READ_PROPOSE_ROLE_ID}"`
@@ -678,7 +716,7 @@ describe("Agents: each row's role is the pod's answer, as a door", () => {
     expect(text(holders([], "mine"))).not.toContain("Custom");
     answer();
     const page = text(renderToStaticMarkup(<AgentsPage />));
-    expect(page).not.toMatch(/\bCustom\b|\bStandard\b/);
+    expect(page).not.toMatch(/\bCustom\b|\bNormal\b/);
   });
 });
 
@@ -815,6 +853,8 @@ describe("Agents, review round 3", () => {
       agentUserId: h.id,
       grants: [],
     });
+    // The chooser reads how its writes land before it offers Connect.
+    h.answers.set("agentUsers.governance", { postures: { pod: null } });
     const html = renderToStaticMarkup(<AgentPage />);
     const head = text(html.slice(0, html.indexOf("</header>")));
     expect(head).not.toMatch(/\bConnect\b/);

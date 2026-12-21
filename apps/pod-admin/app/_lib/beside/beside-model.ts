@@ -146,6 +146,31 @@ export function withBeside(href: string, target: BesideTarget | null): string {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+/** The slice of a click the decision reads (a DOM or React event is one). */
+export interface DoorClick {
+  button: number;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  defaultPrevented: boolean;
+}
+
+/**
+ * Whether a click on a door may open its object beside instead of following
+ * the link: a plain primary click nobody handled yet. Pure.
+ */
+export function opensBesideOnClick(click: DoorClick): boolean {
+  return (
+    click.button === 0 &&
+    !click.metaKey &&
+    !click.ctrlKey &&
+    !click.shiftKey &&
+    !click.altKey &&
+    !click.defaultPrevented
+  );
+}
+
 // ─── The off switch ─────────────────────────────────────────────────
 
 const KEY_PREFIX = "pod-console.open-beside";

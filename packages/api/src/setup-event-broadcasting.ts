@@ -20,6 +20,7 @@ import { emitDomainEventToRealtime } from "./utils/domain-event-bridge.js";
 import { syncRealtimeHook } from "./utils/sync-realtime-hook.js";
 import { statusRealtimeHook } from "./services/status/status-realtime.js";
 import { registerFacetAttachEmitter } from "./routers/entities/helpers.js";
+import { registerChannelSearchIndex } from "./utils/channel-search-index-hook.js";
 import { publishEventToStream } from "./utils/event-stream-relay.js";
 
 const logger = createLogger({ module: "event-broadcasting" });
@@ -118,6 +119,9 @@ export function setupEventBroadcasting(
   // Hook 5: status events — each reader of a moved status, under statusOf's
   // floor (services/status/status-realtime.ts). Fire-and-forget.
   eventRepository.addEventHook(statusRealtimeHook);
+  // A channel write reaches the `channels` search index (the repository's
+  // own bus is hookless: utils/channel-search-index-hook.ts).
+  registerChannelSearchIndex(() => getBoss());
 
   logger.info(
     "Event broadcasting + domain bridge + materialization + sync real-time hooks registered"

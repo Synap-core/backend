@@ -308,6 +308,11 @@ beforeAll(async () => {
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
     [USER]
   );
+  // The goal s1 and s2 serve: the page's rows name it (finding 589b8778).
+  await q(
+    `insert into project_tracks (id, project_id, user_id, name) values ($1, $2, $3, 'Ship the import')`,
+    [T, P, USER]
+  );
   await session(S1, { projectId: P, trackId: T });
   await session(S2, { projectId: P, trackId: T, channelId: ROOM2, ago: 2 });
   await session(S3, { projectId: P });
@@ -403,6 +408,15 @@ describe("one population, nested scopes — the totals agree", () => {
       ).toHaveLength(p.blocking.total);
       expect(p.blocking.unreadable).toEqual([]);
       expect(p.blocking.truncated).toBe(false);
+    }
+  });
+
+  it("Blocking rows carry the goal their session serves, as the needs-you lens stamps it", async () => {
+    const p = await page({ sessionId: S1 });
+    const owed = p.blocking.rows.filter((r) => needsYouFoldOf(r) === null);
+    expect(owed.length).toBeGreaterThan(0);
+    for (const r of owed) {
+      expect(r.goal).toEqual({ id: T, name: "Ship the import" });
     }
   });
 

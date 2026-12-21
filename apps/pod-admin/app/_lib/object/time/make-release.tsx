@@ -38,6 +38,10 @@ export function releaseFailure(
   if (!error) return null;
   if (error.data?.code === "FORBIDDEN")
     return { headline: t("release.refused"), detail: error.message || null };
+  // The version is already a release (with another label): the pod's own
+  // sentence says which. Asking again can never succeed.
+  if (error.data?.code === "CONFLICT")
+    return { headline: t("release.conflict"), detail: error.message || null };
   return { headline: t("release.failed"), detail: null };
 }
 
@@ -49,6 +53,7 @@ export function MakeRelease({
   name,
   t,
   onMade,
+  onRead,
   size = "sm",
 }: {
   documentId: string;
@@ -61,6 +66,8 @@ export function MakeRelease({
   t: T;
   /** The release landed: the row it marked. */
   onMade?: (versionId: string) => void;
+  /** Read the release this version already is (offered on a conflict). */
+  onRead?: (versionId: string) => void;
   size?: "sm" | "md";
 }) {
   const [open, setOpen] = useState(false);
@@ -68,7 +75,9 @@ export function MakeRelease({
   const utils = trpc.useUtils();
   const promote = trpc.documents.versions.promote.useMutation();
   const failure = releaseFailure(promote.error, t);
-  const refused = promote.error?.data?.code === "FORBIDDEN";
+  const conflict = promote.error?.data?.code === "CONFLICT";
+  // A refusal and a conflict are the pod's answer: asking again changes nothing.
+  const refused = promote.error?.data?.code === "FORBIDDEN" || conflict;
 
   const close = () => {
     if (promote.isPending) return;
@@ -84,8 +93,12 @@ export function MakeRelease({
         onSuccess: (made) => {
           setOpen(false);
           setLabel("");
+          // The door returns the existing release when the version already is
+          // one (`newRelease: false`): say so, never "made".
           addToast({
-            title: t("release.made", { n: made.releaseNumber }),
+            title: t(made.newRelease ? "release.made" : "release.already", {
+              n: made.releaseNumber,
+            }),
             color: "default",
           });
           void utils.documents.versions.list.invalidate({ documentId });
@@ -127,14 +140,13 @@ export function MakeRelease({
             <p>{t("release.confirm.permanent")}</p>
           </div>
         }
-        // A refusal is the pod's answer: asking again changes nothing.
         confirmLabel={
           failure && !refused ? t("release.retry") : t("release.make")
         }
         confirmColor="primary"
         isPending={promote.isPending}
         isConfirmDisabled={refused}
-        cancelLabel={t("release.cancel")}
+        cancelLabel={conflict ? t("release.close") : t("release.cancel")}
       >
         <div className="flex flex-col gap-3">
           <Input
@@ -149,12 +161,29 @@ export function MakeRelease({
           {failure && (
             <div
               role="alert"
-              data-release-failure={refused ? "refused" : "failed"}
+              data-release-failure={
+                conflict ? "conflict" : refused ? "refused" : "failed"
+              }
               className="flex flex-col gap-1 text-[12.5px]"
             >
               <p className="font-medium text-foreground">{failure.headline}</p>
               {failure.detail && (
                 <p className="text-foreground/70">{failure.detail}</p>
+              )}
+              {conflict && onRead && (
+                <Button
+                  size="sm"
+                  variant="light"
+                  radius="full"
+                  className="self-start"
+                  data-release-read={versionId}
+                  onPress={() => {
+                    close();
+                    onRead(versionId);
+                  }}
+                >
+                  {t("release.read")}
+                </Button>
               )}
             </div>
           )}

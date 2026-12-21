@@ -15,13 +15,14 @@
  * Its row is read once the tile has been on screen, one read per tile (no
  * read returns several cell sources at once yet).
  *
- * Every state is its own words (code review U3): reading (a pulse), a failed
- * read ("Couldn't read this cell"), a cell made for a subject it is not
- * given here ("Nothing to show", `cellSubjectOf`: a card, a view, a
- * document; drawn bare it would only stop), a cell with no small preview (an
- * HTML page, an app's cell), and the caller's word when there is no cell to
- * draw (a built-in, Synap's default look). A failed read is never the
- * default.
+ * Every state is its own (code review U3): reading (a pulse), a failed read
+ * ("Couldn't read this cell"), the cell drawn small, and, when there is
+ * nothing to draw (a cell made for a subject it is not given here,
+ * `cellSubjectOf`; a cell with no small preview, an HTML page or an app's
+ * cell; no cell at all, a built-in or Synap's default look), NO tile: the
+ * card stays compact, its header already says what it is (founder, 20 Dec
+ * 2026: one empty-preview treatment, not three phrasings in 128px boxes). A
+ * failed read is never folded into that.
  *
  * The preview is a picture, never a control: the box is `inert` and hidden
  * from assistive tech (the tile's name is the door), so nothing in it can be
@@ -126,7 +127,6 @@ export function CellThumb({
   cellKey,
   Icon,
   color,
-  label,
   title,
 }: {
   /** The tile's id in its gallery's `ThumbFrames` order. */
@@ -136,8 +136,6 @@ export function CellThumb({
   Icon: LucideIcon;
   /** The item's type colour, on its mark. */
   color?: string;
-  /** The mark's word when there is no cell ("Synap default", "Built-in"). */
-  label: string;
   title: string;
 }) {
   const t = useT(CATALOGS);
@@ -179,9 +177,13 @@ export function CellThumb({
   const draws = isModule && !needsSubject;
   // Outside a gallery's budget a tile never runs a frame.
   const framed = near && !!budget?.framed.has(id);
+  // Nothing to draw: no tile, the card stays compact.
+  const compact =
+    cellKey === null ||
+    (!query.isError && (needsSubject || (query.data !== undefined && !draws)));
   let body: ReactNode;
-  if (cellKey === null) {
-    body = <IdentityMark Icon={Icon} color={color} label={label} />;
+  if (compact) {
+    body = null;
   } else if (query.isError) {
     body = (
       <IdentityMark Icon={Icon} color={color} label={t("preview.failed")} />
@@ -189,14 +191,6 @@ export function CellThumb({
   } else if (seen && query.isLoading) {
     body = (
       <div className="h-full w-full rounded-xl bg-foreground/[0.05] shimmer-pulse" />
-    );
-  } else if (needsSubject) {
-    body = (
-      <IdentityMark Icon={Icon} color={color} label={t("preview.nothing")} />
-    );
-  } else if (query.data !== undefined && !draws) {
-    body = (
-      <IdentityMark Icon={Icon} color={color} label={t("preview.notHere")} />
     );
   } else if (cellKey !== null && draws && framed) {
     body = (
@@ -213,7 +207,13 @@ export function CellThumb({
       ref={box}
       aria-hidden
       inert
-      className="relative h-32 overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]"
+      // Compact: `hidden` keeps the observed box (it reports off screen, so a
+      // tile with nothing to draw frees its frame) and takes no room.
+      className={
+        compact
+          ? "hidden"
+          : "relative h-32 overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]"
+      }
     >
       {body}
     </div>

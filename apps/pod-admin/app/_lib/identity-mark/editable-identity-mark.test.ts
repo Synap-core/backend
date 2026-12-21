@@ -53,6 +53,6 @@ describe("the picker as a placed control, and its absent words", () => {
     expect(en[old.title]).toMatch(/older/);
     expect(en[old.title]).not.toMatch(/plan/i);
     expect(fr[old.title]).toBeTruthy();
-    expect(mark).toContain('href="/display/renderers"');
+    expect(mark).toContain('href="/building-blocks/renderers"');
   });
 });

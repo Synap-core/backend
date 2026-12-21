@@ -196,6 +196,20 @@ export interface WaitFactDoor {
 
 let waitFactDoor: WaitFactDoor | null = null;
 
+/**
+ * THE DUE-TIME SCHEDULER (push plan step 7): called once for every Wait this
+ * door creates, so the Wait's date (`untilAt`) and its lapse (`lapsesAt`) each
+ * get their one job at their time. Wired at boot by @synap/jobs
+ * (`registerWaitsReactor`), in every process role: this package cannot import
+ * the queue. Best-effort: a throw is logged here, the sweeper is the net.
+ */
+export type WaitScheduler = (wait: WaitRecord, now: Date) => Promise<void>;
+let waitScheduler: WaitScheduler | null = null;
+
+export function registerWaitScheduler(next: WaitScheduler | null): void {
+  waitScheduler = next;
+}
+
 const logger = createLogger({ module: "waits-service" });
 
 /** The direct-append fallback is said once per process, never per change. */
@@ -347,7 +361,7 @@ export async function createWait(
   const subjectId = input.subjectId.trim();
   // `db.transaction` opens one; a caller's `tx.transaction` a savepoint (the
   // same call at run time; TS cannot call a union of two generic signatures).
-  return (db as Db).transaction(async (tx) => {
+  const result = await (db as Db).transaction(async (tx) => {
     // READ COMMITTED (the pod's default): each statement sees what committed
     // before it. A conflict whose winner ended before our read-back leaves
     // nothing to read: the next pass inserts. Bounded; only a pathological
@@ -410,6 +424,24 @@ export async function createWait(
       "createWait: the waiting Wait it conflicted with kept ending before it could be read; retry."
     );
   });
+  // Its dates are time-driven: one job each, at their time. The send goes on
+  // pg-boss's own connection, NOT in the caller's transaction (which may still
+  // be open here, `db` can be a caller's tx). That is safe both ways: a job
+  // whose Wait never committed finds no Wait and ends; a job due before the
+  // commit is lost to that no-op and the sweeper's tick (its look-ahead and its
+  // due read) queues and fires it. One already due is judged by its producer
+  // (a bound news wake), or the sweeper.
+  if (result.status === "created" && waitScheduler) {
+    try {
+      await waitScheduler(result.wait, now);
+    } catch (err) {
+      logger.warn(
+        { err, waitId: result.wait.id },
+        "wait due-time job not scheduled — the sweeper fires it"
+      );
+    }
+  }
+  return result;
 }
 
 /**
@@ -418,7 +450,7 @@ export async function createWait(
  * the row, that no second runner wins. Still `waiting`, and no claim still
  * running: `until_at` is null or has come (a `date:` Wait's own date has, once
  * due). The winner moves `until_at` to `until`: no other claim wins before it,
- * and the minute tick sends the Wait again then (a runner that died leaves it
+ * and the sweeper's tick sends the Wait again then (a runner that died leaves it
  * to the next). The Wait stays waiting; nothing ended, so no event.
  * `leased` = another runner holds it until `until`.
  */
@@ -460,7 +492,7 @@ export async function claimWait(
 /**
  * A waiting Wait is judged again from `until` (its effect said "not yet":
  * the AI judge still refused). Compare-and-set on `waiting` only: the runner
- * that holds the claim moves its own `until_at`. The minute tick (and the
+ * that holds the claim moves its own `until_at`. The sweeper's tick (and the
  * caller's delayed job) sends it then.
  */
 export async function deferWait(
@@ -478,8 +510,8 @@ export async function deferWait(
 
 /**
  * A claim that ran out on a Wait that waits on a FACT (not a `date:` ref) is
- * released: its `until_at` goes back to null, so the minute tick stops
- * sending it every minute and the fact (or the 10-minute safety net) sends
+ * released: its `until_at` goes back to null, so the sweeper's tick stops
+ * sending it every tick and the fact (or the 5-minute safety net) sends
  * it again. Compare-and-set on the very `until_at` read (`claimedUntil`) and
  * on `waiting`: a newer claim, or a Wait that ended, is left as it is. A
  * `date:` Wait keeps its due time.

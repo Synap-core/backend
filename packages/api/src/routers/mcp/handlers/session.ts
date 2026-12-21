@@ -2049,6 +2049,10 @@ export const sessionHandlers = {
       ...(args.retireOutput !== undefined
         ? { retireOutput: args.retireOutput }
         : {}),
+      // Why it withdraws (bounded again by the service); only beside one.
+      ...(args.retireOutput !== undefined && args.reason !== undefined
+        ? { retireReason: args.reason }
+        : {}),
       addAgentId: args.addAgentId,
       // The role the added agent wears (checked by the service).
       ...(args.role !== undefined ? { role: args.role } : {}),

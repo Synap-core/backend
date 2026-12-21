@@ -17,7 +17,11 @@ import { z } from "zod";
 import {
   and,
   drizzleSql,
+  GENERAL_SPACE_NAMES,
+  GENERAL_SPACE_TYPE,
+  GENERAL_SPACE_VISIBILITY,
   getDb,
+  inArray,
   isNull,
   podCpAuthHeaders,
   readControlPlaneLink,
@@ -100,6 +104,14 @@ export function isStartDue(input: {
   return false; // completed, dismissed
 }
 
+/**
+ * The spaces a person made or chose: not archived, not a system space, and not the
+ * plain General space every fresh pod is born with (`ensureGeneralSpace`: founder,
+ * 17 Dec 2026, "so a first save never fails"; it stays plain, 20 Dec). Counting it
+ * made a fresh pod read as "already has spaces", so onboarding never started.
+ * General is found by what `ensureGeneralSpace` inserts (`GENERAL_SPACE_NAMES`,
+ * type, pod-visible), not by a `systemSlug`: a system space is hidden elsewhere.
+ */
 export async function countNonSystemSpaces(): Promise<number> {
   const db = await getDb();
   const [row] = await db
@@ -109,7 +121,8 @@ export async function countNonSystemSpaces(): Promise<number> {
       and(
         isNull(workspaces.archivedAt),
         isNull(workspaces.systemSlug),
-        drizzleSql`${workspaces.settings}->>'systemSlug' is null`
+        drizzleSql`${workspaces.settings}->>'systemSlug' is null`,
+        drizzleSql`not coalesce(${inArray(workspaces.name, [...GENERAL_SPACE_NAMES])} and ${workspaces.workspaceType} = ${GENERAL_SPACE_TYPE} and ${workspaces.settings}->>'workspaceVisibility' = ${GENERAL_SPACE_VISIBILITY}, false)`
       )
     );
   return row?.n ?? 0;

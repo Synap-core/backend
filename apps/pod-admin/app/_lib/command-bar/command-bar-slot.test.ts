@@ -169,7 +169,7 @@ describe("the page the cell is told", () => {
       anchor: null,
     });
     expect(
-      commandBarContextOf("/display", new URLSearchParams(`scope=project:${W}`))
+      commandBarContextOf("/views", new URLSearchParams(`scope=project:${W}`))
     ).toEqual({ workspaceId: null, projectId: W, anchor: null });
     expect(commandBarContextOf("/open/entity/e-1", null)).toEqual({
       workspaceId: null,

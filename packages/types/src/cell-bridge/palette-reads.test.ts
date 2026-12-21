@@ -160,9 +160,10 @@ describe("intelligence.commands", () => {
 });
 
 describe("the pod-wide lens", () => {
-  it("only the find and the record search may be stamped pod-wide", () => {
+  it("only the find, the record search and the palette door may be stamped pod-wide", () => {
     expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
       "find.things",
+      "palette.search",
       "search.records",
     ]);
     expect(isCellBridgePodLensOp("search.records")).toBe(true);

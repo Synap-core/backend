@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The Looks section's reads, ONE hook for the sidebar's tree, the gallery
- * and the open look (the same inputs, so one cached answer each):
+ * The kinds' looks reads, ONE hook for In use's gallery and the "Use it for…"
+ * sheet (the same inputs, so one cached answer each):
  *
  *   • `profiles.list` — every kind the viewer can see (one row per slug);
  *   • `profiles.kindLooks` — per page of 50 kinds, all pages at once, the
@@ -14,8 +14,9 @@
  * Filters, all from the address: the search (the frame's box), where the
  * kind lives (the scope Display was opened in and the Space chip,
  * `useDisplayWhere`) and `?chosen=` (who chose its look).
- * Shaping in `kind-looks-model.ts`. The rows themselves, with no filter
- * (`useKindLookRows`), are also what the Display sidebar counts.
+ * Shaping in `kind-looks-model.ts`. The rows themselves, with no filter,
+ * are `useKindLookRows`. A kind's own page reads only its own kind
+ * (`use-kind-look-row.ts`).
  */
 import { useMemo } from "react";
 import { trpc } from "../../../../../lib/trpc";
@@ -43,19 +44,15 @@ function chosenOf(raw: string | null): ChosenBy | null {
 
 /**
  * Every kind's look, unfiltered: the kinds, their looks (all pages at once)
- * and the cells' names. The Looks list filters it; the sidebar counts it.
+ * and the cells' names. In use's gallery filters it.
  */
-export function useKindLookRows({
-  enabled = true,
-}: { enabled?: boolean } = {}) {
+export function useKindLookRows() {
   const t = kindLooksT();
   const profiles = trpc.profiles.list.useQuery(undefined, {
     staleTime: 60_000,
-    enabled,
   });
   const cells = trpc.widgetDefinitions.listMeta.useQuery(undefined, {
     staleTime: 60_000,
-    enabled,
   });
   const slugs = useMemo(
     () => [
@@ -71,7 +68,7 @@ export function useKindLookRows({
     slugPages(slugs).map((page) =>
       q.profiles.kindLooks(
         { profileSlugs: page, workspaceId: null },
-        { staleTime: 30_000, retry: false, enabled }
+        { staleTime: 30_000, retry: false }
       )
     )
   );
@@ -104,14 +101,13 @@ export function useKindLookRows({
   };
 }
 
-export function useKindLooks({ enabled = true }: { enabled?: boolean } = {}) {
+export function useKindLooks() {
   const search = useDisplaySearch();
   const { param } = useConsoleQuery();
   const { where, retry: retryWhere } = useDisplayWhere();
   const chosenBy = chosenOf(param(CHOSEN_PARAM));
-  const { rows, profiles, cells, anyPageFailed, retryPages } = useKindLookRows({
-    enabled,
-  });
+  const { rows, profiles, cells, anyPageFailed, retryPages } =
+    useKindLookRows();
   const needle = search.trim().toLowerCase();
   const shown = useMemo(
     () =>

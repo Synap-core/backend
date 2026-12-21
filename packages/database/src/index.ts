@@ -58,6 +58,7 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/skill-version-context.js";
 export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
 export * from "./utils/document-body-text.js";
@@ -138,6 +139,7 @@ export * from "./utils/backfill-governance-rules.js";
 export * from "./utils/floor-covered-actions.js";
 export * from "./utils/governance-rule-provenance.js";
 export * from "./utils/reversible-default.js";
+export * from "./utils/agent-limit.js";
 export * from "./utils/own-fresh-work.js";
 export * from "./utils/connection-governance.js";
 export * from "./utils/knowledge-contract.js";
@@ -423,6 +425,9 @@ export { findUserDefaultWorkspaceId } from "./utils/user-default-workspace.js";
 export {
   ensureGeneralSpace,
   generalSpaceName,
+  GENERAL_SPACE_NAMES,
+  GENERAL_SPACE_TYPE,
+  GENERAL_SPACE_VISIBILITY,
   podHasDomainSpace,
 } from "./utils/ensure-general-space.js";
 export {
@@ -546,8 +551,19 @@ export {
 export {
   claimObservationKey,
   settleObservationKey,
+  supersedeObservationKey,
+  findObservationCopy,
+  lockLegacyObservationKey,
+  findObservationCopyOfUser,
+  recordObservationCopy,
+  observationTrustRank,
+  OBSERVATION_TRUSTS,
   OBSERVATION_KEY_LEASE_SECONDS,
+  type ObservationClaimant,
   type ObservationKeyClaim,
+  type ObservationKeyHolder,
+  type ObservationPrincipal,
+  type ObservationTrust,
 } from "./services/observation-keys.js";
 export {
   LifecycleDefChangeError,
@@ -660,6 +676,7 @@ export {
   fireWait,
   lapseWait,
   registerWaitFactDoor,
+  registerWaitScheduler,
   settleWait,
   supersedeWait,
   waitRecordOf,
@@ -671,6 +688,7 @@ export {
   type WaitFact,
   type WaitFactDoor,
   type WaitFactTx,
+  type WaitScheduler,
   type WaitsExecutor,
 } from "./services/waits/waits-service.js";
 // A hold's condition is a Wait (Waits plan W2): bound by every pause door

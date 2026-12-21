@@ -175,6 +175,10 @@ export function VersionsSection(props: VersionsSectionProps) {
     props.capped && !allReleases
       ? model.releases.slice(0, RELEASES_SHOWN)
       : model.releases;
+  // The last save is already a release: nothing newer to release.
+  const savedRelease = model.lastSaved
+    ? (model.releases.find((r) => r.id === model.lastSaved!.id) ?? null)
+    : null;
   const reading = props.reading;
   const readsWorking = reading.at === null && reading.compare === null;
   const lastSavedWhen = model.lastSaved
@@ -238,7 +242,15 @@ export function VersionsSection(props: VersionsSectionProps) {
                 ? t("versions.working.saved", { when: lastSavedWhen })
                 : t("versions.working.unsaved")}
             </span>
-            {props.canRelease && model.lastSaved && (
+            {props.canRelease && model.lastSaved && savedRelease && (
+              <span
+                data-release-already={savedRelease.id}
+                className="text-[12px] text-foreground/65"
+              >
+                {t("release.already.reason", { n: savedRelease.number })}
+              </span>
+            )}
+            {props.canRelease && model.lastSaved && !savedRelease && (
               <div>
                 <MakeRelease
                   documentId={props.documentId}
@@ -248,6 +260,7 @@ export function VersionsSection(props: VersionsSectionProps) {
                   name={t("name.working")}
                   t={t}
                   onMade={props.onReleased}
+                  onRead={(id) => props.onOpen({ at: id, compare: null })}
                 />
               </div>
             )}

@@ -139,6 +139,7 @@ import {
   type PendingAppRequestSignalInput,
   type PendingKeyRequestSignalInput,
   type OpenAccessWidenSignalInput,
+  type HeldAgentSignalInput,
   type PendingIssuerSignalInput,
   type Signal,
   type ConvertibleGoalsSignalInput,
@@ -150,6 +151,7 @@ import {
   listPendingAppRequests,
   listPendingKeyRequests,
   listPendingIssuers,
+  listHeldAgents,
   podAdminCheck,
 } from "../services/signals/access-requests.js";
 import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
@@ -692,30 +694,39 @@ async function readAttention(
           ? await listPendingAppRequests({ isAdmin })
           : { rows: [], truncated: false }
     ),
-    // The person's own key requests, and (Access P3) the open requests to
+    // The person's own key requests, (Access P3) the open requests to
     // widen an existing key they decide: their own keys, every key for a pod
-    // admin. One half: both are asks about a key.
+    // admin, and (one limit per AI, founder decision 5) the AIs held on their
+    // old limit, whose key grant a person must set. One half: all are asks
+    // about a key.
     half(
       "key-requests",
       {
         rows: [] as PendingKeyRequestSignalInput[],
         widen: [] as OpenAccessWidenSignalInput[],
+        held: [] as HeldAgentSignalInput[],
         truncated: false,
       },
       async () => {
-        if (!readsAccess) return { rows: [], widen: [], truncated: false };
-        const [keys, widen] = await Promise.all([
+        if (!readsAccess)
+          return { rows: [], widen: [], held: [], truncated: false };
+        const [keys, widen, held] = await Promise.all([
           listPendingKeyRequests({ personUserId: userId }),
           listOpenAccessRequestRows({
             viewerId: userId,
             isAdmin,
             limit: ACCESS_REQUEST_SCAN_LIMIT + 1,
           }),
+          listHeldAgents({ viewerId: userId, isAdmin }),
         ]);
         return {
           rows: keys.rows,
           widen: widen.slice(0, ACCESS_REQUEST_SCAN_LIMIT),
-          truncated: keys.truncated || widen.length > ACCESS_REQUEST_SCAN_LIMIT,
+          held: held.rows,
+          truncated:
+            keys.truncated ||
+            held.truncated ||
+            widen.length > ACCESS_REQUEST_SCAN_LIMIT,
         };
       }
     ),
@@ -827,6 +838,7 @@ async function readAttention(
       widen: keyRequestRows.value.widen,
       connections: brokenConnections.value.rows,
       landed: landedNeeds.value.rows,
+      held: keyRequestRows.value.held,
     },
     accessRequestsTruncated:
       issuers.value.truncated ||
@@ -1554,15 +1566,18 @@ async function readLensPage(
           }
         )
       : undefined;
+  const blockingClass = lensClass(blocking, caps.blocking, {
+    // THE needs-you number (`countNeedsYou`), the same the badge shows.
+    total: counts.needsYou,
+    truncated: counts.truncated,
+    byRow: true,
+    failures: attention.failures.blocking,
+  });
   return {
     ...(picks ? { picks } : {}),
-    blocking: lensClass(blocking, caps.blocking, {
-      // THE needs-you number (`countNeedsYou`), the same the badge shows.
-      total: counts.needsYou,
-      truncated: counts.truncated,
-      byRow: true,
-      failures: attention.failures.blocking,
-    }),
+    // The goal and the picture, as the needs-you lens stamps them: read once
+    // for the drawn page rows only (finding 589b8778).
+    blocking: { ...blockingClass, rows: await withGoals(blockingClass.rows) },
     proposed: lensClass(proposed, caps.proposed, {
       truncated: counts.draftsTruncated || attention.notificationsTruncated,
       byRow: true,
@@ -1911,6 +1926,7 @@ function narrowAttention(
             widen: [],
             connections: [],
             landed: [],
+            held: [],
           },
           accessRequestsTruncated: false,
           spaceInvites: [],

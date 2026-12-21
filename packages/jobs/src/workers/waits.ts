@@ -49,13 +49,16 @@
  * that came before the wait (a PR merged before the pause, an answer given
  * before it) fires it now, not at the next sweep.
  *
- * THE MINUTE TICK (`WAITS_TICK_CRON`, the existing cron scheduler): Waits
- * whose `until_at` came, Waits whose `lapses_at` came (lapsed, unless met),
- * and every 10 minutes a safety net that evaluates every waiting Wait (a lost
- * wake, a fact recorded while the queue was down).
+ * THE ONE SWEEPER (`WAITS_TICK_CRON`, every 5 minutes, the existing cron
+ * scheduler): Waits whose `until_at` came, Waits whose `lapses_at` came
+ * (lapsed, unless met), every waiting Wait on a fact (the safety net: a lost
+ * wake, a fact recorded while the queue was down) and the holds no Wait
+ * serves. Everything else is a reaction: a fact, a transition or a bound
+ * wake judges its Waits when it lands.
  *
- * THE DUAL-RUN (one release): hold-resume keeps evaluating holds as before,
- * and the Waits act too. A resume is a compare-and-set from the paused
+ * HOLD-RESUME'S DUPLICATE RUN IS RETIRED (push plan D4): hold-resume has no
+ * schedule; its on-demand reactions stay (a move, a dev fact) until a later
+ * PR retires them, and the Waits act too. A resume is a compare-and-set from the paused
  * status, so the second one finds the thing moved and does nothing: a Wait
  * that loses to hold-resume ends `superseded` (`left_pause`). A CHECK GATE's
  * Wait (`regrade_gate`, {@link regradeGateWaitEffect}) runs the AI judge,
@@ -107,6 +110,7 @@ import {
   cancelWait,
   claimWait,
   deferWait,
+  registerWaitScheduler,
   releaseWaitClaim,
   waitRecordOf,
   waits,
@@ -120,7 +124,12 @@ import {
   type CurrentHold,
   type WaitsExecutor,
 } from "@synap/database";
-import { getBoss, registerReactor, type Reactor } from "@synap/events";
+import {
+  getBoss,
+  registerReactor,
+  wakeQueueWhenNextDue,
+  type Reactor,
+} from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
@@ -137,6 +146,8 @@ import {
 import { chainAllowsNextLink, nextLinkDepth } from "../utils/reactions.js";
 import {
   AI_HOLD_RETRY_AFTER_S,
+  HOLD_RESUME_QUEUE,
+  type HoldResumeJobData,
   readFactRows,
   regradeCheckGateHold,
   resumeHeldThing,
@@ -152,11 +163,16 @@ export { WAITS_QUEUE, type WaitsJobData } from "./waits-wake.js";
 
 const logger = createLogger({ module: "waits" });
 
-/** Every minute: a `date:` Wait fires within a minute of its time (holds: 10). */
-export const WAITS_TICK_CRON = "* * * * *";
-
-/** The safety net runs on the tick whose minute is this, modulo 10. */
-export const WAITS_SWEEP_MINUTE = 7;
+/**
+ * THE ONE SWEEPER (push plan step 7): the only schedule of Waits and of what
+ * hold-resume used to sweep. Every 5 minutes it fires the dates that came
+ * (a `date:` Wait fires within 5 minutes of its time), lapses the lapses that
+ * came, evaluates every waiting Wait on a fact (the safety net: a lost wake,
+ * a fact recorded while the queue was down) and sweeps the holds no Wait
+ * serves. News (a fact, a transition, a wake) is judged when it lands, by
+ * the reactions; this is only the net under them.
+ */
+export const WAITS_TICK_CRON = "*/5 * * * *";
 
 /** Rows read per page (keyset on `id`). */
 const PAGE = 500;
@@ -177,8 +193,12 @@ const FANOUT_CAP = 20_000;
  * ended Wait is left as it is), so a send across two windows costs one read.
  */
 export { WAIT_FACT_DEDUP_SECONDS };
-/** The tick's sends: one per Wait per 10 minutes (a Wait left waiting is re-sent then). */
-export const WAIT_TICK_DEDUP_SECONDS = 600;
+/**
+ * The tick's sends: one per Wait per tick (a Wait left waiting is re-sent by
+ * the next one). Under the tick's 5 minutes, or the dedup window would drop
+ * every second tick's send.
+ */
+export const WAIT_TICK_DEDUP_SECONDS = 240;
 
 export type WaitOutcome =
   | "fired"
@@ -293,7 +313,7 @@ async function sendEach(
   }
 }
 
-// ── The minute tick ───────────────────────────────────────────────────────
+// ── The sweeper's tick ───────────────────────────────────────────────────────
 
 /**
  * Where each kind of the tick goes on from (keyset on `id`): a tick that
@@ -332,15 +352,111 @@ async function tickKind(
 async function tick(now: Date): Promise<{ sent: number }> {
   let sent = await tickKind("due", lte(waits.untilAt, now), "due");
   sent += await tickKind("lapsing", lte(waits.lapsesAt, now), "lapse");
-  if (now.getUTCMinutes() % 10 === WAITS_SWEEP_MINUTE) {
-    // The safety net: every waiting Wait on a fact (a date one is the tick's).
-    sent += await tickKind(
-      "swept",
-      drizzleSql`${waits.untilAt} IS NULL`,
-      "sweep"
+  // The safety net, every tick: every waiting Wait on a fact (a date one is
+  // the first kind's).
+  sent += await tickKind(
+    "swept",
+    drizzleSql`${waits.untilAt} IS NULL`,
+    "sweep"
+  );
+  // THE LOOK-AHEAD: the queue's wake timer covers only a job due within 5
+  // minutes (`DELAYED_WAKE_HORIZON_MS`), and a Wait's date is hours to months
+  // out when it is created. So every tick queues the exact-time job (the same
+  // keys the door uses, so it dedupes) of each Wait whose date or lapse falls
+  // before the next tick, and re-arms the queue's wake for the next due job.
+  // That also covers a Wait made before the door scheduled, and one made due
+  // at birth with no producer to judge it.
+  try {
+    await scheduleLookAhead(now);
+  } catch (err) {
+    logger.warn(
+      { err },
+      "waits tick: the look-ahead was not queued — the next tick queues it"
+    );
+  }
+  try {
+    wakeQueueWhenNextDue(getBoss(), WAITS_QUEUE);
+  } catch (err) {
+    logger.warn({ err }, "waits tick: the queue's next-due wake was not armed");
+  }
+  // The holds no Wait serves (a bind refused or failed): hold-resume has no
+  // schedule of its own any more, this is the one that runs it, and it
+  // resumes only those (`waitless`), never a hold a Wait also judges.
+  try {
+    await getBoss().send(HOLD_RESUME_QUEUE, {
+      waitless: true,
+    } satisfies HoldResumeJobData);
+  } catch (err) {
+    logger.warn(
+      { err },
+      "waits tick: the waitless-holds sweep was not sent — the next tick sends it"
     );
   }
   return { sent };
+}
+
+/**
+ * THE DUE-TIME JOBS (push plan step 7): every Wait the one door creates gets
+ * ONE job at its date and ONE at its lapse, each at its time (the queue's
+ * arrival hook wakes the worker then, for a time within its 5-minute wake
+ * horizon: a farther one is re-queued by the tick's look-ahead, which also
+ * re-arms the wake, and is otherwise the idle poll's or the sweeper's). The key carries the time, so a
+ * re-dated Wait schedules its own and the old one finds it not yet due. The
+ * sweeper stays only as the net under a lost send. Registered by
+ * {@link registerWaitsReactor} in every process role; never throws.
+ */
+export async function scheduleWaitDueJobs(
+  wait: WaitRecord,
+  now: Date,
+  /** Only a time up to here is queued (the tick's look-ahead window). */
+  upTo?: Date
+): Promise<void> {
+  const jobs: Array<{ at: Date; why: "due" | "lapse" }> = [];
+  if (
+    wait.untilAt &&
+    parseWaitUntil({ moves: wait.untilRef })?.kind === "date"
+  ) {
+    jobs.push({ at: wait.untilAt, why: "due" });
+  }
+  if (wait.lapsesAt) jobs.push({ at: wait.lapsesAt, why: "lapse" });
+  for (const { at, why } of jobs) {
+    // Already due: its producer judges it (`judgeWaitNow`) or the sweeper.
+    if (at.getTime() <= now.getTime()) continue;
+    if (upTo && at.getTime() > upTo.getTime()) continue;
+    await getBoss().send(
+      WAITS_QUEUE,
+      { waitId: wait.id, eventId: null, why } satisfies WaitsJobData,
+      {
+        startAfter: at,
+        singletonKey: `wait:${wait.id}:${why}-at:${at.getTime()}`,
+        singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+      }
+    );
+  }
+}
+
+/** The tick's period and the margin a look-ahead adds, so no time falls between two. */
+const TICK_PERIOD_MS = 5 * 60_000;
+const LOOK_AHEAD_MARGIN_MS = 60_000;
+
+/**
+ * Queue the exact-time job of every waiting Wait whose date or lapse comes
+ * before the next tick (plus a margin). Both reads are bounded in time and run
+ * on the partial indexes (`idx_waits_until_at`, `idx_waits_lapses_at`).
+ */
+async function scheduleLookAhead(now: Date): Promise<void> {
+  const upTo = new Date(now.getTime() + TICK_PERIOD_MS + LOOK_AHEAD_MARGIN_MS);
+  for (const col of [waits.untilAt, waits.lapsesAt]) {
+    const rows = await db
+      .select()
+      .from(waits)
+      .where(and(eq(waits.state, "waiting"), gt(col, now), lte(col, upTo)))
+      .orderBy(asc(col))
+      .limit(TICK_CAP);
+    for (const row of rows) {
+      await scheduleWaitDueJobs(waitRecordOf(row), now, upTo);
+    }
+  }
 }
 
 // ── One Wait ──────────────────────────────────────────────────────────────
@@ -601,7 +717,7 @@ interface WaitEffectBase {
  * `{ status: "again", afterSeconds }` outside a transaction (keep waiting,
  * write nothing). THROW ONLY FOR A TRANSIENT FAULT (a lost connection, a
  * timeout): a throw leaves the Wait waiting, so the job's retry and the
- * 10-minute safety net try it again, forever. A handler that throws for a
+ * 5-minute sweeper try it again, forever. A handler that throws for a
  * permanent refusal is a Wait that never ends.
  */
 export interface WaitEffectInTransaction extends WaitEffectBase {
@@ -630,7 +746,7 @@ export type WaitRunResult =
  * Wait (`claimWait`: a compare-and-set no second runner wins, held
  * `leaseSeconds`), runs `run` once the claim committed, then ends the Wait
  * by its answer, or re-checks it later (`again`). A runner that dies leaves
- * the Wait waiting: the minute tick sends it again once the claim ran out.
+ * the Wait waiting: the sweeper's tick sends it again once the claim ran out.
  */
 export interface WaitEffectOutside extends WaitEffectBase {
   run(input: WaitEffectInput): Promise<WaitRunResult>;
@@ -783,8 +899,8 @@ export async function evaluateWait(
     wait.lapsesAt.getTime() <= now.getTime();
   if (!met && !lapsing) {
     // A claim that ran out on a Wait whose fact is not in (a re-grade that
-    // said "not yet", then AI went away): released, so the minute tick stops
-    // sending it every minute; its fact, or the 10-minute net, sends it.
+    // said "not yet", then AI went away): released, so the sweeper's tick stops
+    // sending it every tick; its fact, or the 5-minute net, sends it.
     if (
       wait.untilAt != null &&
       parseWaitUntil({ moves: wait.untilRef })?.kind !== "date" &&
@@ -1005,7 +1121,7 @@ async function runOutside(
     const until = new Date(now.getTime() + result.afterSeconds * 1000);
     const r = await deferWait(db, { id: wait.id, until }, now);
     if (r.status !== "deferred") return log("ended");
-    // Its own delayed job (the tick's is a backstop, one per 10 minutes).
+    // Its own delayed job (the tick's is a backstop, one per 5 minutes).
     await getBoss().send(
       WAITS_QUEUE,
       { waitId: wait.id, eventId: null, why: "due" } satisfies WaitsJobData,
@@ -1605,4 +1721,5 @@ export function registerWaitsReactor(): void {
   if (registered) return;
   registered = true;
   registerReactor(waitsReactor);
+  registerWaitScheduler(scheduleWaitDueJobs);
 }

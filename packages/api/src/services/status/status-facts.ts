@@ -85,6 +85,7 @@ import {
   requirementAskKey,
   type RequirementAsk,
 } from "./requirement-sources.js";
+import { DAY_MS } from "@synap-core/types/time";
 
 /** Counts per lifecycle category; a category with none is left out. */
 export type CategoryCounts = Partial<Record<LifecycleCategory, number>>;
@@ -166,7 +167,10 @@ export async function lastTransitionAt(
  * transition event of its type on the same log `lastTransitionAt` reads, on
  * the (subject_type, subject_id, timestamp) index. Any move in the window
  * counts; for a subject whose status is NOW `stale`, its latest move is the one
- * INTO `stale`, so for it this reads "went stale inside the window".
+ * INTO `stale`, so for it this reads "went stale inside the window". The
+ * window starts at an instant computed here, never `now()`: to the planner a
+ * clock bound is no constant, and `events` (a hypertable) then plans every
+ * chunk (176 ms of planning against 1.2 ms, founder's pod, 19 Dec 2026).
  */
 export async function movedWithinDaysSql(
   subjectType: TransitionSubjectType,
@@ -179,7 +183,7 @@ export async function movedWithinDaysSql(
     WHERE mw_e.subject_type = ${subjectType}
       AND mw_e.subject_id = ${subjectId}::text
       AND mw_e.type = ${TRANSITION_EVENT_TYPES[subjectType]}
-      AND mw_e.timestamp >= now() - (${days}::int * interval '1 day')
+      AND mw_e.timestamp >= ${new Date(Date.now() - days * DAY_MS).toISOString()}::timestamptz
       AND ${enteredStatusSql(drizzleSql.raw("mw_e.data"))}
   )`;
 }

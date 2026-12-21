@@ -190,4 +190,28 @@ describe("every room opens beside the page first", () => {
       .filter((f) => !HOSTED.some((root) => f.startsWith(root)));
     expect(outside).toEqual([]);
   });
+
+  it("a room opened by a link that skips every door still ends beside", () => {
+    const read = (f: string) =>
+      stripComments(readFileSync(join(APP_ROOT, f), "utf8"), "ts");
+    // A: the room's full page goes back beside the page it came from
+    // (a kind-less `/open/<id>` redirects to it), unless full screen was asked.
+    expect(read("app/open/_views/channel-view.tsx")).toMatch(
+      /useRoomArrivesBeside\(\s*id\s*,\s*frame\s*===\s*OPEN_FRAME\s*\)/
+    );
+    expect(read("app/_lib/beside/room-arrival.ts")).toMatch(
+      /router\.replace\(\s*href\s*\)/
+    );
+    // The panel's Full screen is the one explicit way to the full page.
+    expect(read("app/_lib/beside/beside-panel.tsx")).toMatch(
+      /markFullScreen\([^)]*\)[\s\S]*router\.push\(\s*page\s*\)/
+    );
+    // B: the host turns a plain click on any room link into an open.
+    expect(read("app/_lib/beside/beside-host.tsx")).toMatch(
+      /useRoomLinksOpenBeside\(\s*door\s*\)/
+    );
+    expect(read("app/_lib/beside/room-host-hooks.ts")).toMatch(
+      /\.open\(\s*"channel"[\s\S]*addEventListener\(\s*"click"/
+    );
+  });
 });

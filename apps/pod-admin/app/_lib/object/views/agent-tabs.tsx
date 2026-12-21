@@ -15,7 +15,8 @@
  *    each skill and rule with where it comes from and how it reaches.
  *  - May do — its role, its areas on the one scale (None / See / Change /
  *    Full, `AccessPanel`) and the exceptions holding its writes; a person's
- *    Synap AI with no role yet gets the role picker (`SynapAiConnect`).
+ *    Synap AI with no access yet gets the one access chooser
+ *    (`SynapAiConnect` over `AgentAccessChooser`).
  *  - Activity — what it is doing now (`AgentLiveRuns`, PR #1833) and its
  *    scorecard.
  */
@@ -26,7 +27,6 @@ import {
   DropdownItem,
   DropdownMenu,
   DropdownTrigger,
-  addToast,
 } from "@heroui/react";
 import {
   BookOpen,
@@ -44,11 +44,6 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import type { AgentRunsOn } from "@synap-core/types/agents";
 import {
-  AI_READ_PROPOSE_ROLE_ID,
-  type AccessAreaId,
-  type GrantRole,
-} from "@synap-core/types/grants";
-import {
   humanizeToken,
   resolveAgentRunsOnLabel,
 } from "@synap-core/types/vocabulary";
@@ -56,21 +51,16 @@ import { trpc } from "../../../../lib/trpc";
 import { navHref, navSection } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { personModelWords } from "../../../(admin)/intelligence/_lib/overrides-model";
-import { KeyPermissionsModal } from "../../../(admin)/keys/_lib/key-permissions-modal";
+import { AgentAccessChooser } from "../../access/agent-access-chooser";
+import type { LiveGrant } from "../../access/agent-access-model";
 import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../../(admin)/components/resource-row";
 import { FilterChip, FilterRow } from "../../../(admin)/components/filter-chip";
-import { useSetKeyGrants } from "../../presence/use-sensitive-actions";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { objectPage } from "../content/markdown-model";
 import { objectViewsT } from "./copy";
-import { useT } from "../../../../lib/i18n/locale-provider";
-import { builtInRoles, roleLine, roleName } from "../../access/roles";
-import { ROLES_CATALOGS } from "../../access/roles-copy";
-import { ACCESS_CATALOGS } from "../../access/copy";
-import { andList, areaWord } from "../../access/access-view";
 
 /** A titled block of a tab. */
 export function TabSection({
@@ -788,139 +778,45 @@ function PersonalityMenu({
 // ─── May do: connecting a person's Synap AI ─────────────────────────
 
 /**
- * The roles a Synap AI is connected with: Permissions' built-in roles in
- * their order (Standard first), but never Full access on a first connect
- * (Customise is the door to more).
+ * A person's Synap AI with no access yet (its key holds no grant: apps
+ * cannot chat with it): the ONE access chooser, inline (`AgentAccessChooser`,
+ * founder 19 Dec 2026): Normal pre-selected (the declared AI default,
+ * ui-composition §12), Ask first, Read & suggest; never Full access for an
+ * AI. Connect saves the preset as its one limit (`useAgentGrants`) and its
+ * posture, with the proof of presence. The area levels and the
+ * kind-by-kind rows are one step away, under Customise.
  */
-export function synapAiConnectRoles(): GrantRole[] {
-  return builtInRoles().filter((r) => r.id !== "full-access");
-}
-
-/**
- * A person's Synap AI with no role yet (its key holds no grant: apps cannot
- * chat with it). The role picker with the AI default pre-selected (a
- * declared default, ui-composition §12), then Connect: the role's
- * permissions saved on its key (`apiKeys.setGrants`, with the proof of
- * presence). The raw editor is one step away, under Customise.
- */
-export function SynapAiConnect({ keyId }: { keyId: string }) {
+export function SynapAiConnect({
+  keyId,
+  agentUserId,
+  grants,
+}: {
+  keyId: string;
+  agentUserId: string;
+  /**
+   * What its key holds now (`synapAi.status`): never assumed empty, so a
+   * grant set under Customise reads back and Connect cannot overwrite it.
+   */
+  grants: readonly LiveGrant[];
+}) {
   const t = objectViewsT();
-  // The roles' names and lines are Permissions' (lane W3): "Standard".
-  const tr = useT(ROLES_CATALOGS);
-  const ta = useT(ACCESS_CATALOGS);
-  const words = {
-    area: (id: AccessAreaId) => areaWord(ta, id),
-    and: (items: string[]) => andList(ta, items),
-  };
   const utils = trpc.useUtils();
-  const roles = synapAiConnectRoles();
-  // The declared default for an AI (Standard), never the first listed.
-  const [picked, setPicked] = useState<string>(AI_READ_PROPOSE_ROLE_ID);
-  const [customising, setCustomising] = useState(false);
-  const refresh = () => {
-    void utils.synapAi.status.invalidate();
-    void utils.access.forHolder.invalidate({ kind: "key", id: keyId });
-  };
-  const connect = useSetKeyGrants({
-    onSuccess: () => {
-      refresh();
-      const role = roles.find((r) => r.id === picked);
-      addToast({
-        title: t("agent.connect.done", {
-          role: role ? roleName(tr, role) : "",
-        }),
-        color: "success",
-      });
-    },
-    onError: (err) => {
-      redirectToLoginIfUnauthorized(err);
-    },
-  });
-  const role = roles.find((r) => r.id === picked) ?? null;
   return (
     <TabSection title={t("agent.connect.title")}>
       <p className="text-[12.5px] text-foreground/70">
         {t("agent.connect.lead")}
       </p>
-      <div role="radiogroup" className="flex flex-col gap-2">
-        {roles.map((r) => {
-          const on = r.id === picked;
-          return (
-            <button
-              key={r.id}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => setPicked(r.id)}
-              className={[
-                "flex flex-col items-start gap-0.5 rounded-lg px-3 py-2.5 text-left ring-1 ring-inset transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                on
-                  ? "bg-primary/[0.06] ring-primary/40"
-                  : "ring-foreground/10 hover:bg-content2/50",
-              ].join(" ")}
-            >
-              <span className="flex items-center gap-2 text-[13px] font-medium text-foreground">
-                <span
-                  aria-hidden
-                  className={`h-3 w-3 rounded-full ring-1 ring-inset ${on ? "bg-primary ring-primary" : "ring-foreground/30"}`}
-                />
-                {roleName(tr, r)}
-                {r.id === AI_READ_PROPOSE_ROLE_ID && (
-                  <span className="rounded-md px-1.5 text-[11px] font-normal text-foreground/60 ring-1 ring-inset ring-foreground/12">
-                    {t("agent.connect.default")}
-                  </span>
-                )}
-              </span>
-              <span className="pl-5 text-[12px] text-foreground/65">
-                {roleLine(tr, r, words)}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          isDisabled={!role}
-          isLoading={connect.isPending}
-          onPress={() => {
-            if (!role) return;
-            connect.mutate({
-              keyId,
-              grants: [{ permissions: [...role.grant.permissions] }],
-            });
-          }}
-        >
-          {t("agent.connect.button")}
-        </Button>
-        <button
-          type="button"
-          onClick={() => setCustomising(true)}
-          className={DOOR}
-        >
-          {t("agent.connect.customise")}
-        </button>
-      </div>
-      {connect.error && (
-        <WriteRefusal
-          focus
-          title={t("agent.connect.failed")}
-          detail={writeRefusalDetail(connect.error)}
-        />
-      )}
-      {customising && (
-        <KeyPermissionsModal
-          keyId={keyId}
-          keyName={t("agent.synapAi.title")}
-          confinedSpaceId={null}
-          onClose={() => {
-            setCustomising(false);
-            refresh();
-          }}
-        />
-      )}
+      <AgentAccessChooser
+        variant="inline"
+        keyId={keyId}
+        agentUserId={agentUserId}
+        name={t("agent.synapAi.title")}
+        grants={grants}
+        onSaved={() => {
+          void utils.synapAi.status.invalidate();
+          void utils.access.forHolder.invalidate({ kind: "key", id: keyId });
+        }}
+      />
     </TabSection>
   );
 }

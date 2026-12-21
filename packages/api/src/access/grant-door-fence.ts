@@ -1642,6 +1642,9 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // the path undecoded (`decodeURI` leaves `%2F`), so one segment.
   [/^\/agent-skills\/by-slug\/[^/]+\/?$/, LOAD_SKILL],
   [route("/agent-skills/:id"), LOAD_SKILL],
+  // The versions of one skill or rule (C1): same lens as loading it. The ref
+  // is an id or a slug the client encodes (`%2F`), so one segment.
+  [/^\/skills\/[^/]+\/versions\/?$/, LOAD_SKILL],
   // The AI turn's skills: the rows `skill.read` reaches (EXECUTABLE_SKILLS).
   [/^\/agent-skills\/executable\/?$/, EXECUTABLE_SKILLS],
   [route("/agent-skills/executable/:id"), EXECUTABLE_SKILLS],

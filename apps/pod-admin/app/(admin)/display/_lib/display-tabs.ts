@@ -1,24 +1,26 @@
 /**
- * The Display page's sections and the places inside them: ONE list, read by
- * the sidebar, the part switch, the one search box, the `/display` redirect, the old addresses'
- * redirects and every link to a place (`displayTabHref`).
+ * The places of the pod's Views and Building blocks pages, and the addresses
+ * the old Display page had: ONE list, read by the frame's search box and part
+ * switch, every link to a place (`displayTabHref`, `consoleItemHref`), the
+ * old addresses' redirects (`legacyDisplayDestination`) and the tripwire
+ * `display-tabs.test.ts`.
  *
- * Four sections (founder decision 284356a7), drawn as a sidebar since 5 Dec
- * 2026 (they were top tabs; the key is still called a "tab"): Views and
- * boards (`views`), Pages (`pages`), Looks (`looks`: how each kind looks, and
- * the extra screens one object has) and Building blocks (`blocks`: cells and
- * renderers). The routes did not move with the sidebar. A tab with
- * one place is its own route segment (`display/views/page.tsx`); a tab with
- * several has one route per place (`display/looks/kinds/page.tsx`) and a
- * part switch between them. The first tab is where `/display` lands; a tab
- * with parts lands on its first part.
+ * Display is gone as a name and as a sidebar (founder, 19-20 Dec 2026): the
+ * pod's own sidebar lists Views and Building blocks as plain entries, and
+ * Pages is a list of HTML documents (`/pages`, the Documents collection with
+ * an html preset), no place of this file. What stays is the code's module
+ * name (`display/`) and the two groups of places:
  *
- * A PLACE keeps its old key (`kinds`, `surfaces`, `cells`, `renderers`): the
- * addresses `/display/<key>` the page had before the four tabs redirect to
- * the place's new home (`display/<key>/page.tsx` → `legacyDisplayRedirect`),
- * and a link written as `displayTabHref("renderers")` still lands right.
- * The tripwire `display-tabs.test.ts` fails when a place has no route, a
- * route no place, or an old address no redirect.
+ *   views   `/views`                                 every view of the pod
+ *   blocks  `/building-blocks/<cells|in-use|renderers>` the cells, every
+ *           look that exists (a kind's, a single object's), the renderers
+ *
+ * A kind's look is the "Default view" section of the kind's own page
+ * (`kindPageHref`); the old Looks addresses redirect (`legacyDisplayDestination`).
+ *
+ * A tab with one place is its own address; a tab with several has one
+ * address per place. The tripwire fails when a place has no route, a route
+ * no place, or an old `/display/...` address no destination.
  *
  * Import-free of React so a test and the Pod updates door can read it.
  */
@@ -26,7 +28,7 @@ import { navHref } from "../../../../lib/console-nav";
 import type { DisplayCopyKey } from "./copy";
 
 export interface DisplayTab {
-  /** The route segment under `/display`. */
+  /** The tab's key. */
   key: string;
   /** The tab's words in `_lib/copy.ts`. */
   label: DisplayCopyKey;
@@ -34,8 +36,6 @@ export interface DisplayTab {
 
 export const DISPLAY_TABS = [
   { key: "views", label: "tab.views" },
-  { key: "pages", label: "tab.pages" },
-  { key: "looks", label: "tab.looks" },
   { key: "blocks", label: "tab.blocks" },
 ] as const satisfies readonly DisplayTab[];
 
@@ -56,46 +56,66 @@ export interface DisplayPlace {
    * typed waits for the next place that searches).
    */
   search?: DisplayCopyKey;
+  /** Where this place lived under `/display` (old addresses, redirected). */
+  legacyPaths: readonly string[];
 }
 
 /** Every place, in order; the places of one tab are its parts, in order. */
 export const DISPLAY_PLACES = [
-  { key: "views", tab: "views", layout: true, search: "search.views" },
-  { key: "pages", tab: "pages", layout: false, search: "search.pages" },
   {
-    key: "kinds",
-    tab: "looks",
-    label: "part.kinds",
-    layout: false,
-    search: "search.kinds",
+    key: "views",
+    tab: "views",
+    layout: true,
+    search: "search.views",
+    legacyPaths: ["views"],
   },
-  { key: "surfaces", tab: "looks", label: "part.surfaces", layout: true },
   {
     key: "cells",
     tab: "blocks",
     label: "part.cells",
     layout: false,
     search: "search.cells",
+    legacyPaths: ["blocks/cells"],
   },
-  { key: "renderers", tab: "blocks", label: "part.renderers", layout: false },
+  {
+    // Every look that exists: the kinds with a look of their own and the
+    // objects opened on an attached surface. The one search box reads the
+    // kinds; the single objects list is always a list (no switch).
+    key: "in-use",
+    tab: "blocks",
+    label: "part.inUse",
+    layout: false,
+    search: "search.kinds",
+    legacyPaths: [
+      "blocks/in-use",
+      "looks/kinds",
+      "looks/surfaces",
+      "kinds",
+      "surfaces",
+    ],
+  },
+  {
+    key: "renderers",
+    tab: "blocks",
+    label: "part.renderers",
+    layout: false,
+    legacyPaths: ["blocks/renderers"],
+  },
 ] as const satisfies readonly DisplayPlace[];
 
 export type DisplayPlaceKey = (typeof DISPLAY_PLACES)[number]["key"];
 
 /**
  * The console (founder-validated design, 6 Dec 2026, proposal e02f38db): the
- * sidebar's three sections, each one place whose list is a gallery of
- * previews. An item (a look, a cell, a page) opens as its OWN full page
- * (founder, 7 Dec 2026): `/display/looks/kinds/<slug>`,
- * `/display/blocks/cells/<key>`, `/display/pages/<id>`, its canvas and
- * inspector at full width, a trail back to its section. The other places
- * (Views and boards, Single objects, Renderers) keep their own pages and are
- * listed under the sections, as plain doors.
+ * two sections whose list is a gallery of previews and whose items open as
+ * their OWN full page (founder, 7 Dec 2026): `/building-blocks/cells/<key>`, canvas and inspector at full
+ * width, a trail back to the section. The other places (Views, In use,
+ * Renderers) keep their own pages. A kind's look has no page of its own any
+ * more: it is a section of the kind's page. Pages are no section either:
+ * an HTML page is a document and opens as one.
  */
 export const CONSOLE_SECTIONS = [
-  { key: "looks", place: "kinds", label: "section.looks" },
   { key: "cells", place: "cells", label: "section.cells" },
-  { key: "pages", place: "pages", label: "section.pages" },
 ] as const satisfies readonly {
   key: string;
   place: DisplayPlaceKey;
@@ -103,16 +123,6 @@ export const CONSOLE_SECTIONS = [
 }[];
 
 export type ConsoleSectionKey = (typeof CONSOLE_SECTIONS)[number]["key"];
-
-/** The places that keep their own page, listed under the sections. */
-export const OTHER_PLACES = [
-  { place: "views", label: "tab.views" },
-  { place: "surfaces", label: "part.surfaces" },
-  { place: "renderers", label: "part.renderers" },
-] as const satisfies readonly {
-  place: DisplayPlaceKey;
-  label: DisplayCopyKey;
-}[];
 
 /**
  * The query that opened an item inside its section's list before item pages
@@ -133,7 +143,7 @@ export function consoleSectionOf(
 
 /**
  * The ONE spelling of a link to an item of a section: its own page under its
- * place (`/display/blocks/cells/<key>`, the key encoded: a cell key holds
+ * place (`/building-blocks/cells/<key>`, the key encoded: a cell key holds
  * colons), with the place's current filters (`query`) so its trail returns
  * to the filtered list. `key` null = the section's list.
  */
@@ -151,7 +161,7 @@ export function consoleItemHref(
 }
 
 /**
- * The item a pathname is the page of (`/display/pages/<id>`), or null: a
+ * The item a pathname is the page of (`/building-blocks/cells/<key>`), or null: a
  * list, another place, an old address. Only the console's sections have
  * item pages; the key comes back decoded (`displayItemKey`).
  */
@@ -161,8 +171,11 @@ export function displayItemOf(
   const place = activeDisplayPlace(pathname);
   const section = consoleSectionOf(place);
   if (!place || !section) return null;
-  const depth = displayPlacePath(place).split("/").length;
-  const rest = segments(pathname).slice(depth);
+  const rest = pathname
+    .slice(displayPlaceHref(place).length)
+    .split(/[?#]/)[0]
+    .split("/")
+    .slice(1);
   if (rest.length !== 1 || !rest[0]) return null;
   return { place, section, key: displayItemKey(rest[0]) };
 }
@@ -204,22 +217,39 @@ export function placeSearch(key: DisplayPlaceKey): DisplayCopyKey | null {
   return place.search ?? null;
 }
 
-/** A place's path under `/display`: `views`, or `looks/kinds` in a tab with parts. */
-export function displayPlacePath(key: DisplayPlaceKey): string {
+/** The address a tab's places live under. */
+function tabBase(tab: DisplayTabKey): string {
+  switch (tab) {
+    case "views":
+      return navHref("views");
+    case "blocks":
+      return navHref("buildingBlocks");
+  }
+}
+
+/** A kind's own page, `/kinds/<slug>`: where its "Default view" lives. */
+export function kindPageHref(slug: string): string {
+  return `${navHref("kinds")}/${encodeURIComponent(slug)}`;
+}
+
+/** A place's address, without a query: `/views`, or `/building-blocks/cells`. */
+export function displayPlaceHref(key: DisplayPlaceKey): string {
   const place = placeOf(key);
-  return hasParts(place.tab) ? `${place.tab}/${place.key}` : place.key;
+  return hasParts(place.tab)
+    ? `${tabBase(place.tab)}/${place.key}`
+    : tabBase(place.tab);
 }
 
 /**
- * The ONE spelling of a link to a Display place (a tab's only place, or a
- * part of a tab), with the place's own query (`?drawn=no`), encoded here so
- * no caller hand-builds a query string.
+ * The ONE spelling of a link to a place (a tab's only place, or a part of
+ * one), with the place's own query (`?drawn=no`), encoded here so no caller
+ * hand-builds a query string.
  */
 export function displayTabHref(
   key: DisplayPlaceKey,
   query?: Record<string, string>
 ): string {
-  const href = `${navHref("display")}/${displayPlacePath(key)}`;
+  const href = displayPlaceHref(key);
   const qs = new URLSearchParams(query).toString();
   return qs ? `${href}?${qs}` : href;
 }
@@ -229,51 +259,51 @@ export function displayTabLanding(tab: DisplayTabKey): string {
   return displayTabHref(displayParts(tab)[0].key as DisplayPlaceKey);
 }
 
-/**
- * Where `/display` lands: the console's first section (Looks), the page's
- * subject since the console (Views and boards keep their own page).
- */
-export function defaultDisplayTabHref(): string {
-  return displayTabHref(CONSOLE_SECTIONS[0].place);
+/** Where Building blocks lands: its first part (Cells). */
+export function blocksLandingHref(): string {
+  return displayTabLanding("blocks");
 }
 
-function segments(pathname: string): string[] {
-  const base = `${navHref("display")}/`;
-  if (!pathname.startsWith(base)) return [];
-  return pathname.slice(base.length).split(/[?#]/)[0].split("/");
-}
-
-/** The tab a pathname is on (its first segment under `/display`), or null. */
+/** The tab a pathname is on, or null. */
 export function activeDisplayTab(pathname: string): DisplayTabKey | null {
-  const [first] = segments(pathname);
-  return DISPLAY_TABS.find((t) => t.key === first)?.key ?? null;
+  return activeDisplayPlaceOf(pathname)?.tab ?? null;
 }
 
-/** The place a pathname is on, or null (a tab's bare address, an old one). */
+/** The place a pathname is on (an item's page too), or null. */
 export function activeDisplayPlace(pathname: string): DisplayPlaceKey | null {
-  const tab = activeDisplayTab(pathname);
-  if (!tab) return null;
-  const [, second] = segments(pathname);
-  const parts = displayParts(tab);
-  if (parts.length === 1) return parts[0].key as DisplayPlaceKey;
-  return (parts.find((p) => p.key === second)?.key as DisplayPlaceKey) ?? null;
+  return (activeDisplayPlaceOf(pathname)?.key as DisplayPlaceKey) ?? null;
+}
+
+function activeDisplayPlaceOf(pathname: string): DisplayPlace | null {
+  const path = pathname.split(/[?#]/)[0];
+  // The longest address wins.
+  const hit = [...DISPLAY_PLACES]
+    .map((p) => ({ p, href: displayPlaceHref(p.key as DisplayPlaceKey) }))
+    .filter(({ href }) => path === href || path.startsWith(`${href}/`))
+    .sort((a, b) => b.href.length - a.href.length)[0];
+  return hit?.p ?? null;
 }
 
 /**
- * The old addresses (`/display/<key>` before the four tabs) that now live
- * inside a tab: each keeps a route that redirects here.
+ * Where an old `/display/...` address goes now. `path` is what followed
+ * `/display` (the catch-all route's segments), `searchParams` the query it
+ * was opened with (a filter, `?drawn=no`: a value given twice keeps the
+ * first, as `useSearchParams().get` reads it). Every old address lands
+ * somewhere real:
+ *
+ *   - a place's old path (`blocks/cells`, `views`) or its pre-tab key
+ *     (`cells`, `renderers`): the place's new home, and its item
+ *     (`<path>/<key>`) the item's page;
+ *   - the old Looks places (`looks`, `looks/kinds`, `looks/surfaces`): In use;
+ *     one kind's old look page (`looks/kinds/<slug>`, `kinds/<slug>`): the
+ *     kind's own page, where its Default view is;
+ *   - a tab's bare address (`blocks`): the tab's landing;
+ *   - `pages`: the Pages list; `pages/<id>`: the page as a document
+ *     (`/open/document/<id>`), which is what it is;
+ *   - `/display` itself and anything unknown: Views.
  */
-export const LEGACY_DISPLAY_PLACES = DISPLAY_PLACES.filter((p) =>
-  hasParts(p.tab)
-).map((p) => p.key as DisplayPlaceKey);
-
-/**
- * Where an old address goes: the place's new home, with the query it was
- * opened with (a filter, `?drawn=no`). A query value given twice keeps the
- * first, as `useSearchParams().get` reads it.
- */
-export function legacyDisplayRedirect(
-  key: DisplayPlaceKey,
+export function legacyDisplayDestination(
+  path: readonly string[] | undefined,
   searchParams: Record<string, string | string[] | undefined>
 ): string {
   const query: Record<string, string> = {};
@@ -281,5 +311,57 @@ export function legacyDisplayRedirect(
     const first = Array.isArray(value) ? value[0] : value;
     if (first !== undefined) query[name] = first;
   }
-  return displayTabHref(key, query);
+  const withQuery = (href: string) => {
+    const qs = new URLSearchParams(query).toString();
+    return qs ? `${href}?${qs}` : href;
+  };
+  const segs = (path ?? []).filter(Boolean);
+  const joined = segs.join("/");
+  // A place's item (`<path>/<key>`), else the place's list (a deeper address
+  // was never a page: the list is the nearest real one).
+  const item = (key: DisplayPlaceKey, rest: readonly string[]) =>
+    rest.length === 1 && consoleSectionOf(key)
+      ? consoleItemHref(key, displayItemKey(rest[0]), query)
+      : displayTabHref(key, query);
+
+  // A kind's old look page is now the kind's own page.
+  const kindLook =
+    segs[0] === "looks" && segs[1] === "kinds"
+      ? segs.slice(2)
+      : segs[0] === "kinds"
+        ? segs.slice(1)
+        : null;
+  if (kindLook && kindLook.length === 1) {
+    return kindPageHref(displayItemKey(kindLook[0]));
+  }
+  if (segs.length === 1 && segs[0] === "looks") {
+    return withQuery(displayTabHref("in-use"));
+  }
+  if (segs[0] === "pages") {
+    if (segs.length === 1) return withQuery(navHref("pages"));
+    if (segs.length === 2)
+      return `/open/document/${encodeURIComponent(displayItemKey(segs[1]))}`;
+  }
+  for (const place of DISPLAY_PLACES) {
+    const prefixes = [
+      ...place.legacyPaths.map((p) => p.split("/")),
+      [place.key],
+    ];
+    for (const prefix of prefixes) {
+      if (prefix.every((s, i) => segs[i] === s)) {
+        return item(place.key, segs.slice(prefix.length));
+      }
+    }
+  }
+  const tab = DISPLAY_TABS.find((t) => t.key === joined);
+  if (tab) return withQuery(displayTabLanding(tab.key));
+  return withQuery(displayTabHref("views"));
 }
+
+/**
+ * The old addresses that were a place before the four tabs
+ * (`/display/<key>`): each still has a destination above.
+ */
+export const LEGACY_DISPLAY_PLACES = DISPLAY_PLACES.filter((p) =>
+  hasParts(p.tab)
+).map((p) => p.key as DisplayPlaceKey);
