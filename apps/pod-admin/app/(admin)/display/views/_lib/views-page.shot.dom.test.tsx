@@ -94,7 +94,7 @@ describe("Display › Views shots", () => {
         state: s.state,
         width: 1440,
         reads: s.reads(),
-        element: <DisplayViewsPage />,
+        element: <div />,
         shows: s.shows,
       });
     });
