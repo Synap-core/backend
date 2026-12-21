@@ -772,18 +772,20 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 
 ### 5. Sources and trust
 
-- **Three words, three axes.** Provider = who sends (github, vercel, stripe, n8n...). Intake type = what kind of data comes in (event, contact, mail, message, booking, transcript). Binding = what the source is bound to (an org, an installation, a project). Never call any of them just "type".
+- **The words.** A provider is who sends (github, vercel, stripe, n8n...). A connection is one authorized instance of a provider. An intake is one way data comes in; its intake type says what kind (event, contact, mail, message, booking, transcript). The verifier checks the sender; the mapper turns a delivery into a fact. Never call any of these just "type".
+- **A delivery is not yet a fact.** Token-URL sources (Mailgun, cal.com, Fireflies) write typed facts through the write doors. The generic inbound webhook door (`POST /api/webhooks/inbound/:subscriptionId`) does NOT put a fact on the event log: it keeps and retries each delivery in its own outbox and fans a raw `external_webhook.received.completed` out to automations, with no event-log row. Do not look for it in the log, and do not assume a reactor sees it.
 - **The provider is fixed at creation.** Never infer a provider from headers, a user agent or the payload.
 - **Every fact carries trust**, stamped by the pod, never chosen by the producer: `system` (the pod's own fact), `keyed` (a request grant, or an acting agent: every key-door write), `asserted` (neither: for example an automation's `record_observation` step).
 - **A higher-trust copy supersedes a weaker one** for the same fact key; a copy from another person is kept as corroboration. So never rely on "first copy wins", and keep fact keys the same across producers.
 - Never run branch code with a pod key.
 
-**Coming (in progress, not on main yet; do not state it as current):** an `asserted` fact will file one "accept it?" proposal instead of completing a session, releasing a blocker or waking a hold; approving it records the fact as verified and the normal flow runs once (backend PR #2288). After that: provider and binding on both inbound stores, secrets in the vault, each source as its own governed agent. The read door's last readers and the "caches cleared on change" step are also still in progress.
+**Coming (in progress, not on main yet; do not state it as current):** an `asserted` fact will file one "accept it?" proposal instead of completing a session, releasing a blocker or waking a hold; approving it records the fact as verified and the normal flow runs once (backend PR #2288). After that: provider and binding on both inbound stores, secrets in the vault, each source as its own governed agent. The proposal "One provider model: sources, capabilities and actions" (awaiting a decision) would give one provider contract and one inbound path: receive, verify, map, write door, fact; until it is decided, treat it as a plan. The read door's last readers and the "caches cleared on change" step are also still in progress.
 
 ### 6. Read more (pod documents, by title)
 
 - "Backbone state: the event chain, sources and reactions" (the diagram and where each piece stands).
 - "Brief: connected sources trust model" and the decision "Connected sources: one trust model, plan B with A first".
+- "One provider model: sources, capabilities and actions (proposal)".
 - "Pollers vs push: inventory and plan".
 - "Events read door: moving the last 51 readers" and "Events read door B2: entered-status projection (options)".
 
