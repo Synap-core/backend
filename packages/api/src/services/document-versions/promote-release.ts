@@ -64,6 +64,7 @@ import { dispatchOwed, oweEvent } from "@synap/events";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { loadEditableDocument } from "../../utils/document-edit-access.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { discardProposalSourceBlob } from "../../utils/store-entity-source-blob.js";
 
 /** A refusal the door turns into its tRPC error code. */
 export class DocumentReleaseError extends Error {
@@ -177,6 +178,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 async function settleStaleReleaseAsks(
   tx: Tx,
   args: {
+    userId: string;
     documentId: string;
     promotedCreatedAt: Date | null;
     exceptProposalId: string | null;
@@ -186,7 +188,11 @@ async function settleStaleReleaseAsks(
     string | null
   >`COALESCE(${proposals.data}->'release'->>'versionId', ${proposals.data}->'data'->'release'->>'versionId')`;
   const pending = await tx
-    .select({ id: proposals.id, versionId: asked.as("version_id") })
+    .select({
+      id: proposals.id,
+      data: proposals.data,
+      versionId: asked.as("version_id"),
+    })
     .from(proposals)
     .where(
       and(
@@ -239,6 +245,17 @@ async function settleStaleReleaseAsks(
     set: { ...endedByNoPersonSet(), updatedAt: new Date() },
     where: inArray(proposals.id, ids),
   }).returning({ id: proposals.id });
+  // Every terminal door reclaims a staged source blob (tripwire
+  // source-blob-ownership-and-terminal-discard). A release ask stages none, so
+  // this is a no-op today; it keeps the door uniform should one ever carry one.
+  const dataById = new Map(pending.map((p) => [p.id, p.data]));
+  for (const p of ended) {
+    await discardProposalSourceBlob({
+      database: db,
+      userId: args.userId,
+      proposalData: dataById.get(p.id),
+    });
+  }
   return ended.map((p) => p.id);
 }
 
@@ -404,6 +421,7 @@ export async function promoteDocumentVersion(
     }
 
     const settled = await settleStaleReleaseAsks(tx, {
+      userId: input.userId,
       documentId: input.documentId,
       promotedCreatedAt: row.createdAt,
       exceptProposalId: input.proposalId ?? null,
