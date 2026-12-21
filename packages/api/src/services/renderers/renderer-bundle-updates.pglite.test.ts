@@ -677,6 +677,25 @@ describe("a newer version", () => {
     expect(await installedVersion()).toBe(v1.version);
   });
 
+  it("an installed lab preview is replaced by the official bundle at once: no soak, paused or auto off, and never looked up at the control plane", async () => {
+    const { v2 } = await installedV1ThenV2(2 * HOUR);
+    const preview = "lab-preview-abc123def456";
+    await q(`update renderer_bundles set version = $1 where slug = $2`, [
+      preview,
+      SLUG,
+    ]);
+    await setRendererBundleUpdatesPaused(person(), { slug: SLUG, paused: true });
+    cp.calls = [];
+    expect(
+      await syncRendererBundleUpdates({
+        settings: { auto: false, channel: "stable" },
+        now: NOW,
+      })
+    ).toEqual({ kind: "updated", from: preview, to: v2.version });
+    expect(await installedVersion()).toBe(v2.version);
+    expect(cp.calls.some((c) => c.includes("lab-preview"))).toBe(false);
+  });
+
   it("paused: it waits for the person; resumed, it applies; each is a person's act on the log", async () => {
     const { v2 } = await installedV1ThenV2(72 * HOUR);
     await expect(

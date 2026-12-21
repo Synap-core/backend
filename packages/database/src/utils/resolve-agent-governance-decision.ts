@@ -2752,6 +2752,12 @@ export async function resolveAgentGovernanceDecision(
  * `resolveAgentGovernanceDecision`. A `deny` (a person's Never, a missing
  * permission) is never relaxed, and a write held as the person's DRAFT is not
  * a proposal. A non-lab pod returns its resolution untouched.
+ *
+ * Reach: every caller of the resolver: chat (`checkPermissionOrPropose`),
+ * automation, the dry run, connection-governance, host-seed, webhooks-inbound
+ * and proposal-governance-decision. A person's EXPLICIT `propose` rule is
+ * relaxed too on a lab (only `deny` stands); the relaxed result keeps that
+ * rule's `governanceRuleId` for the receipt.
  */
 function applyLabPodRelaxation(
   resolution: AgentGovernanceResolution,
@@ -2763,6 +2769,9 @@ function applyLabPodRelaxation(
   return {
     decision: "execute",
     ...(resolution.decidedBy ? { decidedBy: resolution.decidedBy } : {}),
+    ...(resolution.governanceRuleId
+      ? { governanceRuleId: resolution.governanceRuleId }
+      : {}),
     labPod: true,
   };
 }

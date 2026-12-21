@@ -24,6 +24,8 @@
 
 import { z as zOpenapi } from "@hono/zod-openapi";
 import { isLabPod } from "@synap/shared-utils";
+import { bodyLimit } from "hono/body-limit";
+import { RENDERER_BUNDLE_MAX_PACK_BYTES } from "@synap-core/types/renderables";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import {
@@ -119,7 +121,15 @@ export function registerRendererBundlesRoutes(app: HubHono): void {
     },
   });
 
-  app.post("/renderer-bundles/lab-preview", async (c) => {
+  app.post(
+    "/renderer-bundles/lab-preview",
+    // The installer's own pack limit, judged before the body is parsed.
+    bodyLimit({
+      maxSize: RENDERER_BUNDLE_MAX_PACK_BYTES,
+      onError: (c) =>
+        c.json({ error: "The bundle definition is too large." }, 413),
+    }),
+    async (c) => {
     if (!c.get("userId")) return c.json({ error: "Unauthorized" }, 401);
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
       return c.json(
@@ -204,5 +214,6 @@ export function registerRendererBundlesRoutes(app: HubHono): void {
         httpStatusForTrpcError(err)
       );
     }
-  });
+    }
+  );
 }

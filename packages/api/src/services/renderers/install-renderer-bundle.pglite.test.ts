@@ -1096,6 +1096,35 @@ describe("kit layers and the live room (frame contract v6)", () => {
     ).toEqual([{ op: "document.room" }, { op: "act" }]);
   });
 
+  it("off a lab a preview declaring a room or person-acting cell is refused as a lab preview, nothing written", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    for (const op of ["document.room", "chat.send", "act"]) {
+      const err = await installRendererBundle(layered([{ op }]), {
+        userId: "user-1",
+        source: "lab-preview",
+        version: "lab-preview-abc123",
+        labPreview: true,
+      }).catch((e) => e);
+      expect((err as { code?: string }).code).toBe("FORBIDDEN");
+      expect(reasonOf(err)).toBe(RENDERER_BUNDLE_LAB_ONLY);
+    }
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    vi.unstubAllEnvs();
+  });
+
+  it("a forged lab-preview source without the lab flag cannot join a room, even on a lab", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const err = await installRendererBundle(layered([{ op: "chat.send" }]), {
+      userId: "user-1",
+      source: "lab-preview",
+      version: "lab-preview-abc123",
+    }).catch((e: unknown) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    vi.unstubAllEnvs();
+  });
+
   it("a channel's send (chat.send, frame contract 34) is stored from Synap and refused from any other source, nothing written", async () => {
     const err = await installRendererBundle(layered([{ op: "chat.send" }]), {
       userId: "user-1",

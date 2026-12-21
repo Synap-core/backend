@@ -701,12 +701,19 @@ export async function requestAccess(args: {
  * apply is the approval AFTER its gates (`completeProposalApproval`, the same
  * call the auto-apply job makes), run as the owner the request names, with
  * no presence proof asked. The row carries `data.labPod.reason = "lab-pod"`.
- * Only ever called when `isLabPod()`.
+ * Only ever called when `isLabPod()`; it re-checks, so a future caller cannot
+ * apply an approval on a real pod.
  */
 async function applyAtFilingOnLabPod(
   proposalId: string,
   ownerUserId: string
 ): Promise<void> {
+  if (!isLabPod()) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "An access request is applied at filing only on a lab pod.",
+    });
+  }
   const [row] = await db
     .select()
     .from(proposals)
@@ -716,6 +723,8 @@ async function applyAtFilingOnLabPod(
     await import("../routers/proposals/apply-approval.js");
   const result = await completeProposalApproval(
     {
+      // `completeProposalApproval` takes the full row and a request context;
+      // the narrow shapes here are what it reads (no Hono/session in a door).
       proposal: row as never,
       userId: ownerUserId,
       input: { proposalId },
