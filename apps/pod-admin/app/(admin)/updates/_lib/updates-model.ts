@@ -374,10 +374,7 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
   // _heal_auto_update_converge): the host wrote this report AFTER trying, so
   // a timer still off here is one the server could not turn on. Never a
   // command for the owner to run on the server (founder, 21 Dec 2026).
-  if (
-    settings.auto &&
-    (timer === "disabled" || timer === "not-installed")
-  ) {
+  if (settings.auto && (timer === "disabled" || timer === "not-installed")) {
     return line("timerOff", "notRunning", { door: "update-now" });
   }
   if (explicit && settings.auto && timer !== "enabled") {
