@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 const PROJECTION_MIGRATIONS = [
   "0548_event_projections.sql",
   "0549_session_activity_on_back_stamp.sql",
+  "0558_repo_state_acting_trust_only.sql",
 ] as const;
 
 /** Their text (src/testing and dist/testing both sit two levels down). */
