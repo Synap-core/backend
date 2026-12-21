@@ -28,6 +28,12 @@ import {
 } from "../../../connectors/index.js";
 import { readBrokerTrustDiagnostics } from "../../../connectors/broker-trust-diagnostics.js";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
+import { AccessContext } from "../../../access/index.js";
+import {
+  listSources,
+  SOURCE_STORES,
+  SourceRowSchema,
+} from "../../../services/sources/list-sources.js";
 import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
 import { materializeConnectorTools } from "../../../connectors/materialize-tools.js";
 import {
@@ -359,6 +365,84 @@ export function registerConnectorsRoutes(app: HubHono): void {
         logger.error(
           { err, provider, workspaceId },
           "GET /connectors/sync-status failed"
+        );
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err)
+        ) as never;
+      }
+    }
+  );
+
+  // ── GET /connectors/sources ───────────────────────────────────────────────
+  //
+  // Twin of tRPC `connectors.sources`: ONE list of the connections the caller
+  // may see over the four stores that mean "an outside service sends data in".
+  // `whose=everyone` is pod admin only (403). A store that failed to read is
+  // named in `unavailable`, never an empty list. Static route, before dynamic ones.
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/connectors/sources",
+      tags: ["Connectors"],
+      summary: "One list of the caller's sources (connections × intakes)",
+      request: {
+        query: z.object({
+          whose: z.enum(["mine", "everyone"]).optional(),
+          workspaceId: uuidQueryParam.optional(),
+        }),
+      },
+      responses: {
+        ...trpcErrorResponses,
+        200: {
+          description: "Sources and the stores that could not be read",
+          content: {
+            "application/json": {
+              schema: z
+                .object({
+                  sources: z.array(SourceRowSchema),
+                  unavailable: z.array(z.enum(SOURCE_STORES)),
+                })
+                .openapi("ConnectorSources"),
+            },
+          },
+        },
+        403: {
+          description: "Forbidden",
+          content: { "application/json": { schema: ErrorSchema } },
+        },
+        500: {
+          description: "Failed to list sources",
+          content: { "application/json": { schema: ErrorSchema } },
+        },
+      },
+    }),
+    async (c): Promise<any> => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.read required" },
+          403
+        );
+      }
+      const { whose = "mine", workspaceId } = c.req.valid("query");
+      const userId = c.get("userId") as string;
+      try {
+        if (whose === "everyone" && !(await isPodAdmin(userId))) {
+          return c.json({ error: "Pod admin access required" }, 403);
+        }
+        return c.json(
+          await listSources({
+            userId,
+            access: AccessContext.agent({ userId }),
+            whose,
+            ...(workspaceId ? { workspaceId } : {}),
+          }),
+          200
+        );
+      } catch (err) {
+        logger.error(
+          { err, whose, workspaceId },
+          "GET /connectors/sources failed"
         );
         return c.json(
           { error: err instanceof Error ? err.message : "Unknown error" },
