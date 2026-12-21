@@ -395,6 +395,8 @@ function WebhookStep({
       void utils.integrations.adminListInboundSources.invalidate({
         workspaceId: input.workspaceId,
       });
+      // The Sources list and the new source's page read the one list.
+      void utils.connectors.sources.invalidate();
       onMinted({
         id: res.source.id,
         name: res.source.name,
