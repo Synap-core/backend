@@ -45,7 +45,6 @@ import {
   isNull,
   listableEntityWhere,
   listHolds,
-  listSubjectMoves,
   profiles,
   ProfileResolutionService,
   projectTracks,
@@ -53,7 +52,6 @@ import {
   releaseStatusSignal,
   repoState,
   sql,
-  statusSignalRaised,
   trackParticipants,
   users,
   type CurrentHold,
@@ -464,7 +462,7 @@ async function holdCandidates(now: Date): Promise<SignalCandidate[]> {
       ))
       listed.add(r.id);
   }
-  const candidates = holds
+  return holds
     .filter(
       (h): h is CurrentHold & { subjectType: SignalSubjectType } =>
         isSignalSubject(h.subjectType) &&
@@ -493,68 +491,6 @@ async function holdCandidates(now: Date): Promise<SignalCandidate[]> {
         holdReason: h.hold.reason ?? null,
       },
     }));
-  return oneNoticePerPause(candidates);
-}
-
-/**
- * ONE notice per held subject until it resumes (founder D3, 21 Dec 2026).
- * A hold's own key (`transitionId:reviewBy`) is new each time the pause is
- * re-held or its review date moves, so "paused longer than planned" came back
- * for the same pause (x30). A subject that already has a `hold_review_due`
- * claim and has NOT left its pause since (no move to a non-paused status
- * recorded after the claim) keeps that claim's key, so the claim is already
- * taken and nothing is raised. A subject that resumed and was paused again
- * keeps its own new key: a new pause is news.
- *
- * A move on another facet of the same entity that is not a pause counts as a
- * resume here: the cost is one extra notice, never a lost one.
- */
-async function oneNoticePerPause(
-  cands: SignalCandidate[]
-): Promise<SignalCandidate[]> {
-  if (cands.length === 0) return cands;
-  const subjectKey = (type: string, id: string) => `${type}\u0000${id}`;
-  const prior = new Map<string, { episodeKey: string; raisedAt: Date }>();
-  for (const part of chunks(cands.map((c) => c.facetId ?? c.subjectId))) {
-    for (const r of await db
-      .select({
-        subjectType: statusSignalRaised.subjectType,
-        subjectId: statusSignalRaised.subjectId,
-        episodeKey: statusSignalRaised.episodeKey,
-        raisedAt: statusSignalRaised.raisedAt,
-      })
-      .from(statusSignalRaised)
-      .where(
-        and(
-          eq(statusSignalRaised.signal, "hold_review_due"),
-          inArray(statusSignalRaised.subjectId, part)
-        )
-      )) {
-      const k = subjectKey(r.subjectType, r.subjectId);
-      const seen = prior.get(k);
-      if (!seen || seen.raisedAt < r.raisedAt) prior.set(k, r);
-    }
-  }
-  const told = cands.filter((c) =>
-    prior.has(subjectKey(c.subjectType, c.facetId ?? c.subjectId))
-  );
-  if (told.length === 0) return cands;
-  const moves = await listSubjectMoves(
-    db,
-    told.map((c) => ({ subjectType: c.subjectType, subjectId: c.subjectId }))
-  );
-  return cands.map((c) => {
-    const p = prior.get(subjectKey(c.subjectType, c.facetId ?? c.subjectId));
-    if (!p) return c;
-    const resumed = moves.some(
-      (m) =>
-        m.subjectType === c.subjectType &&
-        m.subjectId === c.subjectId &&
-        m.category !== "paused" &&
-        Date.parse(m.recordedAt) > p.raisedAt.getTime()
-    );
-    return resumed ? c : { ...c, episodeKey: p.episodeKey };
-  });
 }
 
 /**

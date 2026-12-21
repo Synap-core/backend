@@ -9,12 +9,8 @@
  * Config-over-code producer (all presentation lives in the registry entry). The
  * "broken" signal is deliberately the explicit `status='error'` state ONLY — NOT
  * the `nextRunAt IS NULL` heuristic, which false-positives on healthy crons (a
- * known bug class). Told ONCE PER BREAKAGE (founder D3, 21 Dec 2026): a
- * persistently-broken automation is not re-notified every 24 h. A breakage
- * starts when `setAutomationStatus` (the one writer, which stamps `updatedAt`)
- * moves the rule to `error`, so a notice written at or after the rule's
- * `updatedAt` means this breakage was already told. A rule that recovers and
- * breaks again has a newer `updatedAt` and is told again.
+ * known bug class). Deduped by a 24h cooldown so a persistently-broken automation
+ * is not re-notified every tick.
  */
 
 import {
@@ -30,6 +26,9 @@ import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../notifications/NotificationService.js";
 
 const logger = createLogger({ module: "scan-broken-automations" });
+
+/** Don't re-notify the same broken automation more than once per this window. */
+const RENOTIFY_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24h
 
 export async function scanBrokenAutomations(): Promise<{
   scanned: number;
@@ -47,21 +46,20 @@ export async function scanBrokenAutomations(): Promise<{
       createdBy: automations.createdBy,
       name: automations.name,
       errorMessage: automations.errorMessage,
-      brokeAt: automations.updatedAt,
     })
     .from(automations)
     .where(eq(automations.status, "error"));
 
   let notified = 0;
+  const cooldownFloor = new Date(Date.now() - RENOTIFY_COOLDOWN_MS);
 
   for (const a of broken) {
     // One rule's failed read (its cooldown or its owner's person) is logged
     // and skips only that rule: it is not told this tick (the next tick
     // retries), and the scan goes on to the others.
     try {
-      // Once per breakage: skip if we already alerted for this automation
-      // since it last moved to `error` (keyed on the automation alone, so it
-      // holds for both audiences).
+      // Cooldown: skip if we already alerted for this automation within the window
+      // (keyed on the automation alone, so it holds for both audiences).
       const [recent] = await db
         .select({ id: notifications.id })
         .from(notifications)
@@ -69,7 +67,7 @@ export async function scanBrokenAutomations(): Promise<{
           and(
             eq(notifications.type, "automation.broken"),
             eq(notifications.sourceId, a.id),
-            gte(notifications.createdAt, a.brokeAt)
+            gte(notifications.createdAt, cooldownFloor)
           )
         )
         .limit(1);
