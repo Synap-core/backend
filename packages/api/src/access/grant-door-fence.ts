@@ -2072,6 +2072,9 @@ export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
   // definition names what they read; no grant narrows them. The tRPC door
   // asserts the same owner authority (`assertKeyMayActAsFlowOwner`).
   /^\/automations\/(?:[^/]+\/)?dry-run\/?$/,
+  // `/automations/convert-starters`: reads every live starter of the pod and
+  // files writes on playbooks and automations beyond any one grant's reach.
+  /^\/automations\/convert-starters\/?$/,
   /^\/webhooks\/[^/]+\/.+$/,
   /^\/calendar\/feed(?:\/rotate)?\/?$/,
   /^\/agents\/sync\/?$/,
