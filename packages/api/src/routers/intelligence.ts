@@ -540,6 +540,13 @@ export const intelligenceRouter = router({
         );
       }
 
+      // A thread answers only when an agent is assigned (sendMessage's
+      // isAiChannel gate): without one the prompt is posted and no AI turn
+      // starts. Same default agent as a run's channel (ensureRunChannel); a
+      // pod whose AI has not synced yet has none, and the thread opens
+      // agent-less, as there.
+      const orchestratorId = await getAgentIdBySlug("orchestrator");
+
       const [thread] = await db
         .insert(channels)
         .values({
@@ -547,6 +554,7 @@ export const intelligenceRouter = router({
           workspaceId,
           channelType: ChannelType.THREAD,
           status: ChannelStatus.ACTIVE,
+          ...(orchestratorId ? { assignedAgentId: orchestratorId } : {}),
         })
         .returning();
       if (!thread) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
