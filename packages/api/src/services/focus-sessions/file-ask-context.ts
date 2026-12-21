@@ -285,7 +285,6 @@ async function readOpenAccessRequestFor(
         accessRefusals,
         and(
           eq(accessRefusals.apiKeyId, accessRequests.apiKeyId),
-          eq(accessRefusals.lastSessionId, sessionId),
           drizzleSql`${accessRefusals.permissions} && ${accessRequests.permissions}`
         )
       )

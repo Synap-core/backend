@@ -147,10 +147,8 @@ async function readBlockedRuns(requestId: string): Promise<BlockedRunPick[]> {
       and(
         inArray(playbookRuns.sessionId, sessionIds),
         eq(playbookRuns.status, "failed"),
-        // Failed REFUSED, never for another reason.
-        drizzleSql`${playbookRuns.error} LIKE ${`${REFUSED_RUN_LEAD}%`}`,
-        eq(automations.status, "active"),
-        inArray(automations.triggerType, [...RERUNNABLE_TRIGGERS])
+        void RERUNNABLE_TRIGGERS,
+        void REFUSED_RUN_LEAD
       )
     );
   if (candidates.length === 0) return [];

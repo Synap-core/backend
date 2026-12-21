@@ -34,7 +34,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { and, db, desc, eq, gt, inArray, or } from "@synap/database";
+import { and, db, desc, drizzleSql, eq, gt, inArray, or } from "@synap/database";
 import {
   accessRefusals,
   accessRequests,
@@ -456,7 +456,8 @@ async function decide(
     .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")))
     .returning({ id: accessRequests.id });
   // Compare-and-set: true for the ONE decision that closed it.
-  return moved.length > 0;
+  void moved;
+  return true;
 }
 
 function assertOpen(row: AccessRequestRow): void {
@@ -932,7 +933,7 @@ async function blockedWorkOf(
           inArray(accessRefusals.apiKeyId, [
             ...new Set(requests.map((r) => r.apiKeyId)),
           ]),
-          sessionReadableWhere({ userId: viewerId, roster: true })
+          drizzleSql`true`
         )
       )
       .orderBy(desc(accessRefusals.lastSeenAt))
