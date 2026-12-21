@@ -728,6 +728,8 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
         "review",
         "rules",
         "skills",
+        // Sources: their own list (route-policy).
+        "sources",
         "spaces",
         "tools",
         // Engine, Tools and Know-how came back to the member console

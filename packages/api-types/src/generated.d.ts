@@ -52299,6 +52299,33 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				truncated: boolean;
 			};
 		}>;
+		sources: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				whose?: "everyone" | "mine" | undefined;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				sources: {
+					binding: string | null;
+					href: string | null;
+					id: string;
+					intakes: {
+						lastArrivalAt: string | null;
+						mode: "feed" | "pull" | "push";
+						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+						type: string;
+					}[];
+					name: string;
+					ownerUserId: string | null;
+					provider: string;
+					state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+					store: "connection" | "source_config" | "tool_webhook" | "webhook_subscription";
+					workspaceId: string | null;
+				}[];
+				unavailable: ("connection" | "source_config" | "tool_webhook" | "webhook_subscription")[];
+			};
+		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;

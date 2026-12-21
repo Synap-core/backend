@@ -76,6 +76,9 @@ import {
   spacePageWidth,
   spaceTabShown,
   spaceReadMissing,
+  KEYS_HREF,
+  connectionsTabRedirect,
+  spaceSourcesHref,
 } from "./_lib/space-tabs";
 
 // ─── Types ────────────────────────────────────────────────────────────

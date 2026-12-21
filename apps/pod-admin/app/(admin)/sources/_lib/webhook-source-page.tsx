@@ -32,7 +32,7 @@ import {
 import { MoreHorizontal } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navLabel } from "../../../../lib/console-nav";
-import { formatRelative } from "../../../../lib/format";
+import { formatRelative, readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { ConfirmModal } from "../../components/confirm-modal";
@@ -96,7 +96,11 @@ export function WebhookSourcePage({
     void utils.integrations.adminListInboundSources.invalidate();
   };
   const failed = (title: string) => (err: { message: string }) =>
-    addToast({ title, description: err.message, color: "danger" });
+    addToast({
+      title,
+      description: readableError(err.message),
+      color: "danger",
+    });
 
   const rotate = trpc.integrations.adminRotateInboundSourceSecret.useMutation({
     onSuccess: (res) => {
