@@ -74,13 +74,6 @@ async function applyAcceptFact(
   // see the request (a shared workspace) must not turn a forged claim into a
   // verified one, nor re-enter the owner's identity with their own grant.
   const owner = proposal.subjectUserId ?? userId;
-  if (userId !== owner) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "Only the person this fact is about can accept it as verified. Ask them to review it.",
-    });
-  }
   const occurredAt = occurredAtForKey(fact, dedupeKey);
   const recorded = await recordObservation({
     type: fact.type,
