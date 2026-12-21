@@ -28,11 +28,14 @@ import {
   reviewStatus,
   useProposalReview,
 } from "./ProposalReviewCard";
+import { renderedRevision } from "./use-proposal-decision";
 import { AfterDecision } from "./ProposalSessionContext";
 import { afterDecisionShown } from "./proposal-session-model";
 import { proposalPageT } from "./copy";
 import { requestReadFailure } from "./request-read-failure";
 import { RequestUnreadable } from "./RequestUnreadable";
+import { revisionChanged, type SheetParams } from "./sheet-model";
+import { SheetOutcome } from "./SheetOutcome";
 
 /** Sends the reader to the object the request is about (its own component: the router is read only when it redirects). */
 function OpenOnObject({ path }: { path: string }) {
@@ -49,6 +52,7 @@ export function ProposalReview({
   podHost,
   identity,
   canGoHome,
+  sheet,
 }: {
   proposalId: string;
   /** `?details=1`: the full request card, never the object. */
@@ -57,6 +61,8 @@ export function ProposalReview({
   identity?: string;
   /** The reader is a member or an admin: the mark leads Home. */
   canGoHome?: boolean;
+  /** Opened as the confirm sheet (`?sheet=1`): the same review, then the hand-back. */
+  sheet?: SheetParams;
 }) {
   const { query, sourceExits, sourceState, workspaceName } =
     useProposalReview(proposalId);
@@ -64,12 +70,13 @@ export function ProposalReview({
   // A request about one existing object opens on that object, the change shown
   // in place; an approved create opens the one object it made (`landed`). The
   // ONE rule (`proposalOpenPath`); the card stays one `?details=1` away.
-  const objectPath = query.data
-    ? proposalOpenPath(
-        { ...query.data, status: reviewStatus(query.data) },
-        { details }
-      )
-    : null;
+  const objectPath =
+    query.data && !sheet
+      ? proposalOpenPath(
+          { ...query.data, status: reviewStatus(query.data) },
+          { details }
+        )
+      : null;
   // Decided HERE — what `afterDecisionShown` reads.
   const [decided, setDecided] = useState(false);
   // When the request's own newest event IS its status ("Approval failed",
@@ -201,6 +208,13 @@ export function ProposalReview({
 
       {/* Clips nothing, so the decision bar pins to the window. */}
       <CardBody className="overflow-visible px-7 pb-7 pt-5">
+        {sheet &&
+          isActionable(status) &&
+          revisionChanged(sheet.expectedRevision, renderedRevision(p)) && (
+            <p role="status" className="mb-3 text-sm text-warning">
+              {t("confirmSheet.changed")}
+            </p>
+          )}
         <ProposalReviewBody
           proposal={p}
           sourceExits={sourceExits}
@@ -219,11 +233,22 @@ export function ProposalReview({
              with no list behind it: once this one is decided, the next one
              is a door here, not a trip back to Review. */
           afterDecision={
-            afterDecisionShown(decided, isActionable(status)) ? (
+            sheet ? undefined : afterDecisionShown(
+                decided,
+                isActionable(status)
+              ) ? (
               <AfterDecision proposalId={p.id} focus={decided} />
             ) : undefined
           }
         />
+        {sheet && (
+          <SheetOutcome
+            proposalId={p.id}
+            status={status}
+            decided={decided}
+            sheet={sheet}
+          />
+        )}
       </CardBody>
     </>,
     true
