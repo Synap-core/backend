@@ -56,8 +56,9 @@ ALLOWLIST=(
   # when none exists (`synap install`). install.sh is a bootstrapper that hands
   # over to it and writes no .env (still scanned below, so a write coming back fails).
   "backend|synap|1|cat > .env <<EOF"
-  # The update engine's rollback restores the .env it snapshotted itself.
-  "backend|synap|1|cp -p state/update/env.before .env || status=rollback_failed"
+  # The update engine's rollbacks restore the .env it snapshotted itself: the
+  # full update's and the pod-admin-only fast path's (same snapshot, two doors).
+  "backend|synap|2|cp -p state/update/env.before .env || status=rollback_failed"
   # `synap config edit`: replaces .env with the operator's draft only after it validated.
   "backend|synap|1|mv -f \"\$draft\" .env"
   # Fresh-host restore door: the snapshot's own .env (verified, previous one kept).
