@@ -308,31 +308,8 @@ get_deploy_dir() {
     elif [ -f "docker-compose.yml" ]; then
         echo "$(pwd)"
     else
-        _installed_deploy_dir
+        echo ""
     fi
-}
-
-# The pod installed on this host, found from any directory (founder, 21 Dec
-# 2026: `synap <cmd>` from / or ~ must not answer "Not in Synap installation
-# directory"). First that is an INSTALLED deploy dir (docker-compose.yml and
-# .env, so a bare checkout is never picked):
-#   1. beside this engine: <dir of the real `synap`>/deploy — install.sh unpacks
-#      the bundle into --dir (/opt/synap) and links /usr/local/bin/synap to
-#      /opt/synap/synap, so this is the --dir the pod was installed with;
-#   2. the dir `synap units install` recorded in synap-heal.service
-#      (Environment=SYNAP_DEPLOY_DIR=…), what heal and updates run on;
-#   3. /opt/synap/deploy (SYNAP_DEFAULT_DEPLOY_DIR), install.sh's default.
-# Empty when none: the caller says "Not in Synap installation directory".
-_installed_deploy_dir() {
-    local self d rec
-    self="$(readlink -f "$SYNAP_SELF" 2>/dev/null || echo "$SYNAP_SELF")"
-    rec="$(sed -n 's/^Environment=SYNAP_DEPLOY_DIR=//p' "${SYNAP_SYSTEMD_DIR:-/etc/systemd/system}/synap-heal.service" 2>/dev/null | head -1)"
-    for d in "$(dirname "$self")/deploy" "$rec" "${SYNAP_DEFAULT_DEPLOY_DIR:-/opt/synap/deploy}"; do
-        [ -n "$d" ] && [ -f "$d/docker-compose.yml" ] && [ -f "$d/.env" ] || continue
-        (cd "$d" && pwd -P)
-        return 0
-    done
-    echo ""
 }
 
 # ─── Deploy-integrity: sync the checkout before a from-source build ───────────
@@ -5958,8 +5935,7 @@ synap_update_engine() {
 #    `synap units install --enable-auto-update` turns it on (and writes
 #    auto:true into state/update-policy.json); each heal tick then moves it
 #    only as _heal_auto_update_converge says: on or off from the pod's
-#    EXPLICIT setting, on from the pod's default (auto on, its owner never
-#    chose), off from the operator's auto:false, never on from the
+#    EXPLICIT setting, off from the operator's auto:false, never on from the
 #    operator's file.
 # The unattended path always verifies the release signature (D3:
 # SYNAP_RELEASE_VERIFY=enforce); a manual `synap update` keeps the .env setting.
@@ -5999,9 +5975,8 @@ synap_update_engine() {
 #   auto     operator `auto` · the pod's, when explicit · true (the timer being
 #            on is the opt-in). Heal moves the TIMER (_heal_auto_update_converge):
 #            on or off from the pod's explicit setting; only OFF from the
-#            operator's auto:false (the operator's file never turns it on); ON
-#            for a pod whose owner never chose (the default is on; founder,
-#            21 Dec 2026).
+#            operator's auto:false (the operator's file never turns it on); a
+#            pod whose owner never chose leaves the timer as it was installed.
 #   channel  operator `channel` · the pod's, when explicit ·
 #            SYNAP_UPDATE_CHANNEL (.env) · stable
 #   window   operator `window` · 03:00-05:00
@@ -7438,9 +7413,9 @@ cmd_doctor() {
                       [ "$UEP_AUTO" = true ] && uwhy="${uwhy} (the operator's file never turns the timer on, only off)" ;;
             pod)      uwhy="auto ${UEP_AUTO} from the pod's update setting (its owner chose it)" ;;
             *) case "$UEP_POD" in
-                   ok)      uwhy="auto true by default: the pod's owner never chose (pod setting not chosen), and the default is on" ;;
+                   ok)      uwhy="the pod's owner never chose (pod setting not chosen): the timer stays as installed" ;;
                    invalid) uwhy="the pod's ${_UE_POD_SETTING} is NOT valid: the timer stays as installed" ;;
-                   *)       uwhy="auto true by default: the pod's update setting is not applied here yet (no ${_UE_POD_SETTING}: the backend has not written it, or cannot yet), and the default is on" ;;
+                   *)       uwhy="the pod's update setting is not applied here yet (no ${_UE_POD_SETTING}: the backend has not written it, or cannot yet): the timer stays as installed" ;;
                esac ;;
         esac
         [ "$UEP_POD" = invalid ] && [ "$UEP_AUTO_SRC" != default ] && uwhy="${uwhy}; the pod's ${_UE_POD_SETTING} is NOT valid"
@@ -7452,17 +7427,12 @@ cmd_doctor() {
             if [ "$utimer" != enabled ]; then uon="off (timer ${utimer})"; elif [ "$UEP_AUTO" != true ]; then uon="off (auto false)"; fi
             _dr units ok "heal and update-request units active; automatic updates ${uon}, channel ${UEP_CHANNEL} (from: ${UEP_CHANNEL_SRC}); ${uwhy}"
         fi
-        # The pod's explicit setting and its default (on, when its owner never
-        # chose; founder, 21 Dec 2026) turn the timer on (heal), so either
-        # makes "on but the timer is off" a finding; the operator's auto:true
-        # and an invalid pod file never do, nor a masked timer under the
-        # default (masking is how an operator keeps it off for good). The remedy depends on why
+        # Only the pod's explicit setting turns the timer on (heal), so only it
+        # makes "on but the timer is off" a finding. The remedy depends on why
         # the timer is off, and each one says who decides afterwards.
         # `--enable-auto-update` is never offered here: it also writes the
         # operator's auto:true, a second truth that then decides for good.
-        if [ "$UEP_AUTO" = true ] && [ "$utimer" != enabled ] \
-            && { [ "$UEP_AUTO_SRC" = pod ] || { [ "$UEP_AUTO_SRC" = default ] && [ "$UEP_POD" != invalid ] \
-                     && { [ "$utimer" = disabled ] || [ "$utimer" = not-installed ]; }; }; }; then
+        if [ "$UEP_AUTO" = true ] && [ "$UEP_AUTO_SRC" = pod ] && [ "$utimer" != enabled ]; then
             local ufix
             case "$utimer" in
                 disabled)      ufix="heal turns it on within 2 min (the pod's setting keeps deciding); if it stays off, is synap-heal.timer active? (synap units status)" ;;
@@ -8011,19 +7981,11 @@ _heal_units_converge() {
 #             synap-update.timer` under the README's example policy must not
 #             get it back within 2 min (lead's default for the U1 fix wave,
 #             overridable).
-#   default   (no operator `auto`, and the pod's owner never chose: no pod
-#             file yet, or explicit:false) — ON (founder, 21 Dec 2026: an
-#             owner or client never has to go on the server). The pod's
-#             default IS auto on (backend DEFAULT_POD_UPDATE_SETTINGS), the
-#             unattended run already treats it as on, and pod admin shows
-#             it switched on; before, heal left the installed-DISABLED timer
-#             off, so an untouched provisioned pod never updated itself.
-#             Never OFF from the default. An operator who wants it off writes
-#             auto:false in state/update-policy.json, or masks the timer.
-# Nothing changes for an invalid pod file (the unattended run refuses it
-# anyway) or an operator file that is not an object. Acts only on
-# enabled|disabled (never masked, static, linked), and only when the state
-# differs; each change is one pod.units event.
+# Otherwise — no pod file, an invalid one, a pod that never chose, an
+# operator file that is not an object — nothing changes: a pod nobody
+# configured keeps its timer as installed. Acts only on enabled|disabled
+# (never masked, static, linked), and only when the state differs; each
+# change is one pod.units event.
 _heal_auto_update_converge() {
     local dst="${SYNAP_SYSTEMD_DIR:-/etc/systemd/system}" dir st verb
     _units_have_systemd || return 0
@@ -8034,21 +7996,14 @@ _heal_auto_update_converge() {
     [ -f "$dst/synap-update.timer" ] || return 0
     _ue_policy_effective
     [ "$UEP_OPERATOR" != invalid ] || return 0
-    [ "$UEP_POD" != invalid ] || [ "$UEP_AUTO_SRC" = operator ] || return 0
     st="$(_ue_update_timer_state)"
     case "${UEP_AUTO_SRC}|${UEP_AUTO}|${st}" in
-        pod\|true\|disabled|default\|true\|disabled) verb=enable ;;
+        pod\|true\|disabled) verb=enable ;;
         pod\|false\|enabled|operator\|false\|enabled) verb=disable ;;
         *) return 0 ;;
     esac
-    local by
-    case "$UEP_AUTO_SRC" in
-        pod)      by="the pod's update setting" ;;
-        default)  by="the pod's default (on; its owner has not chosen)" ;;
-        *)        by="the operator's ${_UE_POLICY_FILE}" ;;
-    esac
     if systemctl "$verb" --now synap-update.timer >/dev/null 2>&1 </dev/null; then
-        echo "synap heal: automatic updates turned $([ "$verb" = enable ] && echo on || echo off) (synap-update.timer ${verb}d; decided by ${by})"
+        echo "synap heal: automatic updates turned $([ "$verb" = enable ] && echo on || echo off) (synap-update.timer ${verb}d; decided by the $([ "$UEP_AUTO_SRC" = pod ] && echo "pod's update setting" || echo "operator's ${_UE_POLICY_FILE}"))"
         _synap_event "$(jq -cn --arg s "auto-update-$([ "$verb" = enable ] && echo on || echo off)" --arg by "$UEP_AUTO_SRC" \
             '{kind: "pod.units", status: $s, by: $by}')" 0 >/dev/null
     else
@@ -8724,8 +8679,8 @@ cmd_clean_request() {
 # install; --enable-auto-update turns it on and writes auto:true into
 # state/update-policy.json, so heal never turns it off). Heal then moves the
 # timer only as _heal_auto_update_converge says (on/off from the pod's explicit
-# setting, on from the pod's default when its owner never chose, off from the
-# operator's auto:false, never on from the operator's file). Hosts without
+# setting, off from the operator's auto:false, never on from the operator's
+# file). Hosts without
 # systemd get the cron lines to add by hand.
 _units_have_systemd() { [ -d "${SYNAP_SYSTEMD_RUN_DIR:-/run/systemd/system}" ] && command -v systemctl >/dev/null 2>&1; }
 _units_names() { (cd "$1" 2>/dev/null && ls -1 synap-*.service synap-*.timer synap-*.path 2>/dev/null) || true; }

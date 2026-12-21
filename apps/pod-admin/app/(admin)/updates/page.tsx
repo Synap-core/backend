@@ -365,6 +365,9 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
                   )}
                 </p>
               </div>
+              {host.installCommand && (
+                <CommandLine command="sudo synap units install" />
+              )}
               {host.door === "update-now" && (
                 <Link
                   href={`#${UPDATE_NOW_ANCHOR}`}
