@@ -47,8 +47,8 @@ function TurnOnAct({
  * property it lives in (`lifecycle.get`), and the move goes through the
  * governed status door (`entities.update` with the lifecycle key and the
  * status the page read, `expectedStatus`). The ONE filled button of the
- * step; a person-only `done` carries the kind's person-only `lost` beside it
- * as a quiet button (a decision's Accept and Reject, `declineOptionOf`). A
+ * step; a decision's person-only `done` carries its person-only `lost`
+ * beside it as a quiet button (Accept and Reject, `declineOptionOf`). A
  * move the pod files for review says so; a failed one says nothing changed,
  * with its reason.
  */
@@ -87,7 +87,7 @@ function MoveAct({
     );
   }
   const label = resolveStatusMoveLabel(option.label);
-  const declineKey = declineOptionOf(declared.options, act.to);
+  const declineKey = declineOptionOf(act.profileSlug, declared.options, act.to);
   const decline = declared.options.find((o) => o.key === declineKey);
   const moveTo = (to: string) =>
     move.mutate({

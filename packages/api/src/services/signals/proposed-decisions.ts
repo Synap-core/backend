@@ -7,9 +7,12 @@
  * `proposed`: once the person moves it, the next read finds nothing.
  *
  * ONE read of the person's own agent-written decisions in `proposed` (the
- * projected lifecycle column), newest first, then ONE read of the open asks
- * that still carry any of them: a decision the decision-ask reactor asks as a
- * choose card (it has real alternatives) is that card's, never a second row.
+ * projected lifecycle column, else the property: `decision-timeout.ts`'s
+ * reading), under the calling key's grant, newest first; then ONE read of the
+ * unanswered asks that still name any of them, in ANY of the person's
+ * sessions (no session-status filter, like the owed read's
+ * `owedSessionConditions`): a decision a card asks is that card's row, never
+ * a second one.
  *
  * Drawn through the landed-needs half (`signals.ts`), the same floor-only
  * rule: the person's own objects, read under no lens.
@@ -23,14 +26,14 @@ import {
   entities,
   eq,
   focusSessions,
-  inArray,
   isNull,
   isNotNull,
   or,
 } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { rowsOf } from "../../utils/execute-rows.js";
-import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
+import { grantReadPredicate } from "../../access/grant-read.js";
+import { sessionReadableWhere } from "../../access/session-visibility.js";
 import {
   DECISION_PROFILE_SLUG,
   isOpenDecisionAsk,
@@ -54,8 +57,9 @@ export async function listProposedDecisionsPerson(args: {
     .where(
       and(
         eq(entities.userId, args.userId),
+        grantReadPredicate(entities),
         eq(entities.type, DECISION_PROFILE_SLUG),
-        eq(entities.status, "proposed"),
+        drizzleSql`coalesce(${entities.status}, ${entities.properties} ->> 'decisionStatus') = 'proposed'`,
         isNull(entities.deletedAt),
         // An agent wrote it (`decisionHasAgentAuthor`): a person's own
         // proposed decision is their note, nobody asks them anything.
@@ -80,8 +84,7 @@ export async function listProposedDecisionsPerson(args: {
           CASE WHEN jsonb_typeof(${focusSessions.expectedOutputs}) = 'array'
                THEN ${focusSessions.expectedOutputs} ELSE '[]'::jsonb END
         ) AS o(value)
-       WHERE ${focusSessions.userId} = ${args.userId}
-         AND ${inArray(focusSessions.status, [...OPEN_SESSION_STATUSES])}
+       WHERE ${sessionReadableWhere({ userId: args.userId })}
          AND o.value ->> 'decisionId' IN (${drizzleSql.join(
            ids.map((id) => drizzleSql`${id}`),
            drizzleSql`, `
