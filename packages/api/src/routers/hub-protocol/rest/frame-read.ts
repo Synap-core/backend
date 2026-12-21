@@ -185,7 +185,9 @@ export function registerFrameReadRoutes(app: HubHono): void {
     // loaded or logged (`FRAME_READ`, `frame-room-grant.ts`). This is the one
     // door the fence widened; in-process callers of `frameRead` (the published
     // page) are not judged here.
-    if (parsed.data.surface.kind !== "room") {
+    // Only a caller the fence admitted through the room arm is judged: every
+    // other caller reads as it always did (`frameRoomAdmission`).
+    if (c.get("frameRoomAdmitted") && parsed.data.surface.kind !== "room") {
       const roomOnly = frameRoomOnlyRefusal(getRequestGrant());
       if (roomOnly) {
         return c.json(

@@ -23,6 +23,7 @@ import {
   discoverGrantReach,
   FRAME_READ_FULL,
   frameReadsWhole,
+  frameRoomAdmission,
   grantReadsInSpace,
   isFencedGrant,
   isUnboundedFullAccess,
@@ -2159,6 +2160,23 @@ describe("POST /frame/read: a room on channel.read (finding aaacfde6)", () => {
     // A person's own session or an unfenced key has no fence to pass.
     expect(frameReadsWhole(null)).toBe(true);
     expect(frameReadsWhole(key({ permissions: ["*"] }))).toBe(true);
+  });
+
+  it("frameRoomAdmission marks only a fenced, not-whole key on POST /frame/read (the room arm); every other caller is unmarked", () => {
+    expect(
+      frameRoomAdmission("POST", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(true);
+    expect(frameRoomAdmission("POST", "/frame/read", allTen)).toBe(false);
+    expect(frameRoomAdmission("POST", "/frame/read", null)).toBe(false);
+    expect(
+      frameRoomAdmission("POST", "/frame/read", key({ permissions: ["*"] }))
+    ).toBe(false);
+    expect(
+      frameRoomAdmission("GET", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(false);
+    expect(
+      frameRoomAdmission("POST", "/entities", pinnedWith("channel.read"))
+    ).toBe(false);
   });
 
   it("the refusal never tells a key that asked for a cell that channel.read opens it", () => {

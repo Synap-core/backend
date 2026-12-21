@@ -140,7 +140,7 @@ const S_CHILD = randomUUID(); // a session spawned from S_ROOM (a child of the r
 const S_ASKED_BY_PERSON = randomUUID(); // asked by a card a PERSON posted in C_A
 const C_BRANCH_A = randomUUID(); // a sub-thread of C_A in space A
 const C_BRANCH_B = randomUUID(); // a sub-thread of C_A in space B (out of grant)
-const CELL = "room-fence-cell"; // a real cell of space A declaring entities.list
+const CELL = "room-fence-cell"; // a real pod-wide cell declaring entities.list
 const P_BY_SESSION = randomUUID(); // a request of A filed by S_ROOM, no thread
 const P_ROOM = randomUUID(); // a request of A filed from C_A
 const P_A_OTHER_THREAD = randomUUID(); // a request of A filed from C_A2
@@ -161,8 +161,6 @@ const KEYS = {
     workspaceIds: [WS_A] as string[] | null,
   },
   KF: { id: randomUUID(), permissions: ["*"], workspaceIds: null },
-  // No grant row at all: a caller the fence does not bound.
-  KN: { id: randomUUID(), permissions: null, workspaceIds: null },
 } as const;
 type KeyName = keyof typeof KEYS;
 
@@ -316,8 +314,8 @@ beforeAll(async () => {
   );
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, content_kind, is_active, reads, trust_level)
-     values ($1, $2, 'Room fence cell', 'frame', 'export default () => null', 'widget', true, $3::jsonb, 'installed')`,
-    [CELL, WS_A, JSON.stringify([{ op: "entities.list", workspaceId: WS_A }])]
+     values ($1, null, 'Room fence cell', 'frame', 'export default () => null', 'widget', true, $2::jsonb, 'installed')`,
+    [CELL, JSON.stringify([{ op: "entities.list" }])]
   );
   await proposal(P_ROOM, WS_A, C_A);
   await proposal(P_A_OTHER_THREAD, WS_A, C_A2);
@@ -325,7 +323,6 @@ beforeAll(async () => {
   await proposal(P_B_ON_ROOM, WS_B, C_A);
   await proposal(P_BY_SESSION, WS_A, null, S_ROOM);
   for (const k of Object.values(KEYS)) {
-    if (!k.permissions) continue;
     await q(
       `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, workspace_ids, created_by)
        values ($1,$2,$3,$4,$5::text[],$6::uuid[],$4)`,
@@ -416,6 +413,28 @@ function paramsOf(op: string): Record<string, unknown> {
   }
 }
 
+/** A person's own session: the route with no key and no grant in force. */
+async function personFrame(
+  surface: Record<string, unknown>,
+  op: string,
+  params: Record<string, unknown> = {}
+) {
+  const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+  hub.use("*", async (c, next) => {
+    c.set("userId", OWNER);
+    c.set("scopes", ["hub-protocol.read"]);
+    await next();
+  });
+  registerFrameReadRoutes(hub);
+  const res = await hub.request("/frame/read", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ surface, op, params }),
+  });
+  const text = await res.text();
+  return { status: res.status, text };
+}
+
 const logCount = async () =>
   Number(
     (await q<{ n: string }>(`select count(*)::text as n from frame_read_log`))
@@ -437,13 +456,13 @@ describe("a pod app's room on channel.read, bounded by the room", () => {
     }
   });
 
-  it("K1 on a REAL cell of space A declaring entities.list for A: refused FIRST (room only), nothing logged; the full key reads the same cell", async () => {
+  it("K1 on a REAL cell declaring entities.list: refused FIRST (room only), nothing logged; the full key reads the same cell", async () => {
     const before = await logCount();
     const refused = await frame(
       "K1",
       { kind: "cell", typeKey: CELL },
       "entities.list",
-      { workspaceId: WS_A }
+      {}
     );
     expect(refused.status, refused.text).toBe(403);
     expect(refused.body.code).toBe("FRAME_ROOM_ONLY");
@@ -453,7 +472,7 @@ describe("a pod app's room on channel.read, bounded by the room", () => {
       "KF",
       { kind: "cell", typeKey: CELL },
       "entities.list",
-      { workspaceId: WS_A }
+      {}
     );
     expect(full.status, full.text).toBe(200);
   });
@@ -596,17 +615,17 @@ describe("a pod app's room on channel.read, bounded by the room", () => {
     }
   });
 
-  it("a true no-grant caller (no grant row) keeps the tie: a room reads its one conversation", async () => {
-    const other = await frame("KN", room(), "proposals.get", {
+  it("a caller with no grant (the person's own session) keeps the tie: a room reads its one conversation", async () => {
+    const other = await personFrame(room(), "proposals.get", {
       id: P_A_OTHER_THREAD,
     });
     expect(other.status, other.text).toBe(404);
-    const elsewhere = await frame("KN", room(), "sessions.ask", {
+    const elsewhere = await personFrame(room(), "sessions.ask", {
       id: S_A_OTHER,
       slot: SLOT,
     });
     expect(elsewhere.status, elsewhere.text).toBe(404);
-    const own = await frame("KN", room(), "proposals.get", { id: P_ROOM });
+    const own = await personFrame(room(), "proposals.get", { id: P_ROOM });
     expect(own.status, own.text).toBe(200);
   });
 

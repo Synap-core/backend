@@ -2356,6 +2356,28 @@ export function ownerWideDoorAllowed(
   );
 }
 
+/**
+ * Was this fenced call admitted to the frame read door ONLY by the room arm
+ * (`channel.read`, `FRAME_READ`)? True for a `POST /frame/read` whose grant
+ * does not read the whole floor: before that arm a key like that was refused
+ * at the fence, so it can only have passed through the arm. The Hub REST
+ * handler refuses such a caller every surface but a room; any other caller
+ * (a person, an unfenced key, a key reading all ten pod-wide) is judged as it
+ * always was. Call only after `restDoorAllowed` passed.
+ */
+export function frameRoomAdmission(
+  method: string,
+  path: string,
+  grant: KeyGrant | null | undefined
+): boolean {
+  return (
+    method.toUpperCase() === "POST" &&
+    /^\/frame\/read\/?$/.test(path) &&
+    isFencedGrant(grant) &&
+    !frameReadsWhole(grant)
+  );
+}
+
 /** Hub REST: may a scoped key use `method path` (path relative to /api/hub)? */
 export function restDoorAllowed(
   method: string,
