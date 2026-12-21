@@ -54,6 +54,7 @@ import {
   type InsertPendingProposalResult,
   type ResolveOrCreateAgentProposalSessionInput,
 } from "@synap/database";
+import { LAB_POD_REASON } from "@synap/shared-utils";
 import {
   buildDerivedSessionTitle,
   resolveSessionTitle,
@@ -2521,6 +2522,7 @@ async function evaluatePermission(
       // of the two. Tighten only: a write that would apply proposes instead.
       const gov: typeof ladder =
         ladder.decision === "execute" &&
+        !ladder.labPod &&
         (await outsideAgentWriteModeAsks({
           subjectType: judged.subjectType,
           action: judged.action,
@@ -2902,6 +2904,11 @@ async function evaluatePermission(
                   // the engine only when that rung is the one that executed.
                   ...(gov.decision === "execute" && gov.governanceRuleId
                     ? { governanceRuleId: gov.governanceRuleId }
+                    : {}),
+                  // A lab pod applied a write that would have been a proposal:
+                  // the receipt says so (UI loop D1).
+                  ...(gov.decision === "execute" && gov.labPod
+                    ? { reason: LAB_POD_REASON }
                     : {}),
                   approvedAt: new Date().toISOString(),
                   approvedBy: "system:auto_approve",

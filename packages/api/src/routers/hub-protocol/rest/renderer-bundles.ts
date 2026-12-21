@@ -1,0 +1,184 @@
+/**
+ * Hub Protocol REST — POST /renderer-bundles/lab-preview
+ * =======================================================
+ *
+ * The UI loop's renderer preview door (founder decision D1, 21 Dec 2026): an
+ * AI builds a renderer bundle (app-bases `scripts/build-renderer-bundle.mjs`),
+ * posts the definition JSON it emitted here, and the lab pod runs it at once.
+ *
+ * LAB ONLY. Refused 403 unless this pod is a lab (`isLabPod()`: the control
+ * plane writes `SYNAP_LAB_POD=1` only for a standing lab with no real data).
+ * It runs the SAME install the official door runs (`installRendererBundle`):
+ * shape and size validation, the requirements check, and the pod's own
+ * re-hash of every module and cell. It skips only what a preview has not got:
+ * the control plane's signed index (the digest check) and the soak.
+ *
+ * The stored row is marked: `source: "lab-preview"` and a version
+ * `lab-preview-<hash of the definition>`. The official sync compares the
+ * installed version with the official one, so the next normal sync replaces a
+ * preview with the official bundle (unless the owner paused updates).
+ *
+ * Who may call: a pod admin, or that person's agent (the key resolves to the
+ * person; `assertPodAdmin` judges them). Requires hub-protocol.write.
+ */
+
+import { z as zOpenapi } from "@hono/zod-openapi";
+import { isLabPod } from "@synap/shared-utils";
+import { ErrorSchema } from "./_codecs/_openapi.js";
+import { registerOpenApi } from "./_codecs/_register.js";
+import {
+  errCode,
+  hasScope,
+  httpStatusForTrpcError,
+  logger,
+  type HubHono,
+} from "./_shared.js";
+import { assertPodAdmin } from "../../../trpc.js";
+import {
+  installRendererBundle,
+  rendererBundleContentHash,
+} from "../../../services/renderers/install-renderer-bundle.js";
+
+/** The `source` stored on a lab preview's rows (the catalog source is `synap`). */
+export const LAB_PREVIEW_SOURCE = "lab-preview" as const;
+
+/** The version a lab preview is stored under: never an official version. */
+export function labPreviewVersion(contentHash: string): string {
+  return `lab-preview-${contentHash.slice(0, 12)}`;
+}
+
+const PreviewResponseSchema = zOpenapi
+  .object({
+    ok: zOpenapi.literal(true),
+    slug: zOpenapi.string(),
+    version: zOpenapi.string(),
+    source: zOpenapi.literal(LAB_PREVIEW_SOURCE),
+    contentHash: zOpenapi.string(),
+    previousVersion: zOpenapi.string().nullable(),
+    setSha256: zOpenapi.string(),
+    cells: zOpenapi.array(
+      zOpenapi.object({
+        typeKey: zOpenapi.string(),
+        changeType: zOpenapi.enum(["created", "updated"]),
+      })
+    ),
+  })
+  .openapi("RendererBundleLabPreviewResponse");
+
+export function registerRendererBundleRoutes(app: HubHono): void {
+  registerOpenApi(app, {
+    method: "post",
+    path: "/renderer-bundles/lab-preview",
+    tags: ["Packages"],
+    summary: "Preview a renderer bundle on a lab pod (unsigned)",
+    description:
+      "Body: the bundle definition JSON that app-bases " +
+      "`scripts/build-renderer-bundle.mjs` emits. Lab pods only (403 " +
+      "otherwise). Same validation and per-source sha256 checks as the " +
+      "official install; no control-plane signature, no soak. The stored " +
+      "row is marked `source: lab-preview`, and the next official sync " +
+      "replaces it. Pod admin or that person's agent. Requires " +
+      "hub-protocol.write scope.",
+    responses: {
+      200: {
+        description: "Installed as a preview",
+        schema: PreviewResponseSchema,
+      },
+      400: {
+        description: "Invalid bundle or hash mismatch",
+        schema: ErrorSchema,
+      },
+      403: {
+        description: "Not a lab pod, or not a pod admin",
+        schema: ErrorSchema,
+      },
+      412: {
+        description: "This pod cannot run the bundle yet",
+        schema: ErrorSchema,
+      },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  app.post("/renderer-bundles/lab-preview", async (c) => {
+    if (!c.get("userId")) return c.json({ error: "Unauthorized" }, 401);
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.write required" },
+        403
+      );
+    }
+    if (!isLabPod()) {
+      return c.json(
+        {
+          error:
+            "This pod is not a lab pod: an unsigned renderer bundle preview is allowed only on a lab pod. Official bundles install through the catalog.",
+        },
+        403
+      );
+    }
+    try {
+      await assertPodAdmin(c.get("userId") as string);
+    } catch (err) {
+      if (errCode(err) === "FORBIDDEN") {
+        return c.json(
+          { error: "Only a pod admin (or their agent) can preview a bundle." },
+          403
+        );
+      }
+      logger.error({ err }, "renderer lab preview: pod admin check failed");
+      return c.json(
+        { error: "Could not check your access." },
+        httpStatusForTrpcError(err)
+      );
+    }
+
+    let definition: unknown;
+    try {
+      definition = await c.req.json();
+    } catch {
+      return c.json(
+        { error: "The body must be the bundle definition JSON." },
+        400
+      );
+    }
+    if (
+      typeof definition !== "object" ||
+      definition === null ||
+      Array.isArray(definition)
+    ) {
+      return c.json(
+        { error: "The body must be the bundle definition JSON." },
+        400
+      );
+    }
+
+    try {
+      const contentHash = rendererBundleContentHash(
+        definition as Record<string, unknown>
+      );
+      const out = await installRendererBundle(definition, {
+        userId: c.get("userId") as string,
+        source: LAB_PREVIEW_SOURCE,
+        version: labPreviewVersion(contentHash),
+        contentHash,
+        labPreview: true,
+      });
+      return c.json(
+        { ok: true as const, source: LAB_PREVIEW_SOURCE, ...out },
+        200
+      );
+    } catch (err) {
+      logger.warn({ err }, "renderer lab preview refused or failed");
+      return c.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "The preview could not be installed.",
+        },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+}

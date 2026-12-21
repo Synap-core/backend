@@ -119,6 +119,7 @@ import {
   registerOrientRoutes,
   registerPodConfigRoutes,
   registerPodPurposeRoutes,
+  registerRendererBundleRoutes,
   registerPodAdoptRoutes,
   registerFederationRoutes,
   registerKeysRoutes,
@@ -379,6 +380,7 @@ registerDiscoverRoutes(app); // /discover
 registerOrientRoutes(app); // /orient
 registerPodConfigRoutes(app); // /pod/config
 registerPodPurposeRoutes(app); // /pod/purpose — what the pod is for (R4)
+registerRendererBundleRoutes(app); // POST /renderer-bundles/lab-preview — lab pods only (UI loop D1)
 registerPodAdoptRoutes(app); // /pod/adopt
 registerFederationRoutes(app); // /federation/oidc-config — CP→pod OIDC federation push
 registerKeysRoutes(app); // /keys/rotate-cli + key requests (/keys/templates, /keys/requests[/token], /keys/requested[/:keyId])

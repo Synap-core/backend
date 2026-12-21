@@ -155,6 +155,7 @@ import {
   RENDERER_BUNDLE_HASH_MISMATCH,
   RENDERER_BUNDLE_INSTALL_RACED,
   RENDERER_BUNDLE_INVALID,
+  RENDERER_BUNDLE_LAB_ONLY,
   RENDERER_BUNDLE_REQUIRES_UNMET,
   RENDERER_BUNDLE_ROOM_NOT_SYNAP,
   installedRendererBundlePart,
@@ -1971,5 +1972,81 @@ describe("a cell made for the command bar keeps its kind", () => {
         host: { localFallback: () => fallback },
       })
     ).toMatchObject({ ref: { cellKey: BUNDLE_BAR }, via: "host-fallback" });
+  });
+});
+
+describe("installRendererBundle as a lab preview (UI loop D1)", () => {
+  const preview = (def: unknown) =>
+    installRendererBundle(def, {
+      userId: "user-1",
+      source: "lab-preview",
+      version: "lab-preview-abc123",
+      labPreview: true,
+    });
+
+  it("is refused on a pod that is not a lab, nothing written", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    const err = await preview(bundle()).catch((e) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_LAB_ONLY);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    vi.unstubAllEnvs();
+  });
+
+  it("on a lab installs the bundle, marked lab-preview", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const out = await preview(bundle());
+    expect(out.version).toBe("lab-preview-abc123");
+    const row = await h.client!.query<{ source: string; version: string }>(
+      `select source, version from renderer_bundles where slug = 'synap-renderers'`
+    );
+    expect(row.rows[0]).toEqual({
+      source: "lab-preview",
+      version: "lab-preview-abc123",
+    });
+    vi.unstubAllEnvs();
+  });
+
+  it("on a lab still refuses a source that does not match its sha256", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const def = bundle();
+    def.hostModules.kit = {
+      ...def.hostModules.kit,
+      source: "export const Card = () => 1; export const Board = () => null;",
+    };
+    const err = await preview(def).catch((e) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_HASH_MISMATCH);
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    const cellDef = bundle();
+    cellDef.cells[0] = {
+      ...cellDef.cells[0]!,
+      code: cellDef.cells[0]!.code + "\n// x",
+    };
+    const err2 = await preview(cellDef).catch((e) => e);
+    expect(reasonOf(err2)).toBe(RENDERER_BUNDLE_HASH_MISMATCH);
+    vi.unstubAllEnvs();
+  });
+
+  it("a later official install replaces the preview (the normal sync's path)", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    await preview(bundle());
+    const out = await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    expect(out.previousVersion).toBe("lab-preview-abc123");
+    const row = await h.client!.query<{ source: string; version: string }>(
+      `select source, version from renderer_bundles where slug = 'synap-renderers'`
+    );
+    expect(row.rows[0]).toEqual({ source: "synap", version: "1.0.0" });
+    vi.unstubAllEnvs();
   });
 });
