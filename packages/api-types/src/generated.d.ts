@@ -14350,6 +14350,12 @@ export interface CompositeCreateEntityOp {
 	 */
 	content?: string;
 	/**
+	 * Make `content` the entity's body document whatever its length (the
+	 * long-form heuristic is skipped). Set by the import for a file's note, so a
+	 * short note is not left as a `content` property pod admin cannot show whole.
+	 */
+	bodyAsDocument?: boolean;
+	/**
 	 * Link to an EXISTING entity instead of creating one. When set, the writer
 	 * registers this op's ref → existingEntityId (so relations can target it) and
 	 * skips creation. Lets a graph mix new and pre-existing entities (capture's
@@ -23824,6 +23830,18 @@ export interface Context {
 	governanceProposalId?: string;
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * A door that materializes an IMPORT graph (the approval of a proposal
+	 * carrying `PROJECT_PLACEMENT_EXPLICIT_ONLY`, `/import/apply`) sets it so
+	 * `entities.create` resolves project placement with `explicitOnly`: a record
+	 * files into a project only when its op named one, never into the project of
+	 * `ctx.sessionId` (the import's run inherits its parent's project; a vault
+	 * import of 31 records leaked into the founder's real project, finding
+	 * 53961544). Absent everywhere else: an agent's own capture still files into
+	 * its session's project.
+	 */
+	projectPlacementExplicitOnly?: true;
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A proposal executor calling a router through `createCaller` sets it when
 	 * `applyProposalApproval` already checked the proof of presence for this
 	 * approval, so the procedure does not ask again (`proofCheckedByApproval`,
@@ -26893,6 +26911,8 @@ export interface ProposalCluster {
 	targetType: string;
 	/** Human label for the shared target (name, else `<type> · <shortId>`). */
 	targetLabel: string;
+	/** The target's own kind when the pod resolved it (a profile slug, "rule"): the title's noun. */
+	targetKind?: string;
 	/**
 	 * `targetLabel` IS the whole heading (a deploy approval's, a ship verb's):
 	 * the row shows it as its title, with no action or kind around it.
@@ -53592,6 +53612,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId?: string | undefined;
 				approvalDuplicate?: "ask_reviewer" | "keep_both" | undefined;
 				approvalReviewedTwinIds?: string[] | undefined;
+				bodyAsDocument?: boolean | undefined;
 				content?: string | undefined;
 				description?: string | undefined;
 				documentId?: string | undefined;
@@ -72002,6 +72023,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				sessionOutputs?: ProposalSessionName[];
 				sessionPrivate?: true;
 				sessionStage?: ProposalSessionName;
+				sessionStatus?: string;
 				setup?: ProposalSetup;
 				sourceMessageId: string | null;
 				status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72167,6 +72189,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72268,6 +72291,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
