@@ -61,6 +61,7 @@ vi.mock("../middleware/audit-log.js", async () => {
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { listSources, SourcesForbiddenError } from "../services/sources/list-sources.js";
 import { connectorsRouter } from "./connectors-trpc.js";
 import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.js";
 import type { Context } from "../types/context.js";
@@ -216,6 +217,8 @@ describe("connectors.sources — everyone (pod admin)", () => {
       ownerUserId: MEMBER,
       workspaceId: W1,
       binding: null,
+      // No /sources page: its page is the tool's.
+      href: null,
       intakes: [{ type: "booking", mode: "push" }],
     });
     expect(byStore("source_config")[0]).toMatchObject({
@@ -228,6 +231,18 @@ describe("connectors.sources — everyone (pod admin)", () => {
     expect(wire).not.toContain(TOKEN);
     expect(wire).not.toContain("sek");
     expect(wire).not.toContain("vault://");
+  });
+});
+
+describe("listSources — the service refuses `everyone` itself", () => {
+  it("throws for a non-admin, whatever door called it", async () => {
+    await expect(
+      listSources({
+        userId: MEMBER,
+        access: {} as never,
+        whose: "everyone",
+      })
+    ).rejects.toBeInstanceOf(SourcesForbiddenError);
   });
 });
 
@@ -275,6 +290,36 @@ describe("connectors.sources — intakes and failures", () => {
         lastArrivalAt: "2026-12-20T10:00:00.000Z",
       },
     ]);
+  });
+
+  it("two services on one account hint are two rows, one service under two capabilities is one", async () => {
+    const CAP2 = randomUUID();
+    const CAP3 = randomUUID();
+    const SX = randomUUID();
+    const SY = randomUUID();
+    await q(
+      `insert into capabilities (id, created_by, name) values ($1, $3, 'Slack'), ($2, $3, 'GitHub')`,
+      [CAP2, CAP3, MEMBER]
+    );
+    await q(
+      `insert into secrets (id, user_id, name, type, capability_id, account_hint, workspace_id) values
+         ($1, $3, 'conn', 'api_key', $4, 'acc-1', $5),
+         ($2, $3, 'conn', 'api_key', $6, 'acc-1', $5)`,
+      [SX, SY, MEMBER, CAP2, W1, CAP3]
+    );
+    try {
+      const res = await caller(MEMBER).sources({});
+      const conns = res.sources.filter((r) => r.store === "connection");
+      // S1 + SY (both GitHub, hint acc-1) are ONE row; SX (Slack) is another.
+      expect(conns).toHaveLength(2);
+      expect(conns.map((c) => c.provider).sort()).toEqual([
+        "github",
+        "slack",
+      ]);
+    } finally {
+      await q(`delete from secrets where id in ($1, $2)`, [SX, SY]);
+      await q(`delete from capabilities where id in ($1, $2)`, [CAP2, CAP3]);
+    }
   });
 
   it("names a store whose read failed instead of listing it empty", async () => {

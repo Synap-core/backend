@@ -130,9 +130,9 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
 
   it("shows an owner who keeps operations off the full member console (founder, 15 Dec 2026)", () => {
     // Shown the member console, the admin gate kept: the full Your pod and
-    // Team groups, and Apps and Devices from Your network, each section
+    // Team groups, and Apps, Devices and Sources from Your network, each section
     // whole and leading where an admin's does (they open every page).
-    // Sources, AI providers and Running the pod stay out.
+    // AI providers and Running the pod stay out.
     const owner = navFor("member", "admin");
     expect(
       owner.map((g) => [g.label, g.sections.map((s) => s.section.id)])
@@ -141,7 +141,7 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
       ["Your work", ["spaces", "projects"]],
       ["Your pod", ["data", "display", "engine", "tools", "knowhow"]],
       ["Team", ["people", "agents", "permissions"]],
-      ["Your network", ["apps", "devices"]],
+      ["Your network", ["apps", "devices", "sources"]],
     ]);
     const admin = navFor("admin").flatMap((g) => g.sections);
     for (const view of owner.flatMap((g) => g.sections)) {
@@ -157,13 +157,13 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
   it("shows a plain member the same console with only the doors they may open", () => {
     // No dead doors: a section is drawn when a page under it is the
     // member's to open, and lists only those. Agents and Permissions hold
-    // none, so they are omitted; Data holds Documents, Display Pages only; Apps and Devices lead to the member's own self-service pages.
+    // none, so they are omitted; Data holds Documents, Display Pages only; Apps and Devices lead to the member's own self-service pages, Sources to their own list.
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
       ["Your pod", ["data", "display", "engine", "tools", "knowhow"]],
       ["Team", ["people"]],
-      ["Your network", ["apps", "devices"]],
+      ["Your network", ["apps", "devices", "sources"]],
     ]);
     const rows = navFor("member").flatMap((g) => g.sections);
     const row = (id: string) => rows.find((s) => s.section.id === id);
@@ -186,13 +186,12 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     expect(row("devices")?.href).toBe("/my-devices");
   });
 
-  it("keeps Sources, AI providers and Running the pod out of the member console, whoever is shown it", () => {
+  it("keeps AI providers and Running the pod out of the member console, whoever is shown it", () => {
     for (const opens of ["member", "admin"] as const) {
       const ids = navFor("member", opens).flatMap((g) =>
         g.sections.map((s) => s.section.id)
       );
       for (const id of [
-        "sources",
         "aiProviders",
         "marketplace",
         "status",
@@ -209,6 +208,13 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
     for (const id of ["sources", "aiProviders", "marketplace", "status"]) {
       expect(admin, id).toContain(id);
     }
+  });
+
+  it("lists Sources in the member menu: their own sources", () => {
+    const ids = navFor("member").flatMap((g) =>
+      g.sections.map((s) => s.section.id)
+    );
+    expect(ids).toContain("sources");
   });
 
   it("keeps Marketplace open to a member by link, out of their menu", () => {

@@ -7,6 +7,7 @@ import {
   filterCards,
   filterValues,
   needsYou,
+  cardStateOfPhase,
   pickParam,
   type CardState,
   type SourceRowInput,
@@ -118,11 +119,12 @@ describe("webhook and tool webhook rows are cards like the others", () => {
     });
     expect(SOURCE_LIST_CATALOGS.en["kind.raw"]).toBe("Anything sent");
   });
-  it("a tool webhook is a card with its own page", () => {
+  it("a tool webhook opens its tool's own page, never a /sources page", () => {
+    const id = "6f1c2a3b-0000-4000-8000-000000000001";
     const [card] = cardsOf([
-      row({ id: "t1", store: "tool_webhook", href: "/sources/t1" }),
+      row({ id, store: "tool_webhook", href: null }),
     ]);
-    expect(card!.href).toBe("/sources/t1");
+    expect(card!.href).toBe(`/open/tool/${id}`);
   });
 });
 
@@ -230,5 +232,34 @@ describe("order and filters", () => {
     expect(pickParam("failing", ["failing", "live"])).toBe("failing");
     expect(pickParam("nope", ["failing", "live"])).toBeNull();
     expect(pickParam(null, ["failing"])).toBeNull();
+  });
+});
+
+describe("one state word for one connection", () => {
+  it("a page phase reads as the card state the list shows", () => {
+    expect(cardStateOfPhase("needs_reauth")).toBe("needs_you");
+    expect(cardStateOfPhase("review_ready")).toBe("needs_you");
+    expect(cardStateOfPhase("failed")).toBe("failing");
+    expect(cardStateOfPhase("waiting")).toBe("failing");
+    expect(cardStateOfPhase("paused")).toBe("paused");
+    expect(cardStateOfPhase("synced")).toBe("live");
+    expect(cardStateOfPhase("not_started")).toBe("live");
+  });
+});
+
+describe("the list never invites when a store could not be read", () => {
+  const src = readFileSync(
+    fileURLToPath(new URL("./sources-list.tsx", import.meta.url)),
+    "utf8"
+  );
+  it("an empty list with an unreadable store is the failed state with Retry", () => {
+    const failed = src.indexOf("cards.length === 0 && unavailable.length > 0");
+    const invite = src.indexOf("<Invitation />");
+    expect(failed).toBeGreaterThan(-1);
+    expect(failed).toBeLessThan(invite);
+  });
+  it("a filtered-empty list has one Clear filters button; a space link is kept", () => {
+    expect(src).toContain("data-clear-filters");
+    expect(src).toContain('params.get("space") || null');
   });
 });

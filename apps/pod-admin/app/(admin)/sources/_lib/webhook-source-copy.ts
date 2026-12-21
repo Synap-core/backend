@@ -6,8 +6,6 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  "state.live": "Live",
-  "state.paused": "Paused",
   "summary.live": "It receives what an outside service posts to its address.",
   "summary.paused": "It refuses what is posted to it while paused.",
   "read.failed": "Couldn’t read this source.",
@@ -35,6 +33,11 @@ export const en = {
   "reveal.title": "{name}: copy the secret now",
   "reveal.secret": "Secret",
   "reveal.done": "Done",
+  "reveal.once": "This secret will only be shown once. Copy it now before closing.",
+  copy: "Copy",
+  "copy.url": "Copy URL",
+  "copy.done": "Address copied",
+  "rail.howToTitle": "How to send",
   "toggle.failed": "Couldn’t change this source",
   "delete.title": "Delete {name}?",
   "delete.consequence":
@@ -44,8 +47,6 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "state.live": "Active",
-  "state.paused": "En pause",
   "summary.live": "Elle reçoit ce qu’un service extérieur envoie à son adresse.",
   "summary.paused": "Elle refuse ce qu’on lui envoie tant qu’elle est en pause.",
   "read.failed": "Impossible de lire cette source.",
@@ -73,6 +74,11 @@ export const fr: Catalog<typeof en> = {
   "reveal.title": "{name} : copiez le secret maintenant",
   "reveal.secret": "Secret",
   "reveal.done": "Terminé",
+  "reveal.once": "Ce secret ne sera montré qu’une fois. Copiez-le maintenant avant de fermer.",
+  copy: "Copier",
+  "copy.url": "Copier l’adresse",
+  "copy.done": "Adresse copiée",
+  "rail.howToTitle": "Comment envoyer",
   "toggle.failed": "Impossible de modifier cette source",
   "delete.title": "Supprimer {name} ?",
   "delete.consequence":

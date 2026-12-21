@@ -90,10 +90,15 @@ import {
   type SourceStateView,
   type SyncRowInput,
 } from "./source-page-model";
+import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
+import { cardStateOfPhase } from "./source-list-model";
 import { SourceRulesPanel } from "./source-rules-panel";
 import { SourceTrailPanel } from "./source-trail-panel";
 import { DisconnectModal } from "./disconnect-connection";
-import { useConnectionFacts } from "./use-source-name";
+import {
+  useConnectionFacts,
+  type SourceConnectionFacts,
+} from "./use-source-name";
 
 const FEED_PAGE = 30;
 const OUTCOMES = [
@@ -221,6 +226,7 @@ function SourceBody({
 }) {
   const t = useT(SOURCE_CATALOGS);
   const tReach = useT(REACH_CATALOGS);
+  const tList = useT(SOURCE_LIST_CATALOGS);
   const intake = trpc.connectors.intakeRules.useQuery(
     { connectionId },
     { staleTime: 30_000, retry: false }
@@ -247,10 +253,24 @@ function SourceBody({
     rulesOffered: !!intake.data && rulesOffered(intakeKinds),
   });
 
-  const connection = facts.factsOf(connectionId);
   // The ONE name of the source: the service, never the broker (defect 6).
   const name = rows[0]!.sourceName;
   const isAdmin = useConsoleRole() === "admin";
+  // An admin reads the pod's registry row (reach, tool, owner). A member's
+  // page holds only their own rows, so the connection is theirs by
+  // construction and no reach or tool is drawn.
+  const connection: SourceConnectionFacts | null = isAdmin
+    ? facts.factsOf(connectionId)
+    : {
+        connectionId,
+        ownedByCaller: true,
+        orphan: false,
+        sourceName: name,
+        capabilityId: null,
+        capabilityName: null,
+        workspaceId: null,
+        createdAt: "",
+      };
   const spaceName = (id: string | null) =>
     id
       ? ((spaces.data ?? []).find((s) => s.id === id)?.name ??
@@ -269,6 +289,7 @@ function SourceBody({
             color: "default",
           });
           void utils.connectors.syncStatus.invalidate();
+          void utils.connectors.sources.invalidate();
         },
         onError: () => addToast({ title: t("sync.failed"), color: "danger" }),
       }
@@ -299,6 +320,7 @@ function SourceBody({
       />
     ) : (
       <div className="flex flex-col gap-5">
+        {isAdmin && (
         <section className="flex flex-col gap-1.5">
           <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
             {tReach("reach.fact")}
@@ -318,10 +340,11 @@ function SourceBody({
             </span>
           )}
         </section>
+        )}
         <FactsGrid
           columns={2}
           facts={[
-            ...(connection
+            ...(isAdmin && connection
               ? [
                   {
                     label: t("rail.connected"),
@@ -352,7 +375,8 @@ function SourceBody({
           summary: stateSummary(state, t, { service: name, isAdmin }),
           status: {
             kind: state.tone,
-            label: resolveStatusLabel(state.phase),
+            // The list's word for the same connection (one state vocabulary).
+            label: tList(`state.${cardStateOfPhase(state.phase)}`),
           },
           primaryAction: (
             <PrimaryMove

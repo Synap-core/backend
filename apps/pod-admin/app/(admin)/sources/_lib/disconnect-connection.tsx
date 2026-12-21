@@ -52,6 +52,7 @@ export function DisconnectModal({
               addToast({ title: t("disconnect.done"), color: "default" });
               void utils.connectors.allConnections.invalidate();
               void utils.connectors.syncStatus.invalidate();
+              void utils.connectors.sources.invalidate();
               onDone();
             },
             onError: (err) =>

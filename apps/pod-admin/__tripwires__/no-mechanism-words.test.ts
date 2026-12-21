@@ -2,8 +2,8 @@
  * Say what a person gets, not the mechanism (P2 slice 8; vocabulary.md).
  *
  * "Hub Protocol" is the pod's wire protocol for agents. It reached people as
- * a title, a chip and a hint on nine sites (a space's Connections tab, its
- * add-connection modal, an issuer review's scopes, the keys list). No line
+ * a title, a chip and a hint on nine sites (a space's former Connections tab,
+ * its former add-connection modal, an issuer review's scopes, the keys list). No line
  * of the console's code outside a comment may say it now.
  *
  * And the words of the one Connect surface (Accounts, its landing, the

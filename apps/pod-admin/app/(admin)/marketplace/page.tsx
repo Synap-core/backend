@@ -27,6 +27,7 @@ import { waitingUpdates } from "./updates/_lib/updates-model";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./updates/_lib/copy";
+import { CATALOGS_TAB_CATALOGS } from "./_lib/sources-copy";
 
 const UPDATES_CATALOGS = { en, fr };
 
@@ -48,6 +49,7 @@ export default function MarketplacePage() {
   const updates = usePackageUpdateList({ enabled: isAdmin });
   const { holds } = useUpdateHolds({ enabled: isAdmin });
   const t = useT(UPDATES_CATALOGS);
+  const tCatalogs = useT(CATALOGS_TAB_CATALOGS);
   const catalog = {
     key: "catalog",
     label: "Catalog",
@@ -78,7 +80,7 @@ export default function MarketplacePage() {
               },
               {
                 key: "catalogs",
-                label: tabLabel("Catalogs", sources.data?.length),
+                label: tabLabel(tCatalogs("tab.label"), sources.data?.length),
                 content: <SourcesTab />,
               },
             ]}

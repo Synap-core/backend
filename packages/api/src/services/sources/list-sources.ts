@@ -1,14 +1,13 @@
 /**
  * `connectors.sources`: ONE list of the connections a caller may see, over the
- * four stores that each mean "an outside service sends data in" (provider
- * model §1.1, slice U2):
+ * four stores that each mean "an outside service sends data in":
  *
  *   connection            broker connections (`secrets` + the sync door)  pull
  *   webhook_subscription  inbound sources (`webhook_subscriptions`)        push
  *   tool_webhook          token-URL tools (`tools.metadata.<p>.webhook`)   push
  *   source_config         feed pollers (`source_configs`)                  feed
  *
- * The words are the glossary's (§3.6): a PROVIDER is who sends (a
+ * The words are the glossary's: a PROVIDER is who sends (a
  * `SERVICE_MARKS` id taken from the STORED row, never a request header), an
  * INTAKE is one kind of record the connection brings (`INTAKE_TYPES` key; the
  * old `email.thread` resolves to `mail`), its MODE is how it arrives.
@@ -108,7 +107,8 @@ export const SourceRowSchema = z.object({
   ownerUserId: z.string().nullable(),
   intakes: z.array(SourceIntakeSchema),
   state: z.enum(SOURCE_STATES),
-  href: z.string(),
+  /** Its page under /sources; null = it has none (a token-URL tool lives on its tool's page). */
+  href: z.string().nullable(),
 });
 
 export const SourcesInputSchema = z.object({
@@ -221,10 +221,14 @@ export const readConnections: SourceReader = async (scope) => {
   ]);
   const capabilityName = new Map(capabilityRows.map((c) => [c.id, c.name]));
 
-  // One broker connection registered under several capabilities is ONE row.
+  // One broker connection registered under several capabilities of the SAME
+  // service is ONE row; two services on one account hint are two.
   const groups = new Map<string, typeof registry>();
   for (const r of registry) {
-    const key = `${r.userId}|${r.accountHint}`;
+    const cap = r.capabilityId ? capabilityName.get(r.capabilityId) : null;
+    const service =
+      resolveServiceIdFor({ provider: cap ?? null }) ?? r.capabilityId;
+    const key = `${r.userId}|${r.accountHint}|${service}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
 
@@ -425,7 +429,7 @@ export const readToolWebhooks: SourceReader = async (scope) => {
         lastArrivalAt: null,
       })),
       state,
-      href: hrefOf(r.id),
+      href: null,
     };
   });
 };
@@ -521,10 +525,22 @@ export const DEFAULT_SOURCE_READERS: SourceReaders = {
  * The one list. Each store is read independently; a store that throws is named
  * in `unavailable` (its rows are missing, not zero) and the others still answer.
  */
+/** `whose: "everyone"` asked by someone who is not a pod admin. */
+export class SourcesForbiddenError extends Error {
+  constructor() {
+    super("Pod admin access required");
+    this.name = "SourcesForbiddenError";
+  }
+}
+
 export async function listSources(
   scope: SourcesScope,
   readers: SourceReaders = DEFAULT_SOURCE_READERS
 ): Promise<SourcesResult> {
+  // The service holds the rule itself: no door can widen it by forgetting.
+  if (scope.whose === "everyone" && !(await isPodAdmin(scope.userId))) {
+    throw new SourcesForbiddenError();
+  }
   const settled = await Promise.allSettled(
     SOURCE_STORES.map((store) => readers[store](scope))
   );

@@ -46,6 +46,7 @@ export const en = {
   "empty.body":
     "A source brings records into your pod, so Synap can work with them.",
   emptyFiltered: "No source matches. Clear a filter to see the others.",
+  clearFilters: "Clear filters",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -89,6 +90,7 @@ export const fr: Catalog<typeof en> = {
     "Une source fait entrer des données dans votre serveur, pour que Synap puisse travailler avec.",
   emptyFiltered:
     "Aucune source ne correspond. Retirez un filtre pour voir les autres.",
+  clearFilters: "Effacer les filtres",
 };
 
 export const SOURCE_LIST_CATALOGS = { en, fr };
