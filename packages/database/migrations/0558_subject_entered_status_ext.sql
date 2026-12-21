@@ -39,11 +39,25 @@
 -- answers `unchanged` and writes no event), only a focus session does, and a
 -- focus session is no reader of the second pointer.
 --
+-- REBUILD. The projection can be rebuilt from the log: `TRUNCATE
+-- subject_entered_status`, then run this file's SQL again (the backfill runs
+-- once the table holds no status row and no second pointer). 0556's SQL alone
+-- no longer works on a populated table: its ON CONFLICT key
+-- (subject_type, subject_id) is gone, the key is now four columns.
+--
 -- Idempotent: IF NOT EXISTS, CREATE OR REPLACE, DROP ... IF EXISTS, and a
 -- backfill that only moves a pointer to a newer event and runs once (it is
 -- skipped when a status row or a second pointer already exists).
 
 SET LOCAL lock_timeout = '5s';
+
+-- LOCK ORDER: `events` first, then the projection. A writer of `events` holds
+-- the events row, then its trigger writes the projection; taking the
+-- projection first (the ALTERs below) and `events` second could deadlock with
+-- it. DROP TRIGGER takes the lock on `events` (SHARE ROW EXCLUSIVE), held to
+-- the end of this one transaction, so no insert runs between the drop here
+-- and the CREATE TRIGGER below.
+DROP TRIGGER IF EXISTS trg_events_project_subject_entered_status ON events;
 
 ALTER TABLE subject_entered_status
   ADD COLUMN IF NOT EXISTS role_key         text        NOT NULL DEFAULT '',
@@ -115,8 +129,9 @@ BEGIN
        OR (s.move_recorded_at, s.move_event_at, s.move_event_id)
         < (EXCLUDED.move_recorded_at, EXCLUDED.move_event_at, EXCLUDED.move_event_id);
 
-  -- The status row: the newest entry INTO `to`. No `to`, no row.
-  IF NEW.data->>'to' IS NOT NULL THEN
+  -- The status row: the newest entry INTO `to`. No `to` (or an empty one: '' is
+  -- the any-status row's key), no row.
+  IF NEW.data->>'to' IS NOT NULL AND NEW.data->>'to' <> '' THEN
     INSERT INTO subject_entered_status AS s
       (subject_type, subject_id, role_key, to_status, event_id, entered_at)
     VALUES (NEW.subject_type, NEW.subject_id, rk, NEW.data->>'to', NEW.id, NEW."timestamp")
@@ -128,7 +143,6 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS trg_events_project_subject_entered_status ON events;
 CREATE TRIGGER trg_events_project_subject_entered_status
   AFTER INSERT ON events
   FOR EACH ROW
@@ -246,6 +260,7 @@ BEGIN
      AND (e.subject_type <> 'entity' OR e.data->>'role' IS DISTINCT FROM '')
      AND NOT coalesce((e.data->>'from') = (e.data->>'to'), false)
      AND e.data->>'to' IS NOT NULL
+     AND e.data->>'to' <> ''
    ORDER BY e.subject_type, e.subject_id, rk, e.data->>'to', e."timestamp" DESC, e.id DESC
   ON CONFLICT (subject_type, subject_id, role_key, to_status) DO UPDATE
     SET event_id = EXCLUDED.event_id, entered_at = EXCLUDED.entered_at

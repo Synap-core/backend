@@ -11,7 +11,8 @@
  *   - interaction-evidence: the newest move INTO `sent` / `replied`, per touch.
  * Also: role_key and to_status in the key, a malformed `recordedAt` never
  * failing an insert, a re-hold skipped (the one named divergence from the
- * status-groups log read), and the backfill running once.
+ * status-groups log read, which counted it), `role: ''` moves excluded (the old
+ * reads matched `role IS NULL` / `role = slug`), and the backfill running once.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -75,7 +76,14 @@ const ANY_PROJECTED = `
     FROM subject_entered_status
    WHERE role_key = '' AND to_status = ''`;
 
-/** status-groups' `lastMove` before 0558 (the log scan, as it was written). */
+/**
+ * status-groups' `lastMove` before 0558 (the log scan, as it was written; the
+ * old code is not a function any more, this is its SQL). It matched the kind
+ * with `role IS NULL` and a role with `role = slug`: an event with `role: ''`
+ * is neither, so it is excluded here (`IS DISTINCT FROM ''`, the same set).
+ * It did NOT skip a re-hold (`from` = `to`): the projection does, the one
+ * named divergence, handled by `withoutRehold` below.
+ */
 const MOVE_SCAN = `
   SELECT subject_id || '|' || coalesce(data->>'role', '') AS k,
          (array_agg(coalesce((data->>'occurredAt')::timestamptz, "timestamp")
@@ -83,6 +91,7 @@ const MOVE_SCAN = `
                      "timestamp" DESC, id DESC))[1] AS at
     FROM events
    WHERE subject_type = 'entity' AND type = 'entity.transition.completed'
+     AND data->>'role' IS DISTINCT FROM ''
    GROUP BY subject_id, coalesce(data->>'role', '')`;
 const MOVE_PROJECTED = `
   SELECT subject_id || '|' || role_key AS k, move_occurred_at AS at
@@ -103,6 +112,15 @@ const TOUCH_PROJECTED = `
    WHERE subject_type = 'entity' AND role_key = ''
      AND to_status IN ('sent', 'replied')`;
 
+/** The scan and the projection agree everywhere but on a re-held entity. */
+function withoutRehold(
+  ids: { rehold: string },
+  m: Record<string, string>
+): Record<string, string> {
+  const { [`${ids.rehold}|`]: _held, ...rest } = m;
+  return rest;
+}
+
 async function byKey(pg: PGlite, sql: string) {
   const rows = (await pg.query<{ k: string; at: string }>(sql)).rows;
   return Object.fromEntries(rows.map((r) => [r.k, iso(r.at)]));
@@ -118,6 +136,8 @@ async function fixture(pg: PGlite, offset: number) {
     touch2: randomUUID(),
     track: randomUUID(),
     noTo: randomUUID(),
+    rehold: randomUUID(),
+    emptyRole: randomUUID(),
   };
   const move = (
     subjectId: string,
@@ -168,6 +188,16 @@ async function fixture(pg: PGlite, offset: number) {
   });
   // A move with no `to`: it dates the subject but makes no status row.
   await move(ids.noTo, t(5), { from: "a" });
+  // An entity re-hold (from = to) is the LATEST move: the old lastMove read
+  // counted it (offset+12), the projection skips it (offset+10).
+  await move(ids.rehold, t(10), { from: "a", to: "b" });
+  await move(ids.rehold, t(12), { from: "b", to: "b" });
+  // `role: ''` moves: the old reads (`role IS NULL`, `role = slug`) never saw
+  // them, and the projection skips them. One later than the kind's move, one
+  // INTO `sent`.
+  await move(ids.emptyRole, t(1), { from: "a", to: "b" });
+  await move(ids.emptyRole, t(30), { from: "b", to: "c", role: "" });
+  await move(ids.emptyRole, t(31), { from: "c", to: "sent", role: "" });
   return ids;
 }
 
@@ -195,8 +225,25 @@ describe("0558 subject_entered_status: role, status, and the latest-move pointer
 
   it("lastMove equals the log read, per entity and role, both halves", async () => {
     const scan = await byKey(pg, MOVE_SCAN);
+    const projected = await byKey(pg, MOVE_PROJECTED);
     expect(Object.keys(scan).length).toBeGreaterThanOrEqual(12);
-    expect(await byKey(pg, MOVE_PROJECTED)).toEqual(scan);
+    expect(withoutRehold(after, projected)).toEqual(withoutRehold(after, scan));
+    // The named divergence, in both halves: the old read counted the re-hold.
+    for (const [ids, off] of [
+      [before, 0],
+      [after, 1000],
+    ] as const) {
+      expect(scan[`${ids.rehold}|`]).toBe(at(off + 12));
+      expect(projected[`${ids.rehold}|`]).toBe(at(off + 10));
+    }
+    // `role: ''` moves: not in the old read, no row in the projection.
+    for (const [ids, off] of [
+      [before, 0],
+      [after, 1000],
+    ] as const) {
+      expect(scan[`${ids.emptyRole}|`]).toBe(at(off + 1));
+      expect(projected[`${ids.emptyRole}|`]).toBe(at(off + 1));
+    }
   });
 
   it("the latest move is by recordedAt, then timestamp, never max(occurredAt)", async () => {
@@ -226,6 +273,8 @@ describe("0558 subject_entered_status: role, status, and the latest-move pointer
   it("interaction-evidence's read: the newest entry INTO sent / replied, per touch", async () => {
     const scan = await byKey(pg, TOUCH_SCAN);
     expect(Object.keys(scan).length).toBeGreaterThanOrEqual(4);
+    // A `role: ''` move INTO sent is no touch, in the scan and the projection.
+    expect(scan[`${after.emptyRole}|sent`]).toBeUndefined();
     expect(await byKey(pg, TOUCH_PROJECTED)).toEqual(scan);
   });
 

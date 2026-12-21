@@ -7419,6 +7419,10 @@ CREATE TABLE IF NOT EXISTS "session_agent_clock" (
   "work_at"    timestamptz
 );
 
+-- NOTE: the baseline keeps the 0556 shape on purpose. 0556 runs on fresh pods
+-- after the baseline and its ON CONFLICT (subject_type, subject_id) needs that
+-- two-column key; a four-column key here (0558's) would break it. 0558 then
+-- reshapes the table.
 -- 0556: when each subject last entered its status, a pointer to its newest
 -- transition event, written by a trigger on `events` (0556 creates the
 -- functions and the triggers, and backfills). Mirrors

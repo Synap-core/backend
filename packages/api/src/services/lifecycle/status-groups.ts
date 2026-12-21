@@ -422,10 +422,11 @@ function thingsInColumns(params: {
 }) {
   const { subject } = params;
   const isRole = subject.kind === "role";
-  // ONE events read for the whole set (review backend F3), never a probe per
-  // row: the last transition of each thing of these profiles, grouped once,
-  // then joined. The candidate ids are the profiles' live things, so the
-  // aggregate stays bounded by the board, not by the event log.
+  // ONE lookup for the whole set (review backend F3), never a probe per row:
+  // the last move of each thing of these profiles, read from the
+  // `subject_entered_status` projection (0558), then joined. No events read.
+  // The candidate ids are the profiles' live things, so the lookup stays
+  // bounded by the board.
   const profileIdList = subject.profileIds.length
     ? drizzleSql.join(
         subject.profileIds.map((id) => drizzleSql`${id}::uuid`),

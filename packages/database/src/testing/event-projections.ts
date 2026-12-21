@@ -5,7 +5,9 @@
  * `subject_entered_status`, their triggers on `events`: 0548, then 0549's
  * back-stamp trigger, then 0550, then 0556, then 0558), from the
  * migration files themselves, so a test never runs a hand-copied twin of
- * them. Call it once `events` exists; rows already in `events` are
+ * them. REBUILD of `subject_entered_status`: `TRUNCATE subject_entered_status`,
+ * then run 0558's SQL again (0556's SQL alone no longer works on a populated
+ * table: its ON CONFLICT key changed to four columns). Call it once `events` exists; rows already in `events` are
  * backfilled.
  */
 import { readFileSync } from "node:fs";
