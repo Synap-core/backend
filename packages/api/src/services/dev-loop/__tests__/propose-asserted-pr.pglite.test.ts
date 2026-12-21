@@ -4,8 +4,9 @@
  * real `runDevLoopObservation` over the real sweeper, the real resolver and the
  * real session write door, against PGlite. A fact whose job carries
  * `trust: "asserted"` (a source with only a shared secret) completes and
- * withdraws nothing and files ONE proposal per (fact, session, slot); a keyed
- * fact (or a job with no stamp, the history) sweeps as before.
+ * withdraws nothing and files ONE "accept it?" proposal per fact (keyed on its
+ * fact key, filed under an advisory lock); a keyed fact (or a job with no
+ * stamp, the history) sweeps as before.
  *
  * Stubbed, and why: the governance gate verdict (granted, the input under
  * test of the sibling suite), the grading door, the room door, the event
@@ -57,9 +58,23 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
       return { granted: true };
     },
     // The row only: what a proposal stores, so the dedupe reads a real row.
-    createPendingProposal: async (input: Record<string, unknown>) => {
+    createPendingProposal: async (
+      input: Record<string, unknown>,
+      tx?: { execute: (q: unknown) => Promise<unknown> }
+    ) => {
       const id = randomUUID();
-      await h.client!.query(
+      // Inside the filing transaction the insert goes through it (a single
+      // connection would wait on the open transaction otherwise).
+      const run = tx
+        ? (sql: string, params: unknown[]) =>
+            tx.execute(
+              (actual.drizzleSql as (...a: unknown[]) => unknown).apply(null, [
+                Object.assign(sql.split(/\$\d+/), { raw: sql.split(/\$\d+/) }),
+                ...params,
+              ])
+            )
+        : (sql: string, params: unknown[]) => h.client!.query(sql, params);
+      await run(
         `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, session_id, created_at)
          values ($1, null, $2, $3, $4, $5::jsonb, 'pending', $6, $7, $8, now())`,
         [
@@ -70,11 +85,12 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
           JSON.stringify(input.data),
           input.createdBy,
           input.userId,
-          input.sessionId,
+          input.sessionId ?? null,
         ]
       );
       return { id };
     },
+    notifyProposalCreated: async () => undefined,
   };
 });
 vi.mock(
@@ -122,6 +138,7 @@ import {
 } from "@synap/jobs/utils/reactions.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { runDevLoopObservation } from "../run-observation.js";
+import { retireAcceptFactProposals } from "../../observations/accept-unverified-fact.js";
 
 const USER = "user-1";
 const AGENT = "agent-ci";
@@ -186,6 +203,19 @@ const job = (
   ...over,
 });
 
+const FACT_KEY =
+  "dev.pr_merged:synap-core/backend#255@2026-12-21T10:00:00.000Z";
+const acceptProposals = () =>
+  q<{
+    id: string;
+    status: string;
+    target_type: string;
+    proposal_type: string;
+    data: Record<string, unknown>;
+  }>(
+    `select id, status, target_type, proposal_type, data from proposals where target_type = 'observation' order by created_at, id`
+  ).then((r) => r.rows);
+
 const proposalsOf = (sessionId: string) =>
   q<{ id: string; status: string; data: Record<string, unknown> }>(
     `select id, status, data from proposals where target_id = $1 order by created_at`,
@@ -215,8 +245,8 @@ beforeEach(async () => {
   );
 });
 
-describe("an asserted pr_merged files a proposal and completes nothing", () => {
-  it("leaves the slot open, never reaches the governed door, and files ONE proposal naming the unverified source", async () => {
+describe("an asserted pr_merged files ONE accept proposal and completes nothing", () => {
+  it("leaves the slot open, never reaches the governed door, and files one proposal naming the unverified source", async () => {
     const id = await seed([prSlot(255)]);
     const r = await runDevLoopObservation(job("dev.pr_merged", "asserted"));
     expect(r).toMatchObject({
@@ -225,52 +255,73 @@ describe("an asserted pr_merged files a proposal and completes nothing", () => {
     });
     expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
     expect(h.perm).toHaveLength(0);
-    const rows = await proposalsOf(id);
+    const rows = await acceptProposals();
     expect(rows).toHaveLength(1);
     expect(rows[0]!.status).toBe("pending");
+    expect(rows[0]!).toMatchObject({
+      target_type: "observation",
+      proposal_type: "observation.accept",
+    });
     expect(rows[0]!.data).toMatchObject({
       source: "system",
-      changeType: "update",
-      data: { id, completeOutput: "pr-backend-255" },
+      changeType: "accept",
+      unverifiedFact: FACT_KEY,
+      summary:
+        "An unverified source says Synap-core/backend#255 merged: accept it?",
+      observation: { type: "dev.pr_merged", data: { number: 255 } },
     });
-    expect(String(rows[0]!.data.summary)).toMatch(/^Unverified source says/);
+    // The stamps the pod wrote are never re-recorded.
+    expect(
+      (rows[0]!.data.observation as { data: Record<string, unknown> }).data
+    ).not.toHaveProperty("trust");
+    expect(h.notices.at(-1)!.content).toMatch(/^An unverified source says/);
   });
 
-  it("a closed-unmerged asserted fact proposes the withdrawal and retires nothing", async () => {
+  it("a closed-unmerged asserted fact files its own accept proposal and retires nothing", async () => {
     const id = await seed([prSlot(255)]);
     await runDevLoopObservation(
       job("dev.pr_closed", "asserted", { factKey: "dev.pr_closed:k1" })
     );
     expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
-    const rows = await proposalsOf(id);
+    const rows = await acceptProposals();
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.data).toMatchObject({
-      data: { id, retireOutput: "pr-backend-255" },
-    });
+    expect(String(rows[0]!.data.summary)).toMatch(
+      /closed without merging: accept it\?$/
+    );
   });
 
   it("re-delivery, a retried job and a corroborating copy file no second proposal", async () => {
-    const id = await seed([prSlot(255)]);
+    await seed([prSlot(255), prSlot(256)]);
     await runDevLoopObservation(job("dev.pr_merged", "asserted"));
     await runDevLoopObservation(job("dev.pr_merged", "asserted"));
-    // Another copy of the same fact: its own event, the same fact key.
     await runDevLoopObservation(
       job("dev.pr_merged", "asserted", { eventId: "ev-2" })
     );
-    expect(await proposalsOf(id)).toHaveLength(1);
+    expect(await acceptProposals()).toHaveLength(1);
+  });
+
+  it("two deliveries racing file ONE proposal (the lock on the fact key)", async () => {
+    await seed([prSlot(255)]);
+    await Promise.all([
+      runDevLoopObservation(job("dev.pr_merged", "asserted")),
+      runDevLoopObservation(
+        job("dev.pr_merged", "asserted", { eventId: "ev-2" })
+      ),
+    ]);
+    expect(await acceptProposals()).toHaveLength(1);
   });
 
   it("a different fact (another time) files its own proposal", async () => {
-    const id = await seed([prSlot(255)]);
+    await seed([prSlot(255)]);
     await runDevLoopObservation(job("dev.pr_merged", "asserted"));
     await runDevLoopObservation(
       job("dev.pr_merged", "asserted", { factKey: "other-time", eventId: "e3" })
     );
-    expect(await proposalsOf(id)).toHaveLength(2);
+    expect(await acceptProposals()).toHaveLength(2);
   });
 
   it("a merge into a feature branch files nothing, as the sweep delivers nothing", async () => {
-    const id = await seed([prSlot(255)]);
+    await seed([prSlot(255)]);
     const r = await runDevLoopObservation(
       job("dev.pr_merged", "asserted", {
         data: merged({ intoDefault: false, base: "feat/x" }),
@@ -279,7 +330,20 @@ describe("an asserted pr_merged files a proposal and completes nothing", () => {
     expect(r).toMatchObject({
       outcomes: [{ result: "not_default_base" }],
     });
-    expect(await proposalsOf(id)).toHaveLength(0);
+    expect(await acceptProposals()).toHaveLength(0);
+  });
+
+  it("a fact no slot and no hold waits on files nothing", async () => {
+    await seed([]);
+    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    expect(await acceptProposals()).toHaveLength(0);
+  });
+
+  it("a level the pod does not know is unverified too (fails closed)", async () => {
+    const id = await seed([prSlot(255)]);
+    await runDevLoopObservation(job("dev.pr_merged", "somebody-else"));
+    expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
+    expect(await acceptProposals()).toHaveLength(1);
   });
 });
 
@@ -295,31 +359,43 @@ describe("a keyed or system fact acts as before", () => {
         outcomes: [{ sessionId: id, result: "completed" }],
       });
       expect((await stored(id))[0]!.status).toBe("done");
-      expect(await proposalsOf(id)).toHaveLength(0);
+      expect(await acceptProposals()).toHaveLength(0);
     }
   );
 });
 
-describe("an asserted copy, then a keyed supersede", () => {
-  it("the keyed copy acts once; the earlier proposal stays pending and harmless", async () => {
-    const id = await seed([prSlot(255)]);
+describe("a keyed copy settles the fact first", () => {
+  it("withdraws the pending accept proposal: no stale question", async () => {
+    await seed([prSlot(255)]);
     await runDevLoopObservation(job("dev.pr_merged", "asserted"));
-    expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
-
-    const keyed = job("dev.pr_merged", "keyed", {
-      eventId: "ev-keyed",
-      producerAgentUserId: AGENT,
+    expect((await acceptProposals())[0]!.status).toBe("pending");
+    // Another fact's key leaves it alone.
+    expect(
+      await retireAcceptFactProposals({ userId: USER, factKey: "unrelated" })
+    ).toEqual([]);
+    // Another person's keyed copy leaves it alone.
+    expect(
+      await retireAcceptFactProposals({ userId: "user-2", factKey: FACT_KEY })
+    ).toEqual([]);
+    const ended = await retireAcceptFactProposals({
+      userId: USER,
+      factKey: FACT_KEY,
     });
-    const first = await runDevLoopObservation(keyed);
-    expect(first).toMatchObject({ outcomes: [{ result: "completed" }] });
-    expect((await stored(id))[0]!.status).toBe("done");
-    // The slot is settled: the same keyed job again changes nothing.
-    const again = await runDevLoopObservation(keyed);
-    expect(again).toMatchObject({ outcomes: [{ result: "already_settled" }] });
-    // One proposal, never withdrawn by the keyed copy; approving it replays
-    // `completeOutput` on a settled slot, which changes nothing.
-    const rows = await proposalsOf(id);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.status).toBe("pending");
+    expect(ended).toHaveLength(1);
+    const [row] = await acceptProposals();
+    expect(row!.status).toBe("withdrawn");
+    expect(row!.data.ended).toMatchObject({ reason: "record_landed" });
+    // The proposal being approved right now is never withdrawn by its own write.
+    await runDevLoopObservation(
+      job("dev.pr_merged", "asserted", { factKey: "k2", eventId: "e9" })
+    );
+    const [, second] = await acceptProposals();
+    expect(
+      await retireAcceptFactProposals({
+        userId: USER,
+        factKey: "k2",
+        exceptProposalId: second!.id,
+      })
+    ).toEqual([]);
   });
 });

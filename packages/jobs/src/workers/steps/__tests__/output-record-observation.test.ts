@@ -290,3 +290,30 @@ describe("record_observation — a trigger from a source with only a shared secr
     ).toBe(true);
   });
 });
+
+describe("record_observation — a chain through an unverified source", () => {
+  it("records unverified when an earlier hop (not an observation) carried the mark, whatever the trigger", async () => {
+    const marked = {
+      ...autoCtx,
+      unverified: true,
+    } as unknown as RunChainContext;
+    await executeOutputStep(
+      { outputType: "record_observation", config: merged },
+      context({ type: "event", eventType: "entity.create.completed" }),
+      "ws-1",
+      marked,
+      "human-owner",
+      "human-owner",
+      { nodeId: "n-1", stepRunId: "sr-1" },
+      null,
+      "agent-1"
+    );
+    expect(recorded[0]!.unverifiedSource).toBe(true);
+    expect(recorded[0]!.automationContext).toMatchObject({ unverified: true });
+  });
+
+  it("an unmarked chain from a clean trigger records as before", async () => {
+    await run(merged, "agent-1", { type: "event" });
+    expect(recorded[0]!.unverifiedSource).toBeUndefined();
+  });
+});

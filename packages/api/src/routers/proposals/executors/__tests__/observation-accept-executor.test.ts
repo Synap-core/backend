@@ -1,0 +1,168 @@
+/**
+ * "ACCEPT AN UNVERIFIED FACT": approving records the SAME fact again as a
+ * verified one, for the person, and does nothing else (connected sources,
+ * wave 1 slice 2). The executor runs for real against a stubbed proposal door;
+ * the one writer (`recordObservation`) is the seam under test: the settling of
+ * the hold, the slot and the criteria is that writer's reactors' own, covered
+ * where they are (hold-resume, waits, merge-sweeper suites).
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+
+const recorded: Array<Record<string, unknown>> = [];
+let writerResult: { id: string; duplicate?: true } = { id: "evt-keyed" };
+const transitions: Array<Record<string, unknown>> = [];
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap/database")>();
+  return {
+    ...actual,
+    db: {
+      $with: () => ({ as: () => ({}) }),
+      with() {
+        return this;
+      },
+      update: () => ({
+        set: (values: Record<string, unknown>) => ({
+          where: () => {
+            transitions.push(values);
+            return {
+              returning: async () => [],
+              then: (resolve: (v: unknown) => unknown) => resolve(undefined),
+            };
+          },
+        }),
+      }),
+    },
+  };
+});
+vi.mock("../../../../services/observations/record-observation.js", () => ({
+  recordObservation: async (input: Record<string, unknown>) => {
+    recorded.push(input);
+    return writerResult;
+  },
+}));
+
+import { proposalExecRegistry } from "../../execution-registry.js";
+import type { ProposalExecutorArgs } from "../../execution-registry.js";
+import { registerObservationAcceptExecutors } from "../observation-accept.js";
+
+const KEY = "dev.pr_merged:synap-core/backend#7@2026-12-21T10:00:00.000Z";
+const OCCURRED = "2026-12-21T10:00:00.000Z";
+
+function args(
+  data: Record<string, unknown>,
+  status = "pending"
+): ProposalExecutorArgs {
+  return {
+    proposal: {
+      id: "p-1",
+      targetType: "observation",
+      targetId: "evt-asserted",
+      proposalType: "observation.accept",
+      workspaceId: "ws-1",
+      sessionId: null,
+      projectId: null,
+      agentUserId: null,
+      sourceMessageId: null,
+      subjectUserId: "owner-1",
+      status,
+      data,
+    },
+    payload: null,
+    userId: "owner-1",
+    input: { proposalId: "p-1" },
+    ctx: {} as ProposalExecutorArgs["ctx"],
+    deps: {
+      db: null,
+      emitProposalReviewed: () => {},
+      reportProposalOutcome: () => {},
+      stampProjectMembership: async () => {},
+      resolveMessagingAccountForPlatform: async () => null,
+    } as unknown as ProposalExecutorArgs["deps"],
+  } as unknown as ProposalExecutorArgs;
+}
+
+const stored = (over: Record<string, unknown> = {}) => ({
+  unverifiedFact: KEY,
+  observation: {
+    type: "dev.pr_merged",
+    subjectRef: "Synap-core/backend#7",
+    subjectType: "observation",
+    data: { repo: "Synap-core/backend", number: 7, intoDefault: true },
+    occurredAt: OCCURRED,
+    workspaceId: "ws-1",
+    ...over,
+  },
+});
+
+const run = (a: ProposalExecutorArgs) =>
+  proposalExecRegistry
+    .resolveExact("observation/observation.accept")!
+    .execute(a);
+
+beforeEach(() => {
+  recorded.length = 0;
+  transitions.length = 0;
+  writerResult = { id: "evt-keyed" };
+  proposalExecRegistry._reset();
+  registerObservationAcceptExecutors();
+});
+afterEach(() => proposalExecRegistry._reset());
+
+describe("observation/observation.accept", () => {
+  it("is registered under its door key", () => {
+    expect(
+      proposalExecRegistry.resolveExact("observation/observation.accept")
+    ).toBeDefined();
+  });
+
+  it("re-records the same fact as the owner at trust keyed, on the same key", async () => {
+    const result = await run(args(stored()));
+    expect(result).toMatchObject({
+      success: true,
+      effect: { applied: "verified", rows: 1, ids: ["evt-keyed"] },
+    });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      type: "dev.pr_merged",
+      subjectRef: "Synap-core/backend#7",
+      userId: "owner-1",
+      workspaceId: "ws-1",
+      trust: "keyed",
+      acceptedProposalId: "p-1",
+      data: { repo: "Synap-core/backend", number: 7 },
+    });
+    // The time is kept because the claim's key carried it.
+    expect((recorded[0]!.occurredAt as Date).toISOString()).toBe(OCCURRED);
+    expect(transitions[0]).toMatchObject({ reviewedBy: "owner-1" });
+  });
+
+  it("records WITHOUT a time when the claim's key had none (an untimed post)", async () => {
+    await run(
+      args({
+        ...stored(),
+        unverifiedFact: "dev.pr_merged:synap-core/backend#7",
+      })
+    );
+    expect(recorded[0]).not.toHaveProperty("occurredAt");
+  });
+
+  it("a copy the pod already held verified records nothing and says so", async () => {
+    writerResult = { id: "evt-prior", duplicate: true };
+    expect(await run(args(stored()))).toMatchObject({
+      success: true,
+      effect: { applied: "none" },
+    });
+  });
+
+  it("an already approved request records nothing a second time", async () => {
+    const result = await run(args(stored(), "approved"));
+    expect(result).toMatchObject({ success: true, alreadyApproved: true });
+    expect(recorded).toHaveLength(0);
+  });
+
+  it("a request that names no fact is refused, recording nothing", async () => {
+    await expect(run(args({ unverifiedFact: KEY }))).rejects.toThrow(/no fact/);
+    expect(recorded).toHaveLength(0);
+  });
+});
