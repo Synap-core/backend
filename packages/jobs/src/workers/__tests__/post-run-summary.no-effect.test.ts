@@ -20,6 +20,9 @@ import type {
 
 const h = vi.hoisted(() => ({
   run: null as unknown,
+  /** The previous settled run, read by the `changes` gate. */
+  previous: null as unknown,
+  reads: 0,
   automation: null as unknown,
   steps: [] as unknown[],
   transaction: null as unknown as (...args: unknown[]) => Promise<unknown>,
@@ -31,7 +34,11 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: {
       query: {
-        automationRuns: { findFirst: async () => h.run },
+        // First read: the run itself. A second read is the `changes` gate
+        // peeking the previous settled run.
+        automationRuns: {
+          findFirst: async () => (h.reads++ === 0 ? h.run : h.previous),
+        },
         automations: { findFirst: async () => h.automation },
         automationStepRuns: { findMany: async () => h.steps },
       },
@@ -54,6 +61,7 @@ const FLOW = {
     { id: "read", type: "entity_read" },
     { id: "write", type: "output" },
     { id: "call", type: "fetch" },
+    { id: "each", type: "loop" },
   ],
   edges: [],
 };
@@ -80,6 +88,15 @@ describe("ranWithoutEffect", () => {
     expect(ranWithoutEffect([], FLOW)).toBe(true);
   });
 
+  it("a loop is an effect: its body runs inside it and is then recorded skipped", () => {
+    expect(
+      ranWithoutEffect(
+        [step("each", "completed"), step("write", "skipped")],
+        FLOW
+      )
+    ).toBe(false);
+  });
+
   it("a step that writes or reaches outside, once completed, is an effect", () => {
     expect(
       ranWithoutEffect(
@@ -102,6 +119,8 @@ describe("postRunSummary: a run that did nothing posts nothing", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     h.transaction = vi.fn(async () => undefined);
+    h.previous = null;
+    h.reads = 0;
     vi.spyOn(
       ChannelRepository.prototype,
       "ensureAutomationRunChannel"
@@ -116,8 +135,12 @@ describe("postRunSummary: a run that did nothing posts nothing", () => {
     } as unknown as Automation;
   });
 
-  const runWith = (status: AutomationRun["status"]): AutomationRun =>
+  const runWith = (
+    status: AutomationRun["status"],
+    definitionSnapshot: unknown = null
+  ): AutomationRun =>
     ({
+      definitionSnapshot,
       id: "run-1",
       automationId: "auto-1",
       status,
@@ -141,6 +164,39 @@ describe("postRunSummary: a run that did nothing posts nothing", () => {
   it("a completed run that wrote: its summary is posted", async () => {
     h.run = runWith("completed");
     h.steps = [step("route", "completed"), step("write", "completed")];
+    await postRunSummary("run-1");
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("a loop whose body wrote is narrated (the body's rows are skipped)", async () => {
+    h.run = runWith("completed");
+    h.steps = [step("each", "completed"), step("write", "skipped")];
+    await postRunSummary("run-1");
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("classifies against the flow that RAN: a node since retyped to a switch still wrote", async () => {
+    // Live flow: "write" is now a switch. The run's snapshot: it was an output.
+    (h.automation as Automation).flowDefinition = {
+      nodes: [{ id: "write", type: "switch" }],
+      edges: [],
+    } as never;
+    h.run = runWith("completed", {
+      version: 1,
+      flowDefinition: { nodes: [{ id: "write", type: "output" }], edges: [] },
+    });
+    h.steps = [step("write", "completed")];
+    await postRunSummary("run-1");
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("changes mode: the first success after a failure is narrated even when it did nothing", async () => {
+    (h.automation as Automation).metadata = {
+      narrationMode: "changes",
+    } as never;
+    h.run = runWith("completed");
+    h.previous = { status: "failed" };
+    h.steps = [step("route", "completed"), step("write", "skipped")];
     await postRunSummary("run-1");
     expect(h.transaction).toHaveBeenCalledTimes(1);
   });

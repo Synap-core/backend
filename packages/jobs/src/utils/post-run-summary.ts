@@ -487,11 +487,16 @@ async function isFirstSuccessAfterFailure(
 
 // ── A run that did nothing ─────────────────────────────────────────────────────
 
-/** Step types that run and write nothing: the read-only ones, and a delay (it only waited). */
-const NO_EFFECT_STEP_TYPES: ReadonlySet<string> = new Set([
-  ...READ_ONLY_NODE_TYPES,
-  "delay",
-]);
+/**
+ * Step types that run and write nothing: the dry run's read-only ones, and a
+ * delay (it only waited), but never a `loop`. The executor runs a loop's body
+ * inside the loop step and then records the body's nodes `skipped`, so a loop
+ * whose body wrote leaves no completed row of its own: the loop itself is
+ * counted as an effect.
+ */
+const NO_EFFECT_STEP_TYPES: ReadonlySet<string> = new Set(
+  [...READ_ONLY_NODE_TYPES, "delay"].filter((t) => t !== "loop")
+);
 
 /**
  * Did this run do nothing? True when every step it recorded was either not
@@ -588,10 +593,17 @@ export async function postRunSummary(
     });
 
     // A success that did nothing is not news: no message (the run row and its
-    // steps stay the record in the runs UI). Failures always narrate.
+    // steps stay the record in the runs UI). Failures always narrate, and so
+    // does a `changes` recovery (back to green is news even when it wrote
+    // nothing). Classified against the flow that RAN (the run's snapshot).
     if (
       status === "success" &&
-      ranWithoutEffect(steps, automation.flowDefinition)
+      mode !== "changes" &&
+      ranWithoutEffect(
+        steps,
+        (run.definitionSnapshot as { flowDefinition?: unknown } | null)
+          ?.flowDefinition ?? automation.flowDefinition
+      )
     ) {
       return;
     }
