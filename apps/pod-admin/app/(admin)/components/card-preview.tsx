@@ -9,7 +9,7 @@
  * preview source is read (and for a few seconds only), the picture where a
  * source gave one, otherwise NOTHING: a card with no preview source is the
  * compact card its header already is (the type's glyph in its tone, the
- * type's word, the name, where it lives), never an empty 128px tile with a
+ * type's word, the name, where it lives), never an empty tile with a
  * phrase in it (founder, 20 Dec 2026). The type word is always drawn with the
  * mark: colour is never the only cue.
  *
@@ -24,6 +24,7 @@ import {
   type ObjectTone,
 } from "@synap-core/types/vocabulary";
 import { objectMark } from "../../_lib/object/kind-icon";
+import { GALLERY_TILE } from "./gallery-card";
 import {
   PREVIEW_GIVE_UP_MS,
   resolvePreviewState,
@@ -171,7 +172,7 @@ export function CardPreviewView({
     <div
       aria-hidden
       data-card-preview={state}
-      className="relative h-32 overflow-hidden rounded-xl ring-1 ring-inset ring-foreground/[0.06]"
+      className={`relative ${GALLERY_TILE} w-full overflow-hidden rounded-xl ring-1 ring-inset ring-foreground/[0.06]`}
     >
       {state === "loading" && (
         <div className="h-full bg-foreground/[0.03] shimmer-pulse">

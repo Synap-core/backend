@@ -5,7 +5,8 @@
  * old addresses' redirects (`legacyDisplayDestination`) and the tripwire
  * `display-tabs.test.ts`.
  *
- * Display is gone as a name and as a sidebar (founder, 19-20 Dec 2026): the
+ * Display is a sidebar section again (founder, 21 Dec 2026) holding Views,
+ * Pages and Building blocks; before (19-20 Dec 2026) it was gone: the
  * pod's own sidebar lists Views and Building blocks as plain entries, and
  * Pages is a list of HTML documents (`/pages`, the Documents collection with
  * an html preset), no place of this file. What stays is the code's module

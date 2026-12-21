@@ -21,9 +21,22 @@ import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 
-/** The gallery's grid: one column on a phone, up to three at wide windows. */
+/**
+ * The gallery's grid: as many columns as fit a card of at least 15rem (one on
+ * a phone, about four or five in a wide column), each sharing the row, so a
+ * card's width stays bounded however wide the window. Cards of a row stretch
+ * to one height. Never a fixed column count (`grid-cols-3`): it made 380px
+ * wide, short cards at 1440 (founder, 21 Dec 2026).
+ */
 export const GALLERY_GRID =
-  "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
+  "grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] items-stretch gap-3";
+
+/**
+ * The preview tile's box, shared by every card preview (the generic tile,
+ * a kind look's, a cell's): one proportion, so tiles keep their shape as the
+ * column width changes; never a fixed height.
+ */
+export const GALLERY_TILE = "aspect-[3/2]";
 
 /**
  * A type's glyph chip tinted by its identity token: the glyph in the token
@@ -69,7 +82,9 @@ export function GalleryCard({
   return (
     <div
       className={[
-        "group relative flex flex-col gap-2 rounded-2xl p-4",
+        // `h-full`: a card fills its grid row; `min-h-24`: a compact card (no
+        // preview) keeps one height, so a row of them is not ragged.
+        "group relative flex h-full min-h-24 flex-col gap-2 rounded-2xl p-4",
         "bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10",
         href
           ? "transition-colors hover:bg-foreground/[0.07] has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-focus"
@@ -102,12 +117,16 @@ export function GalleryCard({
               // Many cards at once, and every prefetch is a gate run in
               // `proxy.ts` (the catalog tab's lesson): pages read client-side.
               prefetch={false}
+              title={title}
               className="truncate text-[13.5px] font-medium tracking-tight text-foreground after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none"
             >
               {title}
             </Link>
           ) : (
-            <span className="truncate text-[13.5px] font-medium tracking-tight text-foreground">
+            <span
+              title={title}
+              className="truncate text-[13.5px] font-medium tracking-tight text-foreground"
+            >
               {title}
             </span>
           )}

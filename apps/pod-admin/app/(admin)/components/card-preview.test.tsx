@@ -43,14 +43,14 @@ describe("CardPreviewView", () => {
 });
 
 describe("CardPreview", () => {
-  it("a card whose read gives no preview source draws no 128px tile", () => {
+  it("a card whose read gives no preview source draws no preview tile", () => {
     const html = renderToStaticMarkup(<CardPreview mark={mark} />);
     expect(html).toBe("");
-    expect(html).not.toContain("h-32");
+    expect(html).not.toContain("aspect-[3/2]");
     // Non-vacuity: a pending source does draw the tile.
     expect(
       renderToStaticMarkup(<CardPreview mark={mark} source="pending" />)
-    ).toContain("h-32");
+    ).toContain("aspect-[3/2]");
   });
   it("a pending source shows the skeleton first", () => {
     const html = renderToStaticMarkup(

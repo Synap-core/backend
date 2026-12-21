@@ -46,6 +46,7 @@ import { CellRun } from "../../../../open/_views/cell-view";
 import { moduleCellSource } from "../../../../_lib/object/content/markdown-model";
 import { observeNearness } from "../../../../_lib/object/content/module-frame";
 import { CATALOGS } from "../copy";
+import { GALLERY_TILE } from "../../../components/gallery-card";
 import { cellSubjectOf } from "./cell-subject";
 import { IdentityMark } from "./preview-state";
 
@@ -212,7 +213,7 @@ export function CellThumb({
       className={
         compact
           ? "hidden"
-          : "relative h-32 overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]"
+          : `relative ${GALLERY_TILE} w-full overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]`
       }
     >
       {body}
