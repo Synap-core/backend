@@ -305,7 +305,7 @@ describe("the code-host place: each state", () => {
     expect(out).toContain("@octocat on acme");
     expect(out).toContain("an organization you administer");
     expect(out).toContain("Verified ");
-    expect(out).toContain("Passes are switched off on the control plane.");
+    expect(out).toContain("Passes are switched off on Synap Cloud.");
     expect(out).toContain(">Disconnect<");
     expect(out).not.toContain(">Connect GitHub<");
     expect(mark(out, "connection")).toBe("ok");
@@ -363,7 +363,7 @@ describe("the code-host place: each state", () => {
       onRetry: () => {},
     });
     expect(out).toContain("Couldn’t read your GitHub connection.");
-    expect(out).toContain("no Control Plane link");
+    expect(out).toContain("isn’t linked to Synap Cloud");
     expect(out).toContain(">Retry<");
     expect(out).not.toContain("GitHub not connected");
     expect(out).not.toContain(">Connect GitHub<");

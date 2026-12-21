@@ -87,7 +87,7 @@ export const en = {
   "githubPush.allowed": "Your AIs may push to {repositories}",
   "githubPush.withdrawn": "Your AIs may no longer push to GitHub",
   "githubPush.notChanged": "Couldn’t change this",
-  "codeHost.needs": "An agent push needs",
+  "codeHost.needs": "A push by your AIs needs",
   "codeHost.link.connection.ok": "GitHub connected",
   "codeHost.link.connection.missing": "GitHub not connected",
   "codeHost.link.connection.unknown": "Connection unknown",
@@ -99,7 +99,7 @@ export const en = {
   "codeHost.link.passes.unknown": "Passes unknown",
   "codeHost.failed": "Couldn’t read your GitHub connection.",
   "codeHost.noControlPlane":
-    "This pod has no Control Plane link, so GitHub can’t be connected here.",
+    "This Synap isn’t linked to Synap Cloud, so GitHub can’t be connected here.",
   "codeHost.notConnected": "GitHub not connected",
   "codeHost.connect": "Connect GitHub",
   "codeHost.connectedAs": "@{login} on {account}",
@@ -112,7 +112,7 @@ export const en = {
   "codeHost.coversMore": "Covers {names} and {count} more",
   "codeHost.coversAndMore": "Covers {names} and more",
   "codeHost.coversNone": "Covers no repository yet",
-  "codeHost.passesOff": "Passes are switched off on the control plane.",
+  "codeHost.passesOff": "Passes are switched off on Synap Cloud.",
   "codeHost.reposFailed":
     "Couldn’t read the repositories this connection covers.",
   "codeHost.retry": "Retry",
@@ -234,7 +234,7 @@ export const fr: Catalog<typeof en> = {
   "codeHost.link.passes.unknown": "Passes inconnus",
   "codeHost.failed": "Impossible de lire votre connexion GitHub.",
   "codeHost.noControlPlane":
-    "Ce pod n’est pas relié à un Control Plane : GitHub ne peut pas être connecté ici.",
+    "Ce Synap n’est pas relié à Synap Cloud : GitHub ne peut pas être connecté ici.",
   "codeHost.notConnected": "GitHub non connecté",
   "codeHost.connect": "Connecter GitHub",
   "codeHost.connectedAs": "@{login} sur {account}",
@@ -247,7 +247,7 @@ export const fr: Catalog<typeof en> = {
   "codeHost.coversMore": "Couvre {names} et {count} de plus",
   "codeHost.coversAndMore": "Couvre {names} et d’autres",
   "codeHost.coversNone": "Ne couvre encore aucun dépôt",
-  "codeHost.passesOff": "Les passes sont coupés sur le Control Plane.",
+  "codeHost.passesOff": "Les passes sont coupés sur Synap Cloud.",
   "codeHost.reposFailed":
     "Impossible de lire les dépôts que couvre cette connexion.",
   "codeHost.retry": "Réessayer",
