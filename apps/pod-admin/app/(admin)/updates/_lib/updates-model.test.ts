@@ -12,7 +12,7 @@ import {
   shownAuto,
   shownChannel,
   reasonInWords,
-  updateCommand,
+  updateNowState,
   updateIssue,
   type HostView,
   type LastUpdate,
@@ -116,10 +116,11 @@ describe("outcomeView", () => {
     expect(v.reason).toBe("A database change in the new release failed.");
   });
 
-  it("a failed rollback is down and says to check the host", () => {
+  it("a failed rollback is down and names who must look, never a command", () => {
     const v = outcomeView(outcome({ status: "rollback_failed" }));
     expect(v).toMatchObject({ kind: "down", didNotLand: true });
-    expect(v.sentence).toContain("Check the machine hosting the pod");
+    expect(v.sentence).toContain("the person who runs its server");
+    expect(v.sentence).not.toMatch(/check the machine|run |synap /i);
   });
 
   it("aborted changed nothing, so it is not a task", () => {
@@ -221,10 +222,59 @@ describe("updateIssue", () => {
   });
 });
 
-describe("updateCommand", () => {
-  it("names the channel the pod follows", () => {
-    expect(updateCommand("stable")).toBe("synap update --release stable");
-    expect(updateCommand("fast")).toBe("synap update --release fast");
+describe("updateNowState: the Update now button's line", () => {
+  const ok = (status: "done" | "refused" | "failed", detail: string | null) => ({
+    pending: null,
+    last: {
+      read: "ok" as const,
+      result: {
+        action: "update-now",
+        status,
+        detail,
+        finishedAt: "2026-12-22T10:00:00Z",
+      },
+    },
+  });
+
+  it("follows the host door: waiting, busy with another action, started", () => {
+    expect(updateNowState(null)).toEqual({ kind: "idle" });
+    expect(
+      updateNowState({ pending: { action: "update-now" }, last: { read: "absent" } })
+    ).toEqual({ kind: "waiting" });
+    expect(
+      updateNowState({
+        pending: { action: "prune-build-cache" },
+        last: { read: "absent" },
+      })
+    ).toEqual({ kind: "busy" });
+    expect(updateNowState(ok("done", "update … requested"))).toEqual({
+      kind: "started",
+      at: "2026-12-22T10:00:00Z",
+    });
+  });
+
+  it("says why the server refused, from its fixed words", () => {
+    const reason = (d: string | null) => {
+      const s = updateNowState(ok("refused", d));
+      return s.kind === "refused" ? s.reason : null;
+    };
+    expect(
+      reason("this server's operator has pinned its release (state/update-policy.json): no update starts from here")
+    ).toBe("pinned");
+    expect(reason("an update is already waiting to start")).toBe("waiting");
+    expect(
+      reason("this server follows the 'source' channel, which is not updated from pod admin")
+    ).toBe("channel");
+    expect(
+      reason("this server's update policy (state/update-policy.json) is not valid, so no update starts from here")
+    ).toBe("policy");
+    expect(reason(null)).toBe("other");
+  });
+
+  it("another action's answer is not this button's", () => {
+    const other = ok("done", null);
+    other.last.result.action = "prune-old-images";
+    expect(updateNowState(other)).toEqual({ kind: "idle" });
   });
 });
 
@@ -330,6 +380,37 @@ describe("hostLine", () => {
         });
         expect(line).not.toHaveProperty("installCommand");
       }
+    }
+  });
+
+  it("says 'Your operator has been told' only for a fault the pod reports as told", () => {
+    const withNotices = (operatorNotices: unknown) => {
+      const view = parsePodUpdates({
+        settings: { ...settings, explicit: true },
+        canEdit: true,
+        lastUpdate: { read: "absent" },
+        host: hostOf({ timer: "disabled" }),
+        operatorNotices,
+      });
+      if (!view) throw new Error("fixture is not the contract");
+      return view;
+    };
+    const told = withNotices([
+      { kind: "update_timer_off", state: "told", toldAt: "2026-12-22T10:00:00Z" },
+    ]);
+    expect(told.operatorTold).toEqual(["update_timer_off"]);
+    expect(hostLine(told)?.token).toBe("timerOffTold");
+    for (const notices of [
+      undefined,
+      [],
+      [{ kind: "update_timer_off", state: "not_told", reason: "not_enrolled" }],
+      [{ kind: "host_not_reporting", state: "told" }],
+      [{ kind: "something_else", state: "told" }],
+      "told",
+    ]) {
+      expect(hostLine(withNotices(notices))?.token, JSON.stringify(notices)).toBe(
+        "timerOff"
+      );
     }
   });
 
@@ -573,11 +654,12 @@ describe("the host line's words", () => {
 
   // Founder, 21 Dec 2026: an owner or client never has to go on the server
   // and type a command. The Auto-update card never asks for one.
-  it("never asks the owner to run a command on the server", () => {
-    for (const k of keys) {
+  it("never asks the owner to run a command on the server, anywhere on the page", () => {
+    // Every key of the page, not only the Auto-update card's.
+    for (const k of Object.keys(en)) {
       const text = `${en[k as keyof typeof en]} ${fr[k as keyof typeof fr]}`;
-      expect(text).not.toMatch(
-        /run this on the server|à lancer sur le serveur|sudo |synap units|\bsynap update\b/i
+      expect(text, k).not.toMatch(
+        /run this|à lancer sur|sudo |synap (units|update|doctor)|by hand|vous-même|in a terminal|dans un terminal|on the server:|edit the policy on the server|modifiez la politique sur le serveur|check the server|vérifiez le serveur|from the machine hosting/i
       );
     }
     expect(en["auto.host.timerOff"]).toContain(
@@ -586,6 +668,11 @@ describe("the host line's words", () => {
     expect(fr["auto.host.timerOff"]).toContain(
       "Prévenez la personne qui administre le serveur."
     );
+    // Told only when the operator was told.
+    expect(en["auto.host.timerOffTold"]).toContain(
+      "Your operator has been told."
+    );
+    expect(en["auto.host.timerOff"]).not.toContain("has been told");
   });
 
   it("uses one French register for updating by hand", () => {

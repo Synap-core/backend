@@ -93,6 +93,13 @@ export type HostView =
       };
     };
 
+/**
+ * A host fault the pod cannot fix itself, as the pod reported it to its
+ * operator (`operatorNotices` on the wire, apps/api host-faults): `told` only
+ * once the Control Plane answered that a ticket exists.
+ */
+export type OperatorFaultKind = "update_timer_off" | "host_not_reporting";
+
 export interface PodUpdatesView {
   settings: UpdateSettings;
   /** The owner chose the setting (not the pod's default): the host follows it only then. */
@@ -100,6 +107,8 @@ export interface PodUpdatesView {
   canEdit: boolean;
   lastUpdate: LastUpdate;
   host: HostView;
+  /** The faults whose operator was told (an older pod sends none: none told). */
+  operatorTold: OperatorFaultKind[];
 }
 
 function obj(v: unknown): Record<string, unknown> | null {
@@ -214,7 +223,35 @@ export function parsePodUpdates(body: unknown): PodUpdatesView | null {
     canEdit: b.canEdit === true,
     lastUpdate,
     host: parseHost(b.host),
+    operatorTold: parseOperatorTold(b.operatorNotices),
   };
+}
+
+const FAULT_KINDS: readonly string[] = [
+  "update_timer_off",
+  "host_not_reporting",
+];
+
+/** Only a notice the pod marks `told`, of a kind this console knows, counts. */
+function parseOperatorTold(v: unknown): OperatorFaultKind[] {
+  if (!Array.isArray(v)) return [];
+  const told = new Set<OperatorFaultKind>();
+  for (const n of v) {
+    const o = obj(n);
+    const kind = o?.kind;
+    if (o?.state === "told" && typeof kind === "string") {
+      if (FAULT_KINDS.includes(kind)) told.add(kind as OperatorFaultKind);
+    }
+  }
+  return [...told];
+}
+
+/** The operator was told about this fault (the pod's own word for it). */
+export function operatorTold(
+  view: Pick<PodUpdatesView, "operatorTold"> | undefined,
+  kind: OperatorFaultKind
+): boolean {
+  return view?.operatorTold.includes(kind) ?? false;
 }
 
 // ─── What the host does about it, in one line ────────────────────────────────
@@ -224,6 +261,7 @@ export type HostLineToken =
   | "overrideOn"
   | "overrideOff"
   | "timerOff"
+  | "timerOffTold"
   | "timerInactive"
   | "hostOff"
   | "pending"
@@ -245,7 +283,7 @@ export type HostMark =
   | "notReportedYet"
   | "unreadable";
 
-/** Where the sentence sends the owner, when it does. */
+/** Where the sentence sends the owner, when it does (the Update now card). */
 export type HostDoor = "update-now";
 
 export interface HostLine {
@@ -375,7 +413,11 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
   // a timer still off here is one the server could not turn on. Never a
   // command for the owner to run on the server (founder, 21 Dec 2026).
   if (settings.auto && (timer === "disabled" || timer === "not-installed")) {
-    return line("timerOff", "notRunning", { door: "update-now" });
+    return line(
+      operatorTold(view, "update_timer_off") ? "timerOffTold" : "timerOff",
+      "notRunning",
+      { door: "update-now" }
+    );
   }
   if (explicit && settings.auto && timer !== "enabled") {
     return line("timerInactive", "notRunning", { door: "update-now" });
@@ -556,7 +598,7 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
         kind: "down",
         label: "Needs attention",
         sentence:
-          "The update failed and the pod could not go back automatically. Check the machine hosting the pod.",
+          "The update failed and the pod could not go back by itself: the person who runs its server has to look at it.",
         reason,
         didNotLand: true,
       };
@@ -635,7 +677,73 @@ export function updateIssue(last: LastUpdate): UpdateIssue | null {
 
 // ─── Doing it now ────────────────────────────────────────────────────────────
 
-/** The host command that updates now. The console cannot run host commands. */
-export function updateCommand(channel: UpdateChannel): string {
-  return `synap update --release ${channel}`;
+/** The host action behind "Update now" (`podHealth.requestAction`). */
+export const UPDATE_NOW_ACTION = "update-now" as const;
+
+/** The host action door's state, as `podHealth.get` returns it. */
+export interface HostActionsView {
+  pending: { action: string } | null;
+  last:
+    | {
+        read: "ok";
+        result: {
+          action: string;
+          status: "done" | "refused" | "failed";
+          detail: string | null;
+          finishedAt: string | null;
+        };
+      }
+    | { read: "absent" | "unreadable" | "not_ready" };
+}
+
+export type UpdateNowRefusal =
+  | "pinned"
+  | "waiting"
+  | "channel"
+  | "policy"
+  | "other";
+
+/** Why the engine refused (`synap` cmd_clean_request, update-now), by its fixed words. */
+function refusalOf(detail: string | null): UpdateNowRefusal {
+  if (!detail) return "other";
+  if (/pinned/.test(detail)) return "pinned";
+  if (/already waiting/.test(detail)) return "waiting";
+  if (/channel/.test(detail)) return "channel";
+  if (/not valid/.test(detail)) return "policy";
+  return "other";
+}
+
+export type UpdateNowState =
+  /** Nothing asked yet (or the last answer was for another action). */
+  | { kind: "idle" }
+  /** Asked; the server has not taken the request yet. */
+  | { kind: "waiting" }
+  /** Another host action waits: one request at a time. */
+  | { kind: "busy" }
+  /** The server started the update at `at`; the outcome shows under Release. */
+  | { kind: "started"; at: string | null }
+  /** The server refused it; why, from its fixed words (`synap` update-now). */
+  | { kind: "refused"; at: string | null; reason: UpdateNowRefusal }
+  | { kind: "failed"; at: string | null };
+
+/** What "Update now" shows: the host door's pending request and last answer. */
+export function updateNowState(
+  actions: HostActionsView | null
+): UpdateNowState {
+  if (!actions) return { kind: "idle" };
+  if (actions.pending) {
+    return actions.pending.action === UPDATE_NOW_ACTION
+      ? { kind: "waiting" }
+      : { kind: "busy" };
+  }
+  const last = actions.last;
+  if (last.read !== "ok" || last.result.action !== UPDATE_NOW_ACTION) {
+    return { kind: "idle" };
+  }
+  const r = last.result;
+  if (r.status === "done") return { kind: "started", at: r.finishedAt };
+  if (r.status === "refused") {
+    return { kind: "refused", at: r.finishedAt, reason: refusalOf(r.detail) };
+  }
+  return { kind: "failed", at: r.finishedAt };
 }

@@ -21,6 +21,7 @@ import {
   MachineSection,
   type HealthHandlers,
 } from "./health-view";
+import { en, fr } from "./copy";
 import { parsePodHealth, type PodHealthView } from "./health-model";
 import { at, NOW, wire } from "./health-fixture";
 
@@ -158,5 +159,51 @@ describe("Machine section states", () => {
     expect(out).toContain("Restart a service");
     expect(out).toContain("The database is never restarted from here.");
     expect(out).not.toContain("Trim the build cache");
+  });
+});
+
+// Founder, 21 Dec 2026: pod admin never tells a person to type a command on
+// the server, and says "Your operator has been told" only when the pod's
+// report reached its operator (GET /api/pod-updates `operatorNotices`).
+describe("readings stopped: no server command, the operator told only when true", () => {
+  const stopped = view({
+    level: "critical",
+    hostState: "stale",
+    alerts: [
+      { metric: "readings", level: "critical", since: at(22, 0), value: null },
+    ],
+  });
+  const html = (told: boolean | undefined) =>
+    renderToStaticMarkup(
+      <MachineDetails
+        view={stopped}
+        handlers={{ ...handlers, hostNotReportingTold: told }}
+        now={NOW}
+      />
+    );
+
+  it("not told: names who to tell, never a command", () => {
+    for (const told of [false, undefined]) {
+      const out = html(told);
+      expect(out).toContain("Readings stopped");
+      expect(out).toContain("Tell the person who runs the server.");
+      expect(out).not.toContain("has been told");
+      expect(out).not.toMatch(/synap doctor|run this/i);
+    }
+  });
+
+  it("no word of Pod health sends a person to the server to type a command", () => {
+    for (const k of Object.keys(en)) {
+      const text = `${en[k as keyof typeof en]} ${fr[k as keyof typeof fr]}`;
+      expect(text, k).not.toMatch(
+        /synap doctor|run this|\blancez|on the machine that hosts|sur la machine qui héberge/i
+      );
+    }
+  });
+
+  it("told: says so", () => {
+    const out = html(true);
+    expect(out).toContain("Your operator has been told.");
+    expect(out).not.toMatch(/synap doctor|run this/i);
   });
 });

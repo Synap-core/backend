@@ -28,6 +28,8 @@ import { addToast } from "@heroui/react";
 import { useEffect } from "react";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { operatorTold } from "../updates/_lib/updates-model";
+import { usePodUpdates } from "../updates/_lib/use-pod-updates";
 import { trpc } from "../../../lib/trpc";
 import { bundleCellPlacement } from "../../_lib/bundle-cell/placement";
 import { PageHeader, PageShell } from "../components/page-header";
@@ -58,6 +60,8 @@ export default function PodHealthPage() {
   }, [machine.isError, machine.error]);
 
   const hostActions = useHostActions();
+  // What the pod told its operator (the readings card says so only then).
+  const updates = usePodUpdates();
   const save = trpc.podHealth.setThresholds.useMutation({
     onSuccess: () => {
       addToast({ title: t("thresholds.saved"), color: "success" });
@@ -84,6 +88,10 @@ export default function PodHealthPage() {
           state={machineState(machine, () => void machine.refetch())}
           handlers={{
             ...hostActions,
+            hostNotReportingTold: operatorTold(
+              updates.data,
+              "host_not_reporting"
+            ),
             savingThresholds: save.isPending,
             onSaveThresholds: (patch) => save.mutate(patch),
           }}

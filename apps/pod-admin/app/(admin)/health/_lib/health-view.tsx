@@ -34,7 +34,6 @@ import { formatBytes } from "@synap-core/types/value-format";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { CommandLine } from "../../../_lib/command-line";
 import { navHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../components/confirm-modal";
@@ -89,6 +88,12 @@ export interface HealthHandlers {
   sendingAction: HostAction | null;
   onSaveThresholds: (patch: Thresholds) => void;
   savingThresholds: boolean;
+  /**
+   * The pod reported "its host stopped reporting" to its operator and the
+   * Control Plane filed it (`operatorNotices`, GET /api/pod-updates): only
+   * then does the readings card say "Your operator has been told".
+   */
+  hostNotReportingTold?: boolean;
 }
 
 export function MachineSection({
@@ -285,7 +290,10 @@ export function ActionCardView({
 }: {
   card: ActionCard;
   view: PodHealthView;
-  handlers: Pick<HealthHandlers, "onHostAction" | "sendingAction">;
+  handlers: Pick<
+    HealthHandlers,
+    "onHostAction" | "sendingAction" | "hostNotReportingTold"
+  >;
   now: number;
 }) {
   const t = useT(HEALTH_CATALOGS);
@@ -324,11 +332,16 @@ export function ActionCardView({
 
   if (card.kind === "readings") {
     return (
+      // Never a command to type on the server (founder, 21 Dec 2026).
       <ActionBlock
         title={t("action.readings.title")}
-        body={t("action.readings.body")}
+        body={t(
+          handlers.hostNotReportingTold
+            ? "action.readings.told"
+            : "action.readings.untold"
+        )}
       >
-        <CommandLine command="synap doctor" />
+        {null}
       </ActionBlock>
     );
   }

@@ -10,9 +10,12 @@
  *                      both stored on the POD
  *                      (`/api/pod-updates`). Editable only by a pod admin
  *                      (`canEdit`); the pod re-checks on every write.
- *   • Update now     — the exact host command. The console cannot run host
- *                      commands (the engine runs on the machine hosting the
- *                      pod), so it says so and offers the command to copy.
+ *   • Update now     — a button (pod admins): the host action door
+ *                      (`podHealth.requestAction` "update-now"); the HOST
+ *                      picks the release (its channel's latest), refuses a
+ *                      pinned pod, and runs it like any update request. The
+ *                      console never shows a command to type on the server
+ *                      (founder, 21 Dec 2026).
  *   • Renderers      — a door to Building blocks › Renderers, where Synap's
  *                      renderers and their updates are handled (one door:
  *                      this page never draws a second copy). That card
@@ -29,7 +32,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "@synap-core/types/i18n";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import { CommandLine } from "../../_lib/command-line";
+import { trpc } from "../../../lib/trpc";
+import { useHostActions } from "../health/_lib/use-host-actions";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import { navLabel } from "../../../lib/console-nav";
 import { displayTabHref } from "../display/_lib/display-tabs";
@@ -54,7 +58,10 @@ import {
   shownChannel,
   UPDATE_CHANNELS,
   UPDATE_NOW_ANCHOR,
-  updateCommand,
+  UPDATE_NOW_ACTION,
+  updateNowState,
+  type HostActionsView,
+  type UpdateNowState,
   type PodUpdatesView,
   type UpdateChannel,
   type UpdateSettings,
@@ -109,7 +116,10 @@ export default function UpdatesPage() {
             <AutoUpdateCard view={q.data} />
           </div>
           <div id={UPDATE_NOW_ANCHOR} className="scroll-mt-4">
-            <UpdateNowCard channel={shownChannel(q.data)} />
+            <UpdateNowCard
+              channel={shownChannel(q.data)}
+              canEdit={q.data.canEdit}
+            />
           </div>
         </div>
       )}
@@ -245,6 +255,8 @@ function hostSentence(t: T, line: HostLine): string {
       return t("auto.host.overrideOff");
     case "timerOff":
       return t("auto.host.timerOff");
+    case "timerOffTold":
+      return t("auto.host.timerOffTold");
     case "timerInactive":
       return t("auto.host.timerInactive");
     case "hostOff":
@@ -408,14 +420,69 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
 
 // ─── Update now ─────────────────────────────────────────────────────
 
-function UpdateNowCard({ channel }: { channel: UpdateChannel }) {
+function updateNowLine(t: T, s: UpdateNowState): string | null {
+  const when = "at" in s && s.at ? formatRelative(s.at) : "";
+  switch (s.kind) {
+    case "idle":
+      return null;
+    case "waiting":
+      return t("now.waiting");
+    case "busy":
+      return t("now.busy");
+    case "started":
+      return t("now.started", { when });
+    case "refused":
+      return t(`now.refused.${s.reason}`, { when });
+    case "failed":
+      return t("now.failed", { when });
+  }
+}
+
+function UpdateNowCard({
+  channel,
+  canEdit,
+}: {
+  channel: UpdateChannel;
+  canEdit: boolean;
+}) {
   const t = useT(CATALOGS);
-  const command = updateCommand(channel);
+  const label =
+    UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel;
+  // The host action door's state: pod admins only, like the door itself.
+  const health = trpc.podHealth.get.useQuery(undefined, {
+    enabled: canEdit,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  const { onHostAction, sendingAction } = useHostActions();
+  const state = updateNowState(
+    (health.data?.actions as HostActionsView | undefined) ?? null
+  );
+  const line = updateNowLine(t, state);
+  const blocked = state.kind === "waiting" || state.kind === "busy";
   return (
     <SectionCard title={t("now.title")} hint={t("now.hint")}>
       <div className="flex flex-col gap-3">
-        <p className="text-[12.5px] text-foreground/65">{t("now.body")}</p>
-        <CommandLine command={command} />
+        <p className="text-[12.5px] text-foreground/65">
+          {t("now.body", { channel: label })}
+        </p>
+        {canEdit ? (
+          <Button
+            size="sm"
+            variant="flat"
+            className="w-fit"
+            isDisabled={blocked}
+            isLoading={sendingAction === UPDATE_NOW_ACTION}
+            onPress={() => onHostAction(UPDATE_NOW_ACTION)}
+          >
+            {t("now.run")}
+          </Button>
+        ) : (
+          <p className="text-[12.5px] text-foreground/65">
+            {t("now.adminOnly")}
+          </p>
+        )}
+        {line && <p className="text-[12.5px] text-foreground">{line}</p>}
       </div>
     </SectionCard>
   );

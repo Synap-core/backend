@@ -60,6 +60,7 @@ describe("all = the one process as it ran before the split", () => {
       "document-title-backfill",
       "retire-unasked-decision-asks",
       "update-setting-host-sync",
+      "host-fault-report",
       "session-changed-listener",
     ]);
   });
@@ -142,6 +143,8 @@ describe("worker: the background side, no request side", () => {
       "pg-boss-send",
       // the worker mounts the deploy dir read-only (no update-setting folder)
       "update-setting-host-sync",
+      // one reporter per pod, in the API process
+      "host-fault-report",
     ]) {
       expect(worker(), k).not.toContain(k);
     }
