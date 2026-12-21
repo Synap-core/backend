@@ -18,6 +18,7 @@
  */
 
 import { createHash, randomBytes } from "crypto";
+import { isLabPod, LAB_POD_REASON } from "@synap/shared-utils";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -644,7 +645,7 @@ export async function requestAccess(args: {
   requests: AccessRequestInput[];
   /** The acting agent, when an agent's key files it (else the request ALS). */
   actorAgentUserId?: string | null;
-}): Promise<{ proposalId: string; reviewUrl: string }> {
+}): Promise<{ proposalId: string; reviewUrl: string; applied?: true }> {
   const found = await loadOwnedApp(args.publicId, args.ownerUserId);
   assertNotRevoked(found);
   const requests = await resolveRequests(args.ownerUserId, args.requests);
@@ -668,6 +669,8 @@ export async function requestAccess(args: {
         permission,
         workspaceId,
       })),
+      // A lab pod applies it below; the filed row says why (UI loop D1).
+      ...(isLabPod() ? { labPod: { reason: LAB_POD_REASON } } : {}),
     },
     agentUserId,
     createdBy: agentUserId ?? args.ownerUserId,
@@ -679,7 +682,58 @@ export async function requestAccess(args: {
     requests,
     ...(agentUserId ? { requestedByAgentUserId: agentUserId } : {}),
   });
+  if (isLabPod()) {
+    await applyAtFilingOnLabPod(proposal.id, args.ownerUserId);
+    return {
+      proposalId: proposal.id,
+      reviewUrl: openLink(proposal.id),
+      applied: true,
+    };
+  }
   return { proposalId: proposal.id, reviewUrl: openLink(proposal.id) };
+}
+
+/**
+ * LAB POD (UI loop D1): the `app/connect` request this pod just filed is
+ * applied at once, so a lab's `synap app connect` returns with its key. This
+ * door never reaches the gate ladder (`requestAccess` files its proposal
+ * directly, always), so the lab rule is applied here, once, beside it: the
+ * apply is the approval AFTER its gates (`completeProposalApproval`, the same
+ * call the auto-apply job makes), run as the owner the request names, with
+ * no presence proof asked. The row carries `data.labPod.reason = "lab-pod"`.
+ * Only ever called when `isLabPod()`.
+ */
+async function applyAtFilingOnLabPod(
+  proposalId: string,
+  ownerUserId: string
+): Promise<void> {
+  const [row] = await db
+    .select()
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  const { completeProposalApproval } =
+    await import("../routers/proposals/apply-approval.js");
+  const result = await completeProposalApproval(
+    {
+      proposal: row as never,
+      userId: ownerUserId,
+      input: { proposalId },
+      ctx: {
+        db,
+        authenticated: true,
+        userId: ownerUserId,
+        workspaceId: null,
+      } as unknown as Context,
+    },
+    null
+  );
+  if (!result.success) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "The lab pod could not apply the connection request.",
+    });
+  }
 }
 
 const touchesAsked = (fields: unknown): boolean => {

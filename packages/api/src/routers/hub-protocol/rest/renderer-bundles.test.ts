@@ -74,6 +74,8 @@ describe("POST /renderer-bundles/lab-preview", () => {
 
   it("on a lab, installs as a preview: source lab-preview, a lab-preview version, labPreview on", async () => {
     vi.stubEnv("SYNAP_LAB_POD", "1");
+    vi.stubEnv("PUBLIC_URL", "https://lab.pod.synap.live");
+    vi.stubEnv("POD_ADMIN_URL", "https://admin.lab.pod.synap.live");
     const res = await post(buildApp());
     expect(res.status).toBe(200);
     expect(installMock).toHaveBeenCalledWith(
@@ -86,7 +88,12 @@ describe("POST /renderer-bundles/lab-preview", () => {
         labPreview: true,
       })
     );
-    expect(await res.json()).toMatchObject({ ok: true, source: "lab-preview" });
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      source: "lab-preview",
+      version: "lab-preview-abcdef012345",
+      adminUrl: "https://admin.lab.pod.synap.live/building-blocks/renderers",
+    });
   });
 
   it("needs hub-protocol.write and a pod admin", async () => {

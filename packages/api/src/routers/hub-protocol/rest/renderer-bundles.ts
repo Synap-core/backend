@@ -34,6 +34,8 @@ import {
   type HubHono,
 } from "./_shared.js";
 import { assertPodAdmin } from "../../../trpc.js";
+import { configuredPodAdminBase } from "../../../utils/pod-admin-url.js";
+import { toPodAdminOrigin } from "../../../utils/pod-admin-origin.js";
 import {
   installRendererBundle,
   rendererBundleContentHash,
@@ -41,6 +43,21 @@ import {
 
 /** The `source` stored on a lab preview's rows (the catalog source is `synap`). */
 export const LAB_PREVIEW_SOURCE = "lab-preview" as const;
+
+/** Pod admin's renderers page (`building-blocks/renderers`), or null with no public URL. */
+export function rendererAdminUrl(): string | null {
+  const configured = configuredPodAdminBase();
+  if (configured.ok) {
+    return `${configured.base.origin}/building-blocks/renderers`;
+  }
+  const origin = process.env.PUBLIC_URL;
+  if (!origin) return null;
+  try {
+    return `${toPodAdminOrigin(origin)}/building-blocks/renderers`;
+  } catch {
+    return null;
+  }
+}
 
 /** The version a lab preview is stored under: never an official version. */
 export function labPreviewVersion(contentHash: string): string {
@@ -54,6 +71,8 @@ const PreviewResponseSchema = zOpenapi
     version: zOpenapi.string(),
     source: zOpenapi.literal(LAB_PREVIEW_SOURCE),
     contentHash: zOpenapi.string(),
+    /** Pod admin's Display > Renderers page (null when the pod has no public URL). */
+    adminUrl: zOpenapi.string().nullable(),
     previousVersion: zOpenapi.string().nullable(),
     setSha256: zOpenapi.string(),
     cells: zOpenapi.array(
@@ -165,7 +184,12 @@ export function registerRendererBundleRoutes(app: HubHono): void {
         labPreview: true,
       });
       return c.json(
-        { ok: true as const, source: LAB_PREVIEW_SOURCE, ...out },
+        {
+          ok: true as const,
+          source: LAB_PREVIEW_SOURCE,
+          adminUrl: rendererAdminUrl(),
+          ...out,
+        },
         200
       );
     } catch (err) {
