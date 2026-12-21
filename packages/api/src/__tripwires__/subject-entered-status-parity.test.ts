@@ -92,9 +92,7 @@ describe("subject_entered_status: the latest-move pointer is written by the trig
     sql.search(
       new RegExp(`CREATE\\s+OR\\s+REPLACE\\s+FUNCTION\\s+${FN}\\b`, "i")
     ),
-    sql.search(
-      /DROP\s+TRIGGER\s+IF\s+EXISTS\s+trg_events_project_subject_entered_status/i
-    )
+    sql.search(/CREATE\s+TRIGGER\s+trg_events_project_subject_entered_status/i)
   );
 
   it("the function inserts every move column and updates every one", () => {

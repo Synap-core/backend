@@ -114,11 +114,11 @@ const TOUCH_PROJECTED = `
 
 /** The scan and the projection agree everywhere but on a re-held entity. */
 function withoutRehold(
-  ids: { rehold: string },
+  ids: { rehold: string }[],
   m: Record<string, string>
 ): Record<string, string> {
-  const { [`${ids.rehold}|`]: _held, ...rest } = m;
-  return rest;
+  const held = new Set(ids.map((i) => `${i.rehold}|`));
+  return Object.fromEntries(Object.entries(m).filter(([k]) => !held.has(k)));
 }
 
 async function byKey(pg: PGlite, sql: string) {
@@ -227,7 +227,9 @@ describe("0558 subject_entered_status: role, status, and the latest-move pointer
     const scan = await byKey(pg, MOVE_SCAN);
     const projected = await byKey(pg, MOVE_PROJECTED);
     expect(Object.keys(scan).length).toBeGreaterThanOrEqual(12);
-    expect(withoutRehold(after, projected)).toEqual(withoutRehold(after, scan));
+    expect(withoutRehold([before, after], projected)).toEqual(
+      withoutRehold([before, after], scan)
+    );
     // The named divergence, in both halves: the old read counted the re-hold.
     for (const [ids, off] of [
       [before, 0],
