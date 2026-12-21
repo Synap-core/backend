@@ -48,6 +48,13 @@ import { filterBySearch } from "../components/list-search";
 import { ListSearch, useDebouncedQuery } from "../components/list-search-box";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { automationsT } from "./_lib/copy";
+import { CATALOGS as AUTOMATION_CATALOGS } from "../../_lib/object/automation/copy";
+import {
+  startDisplayName,
+  startMark,
+  type StartsProcess,
+} from "../../_lib/object/automation/start-name";
+import { objectPage } from "../../_lib/object/content/markdown-model";
 import { en, fr } from "../components/copy";
 import { ConfirmModal } from "../components/confirm-modal";
 import { StatusPill, type StatusKind } from "../components/status-pill";
@@ -132,6 +139,9 @@ function RulesInner() {
     searchParams.get("process") === "outside" ? "outside" : null;
   const t = useT(CATALOGS);
   const ta = automationsT();
+  // A start's name and mark: one copy message per locale (start-name.ts).
+  const ts = useT(AUTOMATION_CATALOGS);
+  const nameOf = (r: RuleRow) => startDisplayName(ts, r, r.startsProcess);
   const search = useDebouncedQuery();
   const utils = trpc.useUtils();
 
@@ -242,7 +252,7 @@ function RulesInner() {
   const visible = filterBySearch(
     scoped.filter((r) => ruleMatches(filter, r, healthOf(r.id))),
     search.query,
-    (r) => [r.name, spaceName(r.workspaceId)]
+    (r) => [nameOf(r), r.name, spaceName(r.workspaceId)]
   );
   const focusId = useFocusRow({ ready: !loading });
   const [expanded, setExpanded] = useState(false);
@@ -501,12 +511,28 @@ function RulesInner() {
               name={{
                 header: "Name",
                 width: "minmax(0,2fr)",
-                label: (rule) => rule.name,
-                sub: (rule) => (
-                  <span className="text-[12px] text-foreground/65">
-                    {view(rule).origin}
-                  </span>
-                ),
+                label: (rule) => nameOf(rule),
+                sub: (rule) => {
+                  const mark = startMark(ts, rule.startsProcess);
+                  return (
+                    <span className="text-[12px] text-foreground/65">
+                      {view(rule).origin}
+                      {mark && (
+                        <>
+                          {" · "}
+                          <Link
+                            href={objectPage("playbook", mark.processId)}
+                            data-starts-process=""
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-medium text-primary underline-offset-4 hover:underline"
+                          >
+                            {mark.label}
+                          </Link>
+                        </>
+                      )}
+                    </span>
+                  );
+                },
               }}
               columns={[
                 {
@@ -552,11 +578,14 @@ function RulesInner() {
                   Icon: podById.has(rule.id) ? Cog : Zap,
                   secondary: [
                     row.origin,
+                    startMark(ts, rule.startsProcess)?.label,
                     row.when,
                     row.space,
                     `Last run ${row.lastRun}`,
                     row.runs ?? runsPhrase(rule),
-                  ].join(" · "),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
                   status: row.pill,
                 };
               }}
@@ -661,6 +690,8 @@ function RulesInner() {
 type RuleRow = RuleFacts & {
   workspaceId: string | null;
   triggerConfig: unknown;
+  /** The process it starts (`automations.listPage`); absent on pod rules. */
+  startsProcess?: StartsProcess | null;
 };
 
 interface RuleRowView {

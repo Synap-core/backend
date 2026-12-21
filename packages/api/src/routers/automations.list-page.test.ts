@@ -58,6 +58,22 @@ vi.mock("../services/playbooks/workers.js", () => ({
   ),
 }));
 
+// Proven against real SQL in `playbook-automation-links.starts.pglite.test.ts`.
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readStartsProcessFor: vi.fn(
+    async (_db: unknown, ids: string[]) =>
+      new Map(
+        ids.slice(0, 1).map((id) => [
+          id,
+          { playbookId: "pb-1", playbookName: "Weekly review", role: "activator" },
+        ])
+      )
+  ),
+}));
+
 import { automationsRouter } from "./automations.js";
 import { decodeDefinitionCursor } from "../utils/keyset-cursor.js";
 
@@ -118,8 +134,13 @@ describe("automations.listPage", () => {
         ...rows[0],
         servesGoal: { id: "goal-1", name: "Ship" },
         runHealth: HEALTH,
+        startsProcess: {
+          playbookId: "pb-1",
+          playbookName: "Weekly review",
+          role: "activator",
+        },
       },
-      { ...rows[1], servesGoal: null, runHealth: HEALTH },
+      { ...rows[1], servesGoal: null, runHealth: HEALTH, startsProcess: null },
     ]);
     expect(decodeDefinitionCursor(page.nextCursor!)).toEqual({
       at: AT.toISOString(),
