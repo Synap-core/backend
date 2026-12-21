@@ -98,7 +98,9 @@
  *   …\`)` or `drizzleSql\`${events.timestamp} >= now() - …\``; (b) a clock
  *   held in a TS variable (`const cutoff = drizzleSql\`now() - …\``) and passed
  *   as `${cutoff}` or `gte(events.timestamp, cutoff)`: it reads as a parameter;
- *   (c) a clock from a SQL function or view the query only calls. A correlated
+ *   (c) a clock from a SQL function or view the query only calls, or spelled
+ *   `pg_catalog.now()` or `CAST('now' AS timestamptz)` (neither is in the clock
+ *   pattern; the `'now'::` cast is). A correlated
  *   bound written backwards (`fs.created_at <= e.timestamp`) or nested in
  *   parentheses (`>= ((fs.created_at))`) is still counted as a bound, the
  *   forward form without parentheses is not;
@@ -427,19 +429,55 @@ const EVENTS_FROM_RE = (evPlaceholders) =>
 const CLOCK_READ =
   /(?<![\w."])(?:now\s*\(|current_timestamp\b|current_date\b|localtimestamp\b|statement_timestamp\s*\(|transaction_timestamp\s*\(|clock_timestamp\s*\()|'(?:now|today|tomorrow|yesterday)'\s*::/i;
 
-const OPERAND_STOP = /^(?:AND|OR|WHERE|ON|WHEN|THEN|ELSE)\b/i;
+const OPERAND_STOP =
+  /^(?:AND|OR|WHERE|ON|WHEN|THEN|ELSE|GROUP|ORDER|LIMIT|HAVING)\b/i;
+const OPERAND_STOP_BEFORE =
+  /(?:^|\s)(?:AND|OR|WHERE|ON|WHEN|THEN|ELSE|HAVING|LIMIT)$/i;
+
+/**
+ * SQL text with its comments (`-- …`, `/* … *\/`) blanked to spaces, quoted
+ * text kept as is: an apostrophe inside a comment ("don't") would otherwise
+ * break quote parity for the operand walks, and a `now()` inside a comment is
+ * no clock read.
+ */
+function stripSqlComments(text) {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "'") {
+      const close = text.indexOf("'", i + 1);
+      const end = close === -1 ? text.length : close + 1;
+      out += text.slice(i, end);
+      i = end - 1;
+    } else if (c === "-" && text[i + 1] === "-") {
+      const nl = text.indexOf("\n", i);
+      const end = nl === -1 ? text.length : nl;
+      out += " ".repeat(end - i);
+      i = end - 1;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      const end = close === -1 ? text.length : close + 2;
+      out += text.slice(i, end).replace(/[^\n]/g, " ");
+      i = end - 1;
+    } else out += c;
+  }
+  return out;
+}
 
 /**
  * The SQL expression that starts at `from` and ends at the first `AND` / `OR` /
  * `,` / unmatched `)` at its own depth: `now() - interval '1 day'`, `((now()))`,
  * `date_trunc('day', now())`, `greatest(x, now())`. Quoted text is stepped over
- * but kept, so `'now'::timestamptz` still shows.
+ * but kept, so `'now'::timestamptz` still shows. A `CASE … END` is one
+ * expression: its WHEN / THEN / ELSE do not end the operand.
  */
 function operandAfter(text, from) {
   let depth = 0;
+  let caseDepth = 0;
   let i = from;
   for (; i < text.length; i++) {
     const c = text[i];
+    const wordStart = !/[\w.]/.test(text[i - 1] ?? " ");
     if (c === "'") {
       const close = text.indexOf("'", i + 1);
       if (close === -1) return text.slice(from);
@@ -448,7 +486,21 @@ function operandAfter(text, from) {
     else if (c === ")") {
       if (depth === 0) break;
       depth--;
-    } else if (c === "," && depth === 0) break;
+    } else if (
+      depth === 0 &&
+      wordStart &&
+      /^CASE\b/i.test(text.slice(i, i + 5))
+    )
+      caseDepth++;
+    else if (
+      depth === 0 &&
+      wordStart &&
+      caseDepth > 0 &&
+      /^END\b/i.test(text.slice(i, i + 4))
+    )
+      caseDepth--;
+    else if (caseDepth > 0) continue;
+    else if (c === "," && depth === 0) break;
     else if (
       depth === 0 &&
       /\s/.test(text[i - 1] ?? " ") &&
@@ -462,9 +514,11 @@ function operandAfter(text, from) {
 /** Mirror of `operandAfter`: the expression that ends at `to` (the left side of a `<`). */
 function operandBefore(text, to) {
   let depth = 0;
+  let caseDepth = 0;
   let i = to - 1;
   for (; i >= 0; i--) {
     const c = text[i];
+    const wordEnd = !/[\w.]/.test(text[i + 1] ?? " ");
     if (c === "'") {
       const open = text.lastIndexOf("'", i - 1);
       if (open === -1) return text.slice(0, to);
@@ -473,11 +527,25 @@ function operandBefore(text, to) {
     else if (c === "(") {
       if (depth === 0) break;
       depth--;
-    } else if (c === "," && depth === 0) break;
+    } else if (
+      depth === 0 &&
+      wordEnd &&
+      /(?<![\w.])END$/i.test(text.slice(0, i + 1))
+    )
+      caseDepth++;
+    else if (
+      depth === 0 &&
+      wordEnd &&
+      caseDepth > 0 &&
+      /(?<![\w.])CASE$/i.test(text.slice(0, i + 1))
+    )
+      caseDepth--;
+    else if (caseDepth > 0) continue;
+    else if (c === "," && depth === 0) break;
     else if (
       depth === 0 &&
       /\s/.test(text[i] ?? "") &&
-      /(?:^|\s)(?:AND|OR|WHERE|ON|WHEN|THEN|ELSE)$/i.test(text.slice(0, i))
+      OPERAND_STOP_BEFORE.test(text.slice(0, i))
     )
       break;
   }
@@ -485,7 +553,8 @@ function operandBefore(text, to) {
 }
 
 /** Whether SQL text bounds `alias`'s timestamp by a constant (a parameter or a literal; never the clock). */
-function sqlTextBounded(text, alias, evSpellings, imported) {
+function sqlTextBounded(rawText, alias, evSpellings, imported) {
+  const text = stripSqlComments(rawText);
   const prefix = [
     String.raw`\b${esc(alias)}\.`,
     ...evSpellings.map((s) => String.raw`\$\{\s*${esc(s)}\.`),

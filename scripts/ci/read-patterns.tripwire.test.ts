@@ -417,6 +417,64 @@ await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);`,
         expect(at(other(where)), where).toHaveLength(0);
     });
 
+    it("flags a clock hidden in a CASE branch, in both directions", () => {
+      for (const bound of [
+        "e.timestamp >= CASE WHEN ${x} THEN ${a} ELSE now() END",
+        "e.timestamp >= CASE WHEN ${x} THEN now() ELSE ${a} END",
+        "e.timestamp >= CASE WHEN ${x} THEN ${a} ELSE (CASE WHEN ${y} THEN ${b} ELSE now() END) END",
+        "CASE WHEN ${x} THEN ${a} ELSE now() END <= e.timestamp",
+        "CASE WHEN ${x} THEN now() ELSE ${a} END < e.timestamp",
+      ])
+        expect(at(tpl(bound)), bound).toHaveLength(1);
+      // a CASE of constants, with a clock on ANOTHER clause, is a bound
+      for (const bound of [
+        "e.timestamp >= CASE WHEN ${x} THEN ${a} ELSE ${b} END AND e.created_at < now()",
+        "CASE WHEN ${x} THEN ${a} ELSE ${b} END <= e.timestamp",
+      ])
+        expect(at(tpl(bound)), bound).toHaveLength(0);
+    });
+
+    it("an apostrophe or a now() inside a SQL comment changes nothing", () => {
+      const sql = (body: string) =>
+        `${IMPORTS}const p = drizzleSql\`SELECT 1 FROM events e WHERE e.subject_id = \${id}\n AND ${body}\`;`;
+      for (const body of [
+        // quote parity: the apostrophe must not swallow the later now()
+        "e.timestamp >= ${since} -- don't widen\n AND e.created_at < now()",
+        "e.timestamp >= ${since} /* don't */ AND e.created_at < now()",
+        // a comment that names the old clock bound
+        "e.timestamp >= ${since} -- was now() - interval '1 day'",
+        "e.timestamp >= ${since} /* was now() */",
+        "e.timestamp >= /* was now() */ ${since}",
+        // the reverse direction
+        "e.created_at < now() AND -- don't\n ${since} <= e.timestamp",
+        "e.created_at < now() AND /* don't */ ${since} <= e.timestamp",
+        "-- now() was here\n ${since} <= e.timestamp",
+      ])
+        expect(at(sql(body)), body).toHaveLength(0);
+      // a comment does not hide a real clock bound
+      for (const body of [
+        "e.timestamp >= now() -- ok\n - interval '1 day'",
+        "e.timestamp >= /* c */ now() - interval '1 day'",
+        "now() /* don't */ - interval '1 day' < e.timestamp",
+      ])
+        expect(at(sql(body)), body).toHaveLength(1);
+    });
+
+    it("a constant bound ends at GROUP / ORDER / LIMIT / HAVING", () => {
+      for (const tail of [
+        "GROUP BY date_trunc('day', now())",
+        "ORDER BY now()",
+        "LIMIT greatest(1, extract(epoch from now())::int)",
+        "GROUP BY 1 HAVING max(e.created_at) < now()",
+      ])
+        expect(
+          at(
+            `${IMPORTS}const p = drizzleSql\`SELECT 1 FROM events e WHERE e.subject_id = \${id} AND e.timestamp >= \${since} ${tail}\`;`
+          ),
+          tail
+        ).toHaveLength(0);
+    });
+
     it("sees the genuine site the old detector missed (summarizeAgentRuns' nested date_trunc bound)", () => {
       const src = `${IMPORTS}const q = \`
         SELECT 1 FROM events
