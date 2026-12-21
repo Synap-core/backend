@@ -10,7 +10,7 @@
  * Home: how many records, by declared stage; what moved lately; what is
  * running on its records; the processes of this kind. Work: the lifecycle as
  * a row of stages, each with the processes that start there.
- * Shaping is in `kind-home-model.ts`.
+ * Shaping is in `_lib/kind-home/model.ts`.
  */
 
 import Link from "next/link";
@@ -41,7 +41,7 @@ import {
   type ProcessRefLike,
   type ProcessWithStarts,
   type StageRow,
-} from "./kind-home-model";
+} from "../../../_lib/kind-home/model";
 
 /** What Home lists of each part; the rest is behind its own door. */
 export const KIND_HOME_MOVED_SHOWN = 5;

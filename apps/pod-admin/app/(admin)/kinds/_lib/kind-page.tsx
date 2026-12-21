@@ -51,7 +51,11 @@ import {
 import { SectionCard } from "../../components/section-card";
 import { kindsT } from "./copy";
 import { KindHomeTab, KindWorkTab } from "./kind-home";
-import { kindTabFromParam, KIND_TABS, type KindTab } from "./kind-home-model";
+import {
+  kindTabFromParam,
+  KIND_TABS,
+  type KindTab,
+} from "../../../_lib/kind-home/model";
 import {
   kindFields,
   kindLinkRows,

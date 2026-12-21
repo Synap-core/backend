@@ -12,7 +12,7 @@ import {
   type BoardColumnLike,
   type ProcessWithStarts,
   type StageOptionLike,
-} from "./kind-home-model";
+} from "./model";
 
 const OPTIONS: StageOptionLike[] = [
   { key: "new", label: "New", category: "open", tone: "neutral" },
