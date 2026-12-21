@@ -296,18 +296,17 @@ export type RequiredChecks = z.infer<typeof requiredChecksSchema>;
  * line; its redaction of secrets is BEST-EFFORT (known token shapes and the
  * run's own secret values), never a guarantee.
  */
-export const ciFailureSchema = z.object({
-  steps: z
-    .array(
-      z.object({
-        job: z.string().min(1).max(256),
-        step: z.string().min(1).max(256).optional(),
-        tail: z.string().max(4096).optional(),
-      })
-    )
-    .min(1)
-    .max(5),
-});
+const failureStepsSchema = z
+  .array(
+    z.object({
+      job: z.string().min(1).max(256),
+      step: z.string().min(1).max(256).optional(),
+      tail: z.string().max(4096).optional(),
+    })
+  )
+  .min(1)
+  .max(5);
+export const ciFailureSchema = z.object({ steps: failureStepsSchema });
 export type CiFailure = z.infer<typeof ciFailureSchema>;
 
 /**
@@ -336,10 +335,10 @@ export function earlyTripwireFailureOf(d: {
   status?: unknown;
   draft?: unknown;
   failure?: unknown;
-}): CiFailure["steps"] | null {
+}): z.infer<typeof failureStepsSchema> | null {
   if (d.workflow !== EARLY_TRIPWIRES_WORKFLOW) return null;
   if (d.status !== "failure" || d.draft !== true) return null;
-  const f = ciFailureSchema.safeParse(d.failure);
+  const f = z.object({ steps: failureStepsSchema }).safeParse(d.failure);
   return f.success ? f.data.steps : null;
 }
 
