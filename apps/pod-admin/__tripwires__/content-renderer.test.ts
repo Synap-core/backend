@@ -612,6 +612,17 @@ describe("content is drawn, never injected", () => {
           "cell-console.tsx"
         ),
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
+        // A space seen inside its project draws the space's Home narrowed to
+        // the project (`ScopeHome`), like the space and project pages.
+        join(
+          "app",
+          "(admin)",
+          "projects",
+          "[id]",
+          "spaces",
+          "[spaceId]",
+          "page.tsx"
+        ),
         // Storage's page mounts the forecast section (`ForecastSection`).
         join("app", "(admin)", "disk", "page.tsx"),
         // Pod health's page mounts its sections (`HealthSections`): one

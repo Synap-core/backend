@@ -190,6 +190,31 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     expect(calls).toEqual([`here /open/workspace/${ID}`]);
   });
 
+  it("inside a project, a goal a cell opens opens in the project; anything else keeps its own page", () => {
+    const PROJECT = "55555555-5555-4555-8555-555555555555";
+    const inProject = env({ project: PROJECT });
+    expect(
+      handleFrameOpen(
+        { source: FRAME, data: open("track") },
+        FRAME,
+        inProject.e
+      )
+    ).toEqual({ action: "here", href: `/projects/${PROJECT}/goals/${ID}` });
+    handleFrameOpen(
+      { source: FRAME, data: open("session") },
+      FRAME,
+      inProject.e
+    );
+    expect(inProject.calls).toEqual([
+      `here /projects/${PROJECT}/goals/${ID}`,
+      `here /open/session/${ID}`,
+    ]);
+    // Outside a project the goal's own page, as before.
+    const outside = env();
+    handleFrameOpen({ source: FRAME, data: open("track") }, FRAME, outside.e);
+    expect(outside.calls).toEqual([`here /open/track/${ID}`]);
+  });
+
   it("every kind a page may open has a console page (none is a dead door)", () => {
     for (const kind of FRAME_OPEN_KINDS) {
       const { e, calls } = env();
