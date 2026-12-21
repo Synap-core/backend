@@ -415,6 +415,50 @@ describe("cancel is cancel — the close door stops what is still in flight", ()
     expect(row.metadata.run.cancel.notStoppable).toHaveLength(1);
   });
 
+  it("a job that REACTS to a fact survives the cancel: only session WORK is stopped", async () => {
+    const { client } = await freshDb();
+    const channelId = randomUUID();
+    const sessionId = await insertSession(client, { channelId });
+
+    // The cancel's own owed fact, and an event inside the session: the matcher
+    // hop carries `sessionId`. Cancelling it drops every reaction to the fact.
+    const matcher = await insertJob(client, {
+      name: "automation-trigger-match",
+      state: "created",
+      data: {
+        userId: USER,
+        sessionId,
+        eventType: "focus_session.update.completed",
+      },
+    });
+    const recap = await insertJob(client, {
+      name: "session-recap",
+      state: "created",
+      data: { userId: USER, sessionId },
+    });
+    const attachment = await insertJob(client, {
+      name: "inbound-attachment-ingest",
+      state: "created",
+      data: { userId: USER, channelId },
+    });
+    // Session work still stops.
+    const turn = await insertJob(client, {
+      name: "a2ai-response-trigger",
+      state: "created",
+      data: { userId: USER, channelId, focusSessionId: sessionId },
+    });
+
+    const result = await cancelSession({ sessionId, userId: USER });
+
+    expect(result!.cancel!.stopped.map((s) => [s.kind, s.id])).toEqual([
+      ["job", turn],
+    ]);
+    expect(await jobState(client, turn)).toBe("cancelled");
+    expect(await jobState(client, matcher)).toBe("created");
+    expect(await jobState(client, recap)).toBe("created");
+    expect(await jobState(client, attachment)).toBe("created");
+  });
+
   it("a failed stop never blocks the cancel — it is recorded with the reason", async () => {
     const { client } = await freshDb();
     const sessionId = await insertSession(client);
