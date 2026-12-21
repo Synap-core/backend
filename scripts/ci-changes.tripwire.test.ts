@@ -1742,7 +1742,7 @@ describe("ci-changes: the merge queue", () => {
   it("main moved and the PR's own suites did not both pass: the Release gate, the FULL suite and API e2e, on the combined tree", () => {
     const d = queued(
       { runId: 1, testedCommit: "c", testedTree: T, queueTree: U },
-      ["apps/pod-admin/app/x.tsx"]
+      ["packages/api/src/routers/x.ts"]
     );
     expect(d.reuse).not.toBe(true);
     expect([d.gate, d.suites, d.scope, d.e2e]).toEqual([
