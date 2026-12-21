@@ -14,7 +14,7 @@ export const en = {
   "summary.fetching": "Bringing in what changed.",
   "summary.review_ready":
     "What it found waits for your review before anything lands.",
-  "summary.synced": "Up to date. Last arrival {when}.",
+  "summary.synced": "Up to date. Last brought in {when}.",
   "summary.synced.never": "Up to date.",
   "summary.paused": "It brings nothing in while paused.",
   // A failure: ONE sentence per remedy, never the raw error (Sources wave
@@ -199,7 +199,7 @@ export const fr: Catalog<typeof en> = {
   "summary.fetching": "Apporte ce qui a changé.",
   "summary.review_ready":
     "Ce qu’elle a trouvé attend votre revue avant que rien n’arrive.",
-  "summary.synced": "À jour. Dernière arrivée {when}.",
+  "summary.synced": "À jour. Dernier apport {when}.",
   "summary.synced.never": "À jour.",
   "summary.paused": "Elle n’apporte rien tant qu’elle est en pause.",
   "failure.reconnect":
