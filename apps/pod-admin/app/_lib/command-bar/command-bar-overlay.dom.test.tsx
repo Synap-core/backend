@@ -683,7 +683,6 @@ describe("the real overlay frame", () => {
       type: FRAME_COMMAND_BAR_TYPE,
       open: false,
       context: CONTEXT,
-      dictation: "unavailable",
     });
     act(() => root!.render(draw(true, undefined, CONTEXT, "crm")));
     expect(shows().at(-1)).toEqual({
