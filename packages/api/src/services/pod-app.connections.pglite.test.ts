@@ -51,6 +51,7 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   admins: new Set<string>(),
+  events: [] as Array<{ type: string; userId?: string }>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -64,6 +65,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   class RecordingEventRepository {
     constructor(_sql?: unknown) {}
     async append(event: unknown) {
+      h.events.push(event as { type: string });
       return event;
     }
   }
@@ -141,7 +143,14 @@ import { invalidatePresenceMode } from "./presence/mode.js";
 import {
   PRESENCE_REQUIRED,
   podAppApprovalId,
+  podAppTrustId,
 } from "@synap-core/types/presence";
+import { isTrustedPodApp } from "./pod-app-policy.js";
+import {
+  appSignInReach,
+  describePodAppActsAs,
+  podAppTrusted,
+} from "../routers/oauth/app-client.js";
 import { resolveKeyIdentity } from "../access/key-identity.js";
 import { oauthKeyInstanceId } from "../routers/oauth/config.js";
 
@@ -1272,5 +1281,197 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
       managed: true,
     });
     expect((await authorizeAt(TEAM, TEAM_CB)).status).toBe(400);
+  });
+});
+
+describe("T — a trusted app acts as the person; only a person's tap approves (20 Dec 2026)", () => {
+  const TRUSTED = "https://trusted.example.com/.well-known/synap-client.json";
+  const TRUSTED_CB = "https://trusted.example.com/api/synap/callback";
+  const TRUSTED_SHA = createHash("sha256").update(`${TRUSTED}#1`).digest("hex");
+  const APPROVE = "proposal.approve";
+
+  beforeAll(async () => {
+    await q(
+      `insert into oauth_clients (client_id, client_kind, client_name, redirect_uris, scopes,
+         requested_permissions, requested_templates, metadata_fetched_at, metadata_expires_at, metadata_sha256, created_at)
+       values ($1, 'cimd', 'Trusted App', $2, '{}', $3, '{}', now() + interval '1 hour', now() + interval '2 hours', $4, now())`,
+      [TRUSTED, [TRUSTED_CB], [READ, CREATE], TRUSTED_SHA]
+    );
+  });
+
+  // beforeEach leaves the pod on `report`: drop that, so the default enforces.
+  const enforce = async () => {
+    await q(`update pod_settings set settings = settings - 'presence'`);
+    invalidatePresenceMode();
+  };
+
+  it("trust names the exact client id and lapses when the app's document changes", async () => {
+    const policy = await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    expect(policy.trusted).toEqual([
+      expect.objectContaining({
+        clientId: TRUSTED,
+        documentSha256: TRUSTED_SHA,
+        trustedBy: ADMIN,
+        lapsed: false,
+      }),
+    ]);
+    expect(await isTrustedPodApp(TRUSTED, TRUSTED_SHA)).toBe(true);
+    expect(await podAppTrusted(TRUSTED)).toBe(true);
+    // The exact client id, never a prefix, a sibling or a host.
+    expect(await isTrustedPodApp(`${TRUSTED}x`, TRUSTED_SHA)).toBe(false);
+    expect(await isTrustedPodApp("trusted.example.com", TRUSTED_SHA)).toBe(
+      false
+    );
+    // A mode change rewrites the policy blob: trust is carried over.
+    await caller(ADMIN).adminSetPolicy({ mode: "all" });
+    expect(await isTrustedPodApp(TRUSTED, TRUSTED_SHA)).toBe(true);
+
+    await q(
+      `update oauth_clients set metadata_sha256 = 'changed' where client_id = $1`,
+      [TRUSTED]
+    );
+    try {
+      expect(await podAppTrusted(TRUSTED)).toBe(false);
+      expect(await isTrustedPodApp(TRUSTED, "changed")).toBe(false);
+      const admin = await caller(ADMIN).adminPolicy();
+      expect(admin.trusted[0]).toMatchObject({
+        clientId: TRUSTED,
+        lapsed: true,
+      });
+    } finally {
+      await q(
+        `update oauth_clients set metadata_sha256 = $2 where client_id = $1`,
+        [TRUSTED, TRUSTED_SHA]
+      );
+    }
+    // Back to the same document: it holds again (it was paused, not erased).
+    expect(await podAppTrusted(TRUSTED)).toBe(true);
+  });
+
+  it("untrust clears it at once, and says so as an event", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    const policy = await caller(ADMIN).adminUntrustApp({ clientId: TRUSTED });
+    expect(policy.trusted).toEqual([]);
+    expect(await podAppTrusted(TRUSTED)).toBe(false);
+    await expect(
+      caller(ADMIN).adminUntrustApp({ clientId: TRUSTED })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const types = h.events.map((e) => e.type);
+    expect(types).toContain("pod_app.trusted");
+    expect(types).toContain("pod_app.untrusted");
+  });
+
+  it("an agent's key, a plain member and a call with no presence are each refused", async () => {
+    for (const c of [caller(ADMIN, SOME_AGENT), caller(MEMBER)]) {
+      await expect(
+        c.adminTrustApp({ clientId: TRUSTED })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    for (const c of [caller(ADMIN, SOME_AGENT), caller(MEMBER)]) {
+      await expect(
+        c.adminUntrustApp({ clientId: TRUSTED })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    // Nothing the refused calls did: still trusted.
+    expect(await podAppTrusted(TRUSTED)).toBe(true);
+    await caller(ADMIN).adminUntrustApp({ clientId: TRUSTED });
+
+    // No proof of presence: refused by the gate, naming THIS app's trust.
+    await enforce();
+    const err = await caller(ADMIN)
+      .adminTrustApp({ clientId: TRUSTED })
+      .then(
+        () => null,
+        (e: unknown) => e
+      );
+    expect(err).toMatchObject({ code: "FORBIDDEN" });
+    const cause = (
+      err as { cause?: { reasonCode?: string; proposalId?: string } }
+    ).cause;
+    expect(cause?.reasonCode).toBe(PRESENCE_REQUIRED);
+    expect(cause?.proposalId).toBe(
+      `pod_app_trust:${await podAppTrustId(TRUSTED)}`
+    );
+    expect(await podAppTrusted(TRUSTED)).toBe(false);
+    expect((await caller(ADMIN).adminPolicy()).trusted).toEqual([]);
+  });
+
+  it("a Synap app and an app with no description page cannot be trusted", async () => {
+    for (const clientId of [SYNAP_APP, "dcr_e_claude"]) {
+      await expect(
+        caller(ADMIN).adminTrustApp({ clientId })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+  });
+
+  it("TRIPWIRE: the token of a trusted app still has no approve or reject", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    expect(await podAppTrusted(TRUSTED)).toBe(true);
+    // The one rule (`appSignInReach` rule 3): whatever was ticked, the
+    // review verbs are not in the reach of a pod app that is not a Synap app,
+    // trusted or not.
+    const reach = await appSignInReach(
+      {
+        ownerUserId: OWNER,
+        mode: "oauth",
+        oauthClientId: TRUSTED,
+        approvedRequests: [
+          { permission: READ, workspaceId: BRAND },
+          { permission: APPROVE, workspaceId: BRAND },
+          { permission: "proposal.reject", workspaceId: BRAND },
+          { permission: "*", workspaceId: BRAND },
+        ],
+      },
+      OWNER
+    );
+    expect(reach).not.toBe("not_for_you");
+    const permissions = (reach as { permission: string }[]).map(
+      (r) => r.permission
+    );
+    expect(permissions).toContain(READ);
+    expect(permissions).not.toContain(APPROVE);
+    expect(permissions).not.toContain("proposal.reject");
+    expect(permissions).not.toContain("*");
+
+    // End to end: connect it, and read the token it is handed.
+    const code = await consent([{ permission: READ, workspaceId: BRAND }], {
+      clientId: TRUSTED,
+      redirectUri: TRUSTED_CB,
+    });
+    const { status, body } = await exchange(code, TRUSTED, TRUSTED_CB);
+    expect(status).toBe(200);
+    expect(body.synap_app.trusted).toBe(true);
+    expect(body.synap_acts_as).toBe("person");
+    expect(body.scope).not.toMatch(/approve|reject/);
+    const grants = await liveGrantSpaces(await keyIdOf(body.access_token));
+    expect(grants.flatMap((g) => g.permissions)).not.toContain(APPROVE);
+    expect(grants.flatMap((g) => g.permissions).join(" ")).not.toMatch(
+      /approve|reject|\*/
+    );
+  });
+
+  it("the consent screen says a trusted app acts as you and can never approve", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    const trusted = describePodAppActsAs(TRUSTED, "Trusted App", [READ], true);
+    expect(trusted.note).toContain(
+      "Trusted App acts as you. You approve its changes on Synap with a tap; the app itself can never approve."
+    );
+    const plain = describePodAppActsAs(TRUSTED, "Trusted App", [READ]);
+    expect(plain.note).not.toContain("with a tap");
+    const context = await getOAuthConsentContext(
+      {
+        ...authorizeParams(TRUSTED, TRUSTED_CB),
+        scope: READ,
+      },
+      MEMBER
+    );
+    expect(context.app!.actsAs.note).toContain("with a tap");
+    await caller(ADMIN).adminUntrustApp({ clientId: TRUSTED });
+    const after = await getOAuthConsentContext(
+      { ...authorizeParams(TRUSTED, TRUSTED_CB), scope: READ },
+      MEMBER
+    );
+    expect(after.app!.actsAs.note).not.toContain("with a tap");
   });
 });

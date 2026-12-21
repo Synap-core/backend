@@ -75,6 +75,7 @@ import { eventLoopWatch } from "./status/event-loop-watch.js";
 import { configuredPodAdminBase } from "./pod-admin-config.js";
 import { registerInviteBounce } from "./invite-bounce.js";
 import { registerLinkCloudBounce } from "./link-cloud-bounce.js";
+import { registerCodeHostBounce } from "./code-host-bounce.js";
 import {
   dispatchOpen,
   OPEN_CLIENT_PARAM,
@@ -663,6 +664,10 @@ registerInviteBounce(app);
 // ─── /admin/link-cloud → this pod's console "Link Synap Cloud" page ──────
 // Where the CP's claim-access hop lands (`link-cloud-bounce.ts`).
 registerLinkCloudBounce(app);
+
+// ─── /admin/code-host → this pod's console code-host card ────────────────
+// Where the CP's GitHub confirm page sends the person back (`code-host-bounce.ts`).
+registerCodeHostBounce(app);
 
 // ── Deep-link bounce (public, no auth) ──────────────────────────────────────
 // An https URL — clickable anywhere (Discord, email, chat). Humans hitting

@@ -1,5 +1,5 @@
 /**
- * /pages — Data › Pages: the HTML pages the person can read, the Documents
+ * /pages — Pages: the HTML pages the person can read, the Documents
  * collection with its html preset (`documents/_lib/documents-page.tsx`).
  * This file gives `useSearchParams` (`?space=`) its Suspense boundary.
  */

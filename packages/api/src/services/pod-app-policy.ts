@@ -43,12 +43,13 @@ import {
   apps,
   podSettings,
   type PodAppApproval,
+  type PodAppTrust,
   type PodAppsMode,
   type PodAppsPolicySetting,
 } from "@synap/database/schema";
 import { isSynapApp } from "../routers/oauth/config.js";
 
-export type { PodAppApproval, PodAppsMode };
+export type { PodAppApproval, PodAppTrust, PodAppsMode };
 
 export const POD_APPS_MODES = [
   "all",
@@ -65,6 +66,8 @@ export interface PodAppPolicy {
   /** Members may connect an app that is not a Synap app without an approval (`mode === "all"`). */
   allowUnverified: boolean;
   approved: PodAppApproval[];
+  /** Apps a pod admin marked trusted, as stored (see `isTrustedPodApp` for whether one holds now). */
+  trusted: PodAppTrust[];
   /** Who last changed it, and when; null while it is the default. */
   changedBy: string | null;
   changedAt: string | null;
@@ -96,6 +99,19 @@ function approvalsOf(
   );
 }
 
+/** The trust entries as stored, each kept only when it names an app and a document. */
+function trustedOf(stored: PodAppsPolicySetting | undefined): PodAppTrust[] {
+  const list = Array.isArray(stored?.trusted) ? stored!.trusted : [];
+  return list.filter(
+    (t): t is PodAppTrust =>
+      !!t &&
+      typeof t.clientId === "string" &&
+      t.clientId.length > 0 &&
+      typeof t.documentSha256 === "string" &&
+      t.documentSha256.length > 0
+  );
+}
+
 export async function readPodAppPolicy(): Promise<PodAppPolicy> {
   const stored = await readStored();
   const managed = (await readPodManagedMark(db)) !== null;
@@ -118,6 +134,7 @@ export async function readPodAppPolicy(): Promise<PodAppPolicy> {
     managed,
     allowUnverified: mode === "all",
     approved: approvalsOf(stored),
+    trusted: trustedOf(stored),
     changedBy: stored?.changedBy ?? null,
     changedAt: stored?.changedAt ?? null,
   };
@@ -203,6 +220,13 @@ export async function podAppMayConnect(
 
 /** Merge a patch into the stored blob. The caller has checked the pod admin. */
 async function writePodApps(next: PodAppsPolicySetting): Promise<void> {
+  // The writers above rebuild the blob from the fields they own: trust is
+  // carried over from what is stored unless THIS write sets it, so a mode
+  // change or an approval can never silently drop (or add) a trust.
+  if (next.trusted === undefined) {
+    const stored = trustedOf(await readStored());
+    if (stored.length > 0) next = { ...next, trusted: stored };
+  }
   const [existing] = await db
     .select({ id: podSettings.id })
     .from(podSettings)
@@ -273,6 +297,80 @@ export async function approvePodApp(input: {
     changedAt: new Date().toISOString(),
   });
   return readPodAppPolicy();
+}
+
+/**
+ * Is this exact app trusted on this pod right now? `clientId` is matched whole
+ * (never a redirect host), and `currentDocumentSha256` is the hash of the
+ * description document the pod holds NOW: trust lapses when it differs from
+ * the one trusted, or when either is missing. Never true for a Synap app (it
+ * needs no trust: it is official).
+ */
+export function trustHolds(
+  trusted: readonly PodAppTrust[],
+  clientId: string,
+  currentDocumentSha256: string | null | undefined
+): boolean {
+  if (!clientId || !currentDocumentSha256 || isSynapApp(clientId)) return false;
+  return trusted.some(
+    (t) => t.clientId === clientId && t.documentSha256 === currentDocumentSha256
+  );
+}
+
+export async function isTrustedPodApp(
+  clientId: string,
+  currentDocumentSha256: string | null | undefined
+): Promise<boolean> {
+  return trustHolds(
+    trustedOf(await readStored()),
+    clientId,
+    currentDocumentSha256
+  );
+}
+
+/** Mark one app trusted (replacing an earlier trust of the same client id). The caller checked the admin and read the hash itself. */
+export async function trustPodApp(input: {
+  trust: Omit<PodAppTrust, "trustedAt">;
+}): Promise<PodAppPolicy> {
+  const stored = await readStored();
+  const policy = await readPodAppPolicy();
+  const t = input.trust;
+  await writePodApps({
+    ...(stored?.allowUnverified !== undefined
+      ? { allowUnverified: stored.allowUnverified }
+      : {}),
+    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
+    approved: policy.approved,
+    trusted: [
+      ...policy.trusted.filter((x) => x.clientId !== t.clientId),
+      { ...t, trustedAt: new Date().toISOString() },
+    ],
+    changedBy: t.trustedBy,
+    changedAt: new Date().toISOString(),
+  });
+  return readPodAppPolicy();
+}
+
+/** End one app's trust at once. */
+export async function untrustPodApp(input: {
+  clientId: string;
+  changedBy: string;
+}): Promise<{ removed: boolean; policy: PodAppPolicy }> {
+  const stored = await readStored();
+  const policy = await readPodAppPolicy();
+  const kept = policy.trusted.filter((x) => x.clientId !== input.clientId);
+  if (kept.length === policy.trusted.length) return { removed: false, policy };
+  await writePodApps({
+    ...(stored?.allowUnverified !== undefined
+      ? { allowUnverified: stored.allowUnverified }
+      : {}),
+    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
+    approved: policy.approved,
+    trusted: kept,
+    changedBy: input.changedBy,
+    changedAt: new Date().toISOString(),
+  });
+  return { removed: true, policy: await readPodAppPolicy() };
 }
 
 /**

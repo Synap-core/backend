@@ -44,6 +44,9 @@ export const en = {
   // Pages: the same list with the html preset (its own words, never the
   // Documents ones with a find-and-replace).
   "pages.title": "Pages",
+  "pages.type": "Page",
+  "pages.description":
+    "HTML pages you can open: slides, reports, any web page your AI built.",
   "pages.search.label": "Search page titles",
   "pages.list.failed": "Couldn’t read your pages. Nothing was changed.",
   "pages.list.failedWhy":
@@ -89,6 +92,9 @@ export const fr: Catalog<typeof en> = {
   "col.type": "Type",
   "col.changed": "Modifié",
   "pages.title": "Pages",
+  "pages.type": "Page",
+  "pages.description":
+    "Les pages HTML que vous pouvez ouvrir : présentations, rapports, toute page web construite par votre IA.",
   "pages.search.label": "Rechercher dans les titres des pages",
   "pages.list.failed": "Impossible de lire vos pages. Rien n’a été modifié.",
   "pages.list.failedWhy":

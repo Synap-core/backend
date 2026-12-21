@@ -7,6 +7,7 @@
  * posts it to the pod's Hub door `observations.append`
  * (packages/api/src/routers/hub-protocol/observations.ts):
  *
+ *   (pull_request_target is read exactly as pull_request; a fork's PR → nothing)
  *   pull_request opened/reopened    → dev.pr_opened
  *   pull_request closed, merged     → dev.pr_merged (`intoDefault`: into the
  *                                     repo's default branch, not a stacked base)
@@ -282,7 +283,18 @@ export function observationFromEvent(
 ) {
   const repo = payload?.repository?.full_name;
   if (!repo) return null;
-  if (eventName === "pull_request" && payload.pull_request) {
+  // pull_request_target (the workflow's trigger: it keeps the PR's code away
+  // from the key) carries the same `pull_request` payload. It also hands
+  // secrets to a fork's PR, so a fork's PR is not reported at all.
+  if (
+    (eventName === "pull_request" || eventName === "pull_request_target") &&
+    payload.pull_request
+  ) {
+    if (
+      eventName === "pull_request_target" &&
+      !isInRepoBranch(payload.pull_request, repo)
+    )
+      return null;
     return prObservation(
       payload.action,
       payload.pull_request,

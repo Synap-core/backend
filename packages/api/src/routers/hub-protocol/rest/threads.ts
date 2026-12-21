@@ -1443,18 +1443,23 @@ export function registerThreadsRoutes(app: HubHono): void {
       // post gets its kind (+ the slot a question is about) persisted, so the
       // owner's reply can answer it — and, for a coordination post, the stamp
       // the codec built.
-      const clientMetadata = withoutServerOwnedMessageMeta(anchorGate.metadata);
-      const postMetadata = ctxAgentUserId
-        ? {
-            ...(clientMetadata ?? {}),
-            [ROOM_POST_META_KEY]: roomPostMeta(body.kind, body.slotLabel),
-            ...(sessionPost
-              ? { [SESSION_POST_META_KEY]: sessionPost.meta }
-              : {}),
-          }
-        : clientMetadata;
-
       const owed = await db.transaction(async (tx) => {
+        // The wake is decided HERE, in the insert's transaction, under the
+        // pair lock (`ResolvedSessionPost.settle`).
+        if (sessionPost) await sessionPost.settle(tx, msgId);
+        const clientMetadata = withoutServerOwnedMessageMeta(
+          anchorGate.metadata
+        );
+        const postMetadata = ctxAgentUserId
+          ? {
+              ...(clientMetadata ?? {}),
+              [ROOM_POST_META_KEY]: roomPostMeta(body.kind, body.slotLabel),
+              ...(sessionPost
+                ? { [SESSION_POST_META_KEY]: sessionPost.meta }
+                : {}),
+            }
+          : clientMetadata;
+
         await tx.insert(messages).values({
           id: msgId,
           channelId: threadId,

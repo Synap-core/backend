@@ -16,13 +16,17 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, eq } from "@synap/database";
+import { randomUUID } from "node:crypto";
+import { db, eq, EventRepository, sql } from "@synap/database";
 import { oauthClients } from "@synap/database/schema";
 import {
   approvePodApp,
   readPodAppPolicy,
   redirectHostOf,
+  trustPodApp,
+  untrustPodApp,
   type PodAppApproval,
+  type PodAppTrust,
   type PodAppPolicy,
 } from "./pod-app-policy.js";
 import { isSynapApp, resolveIssuer } from "../routers/oauth/config.js";
@@ -145,6 +149,99 @@ export async function approvePodAppFor(input: {
   });
 }
 
+/** The audit event of a trust change (`pod_app.trusted` / `pod_app.untrusted`). */
+async function recordTrustEvent(
+  type: "pod_app.trusted" | "pod_app.untrusted",
+  userId: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  await new EventRepository(sql).append({
+    id: randomUUID(),
+    version: "v1",
+    type,
+    subjectType: "pod_app",
+    userId,
+    source: "api",
+    timestamp: new Date(),
+    data,
+  });
+}
+
+/**
+ * Mark one pod app trusted (founder, 20 Dec 2026): it may open the pod's
+ * confirm sheet and hear the person's answer. It never holds approve: only a
+ * person's tap approves (`appSignInReach` rule 3 is unchanged). Named by the
+ * exact client id of an app with a description document, never a Synap app
+ * (official) nor a host. The document is read again now and its hash stored:
+ * trust holds for that document only.
+ */
+export async function trustPodAppFor(input: {
+  clientId: string;
+  adminUserId: string;
+}): Promise<PodAppPolicy> {
+  const clientId = input.clientId.trim();
+  if (isSynapApp(clientId)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "A Synap app is already official; it needs no trust.",
+    });
+  }
+  if (!isClientMetadataUrl(clientId)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Only an app with a description page can be trusted.",
+    });
+  }
+  try {
+    await resolveCimdClient(clientId, resolveIssuer(), undefined, undefined, {
+      rereadIf: () => true,
+    });
+  } catch (err) {
+    if (err instanceof ClientMetadataError) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `This app's description could not be read: ${err.message}`,
+      });
+    }
+    throw err;
+  }
+  const documentSha256 = await currentDocumentSha256(clientId);
+  if (!documentSha256) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "This app's description could not be read.",
+    });
+  }
+  const policy = await trustPodApp({
+    trust: { clientId, documentSha256, trustedBy: input.adminUserId },
+  });
+  await recordTrustEvent("pod_app.trusted", input.adminUserId, {
+    clientId,
+    documentSha256,
+  });
+  return policy;
+}
+
+/** End an app's trust at once. */
+export async function untrustPodAppFor(input: {
+  clientId: string;
+  adminUserId: string;
+}): Promise<PodAppPolicy> {
+  const clientId = input.clientId.trim();
+  const { removed, policy } = await untrustPodApp({
+    clientId,
+    changedBy: input.adminUserId,
+  });
+  if (!removed) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "This app is not trusted.",
+    });
+  }
+  await recordTrustEvent("pod_app.untrusted", input.adminUserId, { clientId });
+  return policy;
+}
+
 /** The domain an approval names: the description URL's host, else its redirect host. */
 function domainOf(a: PodAppApproval): string | null {
   if (a.clientId && isClientMetadataUrl(a.clientId)) {
@@ -177,6 +274,27 @@ export async function podApprovalsForAdmin(
       !!a.clientId &&
       (await currentDocumentSha256(a.clientId)) !== a.documentSha256;
     out.push({ ...a, domain: domainOf(a), verified, lapsed });
+  }
+  return out;
+}
+
+/** A trust as the pod admin reads it. */
+export interface AdminPodTrust extends PodAppTrust {
+  domain: string | null;
+  /** The app's description changed since it was trusted: trust is paused until trusted again. */
+  lapsed: boolean;
+}
+
+export async function podTrustsForAdmin(
+  policy: Pick<PodAppPolicy, "trusted">
+): Promise<AdminPodTrust[]> {
+  const out: AdminPodTrust[] = [];
+  for (const t of policy.trusted) {
+    out.push({
+      ...t,
+      domain: redirectHostOf(t.clientId),
+      lapsed: (await currentDocumentSha256(t.clientId)) !== t.documentSha256,
+    });
   }
   return out;
 }

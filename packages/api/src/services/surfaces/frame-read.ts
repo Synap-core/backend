@@ -232,6 +232,7 @@ import {
   readProjectAskAnswer,
   readProjectFindThings,
   readProjectMentionables,
+  readProjectPaletteSearch,
   readProjectSearchRecords,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
@@ -1434,6 +1435,16 @@ export async function frameRead(
         projectSpaces.ids,
         limited,
         lens,
+        params
+      );
+    }
+    if (op === "palette.search") {
+      return readProjectPaletteSearch(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        surface.workspaceId ?? projectSpaces.ids[0] ?? null,
         params
       );
     }

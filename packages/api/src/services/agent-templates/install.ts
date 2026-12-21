@@ -32,6 +32,7 @@ import {
 import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
 import {
   buildMarketSource,
+  deepEqual,
   stampMarketSource,
 } from "../capabilities/market-source.js";
 import { officialMarketSource } from "../capabilities/market-sources.js";
@@ -101,6 +102,80 @@ export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = [
   "mcp",
   "home",
 ] as const satisfies ReadonlyArray<(typeof AGENT_TEMPLATE_FIELDS)[number]>;
+
+/**
+ * The person-only fields the start-up pass MAY apply on its own (decision D3,
+ * 9be20282: a same-program update applies by itself, with an Undo; a change of
+ * program, path, launch or doors still asks). Only on one of Synap's own
+ * templates (`official`, and read from Synap's own catalog entry), only for a field the person did not edit (the
+ * three-way merge), and only while the program stays the same
+ * ({@link agentTemplateHeldFields}). An agent's write of any of them still
+ * proposes (`update.ts` reads {@link AGENT_TEMPLATE_PERSON_ONLY_FIELDS}).
+ *
+ *  - `wake`      its arguments, while `wake.program` is the same. A computer
+ *                re-pins an official same-program wake after the pod applied
+ *                it (synap-cli `checkEnginePin`, #165), and the pod refuses a
+ *                change of program (`updateAgentTemplate`).
+ *  - `requires`  the sign-in check's arguments and exit code, while
+ *                `requires.login.program` is the same.
+ *  - `mcp`       the format, key and entry shape, while `mcp.config` (the
+ *                file) and `home` are the same, or the template had no `mcp`
+ *                yet. The CLI writes an MCP entry only under the pinned
+ *                program's own home (synap-cli#200, #204).
+ *
+ * Not here, on purpose: `harness` and `aliases` (the join key of which agents
+ * run this program), `launch`, `reopen`, `doors`, `home`, `run` (what a
+ * computer reads of a run), and `tried` (the pod's own claim about runs: the
+ * run mark, decision 99fec634).
+ */
+const SAME_PROGRAM_FIELDS: readonly string[] = ["wake", "requires", "mcp"];
+
+function wakeProgramOf(v: unknown): string | null {
+  const p = (v as { program?: unknown } | null | undefined)?.program;
+  return typeof p === "string" ? p : null;
+}
+function loginProgramOf(v: unknown): string | null {
+  const p = (v as { login?: { program?: unknown } } | null | undefined)?.login
+    ?.program;
+  return typeof p === "string" ? p : null;
+}
+function mcpConfigOf(v: unknown): string | null {
+  const p = (v as { config?: unknown } | null | undefined)?.config;
+  return typeof p === "string" ? p : null;
+}
+
+/**
+ * The fields the start-up pass holds for a person on this row: the person-only
+ * list, less the {@link SAME_PROGRAM_FIELDS} whose update keeps the same
+ * program (and, for `mcp`, the same file and home) on an official template.
+ * `live` and `desired` are the row's fields and the catalog's.
+ */
+export function agentTemplateHeldFields(
+  row: { official?: unknown },
+  live: Record<string, unknown>,
+  desired: Record<string, unknown>,
+  entry: { source: string; vendor: string | null }
+): readonly string[] {
+  const held: readonly string[] = AGENT_TEMPLATE_PERSON_ONLY_FIELDS;
+  const program = wakeProgramOf(live.wake);
+  // Synap's own template, AND the catalog row it is read from is Synap's own
+  // (a row listed by the official source but published by another vendor is
+  // never converged on its own word, #1754).
+  if (row.official !== true || !isOfficialAgentTemplate(entry)) return held;
+  if (program === null) return held;
+  if (program !== wakeProgramOf(desired.wake)) return held;
+  const free = new Set<string>(["wake"]);
+  if (loginProgramOf(live.requires) === loginProgramOf(desired.requires))
+    free.add("requires");
+  const liveCfg = mcpConfigOf(live.mcp);
+  if (
+    deepEqual(live.home ?? null, desired.home ?? null) &&
+    (live.mcp == null ||
+      (liveCfg !== null && liveCfg === mcpConfigOf(desired.mcp)))
+  )
+    free.add("mcp");
+  return held.filter((k) => !SAME_PROGRAM_FIELDS.includes(k) || !free.has(k));
+}
 
 /** `slug:key` pairs already logged, so a key a newer catalog adds is named once. */
 const ignoredLogged = new Set<string>();

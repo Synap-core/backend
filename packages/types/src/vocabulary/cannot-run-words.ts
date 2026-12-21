@@ -149,6 +149,24 @@ export const CANNOT_RUN_REASONS = {
     en: "Connect your code host, so agents can push for you.",
     fr: "Connectez votre hébergeur de code, pour que les agents puissent pousser à votre place.",
   },
+  // control-plane-api#104: the code host is connected, its ownership is not
+  // proven yet (the person verifies it where they connect it).
+  CODE_HOST_NOT_VERIFIED: {
+    source: "control-plane",
+    kind: "held",
+    door: "pod-admin:code-host/connect",
+    en: "Confirm that the code host you connected is yours, so agents can push for you.",
+    fr: "Confirmez que l’hébergeur de code connecté est bien le vôtre, pour que les agents puissent pousser à votre place.",
+  },
+  // control-plane-api#104: the check of who owns the code host could not run
+  // (the code host did not answer): asked again, never stored.
+  CODE_HOST_VERIFY_UNAVAILABLE: {
+    source: "control-plane",
+    kind: "transient",
+    door: null,
+    en: "Your code host could not be checked just now; it will be asked again.",
+    fr: "Votre hébergeur de code n’a pas pu être vérifié pour l’instant ; il sera redemandé.",
+  },
   // ── The CLI's own code ───────────────────────────────────────────────────
   GITHUB_PASS_UNSUPPORTED: {
     source: "cli",
@@ -186,6 +204,15 @@ export function cannotRunDoor(code: CannotRunCode): CannotRunDoor | null {
   return CANNOT_RUN_REASONS[code].door;
 }
 
+/**
+ * Every code a door clears: when the person uses that door, a stored reason
+ * with one of these codes no longer holds. Derived from the entries, never a
+ * second list.
+ */
+export function cannotRunCodesClearedBy(door: CannotRunDoor): CannotRunCode[] {
+  return CANNOT_RUN_CODES.filter((code) => cannotRunDoor(code) === door);
+}
+
 /** The sentence a person reads. An unknown code reads as nothing here: the caller humanizes it. */
 export function resolveCannotRunLine(params: {
   code: CannotRunCode;
@@ -193,4 +220,49 @@ export function resolveCannotRunLine(params: {
 }): string {
   const entry = CANNOT_RUN_REASONS[params.code];
   return params.locale === "fr" ? entry.fr : entry.en;
+}
+
+/**
+ * The code that DECIDES a refusal: a `GITHUB_MINT_REFUSED` that carries a
+ * known `cpCode` is that cpCode (the Control Plane said why); any other code
+ * is itself. null = not a code of this vocabulary.
+ */
+export function effectiveCannotRunCode(
+  code: unknown,
+  cpCode?: unknown
+): CannotRunCode | null {
+  if (!isCannotRunCode(code)) return null;
+  if (code === "GITHUB_MINT_REFUSED" && isCannotRunCode(cpCode)) return cpCode;
+  return code;
+}
+
+/**
+ * The code to STORE as why a run cannot start: the deciding code
+ * ({@link effectiveCannotRunCode}) when it is `held`; null when it is
+ * transient or unknown (a transient reason is never stored as blocking).
+ */
+export function heldCannotRunCode(
+  code: unknown,
+  cpCode?: unknown
+): CannotRunCode | null {
+  const decided = effectiveCannotRunCode(code, cpCode);
+  return decided && cannotRunKind(decided) === "held" ? decided : null;
+}
+
+/** `CODE`, then optionally `, CPCODE` or ` (CPCODE)`, then `:` or the end. */
+const REASON_CODE_RE =
+  /^([A-Z][A-Z0-9_]{2,63})(?:\s*(?:,\s*|\(\s*)([A-Z][A-Z0-9_]{2,63})\s*\)?)?\s*(?::|$)/;
+
+/**
+ * The held code a run's own reason starts with (`X-Synap-Run-Reason:
+ * "<CODE>: <message>"`, also `"GITHUB_MINT_REFUSED, <cpCode>: …"`), or null
+ * when it names no code, an unknown one, or a transient one. Pure: the pod
+ * reads a worker's end report through it.
+ */
+export function heldCannotRunCodeOfReason(
+  reason: string | null | undefined
+): CannotRunCode | null {
+  if (typeof reason !== "string") return null;
+  const m = REASON_CODE_RE.exec(reason.trim());
+  return m ? heldCannotRunCode(m[1], m[2]) : null;
 }

@@ -370,13 +370,13 @@ describe("DocumentsPage as a grid or a list", () => {
     expect(count(html, `href="/open/document/${DOC_A}"`)).toBe(1);
   });
 
-  it("holds the one switch in the sticky row, before the one filled act", () => {
+  it("holds the one switch in the one toolbar row (not a sticky band), before the one filled act", () => {
     for (const modes of [undefined, { display: "list" }]) {
       h.modes = modes;
       const html = draw();
       expect(count(html, `aria-label="${displayEn["layout.label"]}"`)).toBe(1);
       const at = (needle: string) => html.indexOf(needle);
-      expect(at(displayEn["layout.label"])).toBeGreaterThan(at("sticky"));
+      expect(html).not.toContain("sticky");
       expect(at(displayEn["layout.label"])).toBeLessThan(
         at(`>${en["new.label"]}<`)
       );
@@ -428,7 +428,7 @@ describe("Pages: the same list with the html preset", () => {
       type: "html",
     });
     expect(html).toContain(">Pages<");
-    expect(html).toContain(hubEn["page.pages"]);
+    expect(html).toContain(en["pages.description"]);
     expect(html).toContain(en["pages.search.label"]);
   });
 
@@ -436,8 +436,9 @@ describe("Pages: the same list with the html preset", () => {
     for (const list of [answered(ROWS), answered([]), failedFirst]) {
       h.list = list;
       const html = drawPages();
-      // The Type COLUMN stays (a page row still says what it is); only the
-      // Type filter chip, whose label reads "Type: All types", is absent.
+      // No Type chip ("Type: All types") and no Type column: every row is a
+      // page.
+      expect(html).not.toContain(`>${en["col.type"]}<`);
       expect(html).not.toContain(
         `aria-label="${en["filter.type"]}: ${en["filter.type.all"]}"`
       );
@@ -466,12 +467,42 @@ describe("Pages: the same list with the html preset", () => {
     h.list = answered([{ ...ROWS[1], type: "html" }]);
     const html = drawPages();
     expect(count(html, `href="/open/document/${DOC_B}"`)).toBe(1);
-    expect(html).toContain(">HTML artifact<");
+    // The product word is Page: "HTML artifact" is jargon, drawn nowhere.
+    expect(html).not.toContain("HTML artifact");
+  });
+
+  it("wears its own page glyph, not the text document's, in the list and the grid", () => {
+    h.list = answered([{ ...ROWS[1], type: "html" }]);
+    for (const modes of [{ display: "list" }, undefined]) {
+      h.modes = modes;
+      const html = drawPages();
+      expect(html).toContain("lucide-presentation");
+      expect(html).not.toContain("lucide-file-text");
+      // Gallery: no type chip either.
+      expect(html).not.toContain(">HTML artifact<");
+    }
+    h.list = answered(ROWS);
+    h.modes = { display: "list" };
+    expect(draw()).toContain("lucide-file-text");
   });
 
   it("has a French word for every Pages key", () => {
     for (const key of Object.keys(en).filter((k) => k.startsWith("pages."))) {
       expect(frCatalog[key as keyof typeof frCatalog], key).toBeTruthy();
+    }
+  });
+});
+
+describe("one frame for the collection pages (founder's pod, 20 Dec 2026)", () => {
+  it("Documents and Pages share the wide column, a flat list and no repeated heading", () => {
+    for (const html of [draw(), drawPages()]) {
+      expect(html).toContain("max-w-[1480px]");
+      expect(html).not.toContain("max-w-[1100px]");
+      // The H1 names the list: no second heading ("Documents 99+") under it.
+      expect(html).not.toContain("<h3");
+      expect(html).not.toContain("sticky");
+      // A flat section (a plain <section>), not a card inside the page.
+      expect(html).toMatch(/<section aria-label="(Documents|Pages)"/);
     }
   });
 });

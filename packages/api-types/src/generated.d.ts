@@ -8498,6 +8498,12 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"bucket",
 		"count"
 	];
+	readonly "palette.search": readonly [
+		"query",
+		"kinds",
+		"viewTypes",
+		"limit"
+	];
 	readonly "playbook.process": readonly [
 		"playbookId",
 		"playbookIds"
@@ -9007,6 +9013,18 @@ export interface CatalogSyncStamp {
 	 * told about, so template health must not call it `unlisted`.
 	 */
 	retirementsUnreported?: true;
+}
+/**
+ * One app a pod admin marked trusted, per pod, revocable. Names the app by its
+ * exact OAuth `client_id` (never a redirect host). It holds only for the
+ * description document it was given on (`documentSha256`): a changed document
+ * makes trust lapse until an admin trusts it again.
+ */
+export interface PodAppTrust {
+	clientId: string;
+	documentSha256: string;
+	trustedBy: string;
+	trustedAt: string;
 }
 export type PodAppsMode = "all" | "approved_only" | "synap_only";
 /**
@@ -25593,6 +25611,15 @@ export interface SearchResponse {
 	results: SearchResult[];
 	found: number;
 	searchTimeMs: number;
+	/**
+	 * Collections the index refused to search (an `error` in its answer), so a
+	 * caller can tell "found nothing" from "could not search". Absent when all
+	 * were searched.
+	 */
+	failedCollections?: Array<{
+		collection: string;
+		error: string;
+	}>;
 	facetCounts?: Record<string, Record<string, number>>;
 }
 export type FeedQueryPlanFailure = "credential-read-failed" | "planner-failed" | "relay-credential-missing" | "relay-credential-unresolved";
@@ -28310,6 +28337,12 @@ export interface AdminPodApproval extends PodAppApproval {
 	 */
 	lapsed: boolean;
 }
+/** A trust as the pod admin reads it. */
+export interface AdminPodTrust extends PodAppTrust {
+	domain: string | null;
+	/** The app's description changed since it was trusted: trust is paused until trusted again. */
+	lapsed: boolean;
+}
 /** An app the company uses, as every member reads it (`apps.podApproved`). */
 export interface PodApprovedApp {
 	/** Its OAuth client id, or null for an app approved by redirect host. */
@@ -29712,6 +29745,13 @@ export interface SessionRunner {
 	 */
 	verdictReason?: string | null;
 	/**
+	 * Why the run cannot run (0557): a HELD code of the one cannot-run
+	 * vocabulary (`CANNOT_RUN_REASONS`), from its end report or the pod's
+	 * refusal of its GitHub pass. `null` = none known; absent on a row not
+	 * built by the loader.
+	 */
+	reasonCode?: string | null;
+	/**
 	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
 	 * claim order; `null` = not a worker's run. Absent on a row not built by
 	 * the loader.
@@ -29803,6 +29843,13 @@ export interface HolderRunner {
 	 * one-line reason, as it wrote it. `null` = it said none, or no verdict.
 	 */
 	verdictReason: string | null;
+	/**
+	 * Why it cannot run (0557): a HELD code of the one cannot-run vocabulary
+	 * (`CANNOT_RUN_REASONS`), from its end report or the pod's refusal of its
+	 * GitHub pass; a surface reads its line and door there. `null` = none
+	 * known, or the run was replaced.
+	 */
+	reasonCode: string | null;
 	/**
 	 * This run TOOK OVER from an earlier run of the session that was replaced
 	 * by its claim (0510, the run fence): its own epoch, and where the replaced
@@ -41636,9 +41683,17 @@ export interface Signal {
 	 * session was handed to that nobody runs (`listSessionsNobodyRuns`), so a
 	 * card names it and offers the fix of why it cannot start (pod admin reads
 	 * that reason off the roster by this id). Absent on every other row.
+	 * `cannotRun` (0557): its newest run said, or the pod recorded, a HELD code
+	 * of the one cannot-run vocabulary (`CANNOT_RUN_REASONS`): the row's `why`
+	 * is that code's line, and `door` the key of what clears it (a surface maps
+	 * it to its own page). Absent = no such reason known.
 	 */
 	notRunningAgent?: {
 		agentUserId: string;
+		cannotRun?: {
+			code: string;
+			door: string;
+		};
 		name: string | null;
 	};
 	/**
@@ -41943,10 +41998,15 @@ export interface PermissionSessionSignalInput {
 	goal: string | null;
 	/** Its most urgent live runner word: `needs_permission` or `needs_answer`; `null` = nobody runs its agent. */
 	runnerState: LiveRunnerState | null;
-	/** Nobody runs the agent it was handed to (0497): that agent. */
+	/**
+	 * Nobody runs the agent it was handed to (0497): that agent, and the held
+	 * cannot-run code its newest run carries (0557, `cannotRunOfLastRun`).
+	 */
 	notRunning?: {
 		agentName: string | null;
 		agentUserId: string;
+		/** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
+		cannotRun?: string;
 	};
 	/**
 	 * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
@@ -42339,6 +42399,41 @@ export interface MarketSetupNeed {
 	provider: string;
 	who: "admin";
 }
+/**
+ * The whole install plan of a package, checked BEFORE anything is written.
+ *
+ * A pack's dependencies install one after another, and a template install is
+ * not atomic: a later part that failed (a takeover refused, a definition that
+ * does not verify, a kind that conflicts) left the earlier ones written, and a
+ * failed one could leave an empty space. There is no uninstall, so the answer
+ * is check-then-apply, not rollback: `planPackInstall` walks the dependency
+ * graph in the order the resolver installs it, runs for every member the checks
+ * its real install would run, and `assertPackInstallPlan` refuses with one
+ * error naming EVERY failing member when any would fail.
+ *
+ * Writes nothing. Mirrors `package-dependency-resolver.ts` decision for
+ * decision (official first, then the package's own source; a `require` left
+ * absent is fatal only for a package from an added source), and reads the same
+ * lookups. Not checked here: a check that depends on what an EARLIER member
+ * writes (two members declaring the same new kind), which only the apply sees.
+ *
+ * Checked per member installed from an added source (it goes through
+ * `applyMarketInstall`): the listing, its definition fetch and digest, the
+ * trust decision, `assertNoTakeover` (names, capability keys, the pod-wide
+ * kind guard), the kind resolution (`resolveDependencyProfiles`) and the
+ * workspace pre-check `/packages/preflight` runs. A member from Synap's own
+ * catalog is checked for presence and resolution only: its definition is
+ * Synap's, and the create door still validates it.
+ */
+export type PlanAction = "absent" | "compose" | "found" | "install";
+/** One member of an install plan, in install order (dependencies first). */
+export interface PlanMember {
+	slug: string;
+	kind: string;
+	action: PlanAction;
+	/** `synap` for the official catalog, else the added source's id. */
+	source: string;
+}
 /** Where a source stands, in one token the console can draw. */
 export type MarketplaceSourceState = "bad_signature" | "expired" | "invalid" | "key_changed" | "off" | "ok" | "pending" | "unreachable";
 export interface MarketplaceSource {
@@ -42384,6 +42479,8 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 	blockers: string[];
 	/** Template only: the write-free workspace plan (profiles, links, views). */
 	report: WorkspacePreflightReport | null;
+	/** Template only: the install order, each part and what it would do. */
+	plan: PlanMember[];
 	/** What the package brings: code, network reach, connectors. */
 	risks: MarketRisks;
 	/** The extra confirms the install will ask for (a trusted source only). */
@@ -45213,6 +45310,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -45322,6 +45420,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -45368,6 +45467,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -45386,6 +45486,71 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
+			};
+		}>;
+		adminTrustApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
+			};
+		}>;
+		adminUntrustApp: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId: string;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
 				unverifiedLive: number;
 			};
 		}>;
@@ -46711,6 +46876,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				description?: string | undefined;
+				expectedVersion?: number | undefined;
 				flowDefinition?: {
 					edges: Record<string, unknown>[];
 					nodes: Record<string, unknown>[];
@@ -68460,10 +68626,53 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				grant: AgentGithubPushGrant | null;
 			};
 		}>;
+		codeHostConnections: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				connected: boolean;
+				connections: {
+					account: {
+						login: string;
+						type: string;
+					};
+					connectedAs: string;
+					host: string;
+					installationId: string;
+					provider: string;
+					repositories?: {
+						names: string[];
+						selection: "all" | "selected";
+						truncated: boolean;
+					} | {
+						error: string;
+					} | undefined;
+					verifiedAs: string;
+					verifiedAt: string;
+				}[];
+			};
+		}>;
+		connectCodeHost: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				authorizeUrl: string;
+				expiresAt: string;
+			};
+		}>;
 		consoleView: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
 			output: ConsoleView;
+		}>;
+		disconnectCodeHost: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				installationId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				removed: number;
+			};
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -68906,7 +69115,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				request: {
 					id: string;
-					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
+					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
 				};
 			} | {
 				action: {

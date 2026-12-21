@@ -59,6 +59,7 @@ export function ListCard({
   above,
   footer,
   variant,
+  hideTitle,
   children,
 }: {
   title: string;
@@ -83,6 +84,8 @@ export function ListCard({
    * a list whose items are already cards or framed rows (Display).
    */
   variant?: "card" | "flat";
+  /** `flat` only: no heading, the title stays the list's accessible name. */
+  hideTitle?: boolean;
   /** The rows, drawn only when there are some. */
   children: ReactNode;
 }) {
@@ -126,6 +129,7 @@ export function ListCard({
   return (
     <SectionCard
       variant={variant}
+      hideTitle={hideTitle}
       title={title}
       hint={hint}
       count={count}

@@ -255,7 +255,8 @@ export function AutomationObject({
                     processNames={processNames}
                   />
                 </div>
-                <aside className="flex w-full min-w-0 flex-col border-t border-foreground/[0.06] pt-6 lg:w-[320px] lg:shrink-0 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+                {/* Narrow screens read the verdict first; wide ones keep it beside. */}
+                <aside className="order-first flex w-full min-w-0 flex-col border-b border-foreground/[0.06] pb-6 lg:order-none lg:w-[320px] lg:shrink-0 lg:border-b-0 lg:border-l lg:pb-0 lg:pl-6">
                   <RunsColumn
                     automation={rule}
                     runs={runRows}

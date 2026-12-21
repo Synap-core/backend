@@ -155,3 +155,44 @@ describe("automations.update — acting agent", () => {
     expect(h.updates).toEqual([]);
   });
 });
+
+describe("automations.update — validate first, then govern", () => {
+  it("an activation whose definition is invalid is refused, nothing proposed", async () => {
+    await expect(
+      runWithActingAgent(AGENT, () =>
+        caller().update({
+          id: ID,
+          status: "active",
+          triggerType: "event",
+          triggerConfig: { eventPattern: "entities.create.validated" },
+        })
+      )
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.gateCalls).toEqual([]);
+    expect(h.updates).toEqual([]);
+  });
+});
+
+describe("automations.update — expectedVersion", () => {
+  it("a stale version is refused with the current one, nothing proposed or written", async () => {
+    h.automation.version = 4;
+    const err = await runWithActingAgent(AGENT, () =>
+      caller().update({ id: ID, name: "Renamed", expectedVersion: 3 })
+    ).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "CONFLICT" });
+    expect((err as { message: string }).message).toContain("version 4");
+    expect((err as { cause: { currentVersion: number } }).cause).toMatchObject({
+      currentVersion: 4,
+    });
+    expect(h.gateCalls).toEqual([]);
+    expect(h.updates).toEqual([]);
+  });
+
+  it("the current version goes on to governance as before", async () => {
+    h.automation.version = 4;
+    const result = await runWithActingAgent(AGENT, () =>
+      caller().update({ id: ID, name: "Renamed", expectedVersion: 4 })
+    );
+    expect(result).toMatchObject({ status: "proposed" });
+  });
+});

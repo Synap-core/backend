@@ -270,6 +270,19 @@ describe("every old /display address lands somewhere real", () => {
     );
   });
 
+  it("sends every old /building-blocks/looks/** address where the page's redirect would", () => {
+    // The route hands its segments on after "looks": run the same call.
+    const old = (path: string[], query = NO_QUERY) =>
+      legacyDisplayDestination(["looks", ...path], query);
+    expect(old([])).toBe("/building-blocks/in-use");
+    expect(old(["kinds"])).toBe("/building-blocks/in-use");
+    expect(old(["kinds", "deal"])).toBe("/kinds/deal");
+    expect(old(["surfaces"])).toBe("/building-blocks/in-use");
+    expect(old(["kinds"], { chosen: "you" })).toBe(
+      "/building-blocks/in-use?chosen=you"
+    );
+  });
+
   it("sends a tab's bare address to its landing, Pages to Pages, and a page to the document it is", () => {
     expect(legacyDisplayDestination(["blocks"], NO_QUERY)).toBe(
       "/building-blocks/cells"

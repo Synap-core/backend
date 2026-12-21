@@ -1,23 +1,17 @@
 "use client";
 
 /**
- * The automation as a sentence, edited in place: the left of its Overview
- * (founder, 18 Dec 2026, decision proposal 010b4e32; plan f051d7d0, option A).
+ * The automation as a sentence, edited in place: the left of its Overview.
  *
  * At rest every clause is a line, and a line the person may change is itself
- * the door to change it (ui-composition §12: the current choice and ONE door).
- * One edit is open at a time; it folds back to its line on Save or Cancel.
- * Saving goes through the governed door (`automations.update`): a person's
- * change applies at once and says what changed (the way to act "do it and
- * show me"); an agent's key gets "proposed", said as sent for review.
+ * the door to change it. One edit is open at a time; it folds back to its
+ * line on Save or Cancel. Saving goes through the governed door
+ * (`automations.update`): a person's change applies at once and says what
+ * changed; an agent's key gets "proposed", said as sent for review.
  *
- * The Then is the whole graph as an outline, read-only: "If" / "Otherwise",
- * one line per case, each followed by its steps one level in
- * (`readAutomationSentence`'s `outline`). A step that starts a process names
- * it, and the name is the door to the process. Only the steps of one straight
- * line are changed in place, as before. What the outline cannot show (past
- * its cap, or a step nothing reaches) is never hidden: ONE line says so, with
- * a door to the Map tab (`?tab=map`).
+ * The Then is the whole graph as a read-only outline; only the steps of one
+ * straight line are changed in place. What the outline cannot show is never
+ * hidden: ONE line says so, with a door to the Map tab (`?tab=map`).
  */
 
 import {
@@ -133,47 +127,50 @@ export function SentenceSection({
                 {t("sentence.thenNone")}
               </p>
             )}
-            {sentence.outline.map((line, index) => {
-              const edit = line.kind === "step" ? line.edit : null;
-              return (
-                <div
-                  key={`${line.kind}:${"nodeId" in line ? line.nodeId : ""}:${index}`}
-                  style={{ marginInlineStart: `${line.depth * 1.25}rem` }}
-                  className={
-                    line.depth > 0
-                      ? "border-l border-foreground/[0.1] pl-3"
-                      : undefined
-                  }
-                >
-                  {edit &&
-                  open?.kind === "step" &&
-                  open.nodeId === edit.nodeId ? (
-                    <StepEdit
-                      id={id}
-                      automation={automation}
-                      line={edit}
-                      canRemove={
-                        sentence.canRemoveSteps && sentence.then.length > 1
-                      }
-                      actions={sentence.actions}
-                      onDone={() => setOpen(null)}
-                    />
-                  ) : (
-                    <OutlineRow
-                      line={line}
-                      onChange={
-                        edit &&
-                        editable &&
-                        open === null &&
-                        stepIsEditable(edit, sentence)
-                          ? () => setOpen({ kind: "step", nodeId: edit.nodeId })
-                          : undefined
-                      }
-                    />
-                  )}
-                </div>
-              );
-            })}
+            <ul role="list" className="flex flex-col gap-1.5">
+              {sentence.outline.map((line, index) => {
+                const edit = line.kind === "step" ? line.edit : null;
+                return (
+                  <li
+                    key={`${line.kind}:${"nodeId" in line ? line.nodeId : ""}:${index}`}
+                    style={{ marginInlineStart: `${line.depth * 1.25}rem` }}
+                    className={
+                      line.depth > 0
+                        ? "border-l border-foreground/[0.1] pl-3"
+                        : undefined
+                    }
+                  >
+                    {edit &&
+                    open?.kind === "step" &&
+                    open.nodeId === edit.nodeId ? (
+                      <StepEdit
+                        id={id}
+                        automation={automation}
+                        line={edit}
+                        canRemove={
+                          sentence.canRemoveSteps && sentence.then.length > 1
+                        }
+                        actions={sentence.actions}
+                        onDone={() => setOpen(null)}
+                      />
+                    ) : (
+                      <OutlineRow
+                        line={line}
+                        onChange={
+                          edit &&
+                          editable &&
+                          open === null &&
+                          stepIsEditable(edit, sentence)
+                            ? () =>
+                                setOpen({ kind: "step", nodeId: edit.nodeId })
+                            : undefined
+                        }
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
             {sentence.partial && <PartialLine partial={sentence.partial} />}
           </div>
         </Clause>
@@ -195,7 +192,7 @@ function stepIsEditable(
 function Clause({ word, children }: { word: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:gap-4">
-      <span className="w-12 shrink-0 pt-0.5 text-[12px] font-semibold uppercase tracking-wide text-foreground/55">
+      <span className="w-12 shrink-0 pt-0.5 text-[12px] font-semibold uppercase tracking-wide text-foreground/65">
         {word}
       </span>
       <div className="min-w-0 flex-1">{children}</div>
@@ -231,7 +228,7 @@ function OutlineRow({
       return <Branch keyword={t("outline.case")} label={line.label} />;
     case "nothing":
       return (
-        <p className="text-[13px] text-foreground/55">{t("outline.nothing")}</p>
+        <p className="text-[13px] text-foreground/65">{t("outline.nothing")}</p>
       );
     case "again":
       return (
@@ -264,7 +261,7 @@ function Branch({ keyword, label }: { keyword: string; label?: string }) {
     <p className="flex items-baseline gap-1.5 text-[13px] text-foreground/75">
       <span
         data-outline-keyword=""
-        className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-foreground/55"
+        className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-foreground/65"
       >
         {keyword}
       </span>
@@ -345,7 +342,7 @@ function Line({
           type="button"
           onClick={onChange}
           aria-label={t("sentence.change", { what: words })}
-          className="rounded-small p-0.5 text-foreground/40 outline-none hover:bg-foreground/[0.05] hover:text-foreground/70 focus-visible:ring-2 focus-visible:ring-primary"
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-small text-foreground/65 outline-none hover:bg-foreground/[0.05] hover:text-foreground/70 focus-visible:ring-2 focus-visible:ring-primary"
         >
           <Pencil aria-hidden className="h-3.5 w-3.5" />
         </button>
@@ -364,7 +361,7 @@ function Line({
       </span>
       <Pencil
         aria-hidden
-        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/40 group-hover:text-foreground/70"
+        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/65 group-hover:text-foreground/70"
       />
     </button>
   );
@@ -384,7 +381,7 @@ function PartialLine({ partial }: { partial: SentencePartial }) {
     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-foreground/70">
       <GitBranch
         aria-hidden
-        className="h-3.5 w-3.5 shrink-0 text-foreground/50"
+        className="h-3.5 w-3.5 shrink-0 text-foreground/65"
       />
       <span>
         {t(partial === "deeper" ? "partial.deeper" : "partial.steps")}
@@ -623,6 +620,7 @@ function StepEdit({
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(line.fields.map((f) => [f.key, f.value]))
   );
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const { save, failure, pending } = useSentenceSave(onDone);
   const edited = () =>
     line.fields.reduce(
@@ -669,21 +667,52 @@ function StepEdit({
         }
         extra={
           canRemove ? (
-            <Button
-              size="sm"
-              radius="md"
-              variant="light"
-              color="danger"
-              isDisabled={pending}
-              onPress={() =>
-                void save(
-                  stepsSave(id, automation, withoutStep(actions, line.nodeId)),
-                  t("saved.removed", { step: line.words })
-                )
-              }
-            >
-              {t("edit.removeStep")}
-            </Button>
+            confirmRemove ? (
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="text-[12.5px] text-foreground/80">
+                  {t("edit.removeConfirm", { step: line.words })}
+                </span>
+                <Button
+                  size="sm"
+                  radius="md"
+                  variant="light"
+                  color="danger"
+                  isDisabled={pending}
+                  onPress={() =>
+                    void save(
+                      stepsSave(
+                        id,
+                        automation,
+                        withoutStep(actions, line.nodeId)
+                      ),
+                      t("saved.removed", { step: line.words })
+                    )
+                  }
+                >
+                  {t("edit.removeYes")}
+                </Button>
+                <Button
+                  size="sm"
+                  radius="md"
+                  variant="light"
+                  isDisabled={pending}
+                  onPress={() => setConfirmRemove(false)}
+                >
+                  {t("edit.removeKeep")}
+                </Button>
+              </span>
+            ) : (
+              <Button
+                size="sm"
+                radius="md"
+                variant="light"
+                color="danger"
+                isDisabled={pending}
+                onPress={() => setConfirmRemove(true)}
+              >
+                {t("edit.removeStep")}
+              </Button>
+            )
           ) : undefined
         }
       />

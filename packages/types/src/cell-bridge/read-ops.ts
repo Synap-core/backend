@@ -275,6 +275,13 @@ export const CELL_BRIDGE_READ_OPS = {
   // taken out), no retrieval, lean (`queryUnderstandAnswer`). The bar routes
   // "people at acme" to the people with it; it never parses words itself.
   "query.understand": ["query"],
+  // THE palette door (frame contract 51, search plan f3ddf5ae): one read per
+  // keystroke. The index and the database finds run together on the viewer's
+  // floor; each row has one 0..1 score and its kind; `kinds` / `viewTypes`
+  // (list params) narrow it, and when they are absent the pod reads them out
+  // of the words (`parseKindWords`). Lean (`paletteSearchAnswer`). The lens is
+  // the host's: the page's space, a project, or pod-wide (command bar only).
+  "palette.search": ["query", "kinds", "viewTypes", "limit"],
   // The person's AI commands (frame contract 39): `intelligence.listCommands`
   // (the commands the viewer may see in the lens, newest first), lean
   // (`intelligenceCommandsAnswer`: each its id, title, a short preview and
@@ -546,6 +553,7 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     // The command bar on a project's page (wave 6f5b924c).
     "find.things",
     "search.records",
+    "palette.search",
     "ask.answer",
   ]);
 
@@ -571,7 +579,11 @@ export const CELL_BRIDGE_PROJECT_REFUSED_OPS: ReadonlySet<CellBridgeReadOp> =
  * filter, and a key bound to one space (`FRAME_POD_LENS_REFUSED`).
  */
 export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
-  new Set<CellBridgeReadOp>(["find.things", "search.records"]);
+  new Set<CellBridgeReadOp>([
+    "find.things",
+    "search.records",
+    "palette.search",
+  ]);
 
 /** True only for a read a command bar's host may stamp pod-wide. */
 export function isCellBridgePodLensOp(op: unknown): boolean {
@@ -721,6 +733,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "commands.list": "unaffected",
   "find.things": "refused",
   "search.records": "refused",
+  "palette.search": "refused",
   // Frame contract 39: what the words name is the vocabulary's, not a set of
   // records; the AI commands are what the space runs.
   "query.understand": "unaffected",

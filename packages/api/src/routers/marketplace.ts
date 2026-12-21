@@ -108,6 +108,10 @@ import {
 } from "../services/capabilities/market-risk.js";
 import { resolvePreflightComposeTarget } from "../services/preflight-compose-target.js";
 import { resolveDependencyProfiles } from "../services/dependency-profiles.js";
+import {
+  planPackInstall,
+  type PlanMember,
+} from "../services/capabilities/pack-install-plan.js";
 import { assertPackageTierAccess } from "../utils/tier-check.js";
 
 const logger = createLogger({ module: "marketplace-router" });
@@ -373,6 +377,8 @@ export interface MarketplacePreflight extends MarketInstallSummary {
   blockers: string[];
   /** Template only: the write-free workspace plan (profiles, links, views). */
   report: WorkspacePreflightReport | null;
+  /** Template only: the install order, each part and what it would do. */
+  plan: PlanMember[];
   /** What the package brings: code, network reach, connectors. */
   risks: MarketRisks;
   /** The extra confirms the install will ask for (a trusted source only). */
@@ -1124,7 +1130,27 @@ export const marketplaceRouter = router({
       // Required `params` are not blockers: the confirm step collects them.
 
       let report: WorkspacePreflightReport | null = null;
+      // The order the install would run in, and what it would refuse: every
+      // dependency is checked before the first is written.
+      let plan: PlanMember[] = [];
       if (input.kind === "template") {
+        const planned = await planPackInstall({
+          definition: definition as {
+            dependencies?: Array<{
+              slug: string;
+              kind?: string;
+              relation?: string;
+            }>;
+          },
+          userId: ctx.userId,
+          source: view.source.official ? undefined : view.source.id,
+          workspaceId: input.workspaceId ?? null,
+          selfSlug: input.slug,
+        });
+        plan = planned.plan;
+        for (const f of planned.failures) {
+          blockers.push(`${f.kind} "${f.slug}": ${f.reason}`);
+        }
         report = await preflightWorkspaceFromDefinition({
           definition: definition as unknown as WorkspaceDefinitionInput,
           userId: ctx.userId,
@@ -1161,6 +1187,7 @@ export const marketplaceRouter = router({
         ok: blockers.length === 0,
         blockers,
         report,
+        plan,
         risks: { ...risks, connections: shownConnections },
         // The extra confirm is the trusted-source rule; Synap's own catalog
         // discloses the same facts without asking twice.

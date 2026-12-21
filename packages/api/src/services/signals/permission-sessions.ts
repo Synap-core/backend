@@ -368,7 +368,15 @@ export async function listSessionsWaitingOnYouToRun(
       title: r.title,
       goal: r.goal,
       runnerState: null,
-      ...(by === "finished" ? { finished: agent } : { notRunning: agent }),
+      ...(by === "finished"
+        ? { finished: agent }
+        : {
+            notRunning: {
+              ...agent,
+              // Why its run cannot run (0557): the row says it, with its door.
+              ...(r.cannotRun ? { cannotRun: r.cannotRun } : {}),
+            },
+          }),
       since: r.since,
       projectId: r.projectId,
       workspaceId: r.workspaceId,

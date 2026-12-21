@@ -8,13 +8,13 @@
  * 9 Dec 2026, decision 573c6a88, replacing the kind / process / view rows
  * of plan c3968cb8 S1):
  *
- *   a space    Home · Views · Building blocks · Data · Engine · Chats · Settings
- *   a project  Home · Goals · Spaces · Views · Building blocks · Data · Engine
+ *   a space    Home · Views · Pages · Building blocks · Data · Engine · Chats · Settings
+ *   a project  Home · Goals · Spaces · Views · Pages · Building blocks · Data · Engine
  *
  * Chats always show (founder, 9 Dec 2026: "The chat part should be kept";
  * the per-browser hide of #1755 left no way back, and is gone).
  *
- * Views, Building blocks, Data and Engine open the pages of the pod's
+ * Views, Pages, Building blocks, Data and Engine open the pages of the pod's
  * sidebar inside the scope (each host filters what its pages can; the rest open whole, the
  * scope's sidebar kept): the kinds live on Data's map, the processes under
  * Engine, the views under Views. A project has no settings page in pod admin yet, so
@@ -52,6 +52,7 @@ export interface SpaceNavShape {
 /** The pod's sections a scope's sidebar opens, filtered to the scope. */
 export const SPACE_NAV_SECTIONS = [
   "views",
+  "pages",
   "buildingBlocks",
   "data",
   "engine",
@@ -94,7 +95,7 @@ export interface SpaceNav {
   home: SpaceNavRow;
   /** Groups drawn between Home and the sections (a project's goals and spaces). */
   before: SpaceNavGroup[];
-  /** Views, Building blocks, Data, Engine, in that order. */
+  /** Views, Pages, Building blocks, Data, Engine, in that order. */
   sections: SpaceNavRow[];
   /** Groups drawn after the sections (a space's chats). */
   after: SpaceNavGroup[];
