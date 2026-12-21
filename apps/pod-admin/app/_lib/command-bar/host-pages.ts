@@ -81,13 +81,22 @@ function sectionPages(
   where: string | null
 ): CommandBarPage[] {
   const name = words.section(view.section);
+  // A section with no page of its own opens its first page (Display opens
+  // Views): the page's entry, which already carries the section's name as
+  // its subtitle and keyword, stands for both. Kept apart, the bar's one
+  // entry per path would hide "Views" behind "Display".
+  const opensAPage = view.pages.some((p) => p.href === view.href);
   return [
-    {
-      id: `${prefix}section:${view.section.id}`,
-      title: name,
-      path: view.href,
-      ...(where ? { subtitle: where, keywords: [where] } : {}),
-    },
+    ...(opensAPage
+      ? []
+      : [
+          {
+            id: `${prefix}section:${view.section.id}`,
+            title: name,
+            path: view.href,
+            ...(where ? { subtitle: where, keywords: [where] } : {}),
+          },
+        ]),
     ...view.pages.map((item) => ({
       id: `${prefix}page:${item.id}`,
       title: words.page(item),
