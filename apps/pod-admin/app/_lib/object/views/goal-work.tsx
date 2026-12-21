@@ -127,7 +127,6 @@ export function GoalWork({
           )
         : null,
     // `t` is stable per locale
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [read.data]
   );
 
