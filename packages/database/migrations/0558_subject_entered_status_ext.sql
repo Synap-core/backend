@@ -88,7 +88,7 @@ BEGIN
     (subject_type, subject_id, role_key, to_status, event_id, entered_at,
      move_event_id, move_recorded_at, move_event_at, move_occurred_at)
   VALUES (NEW.subject_type, NEW.subject_id, rk, '', NEW.id, NEW."timestamp",
-          NEW.id, rec, NEW."timestamp", occ)
+          NULL, NULL, NULL, NULL)
   ON CONFLICT (subject_type, subject_id, role_key, to_status) DO UPDATE
     SET event_id = CASE WHEN (s.entered_at, s.event_id) < (EXCLUDED.entered_at, EXCLUDED.event_id)
                         THEN EXCLUDED.event_id ELSE s.event_id END,
