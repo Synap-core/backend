@@ -15075,7 +15075,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit; send status 'active' on its own (with it, the request goes to review before steps are checked). A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
+      "description": "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit, a status change included, is checked by the same validator (every capability step's verb must exist) and only then returns status='proposed' for review. Read it first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back: a step you leave out is removed. Keep each step's id so its run history and map place stay. Replies: 'invalid' (names what to fix), 'stale' (read again), 'not_found'.",
       "parameters": [
         {
           "name": "id",
@@ -15140,6 +15140,12 @@
           "description": "Why, shown to the reviewer."
         },
         {
+          "name": "expectedVersion",
+          "type": "integer",
+          "required": false,
+          "description": "The `version` you read; if it moved, the edit is refused as 'stale' with currentVersion."
+        },
+        {
           "name": "sessionId",
           "type": "string",
           "required": false,
@@ -15192,6 +15198,11 @@
           "reasoning": {
             "description": "Why, shown to the reviewer.",
             "type": "string"
+          },
+          "expectedVersion": {
+            "description": "The `version` you read; if it moved, the edit is refused as 'stale' with currentVersion.",
+            "type": "integer",
+            "exclusiveMinimum": 0
           },
           "sessionId": {
             "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",

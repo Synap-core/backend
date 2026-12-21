@@ -1032,6 +1032,13 @@ async function proposeAgentActivation(
   return null;
 }
 
+/** Carried as the `cause` of the CONFLICT a stale `expectedVersion` raises. */
+export class StaleAutomationVersionError extends Error {
+  constructor(readonly currentVersion: number) {
+    super(`stale automation version, current ${currentVersion}`);
+  }
+}
+
 /**
  * W-B3 (supervision plan, founder Q-B1): an agent archives an automation on
  * its own, without a proposal, only when it is the agent's OWN work that NEVER
@@ -3061,6 +3068,11 @@ export const automationsRouter = router({
         state: z.record(z.string(), z.unknown()).optional(),
         /** WHY — shown to the reviewer when an agent's edit is proposed. */
         reasoning: z.string().max(2000).optional(),
+        /**
+         * The `version` the editor read. Stale against the stored one: refused
+         * with the current version, nothing written or proposed.
+         */
+        expectedVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -3071,7 +3083,7 @@ export const automationsRouter = router({
       // The reason rides beside the change, never inside it: a replayed
       // proposal's update carries only the definition. A shallow copy, so the
       // flow normalized below is the same object in both.
-      const { reasoning, ...change } = input;
+      const { reasoning, expectedVersion: _expected, ...change } = input;
 
       // Load by id ALONE, then gate on the row's real workspace — never the
       // request-supplied workspaceId (that gates nothing).
@@ -3107,16 +3119,17 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
       });
 
-      // An agent moving an automation to `active` proposes the whole update.
-      if (input.status === "active" && existing.status !== "active") {
-        const { workspaceId: _ws, ...update } = change;
-        const proposed = await proposeAgentActivation(
-          ctx.userId,
-          existing,
-          update,
-          reasoning
-        );
-        if (proposed) return proposed;
+      // An edit made against an older definition than the stored one is
+      // refused: two writers editing one flow must not overwrite each other.
+      if (
+        input.expectedVersion !== undefined &&
+        input.expectedVersion !== (existing.version ?? 1)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `This automation changed since you read it: it is now at version ${existing.version ?? 1} (you edited version ${input.expectedVersion}). Read it again, apply your change to the current definition and resend.`,
+          cause: new StaleAutomationVersionError(existing.version ?? 1),
+        });
       }
 
       // Validate event pattern on update too
@@ -3280,6 +3293,20 @@ export const automationsRouter = router({
           code: "CONFLICT",
           message: automationStatusConflict(existing.status),
         });
+      }
+
+      // An agent moving an automation to `active` proposes the whole update,
+      // once everything the request carries has passed validation: a refused
+      // definition never reaches a reviewer.
+      if (input.status === "active" && existing.status !== "active") {
+        const { workspaceId: _ws, ...update } = change;
+        const proposed = await proposeAgentActivation(
+          ctx.userId,
+          existing,
+          update,
+          reasoning
+        );
+        if (proposed) return proposed;
       }
 
       const updates: AutomationColumnsPatch = {
