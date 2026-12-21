@@ -534,6 +534,8 @@ async function widenRequestLimits(
       agentUserId: step.userId,
       permissions: add,
       actorId,
+      // The person pressing Allow decides this limit too (all-or-nothing).
+      byApproval: true,
       // A computer's keys bound the agents it hosts: widening its limit
       // never re-grants them (a widening narrows nothing).
       regrantKeys: step === gap.limit,

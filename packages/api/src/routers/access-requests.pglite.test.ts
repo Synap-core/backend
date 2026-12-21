@@ -791,18 +791,63 @@ describe("access.requests", () => {
     expect(await livePerms(w.agentKey)).toContain("agent.read");
   });
 
-  it("a limit change that waits for approval: the key widens, and the answer says so and names what waits", async () => {
+  it("Allow is all-or-nothing: where the limit check would propose, the person's Allow still widens the limit in the same act, so the retried write passes (report 0a74701a)", async () => {
     const w = await world();
     const id = await filed(w.macKey, ["document.update"]);
+    // The limit check proposes for anyone who is not deciding the request
+    // (agent.updateCapabilities is an admin-floor act).
     h.limitVerdict = "propose";
     const res = await as(OWNER).requests.allow({ id });
     expect(res).toMatchObject({
-      status: "proposed",
+      status: "applied",
       keyChanged: true,
-      pendingProposalId: LIMIT_PROPOSAL,
+      pendingProposalId: null,
     });
+    expect(res.request.status).toBe("allowed");
     expect(await livePerms(w.macKey)).toContain("document.update");
-    expect(res.request.status).toBe("open");
+    const [{ caps }] = (
+      await h.client!.query<{ caps: string[] }>(
+        `select agent_metadata->'capabilities' as caps from users where id = $1`,
+        [w.mac]
+      )
+    ).rows as [{ caps: string[] }];
+    // The retry: rung 1 reads the stored limit and no longer refuses it...
+    expect(
+      decideAgentPolicy({
+        subjectType: "document",
+        action: "update",
+        agentCapabilities: caps,
+      }).verdict
+    ).not.toBe("deny");
+    // ...and nothing beyond what the request named.
+    expect(
+      decideAgentPolicy({
+        subjectType: "document",
+        action: "delete",
+        agentCapabilities: caps,
+      }).verdict
+    ).toBe("deny");
+    // No second request is left open for the key.
+    expect(await openRequests(w.macKey)).toEqual([]);
+  });
+
+  it("a caller that is not approving a request still gets a proposal: the limit is not written", async () => {
+    const w = await world();
+    h.limitVerdict = "propose";
+    const widened = await widenAgentLimit({
+      agentUserId: w.mac,
+      permissions: ["document.update"],
+      actorId: OWNER,
+      regrantKeys: false,
+    });
+    expect(widened).toEqual({ status: "proposed", proposalId: LIMIT_PROPOSAL });
+    const [{ caps }] = (
+      await h.client!.query<{ caps: string[] }>(
+        `select agent_metadata->'capabilities' as caps from users where id = $1`,
+        [w.mac]
+      )
+    ).rows as [{ caps: string[] }];
+    expect(caps).toEqual(["entity.create"]);
   });
 
   it("a limit change the person may not make refuses the whole Allow: nothing written", async () => {
