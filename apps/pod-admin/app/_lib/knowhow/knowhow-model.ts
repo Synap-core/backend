@@ -16,19 +16,21 @@
  *     reads, which runs nothing. Code, declarative and builtin skills run:
  *     their home stays Tools.
  *
- * How a skill reaches an agent ("Always" / "When it fits") is read from what
- * the pod stores today: the skill's own `alwaysOn`, else the declaration of
- * the space it belongs to (`settings.onboarding.skills`, a `{ slug, mode,
- * when }` ref, `@synap-core/types/space-brief`). Nothing else is guessed.
+ * How a skill reaches an agent ("Every turn" / "When it fits") says only what
+ * the turn honours (`skillReach`): the skill's `metadata.autoLoad`, a seeded
+ * `system/*` row's `alwaysOn`, or its space declaring it `always`, each only
+ * while the skill is small enough to be sent. Nothing else is guessed.
  */
 
 import { isRuleSkill } from "@synap-core/types/skill-rule";
 import {
+  alwaysSkillOverBudget,
+  everyTurnSkillFits,
   isSpaceSkillMode,
   spaceSkillSlugCandidates,
   type SpaceBriefSkillRef,
 } from "@synap-core/types/space-brief";
-import { objectHrefFor, type NavAudience } from "../../../../lib/console-nav";
+import { objectHrefFor, type NavAudience } from "../../../lib/console-nav";
 
 /** The `skills.list` fields Know-how reads (structural). */
 export interface KnowhowSkillSource {
@@ -37,11 +39,12 @@ export interface KnowhowSkillSource {
   slug?: string | null;
   kind: string;
   description?: string | null;
+  body?: string | null;
   approved: boolean;
   /** `pod` (everyone's) · `user` (one person's) · `workspace` (one space's). */
   scope?: string | null;
   workspaceId?: string | null;
-  /** Injected into every agent turn, not loaded when it fits. */
+  /** A seeded `system/*` row's flag; the turn ignores it on any other. */
   alwaysOn?: boolean | null;
   /** The agent types it applies to; null = every agent. */
   agentTypes?: readonly string[] | null;
@@ -114,7 +117,9 @@ export function whereOptions(
 
 /** How a skill reaches an agent: on every turn, or when the work calls for it. */
 export interface SkillReach {
-  how: "always" | "fits";
+  how: "every-turn" | "fits";
+  /** Its space sends it every turn: that is set in the space, not on the skill. */
+  bySpace: boolean;
   /** The space's "when" line for it, verbatim (content), when one is declared. */
   when: string | null;
 }
@@ -144,20 +149,37 @@ export function refNamesSkill(refSlug: string, skillSlug: string): boolean {
   return spaceSkillSlugCandidates(refSlug).includes(skillSlug);
 }
 
+/** The skill's own delivery setting (`metadata.autoLoad`), as stored. */
+export function everyTurnSetting(metadata: unknown): boolean {
+  return (
+    !!metadata &&
+    typeof metadata === "object" &&
+    (metadata as { autoLoad?: unknown }).autoLoad === true
+  );
+}
+
 /**
- * How the skill reaches an agent. Its own `alwaysOn` wins ("Always" is then
- * its own setting); else the declaration of ITS space, when the space lists
- * it (`always` or `on-demand`, with its `when`); else "When it fits", the
- * pod's default for an instruction (loaded when the work calls for it).
+ * How the skill reaches an agent, saying only what the turn honours: "every
+ * turn" for its own setting (`metadata.autoLoad`) or a seeded `system/*`
+ * row's `alwaysOn` while it fits the block (`everyTurnSkillFits`), and for
+ * its space's `always` ref while it fits that budget. `alwaysOn` on any other
+ * row is ignored by the turn, so it is ignored here. One agent's turn can
+ * still squeeze a skill out; its page's "Reaches now" answers that.
  */
 export function skillReach(
   skill: Pick<
     KnowhowSkillSource,
-    "alwaysOn" | "slug" | "scope" | "workspaceId"
+    | "name"
+    | "description"
+    | "body"
+    | "alwaysOn"
+    | "metadata"
+    | "slug"
+    | "scope"
+    | "workspaceId"
   >,
   spaces: readonly KnowhowSpaceLike[]
 ): SkillReach {
-  if (skill.alwaysOn) return { how: "always", when: null };
   const slug = skill.slug?.trim();
   const own =
     scopeOf(skill) === "workspace" && skill.workspaceId
@@ -167,11 +189,14 @@ export function skillReach(
     slug && own
       ? declaredSkillRefs(own.settings).find((r) => refNamesSkill(r.slug, slug))
       : undefined;
-  if (!ref) return { how: "fits", when: null };
-  return {
-    how: ref.mode === "always" ? "always" : "fits",
-    when: ref.when ?? null,
-  };
+  const when = ref?.when ?? null;
+  const bySpace =
+    ref?.mode === "always" && alwaysSkillOverBudget(skill.body) === null;
+  const ownSetting =
+    everyTurnSetting(skill.metadata) ||
+    (skill.alwaysOn === true && Boolean(slug?.startsWith("system/")));
+  const everyTurn = bySpace || (ownSetting && everyTurnSkillFits(skill));
+  return { how: everyTurn ? "every-turn" : "fits", bySpace, when };
 }
 
 /** One row of Know-how › Skills. */
@@ -226,7 +251,7 @@ export function matchesKnowhowSearch(
   return words.every((w) => text.includes(w));
 }
 
-// ─── Rules (the rule half lives in `rules/_lib/rules-model.ts`) ─────────────
+// ─── Rules (the rule half lives in `rules-model.ts`) ─────────────
 
 /**
  * A rule's own facts from its row's `metadata.rule` (the rule loop's blob;
@@ -237,7 +262,7 @@ export interface RuleFacts {
   /** It exists with holes and cannot fire (`metadata.rule.draft === true`). */
   draft: boolean;
   /** When it stops applying unless renewed (ISO), or null. */
-  reviewBy: string | null;
+  until: string | null;
   /** The skill it joins (its fact half), or null. The JSONB copy of the edge. */
   factSkillId: string | null;
 }
@@ -248,15 +273,15 @@ export function ruleFactsOf(metadata: unknown): RuleFacts {
       ? (metadata as { rule?: unknown }).rule
       : undefined;
   if (!rule || typeof rule !== "object")
-    return { draft: false, reviewBy: null, factSkillId: null };
+    return { draft: false, until: null, factSkillId: null };
   const r = rule as Record<string, unknown>;
-  const reviewBy =
+  const until =
     typeof r.expiresAt === "string" && !Number.isNaN(Date.parse(r.expiresAt))
       ? r.expiresAt
       : null;
   return {
     draft: r.draft === true,
-    reviewBy,
+    until,
     factSkillId:
       typeof r.factSkillId === "string" && r.factSkillId ? r.factSkillId : null,
   };
@@ -295,11 +320,35 @@ export interface PersonalityPart {
 }
 
 /**
+ * The row a personality's ref names, as the turn resolves it (IS
+ * `resolveApprovedSkill`: slug, id or name, exact first, then any case), plus
+ * the space spelling of a slug. A rule written by the rule loop has no slug
+ * and is named by id.
+ */
+export function skillNamedBy<
+  T extends Pick<KnowhowSkillSource, "id" | "slug" | "name">,
+>(ref: string, skills: readonly T[]): T | undefined {
+  const wanted = ref.trim();
+  if (!wanted) return undefined;
+  const lowered = wanted.toLowerCase();
+  const candidates = spaceSkillSlugCandidates(wanted);
+  return (
+    skills.find(
+      (s) => s.slug === wanted || s.id === wanted || s.name === wanted
+    ) ??
+    skills.find(
+      (s) =>
+        s.slug?.toLowerCase() === lowered || s.name.toLowerCase() === lowered
+    ) ??
+    skills.find((s) => !!s.slug && candidates.includes(s.slug.trim()))
+  );
+}
+
+/**
  * What a personality carries, by kind: the skills it loads and the rules it
- * follows (both are skill slugs on the row; a rule is `isRuleSkill`), and
- * the slugs no row the reader can see answers (`unknown`: drawn as a count,
- * never dropped silently). A slug resolves the way a space ref does
- * (`spaceSkillSlugCandidates`).
+ * follows (both are refs on the row; a rule is `isRuleSkill`), and the refs no
+ * row the reader can see answers (`unknown`: drawn as a count, never dropped
+ * silently).
  */
 export function personalityParts(
   personality: Pick<PersonalityLike, "skills">,
@@ -311,10 +360,7 @@ export function personalityParts(
     unknown: [] as string[],
   };
   for (const ref of personality.skills) {
-    const candidates = spaceSkillSlugCandidates(ref.trim());
-    const row = skills.find(
-      (s) => !!s.slug && candidates.includes(s.slug.trim())
-    );
+    const row = skillNamedBy(ref, skills);
     if (!row) {
       out.unknown.push(ref);
       continue;
@@ -325,15 +371,13 @@ export function personalityParts(
   return out;
 }
 
-/** The personalities that load this skill (by its slug). */
+/** The personalities that load this skill. */
 export function personalitiesLoading<T extends Pick<PersonalityLike, "skills">>(
   personalities: readonly T[],
-  skillSlug: string | null
+  skill: Pick<KnowhowSkillSource, "id" | "slug" | "name">
 ): T[] {
-  const slug = skillSlug?.trim();
-  if (!slug) return [];
   return personalities.filter((p) =>
-    p.skills.some((ref) => refNamesSkill(ref.trim(), slug))
+    p.skills.some((ref) => skillNamedBy(ref, [skill]) !== undefined)
   );
 }
 

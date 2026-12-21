@@ -11,7 +11,7 @@
  *     runs unchanged.
  */
 
-import { scopeOf, type WhereScope } from "./knowhow-model";
+import { scopeOf, type WhereScope } from "../../../_lib/knowhow/knowhow-model";
 
 /** The row fields an edit reads (`skills.get`'s skill, structural). */
 export interface EditableRow {
@@ -20,6 +20,11 @@ export interface EditableRow {
   body?: string | null;
   scope?: string | null;
   workspaceId: string | null;
+  slug?: string | null;
+  description?: string | null;
+  /** Holds the delivery setting (`autoLoad`) and a prose rule's strength. */
+  metadata?: unknown;
+  alwaysOn?: boolean | null;
   /** The agent types a skill is limited to; null or empty = every agent. */
   agentTypes?: string[] | null;
 }

@@ -6,20 +6,20 @@
  * `/open/skill/<id>` receiver draw). Never a second page: these are its
  * facts and sections, read and drawn here so the body stays one file.
  *
- * A SKILL (instruction): where it applies, how it reaches an agent ("Always"
+ * A SKILL (instruction): where it applies, how it reaches an agent ("Every turn"
  * / "When it fits", with its space's "when"), which agents when it is
  * limited to some (the default, every agent, draws nothing), then the rules
  * that join it and the personalities that load it (each omitted when none).
  *
- * A RULE: where it applies and its review date; then the skill it joins (a
+ * A RULE: where it applies, its strength and the date it stops; then the skill it joins (a
  * door, marked Off when that skill is off) and the automations it runs
  * (doors to Engine), read from the pod's edges (`skills.getRule`: the
  * `documents` and `activates` links). Both of today's forms draw here: a
  * plain-words rule (prose: its words are its body, nothing linked) shows its
  * words alone; an agent-written one (the rule loop) adds what it joins and
- * runs, and why a draft cannot run. Its strength (Guidance / Must, an
- * admin's switch) and, for a Must, the door to make it an exception; a rule
- * whose skill is off says so first, with "Read and turn on".
+ * runs, and why a draft cannot run. For a Must, the door to have the pod
+ * enforce it; a rule that ended says so first, with Renew; one whose skill is
+ * off, with "Read and turn on".
  *
  * Doors follow the viewer (`useConsoleRole`; `member` outside the console):
  * a member's skill and rule open the receiver, an automation its receiver,
@@ -30,25 +30,20 @@ import { Button } from "@heroui/react";
 import { ChevronRight, Zap } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
-import type { RuleStrength } from "@synap-core/types/skill-rule";
+import type { ReactNode } from "react";
+import { readRuleStrength } from "@synap-core/types/skill-rule";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { agentHref, navHref, objectHrefFor } from "../../../../lib/console-nav";
-import {
-  formatDate,
-  formatRelative,
-  readableError,
-} from "../../../../lib/format";
+import { formatDate, formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import type { Fact } from "../../../_lib/object/facts-grid";
 import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { ResourceRow } from "../../components/resource-row";
-import { SegmentedChoice } from "../../components/segmented-choice";
 import { StatusPill } from "../../components/status-pill";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
-import { KNOWHOW_CATALOGS, knowhowT } from "./copy";
+import { KNOWHOW_CATALOGS, knowhowT } from "../../../_lib/knowhow/copy";
 import {
   knowhowHref,
   livePersonalities,
@@ -62,19 +57,21 @@ import {
   whereLabel,
   type KnowhowSkillSource,
   type KnowhowSpaceLike,
-} from "./knowhow-model";
+} from "../../../_lib/knowhow/knowhow-model";
 import { ChangeDoor } from "./edit-form";
 import {
   OffBanner,
   PersonalityLine,
   RuleLine,
   SkillIcon,
-} from "./knowhow-parts";
+} from "../../../_lib/knowhow/knowhow-parts";
+import { RenewRuleButton } from "../../../_lib/knowhow/renew-rule";
 import {
   approvedByIdOf,
+  ruleIsEnded,
   ruleSkillIsOff,
   rulesOf,
-} from "../rules/_lib/rules-model";
+} from "../../../_lib/knowhow/rules-model";
 
 /** The skill fields a Know-how page reads (`skills.get`'s row, structural). */
 export type KnowhowObjectSkill = KnowhowSkillSource & {
@@ -117,6 +114,8 @@ export interface FactDoors {
   where?: FactDoor;
   reaches?: FactDoor;
   agents?: FactDoor;
+  strength?: FactDoor;
+  until?: FactDoor;
 }
 
 function withDoor(value: string, door: FactDoor | undefined): ReactNode {
@@ -156,7 +155,7 @@ export function skillFacts(
       label: t("fact.reaches"),
       value: withDoor(
         [
-          reach.how === "always" ? t("reach.always") : t("reach.fits"),
+          reach.how === "every-turn" ? t("reach.always") : t("reach.fits"),
           reach.when,
         ]
           .filter(Boolean)
@@ -177,7 +176,7 @@ export function skillFacts(
   ];
 }
 
-/** A rule's facts: Where, Review by (only when set), Added. */
+/** A rule's facts: Where, Strength, Until (only when set), Added. */
 export function ruleFacts(
   skill: KnowhowObjectSkill,
   spaces: readonly KnowhowSpaceLike[],
@@ -185,11 +184,25 @@ export function ruleFacts(
   doors?: FactDoors
 ): Fact[] {
   const t = knowhowT();
-  const { reviewBy } = ruleFactsOf(skill.metadata);
+  const { until } = ruleFactsOf(skill.metadata);
   return [
     whereFact(skill, spaces, doors),
-    ...(reviewBy
-      ? [{ label: t("fact.reviewBy"), value: formatDate(reviewBy) }]
+    {
+      label: t("fact.strength"),
+      value: withDoor(
+        readRuleStrength(skill.metadata) === "must"
+          ? t("strength.must")
+          : t("strength.guidance"),
+        doors?.strength
+      ),
+    },
+    ...(until
+      ? [
+          {
+            label: t("fact.until"),
+            value: withDoor(formatDate(until), doors?.until),
+          },
+        ]
       : []),
     added(skill, addedLabel),
   ];
@@ -235,16 +248,11 @@ function ReadFailed({
  * Each section is omitted when it holds nothing (OMIT: nothing to fill here),
  * and says so with Retry when its read failed.
  */
-export function SkillRail({
-  skillId,
-  slug,
-}: {
-  skillId: string;
-  slug: string | null;
-}) {
+export function SkillRail({ skill }: { skill: KnowhowObjectSkill }) {
+  const skillId = skill.id;
   const t = useT(KNOWHOW_CATALOGS);
   const role = useConsoleRole();
-  const skills = useAllSkills();
+  const skills = useAllSkills({ includeExpired: true });
   const personalities = trpc.personalities.list.useQuery(undefined, {
     staleTime: 30_000,
     retry: false,
@@ -257,7 +265,7 @@ export function SkillRail({
   const rules = rulesUsingSkill(rulesOf(all), skillId);
   const approvedById = approvedByIdOf(all);
   const loading = livePersonalities(
-    personalitiesLoading(personalities.data?.personalities ?? [], slug)
+    personalitiesLoading(personalities.data?.personalities ?? [], skill)
   );
   const spaceName = (id: string) =>
     (spaces.data ?? []).find((s) => s.id === id)?.name;
@@ -268,7 +276,18 @@ export function SkillRail({
   };
 
   // What drives the work first: who it reaches now, then what uses it.
-  const parts: ReactNode[] = [<ReachesNow key="reaches" skillId={skillId} />];
+  const parts: ReactNode[] = [
+    <ReachesNow
+      key="reaches"
+      skillId={skillId}
+      // The "Reaches an agent" fact says this once already.
+      said={
+        skillReach(skill, spaces.data ?? []).how === "every-turn"
+          ? "always"
+          : "when-it-fits"
+      }
+    />,
+  ];
   if (skills.isError) {
     parts.push(
       <RailSection key="rules" title={t("skill.rules")}>
@@ -286,6 +305,7 @@ export function SkillRail({
               where={whereLabel(whereKeyOf(rule), spaceName, words)}
               href={knowhowHref(role, "rule", rule.id)}
               skillOff={ruleSkillIsOff(rule, approvedById)}
+              renewable={role === "admin"}
             />
           ))}
         </div>
@@ -398,7 +418,8 @@ export function RuleBody({
     return read?.data?.name ?? "…";
   };
   const factOff = fact.data ? !fact.data.skill.approved : false;
-  const strength = rule.data?.rule.strength ?? null;
+  const strength = readRuleStrength(skill.metadata);
+  const ended = ruleIsEnded(facts);
   // Exceptions' Add form, opened at once with this rule named as its reason
   // and its space preset (lane W3's address: `addFromAddress`).
   const exceptionHref = navHref("approvals", {
@@ -409,6 +430,23 @@ export function RuleBody({
 
   return (
     <div className="flex flex-col gap-4">
+      {ended && facts.until && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-3 rounded-lg bg-status-stale/[0.08] px-3 py-2.5 ring-1 ring-inset ring-status-stale/30"
+        >
+          <p className="min-w-0 flex-1 text-[13px] text-foreground">
+            {t("rule.ended", { date: formatDate(facts.until) })}
+          </p>
+          {role === "admin" && (
+            <RenewRuleButton
+              ruleId={skill.id}
+              workspaceId={skill.workspaceId}
+              primary
+            />
+          )}
+        </div>
+      )}
       {/* The cause first: a rule whose skill is off still reaches agents
           (its own words are pushed), but what it links does not. */}
       {factSkillId && factOff && (
@@ -418,17 +456,7 @@ export function RuleBody({
             name: fact.data?.skill.name ?? "",
           })}
           href={role === "admin" ? turnOnHref(role, factSkillId) : null}
-          primary
-        />
-      )}
-      {rule.data && strength && (
-        <StrengthRow
-          ruleId={skill.id}
-          strength={strength}
-          rule={rule.data.rule.rule}
-          automationIds={live.map((b) => b.automationId)}
-          editable={role === "admin"}
-          onChanged={() => void rule.refetch()}
+          primary={!ended}
         />
       )}
       {strength === "must" && role === "admin" && (
@@ -445,7 +473,7 @@ export function RuleBody({
             variant="flat"
             radius="md"
           >
-            {t("rule.turnIntoException")}
+            {t("rule.enforce")}
           </Button>
         </div>
       )}
@@ -518,94 +546,6 @@ export function RuleBody({
   );
 }
 
-/**
- * A rule's strength (backend#1847): Guidance (the default) or Must. An admin
- * switches it through `skills.updateRule`, sending the rule back as the pod
- * read it (words, where, draft, what it joins and runs) with only the
- * strength changed: the door keeps everything it is sent, and a prose rule
- * takes exactly that strength-only edit. Anyone else reads the word.
- */
-function StrengthRow({
-  ruleId,
-  strength,
-  rule,
-  automationIds,
-  editable,
-  onChanged,
-}: {
-  ruleId: string;
-  strength: RuleStrength;
-  rule: {
-    intent: string;
-    scope: {
-      kind: "pod" | "workspace" | "user";
-      workspaceId?: string;
-      projectId?: string;
-    };
-    draft?: boolean;
-    factSkillId?: string;
-  };
-  automationIds: readonly string[];
-  editable: boolean;
-  onChanged: () => void;
-}) {
-  const t = useT(KNOWHOW_CATALOGS);
-  const utils = trpc.useUtils();
-  const [note, setNote] = useState<string | null>(null);
-  const update = trpc.skills.updateRule.useMutation({
-    onSuccess: async (result) => {
-      if (result.status === "updated") {
-        setNote(null);
-        onChanged();
-        await utils.skills.list.invalidate();
-      } else if (result.status === "proposed") setNote(t("strength.proposed"));
-      else setNote(result.reason || t("strength.failed"));
-    },
-    onError: (err) =>
-      setNote(readableError(err.message) ?? t("strength.failed")),
-  });
-  const choose = (next: RuleStrength) => {
-    if (next === strength || update.isPending) return;
-    update.mutate({
-      id: ruleId,
-      intent: rule.intent,
-      scope: rule.scope,
-      draft: rule.draft === true,
-      ...(rule.factSkillId ? { factSkillId: rule.factSkillId } : {}),
-      automationIds: [...automationIds],
-      strength: next,
-    });
-  };
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-[11.5px] text-foreground/65">
-        {t("fact.strength")}
-      </span>
-      {editable ? (
-        <SegmentedChoice
-          radio
-          ariaLabel={t("fact.strength")}
-          active={strength}
-          onSelect={choose}
-          options={[
-            { key: "guidance", label: t("strength.guidance") },
-            { key: "must", label: t("strength.must") },
-          ]}
-        />
-      ) : (
-        <span className="text-[13px] text-foreground">
-          {strength === "must" ? t("strength.must") : t("strength.guidance")}
-        </span>
-      )}
-      {note && (
-        <p role="status" className="text-[12px] text-foreground/65">
-          {note}
-        </p>
-      )}
-    </div>
-  );
-}
-
 /** One agent on Reaches now, as `knowhow.reachesNow` answers it. */
 export interface ReachAgentLike {
   agentUserId: string;
@@ -670,7 +610,14 @@ const NOT_REACHED_LABEL = {
  * page says so beside the skill, never here. A failed read says so with
  * Retry; an agent the read could not see is counted apart.
  */
-export function ReachesNow({ skillId }: { skillId: string }) {
+export function ReachesNow({
+  skillId,
+  said,
+}: {
+  skillId: string;
+  /** How the page already says it reaches: not said a second time here. */
+  said?: "always" | "when-it-fits";
+}) {
   const t = useT(KNOWHOW_CATALOGS);
   const role = useConsoleRole();
   const router = useRouter();
@@ -714,7 +661,7 @@ export function ReachesNow({ skillId }: { skillId: string }) {
       <RailSection
         title={`${t("reaches.title")} · ${t("reaches.count", { n: reached.length })}`}
       >
-        {usual && (
+        {usual && usual !== said && (
           <p className="text-[12px] text-foreground/65">{reachWord(usual)}</p>
         )}
         {reached.length === 0 ? (

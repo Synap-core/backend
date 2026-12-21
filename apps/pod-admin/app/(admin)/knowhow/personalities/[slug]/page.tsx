@@ -10,20 +10,23 @@
  *
  * Read: `personalities.get({ slug })` (the pod-wide one or the reader's own,
  * theirs first); the skills it names resolve against every skill the reader
- * can see (`useAllSkills`); space names from `workspaces.list`. Read-only
- * today. Who holds it and which playbook steps name it: `personalities.usedBy`
- * (lane W5a, backend#1848), in the rail. Editing it here is a later slice.
+ * can see (`useAllSkills`); space names from `workspaces.list`. Who holds it
+ * and which playbook steps name it: `personalities.usedBy` (lane W5a,
+ * backend#1848), in the rail. Edit and Archive for whoever may write it
+ * (`mine`: their own, or a pod admin on everyone's).
  */
 
-import { Lock, ChevronRight, Workflow } from "lucide-react";
+import { Button } from "@heroui/react";
+import { Lock, ChevronRight, Pencil, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   resolveObjectNoun,
   resolveToolLabel,
 } from "@synap-core/types/vocabulary";
 import { agentHref, navHref, navLabel } from "../../../../../lib/console-nav";
+import { readableError } from "../../../../../lib/format";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../../lib/open-in";
 import { trpc } from "../../../../../lib/trpc";
@@ -33,18 +36,20 @@ import { FactsGrid, type Fact } from "../../../../_lib/object/facts-grid";
 import { loadFailure } from "../../../../_lib/object/load-failure";
 import { AgentMark } from "../../../../_lib/object/provenance-chips";
 import { consoleFrame } from "../../../../_lib/object/views/object-frame";
+import { ConfirmModal } from "../../../components/confirm-modal";
 import {
   ResourceRow,
   ResourceRowError,
 } from "../../../components/resource-row";
+import { PersonalityForm } from "../../_lib/personality-form";
 import { useAllSkills } from "../../../tools/_lib/use-all-skills";
-import { KNOWHOW_CATALOGS } from "../../_lib/copy";
+import { KNOWHOW_CATALOGS } from "../../../../_lib/knowhow/copy";
 import {
   knowhowHref,
   personalityParts,
   type KnowhowSkillSource,
   type PersonalityPart,
-} from "../../_lib/knowhow-model";
+} from "../../../../_lib/knowhow/knowhow-model";
 
 const FRAME = consoleFrame({
   label: navLabel("personalities"),
@@ -68,7 +73,19 @@ export default function PersonalityPage() {
   const { slug: raw } = useParams<{ slug: string }>();
   const slug = decodeURIComponent(raw);
   const query = trpc.personalities.get.useQuery({ slug }, { retry: false });
-  const skills = useAllSkills();
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const [dialog, setDialog] = useState<"edit" | "archive" | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const archive = trpc.personalities.archive.useMutation({
+    onSuccess: async () => {
+      await utils.personalities.list.invalidate();
+      router.push(navHref("personalities"));
+    },
+    onError: (err) =>
+      setRefusal(readableError(err.message) ?? t("personality.archiveFailed")),
+  });
+  const skills = useAllSkills({ includeExpired: true });
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
@@ -204,7 +221,7 @@ export default function PersonalityPage() {
       : []),
   ];
 
-  return FRAME.object({
+  const page = FRAME.object({
     header: {
       kind: "personality",
       // Only me is the exception: a pod-wide one says its noun alone.
@@ -216,6 +233,34 @@ export default function PersonalityPage() {
       title: p.name,
       summary: p.description ?? undefined,
       breadcrumb: FRAME.breadcrumb?.(p.name),
+      ...(p.mine
+        ? {
+            secondaryActions: (
+              <>
+                <Button
+                  size="sm"
+                  radius="md"
+                  variant="flat"
+                  startContent={<Pencil className="h-3.5 w-3.5" aria-hidden />}
+                  onPress={() => setDialog("edit")}
+                >
+                  {t("edit.edit")}
+                </Button>
+                <Button
+                  size="sm"
+                  radius="md"
+                  variant="light"
+                  onPress={() => {
+                    setRefusal(null);
+                    setDialog("archive");
+                  }}
+                >
+                  {t("personality.archive")}
+                </Button>
+              </>
+            ),
+          }
+        : {}),
     },
     // Its words lead, then what it carries (the approved order): the facts
     // are drawn in the body, after the words, not above them.
@@ -271,6 +316,26 @@ export default function PersonalityPage() {
     ),
     advanced: { ids: [{ label: t("id.loadsBy"), value: p.slug }], raw: p },
   });
+  return (
+    <>
+      {page}
+      {dialog === "edit" && (
+        <PersonalityForm personality={p} onClose={() => setDialog(null)} />
+      )}
+      <ConfirmModal
+        isOpen={dialog === "archive"}
+        onClose={() => setDialog(null)}
+        onConfirm={() => archive.mutate({ slug: p.slug, scope: p.scope })}
+        title={t("personality.archiveTitle", { name: p.name })}
+        consequence={t("personality.archiveWhy")}
+        confirmLabel={t("personality.archive")}
+        confirmColor="warning"
+        isPending={archive.isPending}
+      >
+        {refusal && <p className="text-[12.5px] text-status-down">{refusal}</p>}
+      </ConfirmModal>
+    </>
+  );
 }
 
 /**
