@@ -493,6 +493,12 @@ function GuidedInstall({
         >
           <Provenance pkg={pkg} />
           <InstalledState slug={target.slug} />
+          {/* On the pod is not on a computer: a tool that runs on one keeps
+              its place card here, so a pod-side add is never the end of it
+              (founder, 21 Dec 2026: the Mac install was never offered). */}
+          {pkg.runsOn?.includes("computer") && (
+            <InstallOnComputer capabilityKey={target.slug} />
+          )}
           <div className="flex flex-wrap items-center gap-3">
             {(pkg.objectKind === "capability" ||
               pkg.objectKind === "skill") && (
