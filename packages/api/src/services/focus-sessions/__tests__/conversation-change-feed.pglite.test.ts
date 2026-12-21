@@ -546,6 +546,7 @@ describe("the conversation change feed", () => {
       // A fact posted without a verdict (the producer computed none): null,
       // never a guessed "green" (finding 1bff8284).
       requiredChecks: null,
+      early: null,
     });
     expect(res.events![1]!.checks).toMatchObject({
       job: "dev-feed-h",

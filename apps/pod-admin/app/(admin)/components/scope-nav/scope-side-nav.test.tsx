@@ -273,8 +273,11 @@ describe("the scope's sidebar, by state", () => {
         `<a [^>]*href="/projects/${PR}/goals"[^>]*>${en["scope.group.goals"]}</a>`
       )
     );
-    // Each goal still opens its own page.
-    expect(html).toContain('href="/open/track/g1"');
+    // Each goal opens inside the project, each space as the project's part
+    // of it (21 Dec 2026).
+    expect(html).toContain(`href="/projects/${PR}/goals/g1"`);
+    expect(html).toContain(`href="/projects/${PR}/spaces/${WS}"`);
+    expect(html).not.toContain('href="/open/track/g1"');
     expect(html).toMatch(
       new RegExp(`<p class="[^"]*">${en["scope.group.spaces"]}</p>`)
     );

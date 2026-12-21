@@ -91,7 +91,7 @@ export async function runCalBackfill(): Promise<RunCalBackfillResult> {
       connectorKey: "cal_com",
       connectorName: "Cal.com",
       reconnectHint:
-        "Re-enter the Cal.com API key for the `cal_com` connector (Settings → Connectors).",
+        "Re-enter the Cal.com API key for the `cal_com` connector (Sources › Add a source).",
       userId: owner,
       workspaceId,
       watermarkToolId: calTool.id,

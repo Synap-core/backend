@@ -36,6 +36,23 @@
  * with none carries none. A path is always on the host (`/members`): never an
  * address of another site.
  *
+ * DICTATION (frame contract 52, by the repo's comment numbering: the highest
+ * before it is 51, there is no single constant; founder, Dec 2026: a mic in
+ * the ⌘K cell). The cell runs in a sandboxed iframe that cannot record audio,
+ * so the HOST owns the microphone and the pod's one transcription door:
+ *
+ *   host → frame  `synap:command-bar` `dictation`  "available" | "unavailable"
+ *   frame → host  `synap:command-bar:dictate`      { action: start|stop|cancel }
+ *   host → frame  `synap:command-bar:dictated`     { state, text?, reason? }
+ *
+ * `dictation` on a show says whether the host can take a dictate request;
+ * ABSENT (an older host) means the cell draws no mic. The host answers a
+ * `start` with `listening`, then (after `stop`) `transcribing`, then `idle`
+ * with `text` (the words to ADD at the cursor), or `error` with a short
+ * `reason` code (`denied`, `unavailable`, `failed`; the cell draws its own
+ * words). The host stops the recording when the bar is hidden or dismissed.
+ * Audio never leaves the host: only the transcript crosses to the cell.
+ *
  * The frame asks to be closed with `dismiss` (Escape, or after a pick). It
  * opens a thing with `synap:navigate` (the host closes the bar after it),
  * and writes through `synap:mutate` (the existing write ops: an agent's or a
@@ -51,10 +68,19 @@ export const FRAME_COMMAND_BAR_TYPE = "synap:command-bar" as const;
 export const FRAME_COMMAND_BAR_DISMISS_TYPE =
   "synap:command-bar:dismiss" as const;
 
+/** Frame → host: start, stop or cancel the host's dictation (frame contract 52). */
+export const FRAME_COMMAND_BAR_DICTATE_TYPE =
+  "synap:command-bar:dictate" as const;
+/** Host → frame: where the dictation is (frame contract 52). */
+export const FRAME_COMMAND_BAR_DICTATED_TYPE =
+  "synap:command-bar:dictated" as const;
+
 /** The command bar's messages, in the frame contract's shape. */
 export const FRAME_COMMAND_BAR_MESSAGE_TYPES = [
   FRAME_COMMAND_BAR_TYPE,
   FRAME_COMMAND_BAR_DISMISS_TYPE,
+  FRAME_COMMAND_BAR_DICTATE_TYPE,
+  FRAME_COMMAND_BAR_DICTATED_TYPE,
 ] as const;
 
 /** The page the person is on when the bar opens. */
@@ -116,6 +142,40 @@ export const COMMAND_BAR_PAGE_LIMITS = {
   keywords: 12,
 } as const;
 
+/** Most characters of dictated words one `dictated` carries. */
+export const COMMAND_BAR_DICTATED_MAX = 2000;
+
+/** What the frame may ask of the host's dictation. */
+export const COMMAND_BAR_DICTATE_ACTIONS = ["start", "stop", "cancel"] as const;
+export type CommandBarDictateAction =
+  (typeof COMMAND_BAR_DICTATE_ACTIONS)[number];
+
+/** Whether the host can take a dictate request (absent: an older host, no mic). */
+export const COMMAND_BAR_DICTATION_STATES = [
+  "available",
+  "unavailable",
+] as const;
+export type CommandBarDictation = (typeof COMMAND_BAR_DICTATION_STATES)[number];
+
+/** Where the host's dictation is, as the cell is told. */
+export const COMMAND_BAR_DICTATED_STATES = [
+  "idle",
+  "listening",
+  "transcribing",
+  "error",
+] as const;
+export type CommandBarDictatedState =
+  (typeof COMMAND_BAR_DICTATED_STATES)[number];
+
+/** Short reason codes of an `error` (the cell draws its own words). */
+export const COMMAND_BAR_DICTATED_REASONS = [
+  "denied",
+  "unavailable",
+  "failed",
+] as const;
+export type CommandBarDictatedReason =
+  (typeof COMMAND_BAR_DICTATED_REASONS)[number];
+
 /** Host → frame. */
 export interface FrameCommandBarMessage {
   type: typeof FRAME_COMMAND_BAR_TYPE;
@@ -125,6 +185,8 @@ export interface FrameCommandBarMessage {
   query?: string;
   /** The host's own pages the viewer may open (frame contract 41); only on a show, never empty. */
   pages?: CommandBarPage[];
+  /** Whether the host takes a dictate request (frame contract 52); absent: show no mic. */
+  dictation?: CommandBarDictation;
 }
 
 /** The fields of the show / hide message, in their order (part of the contract's shape from 38). */
@@ -133,11 +195,26 @@ export const COMMAND_BAR_MESSAGE_FIELDS = [
   "context",
   "query",
   "pages",
+  "dictation",
 ] as const satisfies readonly Exclude<keyof FrameCommandBarMessage, "type">[];
 
 /** Frame → host. */
 export interface FrameCommandBarDismissMessage {
   type: typeof FRAME_COMMAND_BAR_DISMISS_TYPE;
+}
+
+/** Frame → host. */
+export interface FrameCommandBarDictateMessage {
+  type: typeof FRAME_COMMAND_BAR_DICTATE_TYPE;
+  action: CommandBarDictateAction;
+}
+
+/** Host → frame. `text` only with `idle` (the words to add); `reason` only with `error`. */
+export interface FrameCommandBarDictatedMessage {
+  type: typeof FRAME_COMMAND_BAR_DICTATED_TYPE;
+  state: CommandBarDictatedState;
+  text?: string;
+  reason?: CommandBarDictatedReason;
 }
 
 const ID_MAX = 200;
@@ -228,7 +305,8 @@ export function commandBarMessage(
   open: boolean,
   context: CommandBarContext,
   query?: string,
-  pages?: readonly CommandBarPage[]
+  pages?: readonly CommandBarPage[],
+  dictation?: CommandBarDictation
 ): FrameCommandBarMessage {
   const words =
     open && typeof query === "string" && query.length > 0
@@ -247,6 +325,9 @@ export function commandBarMessage(
     context: contextOf(context),
     ...(words ? { query: words } : {}),
     ...(hostPages.length > 0 ? { pages: hostPages } : {}),
+    ...(open && (dictation === "available" || dictation === "unavailable")
+      ? { dictation }
+      : {}),
   };
 }
 
@@ -280,11 +361,18 @@ export function parseCommandBarMessage(
       !m.pages.every((p) => pageOf(p) !== null))
   )
     return null;
+  if (
+    m.dictation !== undefined &&
+    m.dictation !== "available" &&
+    m.dictation !== "unavailable"
+  )
+    return null;
   return commandBarMessage(
     m.open,
     contextOf(context as Partial<CommandBarContext>),
     m.query as string | undefined,
-    m.pages as CommandBarPage[] | undefined
+    m.pages as CommandBarPage[] | undefined,
+    m.dictation as CommandBarDictation | undefined
   );
 }
 
@@ -306,4 +394,70 @@ export function isCommandBarDismiss(data: unknown): boolean {
     !Array.isArray(data) &&
     (data as Record<string, unknown>).type === FRAME_COMMAND_BAR_DISMISS_TYPE
   );
+}
+
+/**
+ * A frame's dictate request, or null: exactly the type and one known
+ * `action`. A frame is stored code the host does not trust; anything else
+ * (an unknown action included) is dropped.
+ */
+export function parseCommandBarDictate(
+  data: unknown
+): FrameCommandBarDictateMessage | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const m = data as Record<string, unknown>;
+  if (m.type !== FRAME_COMMAND_BAR_DICTATE_TYPE) return null;
+  const action = COMMAND_BAR_DICTATE_ACTIONS.find((a) => a === m.action);
+  return action ? { type: FRAME_COMMAND_BAR_DICTATE_TYPE, action } : null;
+}
+
+/**
+ * The message the host posts for the dictation's state. `text` is kept only
+ * with `idle` and non-empty, cut at `COMMAND_BAR_DICTATED_MAX`; `reason` only
+ * with `error`.
+ */
+export function commandBarDictatedMessage(
+  state: CommandBarDictatedState,
+  extra: { text?: string; reason?: CommandBarDictatedReason } = {}
+): FrameCommandBarDictatedMessage {
+  const text =
+    state === "idle" && typeof extra.text === "string" && extra.text.length > 0
+      ? extra.text.slice(0, COMMAND_BAR_DICTATED_MAX)
+      : null;
+  const reason = state === "error" ? extra.reason : undefined;
+  return {
+    type: FRAME_COMMAND_BAR_DICTATED_TYPE,
+    state,
+    ...(text ? { text } : {}),
+    ...(reason ? { reason } : {}),
+  };
+}
+
+/**
+ * A host's `dictated` message as the frame reads it, or null when it is not
+ * one: the exact type, a known `state`; `text` (idle only) a non-empty string
+ * within `COMMAND_BAR_DICTATED_MAX`; `reason` (error only) a known code.
+ */
+export function parseCommandBarDictated(
+  data: unknown
+): FrameCommandBarDictatedMessage | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const m = data as Record<string, unknown>;
+  if (m.type !== FRAME_COMMAND_BAR_DICTATED_TYPE) return null;
+  const state = COMMAND_BAR_DICTATED_STATES.find((s) => s === m.state);
+  if (!state) return null;
+  if (
+    m.text !== undefined &&
+    (state !== "idle" ||
+      typeof m.text !== "string" ||
+      m.text.length === 0 ||
+      m.text.length > COMMAND_BAR_DICTATED_MAX)
+  )
+    return null;
+  const reason = COMMAND_BAR_DICTATED_REASONS.find((r) => r === m.reason);
+  if (m.reason !== undefined && (state !== "error" || !reason)) return null;
+  return commandBarDictatedMessage(state, {
+    text: m.text as string | undefined,
+    reason,
+  });
 }

@@ -451,6 +451,7 @@ async function readAutomations(
       name: automations.name,
       role: playbookAutomations.role,
       triggerType: automations.triggerType,
+      triggerConfig: automations.triggerConfig,
       status: automations.status,
       sortOrder: playbookAutomations.sortOrder,
       nextRunAt: automations.nextRunAt,
@@ -474,6 +475,8 @@ async function readAutomations(
       name: r.name,
       role: r.role ?? "member",
       triggerType: r.triggerType,
+      triggerConfig:
+        (r.triggerConfig as Record<string, unknown> | null) ?? null,
       status: r.status,
       sortOrder: r.sortOrder ?? null,
       nextRunAt: r.nextRunAt ? new Date(r.nextRunAt).toISOString() : null,

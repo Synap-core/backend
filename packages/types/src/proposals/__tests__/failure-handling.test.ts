@@ -251,3 +251,37 @@ describe("a missing connection: it waits for the person to connect (A6)", () => 
     ).toEqual({ owner: "person", why: "not_fixable" });
   });
 });
+
+describe("a hand-back to an AI whose session ended returns to the person", () => {
+  const data = {
+    failure: {
+      errorClass: "conflict",
+      handling: failureHandlingStamp({
+        owner: "ai",
+        why: "returned",
+        at: "2026-12-18T10:00:00.000Z",
+        errorId: "e1",
+        errorClass: "conflict",
+        priorReturns: {},
+      }),
+    },
+  };
+  const held = (sessionStatus?: string | null) =>
+    isFailureHeldOffPerson({ status: "approval_failed", data, sessionStatus });
+
+  it.each(["closed", "cancelled", "failed"])(
+    "session %s: the person's",
+    (s) => {
+      expect(held(s)).toBe(false);
+    }
+  );
+  it.each(["active", "paused", "stale", null, undefined])(
+    "session %s (or unread): still the AI's",
+    (s) => {
+      expect(held(s)).toBe(true);
+    }
+  );
+  it("never rewrites the stamp", () => {
+    expect(readFailureHandling(data)?.owner).toBe("ai");
+  });
+});

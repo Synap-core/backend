@@ -4,7 +4,7 @@
  *
  * Shared by the pod (the sync that reads a source, the install door that
  * enforces its trust level, the `marketplace.sources.*` admin doors) and the
- * console (the Sources tab, the Catalog's source filter, the detail page), so
+ * console (the Catalogs tab, the Catalog's source filter, the detail page), so
  * a trust rule cannot mean one thing on the server and another on screen.
  *
  * Pure: zod + data, no I/O, no crypto (signature checks live with the sync in

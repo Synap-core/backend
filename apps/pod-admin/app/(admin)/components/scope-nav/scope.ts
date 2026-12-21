@@ -30,6 +30,7 @@ import {
   type NavSectionView,
 } from "../../../../lib/console-nav";
 import { blocksLandingHref } from "../../display/_lib/display-tabs";
+import { projectGoalHref, projectSpaceHref } from "../../../_lib/lens/hrefs";
 import { spaceTabShown } from "../../workspaces/[id]/_lib/space-tabs";
 
 export const SCOPE_PARAM = "scope";
@@ -176,11 +177,20 @@ export function scopeHref(
     case "section":
       return sectionHref(scope, target.section);
     case "goal":
-      return `/open/track/${enc(target.id)}`;
+      // Inside a project a goal opens in the project (design note 94361622
+      // §6); a space has no goals of its own, its row keeps the outside page.
+      return scope.kind === "project"
+        ? projectGoalHref(scope.id, target.id)
+        : `/open/track/${enc(target.id)}`;
     case "chat":
       return `/open/channel/${enc(target.id)}`;
     case "space":
-      return `/workspaces/${enc(target.id)}`;
+      // A space opened from a project stays in the project (founder, 21 Dec
+      // 2026): the project's part of that space. A plain /workspaces/<id>
+      // stays the whole space.
+      return scope.kind === "project"
+        ? projectSpaceHref(scope.id, target.id)
+        : `/workspaces/${enc(target.id)}`;
   }
 }
 
