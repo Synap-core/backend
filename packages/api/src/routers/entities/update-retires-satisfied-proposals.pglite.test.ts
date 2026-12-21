@@ -86,71 +86,21 @@ vi.mock("../../utils/property-relation-sync.js", async (importOriginal) => ({
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { SQL } from "drizzle-orm";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
   entities,
-  relations,
-  entityFacets,
-  links,
   proposals,
   workspaces,
   workspaceMembers,
-  apiKeys,
-  projectMembers,
-  podMembers,
-  users,
-  eventOutbox,
-  lifecycleTransitionOutbox,
   type db as DatabaseHandle,
 } from "@synap/database";
 
 const USER = "user-1";
 type Database = typeof DatabaseHandle;
 
-/** CREATE TABLE from the drizzle definition — columns, types and literal defaults. */
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const columns = cfg.columns.map((c) => {
-    let type = c.getSQLType();
-    if (/vector/.test(type) || c.columnType === "PgEnumColumn") type = "text";
-    let def = "";
-    const d = c.default as unknown;
-    if (d !== undefined && !(d instanceof SQL)) {
-      if (typeof d === "string") def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (type.endsWith("[]")) def = ` default '{}'`;
-      else def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-    } else if (type.startsWith("timestamp") && c.hasDefault) {
-      def = " default now()";
-    } else if (c.primary && type === "uuid") {
-      def = " default gen_random_uuid()";
-    }
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${columns.join(", ")});`;
-}
-
 async function freshDb() {
   const client = new PGlite();
-  for (const table of [
-    entities,
-    relations,
-    entityFacets,
-    links,
-    proposals,
-    workspaces,
-    workspaceMembers,
-    apiKeys,
-    projectMembers,
-    podMembers,
-    users,
-    eventOutbox,
-    lifecycleTransitionOutbox,
-  ]) {
-    await client.exec(ddlFor(table as unknown as PgTable));
-  }
+  await client.exec(pgliteAllTablesDdl());
   // A KNOWN principal (Sites W2 S2): an id with no `users` row is an unknown
   // principal and reads no pod-level row — `podReaderWhere`.
   await client.exec(
@@ -224,5 +174,26 @@ describe("entities.update retires the pending updates its write satisfied", () =
     expect(await statusOf(client, holds)).toBe("expired");
     expect(await statusOf(client, differs)).toBe("pending");
     expect(await statusOf(client, byPerson)).toBe("pending");
+  });
+
+  it("never retires the proposal whose approval made the write", async () => {
+    const { client, database } = await freshDb();
+    const id = await insertEntity(client);
+    const approving = await pendingUpdate(client, id, { session: "s-1" });
+    const twin = await pendingUpdate(client, id, { session: "s-1" });
+    const { entitiesRouter } = await import("../entities.js");
+    // An approval replay: the executor's caller carries the proposal's id on
+    // the internal channel (`governanceProposalId`).
+    const replay = entitiesRouter.createCaller({
+      db: database,
+      authenticated: true,
+      userId: USER,
+      workspaceId: null,
+      governanceProposalId: approving,
+    } as never);
+    await replay.update({ id, properties: { session: "s-1" } });
+    expect(await statusOf(client, approving)).toBe("pending");
+    // Its twin asks the same thing and is moot.
+    expect(await statusOf(client, twin)).toBe("expired");
   });
 });
