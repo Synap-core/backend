@@ -21,6 +21,8 @@ Format (schema 1) — validated by the ENGINE's own rules
     "images": { "SYNAP_IMAGE_<X>": "<repo>[:tag]@sha256:<64 hex>", ... },
                                               # one entry per SYNAP_IMAGE_* the compose file
                                               # consumes — DERIVED from deploy/docker-compose.yml
+    "imageSizes": { "<ref>": <registry bytes>, ... },   # optional (--with-sizes): compressed layer bytes of the
+                                              # largest platform, so `synap update` knows the disk it needs
     "migrations": { "last": "<file>.sql", "count": <n> },
     "composeSha": "sha256:<64 hex>",          # deploy/docker-compose.yml of this release
     "envSchemaVersion": "sha256:<64 hex>",    # sorted keys of deploy/.env.example
@@ -84,6 +86,30 @@ def resolve_images(compose_path, given):
     return out
 
 
+def _raw(ref):
+    run = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw", ref], capture_output=True, text=True)
+    return json.loads(run.stdout) if run.returncode == 0 and run.stdout.strip() else None
+
+
+def registry_bytes(ref):
+    """Compressed bytes (layers + config) of the largest linux platform of ref; None when the registry cannot say."""
+    top = _raw(ref)
+    if top is None:
+        return None
+    manifests = [top]
+    if top.get("manifests"):
+        name = ref.split("@")[0]
+        if ":" in name.rsplit("/", 1)[-1]:
+            name = name.rsplit(":", 1)[0]
+        manifests = [
+            _raw(f"{name}@{m['digest']}")
+            for m in top["manifests"]
+            if m.get("platform", {}).get("os") == "linux" and m.get("platform", {}).get("architecture") in ("amd64", "arm64")
+        ]
+    sizes = [sum(l.get("size", 0) for l in m.get("layers", [])) + m.get("config", {}).get("size", 0) for m in manifests if m]
+    return max(sizes) if sizes and max(sizes) > 0 else None
+
+
 def env_schema_version(example_path):
     keys = set()
     with open(example_path) as f:
@@ -100,6 +126,7 @@ def main():
     ap.add_argument("--channel", required=True, choices=["fast", "stable"])
     ap.add_argument("--git-sha", required=True)
     ap.add_argument("--image", action="append", default=[], help="KEY=REF@sha256:...")
+    ap.add_argument("--with-sizes", action="store_true", help="record each image's registry bytes (imageSizes; needs docker buildx + registry access)")
     ap.add_argument("--bundle")
     ap.add_argument("--min-from", default="auto", help="auto (derived; the default) or <file>.sql")
     ap.add_argument("--min-from-release", help="the release a pod below an explicit --min-from takes first")
@@ -152,6 +179,13 @@ def main():
     if a.bundle:
         bundle = {"asset": os.path.basename(a.bundle), "sha256": sha256_file(a.bundle)}
 
+    image_sizes = {}
+    if a.with_sizes:
+        for ref in sorted(set(images.values())):
+            size = registry_bytes(ref)
+            if size:
+                image_sizes[ref] = size
+
     manifest = {
         "schema": 1,
         "id": a.id,
@@ -159,6 +193,7 @@ def main():
         "gitSha": a.git_sha,
         "createdAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "images": images,
+        **({"imageSizes": image_sizes} if image_sizes else {}),
         "migrations": {"last": migrations[-1], "count": len(migrations)},
         "composeSha": "sha256:" + sha256_file(compose_path),
         "envSchemaVersion": env_schema_version(os.path.join(root, "deploy", ".env.example")),

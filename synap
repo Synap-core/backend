@@ -4294,6 +4294,7 @@ _ue_manifest_errors() {
                 | "image \(.key) may not be a synap-dev build"),
           ((if $src then ["SYNAP_IMAGE_BACKEND","SYNAP_IMAGE_POD_ADMIN"] else ($keys + ["SYNAP_IMAGE_BACKEND","SYNAP_IMAGE_POD_ADMIN"] | unique) end)[]
                 | select($img[.] == null) | "image \(.) (used by docker-compose.yml) is missing from the manifest"),
+          (if .imageSizes != null and ((.imageSizes|type) != "object" or ([.imageSizes[] | select((type) != "number" or . <= 0)] | length) > 0) then "imageSizes must map image refs to positive byte counts" else empty end),
           (if ((.migrations.last|type) != "string") or ((.migrations.last|tostring)|endswith(".sql")|not) then "migrations.last must name a .sql file" else empty end),
           (if ((.migrations.count|type) != "number") or (.migrations.count < 1) then "migrations.count must be a positive number" else empty end),
           (if ((.composeSha|type) != "string") or ((.composeSha|tostring)|test("^sha256:[0-9a-f]{64}$")|not) then "composeSha must be sha256:<64 hex>" else empty end),
@@ -5283,11 +5284,65 @@ _ue_disk_short() { # <min-MB>
     done
 }
 
-_ue_disk_ok() { # every filesystem the update writes to keeps $1 / SYNAP_UPDATE_MIN_FREE_MB MB free
-    local min="${1:-${SYNAP_UPDATE_MIN_FREE_MB:-2048}}" short
-    short="$(_ue_disk_short "$min")"
+# Registry (compressed) bytes of ONE image, from `docker manifest inspect`: the
+# platform manifest's layers + config. Empty when the registry cannot say. The
+# fallback of _ue_need_mb for a manifest that carries no imageSizes.
+_ue_registry_bytes() { # <repo[:tag]@sha256:...>
+    local ref="$1" name arch top dg
+    name="${ref%%@*}"; case "${name##*/}" in *:*) name="${name%:*}" ;; esac
+    arch="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
+    case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+    top="$(timeout 30 docker manifest inspect "$ref" 2>/dev/null || true)"
+    dg="$(jq -r --arg a "$arch" '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == $a)][0].digest // empty' <<<"$top" 2>/dev/null || true)"
+    [ -n "$dg" ] && top="$(timeout 30 docker manifest inspect "${name}@${dg}" 2>/dev/null || true)"
+    jq -r '([.layers[]?.size] + [.config.size // 0]) | add // empty | select(. > 0)' <<<"$top" 2>/dev/null || true
+}
+
+# THE disk need of one update, in MB (the update and `synap doctor` both ask
+# here): what THIS release will pull + the pre-update dump + a margin, never
+# under SYNAP_UPDATE_MIN_FREE_MB. sillage, 21 Dec 2026: a fixed 2 GB floor passed,
+# then the pull brought a multi-GB timescaledb-ha digest and died "no space left
+# on device" mid-extract. Only images not already present (by digest) cost
+# anything. Size per image: the signed manifest's imageSizes (registry bytes,
+# written at release time) ×2.5 for extraction; else the registry's layer sizes
+# ×2.5; else a conservative guess (6 GB third-party, 1.5 GB first-party).
+# Prints the MB on line 1 and what it is for on line 2. No manifest (the doctor,
+# which cannot know the next release) = floor + dump + margin.
+_ue_need_mb() { # [<manifest>]
+    local m="${1:-}" floor="${SYNAP_UPDATE_MIN_FREE_MB:-2048}" margin="${SYNAP_UPDATE_MARGIN_MB:-1024}"
+    local unk3="${SYNAP_UPDATE_UNKNOWN_IMAGE_MB:-6144}" unk1="${SYNAP_UPDATE_UNKNOWN_FIRST_PARTY_MB:-1536}"
+    local ref bytes mb how imgs=0 parts="" dump_mb=0 d need
+    if [ -n "$m" ]; then
+        for ref in $(jq -r '.images[]' "$m" 2>/dev/null | sort -u); do
+            docker image inspect "$ref" >/dev/null 2>&1 && continue
+            bytes="$(jq -r --arg r "$ref" '.imageSizes[$r] // empty' "$m" 2>/dev/null || true)"; how="manifest size"
+            [ -n "$bytes" ] || { bytes="$(_ue_registry_bytes "$ref")"; how="registry size"; }
+            if [ -n "$bytes" ] && [ "$bytes" -gt 0 ] 2>/dev/null; then
+                mb=$(( bytes * 25 / 10 / 1048576 + 1 ))
+            else
+                how="size unknown, assumed"
+                if [[ "$ref" =~ $_SYNAP_FIRST_PARTY_IMAGE_RE ]]; then mb="$unk1"; else mb="$unk3"; fi
+            fi
+            imgs=$(( imgs + mb )); parts="${parts}${parts:+, }${ref%%@*} ${mb} MB (${how})"
+        done
+    fi
+    d="$(ls -d "$(pwd)"/backups/postgres/*-pre-update 2>/dev/null | tail -1 || true)"
+    [ -n "$d" ] && dump_mb=$(( $(du -sk "$d" 2>/dev/null | cut -f1 || echo 0) / 1024 + 1 ))
+    need=$(( imgs + dump_mb + margin ))
+    if [ "$need" -le "$floor" ]; then
+        echo "$floor"; echo "the configured floor (SYNAP_UPDATE_MIN_FREE_MB); images to pull: ${parts:-none}, pre-update dump ${dump_mb} MB, margin ${margin} MB"
+    else
+        echo "$need"; echo "images to pull: ${parts:-none}; pre-update dump ${dump_mb} MB; margin ${margin} MB"
+    fi
+}
+
+_ue_disk_ok() { # [min-MB] [manifest] — every filesystem the update writes to keeps what the update needs free
+    local min="${1:-}" need_out need why short
+    need_out="$(_ue_need_mb "${2:-}")"; need="${need_out%%$'\n'*}"; why="${need_out#*$'\n'}"
+    if [ -n "$min" ] && [ "$min" -gt "$need" ]; then need="$min"; why="the floor for this kind of update"; fi
+    short="$(_ue_disk_short "$need")"
     [ -z "$short" ] && return 0
-    _ue_err "only ${short%% *} MB free on ${short#* } (need ${min} MB for images + the pre-update dump), after removing this pod's old release images. Free space, or set SYNAP_UPDATE_MIN_FREE_MB. Nothing was changed."
+    _ue_err "only ${short%% *} MB free on ${short#* }; this update needs ${need} MB: ${why}. That is after removing this pod's old release images. Free space (synap clean), or set SYNAP_UPDATE_MIN_FREE_MB. Nothing was changed."
     _ue_disk_consumers >&2
     return 1
 }
@@ -5383,8 +5438,23 @@ _ue_services_healthy() {
 # are skipped. No release record yet ⇒ no image is touched. Also keeps the newest
 # 2 pre-update dumps (+ every dump a record names: _bk_pinned_dumps). Runs at the START
 # of every update (before the disk check) and after every applied one. Never
-# another stack's image, never a volume.
+# another stack's image, never a volume. Third-party images (timescaledb, caddy,
+# kratos...) go too when an older release record of THIS pod named their digest
+# (state/retired-images) and no current/previous release or container uses them.
 _SYNAP_FIRST_PARTY_IMAGE_RE='^(ghcr\.io/synap-core/(backend|pod-admin|pod-agent)|synap-dev/|synap-local/|synap-adopted/)'
+# Rotating the release records drops the old previous-release.json: write its
+# images into state/retired-images first, so _ue_prune_release_images can still
+# name them (an image still in the new current/previous is spared there by id).
+_ue_rotate_release_records() {
+    if [ -s state/previous-release.json ]; then
+        { cat state/retired-images 2>/dev/null; jq -r '.images[]?' state/previous-release.json 2>/dev/null; } \
+            | grep -E '@sha256:[0-9a-f]{64}$' | awk '!seen[$0]++' | tail -200 > state/retired-images.tmp \
+            && mv -f state/retired-images.tmp state/retired-images
+    fi
+    [ -s state/current-release.json ] && cp -p state/current-release.json state/previous-release.json
+    return 0
+}
+
 _ue_prune_images() {
     _ue_prune_release_images
     _ue_cap_build_cache || true
@@ -5395,8 +5465,12 @@ _ue_prune_images() {
 # The image half of _ue_prune_images, alone: what the clean door's
 # prune-old-images runs (no dump is touched there).
 _ue_prune_release_images() {
-    local keep used ids id repo tag dg ref
+    local keep used ids id repo tag dg ref retired
     if [ -s state/current-release.json ]; then
+        # Digests this pod's OWN older releases named (state/retired-images, kept
+        # by _ue_retire_release_images): third-party ones (timescaledb, caddy,
+        # kratos, redis, minio) pile up otherwise. sillage, 21 Dec 2026: they filled the disk.
+        retired="$(sed -n 's/.*@\(sha256:[0-9a-f]\{64\}\)$/\1/p' state/retired-images 2>/dev/null | sort -u)"
         keep="$(jq -r '.images[]?' state/current-release.json state/previous-release.json 2>/dev/null \
             | while read -r ref; do docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null; done | sort -u)"
         ids="$(docker ps -aq 2>/dev/null | tr '\n' ' ')"
@@ -5404,7 +5478,10 @@ _ue_prune_release_images() {
         used="$( { [ -n "${ids// /}" ] && docker inspect -f '{{.Image}}' $ids 2>/dev/null; } || true)"
         docker images --digests --no-trunc --format '{{.ID}}|{{.Repository}}|{{.Tag}}|{{.Digest}}' 2>/dev/null \
             | while IFS='|' read -r id repo tag dg; do
-                [[ "$repo" =~ $_SYNAP_FIRST_PARTY_IMAGE_RE ]] || continue
+                if ! [[ "$repo" =~ $_SYNAP_FIRST_PARTY_IMAGE_RE ]]; then
+                    # not first-party: only one this pod's own older release named by digest
+                    [ "$dg" != "<none>" ] && grep -qxF "$dg" <<<"$retired" || continue
+                fi
                 grep -qxF "$id" <<<"${keep}"$'\n'"${used}" && continue
                 if [ "$tag" != "<none>" ]; then ref="${repo}:${tag}"; elif [ "$dg" != "<none>" ]; then ref="${repo}@${dg}"; else continue; fi
                 docker rmi "$ref" >/dev/null 2>&1 </dev/null || true
@@ -5753,7 +5830,7 @@ _ue_fast_update() { # <release manifest> — cwd = deploy dir, update lock held,
     # Same records as the full path. The backend keeps running the commit it was
     # built from: backendGitSha is what `synap doctor` compares its buildStamp to.
     backend_sha="$(jq -r '.backendGitSha // .gitSha // empty' state/current-release.json 2>/dev/null)"
-    [ -s state/current-release.json ] && cp -p state/current-release.json state/previous-release.json
+    _ue_rotate_release_records
     jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg edge "$UE_EDGE" --arg bsha "$backend_sha" \
         '. + {appliedAt:$at, preUpdateBackup:"", edge:$edge, fastPath:true} + (if $bsha == "" then {} else {backendGitSha:$bsha} end)' "$m" > state/current-release.json.tmp \
         && mv -f state/current-release.json.tmp state/current-release.json
@@ -5875,7 +5952,7 @@ synap_update_engine() {
     # Cap it again here; the built images are not cache and stay.
     _ue_phase checks 1
     _ue_cap_build_cache || true
-    _ue_disk_ok || { _ue_record aborted "$UE_FROM" "$UE_TO" "not enough disk" false; exit 1; }
+    _ue_disk_ok "" "$m" || { _ue_record aborted "$UE_FROM" "$UE_TO" "not enough disk" false; exit 1; }
     _preflight_compose_check "$(pwd)" || { _ue_record aborted "$UE_FROM" "$UE_TO" "compose preflight failed" false; exit 1; }
 
     # 3. pull by digest — a failure here leaves the pod exactly as it was
@@ -6018,7 +6095,7 @@ synap_update_engine() {
 
     # 9. record
     trap - INT TERM HUP
-    [ -s state/current-release.json ] && cp -p state/current-release.json state/previous-release.json
+    _ue_rotate_release_records
     jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg backup "$UE_BACKUP" --arg edge "$UE_EDGE" \
         '. + {appliedAt:$at, preUpdateBackup:$backup, edge:$edge}' "$m" > state/current-release.json.tmp \
         && mv -f state/current-release.json.tmp state/current-release.json
@@ -7438,11 +7515,11 @@ cmd_doctor() {
     if [ -n "$pct" ] && [ "$pct" -lt "${SYNAP_DOCTOR_MIN_FREE_PCT:-15}" ]; then _dr disk warn "only ${pct}% free on ${deploy_dir} (updates keep 2 releases of images + dumps)"
     elif [ -n "$pct" ]; then _dr disk ok "${pct}% free"; fi
     # Headroom against the update's own floor (a from-source pod builds: 12 GB).
-    local floor dshort
-    floor="${SYNAP_UPDATE_MIN_FREE_MB:-2048}"
+    local floor dshort need_out
+    need_out="$(_ue_need_mb)"; floor="${need_out%%$'\n'*}"   # the update's own function: one decision
     [ "$(jq -r '.source // false' state/current-release.json 2>/dev/null || true)" = true ] && floor="${SYNAP_UPDATE_MIN_FREE_SOURCE_MB:-12288}"
     dshort="$(_ue_disk_short "$floor")"
-    if [ -n "$dshort" ]; then _dr disk error "only ${dshort%% *} MB free on ${dshort#* } — the next update needs ${floor} MB (it first removes this pod's old release images; the rest is yours to free)"
+    if [ -n "$dshort" ]; then _dr disk error "only ${dshort%% *} MB free on ${dshort#* } — the next update needs at least ${floor} MB, plus what its new images weigh (it first removes this pod's old release images; the rest is yours to free)"
     else _dr disk ok "update headroom: at least ${floor} MB free where updates write"; fi
 
     # ── lock ── who holds the update lock, for how long (a hung `synap update`
