@@ -47,6 +47,35 @@ export const ROOM_SURFACE_READ_OPS: readonly CellBridgeReadOp[] = [
 ];
 
 /**
+ * What each op of an app's room needs the CALLER'S KEY to hold (founder
+ * decision, finding aaacfde6: a room read is bounded by the room, never by the
+ * pod). Every op needs `channel.read` (the room itself); an op that reads
+ * another kind of row needs that kind's read too. The pod door refuses a key
+ * that lacks one with 403 naming it (`missing`), never an empty answer. An op
+ * that reads the viewer alone (`users.me`) needs nothing more. An app's
+ * request for access to a room, and the SDK's room handlers, list these.
+ *
+ * `proposals.get` and `sessions.ask` name one object by id: the pod also ties
+ * it to the room (a request filed from this channel; a session of this
+ * channel, or one whose ask this channel embeds) and applies the grant's
+ * read clause to the row.
+ */
+export const ROOM_SURFACE_GRANT = {
+  "chat.channel": ["channel.read"],
+  "chat.messages": ["channel.read"],
+  "chat.members": ["channel.read"],
+  "chat.mentionables": ["channel.read"],
+  "chat.proposals": ["channel.read", "proposal.read"],
+  "sessions.room": ["channel.read", "session.read"],
+  "proposals.get": ["channel.read", "proposal.read"],
+  "sessions.ask": ["channel.read", "session.read"],
+  "users.me": [],
+} as const satisfies Record<
+  (typeof ROOM_SURFACE_CHANNEL_READS | typeof ROOM_SURFACE_OTHER_READS)[number],
+  readonly string[]
+>;
+
+/**
  * The room surface's declaration for `channelId`: each channel read pinned to
  * that channel, the others as they are.
  */
