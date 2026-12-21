@@ -6,7 +6,8 @@
  *    the asking key has an open access request, is filed `merged` into it:
  *    no owed card, no push (`fileAskList` check 0);
  *  - card: the request's needs-you row says what was blocked and what the
- *    key needs ("For "<work>", API key "K" needs to run tools");
+ *    key needs ("For "<work>", API key "K" needs: Run tools"), one message
+ *    of the vocabulary door;
  *  - re-run: Allow runs again the latest failed run per automation, never
  *    one a newer run already followed (`pickBlockedRuns`).
  *
@@ -29,6 +30,7 @@ import {
   signalFromAccessWiden,
 } from "../signals/needs-you-union.js";
 import { pickBlockedRuns } from "./rerun-blocked.js";
+import { resolveAccessWidenTitle } from "@synap-core/types/vocabulary";
 
 const REQUEST = "11111111-1111-4111-8111-111111111111";
 const NOW = new Date("2026-12-21T09:00:00.000Z");
@@ -145,13 +147,13 @@ describe("card: the request says what was blocked and what the key needs", () =>
 
   it("names the blocked work, the key and the permission in words", () => {
     expect(signalFromAccessWiden(row, NOW).title).toBe(
-      'For "Soirées collectées pour le 2026-12-20", API key "Nightly key" needs to run tools'
+      'For "Soirées collectées pour le 2026-12-20", API key "Nightly key" needs: Run tools'
     );
   });
 
   it("without a blocked run on file it still names the key and the permission", () => {
     expect(accessWidenTitle({ ...row, blocked: null })).toBe(
-      'API key "Nightly key" needs to run tools'
+      'API key "Nightly key" needs: Run tools'
     );
   });
 
@@ -162,7 +164,23 @@ describe("card: the request says what was blocked and what the key needs", () =>
         blocked: null,
         permissions: ["capability.run", "agent.read", "document.update"],
       })
-    ).toMatch(/^API key "Nightly key" needs to .+, .+ and 1 more$/);
+    ).toMatch(/^API key "Nightly key" needs: .+, .+ and 1 more$/);
+  });
+});
+
+describe("card words: one message per locale (the vocabulary door)", () => {
+  it("says it in French, with the count of the permissions left out", () => {
+    expect(
+      resolveAccessWidenTitle({
+        key: "Clé du soir",
+        work: "Soirées collectées",
+        needs: ["Run tools"],
+        more: 2,
+        locale: "fr",
+      })
+    ).toBe(
+      "Pour «\u00a0Soirées collectées\u00a0», la clé API «\u00a0Clé du soir\u00a0» a besoin de\u00a0: Run tools et 2 de plus"
+    );
   });
 });
 

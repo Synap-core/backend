@@ -62,6 +62,7 @@ import {
   type RequestLine,
 } from "@synap-core/types/grants";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { sessionReadableWhere } from "../../access/session-visibility.js";
 import {
   agentLimitVerdict,
   changeHolderAccess,
@@ -443,8 +444,8 @@ async function decide(
   status: "allowed" | "dismissed",
   actorId: string,
   now: number
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  const moved = await db
     .update(accessRequests)
     .set({
       status,
@@ -452,7 +453,10 @@ async function decide(
       decidedAt: new Date(now),
       updatedAt: new Date(now),
     })
-    .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")));
+    .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")))
+    .returning({ id: accessRequests.id });
+  // Compare-and-set: true for the ONE decision that closed it.
+  return moved.length > 0;
 }
 
 function assertOpen(row: AccessRequestRow): void {
@@ -566,6 +570,11 @@ export async function allowAccessRequest(args: {
   now?: number;
   /** The actor's language, for the reading the change returns. */
   locale?: Parameters<typeof changeHolderAccess>[0]["locale"];
+  /**
+   * Run once, by the ONE Allow that closed the request (the decision's
+   * compare-and-set): a second, concurrent Allow never runs it again.
+   */
+  onAllowed?: () => Promise<unknown>;
 }): Promise<AllowAccessRequestResult> {
   const now = args.now ?? Date.now();
   const row = await requestRow(args.id);
@@ -608,7 +617,8 @@ export async function allowAccessRequest(args: {
   });
   const levelsChange = !!args.levels && Object.keys(args.levels).length > 0;
   if (!levelsChange && gap.all.length === 0) {
-    await decide(row.id, "allowed", args.actorId, now);
+    if (await decide(row.id, "allowed", args.actorId, now))
+      await args.onAllowed?.();
     return answer("already", null, null);
   }
   const reached = reachedAfter(gap, levelsChange ? args.levels : undefined);
@@ -674,7 +684,8 @@ export async function allowAccessRequest(args: {
     args.raiseComputer
   );
   if (limits) return answer("proposed", change, limits.proposalId);
-  await decide(row.id, "allowed", args.actorId, now);
+  if (await decide(row.id, "allowed", args.actorId, now))
+    await args.onAllowed?.();
   return answer("applied", change, null);
 }
 
@@ -877,6 +888,7 @@ export async function listOpenAccessRequestRows(args: {
   }
   if (out.length === 0) return out;
   const blocked = await blockedWorkOf(
+    args.viewerId,
     out.map((o) => ({
       id: o.id,
       apiKeyId: open.find((r) => r.id === o.id)!.apiKeyId,
@@ -888,10 +900,13 @@ export async function listOpenAccessRequestRows(args: {
 
 /**
  * What each request's refusals blocked, read once for all of them: the title
- * of the newest session (a run) one of its permissions was refused in. A
- * failed read names nothing (the card keeps its key and permissions).
+ * of the newest session (a run) one of its permissions was refused in, ONLY
+ * a session the viewer may read (`sessionReadableWhere`): an admin deciding
+ * a member's key never reads the title of the member's private run. A failed
+ * read names nothing (the card keeps its key and permissions).
  */
 async function blockedWorkOf(
+  viewerId: string,
   requests: ReadonlyArray<{
     id: string;
     apiKeyId: string;
@@ -913,9 +928,12 @@ async function blockedWorkOf(
         eq(focusSessions.id, accessRefusals.lastSessionId)
       )
       .where(
-        inArray(accessRefusals.apiKeyId, [
-          ...new Set(requests.map((r) => r.apiKeyId)),
-        ])
+        and(
+          inArray(accessRefusals.apiKeyId, [
+            ...new Set(requests.map((r) => r.apiKeyId)),
+          ]),
+          sessionReadableWhere({ userId: viewerId, roster: true })
+        )
       )
       .orderBy(desc(accessRefusals.lastSeenAt))
       .limit(OPEN_SCAN_MAX);

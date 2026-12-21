@@ -4212,6 +4212,32 @@ export function resolveOrchestratorHandOffLine(p: {
     : t("vocabulary.orchestratorHandOff.off", { who: p.who });
 }
 
+/**
+ * The card of an open access request (plan aad5dabc S1): 'For "<work>", API
+ * key "K" needs: Run tools', or without the lead when no blocked work is on
+ * file. `needs` are the permissions' own labels (`permissionLabel`), shown
+ * as given; `more` counts the ones left out.
+ */
+export function resolveAccessWidenTitle(p: {
+  key: string;
+  work?: string | null;
+  needs: readonly string[];
+  more: number;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  const needs = p.needs.join(", ");
+  const work = p.work?.trim();
+  return work
+    ? t("vocabulary.accessWiden.needsFor", {
+        work,
+        key: p.key,
+        needs,
+        more: p.more,
+      })
+    : t("vocabulary.accessWiden.needs", { key: p.key, needs, more: p.more });
+}
+
 /** Why the switch refused a caller: only the person sets it. */
 export function resolveOrchestratorHandOffPersonOnlyLine(opts?: {
   locale?: Locale;

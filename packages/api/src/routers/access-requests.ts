@@ -66,24 +66,24 @@ export const accessRequestsRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       assertSignedIn(ctx);
-      const result = await allowAccessRequest({
+      return allowAccessRequest({
         id: input.id,
         actorId: ctx.userId,
         levels: input.levels,
         raiseComputer: input.raiseComputer,
         locale: await viewerLocale(ctx.userId),
+        // Allowed (by THIS Allow, the one that closed it): the latest run
+        // its refusals failed runs again, once per automation, through the
+        // trigger door as the person who allowed it (plan aad5dabc S1). A
+        // part still waiting on an approval runs nothing.
+        onAllowed: async () => {
+          const { automationsRouter } = await import("./automations.js");
+          await rerunBlockedAutomations({
+            requestId: input.id,
+            trigger: (t) => automationsRouter.createCaller(ctx).trigger(t),
+          });
+        },
       });
-      // Allowed: the latest run its refusals failed runs again, once per
-      // automation, through the trigger door as the person who allowed it
-      // (plan aad5dabc S1). A part still waiting on an approval runs nothing.
-      if (result.status === "applied" || result.status === "already") {
-        const { automationsRouter } = await import("./automations.js");
-        await rerunBlockedAutomations({
-          requestId: input.id,
-          trigger: (t) => automationsRouter.createCaller(ctx).trigger(t),
-        });
-      }
-      return result;
     }),
 
   /** "Not now": closes it; a refusal does not re-file it for a week. */

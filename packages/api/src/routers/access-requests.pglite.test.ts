@@ -140,6 +140,10 @@ import { listHeldAgents } from "../services/signals/access-requests.js";
 import { signalFromHeldAgent } from "../services/signals/needs-you-union.js";
 import { readFileAskContext } from "../services/focus-sessions/file-ask-context.js";
 import { rerunBlockedAutomations } from "../services/access-requests/rerun-blocked.js";
+import { allowAccessRequest } from "../services/access-requests/requests.js";
+import { fileAskList } from "../services/focus-sessions/file-ask-list.js";
+import { projectOwedSlots } from "../services/focus-sessions/owed-outputs.js";
+import { REFUSED_RUN_LEAD } from "../services/runs/run-access-refusals.js";
 
 const OWNER = "owner-p3";
 const ADMIN = "admin-p3";
@@ -1286,30 +1290,64 @@ describe("one card per missing permission (plan aad5dabc S1)", () => {
     owner: "human",
     blockedReason: "permission",
   } as never;
+  const owedCards = (slots: unknown[]) =>
+    projectOwedSlots({
+      id: "s1",
+      goal: "g",
+      status: "active",
+      workspaceId: null,
+      projectId: null,
+      expectedOutputs: slots,
+    } as never);
 
-  it("a permission ask made with a key that has an open request reads that request (check 0)", async () => {
+  it("folds only the ask of a session this key was refused in; any other permission ask stays a card (check 0)", async () => {
     const w = await world();
-    await noteAccessRefusal({
-      keyId: w.macKey,
-      permissions: ["agent.read"],
-      door: "synap_list_agents",
-    });
+    const refused = await sessionOf(OWNER);
+    await runWithNamedSession(refused, () =>
+      noteAccessRefusal({
+        keyId: w.macKey,
+        permissions: ["agent.read"],
+        door: "synap_list_agents",
+      })
+    );
     const [open] = await openRequests(w.macKey);
-    const withKey = await runWithCallingKey(w.macKey, () =>
-      readFileAskContext({ userId: OWNER, slots: [permissionSlot] })
-    );
-    expect(withKey.openAccessRequestId).toBe(open!.id);
-    // Another key, no request: nothing to fold into.
-    const other = await runWithCallingKey(w.agentKey, () =>
-      readFileAskContext({ userId: OWNER, slots: [permissionSlot] })
-    );
-    expect(other.openAccessRequestId).toBeUndefined();
-    // No key at all (a person in the app): nothing read.
-    const person = await readFileAskContext({
-      userId: OWNER,
-      slots: [permissionSlot],
-    });
-    expect(person.openAccessRequestId).toBeUndefined();
+    const read = (sessionId: string, keyId?: string) => {
+      const go = () =>
+        readFileAskContext({
+          userId: OWNER,
+          sessionId,
+          slots: [permissionSlot],
+        });
+      return keyId ? runWithCallingKey(keyId, go) : go();
+    };
+    // The session the key was refused in: folded into its request.
+    const here = await read(refused, w.macKey);
+    expect(here.openAccessRequestId).toBe(open!.id);
+    expect(
+      owedCards(
+        fileAskList([], [permissionSlot], {
+          door: "output_mutations",
+          context: here,
+        })
+      )
+    ).toEqual([]);
+    // The same key asks a permission question in a session nothing refused
+    // there (a governance rule, another need): it stays the person's card.
+    const elsewhere = await read(await sessionOf(OWNER), w.macKey);
+    expect(elsewhere.openAccessRequestId).toBeUndefined();
+    expect(
+      owedCards(
+        fileAskList([], [permissionSlot], {
+          door: "output_mutations",
+          context: elsewhere,
+        })
+      )
+    ).toHaveLength(1);
+    // Another key, or no key at all (a person in the app): nothing read.
+    expect(
+      (await read(refused, w.agentKey)).openAccessRequestId
+    ).toBeUndefined();
+    expect((await read(refused)).openAccessRequestId).toBeUndefined();
   });
 
   it("the request's card names the run the refusal blocked and the permission", async () => {
@@ -1339,32 +1377,90 @@ describe("one card per missing permission (plan aad5dabc S1)", () => {
       blocked: "Soirées collectées pour le 2026-12-20",
     });
     expect(signalFromAccessWiden(row).title).toMatch(
-      /^For "Soirées collectées pour le 2026-12-20", API key "Mac worker" needs to /
+      /^For "Soirées collectées pour le 2026-12-20", API key "Mac worker" needs: /
     );
   });
 
-  it("Allow's re-run: the latest failed run per automation, never one a newer run followed", async () => {
+  it("an admin deciding a member's request never reads the title of the member's private run", async () => {
     const w = await world();
-    const automation = async () => {
+    const sid = await sessionOf(OWNER);
+    await h.client!.query(
+      `update focus_sessions set title = $2 where id = $1`,
+      [sid, "My private run"]
+    );
+    // health.read: only an admin decides it (founder, 17 Dec 2026).
+    await runWithNamedSession(sid, () =>
+      noteAccessRefusal({
+        keyId: w.macKey,
+        permissions: ["health.read"],
+        door: "pod_health.read_section",
+      })
+    );
+    const [open] = await openRequests(w.macKey);
+    const row = (
+      await listOpenAccessRequestRows({
+        viewerId: ADMIN,
+        isAdmin: async () => true,
+        limit: 100,
+      })
+    ).find((r) => r.id === open!.id)!;
+    expect(row.permissions).toEqual(["health.read"]);
+    expect(row.blocked).toBeNull();
+    expect(signalFromAccessWiden(row).title).not.toContain("My private run");
+  });
+
+  it("Allow runs its once-only step for the ONE Allow that closed the request", async () => {
+    const w = await world();
+    await noteAccessRefusal({
+      keyId: w.macKey,
+      permissions: ["agent.read"],
+      door: "synap_list_agents",
+    });
+    const [open] = await openRequests(w.macKey);
+    let ran = 0;
+    const allow = () =>
+      allowAccessRequest({
+        id: open!.id,
+        actorId: OWNER,
+        onAllowed: async () => {
+          ran += 1;
+        },
+      });
+    await Promise.allSettled([allow(), allow()]);
+    expect(ran).toBe(1);
+  });
+
+  describe("Allow's re-run", () => {
+    const automation = async (
+      fields: { status?: string; triggerType?: string } = {}
+    ) => {
       const id = randomUUID();
       await h.client!.query(
         `insert into automations (id, name, created_by, trigger_type, status)
-         values ($1, $2, $3, 'cron', 'active')`,
-        [id, `Nightly ${id}`, OWNER]
+         values ($1, $2, $3, $4, $5)`,
+        [
+          id,
+          `Nightly ${id}`,
+          OWNER,
+          fields.triggerType ?? "cron",
+          fields.status ?? "active",
+        ]
       );
       return id;
     };
     // One refusal row per key and permission set keeps the LAST session it
-    // was made in: each run here is refused its own set, so both are read.
+    // was made in: each run here is refused its own set, so all are read.
     const failedRun = async (
+      keyId: string,
       automationId: string,
       startedAt: string,
-      permissions: string[]
+      permissions: string[],
+      error = `${REFUSED_RUN_LEAD} run tools (capability.run). Allow it from the access request waiting for you, then run it again.`
     ) => {
       const runId = randomUUID();
       await h.client!.query(
-        `insert into automation_runs (id, automation_id, status, started_at, subject_entity_id)
-         values ($1, $2, 'failed', $3, null)`,
+        `insert into automation_runs (id, automation_id, status, started_at)
+         values ($1, $2, 'failed', $3)`,
         [runId, automationId, startedAt]
       );
       const sid = await sessionOf(OWNER);
@@ -1373,48 +1469,72 @@ describe("one card per missing permission (plan aad5dabc S1)", () => {
         [sid, JSON.stringify({ automationRunId: runId })]
       );
       await h.client!.query(
-        `insert into playbook_runs (id, playbook_id, session_id, executor, status, created_by, started_at)
-         values ($1, $2, $3, 'is-agent', 'failed', $4, $5)`,
-        [randomUUID(), randomUUID(), sid, OWNER, startedAt]
+        `insert into playbook_runs (id, playbook_id, session_id, executor, status, error, created_by, started_at)
+         values ($1, $2, $3, 'is-agent', 'failed', $4, $5, $6)`,
+        [randomUUID(), randomUUID(), sid, error, OWNER, startedAt]
       );
-      // The refusal of this run, made in its session (0484).
       resetRefusalWindow();
       await runWithNamedSession(sid, () =>
-        noteAccessRefusal({
-          keyId: w.macKey,
-          permissions,
-          door: "synap_list_agents",
-        })
+        noteAccessRefusal({ keyId, permissions, door: "synap_list_agents" })
       );
       return runId;
     };
-    const blocked = await automation();
-    // Two failed runs of it: only the newest runs again.
-    await failedRun(blocked, "2026-12-19T02:00:00Z", ["tool.read"]);
-    await failedRun(blocked, "2026-12-20T02:00:00Z", ["agent.read"]);
-    // A second automation whose blocked run was followed by a newer run.
-    const followed = await automation();
-    await failedRun(followed, "2026-12-19T02:00:00Z", [
-      "agent.read",
-      "tool.read",
-    ]);
-    await h.client!.query(
-      `insert into automation_runs (id, automation_id, status, started_at)
-       values ($1, $2, 'completed', '2026-12-20T03:00:00Z')`,
-      [randomUUID(), followed]
-    );
-    const [open] = await openRequests(w.macKey);
-    const triggered: unknown[] = [];
-    const started = await rerunBlockedAutomations({
-      requestId: open!.id,
-      trigger: async (t) => {
-        triggered.push(t);
-        return { status: "triggered", runId: "r1" };
-      },
+    const rerun = async (keyId: string) => {
+      const [open] = await openRequests(keyId);
+      const triggered: unknown[] = [];
+      await rerunBlockedAutomations({
+        requestId: open!.id,
+        trigger: async (t) => {
+          triggered.push(t);
+          return { status: "triggered", runId: "r1" };
+        },
+      });
+      return triggered;
+    };
+
+    it("runs the latest refused run per automation, never one a newer run followed", async () => {
+      const w = await world();
+      const blocked = await automation();
+      // Two refused runs of it: only the newest runs again.
+      await failedRun(w.macKey, blocked, "2026-12-19T02:00:00Z", ["tool.read"]);
+      await failedRun(w.macKey, blocked, "2026-12-20T02:00:00Z", [
+        "agent.read",
+      ]);
+      const followed = await automation();
+      await failedRun(w.macKey, followed, "2026-12-19T02:00:00Z", [
+        "agent.read",
+        "tool.read",
+      ]);
+      await h.client!.query(
+        `insert into automation_runs (id, automation_id, status, started_at)
+         values ($1, $2, 'completed', '2026-12-20T03:00:00Z')`,
+        [randomUUID(), followed]
+      );
+      expect(await rerun(w.macKey)).toEqual([{ id: blocked }]);
     });
-    expect(triggered).toEqual([{ id: blocked }]);
-    expect(started).toEqual([
-      { automationId: blocked, runId: "r1", status: "triggered" },
-    ]);
+
+    it("leaves failed a run that failed for another reason, a paused or draft automation, and an event-fired one", async () => {
+      const w = await world();
+      const otherReason = await automation();
+      await failedRun(
+        w.macKey,
+        otherReason,
+        "2026-12-20T02:00:00Z",
+        ["agent.read"],
+        "This run's turn broke before any AI model answered it."
+      );
+      const paused = await automation({ status: "paused" });
+      await failedRun(w.macKey, paused, "2026-12-20T02:00:00Z", ["tool.read"]);
+      const draft = await automation({ status: "draft" });
+      await failedRun(w.macKey, draft, "2026-12-20T02:00:00Z", [
+        "agent.read",
+        "tool.read",
+      ]);
+      const onEvent = await automation({ triggerType: "event" });
+      await failedRun(w.macKey, onEvent, "2026-12-20T02:00:00Z", [
+        "entity.update",
+      ]);
+      expect(await rerun(w.macKey)).toEqual([]);
+    });
   });
 });

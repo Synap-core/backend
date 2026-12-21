@@ -467,7 +467,7 @@ export const askPersonHandlers = {
     }
     // ONE CARD PER MISSING PERMISSION (check 0): folded into the key's open
     // access request, the person's one card for it; never "wait for it".
-    const { accessRequestFoldedInto } =
+    const { accessRequestFoldedInto, mergedIntoAccessRequestMessage } =
       await import("../../../services/focus-sessions/file-ask-list.js");
     const requestId = accessRequestFoldedInto(stored);
     if (requestId) {
@@ -481,7 +481,7 @@ export const askPersonHandlers = {
         request: refusalRequestOf(requestId),
         ...cost,
         ...(result.warnings?.length ? { warnings: result.warnings } : {}),
-        next: `Not asked: your key already has an open access request (${requestId}), the person's one card for a missing permission. Allowing it widens this same key and runs the blocked automation again. Do not ask again; go on with other work or end here.`,
+        next: mergedIntoAccessRequestMessage({ label: question, requestId }),
       });
     }
     if (stored?.foldedInto && !stored.retiredAt) {

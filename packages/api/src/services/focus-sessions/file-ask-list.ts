@@ -416,12 +416,16 @@ export function mergedIntoAccessRequestBeforeFiling(
   });
 }
 
-/** What the door says for {@link mergedIntoAccessRequestBeforeFiling}. */
+/**
+ * What the door says for {@link mergedIntoAccessRequestBeforeFiling}: true for
+ * an unattended run (Allow runs the automation's latest refused run again) and
+ * for an interactive session (nothing wakes it on Allow: it is told to go on).
+ */
 export function mergedIntoAccessRequestMessage(q: {
   label: string;
   requestId: string;
 }): string {
-  return `"${q.label}" was not handed to the person: your key already has an open access request (${q.requestId}), which is their one card for a missing permission. Allowing it widens this same key and runs the blocked automation again. Do not ask again; go on with other work.`;
+  return `"${q.label}" was not handed to the person: your key already has an open access request (${q.requestId}) for what this session was refused, and that request is their one card for it. Allowing it widens this same key. If this is an automation's run, Allow runs the automation again; an interactive session is not woken, so do not wait on it: go on with other work, and try the refused call again later. Do not ask again.`;
 }
 
 /** One form field the pod already holds (check 2), as the door reports it. */

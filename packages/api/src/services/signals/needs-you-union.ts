@@ -36,7 +36,7 @@ import type { RuleRunFacts } from "./rule-runs.js";
 import {
   buildObjectActionTitle,
   cannotRunDoor,
-  nounInSentence,
+  resolveAccessWidenTitle,
   heldCannotRunCode,
   resolveCannotRunLine,
   resolveObjectNoun,
@@ -2128,38 +2128,31 @@ const ACCESS_WIDEN_TITLE_PERMISSIONS = 2;
 /** The blocked work's title, clipped, on the card. */
 const ACCESS_WIDEN_BLOCKED_MAX = 80;
 
-/** "Run tools" → "run tools"; a label that opens with an acronym stays. */
-const labelMidSentence = (s: string) =>
-  /^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
-
 /**
- * 'For "<blocked>", API key "<key>" needs to <permissions>', or without the
- * lead when nothing blocked is on file; null when the request's permissions
- * were not read (the vocabulary's "Widen access…" title stays). Each
- * permission in the vocabulary's words (`permissionLabel`). Pure.
+ * 'For "<blocked>", API key "<key>" needs: Run tools', or without the lead
+ * when nothing blocked is on file (one message of the vocabulary door,
+ * `resolveAccessWidenTitle`); null when the request's permissions were not
+ * read (the "Widen access…" title stays). Each permission in its own
+ * words (`permissionLabel`). Pure.
  */
 export function accessWidenTitle(
   row: Pick<OpenAccessWidenSignalInput, "keyName" | "permissions" | "blocked">
 ): string | null {
   const permissions = [...new Set(row.permissions ?? [])];
   if (permissions.length === 0) return null;
-  const shown = permissions
+  const needs = permissions
     .slice(0, ACCESS_WIDEN_TITLE_PERMISSIONS)
-    .map((p) => labelMidSentence(permissionLabel(p)));
-  const more = permissions.length - shown.length;
-  const what =
-    more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(" and ");
-  const key = `${nounInSentence(resolveObjectNoun("api_key"))} "${row.keyName}"`;
+    .map(permissionLabel);
   const blocked = row.blocked?.trim();
-  const lead = blocked
-    ? `For "${
-        blocked.length > ACCESS_WIDEN_BLOCKED_MAX
-          ? `${blocked.slice(0, ACCESS_WIDEN_BLOCKED_MAX - 1).trimEnd()}…`
-          : blocked
-      }", `
-    : "";
-  const sentence = `${lead}${key} needs to ${what}`;
-  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+  return resolveAccessWidenTitle({
+    key: row.keyName,
+    work:
+      blocked && blocked.length > ACCESS_WIDEN_BLOCKED_MAX
+        ? `${blocked.slice(0, ACCESS_WIDEN_BLOCKED_MAX - 1).trimEnd()}…`
+        : blocked,
+    needs,
+    more: permissions.length - needs.length,
+  });
 }
 
 /**

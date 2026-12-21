@@ -9,8 +9,15 @@
  *
  * Which runs: the sessions the key's refusals of these permissions were made
  * in (`access_refusals.last_session_id`, the run's own session, 0484), whose
- * playbook run ended `failed`, and the automation run that session belongs
+ * playbook run ended `failed` REFUSED (`REFUSED_RUN_LEAD`, never a run that
+ * failed for another reason), and the automation run that session belongs
  * to (`metadata.automationRunId`, stamped by `openRunSession`).
+ *
+ * What runs again: only an ACTIVE automation (one the person paused, left a
+ * draft or archived since stays as they set it), whose rule has not lapsed
+ * (the trigger door's own refusal for an agent), fired by a schedule or by
+ * hand: those carry no event payload, so a run as of now is the same run.
+ * An event-fired automation is left failed (its payload is the event's).
  *
  * Never throws: the Allow already landed; a run that cannot start is logged.
  */
@@ -29,15 +36,21 @@ import {
   accessRefusals,
   accessRequests,
   automationRuns,
+  automations,
   focusSessions,
   playbookRuns,
+  skills,
 } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import { REFUSED_RUN_LEAD } from "../runs/run-access-refusals.js";
 
 const logger = createLogger({ module: "access-request-rerun" });
 
 /** How many refusal rows of one key are read for its blocked runs. */
 const REFUSALS_READ_MAX = 200;
+
+/** The triggers whose run carries no event payload: a re-run as of now is the same run. */
+const RERUNNABLE_TRIGGERS = ["cron", "manual"] as const;
 
 /** One failed run a refusal blocked, as the pick reads it. */
 export interface BlockedRunCandidate {
@@ -129,10 +142,15 @@ async function readBlockedRuns(requestId: string): Promise<BlockedRunPick[]> {
         )
       )
     )
+    .innerJoin(automations, eq(automations.id, automationRuns.automationId))
     .where(
       and(
         inArray(playbookRuns.sessionId, sessionIds),
-        eq(playbookRuns.status, "failed")
+        eq(playbookRuns.status, "failed"),
+        // Failed REFUSED, never for another reason.
+        drizzleSql`${playbookRuns.error} LIKE ${`${REFUSED_RUN_LEAD}%`}`,
+        eq(automations.status, "active"),
+        inArray(automations.triggerType, [...RERUNNABLE_TRIGGERS])
       )
     );
   if (candidates.length === 0) return [];
@@ -149,10 +167,57 @@ async function readBlockedRuns(requestId: string): Promise<BlockedRunPick[]> {
       desc(automationRuns.startedAt),
       desc(automationRuns.id)
     );
-  return pickBlockedRuns(
+  const picks = pickBlockedRuns(
     candidates,
     new Map(latest.map((l) => [l.automationId, l.id]))
   );
+  return withoutLapsedRules(picks);
+}
+
+/**
+ * The picks whose automation belongs to a rule past its review date left
+ * out: the trigger door refuses an agent such a run, and Allow is not the
+ * person asking for it either.
+ */
+async function withoutLapsedRules(
+  picks: readonly BlockedRunPick[]
+): Promise<BlockedRunPick[]> {
+  if (picks.length === 0) return [];
+  const rows = await db
+    .select({ id: automations.id, metadata: automations.metadata })
+    .from(automations)
+    .where(
+      inArray(
+        automations.id,
+        picks.map((p) => p.automationId)
+      )
+    );
+  const ruleOf = new Map<string, string>();
+  for (const r of rows) {
+    const ruleId = (r.metadata as Record<string, unknown> | null)?.["ruleId"];
+    if (typeof ruleId === "string" && ruleId.length > 0)
+      ruleOf.set(r.id, ruleId);
+  }
+  if (ruleOf.size === 0) return [...picks];
+  const [{ readRuleMetadata }, { isRuleExpired }] = await Promise.all([
+    import("../rules/index.js"),
+    import("../rules/expiry.js"),
+  ]);
+  const rules = await db
+    .select({ id: skills.id, metadata: skills.metadata })
+    .from(skills)
+    .where(inArray(skills.id, [...new Set(ruleOf.values())]));
+  const lapsed = new Set(
+    rules
+      .filter((r) => {
+        const meta = readRuleMetadata(
+          r.metadata as Record<string, unknown> | null
+        );
+        return !!meta && isRuleExpired(meta.expiresAt);
+      })
+      .map((r) => r.id)
+  );
+  return picks.filter((p) => !lapsed.has(ruleOf.get(p.automationId) ?? ""));
 }
 
 /** The trigger door, as the person who allowed the request calls it. */
