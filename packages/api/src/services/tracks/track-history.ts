@@ -39,12 +39,13 @@ import {
   inArray,
   or,
   drizzleSql,
-  events,
   focusSessions,
   proposals,
   sessionEvaluations,
   sessionStarterAgentIdSql,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   OPEN_SESSION_STATUSES,
   computeSessionVerdict,
@@ -166,30 +167,36 @@ export async function readTrackHistory(
   }
 
   const [receipts, sessions] = await Promise.all([
-    db
-      .select({
-        id: events.id,
-        at: events.timestamp,
-        userId: events.userId,
-        status: drizzleSql<string | null>`${events.data}->>'status'`,
-        currentStage: drizzleSql<
-          string | null
-        >`${events.data}->>'currentStage'`,
-        checkGate: drizzleSql<unknown>`${events.data}->'metadata'->'checkGate'`,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.subjectType, "track"),
-          eq(events.subjectId, track.id),
-          inArray(events.type, [
-            "track.create.completed",
-            "track.update.completed",
-          ])
-        )
-      )
-      .orderBy(asc(events.timestamp), asc(events.id))
-      .limit(cap + 1),
+    // From the track's creation, less a day of slack (a receipt is written
+    // after its row, so none should precede it; unmeasured, hence the lead).
+    readEvents(
+      {
+        types: ["track.create.completed", "track.update.completed"],
+        since: new Date(new Date(track.createdAt).getTime() - DAY_MS),
+      },
+      (ev) =>
+        db
+          .select({
+            id: ev.c.id,
+            at: ev.c.timestamp,
+            userId: ev.c.userId,
+            status: drizzleSql<string | null>`${ev.c.data}->>'status'`,
+            currentStage: drizzleSql<
+              string | null
+            >`${ev.c.data}->>'currentStage'`,
+            checkGate: drizzleSql<unknown>`${ev.c.data}->'metadata'->'checkGate'`,
+          })
+          .from(ev.from)
+          .where(
+            and(
+              ev.where,
+              eq(ev.c.subjectType, "track"),
+              eq(ev.c.subjectId, track.id)
+            )
+          )
+          .orderBy(asc(ev.c.timestamp), asc(ev.c.id))
+          .limit(cap + 1)
+    ),
     db
       .select({
         id: focusSessions.id,

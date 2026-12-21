@@ -92,37 +92,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/api/src/services/runs/session-activity.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); loadSessionActivity",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/timeline/read-timeline.ts": {
-        "count": 4,
-        "reason": "cheap on the founder's pod, kept; readSessionTimelines factsRanked, readSessionTimelines slotsRanked, readPullRequestTimeline prRows, readPullRequestTimeline ciRows; 2 of 4 sites not seen",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 278,
-          "meanMs": 35.8,
-          "totalS": 10.0,
-          "sharePct": 0.003
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/tracks/track-history.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); readTrackHistory receipts",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
       "packages/api/src/utils/ai-feedback-events.ts": {
         "count": 1,
         "reason": "not seen in the window (rare or never run; not proven cheap); routeDecisionChosenWorkspace",
@@ -149,19 +118,6 @@
           "seen": false
         },
         "reviewBy": "2027-03-13"
-      },
-      "packages/database/src/repositories/event-repository.ts": {
-        "count": 9,
-        "reason": "getCorrelatedEventsBatch is bounded since backend#1896 (14 Dec 2026, lane-time; finding cb8a0090): its measured cost below is from before that fix, measure again after the release; findById, getAggregateStream, getAggregateVersion, getCorrelatedEvents, getCorrelatedEventsBatch, getEventsByType, searchEvents, listAgentRuns, countEvents, activityStats; only getCorrelatedEventsBatch seen (447 ms mean, caller routers/proposals/display.ts:901; bound by the proposals created_at); 9 other readers not seen; earlier: the event repository: its readers pass bounds as conditions built at run time, which a static scan cannot see; review each reader",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 4719,
-          "meanMs": 447.3,
-          "totalS": 2110.8,
-          "sharePct": 0.712
-        },
-        "reviewBy": "2027-01-15"
       },
       "packages/database/src/services/interactions/interaction-evidence.ts": {
         "count": 1,

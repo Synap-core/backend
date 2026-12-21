@@ -823,7 +823,9 @@ const FIXED: Array<{
 
 /** One real offender per pattern the scan must keep seeing (fix it: pin another). */
 const KNOWN_POSITIVE: Record<ReadPattern, string> = {
-  "events-unbounded": "packages/database/src/repositories/event-repository.ts",
+  // event-repository.ts was the pin until the events read door (batch B1) moved
+  // its readers; hold-resume.ts is the last batch's (E), so it stays.
+  "events-unbounded": "packages/jobs/src/workers/hold-resume.ts",
   // session-interactions.ts was the pin until backend#1381 fixed it (now in FIXED).
   "key-cast-to-text":
     "packages/api/src/services/diagnose/automation-dispatch.ts",

@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { GALLERY_TILE } from "../../../components/gallery-card";
 import { objectMark } from "../../../../_lib/object/kind-icon";
 import { CellThumb, IdentityMark } from "../console/cell-thumb";
 import { kindLooksT } from "./copy";
@@ -18,7 +19,7 @@ export function LookThumb({ row }: { row: KindLookRow }) {
     <div
       aria-hidden
       inert
-      className="relative h-32 overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]"
+      className={`relative ${GALLERY_TILE} w-full overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]`}
     >
       {body}
     </div>

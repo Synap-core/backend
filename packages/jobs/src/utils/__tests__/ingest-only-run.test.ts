@@ -3,6 +3,7 @@ import {
   isIngestOnlyAutomation,
   nodeNeedsRunSession,
 } from "../ingest-only-run.js";
+import { READ_ONLY_NODE_TYPES } from "../../workers/node-effects.js";
 
 const INGEST = {
   dataContract: {
@@ -200,6 +201,28 @@ describe("nodeNeedsRunSession: a run opens a session only when someone must work
       node("x", "some_future_node", {}),
     ]) {
       expect(nodeNeedsRunSession(n), JSON.stringify(n)).toBe(true);
+    }
+  });
+});
+
+describe("ingest-only reads its step types from node-effects.ts, the one list", () => {
+  // Today the derived set equals the hand list it replaced, so this test also
+  // passes on that hand list. What it catches is DRIFT: a read-only step type
+  // added to node-effects.ts that ingest-only does not follow (negative
+  // control: such a type added with the old hand list goes red here).
+  it("every read-only step type but loop only stores; a loop keeps its session", () => {
+    expect(READ_ONLY_NODE_TYPES.size).toBeGreaterThanOrEqual(14);
+    expect(READ_ONLY_NODE_TYPES.has("loop")).toBe(true);
+    for (const type of READ_ONLY_NODE_TYPES) {
+      const stores = type !== "loop";
+      expect(nodeNeedsRunSession({ type, data: {} }), type).toBe(!stores);
+      expect(
+        isIngestOnlyAutomation({
+          metadata: INGEST,
+          flowDefinition: { nodes: [node("n", type)] },
+        }),
+        type
+      ).toBe(stores);
     }
   });
 });

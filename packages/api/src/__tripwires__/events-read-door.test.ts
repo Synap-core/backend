@@ -66,7 +66,7 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * from 50 to 52 when the detector learned `query.events.find…` (finding
  * 55840672: enrichment-projector.ts, metadata-projector.ts).
  */
-const CEILING = 42;
+const CEILING = 35;
 
 /** Whether a source file reads the `events` table directly. */
 function readsEventsDirectly(source: string): boolean {

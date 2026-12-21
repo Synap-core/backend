@@ -47,6 +47,8 @@ const CLASSIFIED: Record<string, string> = {
     "declared write-back keys; the kind's lifecycle property is skipped by name",
   "api/src/services/event-sync/run-gcal-import.ts":
     "VOLATILE_EVENT_PROPERTIES only (dates, location, links, description)",
+  "api/src/services/event-sync/gmail-thread-sync.ts":
+    "a mail record's refresh: REFRESHED_MAIL_PROPERTIES only (body, sender, recipients, sentAt, threadId, direction); mail declares no lifecycle property",
   "api/src/routers/devplane.ts": "a vault reference (secret) property",
   "database/src/services/team-person-bridge.ts": "linkedUserId only",
   "api/src/services/entity-body/promote-property-to-body.ts":
