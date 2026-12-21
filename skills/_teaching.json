@@ -591,6 +591,17 @@
       "capability": null
     }
   },
+  "synap/event-backbone": {
+    "teachesTools": [],
+    "skillGroup": "core",
+    "alwaysOn": false,
+    "summary": "The event backbone for any agent: one log, facts owed in the write, pushed reactions, waking instead of polling, reading the log with a time bound, source trust. Not for changing code (that is backbone).",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
   "synap/scope": {
     "teachesTools": [],
     "skillGroup": "core",
