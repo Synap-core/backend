@@ -169,7 +169,7 @@ export function CardPreviewView({
   drawn?: ReactNode;
 }) {
   if (state === "cant-draw") {
-    return <QuietTile Icon={mark.Icon} color={mark.color} />;
+    return null;
   }
   return (
     <div
