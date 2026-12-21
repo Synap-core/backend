@@ -2379,7 +2379,10 @@ export const automationsRouter = router({
           // OPTIONAL on the wire: dependents' sample rows predate it.
           .map(
             (a) =>
-              ({ ...a, startsProcess: starts.get(a.id) ?? null }) as typeof a & {
+              ({
+                ...a,
+                startsProcess: starts.get(a.id) ?? null,
+              }) as typeof a & {
                 startsProcess?: StartsProcess | null;
               }
           ),

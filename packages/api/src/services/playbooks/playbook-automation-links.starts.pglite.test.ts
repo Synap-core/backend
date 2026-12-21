@@ -99,7 +99,10 @@ describe("readStartsProcessFor", () => {
       playbookName: "Weekly review",
       role: "activator",
     });
-    expect(got.get(id(2))).toMatchObject({ playbookName: "Collecter", role: "link" });
+    expect(got.get(id(2))).toMatchObject({
+      playbookName: "Collecter",
+      role: "link",
+    });
     expect(got.get(id(3))).toMatchObject({ role: "starter" });
   });
 
@@ -111,7 +114,10 @@ describe("readStartsProcessFor", () => {
 
   it("a compiled start outranks a hand-written starter", async () => {
     const got = await readStartsProcessFor(h.db as never, AUTOMATIONS);
-    expect(got.get(id(6))).toMatchObject({ playbookId: PB_A, role: "activator" });
+    expect(got.get(id(6))).toMatchObject({
+      playbookId: PB_A,
+      role: "activator",
+    });
   });
 
   it("reads nothing for no ids", async () => {

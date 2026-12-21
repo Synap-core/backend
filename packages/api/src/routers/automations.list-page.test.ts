@@ -63,15 +63,15 @@ vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
   ...(await orig<
     typeof import("../services/playbooks/playbook-automation-links.js")
   >()),
-  readStartsProcessFor: vi.fn(
-    async (_db: unknown, ids: string[]) =>
-      new Map(
-        ids.slice(0, 1).map((id) => [
-          id,
-          { playbookId: "pb-1", playbookName: "Weekly review", role: "activator" },
-        ])
-      )
-  ),
+  readStartsProcessFor: vi.fn(async (_db: unknown, ids: string[]) => {
+    const [first] = ids;
+    const start = {
+      playbookId: "pb-1",
+      playbookName: "Weekly review",
+      role: "activator",
+    };
+    return new Map(first ? [[first, start]] : []);
+  }),
 }));
 
 import { automationsRouter } from "./automations.js";
