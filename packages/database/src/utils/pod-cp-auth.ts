@@ -61,13 +61,7 @@ export type PodCpPurpose =
    * (`POST /pods/:id/agent-reports/:reportId/fixed`, verb
    * `agent_report.mark_fixed`); the CP accepts a pod-signed token only for it.
    */
-  | "reports"
-  /**
-   * A host fault the pod cannot fix itself (its update timer stays off, its
-   * host stopped reporting): `POST /internal/host-faults` files ONE ticket
-   * with the operator (apps/api host-faults). A pod-signed token only.
-   */
-  | "host";
+  | "reports";
 
 /** The credential a call site used before R1-b (its transition fallback). */
 export type PodCpLegacyCredential = "internal-key" | "relay-key";

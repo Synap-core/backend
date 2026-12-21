@@ -37616,8 +37616,7 @@ export interface ResourceReading {
 declare const HOST_ACTIONS: readonly [
 	"prune-build-cache",
 	"prune-old-images",
-	"restart-service",
-	"update-now"
+	"restart-service"
 ];
 export type HostAction = (typeof HOST_ACTIONS)[number];
 declare const RESTARTABLE_SERVICES: readonly [
@@ -68566,7 +68565,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		requestAction: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				action: "prune-build-cache" | "prune-old-images" | "restart-service" | "update-now";
+				action: "prune-build-cache" | "prune-old-images" | "restart-service";
 				service?: string | undefined;
 			};
 			meta: object;

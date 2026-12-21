@@ -45,8 +45,6 @@ export const HOST_ACTIONS = [
   "prune-build-cache",
   "prune-old-images",
   "restart-service",
-  /** Pod updates' "Update now" (the host picks the release: its channel). */
-  "update-now",
 ] as const;
 export type HostAction = (typeof HOST_ACTIONS)[number];
 

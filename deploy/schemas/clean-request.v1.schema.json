@@ -12,7 +12,7 @@
       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     },
     "action": {
-      "enum": ["prune-build-cache", "prune-old-images", "restart-service", "update-now"]
+      "enum": ["prune-build-cache", "prune-old-images", "restart-service"]
     },
     "service": {
       "description": "restart-service only. postgres and postgres-backup are never restarted.",

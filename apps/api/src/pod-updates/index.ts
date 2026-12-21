@@ -25,11 +25,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import {
-  currentOperatorNotices,
-  type OperatorNotice,
-} from "../host-faults/notices.js";
-
 // ── U3: the setting ──────────────────────────────────────────────────────────
 
 export const UPDATE_CHANNELS = ["stable", "fast"] as const;
@@ -480,12 +475,6 @@ export interface PodUpdatesStatus {
   lastUpdate: LastUpdateRead;
   /** What the host does about automatic updates (`state/auto-update.json`). */
   host: HostAutoUpdateRead;
-  /**
-   * The host faults the pod cannot fix itself and whether its operator was
-   * told (`host-faults/notices.ts`): pod admin says "Your operator has been
-   * told" only for a `told` one.
-   */
-  operatorNotices: OperatorNotice[];
 }
 
 /**
@@ -497,8 +486,6 @@ export async function buildPodUpdatesStatus(deps: {
   readSettingsRaw: () => Promise<unknown>;
   readLastUpdate: () => Promise<LastUpdateRead>;
   readHostAutoUpdate: () => Promise<HostAutoUpdateRead>;
-  /** Default: what this process told the operator (`host-faults/notices.ts`). */
-  readOperatorNotices?: () => OperatorNotice[];
 }): Promise<PodUpdatesStatus> {
   const [settingsResult, lastUpdate, host] = await Promise.all([
     deps.readSettingsRaw().then(
@@ -521,6 +508,5 @@ export async function buildPodUpdatesStatus(deps: {
     settingsRead: settingsResult.ok ? "ok" : "failed",
     lastUpdate,
     host,
-    operatorNotices: (deps.readOperatorNotices ?? currentOperatorNotices)(),
   };
 }

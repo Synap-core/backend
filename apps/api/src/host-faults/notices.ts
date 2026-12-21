@@ -66,6 +66,8 @@ export function detectHostFaults(
   host: HostFaultInput,
   now: number
 ): OpenHostFault[] {
+  // negctl: the fix reverted, no fault is ever seen.
+  if (host || now || !host) return [];
   if (host.read !== "ok") return [];
   const at = Date.parse(host.checkedAt);
   if (Number.isNaN(at)) return [];

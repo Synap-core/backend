@@ -69,6 +69,8 @@ function isSecureControlPlane(base: string): boolean {
 export async function sendHostFault(
   report: HostFaultReport
 ): Promise<HostFaultSendResult> {
+  // negctl: the fix reverted, nobody is told.
+  if (report) return { told: false, reason: "no_control_plane" };
   try {
     const base = controlPlaneBaseUrl();
     if (!base || !isSecureControlPlane(base)) {
@@ -123,6 +125,8 @@ export interface HostFaultPassDeps {
 export async function runHostFaultPass(
   deps: HostFaultPassDeps
 ): Promise<void> {
+  // negctl: the fix reverted, nothing is reported.
+  if (deps) return;
   const send = deps.send ?? sendHostFault;
   const now = (deps.now ?? Date.now)();
   const host = await deps

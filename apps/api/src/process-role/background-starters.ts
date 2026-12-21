@@ -376,29 +376,6 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
-    key: "host-fault-report",
-    runsIn: API_SIDE,
-    phase: "boot",
-    detached: true,
-    why: "one reporter per pod: the API process reads the host's report and holds what it told the operator",
-    // A host fault the pod cannot fix itself (its update timer stays off
-    // after heal tried, its host stopped reporting) reaches its operator as
-    // ONE Control Plane ticket, and pod admin says "Your operator has been
-    // told" only once the CP answered that it exists (founder, 21 Dec 2026).
-    // Now and every 5 min; the timer is unref'd, like the setting sync.
-    async start({ localMode }) {
-      if (localMode) return; // a local pod has no host and no operator
-      const { readHostAutoUpdate } = await import("../pod-updates/index.js");
-      const { runHostFaultPass } = await import("../host-faults/index.js");
-      const pass = () =>
-        runHostFaultPass({ readHost: () => readHostAutoUpdate() }).catch(
-          () => undefined
-        );
-      await pass();
-      setInterval(() => void pass(), 5 * 60_000).unref();
-    },
-  },
-  {
     key: "session-changed-listener",
     runsIn: API_SIDE,
     phase: "boot",

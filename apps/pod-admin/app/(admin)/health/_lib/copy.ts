@@ -125,7 +125,7 @@ export const en = {
   "detail.backup.never": "No backup yet",
   "detail.search.ready": "Answering",
   "detail.search.notReady":
-    "Not answering. The host restarts it by itself",
+    "Not answering. The host restarts it by itself; if it stays down, run synap doctor on the host",
   "detail.search.degraded":
     "Answering, but its index refuses some records ({collections}). The next update reindexes them",
   "detail.console.ok": "Answering",
@@ -163,10 +163,8 @@ export const en = {
   "action.restart.select": "Service",
   "action.restart.run": "Restart…",
   "action.readings.title": "Readings stopped",
-  "action.readings.untold":
-    "The host writes its readings every 2 minutes, with its heal timer. It has stopped, so it no longer heals or updates the pod by itself. Tell the person who runs the server.",
-  "action.readings.told":
-    "The host writes its readings every 2 minutes, with its heal timer. It has stopped, so it no longer heals or updates the pod by itself. Your operator has been told.",
+  "action.readings.body":
+    "The host writes its readings every 2 minutes, with its heal timer. On the machine that hosts the pod, run this:",
 
   "confirm.restart.title": "Restart {service}?",
   "confirm.restart.body":
@@ -361,7 +359,7 @@ export const fr: Catalog<typeof en> = {
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
   "detail.search.ready": "Répond",
   "detail.search.notReady":
-    "Ne répond pas. L’hôte la redémarre de lui-même",
+    "Ne répond pas. L’hôte la redémarre de lui-même ; si elle reste en panne, lancez synap doctor sur l’hôte",
   "detail.search.degraded":
     "Répond, mais son index refuse certains éléments ({collections}). La prochaine mise à jour les réindexe",
   "detail.console.ok": "Répond",
@@ -400,10 +398,8 @@ export const fr: Catalog<typeof en> = {
   "action.restart.select": "Service",
   "action.restart.run": "Redémarrer…",
   "action.readings.title": "Mesures interrompues",
-  "action.readings.untold":
-    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Il s’est arrêté : il ne répare ni ne met plus à jour le pod de lui-même. Prévenez la personne qui administre le serveur.",
-  "action.readings.told":
-    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Il s’est arrêté : il ne répare ni ne met plus à jour le pod de lui-même. Votre administrateur a été prévenu.",
+  "action.readings.body":
+    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Sur la machine qui héberge le pod, lancez :",
 
   "confirm.restart.title": "Redémarrer {service} ?",
   "confirm.restart.body":
