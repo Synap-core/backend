@@ -383,20 +383,18 @@ function HomeReadFailed({
     .map(([key, value]) => `${key}: ${String(value)}`)
     .join("\n");
   return (
-    <div className="flex flex-col items-center gap-2 px-3 py-8">
-      <p className="text-[12.5px] text-status-down">{t("home.failedRead")}</p>
-      <div className="flex items-center gap-2">
-        {onRetry && (
-          <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-            {t("home.retry")}
-          </Button>
-        )}
-        <CopyButton
-          text={detail}
-          label={t("home.copyDetails")}
-          variant="light"
-        />
-      </div>
+    <div className="px-3 py-8">
+      <ResourceRowError
+        message={t("home.failedRead")}
+        hint={
+          <CopyButton
+            text={detail}
+            label={t("home.copyDetails")}
+            variant="light"
+          />
+        }
+        onRetry={onRetry}
+      />
     </div>
   );
 }
@@ -974,18 +972,13 @@ function HomePickerBody({
         {canPickView && (
           <>
             {views.isError ? (
-              <div className="flex flex-wrap items-center gap-2 px-2">
-                <p className="text-small text-foreground/70">
-                  {t("home.pick.views.failed")}
-                </p>
-                <Button
-                  size="sm"
-                  variant="flat"
-                  onPress={() => void views.refetch()}
-                >
-                  {t("home.pick.views.retry")}
-                </Button>
-              </div>
+              <div className="px-2">
+ <ResourceRowError
+ compact
+ message={t("home.pick.views.failed")}
+ onRetry={() => void views.refetch()}
+ />
+ </div>
             ) : !scope.workspaceId ||
               (!views.isLoading && choices.length === 0) ? (
               <p className="px-2 text-small text-foreground/70">
@@ -1042,20 +1035,15 @@ function HomePickerBody({
               {t("home.pick.group.pages", { kind: scope.of })}
             </PickerGroupTitle>
             {pagesFailed && (
-              <div className="flex flex-wrap items-center gap-2 px-2">
-                <p className="text-small text-foreground/70">
-                  {t("home.pick.pages.failed")}
-                </p>
-                <Button
-                  size="sm"
-                  variant="flat"
-                  onPress={() =>
-                    void Promise.all(pageReads.map((r) => r.refetch()))
-                  }
-                >
-                  {t("home.pick.views.retry")}
-                </Button>
-              </div>
+              <div className="px-2">
+ <ResourceRowError
+ compact
+ message={t("home.pick.pages.failed")}
+ onRetry={() =>
+ void Promise.all(pageReads.map((r) => r.refetch()))
+ }
+ />
+ </div>
             )}
             {shownPages.map((p) =>
               row(

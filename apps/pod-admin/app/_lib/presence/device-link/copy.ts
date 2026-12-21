@@ -27,7 +27,6 @@ export const en = {
   "panel.cancel": "Cancel",
   "panel.statusFailed":
     "Couldn’t check whether it was approved. Your request is still waiting.",
-  "panel.tryAgain": "Try again",
   "panel.copyDetails": "Copy details",
   "panel.copyDetails.aria": "Copy the technical details of this error",
   "panel.approved": "Approved. Create a passkey on this device to finish.",
@@ -92,7 +91,6 @@ export const fr: Catalog<typeof en> = {
   "panel.cancel": "Annuler",
   "panel.statusFailed":
     "Impossible de vérifier si elle a été approuvée. Votre demande attend toujours.",
-  "panel.tryAgain": "Réessayer",
   "panel.copyDetails": "Copier les détails",
   "panel.copyDetails.aria": "Copier les détails techniques de cette erreur",
   "panel.approved":

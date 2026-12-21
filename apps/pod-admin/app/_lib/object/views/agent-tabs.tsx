@@ -181,7 +181,14 @@ export function ManagedModelLine({
     );
   if (overrides.isError || models.isError || !models.data)
     return (
-      <span className="text-status-down">{t("agent.runsOn.modelFailed")}</span>
+      <ResourceRowError
+        compact
+        message={t("agent.runsOn.modelFailed")}
+        onRetry={() => {
+          void overrides.refetch();
+          void models.refetch();
+        }}
+      />
     );
   const words = personModelWords(ownerId, overrides.data, models.data);
   if (!words) return <>{t("agent.runsOn.line.managed")}</>;

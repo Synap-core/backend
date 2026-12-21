@@ -24,6 +24,7 @@ import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 import { isTwoWaysRefusal } from "./ways-in-model";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -82,19 +83,10 @@ export function DeviceKeysCard() {
         {list.isLoading ? (
           <div className="h-10 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
         ) : list.isError ? (
-          <div className="flex flex-col items-start gap-2">
-            <p role="alert" className="text-[12.5px] text-status-down">
-              {t("devices.failed")}
-            </p>
-            <Button
-              size="sm"
-              variant="flat"
-              radius="md"
-              onPress={() => void list.refetch()}
-            >
-              {t("devices.retry")}
-            </Button>
-          </div>
+          <ResourceRowError
+ message={t("devices.failed")}
+ onRetry={() => void list.refetch()}
+ />
         ) : (
           <div className="flex flex-col gap-3">
             {rows.length === 0 ? (

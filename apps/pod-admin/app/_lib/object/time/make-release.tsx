@@ -20,6 +20,7 @@ import type { TFunction } from "@synap-core/types/i18n";
 import { trpc } from "../../../../lib/trpc";
 import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import type { en } from "./copy";
+import { readableError } from "../../../../lib/format";
 
 type T = TFunction<typeof en>;
 
@@ -37,11 +38,11 @@ export function releaseFailure(
 ): { headline: string; detail: string | null } | null {
   if (!error) return null;
   if (error.data?.code === "FORBIDDEN")
-    return { headline: t("release.refused"), detail: error.message || null };
+    return { headline: t("release.refused"), detail: readableError(error.message) ?? null };
   // The version is already a release (with another label): the pod's own
   // sentence says which. Asking again can never succeed.
   if (error.data?.code === "CONFLICT")
-    return { headline: t("release.conflict"), detail: error.message || null };
+    return { headline: t("release.conflict"), detail: readableError(error.message) ?? null };
   return { headline: t("release.failed"), detail: null };
 }
 

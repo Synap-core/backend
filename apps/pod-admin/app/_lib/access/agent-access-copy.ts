@@ -78,7 +78,6 @@ export const en = {
     "Its access was saved, but how its changes land was not. Try again.",
   "chooser.loading": "Reading what it may do",
   "chooser.loadFailed": "Couldn’t read what it may do now.",
-  "chooser.retry": "Try again",
 
   "chooser.agent.byArea":
     "This pod can’t set an AI’s access by preset yet. Set it by area instead.",
@@ -171,7 +170,6 @@ export const fr: Catalog<typeof en> = {
     "Son accès a été enregistré, mais pas la façon dont ses modifications s’appliquent. Réessayez.",
   "chooser.loading": "Lecture de ce qu’elle peut faire",
   "chooser.loadFailed": "Impossible de lire ce qu’elle peut faire.",
-  "chooser.retry": "Réessayer",
 
   "chooser.agent.byArea":
     "Ce pod ne peut pas encore régler l’accès d’une IA par préréglage. Réglez-le par domaine.",

@@ -137,6 +137,7 @@ import { AgentMark } from "../provenance-chips";
 import { couldNotLoad, loadFailure, notFound } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { personError } from "../../person-error";
 
 const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
 
@@ -792,7 +793,7 @@ export function AgentMoreMenu({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Disconnect failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -815,7 +816,7 @@ export function AgentMoreMenu({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Remove failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },

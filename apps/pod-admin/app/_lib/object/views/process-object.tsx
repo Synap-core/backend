@@ -51,7 +51,7 @@ import { navHref } from "../../../../lib/console-nav";
 import { openIn } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { ResourceRow } from "../../../(admin)/components/resource-row";
+import { ResourceRow, ResourceRowError } from "../../../(admin)/components/resource-row";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { machinePill } from "../../../(admin)/components/status-tone";
@@ -87,6 +87,7 @@ import { mayEditProcess } from "../step-panel/step-panel-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { personError } from "../../person-error";
 
 export function ProcessObject({
   id,
@@ -382,7 +383,7 @@ export function ProcessObject({
                 } catch (err) {
                   addToast({
                     title: t("archive.failed"),
-                    description: err instanceof Error ? err.message : undefined,
+                    description: personError(err),
                     color: "danger",
                   });
                   throw err;
@@ -653,7 +654,7 @@ function NeedsSection({
     } catch (err) {
       addToast({
         title: t("action.failed"),
-        description: err instanceof Error ? err.message : undefined,
+        description: personError(err),
         color: "danger",
       });
     }
@@ -780,9 +781,11 @@ function NeedsSection({
           </div>
         )}
         {hasNeedEntry && workspaceId && coverage.isError && (
-          <p className="text-[12px] text-foreground/65">
-            {t("needs.coverageFailed")}
-          </p>
+          <ResourceRowError
+            compact
+            message={t("needs.coverageFailed")}
+            onRetry={() => void coverage.refetch()}
+          />
         )}
         <p className="text-[12px] text-foreground/65">{t("needs.shared")}</p>
       </div>

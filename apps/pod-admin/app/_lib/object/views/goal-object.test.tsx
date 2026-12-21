@@ -448,7 +448,7 @@ describe("GoalObject — a promise and its progress, in order", () => {
     h.goal = goalWith(OPEN_CRITERIA);
     const out = render();
     expect(out).toContain(WORK_MAP_EN["goal.rollup.failed"]);
-    expect(out).toContain(WORK_MAP_EN["goal.retry"]);
+    expect(out).toContain(">Retry<");
     // The page itself still stands.
     expect(out).toContain("Done when");
   });

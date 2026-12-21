@@ -256,7 +256,9 @@ export function CapabilityObject({
             if (r.kind === "skill") delete next[r.id];
           }
           for (const r of failed) {
-            if (r.kind === "skill" && !r.ok) next[r.id] = r.error;
+            if (r.kind === "skill" && !r.ok)
+              next[r.id] =
+                readableError(r.error) ?? "The pod didn’t change this action.";
           }
           return next;
         });
@@ -266,7 +268,9 @@ export function CapabilityObject({
             if (r.kind === "tool") delete next[r.id];
           }
           for (const r of failed) {
-            if (r.kind === "tool" && !r.ok) next[r.id] = r.error;
+            if (r.kind === "tool" && !r.ok)
+              next[r.id] =
+                readableError(r.error) ?? toolsT()("access.notChanged");
           }
           return next;
         });
