@@ -22,19 +22,19 @@ const keys = (nav: SpaceNav) => [
 ];
 
 describe("spaceNav: a space", () => {
-  it("is Home, Display, Data, Engine, its chats, Settings", () => {
+  it("is Home, Data, Display, Engine, its chats, Settings", () => {
     const nav = spaceNav({ scope: ws, chats: [{ id: "c1", title: "Team" }] });
     expect(keys(nav)).toEqual([
       "home",
-      "section:display",
       "section:data",
+      "section:display",
       "section:engine",
       "group:chats",
       "settings",
     ]);
     expect(nav.sections.map((r) => r.target)).toEqual([
-      { kind: "section", section: "display" },
       { kind: "section", section: "data" },
+      { kind: "section", section: "display" },
       { kind: "section", section: "engine" },
     ]);
     expect(nav.settings?.target).toEqual({ kind: "settings" });
@@ -83,8 +83,8 @@ describe("spaceNav: a project", () => {
       "home",
       "group:goals",
       "group:spaces",
-      "section:display",
       "section:data",
+      "section:display",
       "section:engine",
     ]);
     expect(nav.before[1].rows.map((r) => r.label)).toEqual(["Brand", "Sales"]);

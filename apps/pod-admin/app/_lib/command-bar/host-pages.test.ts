@@ -223,14 +223,20 @@ describe("inside a space or a project, its pages first", () => {
     const scoped = pages.filter((p) => p.id.startsWith("scope:"));
     expect(scoped.map((p) => p.id)).toEqual(
       expect.arrayContaining([
+        "scope:section:data",
         "scope:page:views",
         "scope:page:pages",
         "scope:page:buildingBlocks",
-        "scope:section:data",
         "scope:section:engine",
         "scope:page:processes",
         "scope:settings",
       ])
+    );
+    // The scope's pages come in the pod sidebar's order: Data, Display, Engine.
+    const at = (id: string) => scoped.findIndex((p) => p.id === id);
+    expect(at("scope:section:data")).toBeLessThan(at("scope:page:views"));
+    expect(at("scope:page:buildingBlocks")).toBeLessThan(
+      at("scope:section:engine")
     );
     // Display and its three pages open inside the space too: Building blocks
     // on its first part (its bare address redirects and drops the query).

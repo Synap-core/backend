@@ -8,8 +8,8 @@
  * 9 Dec 2026, decision 573c6a88, replacing the kind / process / view rows
  * of plan c3968cb8 S1):
  *
- *   a space    Home · Display · Data · Engine · Chats · Settings
- *   a project  Home · Goals · Spaces · Display · Data · Engine
+ *   a space    Home · Data · Display · Engine · Chats · Settings
+ *   a project  Home · Goals · Spaces · Data · Display · Engine
  *
  * Chats always show (founder, 9 Dec 2026: "The chat part should be kept";
  * the per-browser hide of #1755 left no way back, and is gone).
@@ -50,7 +50,7 @@ export interface SpaceNavShape {
 }
 
 /** The pod's sections a scope's sidebar opens, filtered to the scope. */
-export const SPACE_NAV_SECTIONS = ["display", "data", "engine"] as const;
+export const SPACE_NAV_SECTIONS = ["data", "display", "engine"] as const;
 export type SpaceNavSection = (typeof SPACE_NAV_SECTIONS)[number];
 
 /** Where a row leads. Hosts map each to a route. */
@@ -89,7 +89,7 @@ export interface SpaceNav {
   home: SpaceNavRow;
   /** Groups drawn between Home and the sections (a project's goals and spaces). */
   before: SpaceNavGroup[];
-  /** Display, Data, Engine, in that order. */
+  /** Data, Display, Engine, in that order (the pod sidebar's order). */
   sections: SpaceNavRow[];
   /** Groups drawn after the sections (a space's chats). */
   after: SpaceNavGroup[];

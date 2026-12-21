@@ -4,7 +4,7 @@
  *
  * A space's app IS `/workspaces/<id>` and a project's IS `/projects/<id>`:
  * on those pages the side nav is the scope's own (`spaceNav`). A row that
- * opens a console page inside the scope (Display, Data,
+ * opens a console page inside the scope (Data, Display,
  * Engine, and the
  * lists their panels open) carries `?scope=workspace:<id>`, so the sidebar
  * stays the space's there too, and the page reads the same parameter as
