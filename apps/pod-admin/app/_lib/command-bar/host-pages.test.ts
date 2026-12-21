@@ -288,9 +288,19 @@ describe("inside a space or a project, its pages first", () => {
     // Members see Documents (founder, 17 Dec 2026), so the space's Data row
     // is theirs, and it opens the one Data page they may open, Documents
     // in this space (the scope sidebar's own row), never the admin's /data.
-    expect(pages.find((p) => p.id === "scope:section:data")?.path).toBe(
-      `/documents?space=${SPACE}&scope=workspace%3A${SPACE}`
+    // That row and its only page share one address, so the bar holds ONE
+    // entry for it: the Documents page, found by its name and by "Data".
+    const documents = pages.find(
+      (p) => p.path === `/documents?space=${SPACE}&scope=workspace%3A${SPACE}`
     );
+    expect(documents).toEqual(
+      expect.objectContaining({
+        id: "scope:page:documents",
+        subtitle: "Space · S:data",
+        keywords: ["S:data", "Space"],
+      })
+    );
+    expect(pages.map((p) => p.id)).not.toContain("scope:section:data");
     for (const p of pages) expect(pathOnly(p.path), p.id).not.toBe("/data");
     // Views and Building blocks are admin pages: never a member's door.
     // Display opens on the one page of it they may open, Pages.
