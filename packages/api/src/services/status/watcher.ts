@@ -678,8 +678,7 @@ export const CULPRIT_MERGE_SLACK_MS = DAY_MS;
 export const CULPRIT_UNDATED_WINDOW_MS = 30 * DAY_MS;
 
 /** The earliest instant a snapshot's culprit can have merged. */
-export function culpritSince(snapshot: RepoSnapshotFact, now: Date): Date {
-  const at = snapshot.main.redSince?.at;
+export function culpritSince(at: string | undefined, now: Date): Date {
   const redAt = at ? new Date(at).getTime() : Number.NaN;
   return Number.isNaN(redAt)
     ? new Date(now.getTime() - CULPRIT_UNDATED_WINDOW_MS)
@@ -702,7 +701,10 @@ export async function culpritFacts(
   const wanted = snapshots.flatMap(({ poster, fact }) => {
     const number = culpritsToLookUp(fact);
     if (number === null) return [];
-    since = Math.min(since, culpritSince(fact, now).getTime());
+    since = Math.min(
+      since,
+      culpritSince(fact.main.redSince?.at, now).getTime()
+    );
     return [{ poster, repo: fact.repo.toLowerCase(), number }];
   });
   const out = new Map<string, Map<number, CulpritFact>>();
