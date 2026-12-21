@@ -428,7 +428,7 @@ export async function waitForSessionChanges(
     // Any event ends the wait, as before (`wake` is a verdict for clients, not
     // a filter: a read post or an own answer ends it too) EXCEPT an unverified
     // (asserted) fact: news the next page shows, never a doorbell.
-    (page) => page.events.some((e) => e.wake !== false),
+    (page) => page.events.some((e) => e.trust !== "asserted"),
     async (page) => {
       const answers = page.events.flatMap((e) =>
         e.kind === "answer" ? [e.answer] : []
@@ -588,7 +588,7 @@ export async function waitForConversationChanges(
     // Any event ends the wait, as before (`wake` is a verdict for clients, not
     // a filter: a read post or an own answer ends it too) EXCEPT an unverified
     // (asserted) fact: news the next page shows, never a doorbell.
-    (page) => page.events.some((e) => e.wake !== false),
+    (page) => page.events.some((e) => e.trust !== "asserted"),
     async () => {},
     []
   ).finally(() => releaseFeed?.());
