@@ -29,7 +29,6 @@ import { proposalsT } from "../copy.js";
 import {
   FAILURE_RETRY_ATTEMPTS,
   effectiveFailureOwner,
-  isAiFixableFailureClass,
   readFailureHandling,
   type FailureHandling,
   type FailureHandlingOwner,
@@ -63,11 +62,6 @@ export function failureHandlingAction(
   const cls = handling.errorClass ?? "";
   if (CONNECT.has(cls)) return "connect";
   if (RETRYABLE.has(cls)) return "try_again";
-  // The AI that would have revised it is gone (founder D6, 21 Dec 2026): the
-  // person's one move is to try the same request again.
-  if (handling.why === "unreachable" && isAiFixableFailureClass(cls)) {
-    return "try_again";
-  }
   return "dismiss";
 }
 
@@ -170,8 +164,16 @@ export function failureHandlingView(
     };
   }
   const action = failureHandlingAction({ ...handling, why });
-  const note =
-    why === "loop_cap"
+  // Handed back to an AI that is gone, for a request only a fresh change can
+  // fix (the item changed, or the request was invalid): Try again would fail
+  // the same way, so the one action stays Dismiss, said in one line.
+  const staleRequest =
+    why === "unreachable" &&
+    (handling.errorClass === "conflict" ||
+      handling.errorClass === "validation");
+  const note = staleRequest
+    ? t("proposals.failure.why.changedSince")
+    : why === "loop_cap"
       ? agent
         ? t("proposals.failure.why.loop_cap", { agent })
         : t("proposals.failure.why.loop_capUnnamed")

@@ -269,13 +269,13 @@ describe("a hand-back to an AI whose session ended returns to the person", () =>
   const held = (sessionStatus?: string | null) =>
     isFailureHeldOffPerson({ status: "approval_failed", data, sessionStatus });
 
-  it.each(["closed", "cancelled", "failed", "stale"])(
+  it.each(["closed", "cancelled", "failed"])(
     "session %s: the person's",
     (s) => {
       expect(held(s)).toBe(false);
     }
   );
-  it.each(["active", "paused", null, undefined])(
+  it.each(["active", "paused", "stale", null, undefined])(
     "session %s (or unread): still the AI's",
     (s) => {
       expect(held(s)).toBe(true);

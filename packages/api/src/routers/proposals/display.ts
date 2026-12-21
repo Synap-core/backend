@@ -1052,7 +1052,12 @@ export async function enrichProposalsForDisplay(
             )
           )
       : Promise.resolve(
-          [] as Array<{ id: string; title: string | null; goal: string }>
+          [] as Array<{
+            id: string;
+            title: string | null;
+            goal: string;
+            status: string;
+          }>
         ),
     // Document titles for `targetType: "document"` proposals — see the
     // `documentIds` note above. Owner-floored, batched, skipped entirely when

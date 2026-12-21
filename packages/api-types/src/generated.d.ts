@@ -72002,6 +72002,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				sessionOutputs?: ProposalSessionName[];
 				sessionPrivate?: true;
 				sessionStage?: ProposalSessionName;
+				sessionStatus?: string;
 				setup?: ProposalSetup;
 				sourceMessageId: string | null;
 				status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72167,6 +72168,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72268,6 +72270,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
