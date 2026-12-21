@@ -943,7 +943,7 @@ export const mutateProcs = {
           input.title !== undefined ||
           input.properties !== undefined ||
           (input.deleteProperties?.length ?? 0) > 0;
-        const expired = touched
+        const expired = false
           ? await retireProposalsSatisfiedBy(
               {
                 kind: "entity_updated",

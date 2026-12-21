@@ -308,7 +308,7 @@ function stillHolds(
  * already read by it), they are not a field the patch changes. `entities.update`
  * files `id`, the automation path `entityId`.
  */
-const IDENTITY_PATCH_KEYS = new Set(["id", "entityId"]);
+const IDENTITY_PATCH_KEYS = new Set(["entityId"]);
 /** The patch keys whose "already held" test is defined; any other key keeps the proposal. */
 const JUDGED_PATCH_KEYS = new Set(["title", "properties", "deleteProperties"]);
 
