@@ -57,8 +57,8 @@ export function Step1Pattern({
           selected={pattern === "hub-protocol"}
           onSelect={() => onPattern("hub-protocol")}
           icon={<Bot className="h-4 w-4 text-foreground/60" />}
-          title="Hub Protocol"
-          description="Your AI agent uses Hub Protocol ops: memory, proposals, channels."
+          title="AI agent"
+          description="Your AI agent reads and writes memory, proposals and channels in this space."
         />
         <PatternCard
           selected={pattern === "webhook-outbound"}
@@ -72,7 +72,7 @@ export function Step1Pattern({
           onSelect={() => onPattern("webhook-inbound")}
           icon={<ArrowDownToLine className="h-4 w-4 text-foreground/60" />}
           title="Webhook — Inbound"
-          description="Your service sends events into this pod via Hub Protocol."
+          description="Your service sends events into this pod."
         />
       </div>
     </>

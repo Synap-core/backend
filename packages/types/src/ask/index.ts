@@ -88,6 +88,10 @@ export const ASK_LIMITS = {
   /** "What I looked at" — the objects the agent read before asking. */
   lookedAtMax: 8,
   lookedAtIdMaxChars: 200,
+  /** The hand-back's "what I did" — one line (decision 79eb0b7b, D1). */
+  didMaxChars: 200,
+  /** The hand-back's "look at this": 1 to this many refs, the first is the picture. */
+  showMax: 3,
   /** "What it unblocks" — one line on a human-owned slot (decision E). */
   unblocksMaxChars: 200,
   /** The asker's own "why" on a human-owned slot. */
@@ -661,6 +665,44 @@ const lookedAtField = {
   risk: z.enum(ASK_RISK_LEVELS).optional(),
 };
 
+// ─── The hand-back (decision 79eb0b7b, D1) ─────────────────────────────────
+
+/**
+ * When an agent stops for the person, its hand-back is a SHAPE of the ask it
+ * files, never a second door (decision a93a7086, "one question door"): two
+ * fields beside the question.
+ *   `did`  — one line, what the agent did ("Drew the seven states at 34 px").
+ *   `show` — 1 to {@link ASK_LIMITS.showMax} objects the person should LOOK AT
+ *            before answering, the first is the picture the card leads with
+ *            (a still image, a page; a Lottie or a GLB opens its own page,
+ *            D3). Not `lookedAt`: that is what the agent READ, provenance;
+ *            `show` is what the PERSON is shown.
+ * `show` refs are `{kind, id}` only, floored against the writer like
+ * `lookedAt` (`findUnreachableOutputRefs`: a ref the asker cannot see is
+ * refused) and named for the reader on the owed read (`looked-at.ts`).
+ */
+const handBackFields = {
+  did: z.string().trim().min(1).max(ASK_LIMITS.didMaxChars).optional(),
+  /** 1 to {@link ASK_LIMITS.showMax}; more is REFUSED, never clipped. */
+  show: z.array(AskLookedAtRefSchema).min(1).max(ASK_LIMITS.showMax).optional(),
+};
+
+/** What {@link askHandBack} reads off an ask (`R`: the read adds a `title`). */
+export interface AskHandBack<R extends AskLookedAtRef = AskLookedAtRef> {
+  did: string | null;
+  show: R[];
+}
+
+/** The hand-back an ask carries: `null` when it carries neither field. */
+export function askHandBack<R extends AskLookedAtRef>(
+  ask: { did?: string | null; show?: readonly R[] | null } | null | undefined
+): AskHandBack<R> | null {
+  const did = typeof ask?.did === "string" ? ask.did.trim() : "";
+  const show = ask?.show ? ask.show.slice(0, ASK_LIMITS.showMax) : [];
+  if (!did && show.length === 0) return null;
+  return { did: did || null, show };
+}
+
 // ─── Stakes ─────────────────────────────────────────────────────────────────
 
 /**
@@ -877,6 +919,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
     yes: AskConfirmAnswerSchema.optional(),
     no: AskConfirmAnswerSchema.optional(),
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -904,6 +947,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
      */
     presentation: z.enum(ASK_CHOOSE_PRESENTATIONS).optional(),
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -916,6 +960,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
         "a form ask needs at least one answerable field (credential fields are dropped — ask for a secret with mode 'provide', kind 'secret')",
     }),
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -928,6 +973,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
       .max(ASK_LIMITS.stepsMax)
       .optional(),
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -935,6 +981,7 @@ const AskModesSchema = z.discriminatedUnion("mode", [
     mode: z.literal("provide"),
     provide: AskProvideSchema,
     ...lookedAtField,
+    ...handBackFields,
     ...stakesField,
     ...ticketFields,
   }),
@@ -1680,10 +1727,13 @@ function canonicalJson(value: unknown): string {
  * `lookedAt` is OUTSIDE the fingerprint: it is provenance, not the question.
  * The owed read resolves each ref's `title` into it for the viewer, so a client
  * fingerprinting the ask it READ would otherwise never match the stored one.
+ * The hand-back (`did`, `show`) is outside for the same two reasons: it is
+ * what the agent did and what to look at, not the question, and `show` is
+ * named for the viewer the same way.
  */
 export function askFingerprint(ask: Ask | null | undefined): string {
   if (!ask) return "none";
-  const { lookedAt: _provenance, ...question } = ask;
+  const { lookedAt: _provenance, did: _did, show: _show, ...question } = ask;
   const text = canonicalJson(question);
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
@@ -1808,6 +1858,7 @@ export {
   describeAskClosed,
   askClosedLine,
   askClosedRoomLine,
+  requestEndsLine,
   askLapsedRoomLine,
   askNotAskedAgainRoomLine,
   askNotAskedOnFileRoomLine,

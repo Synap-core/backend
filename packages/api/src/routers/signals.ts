@@ -106,6 +106,15 @@ import {
   NEEDS_YOU_FOLDS,
   type NeedsYouFold,
 } from "@synap-core/types/needs-you/rule";
+import {
+  leanSignal,
+  NEEDS_YOU_DETAILS,
+  NEEDS_YOU_FOLD_KEYS,
+  OFFSET_NEEDS_FOLD,
+  pageFold,
+  type NeedsYouFoldKey,
+  type NeedsYouPaging,
+} from "../services/signals/needs-you-page.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { proposalsRouter, assertProposalWorkspaceRead } from "./proposals.js";
 import { notifCenterRouter } from "./notif-center.js";
@@ -130,6 +139,7 @@ import {
   type PendingAppRequestSignalInput,
   type PendingKeyRequestSignalInput,
   type OpenAccessWidenSignalInput,
+  type HeldAgentSignalInput,
   type PendingIssuerSignalInput,
   type Signal,
   type ConvertibleGoalsSignalInput,
@@ -141,6 +151,7 @@ import {
   listPendingAppRequests,
   listPendingKeyRequests,
   listPendingIssuers,
+  listHeldAgents,
   podAdminCheck,
 } from "../services/signals/access-requests.js";
 import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
@@ -150,7 +161,20 @@ import { listOpenSpaceInvites } from "../services/signals/space-invites.js";
 import { listConvertibleGoals } from "../services/signals/convertible-goals.js";
 import { listSessionsAwaitingReview } from "../services/projects/project-needs-you.js";
 import { listSessionsWaitingOnYouToRun } from "../services/signals/permission-sessions.js";
-import { sessionsWithOpenQuestion } from "../services/signals/open-question-sessions.js";
+import {
+  openQuestionsOfSessions,
+  type OpenSessionQuestion,
+} from "../services/signals/open-question-sessions.js";
+import {
+  readSessionGoals,
+  sessionIdOfSignal,
+  stampGoals,
+} from "../services/signals/signal-goals.js";
+import {
+  heroRefOf,
+  readHeroMedia,
+  stampHeroes,
+} from "../services/signals/signal-heroes.js";
 import {
   inContainerLens,
   resolveNotificationContainers,
@@ -628,7 +652,9 @@ async function readAttention(
     // The PERMISSION half (decision D-R1): a session whose live runner waits
     // on the person's permission dialog — one row per session, same lenses.
     // Beside it, a session handed to an agent NOBODY RUNS (0497): the person
-    // starts it. One row per session: a terminal wait outranks it.
+    // starts it; and one whose dependency was dropped, its PR closed without
+    // merging (c556973e): the person re-plans. One row per session: a
+    // terminal wait outranks both.
     half(
       "permission",
       { sessions: [] as PermissionSessionSignalInput[], truncated: false },
@@ -668,30 +694,39 @@ async function readAttention(
           ? await listPendingAppRequests({ isAdmin })
           : { rows: [], truncated: false }
     ),
-    // The person's own key requests, and (Access P3) the open requests to
+    // The person's own key requests, (Access P3) the open requests to
     // widen an existing key they decide: their own keys, every key for a pod
-    // admin. One half: both are asks about a key.
+    // admin, and (one limit per AI, founder decision 5) the AIs held on their
+    // old limit, whose key grant a person must set. One half: all are asks
+    // about a key.
     half(
       "key-requests",
       {
         rows: [] as PendingKeyRequestSignalInput[],
         widen: [] as OpenAccessWidenSignalInput[],
+        held: [] as HeldAgentSignalInput[],
         truncated: false,
       },
       async () => {
-        if (!readsAccess) return { rows: [], widen: [], truncated: false };
-        const [keys, widen] = await Promise.all([
+        if (!readsAccess)
+          return { rows: [], widen: [], held: [], truncated: false };
+        const [keys, widen, held] = await Promise.all([
           listPendingKeyRequests({ personUserId: userId }),
           listOpenAccessRequestRows({
             viewerId: userId,
             isAdmin,
             limit: ACCESS_REQUEST_SCAN_LIMIT + 1,
           }),
+          listHeldAgents({ viewerId: userId, isAdmin }),
         ]);
         return {
           rows: keys.rows,
           widen: widen.slice(0, ACCESS_REQUEST_SCAN_LIMIT),
-          truncated: keys.truncated || widen.length > ACCESS_REQUEST_SCAN_LIMIT,
+          held: held.rows,
+          truncated:
+            keys.truncated ||
+            held.truncated ||
+            widen.length > ACCESS_REQUEST_SCAN_LIMIT,
         };
       }
     ),
@@ -767,8 +802,8 @@ async function readAttention(
     needsYouRole(r.type) === "session-pointer" && r.sourceId ? [r.sourceId] : []
   );
   const [openQuestions, owedPointers] = await Promise.all([
-    settle("notifications", new Set<string>(), () =>
-      sessionsWithOpenQuestion(pointerIds)
+    settle("notifications", new Map<string, OpenSessionQuestion>(), () =>
+      openQuestionsOfSessions(pointerIds)
     ),
     settle("notifications", new Set<string>(), () =>
       sessionsWithOwedSlot(userId, pointerIds)
@@ -803,6 +838,7 @@ async function readAttention(
       widen: keyRequestRows.value.widen,
       connections: brokenConnections.value.rows,
       landed: landedNeeds.value.rows,
+      held: keyRequestRows.value.held,
     },
     accessRequestsTruncated:
       issuers.value.truncated ||
@@ -816,7 +852,9 @@ async function readAttention(
     // An unmeasured open-question read stays `undefined` (= unmeasured).
     openQuestionSessionIds: openQuestions.failed
       ? undefined
-      : openQuestions.value,
+      : new Set(openQuestions.value.keys()),
+    // What each open question asks: a pointer row says it (plan 25a50ba4 L2).
+    openQuestions: openQuestions.value,
     measuredOwedSessionIds: owedPointers.value,
     openPrSessionIds: openPrSessions.failed ? undefined : openPrSessions.value,
     failures: {
@@ -857,6 +895,7 @@ function blockingSignals(a: Attention): Signal[] {
     notificationContainers: a.containers,
     owedSlots: a.owed,
     openQuestionSessionIds: a.openQuestionSessionIds,
+    openQuestions: a.openQuestions,
     measuredOwedSessionIds: a.measuredOwedSessionIds,
     openPrSessionIds: a.openPrSessionIds,
     draftAsks: a.draftAsks,
@@ -867,6 +906,30 @@ function blockingSignals(a: Attention): Signal[] {
     spaceInvites: a.spaceInvites,
     convertibleGoals: a.convertibleGoals,
   });
+}
+
+/**
+ * The rows with the goal each one's session serves and the picture each ask
+ * shows (plan 25a50ba4 L2), read ONCE for the rows given (a page, never the
+ * scan): bounded `IN (...)` reads, run together. A failed read throws like
+ * any other half of the needs-you read.
+ */
+async function withGoals(signals: Signal[]): Promise<Signal[]> {
+  const ids = signals.flatMap((s) => {
+    const id = sessionIdOfSignal(s);
+    return id ? [id] : [];
+  });
+  const heroes = signals.flatMap((s) => {
+    const ref = heroRefOf(s);
+    return ref ? [ref] : [];
+  });
+  if (ids.length === 0 && heroes.length === 0) return signals;
+  // The goal and the picture: independent reads, together.
+  const [goals, media] = await Promise.all([
+    ids.length ? readSessionGoals(ids) : new Map(),
+    heroes.length ? readHeroMedia(heroes) : new Map(),
+  ]);
+  return stampHeroes(stampGoals(signals, goals), media);
 }
 
 function proposedSignals(a: Attention): Signal[] {
@@ -1503,15 +1566,18 @@ async function readLensPage(
           }
         )
       : undefined;
+  const blockingClass = lensClass(blocking, caps.blocking, {
+    // THE needs-you number (`countNeedsYou`), the same the badge shows.
+    total: counts.needsYou,
+    truncated: counts.truncated,
+    byRow: true,
+    failures: attention.failures.blocking,
+  });
   return {
     ...(picks ? { picks } : {}),
-    blocking: lensClass(blocking, caps.blocking, {
-      // THE needs-you number (`countNeedsYou`), the same the badge shows.
-      total: counts.needsYou,
-      truncated: counts.truncated,
-      byRow: true,
-      failures: attention.failures.blocking,
-    }),
+    // The goal and the picture, as the needs-you lens stamps them: read once
+    // for the drawn page rows only (finding 589b8778).
+    blocking: { ...blockingClass, rows: await withGoals(blockingClass.rows) },
     proposed: lensClass(proposed, caps.proposed, {
       truncated: counts.draftsTruncated || attention.notificationsTruncated,
       byRow: true,
@@ -1644,12 +1710,18 @@ async function readNeedsYouClassified(
     limit: number;
     include?: readonly NeedsYouInclude[];
     timelineItems?: number;
+    /** Opt-in: read ONE fold, a page of it (`needs-you-page.ts`). */
+    fold?: NeedsYouFoldKey;
+    offset?: number;
+    detail?: (typeof NEEDS_YOU_DETAILS)[number];
   }
 ): Promise<{
   lens: "needs-you";
   count: ReturnType<typeof countOf>;
   rows: NeedsYouClassifiedRows;
   truncated: boolean;
+  /** Only on a `fold` read: which fold, how many it holds, where it goes on. */
+  paging?: NeedsYouPaging;
   withheld?: SignalSubRead[];
   context?: NeedsYouContextRead;
 }> {
@@ -1675,11 +1747,38 @@ async function readNeedsYouClassified(
     all[needsYouFoldOf(s) ?? "needs_you"].push(s);
   }
   let cut = false;
-  const rows = Object.fromEntries(
-    Object.entries(all).map(([fold, list]) => {
+  let paging: NeedsYouPaging | undefined;
+  const lean = input.detail === "lean";
+  const shape = (list: Signal[]) => (lean ? list.map(leanSignal) : list);
+  let cutRows: Array<readonly [string, Signal[]]>;
+  if (input.fold) {
+    // ONE fold, a page of it; the other folds are [] here (`count.folds` has
+    // their numbers, `paging.fold` names the one read).
+    const { page, paging: p } = pageFold(
+      input.fold,
+      all[input.fold],
+      input.offset ?? 0,
+      input.limit
+    );
+    paging = p;
+    cut = p.nextOffset !== undefined;
+    cutRows = Object.keys(all).map(
+      (f) => [f, f === input.fold ? page : []] as const
+    );
+  } else {
+    cutRows = Object.entries(all).map(([fold, list]) => {
       if (list.length > input.limit) cut = true;
-      return [fold, list.slice(0, input.limit)];
-    })
+      return [fold, list.slice(0, input.limit)] as const;
+    });
+  }
+  // The goal each row serves, read once for every fold's page.
+  const named = await withGoals(cutRows.flatMap(([, list]) => list));
+  const byId = new Map(named.map((s) => [s.id, s]));
+  const rows = Object.fromEntries(
+    cutRows.map(([fold, list]) => [
+      fold,
+      shape(list.map((s) => byId.get(s.id) ?? s)),
+    ])
   ) as NeedsYouClassifiedRows;
   // The page's request context (`include: ["context"]`), read ONCE for every
   // row of every fold (`readNeedsYouContext`). Absent unless asked: the
@@ -1700,6 +1799,7 @@ async function readNeedsYouClassified(
     count,
     rows,
     truncated: cut || count.truncated,
+    ...(paging ? { paging } : {}),
     // Optional and omitted when empty: the answer a person or a full key
     // reads is byte-for-byte what it was before `withheld` existed, so a
     // dependent's `Handler<"signals.needsYou">` still compiles unchanged.
@@ -1826,6 +1926,7 @@ function narrowAttention(
             widen: [],
             connections: [],
             landed: [],
+            held: [],
           },
           accessRequestsTruncated: false,
           spaceInvites: [],
@@ -2239,7 +2340,9 @@ export const signalsRouter = router({
         if (input.lens === "needs-you") {
           throwIfFailed(attention.failures.blocking);
           // A plain cut of the ONE order (`orderNeedsYou`).
-          return { signals: pick(blockingSignals(attention)) };
+          return {
+            signals: await withGoals(pick(blockingSignals(attention))),
+          };
         }
         throwIfFailed(attention.failures.proposed);
         return {
@@ -2337,6 +2440,20 @@ export const signalsRouter = router({
             .min(1)
             .max(REQUEST_CONTEXT_TIMELINE_MAX)
             .optional(),
+          /**
+           * Opt-in paging: read ONE fold (`needs_you` is the headline) as a
+           * page of `limit` rows from `offset`; `paging` says where it goes
+           * on. Each page re-reads the attention, so the queue can move
+           * between pages. Omitted: every fold, cut at `limit`, unchanged.
+           */
+          fold: z.enum(NEEDS_YOU_FOLD_KEYS).optional(),
+          offset: z.number().int().min(0).optional(),
+          /** `lean`: the fields a triager reads. Omitted = `full`, unchanged. */
+          detail: z.enum(NEEDS_YOU_DETAILS).optional(),
+        })
+        .refine((i) => i.offset === undefined || i.fold !== undefined, {
+          message: OFFSET_NEEDS_FOLD,
+          path: ["offset"],
         })
         .default({ limit: 100 })
     )

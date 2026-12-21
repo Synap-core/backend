@@ -16,6 +16,10 @@
  *     it; one delivered without waking does not;
  *   - a proposal filed under it that a person decided moves it; one this agent
  *     decided, or one still pending, does not;
+ *   - a pod wake moves it: a `wake_session` Wait on it that FIRED (a pause
+ *     that asked to wake, resumed by the pod); one that ended without waking
+ *     (a resume by hand: `resumed_by_hand`) and a fired Wait of another
+ *     effect (the resume itself, the run's machinery) do not;
  *   - the restart kinds are kinds THE wake rule wakes on, and never the run's
  *     own machinery (PR, checks, blocker, signal, status).
  *
@@ -76,6 +80,9 @@ const ids = {
   heldPost: randomUUID(),
   decided: randomUUID(),
   decidedBySelf: randomUUID(),
+  podWake: randomUUID(),
+  ownResume: randomUUID(),
+  resumedOnly: randomUUID(),
 };
 const room = Object.fromEntries(
   Object.keys(ids).map((k) => [k, randomUUID()])
@@ -174,6 +181,31 @@ async function proposal(
   );
 }
 
+/** A Wait on the session that ended (`state`) at `when`, its effect `kind`. */
+async function endedWait(
+  key: keyof typeof ids,
+  kind: string,
+  state: "fired" | "superseded",
+  when: string,
+  outcomeCode: string | null = null
+) {
+  await q(
+    `insert into waits (id, user_id, subject_type, subject_id, until_ref, until_to, "then", since, state, settled_at, outcome_code, origin)
+     values ($1, $2, 'focus_session', $3, $4, 'active', $5::jsonb, $6, $7, $8, $9, 'hold_wake')`,
+    [
+      randomUUID(),
+      OWNER,
+      ids[key],
+      `focus_session:${ids[key]}`,
+      JSON.stringify({ kind }),
+      at(-60),
+      state,
+      when,
+      outcomeCode,
+    ]
+  );
+}
+
 /** Every session's signal, read by the door orient uses (null when none). */
 const signalAt = async () => {
   const rows = (
@@ -264,6 +296,15 @@ beforeAll(async () => {
   await proposal("decided", "approved", OWNER, at(50));
   await proposal("decided", "pending", null, null);
   await proposal("decidedBySelf", "approved", AGENT, at(51));
+  await endedWait("podWake", "wake_session", "fired", at(60));
+  await endedWait(
+    "ownResume",
+    "wake_session",
+    "superseded",
+    at(61),
+    "resumed_by_hand"
+  );
+  await endedWait("resumedOnly", "resume", "fired", at(62));
 });
 
 afterAll(async () => {
@@ -301,6 +342,15 @@ describe("signalAt: the newest input for the agent on a handed session", () => {
     const s = await signalAt();
     expect(s.get(ids.decided)).toBe(at(50));
     expect(s.get(ids.decidedBySelf)).toBeNull();
+  });
+
+  it("a pod wake (a fired wake_session Wait); never one that woke nobody, nor the resume itself", async () => {
+    const s = await signalAt();
+    expect(s.get(ids.podWake)).toBe(at(60));
+    // The agent (or a person) resumed it by hand: the wake ended unrun.
+    expect(s.get(ids.ownResume)).toBeNull();
+    // A resume alone is the run's own machinery.
+    expect(s.get(ids.resumedOnly)).toBeNull();
   });
 
   it("orient's handedToYou carries it on each item it lists (null when none)", async () => {

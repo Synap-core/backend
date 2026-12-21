@@ -227,6 +227,43 @@ describe("main /trpc session gate — health is public only for its probes (audi
   });
 });
 
+describe("the console theme read", () => {
+  it("is public, so the sign-in page can be themed with no session", () => {
+    expect(isPublicTrpcRequest("/trpc/consoleTheme.get")).toBe(true);
+  });
+
+  it("its writes are NOT public, alone or batched with the read", () => {
+    expect(isPublicTrpcRequest("/trpc/consoleTheme.set")).toBe(false);
+    expect(isPublicTrpcRequest("/trpc/consoleTheme.clear")).toBe(false);
+    expect(
+      isPublicTrpcRequest("/trpc/consoleTheme.get,consoleTheme.set?batch=1")
+    ).toBe(false);
+    expect(isPublicTrpcRequest("/trpc/consoleTheme.getX")).toBe(false);
+  });
+
+  it("matches the router: only `get` is a publicProcedure there", () => {
+    const src = stripComments(
+      readFileSync(
+        path.join(HERE, "../../../packages/api/src/routers/console-theme.ts"),
+        "utf8"
+      ),
+      "ts"
+    ) as string;
+    const declared = [...src.matchAll(/^\s{2}(\w+):\s*(\w+)\b/gm)].map((m) => ({
+      name: m[1],
+      builder: m[2],
+    }));
+    expect(declared.map((d) => d.name).sort()).toEqual(["clear", "get", "set"]);
+    const routerPublic = declared
+      .filter((d) => d.builder === "publicProcedure")
+      .map((d) => `consoleTheme.${d.name}`);
+    const gatePublic = [...PUBLIC_TRPC_PROCEDURES].filter((p) =>
+      p.startsWith("consoleTheme.")
+    );
+    expect(gatePublic).toEqual(routerPublic);
+  });
+});
+
 describe("index.ts mounts the ONE gate", () => {
   const src = stripComments(
     readFileSync(path.join(HERE, "index.ts"), "utf8"),

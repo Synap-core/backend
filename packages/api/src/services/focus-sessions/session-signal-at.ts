@@ -21,23 +21,33 @@
  *                          blocked_on_you, inside its loop and rate guards);
  *   - `proposal_decided` — a proposal filed under the session that was
  *                          decided (approved, rejected, failed, expired,
- *                          reverted).
+ *                          reverted);
+ *   - `session_woken`    — a `wake_session` Wait on the session that FIRED:
+ *                          the pod woke its holder through the one wake door
+ *                          (`wake-session-wait.ts`), e.g. a pause that asked
+ *                          to wake (`hold.wake`) and that the pod resumed;
+ *                          read by THE predicate the feed reads it with
+ *                          (`firedSessionWakeWhere`).
  *
  * The same sources, and the same actor rule, as the change feed's wake
  * verdict (`isWakeWorthy`): an answer the agent relayed itself, or a proposal
  * it decided itself, is not news to it and never moves its `signalAt`. The
  * feed's other waking kinds (a PR merged, checks finished, a blocker ended, a
- * "Needs a look", a pause resumed) are left out on purpose: they are the run's
- * own machinery, and restarting a finished run on them would loop (its own
- * PR's checks finishing after it ended). `RESTART_SIGNAL_KINDS` names them;
- * a test pins each one to a kind the wake rule wakes on.
+ * "Needs a look", a bare status move) are left out on purpose: they are the
+ * run's own machinery, and restarting a finished run on them would loop (its
+ * own PR's checks finishing after it ended). `RESTART_SIGNAL_KINDS` names the
+ * feed's kinds that count; a test pins each one to a kind the wake rule wakes
+ * on. A resumed pause counts only through its fired wake: the pod resumed it
+ * and the pauser ASKED to be woken, once (the Wait fires once, under the wake
+ * door's cap); an agent's or a person's own resume fires no wake
+ * (`resumed_by_hand`), so the agent's own activity never moves `signalAt`.
  *
  * It decides nothing: the worker compares it with its run's end (both are
  * read on the pod's clock where it can) and the waker with what it last woke
  * the agent for. No signal is `null`, never a guessed time.
  *
  * ONE grouped read per source for the page of handed sessions (at most
- * `HANDED_TO_YOU_READ_CAP`), all three together; the slot answers are read off
+ * `HANDED_TO_YOU_READ_CAP`), all four together; the slot answers are read off
  * the rows the caller already holds. A failed read THROWS: the caller's
  * section is then unavailable, never "nothing new".
  */
@@ -46,6 +56,7 @@ import {
   db,
   messages,
   proposals,
+  waits,
   MessageAuthorType,
   MessageRole,
   and,
@@ -63,6 +74,7 @@ import { SESSION_POST_META_KEY } from "@synap-core/types/agents";
 import { DECIDED_PROPOSAL_STATUSES } from "./session-changes.js";
 import { relayedByAgent } from "./list-session-answers.js";
 import { addressedToSessionWhere } from "./session-inbox.js";
+import { firedSessionWakeWhere } from "./fired-session-wakes.js";
 
 /** The change-feed kinds that restart a finished run (see the header). */
 export const RESTART_SIGNAL_KINDS = [
@@ -70,6 +82,7 @@ export const RESTART_SIGNAL_KINDS = [
   "owner_message",
   "session_message",
   "proposal_decided",
+  "session_woken",
 ] as const satisfies readonly SessionChangeKind[];
 
 export interface SignalSession {
@@ -152,7 +165,7 @@ export async function readSessionSignalAt(p: {
   const post = drizzleSql`${messages.metadata}->${drizzleSql.raw(`'${SESSION_POST_META_KEY}'`)}`;
   const toSession = drizzleSql<string>`${post}->'to'->>'sessionId'`;
 
-  const [rooms, posts, decided] = await Promise.all([
+  const [rooms, posts, decided, woken] = await Promise.all([
     channelIds.length === 0
       ? Promise.resolve([])
       : db
@@ -215,6 +228,16 @@ export async function readSessionSignalAt(p: {
         )
       )
       .groupBy(proposals.sessionId),
+    // 5. The pod's wakes: each session's own `wake_session` Waits that fired
+    //    (THE predicate the feed's `session_woken` reads too).
+    db
+      .select({
+        sessionId: waits.subjectId,
+        at: msIso(drizzleSql`max(${waits.settledAt})`),
+      })
+      .from(waits)
+      .where(firedSessionWakeWhere(sessionIds))
+      .groupBy(waits.subjectId),
   ]);
 
   const byChannel = new Map<string, string | null>();
@@ -228,5 +251,6 @@ export async function readSessionSignalAt(p: {
   for (const s of withRoom) bump(s.id, byChannel.get(s.channelId));
   for (const r of posts) bump(r.sessionId, r.at);
   for (const r of decided) if (r.sessionId) bump(r.sessionId, r.at);
+  for (const r of woken) bump(r.sessionId, r.at);
   return out;
 }

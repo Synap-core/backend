@@ -27,4 +27,8 @@ describe("the durations table", () => {
     expect(windowMs("hotRetention")).toBe(90 * DAY_MS);
     expect(windowMs("holdResumeOffMaxGap")).toBe(26 * HOUR_MS);
   });
+  it("the wait floor polls are slow safety nets (pollers plan Q1)", () => {
+    expect(windowMs("sessionWaitFallbackPoll")).toBe(30_000);
+    expect(windowMs("conversationWaitFallbackPoll")).toBe(MINUTE_MS);
+  });
 });

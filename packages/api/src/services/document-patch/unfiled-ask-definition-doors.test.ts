@@ -122,7 +122,7 @@ describe("the surface door refuses an agent's unfiled question definition", () =
     expect(await surface("agent-1")).toEqual({
       status: "refused",
       httpStatus: 400,
-      error: unfiledAskDefinitionMessage("write"),
+      error: expect.stringContaining(unfiledAskDefinitionMessage("write")),
     });
     expect(h.anchorCheck).not.toHaveBeenCalled();
   });
@@ -146,7 +146,7 @@ describe("the document.create capability refuses an agent's unfiled question def
   it("an agent's body: refused before the person's write door", async () => {
     await expect(run("agent-1")).rejects.toMatchObject({
       code: "BAD_REQUEST",
-      message: unfiledAskDefinitionMessage("write"),
+      message: expect.stringContaining(unfiledAskDefinitionMessage("write")),
     });
     expect(h.membership).not.toHaveBeenCalled();
   });

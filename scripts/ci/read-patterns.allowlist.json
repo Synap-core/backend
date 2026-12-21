@@ -61,37 +61,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/api/src/services/focus-sessions/provide-secret-grant.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); resolveAskingAgent",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/focus-sessions/session-interactions.ts": {
-        "count": 2,
-        "reason": "cheap on the founder's pod, kept; triggered, readSessionInteractions updated; 1 of 2 sites not seen",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 127,
-          "meanMs": 141.4,
-          "totalS": 18.0,
-          "sharePct": 0.006
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/focus-sessions/session-usage.ts": {
-        "count": 1,
-        "reason": "not seen in the window (rare or never run; not proven cheap); aggregateCapabilityRuns eventRows",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
       "packages/api/src/services/lifecycle/status-groups.ts": {
         "count": 1,
         "reason": "cheap on the founder's pod, kept; thingsInColumns lastMove; same statements as the key-cast entry of this file (lastMove subquery + join); cheap",
@@ -155,19 +124,6 @@
         "measured": {
           "window": "2026-12-07..2026-12-13",
           "seen": false
-        },
-        "reviewBy": "2027-03-13"
-      },
-      "packages/api/src/services/status/status-facts.ts": {
-        "count": 1,
-        "reason": "cheap on the founder's pod, kept; lastTransitionAt",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 69311,
-          "meanMs": 3.8,
-          "totalS": 264.6,
-          "sharePct": 0.089
         },
         "reviewBy": "2027-03-13"
       },
@@ -259,19 +215,6 @@
           "seen": false
         },
         "reviewBy": "2027-03-13"
-      },
-      "packages/database/src/utils/needs-you-predicate.ts": {
-        "count": 1,
-        "reason": "the page clocks (sessionAgentEventClocks) with no `since`: the exact read of the readers that SHOW the agent's clock value (readSessionAgentWorkAt: the runs feed's lastActivityAt, the liveness card's lastAgentWorkAt), which no constant bound leaves exact. Every compared clock is bounded since wt/alpha-reads (16 Dec 2026): the class reads from the Stopped cutoff (needsYouClassSince), a turn's judgment from its turn's start, and the dead no-start arm is gone (started_at is NOT NULL). The measured cost below is the three sites' before that change, the remaining one is a fraction of it: measure again after the release",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 219585,
-          "meanMs": 79.8,
-          "totalS": 17532.2,
-          "sharePct": 5.916
-        },
-        "reviewBy": "2027-01-15"
       },
       "packages/jobs/src/workers/hold-resume.ts": {
         "count": 1,

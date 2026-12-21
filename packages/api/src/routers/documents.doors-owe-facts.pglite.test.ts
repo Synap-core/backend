@@ -1,0 +1,277 @@
+/**
+ * The document doors OWE their fact in the write's own transaction (durable
+ * events E-gamma), each through its REAL door on PGlite with every
+ * @synap/database table and the REAL event outbox (0502):
+ *   - `documents.update`, `documents.delete` and `documents.versions.promote`:
+ *     one `event_outbox` row of the door's type, and its ONE `events` row is
+ *     the audit row, written under the owed fact's id and time (the delivery
+ *     adopts it, never a second row);
+ *   - an owe that fails (`captureOwedFacts` `failType`) rolls the write
+ *     back: the row reads as before the call, nothing is owed or logged, and
+ *     an update's new body is never uploaded (the owe precedes the claim).
+ *
+ * NEGATIVE CONTROLS: owe after the commit (outside the door's transaction)
+ * and the rollback cases go red (the write stays); owe after the content
+ * claim and "never uploaded" goes red; drop `id: owed.id` from the audit row
+ * and the one-row cases go red.
+ *
+ * Stubbed: storage (an in-memory blob map), the audit log (recorded), the
+ * read-only guard, and the delivery after commit (the row stays owed, so it
+ * can be read).
+ */
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { randomUUID, createHash } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  /** The fact type whose owe fails now (`captureOwedFacts`'s `failType`). */
+  failOwe: null as string | null,
+  blobs: new Map<string, string>(),
+  /** Every audit row the doors wrote. */
+  audits: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return { ...actual, db, getDb: async () => db };
+});
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+    upload: async (key: string, body: string | Buffer) => {
+      const text = Buffer.isBuffer(body) ? body.toString("utf-8") : body;
+      h.blobs.set(key, text);
+      const checksum = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+      return { url: key, path: key, size: text.length, checksum };
+    },
+    downloadBuffer: async (key: string) =>
+      Buffer.from(h.blobs.get(key) ?? "", "utf-8"),
+    delete: async (key: string) => {
+      h.blobs.delete(key);
+    },
+  },
+}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, () => undefined, {
+      failType: () => h.failOwe,
+    }),
+    // Delivered after commit on a pod; here the row stays owed to be read.
+    dispatchOwed: async () => 0,
+  };
+});
+vi.mock("../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: async (opts: Record<string, unknown>) => {
+    h.audits.push(opts);
+    return null;
+  },
+}));
+vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodReadOnly: async () => false,
+}));
+
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { documentsRouter } from "./documents.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const M0502 = readFileSync(
+  resolve(HERE, "../../../database/migrations/0502_event_outbox.sql"),
+  "utf8"
+);
+
+const USER = randomUUID();
+const WS = randomUUID();
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params).then((r) => r.rows);
+
+const caller = () =>
+  documentsRouter.createCaller({
+    authenticated: true,
+    userId: USER,
+    workspaceId: WS,
+  } as never);
+
+/** The owed rows of one document: `{ id, type }`. */
+const owedOf = (documentId: string) =>
+  q<{ id: string; type: string }>(
+    `select id, type from event_outbox where subject_key = $1 order by created_at`,
+    [`document:${documentId}`]
+  );
+
+/** The `.completed` audit rows of one document action. */
+const completedAudits = (action: string) =>
+  h.audits.filter(
+    (a) =>
+      a.subjectType === "document" &&
+      a.action === action &&
+      a.phase === "completed"
+  );
+
+/** A document of the space with one checkpoint; returns its ids. */
+async function seedDocument(): Promise<{
+  id: string;
+  key: string;
+  versionId: string;
+}> {
+  const id = randomUUID();
+  const key = `${USER}/document/${id}.md`;
+  h.blobs.set(key, "# Seeded\n\nBody.\n");
+  await q(
+    `insert into documents (id, title, type, mime_type, workspace_id, user_id, storage_key, current_version, content_revision, size, metadata, created_at, updated_at)
+     values ($1,'Seeded','markdown','text/markdown',$2,$3,$4,1,1,0,'{}'::jsonb,now(),now())`,
+    [id, WS, USER, key]
+  );
+  const versionId = randomUUID();
+  await q(
+    `insert into document_versions (id, document_id, version, content, size, author, author_id, created_at)
+     values ($1,$2,1,'# Seeded',0,'user',$3,now())`,
+    [versionId, id, USER]
+  );
+  return { id, key, versionId };
+}
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(M0502);
+  await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+    USER,
+    "owner@x.test",
+  ]);
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'W',$2,'{}'::jsonb)`,
+    [WS, USER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), WS, USER]
+  );
+}, 120_000);
+
+beforeEach(() => {
+  h.failOwe = null;
+  h.audits = [];
+});
+
+describe("documents.update owes its fact in the update's transaction", () => {
+  it("one owed row, and its ONE events row is the audit row under the owed id", async () => {
+    const doc = await seedDocument();
+    await caller().update({
+      documentId: doc.id,
+      title: "Renamed",
+    } as never);
+    const owed = await owedOf(doc.id);
+    expect(owed.map((o) => o.type)).toEqual(["document.update.completed"]);
+    const audits = completedAudits("update");
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.id).toBe(owed[0]!.id);
+    // The audit row's payload is as before.
+    expect(audits[0]!.data).toMatchObject({ id: doc.id, title: "Renamed" });
+  });
+
+  it("a failed owe rolls the update back: the title stays, the body is never uploaded", async () => {
+    const doc = await seedDocument();
+    const body = h.blobs.get(doc.key);
+    h.failOwe = "document.update.completed";
+    await expect(
+      caller().update({
+        documentId: doc.id,
+        title: "Never",
+        baseRevision: 1,
+        delta: [{ content: "# Never\n\nNew body.\n" }],
+      } as never)
+    ).rejects.toThrow();
+    const [row] = await q<{ title: string; content_revision: number }>(
+      `select title, content_revision from documents where id = $1`,
+      [doc.id]
+    );
+    expect(row).toEqual({ title: "Seeded", content_revision: 1 });
+    expect(h.blobs.get(doc.key)).toBe(body);
+    expect(await owedOf(doc.id)).toEqual([]);
+    expect(completedAudits("update")).toEqual([]);
+  });
+});
+
+describe("documents.delete owes its fact in the delete's transaction", () => {
+  it("one owed row, and its ONE events row is the audit row under the owed id", async () => {
+    const doc = await seedDocument();
+    await caller().delete({ documentId: doc.id });
+    const owed = await owedOf(doc.id);
+    expect(owed.map((o) => o.type)).toEqual(["document.delete.completed"]);
+    const audits = completedAudits("delete");
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.id).toBe(owed[0]!.id);
+    expect(h.blobs.has(doc.key)).toBe(false);
+  });
+
+  it("a failed owe leaves the document and its body, nothing owed or logged", async () => {
+    const doc = await seedDocument();
+    h.failOwe = "document.delete.completed";
+    await expect(caller().delete({ documentId: doc.id })).rejects.toThrow();
+    const [n] = await q<{ n: number }>(
+      `select count(*)::int as n from documents where id = $1`,
+      [doc.id]
+    );
+    expect(n!.n).toBe(1);
+    expect(h.blobs.has(doc.key)).toBe(true);
+    expect(await owedOf(doc.id)).toEqual([]);
+    expect(completedAudits("delete")).toEqual([]);
+  });
+});
+
+describe("documents.versions.promote owes its fact in the release's transaction", () => {
+  it("one owed row, and its ONE events row is the audit row under the owed id", async () => {
+    const doc = await seedDocument();
+    await caller().versions.promote({
+      documentId: doc.id,
+      versionId: doc.versionId,
+    });
+    const owed = await owedOf(doc.id);
+    expect(owed.map((o) => o.type)).toEqual(["document.release.completed"]);
+    const audits = completedAudits("release");
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.id).toBe(owed[0]!.id);
+  });
+
+  it("a failed owe rolls the release back: no release, no pointer, nothing owed or logged", async () => {
+    const doc = await seedDocument();
+    h.failOwe = "document.release.completed";
+    await expect(
+      caller().versions.promote({
+        documentId: doc.id,
+        versionId: doc.versionId,
+      })
+    ).rejects.toThrow();
+    const [row] = await q<{ released_version_id: string | null }>(
+      `select released_version_id from documents where id = $1`,
+      [doc.id]
+    );
+    expect(row!.released_version_id).toBeNull();
+    const [version] = await q<{ kind: string | null }>(
+      `select kind from document_versions where id = $1`,
+      [doc.versionId]
+    );
+    expect(version!.kind).not.toBe("release");
+    expect(await owedOf(doc.id)).toEqual([]);
+    expect(completedAudits("release")).toEqual([]);
+  });
+});

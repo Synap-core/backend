@@ -22,7 +22,9 @@ export const en = {
   "nav.group.network": "Your network",
   "nav.group.running": "Running the pod",
   "nav.section.home": "Home",
-  "nav.section.display": "Display",
+  "nav.section.views": "Views",
+  "nav.section.pages": "Pages",
+  "nav.section.buildingBlocks": "Building blocks",
   "nav.section.data": "Data",
   "nav.section.engine": "Engine",
   "nav.section.knowhow": "Know-how",
@@ -37,10 +39,6 @@ export const en = {
   "nav.section.updates": "Updates",
   "nav.section.show": "Show the pages in {section}",
   "nav.section.hide": "Hide the pages in {section}",
-  "nav.page.displayViews": "Views and boards",
-  "nav.page.displayPages": "Pages",
-  "nav.page.displayLooks": "Looks",
-  "nav.page.displayBlocks": "Building blocks",
   "nav.page.kinds": "Kinds",
   "nav.page.members": "People",
   "nav.page.whoCan": "Who can do what",
@@ -94,7 +92,7 @@ export const en = {
   "user.connections": "My connections",
   "user.devices": "My devices",
   "user.notifications": "My notifications",
-  "user.vault": "My vault",
+  "user.vault": "Accounts and secrets",
   "user.review": "How I review",
   "user.plan": "Plan",
   "user.billing": "Billing",
@@ -123,6 +121,13 @@ export const en = {
   "list.next": "Next page",
   "list.loadMore": "Load more",
   "filter.clear": "Clear {label}",
+  // The "Continue setup" line above every console page while onboarding is
+  // due (`continue-setup-line.tsx`). Each step's name is its own message.
+  "setup.line": "Setup isn’t finished. Step {n} of {of}: {step}",
+  "setup.step.intent": "Choose what Synap runs first",
+  "setup.step.access": "Keep two ways to confirm it’s you",
+  "setup.step.defaults": "Check your pod’s defaults",
+  "setup.continue": "Continue setup",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -132,7 +137,9 @@ export const fr: Catalog<typeof en> = {
   "nav.group.network": "Votre réseau",
   "nav.group.running": "Faire tourner le pod",
   "nav.section.home": "Accueil",
-  "nav.section.display": "Apparence",
+  "nav.section.views": "Vues",
+  "nav.section.pages": "Pages",
+  "nav.section.buildingBlocks": "Briques",
   "nav.section.data": "Données",
   "nav.section.engine": "Moteur",
   "nav.section.knowhow": "Savoir-faire",
@@ -147,10 +154,6 @@ export const fr: Catalog<typeof en> = {
   "nav.section.updates": "Mises à jour",
   "nav.section.show": "Afficher les pages de {section}",
   "nav.section.hide": "Masquer les pages de {section}",
-  "nav.page.displayViews": "Vues et tableaux",
-  "nav.page.displayPages": "Pages",
-  "nav.page.displayLooks": "Apparences",
-  "nav.page.displayBlocks": "Briques",
   "nav.page.kinds": "Types",
   "nav.page.members": "Personnes",
   "nav.page.whoCan": "Qui peut faire quoi",
@@ -206,7 +209,7 @@ export const fr: Catalog<typeof en> = {
   "user.connections": "Mes connexions",
   "user.devices": "Mes appareils",
   "user.notifications": "Mes notifications",
-  "user.vault": "Mon coffre",
+  "user.vault": "Comptes et secrets",
   "user.review": "Ma façon de valider",
   "user.plan": "Abonnement",
   "user.billing": "Facturation",
@@ -235,6 +238,12 @@ export const fr: Catalog<typeof en> = {
   "list.next": "Page suivante",
   "list.loadMore": "Charger plus",
   "filter.clear": "Effacer {label}",
+  "setup.line":
+    "La configuration n’est pas terminée. Étape {n} sur {of}\u00a0: {step}",
+  "setup.step.intent": "Choisir ce que Synap lance en premier",
+  "setup.step.access": "Garder deux moyens de confirmer que c’est vous",
+  "setup.step.defaults": "Vérifier les réglages par défaut de votre pod",
+  "setup.continue": "Reprendre la configuration",
 };
 
 /** The words' translator, in the ambient catalog locale. */

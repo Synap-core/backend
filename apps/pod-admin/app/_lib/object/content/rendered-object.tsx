@@ -121,10 +121,22 @@ export function RendererNotice({ action }: { action?: ReactNode }) {
 }
 
 /** The quiet line over the default when the kind's choice could not be read. */
-function PartlyRead() {
+function PartlyRead({ retry }: { retry?: () => void }) {
   return (
-    <p className="text-tiny text-foreground/55">
+    <p className="text-tiny text-foreground/65">
       {frameT()("renderer.partly")}
+      {retry && (
+        <>
+          {" "}
+          <button
+            type="button"
+            onClick={retry}
+            className="font-medium text-primary underline-offset-4 hover:underline"
+          >
+            {frameT()("renderer.partly.retry")}
+          </button>
+        </>
+      )}
     </p>
   );
 }
@@ -765,7 +777,7 @@ export function RenderedObject({
     if (record) {
       return (
         <div className="flex flex-col gap-3">
-          <PartlyRead />
+          <PartlyRead retry={state.retry} />
           {own(false)}
         </div>
       );

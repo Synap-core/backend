@@ -434,6 +434,15 @@ export const skills = pgTable(
       .default({})
       .notNull(),
 
+    /**
+     * THE version counter (0554). Never written by a caller: the
+     * `skills_bump_revision` trigger raises it by one when a content column
+     * (name, description, body, code, category, scope, status, approved,
+     * metadata) changes, and `skills_write_version` leaves one `skill_versions`
+     * row per revision. `version` above stays the author's free-text label.
+     */
+    revision: integer("revision").notNull().default(1),
+
     // ── Timestamps ───────────────────────────────────────────────────────
 
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
@@ -456,6 +465,48 @@ export const skills = pgTable(
     teachesToolsIdx: index("idx_skills_teaches_tools").on(table.teachesTools),
   })
 );
+
+/**
+ * One immutable snapshot per change of a skill's content (0554), written only
+ * by the `skills_write_version` trigger and append-only (`skill_versions_append_only`).
+ * A context receipt names a rule at `{skillId, versionId, revision}`.
+ */
+export const skillVersions = pgTable(
+  "skill_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    skillId: uuid("skill_id")
+      .notNull()
+      .references(() => skills.id, { onDelete: "cascade" }),
+    revision: integer("revision").notNull(),
+    contentHash: text("content_hash").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    body: text("body"),
+    code: text("code"),
+    category: text("category"),
+    scope: text("scope"),
+    status: text("status"),
+    approved: boolean("approved"),
+    metadata: jsonb("metadata").$type<Record<string, unknown> | null>(),
+    authorId: text("author_id"),
+    actorAgentId: text("actor_agent_id"),
+    sessionId: uuid("session_id"),
+    proposalId: uuid("proposal_id"),
+    reason: text("reason"),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => ({
+    skillRevisionUq: uniqueIndex("skill_versions_skill_revision_uq").on(
+      table.skillId,
+      table.revision
+    ),
+  })
+);
+
+export type SkillVersion = typeof skillVersions.$inferSelect;
 
 export type Skill = typeof skills.$inferSelect;
 export type NewSkill = typeof skills.$inferInsert;

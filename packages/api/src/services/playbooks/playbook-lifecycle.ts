@@ -1037,7 +1037,7 @@ export async function promoteSessionToPlaybook(
     if (slug) subjectProfile = { profileSlug: slug };
   }
   // The new playbook declares the work type its session was worked as
-  // (decision 6b4012f0): a promoted ad-hoc code session stays code.
+  // (decision 6b4012f0): a promoted session that named a pull request stays code.
   const { readSessionWork } = await import("../agent-dispatch/work-fit.js");
   const work = await readSessionWork(session.id);
   const owner = await ownerAndActor(db, input.userId, input.agentUserId);

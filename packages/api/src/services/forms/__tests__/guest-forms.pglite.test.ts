@@ -5,7 +5,7 @@
  * scrub) and the generic-tools refusals.
  *
  * REAL: the `forms` tRPC router, the form service, the guest door, the public
- * Hono routes under the real hub auth + idempotency middleware, the `tools`
+ * Hono routes under the real hub auth middleware and write wrapper, the `tools`
  * router, identity resolution, the governance RESOLVER + engine (against real
  * `users` / `governance_rules` rows), `resolvePendingProposalCap`, and the
  * expiry sweeper.
@@ -116,7 +116,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { resolvePendingProposalCap } from "@synap/database/agent-governance";
 import { hubAuthMiddleware } from "../../../routers/hub-protocol/_middleware/auth.js";
-import { idempotencyMiddleware } from "../../../routers/hub-protocol/_middleware/idempotency.js";
+import { guardHubWrites } from "../../../routers/hub-protocol/_middleware/guarded-write.js";
 import { registerPublicFormsRoutes } from "../../../routers/hub-protocol/rest/public-forms.js";
 import { formsRouter } from "../../../routers/forms.js";
 import { sharesRouter } from "../../../routers/shares.js";
@@ -198,7 +198,8 @@ async function errOf(p: Promise<unknown>) {
 function makeApp(deps?: GuestDeps) {
   const app = new OpenAPIHono();
   app.use("/*", hubAuthMiddleware as never);
-  app.use("/*", idempotencyMiddleware({ skipPaths: [] }));
+  // The REAL write layer, as the hub installs it (before the routes).
+  guardHubWrites(app);
   registerPublicFormsRoutes(app as never, deps);
   const root = new OpenAPIHono();
   root.route("/api/hub", app);

@@ -363,4 +363,11 @@ describe("a template's automations and playbooks, by name, on PGlite", () => {
     );
     expect(await outcome()).toEqual({ refused: null });
   });
+
+  it("hands the apply the source it installs from, so its dependencies resolve from it", async () => {
+    await install();
+    expect(h.applyTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ catalogSource: "acme" })
+    );
+  });
 });

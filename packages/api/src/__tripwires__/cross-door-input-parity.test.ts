@@ -785,6 +785,8 @@ const ASK_PERSON_WITHHELD = [
   "addOutput",
   "completeOutput",
   "retireOutput",
+  // Why a step is withdrawn: rides with `retireOutput`, withheld too.
+  "retireReason",
   "addAgentId",
   // The role an added agent wears: rides with `addAgentId`, withheld too.
   "role",
@@ -1364,5 +1366,211 @@ describe("tripwire (T5): every service parameter is reachable at every door, or 
       );
     }
     expect(AUDITS.length).toBe(SERVICES.length);
+  });
+});
+
+// ── T5b: the session read's `detail` VALUES ──────────────────────────────────
+
+/**
+ * T5 audits a service's PARAMETERS. The session read has a second input axis
+ * the same failure lives on: the VALUES of `detail` (`SESSION_READ_DETAILS`,
+ * `services/focus-sessions/session-lean.ts`). A value the list gains and a door
+ * does not route reads, at that door, as the DEFAULT full read: no error, the
+ * wrong payload (the Hub door parses the list, then falls through to `full`;
+ * the MCP handler does the same with `args.detail`). So, derived both ways:
+ *
+ *   - the VALUES are read from the list's own source, never hand-kept here;
+ *   - the DOORS are every router file importing `session-lean` (statically or
+ *     through `await import`), classified as T5 classifies them;
+ *   - each value's READER (`readLeanSession`, `readSessionDeploys`, …) is the
+ *     first `read*(` call inside the Hub door's `detail === "<value>"` branch.
+ *
+ * The invariant: for every value but the default `full`, the MCP tool's
+ * published enum lists it, the Hub and MCP doors each have a
+ * `detail === "<value>"` branch that calls THE SAME reader, and the tRPC door
+ * (one procedure per read, no `detail` input) calls that reader, or the cell
+ * is in {@link SESSION_READ_GAPS} with a reason.
+ *
+ * What it does NOT prove: that a branch is reached (an earlier `return` could
+ * shadow it), nor that the reader's answer is right; `session-brief.test.ts`
+ * and `session-lean.pglite.test.ts` test the readers themselves.
+ */
+const SESSION_LEAN = join(
+  API_SRC,
+  "services",
+  "focus-sessions",
+  "session-lean.ts"
+);
+
+/** `SESSION_READ_DETAILS`, read from its source. */
+function sessionReadDetails(): string[] {
+  if (!existsSync(SESSION_LEAN)) return [];
+  const src = stripComments(readFileSync(SESSION_LEAN, "utf8"), "ts");
+  const m = /SESSION_READ_DETAILS\s*=\s*\[([^\]]*)\]\s*as\s+const/.exec(src);
+  return m ? [...m[1]!.matchAll(/["']([^"']+)["']/g)].map((x) => x[1]!) : [];
+}
+
+interface SessionReadDoor {
+  role: DoorRole;
+  /** Repo-relative file. */
+  id: string;
+  /** What routes `detail`: the handler body, or the whole router (tRPC). */
+  region: string;
+}
+
+/** The `{ … }` body of the first arrow function after `anchor` in `src`. */
+function handlerBody(src: string, anchor: RegExp): string {
+  const at = anchor.exec(src);
+  if (!at) return "";
+  const arrow = src.indexOf("=>", at.index);
+  const open = arrow < 0 ? -1 : src.indexOf("{", arrow);
+  return open < 0 ? "" : sliceBalanced(src, open);
+}
+
+function sessionReadDoors(): SessionReadDoor[] {
+  const out: SessionReadDoor[] = [];
+  for (const { file, source } of ROUTER_SOURCES) {
+    if (!importedPaths(file, source).includes(SESSION_LEAN)) continue;
+    const role = classify(file, source);
+    if (!role) continue;
+    const src = stripComments(source, "ts");
+    const region =
+      role === "mcp"
+        ? handlerBody(src, /\bsynap_get_session\s*:\s*async\b/)
+        : role === "hub_rest"
+          ? handlerBody(src, /app\.get\(\s*["']\/focus-sessions\/:id["']/)
+          : src;
+    out.push({ role, id: relative(API_SRC, file), region });
+  }
+  return out;
+}
+
+/** The `detail === "<value>"` branch's block; null when the door has none. */
+function detailBranch(region: string, value: string): string | null {
+  const m = new RegExp(
+    `\\bdetail\\s*===\\s*["']${escapeRegExp(value)}["']\\s*\\)\\s*\\{`
+  ).exec(region);
+  return m ? sliceBalanced(region, m.index + m[0].length - 1) : null;
+}
+
+/** The first `read*(` call in a branch: the reader that value routes to. */
+function readerOf(branch: string): string | null {
+  return /\b(read[A-Z]\w*)\s*\(/.exec(branch)?.[1] ?? null;
+}
+
+/** Does `door` route `value` to `reader`? tRPC: one procedure per read. */
+function routesTo(door: SessionReadDoor, value: string, reader: string) {
+  if (door.role === "trpc") {
+    return new RegExp(`\\b${reader}\\s*\\(`).test(door.region);
+  }
+  const branch = detailBranch(door.region, value);
+  return !!branch && readerOf(branch) === reader;
+}
+
+interface SessionReadGap {
+  value: string;
+  door: string;
+  reason: string;
+}
+
+/** A value a door does not read, on purpose. Self-cleaning, as T5's gaps. */
+const SESSION_READ_GAPS: SessionReadGap[] = [
+  {
+    value: "brief",
+    door: "routers/focus-sessions.ts",
+    reason:
+      "NO READER ON THIS DOOR. tRPC is the person's door (pod admin, the browser, the app read layer `@synap-core/headless/reads`), whose session page reads `get` (full) and `getLean`; the brief is what a FRESH AGENT conversation starts from, and agents read sessions over MCP `synap_get_session` and Hub `GET /focus-sessions/:id`. A procedure here would add a shape to `packages/api-types` (and the dependent-repos typecheck) that no client reads. If a surface ever needs it, add `getBrief` calling `readSessionBrief` and this entry turns stale.",
+  },
+];
+
+describe("tripwire (T5b): every session-read `detail` value is routed at every door, or acknowledged", () => {
+  const values = sessionReadDetails();
+  const doors = sessionReadDoors();
+  const hub = doors.find((d) => d.role === "hub_rest");
+  const routed = values.filter((v) => v !== "full");
+  const readers = new Map(
+    routed.map((v) => {
+      const branch = hub ? detailBranch(hub.region, v) : null;
+      return [v, branch ? readerOf(branch) : null] as const;
+    })
+  );
+
+  it("the values are EXTRACTED from session-lean.ts, non-trivially", () => {
+    expect(values).toContain("full");
+    expect(values).toContain("lean");
+    expect(values.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("one door of each role was DISCOVERED by import-walk, each with a routing region", () => {
+    expect(doors.map((d) => d.role).sort()).toEqual([
+      "hub_rest",
+      "mcp",
+      "trpc",
+    ]);
+    for (const d of doors) expect(d.region.length, d.id).toBeGreaterThan(200);
+  });
+
+  it("the scan can still see a branch and its reader (self-check on a literal)", () => {
+    const sample =
+      'if (detail === "lean") { const x = await readLeanSession(row); }';
+    expect(readerOf(detailBranch(sample, "lean") ?? "")).toBe(
+      "readLeanSession"
+    );
+    expect(detailBranch(sample, "deploys")).toBeNull();
+  });
+
+  it("the Hub door routes every non-default value to a reader", () => {
+    const unrouted = routed.filter((v) => !readers.get(v));
+    expect(
+      unrouted,
+      `SESSION_READ_DETAILS lists these values and Hub GET /focus-sessions/:id ` +
+        `has no \`detail === "<value>"\` branch calling a read*(): it answers ` +
+        `them with the FULL read.`
+    ).toEqual([]);
+  });
+
+  it("the MCP tool's published enum lists every value", () => {
+    const schema = JSON.parse(
+      mcpToolInputSchema("synap_get_session") || "{}"
+    ) as {
+      properties?: { detail?: { enum?: string[] } };
+    };
+    expect([...(schema.properties?.detail?.enum ?? [])].sort()).toEqual(
+      [...values].sort()
+    );
+  });
+
+  it("every gap carries a real reason and names a value and door that exist", () => {
+    for (const g of SESSION_READ_GAPS) {
+      expect(g.reason.trim().length).toBeGreaterThanOrEqual(40);
+      expect(values).toContain(g.value);
+      expect(doors.map((d) => d.id)).toContain(g.door);
+    }
+  });
+
+  it("every non-default value reaches the same reader at every door, or is acknowledged", () => {
+    const gaps = new Set(SESSION_READ_GAPS.map((g) => `${g.value}@${g.door}`));
+    const missing: string[] = [];
+    const stale: string[] = [];
+    for (const door of doors) {
+      for (const v of routed) {
+        const reader = readers.get(v);
+        if (!reader) continue; // reported by the Hub test above
+        const reached = routesTo(door, v, reader);
+        const key = `${v}@${door.id}`;
+        if (gaps.has(key)) {
+          if (reached) stale.push(key);
+          continue;
+        }
+        if (!reached) missing.push(`${key} (expects ${reader})`);
+      }
+    }
+    expect(
+      missing,
+      `These session-read values are not routed to their reader at that door ` +
+        `(it answers them with the full read, or another one). Route them, or ` +
+        `add a SESSION_READ_GAPS entry saying why not.`
+    ).toEqual([]);
+    expect(stale, "These gaps are closed: remove the entry.").toEqual([]);
   });
 });

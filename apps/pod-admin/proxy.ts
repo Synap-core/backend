@@ -49,6 +49,7 @@ import {
   isSelfService,
   type ConsoleRole,
 } from "./lib/route-policy";
+import { signInHref } from "./lib/sign-in-href";
 
 export const config = {
   // Match every page request EXCEPT the public exemptions. Must stay a
@@ -162,10 +163,7 @@ async function gate(req: NextRequest): Promise<NextResponse> {
   const { session } = answers;
   if (session.state === "unavailable") return podUnavailable();
   if (session.state === "none") {
-    const loginUrl = new URL(
-      `/login?return=${encodeURIComponent(currentUrl)}`,
-      req.url
-    );
+    const loginUrl = new URL(signInHref(currentUrl), req.url);
     return NextResponse.redirect(loginUrl);
   }
   const { identity } = session;

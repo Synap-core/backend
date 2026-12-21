@@ -18,7 +18,11 @@
  * and nothing else.
  */
 
-import { podAppApprovalId, presenceBatchId } from "@synap-core/types/presence";
+import {
+  podAppApprovalId,
+  podAppTrustId,
+  presenceBatchId,
+} from "@synap-core/types/presence";
 import { trpc } from "../../../lib/trpc";
 import {
   labelled,
@@ -130,6 +134,34 @@ export function useApprovePodApp(
           request: {
             kind: "pod_app_approval",
             id: await podAppApprovalId(input),
+          },
+        },
+        label,
+        input
+      ),
+    defaults
+  );
+}
+
+/**
+ * `apps.adminTrustApp`: one app marked trusted (`pod_app_trust`, named by
+ * `podAppTrustId` of its exact client id). Trust never lets the app approve.
+ */
+export function useTrustPodApp(
+  label?: DoorLabel<{ clientId: string }>,
+  defaults: DoorHandlers<
+    Resolves<typeof trpc.apps.adminTrustApp.useMutation>,
+    InputFor<typeof trpc.apps.adminTrustApp.useMutation>
+  > = {}
+) {
+  return usePresenceDoor(
+    trpc.apps.adminTrustApp.useMutation(),
+    async (input: { clientId: string }) =>
+      labelled(
+        {
+          request: {
+            kind: "pod_app_trust",
+            id: await podAppTrustId(input.clientId),
           },
         },
         label,

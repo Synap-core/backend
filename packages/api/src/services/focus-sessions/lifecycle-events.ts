@@ -114,3 +114,20 @@ export const FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE =
 export const FOCUS_SESSION_SLOT_HAND_BACK_ACTION = "slot_handed_back" as const;
 export const FOCUS_SESSION_SLOT_HANDED_BACK_EVENT_TYPE =
   `${FOCUS_SESSION_SUBJECT_TYPE}.${FOCUS_SESSION_SLOT_HAND_BACK_ACTION}.completed` as const;
+
+/**
+ * The session was HANDED to an agent (`attachSessionAgent`, the one append
+ * door of its agents): put on the list, or handed again in another role. A
+ * lead, a reaction or a Wait acts on it instead of polling the list.
+ */
+export const FOCUS_SESSION_AGENT_HAND_ACTION = "agent_handed" as const;
+export const FOCUS_SESSION_AGENT_HANDED_EVENT_TYPE =
+  `${FOCUS_SESSION_SUBJECT_TYPE}.${FOCUS_SESSION_AGENT_HAND_ACTION}.completed` as const;
+
+/**
+ * A worker's RUN on the session ended and said how (`reportRunnerState`:
+ * its verdict, its reason, its exit), owed with the runner rows' end write.
+ */
+export const FOCUS_SESSION_RUN_END_ACTION = "run_ended" as const;
+export const FOCUS_SESSION_RUN_ENDED_EVENT_TYPE =
+  `${FOCUS_SESSION_SUBJECT_TYPE}.${FOCUS_SESSION_RUN_END_ACTION}.completed` as const;

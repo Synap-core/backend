@@ -44,6 +44,7 @@ import {
   messages,
   chatTurns,
   events,
+  eventOutbox,
   lifecycleTransitionOutbox,
   sessionStageRuns,
   sessionRunners,
@@ -234,6 +235,8 @@ beforeAll(async () => {
     chatTurns,
     events,
     lifecycleTransitionOutbox,
+    // The outbox a Wait change owes its fact into (`WAIT_FACT_DOOR`).
+    eventOutbox,
     // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
     waits,
     // A dated `until` that names a whole day (`2099-01-01T00:00:00.000Z`) is

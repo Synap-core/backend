@@ -70,6 +70,8 @@ export interface SetScopeHomeInput {
   workspaceId?: string | null;
   agentUserId?: string | null;
   proposalId?: string | null;
+  /** The caller's write on the Home change's own transaction (`replaceSlot`). */
+  alsoInTx?: Parameters<typeof replaceSlot>[0]["alsoInTx"];
 }
 
 export interface SetScopeHomeResult {
@@ -134,6 +136,7 @@ export async function setScopeHome(
       workspaceId,
       userId,
       attribution,
+      alsoInTx: input.alsoInTx,
     });
     return { surface, removed: out.removed };
   }
@@ -165,6 +168,7 @@ export async function setScopeHome(
       userId,
       label: homeLinkTitle(choice),
       attribution,
+      alsoInTx: input.alsoInTx,
     });
     return { surface, removed: out.removed };
   }
@@ -184,6 +188,7 @@ export async function setScopeHome(
     userId,
     label,
     attribution,
+    alsoInTx: input.alsoInTx,
   });
   return { surface, removed: out.removed };
 }

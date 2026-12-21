@@ -165,6 +165,7 @@ describe("one until grammar (Waits plan W1)", () => {
     expect([...seen].sort()).toEqual(RULES.map((r) => r.id).sort());
   });
 
+  // A repo-wide file scan under a loaded full-suite shard exceeds the 5s default.
   it("no second grammar outside its home", () => {
     const home = new Set(HOME);
     const found = files
@@ -180,5 +181,5 @@ describe("one until grammar (Waits plan W1)", () => {
       found,
       `A second reading of the until grammar. ${RULES.map((r) => `${r.id}: ${r.fix}`).join("; ")}.`
     ).toEqual([]);
-  });
+  }, 30_000);
 });

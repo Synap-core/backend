@@ -70,6 +70,7 @@ import {
   type PasskeyRemoveBlock,
   type PasskeyRow,
 } from "./passkeys-model";
+import { signInHref } from "../../../lib/sign-in-href";
 
 const CATALOGS = { en, fr };
 
@@ -97,9 +98,15 @@ function isLastPasskeyRefusal(err: unknown): boolean {
 
 export function PasskeysCard({
   returnTo,
+  onAdded,
 }: {
   /** Where sign-in brings the person back (this page, `#passkeys`). */
   returnTo: string;
+  /**
+   * A passkey was added (either way: created here, or this device approved
+   * from another one). A step that offers the card moves on with it.
+   */
+  onAdded?: () => void;
 }) {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
@@ -157,8 +164,7 @@ export function PasskeysCard({
     try {
       const r = await createBrowserFlow("settings");
       if ("flow" in r) setLoad({ kind: "ready", flow: r.flow });
-      else
-        window.location.assign(`/login?return=${encodeURIComponent(returnTo)}`);
+      else window.location.assign(signInHref(returnTo));
     } catch (err) {
       setLoad({ kind: "failed", detail: errorDetail(err) });
     }
@@ -231,7 +237,10 @@ export function PasskeysCard({
       settle(
         r,
         { done: t("passkeys.added"), failed: t("passkeys.addFailed") },
-        rememberThisDevicePasskey
+        () => {
+          rememberThisDevicePasskey();
+          onAdded?.();
+        }
       );
     } catch (err) {
       if (!(err instanceof PasskeyCancelled)) {
@@ -302,7 +311,7 @@ export function PasskeysCard({
     load.kind === "ready" &&
     nodeValue(load.flow, "passkey_create_data") !== null;
   const canAdd = enabled && isPasskeySupported();
-  const reauthHref = `/login?refresh=1&return=${encodeURIComponent(returnTo)}`;
+  const reauthHref = signInHref(returnTo, { refresh: true });
 
   return (
     <div id="passkeys" className="scroll-mt-6">
@@ -451,6 +460,7 @@ export function PasskeysCard({
                   addToast({ title: t("passkeys.added"), color: "default" });
                   // The new passkey joins the list.
                   void start();
+                  onAdded?.();
                 }}
                 onCancel={() => setLinking(false)}
               />

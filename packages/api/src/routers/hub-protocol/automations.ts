@@ -126,6 +126,64 @@ export const hubAutomationsRouter = router({
     }),
 
   /**
+   * Dry-run an automation (stored `id`, or an unsaved `definition`): what it
+   * would do, per step, on its latest matching events. Writes nothing.
+   * Requires: hub-protocol.read scope
+   */
+  dryRunAutomation: scopedProcedure(["hub-protocol.read"])
+    .input(
+      z.object({
+        userId: z.string(),
+        agentUserId: z.string().uuid().optional(),
+        workspaceId: z.string().uuid().nullable().optional(),
+        id: z.string().uuid().optional(),
+        definition: z
+          .object({
+            workspaceId: z.string().uuid().nullable().optional(),
+            name: z.string().min(1).max(200).optional(),
+            triggerType: z.enum(["event", "cron", "webhook", "manual"]),
+            triggerConfig: z.record(z.string(), z.unknown()).default({}),
+            flowDefinition: z.object({
+              nodes: z.array(z.record(z.string(), z.unknown())),
+              edges: z.array(z.record(z.string(), z.unknown())),
+            }),
+            metadata: z.record(z.string(), z.unknown()).optional(),
+            state: z.record(z.string(), z.unknown()).optional(),
+          })
+          .optional(),
+        eventCount: z.number().int().min(1).max(20).optional(),
+        windowDays: z.number().int().min(1).max(90).optional(),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      assertMayActAs(ctx, input.userId);
+      const agentUserId = await actingAgentUserId(ctx, input.agentUserId);
+      const callerContext = await createHubProtocolCallerContext(
+        input.userId,
+        ctx.scopes || [],
+        input.workspaceId ?? null,
+        undefined,
+        undefined,
+        agentUserId
+      );
+      const caller = regularAutomationsRouter.createCaller(callerContext);
+      return caller.dryRun({
+        ...(input.id ? { id: input.id } : {}),
+        ...(input.definition
+          ? {
+              definition: {
+                ...input.definition,
+                name: input.definition.name ?? "Draft automation",
+              },
+            }
+          : {}),
+        ...(input.eventCount ? { eventCount: input.eventCount } : {}),
+        ...(input.windowDays ? { windowDays: input.windowDays } : {}),
+        workspaceId: input.workspaceId ?? null,
+      });
+    }),
+
+  /**
    * Update automation (e.g., AI modifying a draft)
    * Requires: hub-protocol.write scope
    */
@@ -143,11 +201,17 @@ export const hubAutomationsRouter = router({
           .object({
             nodes: z.array(z.record(z.string(), z.unknown())),
             edges: z.array(z.record(z.string(), z.unknown())),
+            // Kept, not stripped: an edit sends the WHOLE flow back, and the
+            // executor reads `precondition` (automations.update accepts it).
+            precondition: z.string().optional(),
           })
           .optional(),
         status: z.enum(["draft", "active", "paused", "error"]).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
         state: z.record(z.string(), z.unknown()).optional(),
+        /** WHY — shown to the reviewer when an agent's edit is proposed. */
+        reasoning: z.string().max(2000).optional(),
+        expectedVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -162,6 +226,10 @@ export const hubAutomationsRouter = router({
       );
       const caller = regularAutomationsRouter.createCaller(callerContext);
       return caller.update({
+        ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+        ...(input.expectedVersion !== undefined
+          ? { expectedVersion: input.expectedVersion }
+          : {}),
         id: input.id,
         workspaceId: input.workspaceId ?? null,
         name: input.name,

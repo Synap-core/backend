@@ -1,0 +1,439 @@
+/**
+ * `paletteSearch` with its reads stood in (the database floor has its own
+ * PGlite test). Each row rules out a wrong outcome:
+ *  - failed vs empty: an index that threw is `failed` and `nothingMatched`
+ *    stays false; an index that found nothing, with every source read, is
+ *    `nothingMatched` (rules out "a down engine reads as no results");
+ *  - a find catalog that errored is `partial`, not silence;
+ *  - the sources run together (rules out "the find waits for the index");
+ *  - score floor: a hit whose words match nothing is dropped, however the
+ *    index ranked it (rules out "the index's rank alone admits a row");
+ *  - top: the best row is pinned only when good enough;
+ *  - the floor is asked for every index hit, and what it drops never shows;
+ *  - project narrowing is INSIDE the index query (workspaceIds), and a project
+ *    read takes the wider page;
+ *  - the kind words are taken out of the search ("whiteboards road": the view
+ *    filter and the word "road"), and a bare kind browses with `*`;
+ *  - explicit kinds skip the finds.
+ */
+import { describe, expect, it } from "vitest";
+import type { Principal } from "../../access/door.js";
+import {
+  hitWorkspaceId,
+  paletteSearch,
+  type IndexHit,
+  type PaletteDeps,
+} from "./palette-search.js";
+
+const P: Principal = { userId: "u1", grant: null };
+const SPACE = "11111111-1111-4111-8111-111111111111";
+
+const hit = (
+  id: string,
+  collection: string,
+  title: string,
+  textMatch = 100,
+  extra: Record<string, unknown> = {}
+): IndexHit =>
+  ({
+    id,
+    collection,
+    textMatch,
+    document: { id, title, name: title, workspaceId: SPACE, ...extra },
+  }) as IndexHit;
+
+function deps(over: Partial<PaletteDeps> = {}) {
+  const calls = {
+    index: [] as Array<Parameters<PaletteDeps["index"]>[0]>,
+    find: [] as unknown[],
+    floor: [] as IndexHit[][],
+  };
+  const d: PaletteDeps = {
+    kindCatalog: async () => [
+      { slug: "finding", displayName: "Finding", plural: "Findings" },
+      { slug: "task", displayName: "Task" },
+    ],
+    index: async () => {
+      return { results: [], found: 0, searchTimeMs: 1 };
+    },
+    find: async () => {
+      return {
+        ok: true,
+        result: { skills: { matches: [] }, sessions: { matches: [] } },
+      } as never;
+    },
+    floor: async (_p, hits) => {
+      calls.floor.push(hits);
+      return hits;
+    },
+    ...over,
+  };
+  // Record the asks of a stood-in read too, so a test that overrides one
+  // still sees what the door asked it.
+  const realIndex = d.index;
+  d.index = async (args) => {
+    calls.index.push(args);
+    return realIndex(args);
+  };
+  const realFind = d.find;
+  d.find = async (args) => {
+    calls.find.push(args);
+    return realFind(args);
+  };
+  return { d, calls };
+}
+
+const space = { kind: "space", workspaceId: SPACE } as const;
+
+describe("failed versus empty", () => {
+  it("an index that threw is failed, and nothing matched is not claimed", async () => {
+    const { d } = deps({
+      index: async () => {
+        throw new Error("typesense down");
+      },
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(a.sources.find((s) => s.source === "index")).toMatchObject({
+      state: "failed",
+      error: "typesense down",
+    });
+    expect(a.nothingMatched).toBe(false);
+  });
+
+  it("every source read and nothing found is nothingMatched", async () => {
+    const { d } = deps();
+    const a = await paletteSearch(P, { query: "zzzz", scope: space }, d);
+    expect(a.sources.map((s) => s.state)).toEqual(["ok", "ok", "ok"]);
+    expect(a.nothingMatched).toBe(true);
+    expect(a.rows).toEqual([]);
+  });
+
+  it("collections the index refused are partial, all refused is failed; a failed floor is failed", async () => {
+    const some = deps({
+      index: async () => ({
+        results: [hit("a", "entities", "Acme")],
+        found: 1,
+        searchTimeMs: 1,
+        failedCollections: [{ collection: "views", error: "no field" }],
+      }),
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, some.d);
+    expect(a.sources.find((s) => s.source === "index")?.state).toBe("partial");
+    expect(a.rows.map((r) => r.id)).toEqual(["a"]);
+
+    const all = deps({
+      index: async () => ({
+        results: [],
+        found: 0,
+        searchTimeMs: 1,
+        failedCollections: ["entities", "documents", "views", "channels"].map(
+          (collection) => ({ collection, error: "down" })
+        ),
+      }),
+    });
+    const b = await paletteSearch(P, { query: "acme", scope: space }, all.d);
+    expect(b.sources.find((s) => s.source === "index")?.state).toBe("failed");
+    expect(b.nothingMatched).toBe(false);
+
+    const floorDown = deps({
+      index: async () => ({
+        results: [hit("a", "entities", "Acme")],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+      floor: async () => {
+        throw new Error("db down");
+      },
+    });
+    const c = await paletteSearch(
+      P,
+      { query: "acme", scope: space },
+      floorDown.d
+    );
+    expect(c.sources.find((s) => s.source === "index")?.state).toBe("failed");
+    expect(c.rows).toEqual([]);
+    expect(c.nothingMatched).toBe(false);
+  });
+
+  it("a find catalog that errored is partial, the others still answer", async () => {
+    const { d } = deps({
+      find: async () =>
+        ({
+          ok: true,
+          result: {
+            skills: { error: "boom" },
+            goals: {
+              matches: [
+                {
+                  kind: "goal",
+                  id: "g1",
+                  title: "Acme launch",
+                  why: null,
+                  workspaceId: null,
+                  score: 3,
+                  confidence: 1,
+                  termCoverage: { hit: 1, of: 1 },
+                },
+              ],
+            },
+          },
+        }) as never,
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(a.sources.find((s) => s.source === "find")).toMatchObject({
+      state: "partial",
+      error: "boom",
+    });
+    expect(a.rows.map((r) => r.id)).toEqual(["g1"]);
+  });
+});
+
+describe("one read: sources together, one score, a floor", () => {
+  it("starts the index and the find before either finishes", async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { d } = deps({
+      index: async () => {
+        order.push("index:start");
+        await gate;
+        order.push("index:end");
+        return { results: [], found: 0, searchTimeMs: 1 };
+      },
+      find: async () => {
+        order.push("find:start");
+        release();
+        return { ok: true, result: {} } as never;
+      },
+    });
+    await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(order.slice(0, 2)).toEqual(["index:start", "find:start"]);
+  });
+
+  it("drops a hit whose words match nothing, even the index's best; pins a good top", async () => {
+    const { d } = deps({
+      index: async () => ({
+        results: [
+          hit("good", "entities", "Acme Corp", 900),
+          hit("junk", "entities", "Zebra herd", 800),
+        ],
+        found: 2,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(a.rows.map((r) => r.id)).toEqual(["good"]);
+    expect(a.top?.id).toBe("good");
+    expect(a.rows[0]!.score).toBeGreaterThan(0.5);
+    expect(a.rows[0]!.score).toBeLessThanOrEqual(1);
+  });
+
+  it("forgives one typo, and a body match passes below a title match", async () => {
+    const { d } = deps({
+      index: async () => ({
+        results: [
+          hit("typo", "entities", "Acme Corp", 500),
+          hit("body", "entities", "Quarterly notes", 400),
+        ].map((h2, i) =>
+          i === 1
+            ? ({
+                ...h2,
+                highlights: [
+                  { field: "content", snippet: "about <mark>acme</mark> deal" },
+                ],
+              } as IndexHit)
+            : h2
+        ),
+        found: 2,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(P, { query: "acem", scope: space }, d);
+    const ids = a.rows.map((r) => r.id);
+    expect(ids[0]).toBe("typo");
+    // The body match passes the floor too, under the title match.
+    expect(ids).toContain("body");
+  });
+
+  it("asks the floor for every index hit; what it drops never shows", async () => {
+    const { d, calls } = deps({
+      index: async () => ({
+        results: [hit("a", "entities", "Acme"), hit("b", "documents", "Acme")],
+        found: 2,
+        searchTimeMs: 1,
+      }),
+      floor: async (_p, hits) => hits.filter((h2) => h2.id === "a"),
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(a.rows.map((r) => r.id)).toEqual(["a"]);
+    expect(calls.index).toHaveLength(1);
+  });
+
+  it("the same thing found twice is one row", async () => {
+    const { d } = deps({
+      index: async () => ({
+        results: [hit("g1", "entities", "Acme launch")],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+      find: async () =>
+        ({
+          ok: true,
+          result: {
+            goals: {
+              matches: [
+                {
+                  kind: "goal",
+                  id: "g1",
+                  title: "Acme launch",
+                  why: null,
+                  workspaceId: null,
+                  score: 3,
+                  confidence: 1,
+                  termCoverage: { hit: 1, of: 1 },
+                },
+              ],
+            },
+          },
+        }) as never,
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(a.rows.map((r) => r.id)).toEqual(["g1"]);
+  });
+});
+
+describe("the lens", () => {
+  it("a project narrows INSIDE the index query and reads the wider page", async () => {
+    const { d, calls } = deps();
+    await paletteSearch(
+      P,
+      {
+        query: "acme",
+        limit: 5,
+        scope: {
+          kind: "project",
+          projectId: "p",
+          spaceIds: [SPACE],
+          limited: false,
+          lens: SPACE,
+        },
+      },
+      d
+    );
+    expect(calls.index[0]).toMatchObject({
+      workspaceIds: [SPACE],
+      limit: 100,
+    });
+    expect(calls.index[0]).not.toHaveProperty("workspaceId");
+    expect((calls.find[0] as { objectScope?: unknown }).objectScope).toEqual({
+      workspaceIds: [SPACE],
+      projectId: "p",
+      recordsInSpacesOnly: false,
+    });
+  });
+
+  it("a space names its space; the pod names none", async () => {
+    const s = deps();
+    await paletteSearch(P, { query: "acme", scope: space }, s.d);
+    expect(s.calls.index[0]).toMatchObject({ workspaceId: SPACE });
+    const p = deps();
+    await paletteSearch(P, { query: "acme", scope: { kind: "pod" } }, p.d);
+    expect(p.calls.index[0]).not.toHaveProperty("workspaceId");
+    expect(p.calls.index[0]).not.toHaveProperty("workspaceIds");
+  });
+});
+
+describe("the kind words", () => {
+  it("takes the view type out of the words and filters views by it", async () => {
+    const { d, calls } = deps();
+    const a = await paletteSearch(
+      P,
+      { query: "whiteboards road", scope: space },
+      d
+    );
+    expect(calls.index[0]).toMatchObject({
+      query: "road",
+      collections: ["views"],
+      viewTypes: ["whiteboard"],
+    });
+    expect(a.understood).toMatchObject({
+      viewTypes: ["whiteboard"],
+      rest: "road",
+    });
+  });
+
+  it("a bare kind browses the index with * and scores the rows above the floor; no find", async () => {
+    const { d, calls } = deps({
+      index: async () => ({
+        results: [hit("f1", "entities", "Anything at all")],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(P, { query: "findings", scope: space }, d);
+    expect(calls.index[0]).toMatchObject({
+      query: "*",
+      collections: ["entities"],
+      entityTypes: ["finding"],
+    });
+    expect(calls.find).toHaveLength(0);
+    expect(a.rows.map((r) => r.id)).toEqual(["f1"]);
+    expect(a.kinds).toEqual([{ slug: "finding", name: "Findings", score: 1 }]);
+    expect(a.sources.find((s) => s.source === "find")?.state).toBe("skipped");
+  });
+
+  it("a typed start of a kind name offers the kind row", async () => {
+    const { d } = deps();
+    const a = await paletteSearch(P, { query: "find", scope: space }, d);
+    expect(a.kinds).toEqual([
+      { slug: "finding", name: "Findings", score: 0.8 },
+    ]);
+    expect(a.nothingMatched).toBe(false);
+  });
+
+  it("explicit kinds are used as given, and skip the finds", async () => {
+    const { d, calls } = deps();
+    await paletteSearch(P, { query: "acme", kinds: ["task"], scope: space }, d);
+    expect(calls.index[0]).toMatchObject({
+      query: "acme",
+      entityTypes: ["task"],
+    });
+    expect(calls.find).toHaveLength(0);
+  });
+
+  it("a failed kind catalog is failed, and the view words still work", async () => {
+    const { d } = deps({
+      kindCatalog: async () => {
+        throw new Error("profiles down");
+      },
+    });
+    const a = await paletteSearch(P, { query: "kanban", scope: space }, d);
+    expect(a.sources.find((s) => s.source === "kinds")?.state).toBe("failed");
+    expect(a.understood.viewTypes).toEqual(["kanban"]);
+  });
+});
+
+describe("an index hit's space", () => {
+  it("a pod-wide row is in no space, whatever the index stores for it", () => {
+    expect(hitWorkspaceId({ workspaceId: "__pod_wide__" })).toBeNull();
+    expect(hitWorkspaceId({ workspaceId: SPACE })).toBe(SPACE);
+    expect(hitWorkspaceId({})).toBeNull();
+    expect(hitWorkspaceId(undefined)).toBeNull();
+  });
+
+  it("the row shows no space for a pod-wide hit", async () => {
+    const { d } = deps({
+      index: async () => ({
+        results: [
+          hit("d1", "documents", "Acme memo", 100, {
+            workspaceId: "__pod_wide__",
+          }),
+        ],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(P, { query: "acme", scope: space }, d);
+    expect(a.rows[0]!.workspaceId).toBeNull();
+  });
+});

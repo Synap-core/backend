@@ -22,7 +22,7 @@ export const en = {
     "With it, this page shows when each disk fills at its recent rate. Until then, Pod health has each disk’s used and free space.",
   "forecast.old.title": "This pod’s renderers are older than the disk forecast",
   "forecast.old.body":
-    "Update them (Display > Renderers) to get it. Until then, Pod health has each disk’s used and free space.",
+    "Update them (Building blocks > Renderers) to get it. Until then, Pod health has each disk’s used and free space.",
   "forecast.unavailable":
     "The forecast can’t be drawn on this pod right now. Pod health has each disk’s used and free space.",
   "room.title": "Make room",
@@ -75,7 +75,7 @@ export const fr: Catalog<typeof en> = {
   "forecast.old.title":
     "Les moteurs de rendu de ce pod sont plus anciens que la prévision du disque",
   "forecast.old.body":
-    "Mettez-les à jour (Affichage > Moteurs de rendu) pour l’obtenir. D’ici là, Santé du pod donne l’espace utilisé et libre de chaque disque.",
+    "Mettez-les à jour (Briques > Moteurs de rendu) pour l’obtenir. D’ici là, Santé du pod donne l’espace utilisé et libre de chaque disque.",
   "forecast.unavailable":
     "La prévision ne peut pas être affichée sur ce pod pour l’instant. Santé du pod donne l’espace utilisé et libre de chaque disque.",
   "room.title": "Faire de la place",

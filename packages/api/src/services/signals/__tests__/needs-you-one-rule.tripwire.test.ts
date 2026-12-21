@@ -15,7 +15,9 @@
  * × every stored session status (`SESSION_STATUSES`) × owed / pending /
  * awaiting review, for an accepted session and for an agent's draft, and, on
  * an active session (the only status THE rule reads, `nobody-running.ts`),
- * handed to an agent nobody runs (0497, `notRunning`) or not. For each,
+ * handed to an agent nobody runs (0497, `notRunning`) or not, and, on every
+ * open status, with a dependency dropped by its PR closing unmerged
+ * (c556973e, `droppedDependency`) or not. For each,
  * the session's ONE row through the per-session rule must equal the union's
  * count of the same session, and "needs you" must agree with "count > 0".
  *
@@ -29,7 +31,8 @@
  * `needs_permission` / `needs_answer` case red; the scan's old status
  * prefilter (`OPEN_SESSION_STATUSES`) turns the `stale` cases red; the rule
  * without `notRunning` (before the review of #1753) turns every
- * `notRunning` case with no terminal wait red.
+ * `notRunning` case with no terminal wait red; the rule without
+ * `droppedDependency` turns every such case with no terminal wait red.
  *
  * NO DATABASE: both sides are pure over the facts.
  */
@@ -41,7 +44,10 @@ import {
   sessionNeedsYou,
   type NeedsYouFacts,
 } from "@synap-core/types/units";
-import { SESSION_STATUSES } from "@synap-core/types/focus-sessions";
+import {
+  SESSION_STATUSES,
+  isTerminalSessionStatus,
+} from "@synap-core/types/focus-sessions";
 import {
   countNeedsYou,
   type OwedSlotSignalInput,
@@ -65,6 +71,8 @@ interface Case {
   draft: boolean;
   /** Handed to an agent nobody runs (0497): only ever true on an active session. */
   notRunning: boolean;
+  /** A dependency dropped by its PR closing unmerged: only on an open session. */
+  droppedDependency: boolean;
 }
 
 function cases(): Case[] {
@@ -78,15 +86,19 @@ function cases(): Case[] {
               for (const notRunning of status === "active"
                 ? [false, true]
                 : [false])
-                out.push({
-                  status,
-                  runnerState,
-                  owed,
-                  decisions,
-                  awaitingReview,
-                  draft,
-                  notRunning,
-                });
+                for (const droppedDependency of isTerminalSessionStatus(status)
+                  ? [false]
+                  : [false, true])
+                  out.push({
+                    status,
+                    runnerState,
+                    owed,
+                    decisions,
+                    awaitingReview,
+                    draft,
+                    notRunning,
+                    droppedDependency,
+                  });
   return out;
 }
 
@@ -99,6 +111,7 @@ function rowFacts(c: Case): NeedsYouFacts {
     draft: c.draft,
     runnerWait: { status: c.status, runnerState: c.runnerState },
     notRunning: c.notRunning,
+    droppedDependency: c.droppedDependency,
   };
 }
 
@@ -137,22 +150,37 @@ function unionCount(c: Case): number {
   )
     ? terminalWaitOf({ status: c.status, state: c.runnerState })
     : null;
-  // `listSessionsWaitingOnYouToRun`: the terminal wait, else nobody runs
-  // its agent — one row per session.
+  // `listSessionsWaitingOnYouToRun`: the terminal wait, else a dropped
+  // dependency, else nobody runs its agent — one row per session.
   const permissionSessions: PermissionSessionSignalInput[] = word
     ? [{ id: S, title: "S", goal: "S", runnerState: word, since: NOW }]
-    : c.notRunning
+    : c.droppedDependency
       ? [
           {
             id: S,
             title: "S",
             goal: "S",
             runnerState: null,
-            notRunning: { agentUserId: "agent-1", agentName: "Agent" },
+            droppedDependency: {
+              kind: "session",
+              id: "blocker-1",
+              releaseOn: "pr:synap-core/backend#1",
+            },
             since: NOW,
           },
         ]
-      : [];
+      : c.notRunning
+        ? [
+            {
+              id: S,
+              title: "S",
+              goal: "S",
+              runnerState: null,
+              notRunning: { agentUserId: "agent-1", agentName: "Agent" },
+              since: NOW,
+            },
+          ]
+        : [];
   // The review scan keeps a row `needsYouReason` calls "review".
   const review = needsYouReason(facts) === "review" ? 1 : 0;
   const clusters = Array.from({ length: c.decisions }, (_, i) => cluster(i));
@@ -172,7 +200,7 @@ function unionCount(c: Case): number {
 }
 
 const label = (c: Case) =>
-  `${c.draft ? "draft" : "accepted"} ${c.status} runner=${c.runnerState ?? "none"} owed=${c.owed} decisions=${c.decisions} review=${c.awaitingReview}${c.notRunning ? " not-running" : ""}`;
+  `${c.draft ? "draft" : "accepted"} ${c.status} runner=${c.runnerState ?? "none"} owed=${c.owed} decisions=${c.decisions} review=${c.awaitingReview}${c.notRunning ? " not-running" : ""}${c.droppedDependency ? " dropped-dependency" : ""}`;
 
 describe("needs you: the session's row and the Inbox count ONE number (M1)", () => {
   const all = cases();
@@ -195,6 +223,11 @@ describe("needs you: the session's row and the Inbox count ONE number (M1)", () 
       true
     );
     expect(
+      waiting.some(
+        (c) => c.droppedDependency && c.runnerState === null && !c.notRunning
+      )
+    ).toBe(true);
+    expect(
       all.some(
         (c) => c.runnerState === "needs_permission" && unionCount(c) === 0
       )
@@ -212,6 +245,18 @@ describe("needs you: the session's row and the Inbox count ONE number (M1)", () 
   it("a failed runner read is not zero: the row's count is unknown", () => {
     expect(
       needsYouItems({ owedFromYou: 0, pendingDecisions: 0, runnerWait: null })
+    ).toBeNull();
+  });
+
+  it("a failed dropped-dependency read is not zero: the row's count is unknown", () => {
+    expect(
+      needsYouItems({
+        owedFromYou: 0,
+        pendingDecisions: 0,
+        runnerWait: { status: "active", runnerState: null },
+        notRunning: false,
+        droppedDependency: null,
+      })
     ).toBeNull();
   });
 

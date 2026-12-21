@@ -58,6 +58,7 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/skill-version-context.js";
 export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
 export * from "./utils/document-body-text.js";
@@ -138,6 +139,7 @@ export * from "./utils/backfill-governance-rules.js";
 export * from "./utils/floor-covered-actions.js";
 export * from "./utils/governance-rule-provenance.js";
 export * from "./utils/reversible-default.js";
+export * from "./utils/agent-limit.js";
 export * from "./utils/own-fresh-work.js";
 export * from "./utils/connection-governance.js";
 export * from "./utils/knowledge-contract.js";
@@ -410,6 +412,8 @@ export {
 export {
   createWorkspaceFromDefinition,
   preflightWorkspaceFromDefinition,
+  unresolvedProfileReferences,
+  type DependencyProfileDeclaration,
   type WorkspaceDefinitionInput,
   type CreateFromDefinitionOptions,
   type CreateFromDefinitionResult,
@@ -418,6 +422,14 @@ export {
   type ResumeState,
 } from "./utils/create-workspace-from-definition.js";
 export { findUserDefaultWorkspaceId } from "./utils/user-default-workspace.js";
+export {
+  ensureGeneralSpace,
+  generalSpaceName,
+  GENERAL_SPACE_NAMES,
+  GENERAL_SPACE_TYPE,
+  GENERAL_SPACE_VISIBILITY,
+  podHasDomainSpace,
+} from "./utils/ensure-general-space.js";
 export {
   seedRefAliasIndex,
   seedKindTitleKey,
@@ -509,7 +521,9 @@ export {
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
+  listFreshOwedEvents,
   orderOwedEvents,
+  listUndeliveredOwedOf,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,
@@ -537,9 +551,19 @@ export {
 export {
   claimObservationKey,
   settleObservationKey,
-  releaseObservationKey,
+  supersedeObservationKey,
+  findObservationCopy,
+  lockLegacyObservationKey,
+  findObservationCopyOfUser,
+  recordObservationCopy,
+  observationTrustRank,
+  OBSERVATION_TRUSTS,
   OBSERVATION_KEY_LEASE_SECONDS,
+  type ObservationClaimant,
   type ObservationKeyClaim,
+  type ObservationKeyHolder,
+  type ObservationPrincipal,
+  type ObservationTrust,
 } from "./services/observation-keys.js";
 export {
   LifecycleDefChangeError,
@@ -566,6 +590,22 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
+// The property role (founder decision D1): every meaning a kind declares on a
+// property, one store per meaning; the one declare door.
+export {
+  PROPERTY_ROLES,
+  SEMANTIC_ROLES,
+  SEMANTIC_ROLE_VALUE_TYPES,
+  isPropertyRole,
+  isSemanticRole,
+  propertyRoleOf,
+  type PropertyRole,
+  type SemanticRole,
+} from "./utils/property-role.js";
+export {
+  declarePropertyRole,
+  type DeclarePropertyRoleResult,
+} from "./services/properties/declare-property-role.js";
 // Recurring items (time plan slice 11): the ONE next-item door.
 export {
   createNextOccurrence,
@@ -635,6 +675,8 @@ export {
   releaseWaitClaim,
   fireWait,
   lapseWait,
+  registerWaitFactDoor,
+  registerWaitScheduler,
   settleWait,
   supersedeWait,
   waitRecordOf,
@@ -643,6 +685,10 @@ export {
   type CreateWaitResult,
   type SettleWaitInput,
   type SettleWaitResult,
+  type WaitFact,
+  type WaitFactDoor,
+  type WaitFactTx,
+  type WaitScheduler,
   type WaitsExecutor,
 } from "./services/waits/waits-service.js";
 // A hold's condition is a Wait (Waits plan W2): bound by every pause door
@@ -650,6 +696,7 @@ export {
 export {
   HOLD_RESUME_SAFETY_LAPSE_DAYS,
   HOLD_WAIT_ORIGIN,
+  HOLD_WAKE_WAIT_ORIGIN,
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,

@@ -13,18 +13,29 @@
  * paused one offers TURN ON, through the governed door (`useProcessStatus`:
  * an agent's key proposes). Running it now and authoring are not on this page.
  *
- * Its Overview is drawn through the one renderer resolution (wave eb60e1fd,
- * subject `engine` / `automation`, `RenderedObject`): a cell bound to this
- * automation, else the bundle's `defaults.automation` cell, else the hand-drawn
- * description and conditions. The cell is anchored to the automation (its
- * `synap:init` `anchor`). The header, its acts and the Runs tab stay the
- * host's.
+ * Three tabs (founder, 18 Dec 2026, decision proposal 010b4e32):
+ *   Overview  the automation as a sentence, edited in place on the console
+ *             (`automation/sentence-section.tsx`), beside how its runs are
+ *             doing (`automation/runs-column.tsx`); a phone stacks them.
+ *   Map       its flow, full size, drawn through the one renderer resolution
+ *             (wave eb60e1fd, subject `engine` / `automation`,
+ *             `RenderedObject`): a cell bound to this automation, else the
+ *             bundle's `defaults.automation` cell, else the hand-drawn
+ *             description and conditions. The cell is anchored to the
+ *             automation (its `synap:init` `anchor`). The step panel opens
+ *             only here.
+ *   Runs      its runs, each opening the console's run drawer.
+ * The header, its acts and the Runs list stay the host's.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@heroui/react";
 import { Play } from "lucide-react";
-import { ruleWhenWords } from "@synap-core/types/automations";
+import {
+  ruleWhenWords,
+  storedTriggerLabel,
+} from "@synap-core/types/automations";
 import {
   buildObjectActionTitle,
   nounInSentence,
@@ -50,6 +61,12 @@ import { TurnOnButton, useProcessStatus } from "../use-process-status";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import { FactsGrid } from "../facts-grid";
+import { OBJECT_TAB_PARAM } from "../object-page";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { CATALOGS as AUTOMATION_CATALOGS } from "../automation/copy";
+import { MAP_TAB, SentenceSection } from "../automation/sentence-section";
+import { RunsColumn } from "../automation/runs-column";
+import type { ProcessNames } from "../automation/sentence-model";
 import type { ObjectFrame } from "./object-frame";
 import { RenderedObject } from "../content/rendered-object";
 import {
@@ -57,6 +74,15 @@ import {
   stepPanelFrame,
   useStepSelection,
 } from "../step-panel/step-panel";
+
+/** The names `automations.get` read for its steps; null: the read failed. */
+function processNamesOf(
+  rows: ReadonlyArray<{ id: string; name: string }> | null | undefined
+): ProcessNames {
+  return rows
+    ? { state: "ready", byId: new Map(rows.map((r) => [r.id, r.name])) }
+    : { state: "failed" };
+}
 
 /** Runs the Runs tab lists — the same window the console's run drawer reads. */
 const RUNS_SHOWN = 25;
@@ -66,6 +92,7 @@ export function AutomationObject({
   frame,
   onOpenRun,
   stepPanel = false,
+  editInPlace = false,
 }: {
   id: string;
   frame: ObjectFrame;
@@ -77,6 +104,11 @@ export function AutomationObject({
    * own page of the object, never the receiver card or the beside panel.
    */
   stepPanel?: boolean;
+  /**
+   * The person may change the sentence in place (the console's own page).
+   * The receiver card reads it; the governed door decides who may save.
+   */
+  editInPlace?: boolean;
 }) {
   const utils = trpc.useUtils();
   const query = trpc.automations.get.useQuery({ id }, { retry: false });
@@ -104,6 +136,13 @@ export function AutomationObject({
   });
   useReauthOnUnauthorized(query.error, runs.error, pause.error);
   const steps = useStepSelection();
+  const t = useT(AUTOMATION_CATALOGS);
+  // The step panel belongs to the map: leaving the Map tab closes it.
+  const onMap = useSearchParams()?.get(OBJECT_TAB_PARAM) === MAP_TAB;
+  const closeStep = steps.close;
+  useEffect(() => {
+    if (!onMap) closeStep();
+  }, [onMap, closeStep]);
 
   // The vocabulary names it ("Automation"); "Rule" is the pod's skill rule.
   const noun = resolveObjectNoun("automation");
@@ -122,20 +161,25 @@ export function AutomationObject({
   const canPause = rule.status === "active";
   const when = ruleWhenWords(
     rule.triggerType,
-    rule.triggerConfig as Record<string, unknown> | null
+    rule.triggerConfig as Record<string, unknown> | null,
+    null,
+    storedTriggerLabel(rule.flowDefinition)
   );
   const spaceName = rule.workspaceId
     ? (spaces.data ?? []).find((s) => s.id === rule.workspaceId)?.name
     : null;
   const description = shortDescription(rule.description);
   const runRows = runs.data?.runs ?? [];
-  const shown = stepPanel
-    ? stepPanelFrame(
-        frame,
-        steps.door,
-        automationStepPanel(rule.flowDefinition, steps.selection, steps.close)
-      )
-    : frame;
+  // The processes its steps start, named by the same read (`automations.get`).
+  const processNames = processNamesOf(rule.processNames);
+  const shown =
+    stepPanel && onMap
+      ? stepPanelFrame(
+          frame,
+          steps.door,
+          automationStepPanel(rule.flowDefinition, steps.selection, steps.close)
+        )
+      : frame;
 
   return (
     <>
@@ -192,7 +236,47 @@ export function AutomationObject({
         tabs: [
           {
             key: "overview",
-            label: "Overview",
+            label: t("tab.overview"),
+            content: (
+              <div className="flex flex-col gap-8 lg:flex-row lg:items-start">
+                <div className="min-w-0 flex-1">
+                  <SentenceSection
+                    id={id}
+                    automation={{
+                      triggerType: rule.triggerType,
+                      triggerConfig: rule.triggerConfig as Record<
+                        string,
+                        unknown
+                      > | null,
+                      flowDefinition: rule.flowDefinition,
+                      description: rule.description,
+                    }}
+                    editable={editInPlace}
+                    processNames={processNames}
+                  />
+                </div>
+                {/* Narrow screens read the verdict first; wide ones keep it beside. */}
+                <aside className="order-first flex w-full min-w-0 flex-col border-b border-foreground/[0.06] pb-6 lg:order-none lg:w-[320px] lg:shrink-0 lg:border-b-0 lg:border-l lg:pb-0 lg:pl-6">
+                  <RunsColumn
+                    automation={rule}
+                    runs={runRows}
+                    isLoading={runs.isLoading}
+                    error={Boolean(runs.error)}
+                    onRetry={() => void runs.refetch()}
+                    onOpenRun={
+                      onOpenRun
+                        ? (run) =>
+                            onOpenRun({ id: run.id, flowName: rule.name })
+                        : undefined
+                    }
+                  />
+                </aside>
+              </div>
+            ),
+          },
+          {
+            key: MAP_TAB,
+            label: t("tab.map"),
             content: (
               <RenderedObject
                 subject={{

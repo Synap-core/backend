@@ -22,7 +22,7 @@ import {
 } from "@synap-core/types/sign-in";
 import { ConfirmModal } from "../../(admin)/components/confirm-modal";
 import { trpc } from "../../../lib/trpc";
-import { formatRelative } from "../../../lib/format";
+import { formatRelative, readableError } from "../../../lib/format";
 
 export function SignedInAppsSection() {
   const devices = trpc.devices.list.useQuery();
@@ -43,7 +43,7 @@ export function SignedInAppsSection() {
       await utils.devices.list.invalidate();
       addToast({
         title: "Couldn't sign it out",
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       });
     },

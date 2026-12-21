@@ -15,11 +15,9 @@ import { en, fr } from "./copy";
 import {
   drawsViewHere,
   layoutOptions,
-  layoutsLine,
   readDrawnFilter,
   undrawnSummary,
   viewsFilter,
-  viewsAttention,
 } from "./views-model";
 
 const BOARD = "cell:synap-renderers:board";
@@ -228,60 +226,37 @@ describe("viewsFilter — the Type and Drawn filters as the door's input", () =>
   });
 });
 
-describe("words", () => {
-  it("layoutsLine caps the list and says how many more", () => {
-    const line = layoutsLine(
-      layoutOptions(TYPES),
-      (t) => t,
-      (n) => `${n} more`,
-      2
-    );
-    expect(line).toBe("whiteboard 19, graph 11, 17 more");
+describe("whiteboards and bentos are views like the rest (founder, 19-20 Dec 2026)", () => {
+  it("offers each layout the pod holds in the Type filter, whiteboards and bentos included", () => {
+    expect(layoutOptions(TYPES).map((c) => c.type)).toEqual([
+      "whiteboard",
+      "graph",
+      "calendar",
+      "kanban",
+      "bento",
+    ]);
   });
+
+  it("narrows to one layout by name, the door's `types`", () => {
+    for (const type of ["whiteboard", "bento"]) {
+      expect(
+        viewsFilter({
+          type,
+          drawn: null,
+          status: null,
+          layoutCounts: null,
+        })
+      ).toEqual({ types: [type] });
+    }
+  });
+});
+
+describe("words", () => {
   it("readDrawnFilter keeps only its two values", () => {
     expect(readDrawnFilter("no")).toBe("no");
     expect(readDrawnFilter("yes")).toBe("yes");
     expect(readDrawnFilter("maybe")).toBeNull();
     expect(readDrawnFilter(null)).toBeNull();
-  });
-});
-
-describe("viewsAttention — the Needs attention source", () => {
-  const words = {
-    undrawn: (n: number) => `${n} views are not drawn here`,
-    undrawnMark: "Not drawn here",
-    unchecked: "Couldn't check",
-    uncheckedMark: "Not checked",
-  };
-  it("omits itself while loading and when every view is drawn", () => {
-    expect(viewsAttention({ state: "loading" }, words)).toEqual([]);
-    expect(
-      viewsAttention(
-        { state: "ready", summary: { count: 0, layouts: [] } },
-        words
-      )
-    ).toEqual([]);
-  });
-  it("names the undrawn views when there are some", () => {
-    const summary = undrawnSummary(status(), CENSUS);
-    expect(viewsAttention({ state: "ready", summary }, words)).toEqual([
-      {
-        key: "views.undrawn",
-        tone: "stale",
-        text: "39 views are not drawn here",
-        mark: "Not drawn here",
-      },
-    ]);
-  });
-  it("says it could not check: a failed read is never 'nothing'", () => {
-    expect(viewsAttention({ state: "failed" }, words)).toEqual([
-      {
-        key: "views.undrawn-unchecked",
-        tone: "unknown",
-        text: "Couldn't check",
-        mark: "Not checked",
-      },
-    ]);
   });
 });
 

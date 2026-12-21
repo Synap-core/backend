@@ -136,6 +136,12 @@ export const vocabularySentencesEn = {
   "vocabulary.membersDecide.unnamed": "Item members decide",
   // `resolveHandedToLabel`: a slot handed to an agent (past).
   "vocabulary.handedTo": "Handed to {name}",
+  // `resolveRunEndLabel`: how a session's worker run ended (status
+  // `run_<result>`), with the run's own reason (0537). Without a reason the
+  // status row (`status.run_<result>`) is the words.
+  "vocabulary.runEnded.delivered.reason": "Ended: delivered ({reason})",
+  "vocabulary.runEnded.blocked.reason": "Ended: blocked ({reason})",
+  "vocabulary.runEnded.no_result.reason": "Ended: no result ({reason})",
   // `resolveChildActRoomLine`: the room line of a person's (or their
   // orchestrator's) act on a session's running agent (plan 50e1ee8e W2);
   // a reassign says `vocabulary.handedTo`.
@@ -297,6 +303,14 @@ export const vocabularySentencesEn = {
   "vocabulary.place.unbounded.heading": "Anywhere you can reach",
   "vocabulary.place.unbounded.phrase": "anywhere you can reach",
   "vocabulary.place.in": "in {where}",
+  // What a document's format is called (`document-format-words.ts`); html
+  // reads the registry's noun (`kind.html`).
+  "vocabulary.documentFormat.markdown": "Text",
+  "vocabulary.documentFormat.text": "Plain text",
+  "vocabulary.documentFormat.code": "Code",
+  "vocabulary.documentFormat.pdf": "PDF",
+  "vocabulary.documentFormat.docx": "Word document",
+  "vocabulary.documentFormat.other": "File",
   "vocabulary.place.count": "{n} {nouns}",
   "vocabulary.place.projects.someOne": "a {noun}",
   "vocabulary.place.projects.named": "{noun} {names}",

@@ -23,6 +23,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   refusals: [] as string[],
+  /** The proposal ids the per-item doors took the shared apply lock for. */
+  locked: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -34,6 +36,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: drizzle(client, { schema: { proposals: actual.proposals as never } }),
+  };
+});
+vi.mock("../services/proposals/item-pack.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../services/proposals/item-pack.js")>();
+  return {
+    ...actual,
+    withProposalApplyLock: ((id, fn) => {
+      h.locked.push(id);
+      return actual.withProposalApplyLock(id, fn);
+    }) as typeof actual.withProposalApplyLock,
   };
 });
 vi.mock("./proposals/review-authority.js", async (importOriginal) => ({
@@ -138,6 +151,18 @@ describe("proposals.rejectItem / restoreItem — per-item doors", () => {
       caller().restoreItem({ proposalId: id, itemRef: "session:a" })
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(await dispositions(id)).toEqual({});
+  });
+
+  it("both doors write UNDER the proposal's shared apply lock (the one an approval holds)", async () => {
+    // So an approval in flight (item pack or board) and a door never overlap:
+    // the door waits, then finds the proposal decided. The wait itself needs
+    // two Postgres sessions (PGlite has one); this proves the door takes the
+    // lock, for THIS proposal, around its write.
+    const id = await seed({ data: PACK });
+    h.locked = [];
+    await caller().rejectItem({ proposalId: id, itemRef: "session:a" });
+    await caller().restoreItem({ proposalId: id, itemRef: "session:a" });
+    expect(h.locked).toEqual([id, id]);
   });
 
   it("two concurrent toggles on different items BOTH persist", async () => {

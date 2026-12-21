@@ -144,6 +144,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     sites: 2,
     why: "system-created pod-admin workspace: literal settings / {...stored, systemSlug, surfaceClass}",
   },
+  "packages/database/src/utils/ensure-general-space.ts": {
+    sites: 1,
+    why: "a fresh pod's system-created general space: literal settings {workspaceVisibility}",
+  },
   "apps/api/src/routers/provision.ts": {
     sites: 2,
     why: "{...stored, intelligenceServiceId} / stored minus intelligenceServiceId",

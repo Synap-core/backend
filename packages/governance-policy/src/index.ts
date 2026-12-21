@@ -123,6 +123,12 @@
 
 import { GOVERNANCE_POLICY_SENTENCES } from "@synap-core/types/proposals";
 import {
+  ACT_TYPE_BY_DOOR,
+  isIrreversibleActType,
+  isIrreversibleWrite,
+  type ActType,
+} from "@synap-core/types/act-types";
+import {
   GRANT_ACTIONS,
   patternMatches,
   QUALIFIED_GRANT_SUBJECTS,
@@ -294,7 +300,8 @@ export const NAMED_RULE_ONLY_EVENT_KEYS = [
   // automation it is (`guardAgentOutwardEffect`, @synap/jobs): a webhook or a
   // `fetch` POST, and a channel post into an EXTERNAL channel. Only these
   // guards resolve these keys; the confused-deputy guard on the same keys
-  // force-proposes above this rung, so it is unchanged.
+  // force-proposes above this rung, so it is unchanged. Since act types they
+  // are `send_outside`: rung 2.52 floors them before any rule, named or not.
   "webhook.send",
   "channel_message.send",
 ] as const;
@@ -641,6 +648,14 @@ export const ADMIN_ACTIONS_LIVE: readonly GateEventKey[] = [
   // principal the ability to read a secret's plaintext — a SCOPE CHANGE over a
   // credential, so no rule / autoApproveFor entry may lift it for an agent.
   "vault.grant",
+  // RBAC roles. Real gate: `routers/roles.ts` passes `role` + create /
+  // update. A role IS the permission table (which actions each member of a
+  // space may take), so writing one is a SCOPE CHANGE over every member that
+  // holds it: an admin act that asks in every pod mode (founder, 17 Dec 2026).
+  // Before, its reach read `schema`, so the optimistic pod's `@internal` row
+  // would have applied an agent's role write with no person asked.
+  "role.create",
+  "role.update",
 ];
 
 /**
@@ -821,6 +836,16 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // cdc41c35, 61ed6cb5).
   "tool.create" satisfies GateEventKey,
   "workspace.adopt" satisfies GateEventKey,
+  // CONNECT ACTS (founder decision 2, permission wave 19 Dec 2026: connect,
+  // share and member acts by an AI are always a proposal the person
+  // approves, never a refusal). The AI preset now HOLDS them
+  // (`AI_PRESET_ALWAYS_ASKS`, @synap-core/types/grants), so this floor is
+  // what keeps them asking: wiring a room to an outside service, unwiring
+  // it, opening an outside conversation. Sharing and membership are already
+  // floored at rung 2 (ADMIN_ACTIONS_LIVE), connecting an app above.
+  "channel.bind" satisfies GateEventKey,
+  "channel.unbind" satisfies GateEventKey,
+  "channel.create_external" satisfies GateEventKey,
 ];
 
 /** `${targetType}.${proposalType}` for a direct proposal door. */
@@ -952,7 +977,7 @@ export const AGENT_STRUCTURE_DOOR_CLASS = {
   "cell/update": "widenable", // config patch of an existing placement
   "playbook/run": "widenable", // runs an existing playbook
   // Outside D1/D2 — open questions in plans/reports/door-g.md.
-  "workspace/configure_public_projection": "widenable",
+  "workspace/configure_public_projection": "other-floor", // 2.52 irreversible (publish)
   "workspace/declare_source": "widenable",
   // Filling a space's need (0426): which provider every run of the space uses.
   "workspace/bind_need": "widenable",
@@ -2333,6 +2358,35 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
     };
   }
 
+  // 2.52 IRREVERSIBLE ACT FLOOR (act types, founder plan f051d7d0, 17 Dec
+  // 2026). A write whose act type the pod cannot take back (send outside, pay,
+  // publish, delete for good: `@synap-core/types/act-types`) always proposes.
+  // Keyed on the event key alone, so it is a non-widenable floor
+  // (`nonWidenableFloorFor` derives it), and ABOVE every path that can
+  // execute: by-kind (2.6), the rules store (2.8: a named rule, a class row, a
+  // posture), the lifecycle default (2.85), ownership (3), the default
+  // auto-approve list (8) and the held draft (9). No pod switch
+  // (`floorsYield`) yields it: "never silent". An unclassified key (a read, a
+  // legacy alias) has no act type and passes; every governed door is
+  // classified (`act-types.tripwire.test.ts`).
+  // THE ONE PATH IT DOES NOT JUDGE YET: a `capability.run` that carries its
+  // capability's own governance (the capability gate, rung 2.7). Every
+  // outside message (`gateMessagingSend`) and connected-service verb goes
+  // there, and a person's "auto" approval row naming the verb still runs it.
+  // Its act type is its VERB's (a Gmail send, a compute spend), which only the
+  // gate can read; classifying verbs there is the next lane (it stops live
+  // approval rows, so it waits on the founder's answer).
+  if (
+    isIrreversibleWrite(eventKey) &&
+    !(eventKey === "capability.run" && input.capabilityGovernance != null)
+  ) {
+    return {
+      verdict: "propose",
+      reason: PROPOSE_REASON.IRREVERSIBLE_ACT,
+      reasonCode: "IRREVERSIBLE_ACT",
+    };
+  }
+
   // 2.55 UNTRUSTED ORIGIN → propose (TIGHTEN-ONLY; #4 instruction-provenance).
   // When the acting channel's origin is not owner-trusted — an EXTERNAL /
   // bridge / `source`-produced channel, i.e. a message authored by a third
@@ -2759,6 +2813,8 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "document/update": "reversible", // version history restores it
   "entity/create": "reversible",
   "entity/delete": "disruptive", // destroy
+  // Delete for good (founder decision 3, 19 Dec 2026): no row is left to undo.
+  "entity/purge": "disruptive", // destroy, permanent
   "entity/renderer.set": "reversible", // one record's view
   // Undoing a restore is a delete, which an agent can only propose: not
   // cheaply reversible by the actor, so an agent's restore proposes, as its
@@ -2814,9 +2870,9 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "relation/expose": "disruptive", // scope (ADMIN)
   "relation/update": "reversible",
   "relation_def/create": "disruptive", // schema
-  "role/create": "disruptive", // schema
+  "role/create": "disruptive", // scope (ADMIN): the RBAC permission table
   "role/delete": "disruptive", // destroy
-  "role/update": "disruptive", // schema
+  "role/update": "disruptive", // scope (ADMIN)
   "rule/create": "disruptive", // gov: a standing instruction to agents
   "rule/update": "disruptive", // gov
   "share/create": "disruptive", // scope (ADMIN)
@@ -2979,6 +3035,9 @@ export const GATE_DOOR_REACH = {
   "document/update": "internal",
   "entity/create": "internal",
   "entity/delete": "destroy-soft", // soft delete, restorable until purge
+  // The purge itself: the row and its documents are gone. Never yields to the
+  // optimistic pod's `@internal` row (`isSoftDestroyWrite` reads soft only).
+  "entity/purge": "destroy-hard",
   "entity/renderer.set": "internal",
   "entity/restore": "internal",
   "entity/update": "internal",
@@ -3025,9 +3084,12 @@ export const GATE_DOOR_REACH = {
   "relation/expose": "scope",
   "relation/update": "internal",
   "relation_def/create": "schema",
-  "role/create": "schema",
+  // `routers/roles.ts`: the RBAC roles, who may do what. An admin act
+  // (founder, 17 Dec 2026: admin asks in every mode), never the schema reach
+  // `@internal` opens; floored at rung 2 (ADMIN_ACTIONS_LIVE).
+  "role/create": "scope",
   "role/delete": "destroy-hard",
-  "role/update": "schema",
+  "role/update": "scope",
   "rule/create": "gov",
   "rule/update": "gov",
   "share/create": "scope",
@@ -3448,6 +3510,12 @@ export const GATE_WRITE_DOORS = {
   "document/update": "gate",
   "entity/create": "gate+automation",
   "entity/delete": "gate",
+  // Delete for good, by approval only (founder decision 3, 19 Dec 2026): an
+  // AI asks (`requestEntityPurge`, reached through the delete door with
+  // `permanent`); the door files a pending proposal whoever calls it, and
+  // approving it runs the pod admin's permanent delete (`purgeEntityForGood`)
+  // as the approver. Executor: `entity/purge`.
+  "entity/purge": "gate",
   "entity/renderer.set": "gate",
   // `entities.restore`, the undo of `entity/delete`. Executor: `entity/restore`.
   "entity/restore": "gate",
@@ -3695,6 +3763,13 @@ export const DIRECT_PROPOSAL_DOORS = {
   "capability/capability.run": "direct",
   "capability/run": "direct",
   "document/user_edit": "direct",
+  // An agent's ask that a version become the document's next release
+  // (versions plan b24e4f1a: an agent PROPOSES a release, only a person
+  // promotes). Filed by `services/document-versions/propose-release.ts`
+  // (MCP `synap_propose_release`), never gated: an agent's release is always
+  // a proposal. Approved by `routers/proposals/executors/document.ts`, which
+  // runs the person's promote core as the approving person.
+  "document/release": "direct",
   // Server-side dev loop human gates. Filed directly by
   // `createDevApprovalProposal` (packages/api/src/services/proposals/dev-approval.ts);
   // approved by the executors in `routers/proposals/executors/dev-approval.ts`,
@@ -4090,6 +4165,49 @@ export type GateEventKey<K extends GateWriteDoor = GateWriteDoor> =
   K extends `${infer S}/${infer A}` ? `${S}.${A}` | `${S}s.${A}` : never;
 
 // The one content check + switch for a shell command the pod runs (audit F8).
+// ═══════════════════════════════════════════════════════════════════════════
+// ACT TYPES — every governed door has ONE of six (`@synap-core/types/act-types`)
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * The automation outward keys of {@link NAMED_RULE_ONLY_EVENT_KEYS} as doors
+ * (`webhook/send`, `channel_message/send`; the other two are governed doors
+ * already). Judged by `guardAgentOutwardEffect` (@synap/jobs), never filed.
+ */
+type NamedRuleOnlyDoor =
+  (typeof NAMED_RULE_ONLY_EVENT_KEYS)[number] extends infer K
+    ? K extends `${infer S}.${infer A}`
+      ? `${S}/${A}`
+      : never
+    : never;
+
+/** Every door an act type classifies: governed doors and outward keys. */
+export type ActTypedDoor = GovernedWriteDoor | NamedRuleOnlyDoor;
+
+/**
+ * Each governed door's act type. The table's ONE home is
+ * `@synap-core/types/act-types` (pod admin and apps read it without the
+ * engine); this `satisfies` pins it to the engine's door set, so a door
+ * nobody classified does not compile. A STALE row there (a door that no longer
+ * exists) is the tripwire's to catch (`act-types.tripwire.test.ts`).
+ */
+export const GOVERNED_DOOR_ACT_TYPE = ACT_TYPE_BY_DOOR satisfies Record<
+  ActTypedDoor,
+  ActType
+>;
+
+/** The event keys of every governed door, DERIVED: the tripwire's set. */
+export const ACT_TYPED_EVENT_KEYS: readonly string[] = [
+  ...Object.keys(GOVERNED_WRITE_DOORS).map((door) => door.replace("/", ".")),
+  ...NAMED_RULE_ONLY_EVENT_KEYS,
+].filter((key, i, all) => all.indexOf(key) === i);
+
+/** The governed event keys whose act type the pod cannot take back (rung 2.52). */
+export const IRREVERSIBLE_ACT_EVENT_KEYS: readonly string[] = (
+  Object.keys(GOVERNED_DOOR_ACT_TYPE) as ActTypedDoor[]
+)
+  .filter((door) => isIrreversibleActType(GOVERNED_DOOR_ACT_TYPE[door]))
+  .map((door) => door.replace("/", "."));
+
 export * from "./command-policy.js";
 
 // THE ranking of approval rows for a tool run (finding ac28928c): one spelling

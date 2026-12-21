@@ -156,8 +156,13 @@ describe("tripwire: the pod health skill says what the pod does", () => {
       expect(md).toContain(`\`${s}\``);
     }
     // The fenced answer (HealthSectionRead's "withheld" arm) is taught as a
-    // refusal, never read as "all good".
-    expect(md).toContain('`{ status: "withheld", section, reason, allowed }`');
+    // refusal, never read as "all good", with the permission it names and
+    // the request it filed (Approvals v2 wave 1: relay the link, never "full
+    // access").
+    expect(md).toContain(
+      '`{ status: "withheld", section, reason, allowed, permission, request }`'
+    );
+    expect(md).toContain("`health.read`");
   });
 
   it("SELF-GUARD: the table reader finds rows and stops at the table's end", () => {

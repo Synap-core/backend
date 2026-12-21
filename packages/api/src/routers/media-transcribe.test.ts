@@ -48,10 +48,27 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => {
   };
 });
 
+// The engines' DB reads are stood in; their derivation is the real one.
+const sourcesMock = vi.hoisted(() => vi.fn());
+vi.mock("../services/dictation/engines.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../services/dictation/engines.js")
+  >()),
+  readDictationSources: sourcesMock,
+}));
+
 import {
   mediaTranscribeApp,
   MAX_TRANSCRIBE_BYTES,
 } from "./media-transcribe.js";
+import type { DictationSources } from "../services/dictation/engines.js";
+
+const NO_SOURCES: DictationSources = {
+  providers: [],
+  transcribingTools: [],
+  installs: [],
+  settings: { order: [], allowCloud: true },
+};
 
 const fetchMock = vi.fn();
 
@@ -77,9 +94,13 @@ function postAudio(
   });
 }
 
-beforeEach(() => vi.stubGlobal("fetch", fetchMock));
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock);
+  sourcesMock.mockResolvedValue(NO_SOURCES);
+});
 afterEach(() => {
   fetchMock.mockReset();
+  sourcesMock.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -225,8 +246,26 @@ describe("GET /api/media/transcribe", () => {
       available: true,
       model: "whisper-large-v3-turbo",
       provider: "groq",
+      // The service's own provider (no pod row): an engine all the same.
+      engines: [
+        {
+          id: "provider:groq",
+          kind: "provider",
+          label: "Groq",
+          where: "cloud",
+          privacy: {
+            leavesPod: true,
+            reachesThirdParty: true,
+            allowedByPolicy: true,
+          },
+          state: "ready",
+          setupHref: "/intelligence?section=service",
+        },
+      ],
+      defaultEngineId: "provider:groq",
     });
     expect(fetchMock.mock.calls[0]![0]).toBe("http://is.test/api/transcribe");
+    expect(sourcesMock).toHaveBeenCalledWith("user-1");
   });
 
   it("an older IS (404) is unavailable with the reason", async () => {
@@ -236,6 +275,87 @@ describe("GET /api/media/transcribe", () => {
       model: null,
       provider: null,
       reason: "is_route_missing",
+      engines: [],
+      defaultEngineId: null,
+    });
+  });
+
+  it("answers the engines in the pod's order, the switch applied, the existing fields kept", async () => {
+    fetchMock.mockResolvedValue(
+      isAnswer(200, { available: true, model: "whisper-1", provider: "openai" })
+    );
+    sourcesMock.mockResolvedValue({
+      providers: [
+        {
+          providerId: "openai",
+          name: "OpenAI",
+          enabled: true,
+          hasApiKey: true,
+          priority: 10,
+          transcriptionModel: null,
+        },
+        {
+          providerId: "groq",
+          name: "Groq",
+          enabled: true,
+          hasApiKey: false,
+          priority: 20,
+          transcriptionModel: null,
+        },
+      ],
+      transcribingTools: [
+        { slug: "media-transcribe", name: "Transcribe on your computer" },
+      ],
+      installs: [
+        {
+          computerId: "mac-1",
+          computerName: "MacBook",
+          capabilityKey: "media-transcribe",
+          status: "installed",
+        },
+      ],
+      settings: {
+        order: ["tool:media-transcribe", "provider:groq"],
+        allowCloud: false,
+      },
+    } satisfies DictationSources);
+    const body = await (await get()).json();
+    expect(body).toMatchObject({
+      available: true,
+      model: "whisper-1",
+      provider: "openai",
+      defaultEngineId: "provider:openai",
+    });
+    expect(
+      body.engines.map((e: { id: string; state: string }) => [e.id, e.state])
+    ).toEqual([
+      ["tool:media-transcribe", "not-used-yet"],
+      ["provider:groq", "not-ready"],
+      ["provider:openai", "ready"],
+    ]);
+    expect(body.engines[0]).toMatchObject({
+      where: "computer",
+      reason: "no_dictation_recipe",
+      setupHref: "/my-devices/mac-1",
+      computer: { id: "mac-1", name: "MacBook" },
+      privacy: { reachesThirdParty: false, allowedByPolicy: true },
+    });
+    expect(body.engines[2].privacy.allowedByPolicy).toBe(false);
+  });
+
+  it("engines that could not be read are null, never none; the status still answers", async () => {
+    fetchMock.mockResolvedValue(
+      isAnswer(200, { available: true, model: "m", provider: "groq" })
+    );
+    sourcesMock.mockRejectedValue(new Error("db down"));
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      available: true,
+      model: "m",
+      provider: "groq",
+      engines: null,
+      defaultEngineId: "provider:groq",
     });
   });
 

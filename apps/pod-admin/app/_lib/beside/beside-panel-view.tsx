@@ -7,8 +7,9 @@
  * head can be drawn and checked on its own.
  *
  * A body that is a page cell (`pageBody`, `BesidePage`) gets the panel
- * whole: no head row and no More menu (the cell's own ⋯ is the one; Copy
- * link is Share in full screen, the switch lives in the side nav), no
+ * whole: no head row and no More menu here (the cell's own ⋯ is the one;
+ * Copy link is Share in full screen; the switch is the More window control
+ * `BesidePage` draws over the cell), no
  * padding, no scroll of the panel's own (the cell owns its scroll). The
  * heading stays, read by assistive technology only: it still names the
  * panel and takes the focus when the person opened it.
@@ -64,6 +65,13 @@ const PAGE_BODY_CLASS: Record<BesidePlacement, string> = {
   page: "sticky top-0 h-dvh self-start overflow-hidden",
 };
 
+/**
+ * From 640 to 1024 px, in any placement: OVER the page, at the window's
+ * right edge, the page left drawn under it (no room for both side by side).
+ */
+const OVERLAY_CLASS =
+  "fixed inset-y-0 right-0 z-40 h-dvh max-w-full bg-background";
+
 export interface BesidePanelProps {
   target: BesideTarget;
   placement: BesidePlacement;
@@ -78,6 +86,8 @@ export interface BesidePanelProps {
   takeFocus?: () => boolean;
   /** The body is a page cell: no head row, no padding (`BesidePage`). */
   pageBody?: boolean;
+  /** Over the page (640 to 1024 px), not beside it. */
+  overlay?: boolean;
   onClose: () => void;
   onOpenPage: () => void;
   onCopyLink: () => void;
@@ -93,6 +103,7 @@ export function BesidePanel({
   canSwitchOff,
   takeFocus,
   pageBody = false,
+  overlay = false,
   onClose,
   onOpenPage,
   onCopyLink,
@@ -142,9 +153,14 @@ export function BesidePanel({
       data-beside-kind={target.kind}
       className={[
         "beside-panel flex w-[370px] shrink-0 flex-col border-l border-foreground/[0.06]",
-        pageBody ? PAGE_BODY_CLASS[placement] : PLACEMENT_CLASS[placement],
+        overlay
+          ? `${OVERLAY_CLASS} ${pageBody ? "overflow-hidden" : "overflow-y-auto"}`
+          : pageBody
+            ? PAGE_BODY_CLASS[placement]
+            : PLACEMENT_CLASS[placement],
       ].join(" ")}
       data-page-body={pageBody ? "" : undefined}
+      data-beside-overlay={overlay ? "" : undefined}
     >
       {pageBody ? (
         <h2 id={headingId} ref={heading} tabIndex={-1} className="sr-only">

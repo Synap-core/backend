@@ -54,7 +54,18 @@ vi.mock("../expo-push.js", () => ({
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => undefined }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+  // The notification's fact is owed in its transaction (E-β2): stubbed here.
+  oweEvent: async () => ({
+    id: crypto.randomUUID(),
+    at: new Date(),
+    type: "notification.created.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { notifications, notificationPreferences, users } from "@synap/database";

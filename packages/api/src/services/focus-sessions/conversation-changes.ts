@@ -195,6 +195,39 @@ async function readConversationSessions(p: {
   }));
 }
 
+/**
+ * The rows {@link listSessionSetChanges} reads for a set of session ids the
+ * caller already holds (a computer's offered sessions), owner-floored: an id
+ * that is not the person's own session is dropped, never read.
+ */
+export async function readSessionSetRows(p: {
+  userId: string;
+  ids: readonly string[];
+}): Promise<SetSession[]> {
+  if (p.ids.length === 0) return [];
+  const rows = await db
+    .select({
+      id: focusSessions.id,
+      title: focusSessions.title,
+      goal: focusSessions.goal,
+      expectedOutputs: focusSessions.expectedOutputs,
+      createdAt: focusSessions.createdAt,
+    })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.userId, p.userId),
+        inArray(focusSessions.id, [...p.ids])
+      )
+    );
+  return rows.map((r) => ({
+    id: r.id,
+    title: resolveSessionTitle(r),
+    expectedOutputs: r.expectedOutputs,
+    createdAt: r.createdAt,
+  }));
+}
+
 export async function listConversationChanges(p: {
   userId: string;
   /** `<harness>:<id>` (see {@link namedConversationOf}). */
@@ -220,19 +253,67 @@ export async function listConversationChanges(p: {
   });
   const sessions = set.map(({ id, title, status }) => ({ id, title, status }));
   p.onSessions?.(sessions.map((s) => s.id));
-  const since = p.since ? p.since.toISOString() : null;
-  const floor = since ?? (p.floor ? p.floor.toISOString() : null);
-  const empty = (): ConversationChangesPage => ({
+  const viewer = p.viewerAgentUserId ?? null;
+  const page = await listSessionSetChanges({
+    sessions: set,
+    userId: p.userId,
+    kinds,
+    since: p.since ?? null,
+    floor: p.floor ?? null,
+    ...(p.skipPickedUp !== undefined ? { skipPickedUp: p.skipPickedUp } : {}),
+    ...(p.roomSince !== undefined ? { roomSince: p.roomSince } : {}),
+    limit: p.limit,
+    viewerOf: () => viewer,
+  });
+  return {
     scope: "conversation",
     conversation: p.conversation,
     sessions,
-    since,
-    events: [],
-    nextSince: floor,
-    hasMore: false,
+    since: p.since ? p.since.toISOString() : null,
+    ...page,
     notCovered,
-  });
-  if (sessions.length === 0 || kinds.size === 0) return empty();
+  };
+}
+
+/** A session of a watched set, as {@link listSessionSetChanges} reads it. */
+export interface SetSession {
+  id: string;
+  title: string;
+  expectedOutputs: unknown;
+  createdAt: Date;
+}
+
+/**
+ * The change feed over a SET of sessions, merged into one page: what the
+ * conversation scope reads for the sessions a conversation opened, and the
+ * computer scope (`waitForComputerWakes`) for the sessions a computer's
+ * waker is offered. Same exclusive cursor and floor semantics as one
+ * session. `viewerOf` names, per session, the agent whose `wake` verdict an
+ * event carries (null: a person).
+ */
+export async function listSessionSetChanges(p: {
+  sessions: readonly SetSession[];
+  userId: string;
+  /** Per-session state kinds (`stage_moved`) are the caller's to leave out. */
+  kinds: ReadonlySet<SessionChangeKind>;
+  since?: Date | null;
+  floor?: Date | null;
+  skipPickedUp?: boolean;
+  roomSince?: Date | null;
+  limit?: number;
+  viewerOf: (sessionId: string) => string | null;
+}): Promise<{
+  events: ConversationChangeEvent[];
+  nextSince: string | null;
+  hasMore: boolean;
+}> {
+  const set = p.sessions;
+  const kinds = p.kinds;
+  const since = p.since ? p.since.toISOString() : null;
+  const floor = since ?? (p.floor ? p.floor.toISOString() : null);
+  if (set.length === 0 || kinds.size === 0) {
+    return { events: [], nextSince: floor, hasMore: false };
+  }
 
   // One read per session, each cursored on the same `since`: `at` is one axis
   // (millisecond ISO) for every session, so the merged page keeps the same
@@ -257,7 +338,7 @@ export async function listConversationChanges(p: {
     perSession.size === 0
       ? []
       : Promise.all(
-          sessions.map((s) =>
+          set.map((s) =>
             listSessionChanges({
               sessionId: s.id,
               userId: p.userId,
@@ -269,7 +350,7 @@ export async function listConversationChanges(p: {
                 : {}),
               ...(p.roomSince !== undefined ? { roomSince: p.roomSince } : {}),
               limit: p.limit,
-              viewerAgentUserId: p.viewerAgentUserId ?? null,
+              viewerAgentUserId: p.viewerOf(s.id),
             }).then((page) => ({ s, page }))
           )
         ),
@@ -287,7 +368,7 @@ export async function listConversationChanges(p: {
     // Listed a moment ago and owner-floored: a null here is a session that
     // went away between the two reads, not a failure.
     if (!page) {
-      logger.debug({ sessionId: s.id }, "conversation session vanished");
+      logger.debug({ sessionId: s.id }, "watched session vanished");
       continue;
     }
     sourceHasMore ||= page.hasMore;
@@ -295,14 +376,13 @@ export async function listConversationChanges(p: {
       merged.push({ ...e, session: { id: s.id, title: s.title } });
     }
   }
-  const titleOf = new Map(sessions.map((s) => [s.id, s.title]));
-  const viewer = { agentUserId: p.viewerAgentUserId ?? null };
+  const titleOf = new Map(set.map((s) => [s.id, s.title]));
   sourceHasMore ||= outcomeFacts.hasMore;
   for (const f of outcomeFacts.events) {
     merged.push({
       ...f.event,
       // THE wake rule, as `listSessionChanges` stamps it on its own events.
-      wake: isWakeWorthy(f.event, viewer),
+      wake: isWakeWorthy(f.event, { agentUserId: p.viewerOf(f.sessionId) }),
       session: { id: f.sessionId, title: titleOf.get(f.sessionId) ?? "" },
     });
   }
@@ -318,14 +398,5 @@ export async function listConversationChanges(p: {
       : !since && floor && !hasMore && floor > lastAt
         ? floor
         : lastAt;
-  return {
-    scope: "conversation",
-    conversation: p.conversation,
-    sessions,
-    since,
-    events,
-    nextSince,
-    hasMore,
-    notCovered,
-  };
+  return { events, nextSince, hasMore };
 }

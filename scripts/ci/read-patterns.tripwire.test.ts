@@ -289,15 +289,19 @@ await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);`,
       ).toHaveLength(1);
     });
 
-    it("counts a constant SQL bound, not a correlated one; ignores a DELETE", () => {
+    it("counts a constant SQL bound, not a correlated one or the clock; ignores a DELETE", () => {
       const tpl = (bound: string) =>
         `${IMPORTS}const p = drizzleSql\`EXISTS (SELECT 1 FROM events e WHERE e.subject_id = \${id} AND ${bound})\`;`;
-      expect(
-        sitesIn(
-          tpl("e.timestamp >= now() - interval '1 day'"),
-          "events-unbounded"
-        )
-      ).toHaveLength(0);
+      // The clock is no constant to the planner: every chunk is planned and
+      // dropped only at startup (176 ms against 1.2 ms bound by a parameter,
+      // founder's pod, 19 Dec 2026).
+      for (const clock of [
+        "e.timestamp >= now() - interval '1 day'",
+        "e.timestamp >= NOW() - (${days}::int * interval '1 day')",
+        "e.timestamp > current_timestamp - interval '1 hour'",
+        "e.timestamp >= (now() - make_interval(days => 7))",
+      ])
+        expect(sitesIn(tpl(clock), "events-unbounded"), clock).toHaveLength(1);
       expect(
         sitesIn(tpl("e.timestamp >= ${since}"), "events-unbounded")
       ).toHaveLength(0);

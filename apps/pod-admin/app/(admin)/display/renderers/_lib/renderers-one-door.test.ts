@@ -1,5 +1,5 @@
 /**
- * Synap's renderers have ONE door, Display › Renderers (plan ed393d79 W2:
+ * Synap's renderers have ONE door, Building blocks › Renderers (plan ed393d79 W2:
  * no surface draws a second copy). Fails when Pod updates draws the card
  * again instead of linking here, when any other page imports the card, or
  * when the card's doors back to Pod updates stop naming its cards.
@@ -20,11 +20,11 @@ function sources(dir: string): string[] {
 }
 
 describe("the Renderers card has one door", () => {
-  it("is drawn only by Display › Renderers", () => {
+  it("is drawn only by Building blocks › Renderers", () => {
     const importers = sources(ADMIN)
       .filter((f) => /renderers-card["']/.test(readFileSync(f, "utf8")))
       .map((f) => relative(ADMIN, f));
-    expect(importers).toEqual(["display/blocks/renderers/page.tsx"]);
+    expect(importers).toEqual(["display/blocks/renderers/renderers-page.tsx"]);
   });
 
   it("is linked from Pod updates, which no longer draws it", () => {

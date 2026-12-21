@@ -1,5 +1,5 @@
 /**
- * The marketplace catalog tab's words, as catalogs (`@synap-core/types/i18n`):
+ * The marketplace catalog tab's and the Marketplace modal's words, as catalogs (`@synap-core/types/i18n`):
  * English is the source and the type. DRAFT French ("vous"), awaiting the
  * founder's review.
  */
@@ -22,6 +22,12 @@ export const en = {
   showing: "Showing {shown} of {total}. Narrow the search to see the rest.",
   from: "· from {source}",
   loading: "Loading the catalog",
+  "filter.intent": "Use",
+  "filter.intentAll": "Every use",
+  "modal.title": "Marketplace",
+  "modal.close": "Close the Marketplace",
+  "modal.back": "Catalog",
+  "modal.asPage": "Open as a page",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -39,6 +45,12 @@ export const fr: Catalog<typeof en> = {
     "{shown} affichés sur {total}. Affinez la recherche pour voir le reste.",
   from: "· depuis {source}",
   loading: "Chargement du catalogue",
+  "filter.intent": "Usage",
+  "filter.intentAll": "Tous les usages",
+  "modal.title": "Marketplace",
+  "modal.close": "Fermer la Marketplace",
+  "modal.back": "Catalogue",
+  "modal.asPage": "Ouvrir en page",
 };
 
 /** The catalog tab's translator, in the ambient catalog locale. */

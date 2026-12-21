@@ -19,6 +19,12 @@
  *
  * Progressive disclosure: this page answers "what exists"; `[slug]` answers
  * "what is it, and what will it do to my pod" before anything is written.
+ *
+ * The same tab is the Marketplace modal's catalog (`marketplace-modal.tsx`):
+ * it opens on the caller's filter (`initialFilter`; an intent is one more
+ * chip, cleared like any filter), and a card's plain click opens the package
+ * inside the modal (`onOpen`); the card stays a link, so a modified click
+ * still opens the package's page.
  */
 
 import { Chip, Input } from "@heroui/react";
@@ -43,15 +49,32 @@ import { marketplaceT } from "./copy";
 import { catalogSourceChips } from "./sources-model";
 import { TrustChip } from "./sources-tab";
 import type { CatalogEntry } from "./types";
+import type { MarketFilter } from "./market-address";
+import { opensBesideOnClick } from "../../../_lib/beside/beside-door";
 
 const PAGE_SIZE = 60;
 
-export function CatalogTab() {
+export function CatalogTab({
+  initialFilter,
+  onOpen,
+}: {
+  /** What the catalog opens narrowed to (the modal's caller); each one a chip the person can clear. */
+  initialFilter?: MarketFilter;
+  /** A card's plain click opens the package here instead of its page. */
+  onOpen?: (entry: CatalogEntry) => void;
+} = {}) {
   const tm = marketplaceT();
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [kind, setKind] = useState<CatalogEntry["kind"] | null>(null);
-  const [source, setSource] = useState<string | null>(null);
+  const [kind, setKind] = useState<CatalogEntry["kind"] | null>(
+    initialFilter?.kind ?? null
+  );
+  const [source, setSource] = useState<string | null>(
+    initialFilter?.source ?? null
+  );
+  const [intent, setIntent] = useState<string | null>(
+    initialFilter?.intent ?? null
+  );
 
   // Debounce the search box — each keystroke otherwise re-ranks the catalog.
   useEffect(() => {
@@ -64,6 +87,7 @@ export function CatalogTab() {
       query: debounced || undefined,
       kind: kind ?? undefined,
       source: source ?? undefined,
+      intent: intent ?? undefined,
       limit: PAGE_SIZE,
     },
     {
@@ -115,7 +139,18 @@ export function CatalogTab() {
         }
         filters={
           <>
-            {sourceChips.length > 1 && (
+            {intent && (
+              <FilterChip
+                label={tm("filter.intent")}
+                allLabel={tm("filter.intentAll")}
+                value={intent}
+                options={[{ id: intent, label: intentWords(intent) }]}
+                onChange={setIntent}
+              />
+            )}
+            {/* Shown while a caller's source narrows the list, so it can
+                be cleared even when only one source lists packages. */}
+            {(sourceChips.length > 1 || source) && (
               <FilterChip
                 label={tm("filter.source")}
                 allLabel="All sources"
@@ -175,7 +210,7 @@ export function CatalogTab() {
       {page && !noSource && entries.length === 0 && (
         <ResourceRowEmpty
           message={
-            debounced || kind || source
+            debounced || kind || source || intent
               ? tm("empty.filtered")
               : (freshness ?? tm("empty.catalog"))
           }
@@ -190,6 +225,7 @@ export function CatalogTab() {
                 key={`${entry.source}|${entry.kind}|${entry.slug}`}
                 entry={entry}
                 showSource={sourceChips.length > 1}
+                onOpen={onOpen}
               />
             ))}
           </div>
@@ -208,12 +244,20 @@ export function CatalogTab() {
   );
 }
 
+/** An intent slug in words (`transcribe_media` → "transcribe media"). */
+function intentWords(slug: string): string {
+  return slug.replace(/_/g, " ");
+}
+
 export function EntryCard({
   entry,
   showSource,
+  onOpen,
 }: {
   entry: CatalogEntry;
   showSource: boolean;
+  /** Open the package in place on a plain click (the modal); else the link. */
+  onOpen?: (entry: CatalogEntry) => void;
 }) {
   const tm = marketplaceT();
   const Icon = kindIcon(entry.objectKind);
@@ -229,6 +273,15 @@ export function EntryCard({
       // "signed out". The detail page loads its data client-side anyway, so
       // prefetch buys nothing here.
       prefetch={false}
+      onClick={
+        onOpen
+          ? (event) => {
+              if (!opensBesideOnClick(event)) return;
+              event.preventDefault();
+              onOpen(entry);
+            }
+          : undefined
+      }
       className="
         group flex flex-col gap-2 rounded-2xl p-4
         bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10

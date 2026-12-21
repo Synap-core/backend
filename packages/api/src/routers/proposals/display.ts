@@ -5,6 +5,9 @@
  * Extracted verbatim from proposals.ts (Wave 5 router-decomposition).
  */
 
+// The ops a cell's source names: ONE derivation with the cell write door
+// (`readsNamedInSource`), which stores the read half on a cell that states none.
+import { cellBridgeOpsNamedIn } from "@synap-core/types/cell-bridge";
 import {
   db,
   eq,
@@ -50,6 +53,7 @@ import {
   type ProposalClassFields,
 } from "../../services/proposals/proposal-class.js";
 import {
+  newestSetAsideUntil,
   proposalFateFields,
   supersededByFields,
 } from "../../services/proposals/proposal-fate.js";
@@ -886,6 +890,7 @@ export async function enrichProposalsForDisplay(
     setups,
     receiptRuleRows,
     waitsByProposal,
+    setAsideByProposal,
   ] = await Promise.all([
     entityIds.length > 0
       ? db
@@ -1299,6 +1304,11 @@ export async function enrichProposalsForDisplay(
     // WAITING ON IT: gate / owed slot / parked run — two batched
     // reads for the page, through the same session read rule as the titles.
     resolveProposalWaits(rows, { userId, roster: opts.roster ?? false }),
+    // The newest Later of each row: the end clock counts it
+    // (`unansweredEndsAt`), as the sweep does. One grouped read for the page.
+    newestSetAsideUntil(
+      rows.filter((row) => row.status === "pending").map((row) => row.id)
+    ),
   ]);
   const relationCountByEntityId = countRelationsByEntity(
     removalRelationCounts,
@@ -2179,6 +2189,7 @@ export async function enrichProposalsForDisplay(
       ...proposalFateFields({
         ...row,
         waits: waitsByProposal.get(String(row.id))?.waits ?? null,
+        lastSetAsideUntil: setAsideByProposal.get(String(row.id)) ?? null,
       }),
       ...proposalWaitsFields(row.id, waitsByProposal),
       // REPLACED (supersede, `insertPendingProposal`): the newer proposal's id,
@@ -2876,27 +2887,6 @@ const SKILL_BODY_EXCERPT_CHARS = 280;
 /** A cell's source is CODE a person approves: a longer excerpt than a skill's. */
 const CELL_SOURCE_EXCERPT_CHARS = 1200;
 
-/**
- * The bridge ops a cell's source NAMES (`query("op"` / `mutate("op"`), first
- * appearance first: what the approver is told it reads and writes. A text
- * read, like the cell door's own checks: an op name built at run time is not
- * seen.
- */
-export function cellBridgeOpsNamedIn(source: string): {
-  reads: string[];
-  writes: string[];
-} {
-  const reads: string[] = [];
-  const writes: string[] = [];
-  for (const m of source.matchAll(
-    /\b(query|mutate)\(\s*(["'`])([\w.:-]+)\2/g
-  )) {
-    const list = m[1] === "query" ? reads : writes;
-    if (!list.includes(m[3]!)) list.push(m[3]!);
-  }
-  return { reads, writes };
-}
-
 type UpdateReviewKind = NonNullable<
   ProposalReviewGraph["updates"]
 >[number]["kind"];
@@ -2957,7 +2947,14 @@ function updateReviewFields(
   target: UpdateTargetRead | undefined
 ): NonNullable<ProposalReviewGraph["updates"]>[number]["fields"] {
   const entity = op.op === "update_entity";
-  const sets: Array<{ key: string; value: unknown; now: unknown }> = [];
+  // `read`: the pod read this field's value now (a record's properties, a
+  // skill's columns), so an empty one is said empty, never "not read".
+  const sets: Array<{
+    key: string;
+    value: unknown;
+    now: unknown;
+    read: boolean;
+  }> = [];
   for (const [key, value] of Object.entries(
     (op.patch ?? {}) as Record<string, unknown>
   )) {
@@ -2967,24 +2964,35 @@ function updateReviewFields(
       const now = plainObject(held) ? held : {};
       for (const [property, set] of Object.entries(value)) {
         if (set !== undefined) {
-          sets.push({ key: property, value: set, now: now[property] });
+          sets.push({
+            key: property,
+            value: set,
+            now: now[property],
+            read: plainObject(held),
+          });
         }
       }
       continue;
     }
-    sets.push({ key, value, now: target?.values?.[key] });
+    const values = target?.values;
+    sets.push({
+      key,
+      value,
+      now: values?.[key],
+      read: !entity && !!values && key in values,
+    });
   }
-  return sets.map(({ key, value, now }) => {
+  return sets.map(({ key, value, now, read }) => {
     // A body rewrite shows its new text, not its write envelope.
     const after = excerptOf(
       key === "body" && plainObject(value) && "content" in value
         ? value.content
         : value
     );
-    const before =
-      now === undefined || now === null || now === ""
-        ? null
-        : excerptOf(now, entity ? ENTITY_UPDATE_BEFORE_CHARS : undefined);
+    const empty = now === undefined || now === null || now === "";
+    const before = empty
+      ? null
+      : excerptOf(now, entity ? ENTITY_UPDATE_BEFORE_CHARS : undefined);
     return {
       key,
       value: after.text,
@@ -2992,6 +3000,7 @@ function updateReviewFields(
       ...(before
         ? { before: before.text, beforeTruncated: before.truncated }
         : {}),
+      ...(empty && read ? { beforeEmpty: true } : {}),
     };
   });
 }

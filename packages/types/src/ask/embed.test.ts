@@ -250,16 +250,22 @@ describe("askEmbedRead — each state is its own fact", () => {
     expect(read([owed({ owner: "agent" })]).state).toBe("closed");
   });
 
-  it("a hand-over (provide: secret, connection, file) is never answered inline", () => {
+  it("a hand-over of a secret or a connection is never answered inline", () => {
     for (const provide of [
       { kind: "secret", name: "STRIPE_KEY" },
       { kind: "connection", service: "github" },
-      { kind: "file" },
     ]) {
       expect(read([owed({ ask: { mode: "provide", provide } })]).state).toBe(
         "elsewhere"
       );
     }
+  });
+
+  it("a file asked for is answered in place (frame contract 50: the room's attachment door), as answer-ask with a file ref", () => {
+    const r = read([
+      owed({ ask: { mode: "provide", provide: { kind: "file" } } }),
+    ]);
+    expect(r.state).toBe("open");
   });
 
   it("a criterion slot whose ask is not the Pass / Fail grade is answered elsewhere", () => {

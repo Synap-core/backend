@@ -716,7 +716,8 @@ export async function approveCellDraft(input: {
     // READS = WHAT REVIEW SHOWED (FX-5, as the `cell/define` executor): a
     // draft approved through its review proposal that declares none stores
     // `[]` (reads nothing), never NULL (undeclared). An owner's own approve,
-    // with no review, keeps the draft's declaration as it is.
+    // with no review, keeps the draft's declaration, or (none) the read ops
+    // its source names (`defineCell` restates a `null` from the source).
     reads:
       (d.reads as CellBridgeDeclaredReads | null) ??
       (input.proposalId ? [] : null),

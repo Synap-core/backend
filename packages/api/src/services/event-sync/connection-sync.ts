@@ -7,15 +7,17 @@
  * (`runScheduledConnectionSyncs`). Enqueued runs execute on the pg-boss
  * `connection-sync-run` queue.
  *
- * CONFIG vs STATE. The connection's provider tool row carries both, under
- * `metadata.sync`:
- *   - `sync.enabled`, `sync.kinds.<kind>.{enabled,windowDays,itemLimit,sources}`
+ * CONFIG vs STATE.
+ *   - CONFIG is on the connection's provider tool row, under `metadata.sync`:
+ *     `sync.enabled`, `sync.kinds.<kind>.{enabled,windowDays,itemLimit,sources}`
  *     — template defaults (nango-google.capability.json) ⊕ user override; a
  *     reconcile merges the template UNDER existing values, so overrides survive.
- *   - `sync.kinds.<kind>.connections.<connectionId>` — per-CONNECTION run state
- *     (`cursor`, `phase`, `counts`, `proposalId`, `error`, `pageToken`, lease).
- *     Keyed by connection because one workspace's tool row serves every
- *     member's connection, and each member's mirror has its own cursor.
+ *   - STATE is per CONNECTION (`cursor`, `phase`, `counts`, `proposalId`,
+ *     `error`, `pageToken`, lease, skipped-item samples) and lives with the
+ *     person's intake rules in `connection_sync_state` (`sync-state-store.ts`),
+ *     never on the tool row: one workspace's tool row serves every member's
+ *     connection, each member's mirror has its own cursor, and a tool row is
+ *     returned whole to every member (finding b2c546a4).
  *
  * PHASE SWITCH, per connection:
  *   - FIRST run (no cursor) of every enabled kind → one bounded read per kind
@@ -67,9 +69,20 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { withConnectionFacts } from "./sync-status-facts.js";
+import { readableRunState } from "./sync-phase.js";
+import { withLandsScope } from "./sync-lands-scope.js";
+import { mergeSkipSamples, type SkipSamples } from "./skip-samples.js";
+import {
+  paceAfterCleanRun,
+  paceAfterRateLimit,
+  paceOf,
+  samePace,
+  type SyncPace,
+} from "./sync-pacing.js";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import {
   humanizeToken,
+  resolveObjectNoun,
   resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
@@ -79,8 +92,8 @@ import {
   isProviderSyncEnabled,
   patchKindState,
   proposalStatus,
-  readKindState,
   readOwnedConnectionIds,
+  readToolKindStates,
   renewLease,
   resolveSyncConnections,
   resolveSyncTool,
@@ -89,7 +102,11 @@ import {
 } from "./sync-state-store.js";
 import { scopeSyncStatusToUser } from "../../connectors/sync-status-scope.js";
 import { resolveBroker } from "../../connectors/index.js";
-import { FAILURE_ERROR_CLASSES } from "@synap-core/types/failures";
+import {
+  FAILURE_ERROR_CLASSES,
+  SOURCE_REMEDIES,
+} from "@synap-core/types/failures";
+import { sourceDisplayName } from "@synap-core/types/service-marks";
 import { makeExternalLinkIdempotency } from "../../utils/entity-link-idempotency.js";
 import {
   isConnectionAuthError,
@@ -101,14 +118,20 @@ import { importGraphIdempotencyKey } from "../import/structuring.js";
 import { findRejectedConnectionSyncImport } from "../../utils/pending-capture-dedup.js";
 import { recordDomainMutation } from "../../utils/domain-mutation.js";
 import {
+  channelMessageKey,
   emptySyncGraph,
   foldEventTwins,
   mergeSyncGraph,
+  personRef,
   separateSyncCreates,
   type SyncGraph,
   type SyncGraphEntity,
   type SyncItemKey,
 } from "./sync-graph.js";
+import {
+  bindChannelRecord,
+  landChannelRecord,
+} from "./land-channel-records.js";
 import {
   getSyncKinds,
   getSyncProviders,
@@ -119,6 +142,7 @@ import {
   type SyncPhase,
   type SyncProfileCounts,
   SyncReadError,
+  syncFailureRemedy,
   type SyncFailure,
   type SyncWriteTx,
 } from "./sync-kind-registry.js";
@@ -146,7 +170,7 @@ export {
 } from "./sync-kind-registry.js";
 export {
   isProviderSyncEnabled,
-  readKindState,
+  type ConnectionSyncRecord,
   type KindSyncState,
 } from "./sync-state-store.js";
 
@@ -167,7 +191,6 @@ export interface StoredKindSyncConfig {
   windowDays?: number;
   itemLimit?: number;
   sources?: string[];
-  connections?: Record<string, KindSyncState>;
 }
 
 export interface ProviderSyncConfig {
@@ -245,6 +268,93 @@ function tallySkipped(
   }
 }
 
+/**
+ * What a kind's failure is stored as (`KindRun.fail`): its raw message (the
+ * detail, never the headline) and its classified failure with ONE remedy
+ * (Sources wave 9783abbc, defect 5). A read failure carries its class from
+ * the capability layer; anything else thrown inside a kind (a mapper bug, a
+ * DB fault) is classified only as far as the message honestly allows, and an
+ * unclassified one is ours (`our_bug`).
+ */
+export function classifyKindFailure(err: unknown): {
+  message: string;
+  failure: SyncFailure;
+} {
+  const message = err instanceof Error ? err.message : String(err);
+  const classified: SyncFailure =
+    err instanceof SyncReadError
+      ? err.failure
+      : {
+          errorClass: isConnectionAuthError(message) ? "auth" : "unknown",
+        };
+  return {
+    message,
+    failure: { ...classified, remedy: syncFailureRemedy(classified) },
+  };
+}
+
+/**
+ * One connection's provider quota within ONE tick (Sources wave 9783abbc,
+ * live finding of 18 Dec 2026: the mail kind's reads spent Google's quota and
+ * the contacts read that followed failed on the same 429). Kinds of a
+ * connection already run one after another; once one is rate-limited, every
+ * kind after it is HELD (it releases its lease and keeps its state, its
+ * position and its phase), and the next tick runs it. The held kind is not
+ * a failure: nothing it holds was read.
+ *
+ * A held kind gets the next turn ({@link longestWaitingFirst}): a kind
+ * rate-limited every tick can never starve the kinds behind it (live, 19 Dec
+ * 2026: mail hit 429 each tick before contacts, which had not run for nine
+ * hours).
+ */
+class ConnectionQuota {
+  readonly held = new Set<KindRun>();
+  private limited = false;
+
+  /** Whether `run` must wait for the next tick; notes a rate limit seen before it. */
+  async holds(run: KindRun): Promise<boolean> {
+    if (!this.limited) return false;
+    this.held.add(run);
+    await patchKindState(run.ctx, { leaseUntil: null });
+    return true;
+  }
+
+  /** A run that failed on the provider's rate limit spends the connection's quota for this tick. */
+  note(run: KindRun): void {
+    if (run.failure?.errorClass === "rate_limited") this.limited = true;
+  }
+}
+
+/**
+ * When a kind last had its turn: its last run's end (`lastRunAt`, stamped
+ * whatever the run's outcome), 0 when it never ran. A kind HELD by the
+ * connection's quota, or left alone while it waits for a retry, keeps its
+ * older time.
+ */
+function lastTurn(run: KindRun): number {
+  const at = run.state.lastRunAt ? Date.parse(run.state.lastRunAt) : 0;
+  return Number.isNaN(at) ? 0 : at;
+}
+
+/**
+ * The order the kinds of one connection read in within a tick: the kind that
+ * waited longest first (the kinds' own order breaks a tie). A kind the
+ * connection's quota held, or one rate-limited every tick, cannot keep the
+ * others behind it: the rate-limited kind ran last, so it goes after them
+ * next time (Sources dogfood round 3, 19 Dec 2026).
+ */
+function longestWaitingFirst(runs: readonly KindRun[]): KindRun[] {
+  return [...runs].sort((a, b) => lastTurn(a) - lastTurn(b));
+}
+
+/** The connection was removed while its run was reading: stop, record nothing. */
+class ConnectionGoneError extends Error {
+  constructor() {
+    super("The connection was removed during the run");
+    this.name = "ConnectionGoneError";
+  }
+}
+
 /** One connection × kind inside a run: its context, state, and phase reporter. */
 class KindRun {
   phase: SyncPhase | undefined;
@@ -254,6 +364,13 @@ class KindRun {
   failure: SyncFailure | undefined;
   /** The read stopped at `itemLimit` with records still unread. */
   truncated = false;
+  /** The newest skipped items per reason (the feed's samples), once this run skipped one. */
+  private skipSamples: SkipSamples | undefined;
+  /**
+   * Channel records read by a run that cannot write them (a proposal run):
+   * they land on the first `auto` run (`recordsSince`).
+   */
+  heldRecords = { channels: 0, messages: 0 };
 
   constructor(
     readonly handler: SyncKindHandler,
@@ -261,6 +378,20 @@ class KindRun {
     readonly state: KindSyncState
   ) {
     this.counts = zeroCounts();
+  }
+
+  /**
+   * Count a mapped page's skips and keep the items it skipped as samples
+   * (founder: 20 per rule), stored with the run's next state write.
+   */
+  tallyMapped(mapped: ReturnType<SyncKindHandler["mapItems"]>): void {
+    tallySkipped(this.counts, mapped);
+    if (!mapped.skippedItems?.length) return;
+    this.skipSamples = mergeSkipSamples(
+      this.skipSamples ?? this.state.skipSamples,
+      mapped.skippedItems,
+      new Date().toISOString()
+    );
   }
 
   /** Persist state and emit a progress event when the phase changes. */
@@ -272,35 +403,75 @@ class KindRun {
       phase,
       counts: this.counts,
       runId: this.ctx.runId ?? null,
+      ...(this.skipSamples ? { skipSamples: this.skipSamples } : {}),
     });
     if (changed) await emitProgress(this);
   }
 
-  /** Extend the lease at a page boundary, so a long read is not taken over. */
-  renew(): Promise<void> {
-    return renewLease(this.ctx);
+  /**
+   * Extend the lease at a page boundary, so a long read is not taken over. A
+   * connection removed while the run reads has no state to write any more
+   * (`patchKindState` writes only for a live connection): the run stops
+   * quietly (`ConnectionGoneError`), never leaving a ghost row behind.
+   */
+  async renew(): Promise<void> {
+    if (!(await renewLease(this.ctx))) throw new ConnectionGoneError();
   }
 
-  /** Terminal phase: stamp lastRunAt, release the lease. */
+  /**
+   * Terminal phase: stamp lastRunAt, release the lease. A run that did not
+   * fail paces its provider back up (`paceAfterCleanRun`): its rate-limit
+   * streak resets, one more full-content read at once.
+   */
   async finish(phase: SyncPhase, patch: KindSyncState = {}): Promise<void> {
+    const pace = phase === "failed" ? undefined : this.cleanPace();
     await this.advance(phase, {
       ...patch,
+      ...(pace ? { pace } : {}),
       lastRunAt: new Date().toISOString(),
       leaseUntil: null,
     });
   }
 
+  /** The pace a clean run leaves; undefined when it is unchanged. */
+  private cleanPace(): SyncPace | undefined {
+    const was = paceOf(this.state);
+    const next = paceAfterCleanRun(was);
+    return samePace(was, next) ? undefined : next;
+  }
+
   async fail(err: unknown): Promise<void> {
-    const message = err instanceof Error ? err.message : String(err);
-    // A read failure carries its class from the capability layer; anything
-    // else thrown inside a kind (a mapper bug, a DB fault) is classified only
-    // as far as the message honestly allows.
-    const failure: SyncFailure =
-      err instanceof SyncReadError
-        ? err.failure
-        : {
-            errorClass: isConnectionAuthError(message) ? "auth" : "unknown",
-          };
+    if (err instanceof ConnectionGoneError) {
+      // Removed mid-run: nothing to record (the state went with it), nobody
+      // to tell. The result says so.
+      this.phase = "failed";
+      this.error = err.message;
+      logger.info(
+        {
+          provider: this.ctx.provider,
+          kind: this.ctx.kind,
+          connectionId: this.ctx.connectionId,
+        },
+        "connection sync: the connection was removed during the run; stopped"
+      );
+      return;
+    }
+    const { message, failure } = classifyKindFailure(err);
+    // A rate limit paces the kind (`sync-pacing.ts`): it waits before its next
+    // run, until the provider's own time or, when it named none (Google's 429
+    // carries no Retry-After), a backoff that doubles per rate-limited run in
+    // a row; and it reads fewer at once. The wait is the failure's `retryAt`:
+    // the scheduler honours it, the page says it.
+    let pace: SyncPace | undefined;
+    if (failure.errorClass === "rate_limited") {
+      const paced = paceAfterRateLimit(
+        paceOf(this.state),
+        Date.now(),
+        failure.retryAt
+      );
+      pace = paced.pace;
+      failure.retryAt = paced.retryAt;
+    }
     this.error = message;
     this.failure = failure;
     logger.warn(
@@ -313,7 +484,11 @@ class KindRun {
       "connection sync: kind run failed"
     );
     // pageToken + cursor are left as they were, so the next run resumes.
-    await this.finish("failed", { error: message, failure });
+    await this.finish("failed", {
+      error: message,
+      failure,
+      ...(pace ? { pace } : {}),
+    });
     if (this.handler.brokered !== false) {
       await reportSyncFailure(this.ctx, failure, message, this.state);
     }
@@ -449,15 +624,44 @@ interface ReadWindow {
   windowEnd: string;
 }
 
-function readWindow(run: KindRun, mode: "initial" | "steady"): ReadWindow {
+function readWindow(
+  run: KindRun,
+  mode: "initial" | "steady",
+  /** The run writes the items' own channel records (steady `auto`). */
+  records = false
+): ReadWindow {
   const now = Date.now();
   const span = run.ctx.kindConfig.windowDays * DAY_MS;
+  const windowStart = new Date(now - span).toISOString();
   return {
     mode,
-    since: mode === "steady" ? (run.state.cursor ?? null) : null,
-    windowStart: new Date(now - span).toISOString(),
+    since:
+      mode !== "steady"
+        ? null
+        : records && run.handler.writesRecords
+          ? recordsReadSince(run.state, windowStart)
+          : (run.state.cursor ?? null),
+    windowStart,
     windowEnd: new Date(now + span).toISOString(),
   };
+}
+
+/**
+ * Where a run that writes a kind's channel records reads from: the earliest
+ * time whose records are not stored (`recordsSince`), else the cursor. A
+ * connection that synced before its items landed as records (no
+ * `recordsSince` at all) reads the first-import window once.
+ */
+function recordsReadSince(
+  state: KindSyncState,
+  windowStart: string
+): string | null {
+  if (state.recordsSince === undefined) return windowStart;
+  if (state.recordsSince === null) return state.cursor ?? null;
+  const cursor = state.cursor ?? null;
+  return cursor && Date.parse(cursor) < Date.parse(state.recordsSince)
+    ? cursor
+    : state.recordsSince;
 }
 
 /**
@@ -484,7 +688,7 @@ async function readAll(
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    tallySkipped(run.counts, mapped);
+    run.tallyMapped(mapped);
     mergeSyncGraph(graph, mapped.graph);
     pageToken = page.nextPageToken;
     if (pageToken && fetched < limit) await run.renew();
@@ -584,7 +788,14 @@ async function fileSyncProposal(
   kinds: string[],
   operations: CompositeProposalOperation[],
   summary: string,
-  keepSyncing: boolean
+  keepSyncing: boolean,
+  /**
+   * The kind each created ref was read by (Sources wave 9783abbc, defect 1):
+   * a feed row's kind is what this door recorded for that item, never a guess
+   * from the proposal's kind list. Stamped here only (`proposals-service`
+   * strips a client-supplied `connectionSync`).
+   */
+  kindByRef: Record<string, string>
 ): Promise<string | null> {
   const idempotencyKey = importGraphIdempotencyKey({
     workspaceId: ctx.workspaceId,
@@ -613,9 +824,24 @@ async function fileSyncProposal(
       provider: ctx.provider,
       kinds,
       keepSyncing,
+      kindByRef,
     },
   });
   return proposalId;
+}
+
+/** Each create operation's ref → the kind `kindOfRef` names for it (refs it cannot name are left out). */
+export function kindByRefOf(
+  operations: readonly CompositeProposalOperation[],
+  kindOfRef: (ref: string) => string | undefined
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const op of operations) {
+    if (op.op !== "create_entity" || !op.ref) continue;
+    const kind = kindOfRef(op.ref);
+    if (kind) out[op.ref] = kind;
+  }
+  return out;
 }
 
 /**
@@ -677,12 +903,16 @@ function makeWriteGate(ctx: SyncKindContext): SyncWriteGate {
 export interface UpsertSyncGraphResult {
   created: number;
   merged: number;
+  /** Exact re-reads that wrote nothing (no fact owed): checked, not changed. */
+  unchanged: number;
   /** Matched entities whose refresh the rule did not auto-approve (not written). */
   refreshSkipped: number;
   /** `created` / `merged` per profile slug. */
   byProfile: SyncProfileCounts;
   /** Writes the rule did not auto-approve — filed for review, never written. */
   deferred: SyncGraph;
+  /** The items' own channel records: channels touched, messages stored now. */
+  records: { channels: number; messages: number };
 }
 
 /**
@@ -741,10 +971,24 @@ interface LandedEntity {
   entityId: string;
   /** The chain its fact heads (an item's record) or belongs to; null: none. */
   chainId: string | null;
-  outcome: "created" | "merged";
+  /**
+   * `unchanged`: an exact re-read (its own external link) that wrote nothing
+   * (no new link, signal or role, no refresh written): it owes no fact
+   * (Sources wave 9783abbc, defect 4).
+   */
+  outcome: "created" | "merged" | "unchanged";
   /** A matched record's refresh: written, held by the rule, or none to do. */
   refresh: "written" | "held" | "none";
 }
+
+/**
+ * The chain an extraction joins: its item's fact id, null when the item has
+ * no record, or the item's LAZY head: an item whose own record changed
+ * nothing owes no fact of its own, until something extracted from it (or an
+ * edge from it) is written. Then its match fact is owed in that write's
+ * transaction, and its id is the chain (`oweHead`).
+ */
+type ItemChain = string | null | ((tx: SyncWriteTx) => Promise<string>);
 
 /**
  * A matched record's refresh, in the landing's transaction. It WRITES the
@@ -774,9 +1018,11 @@ async function refreshMatched(
  * it owes commit in ONE transaction (the event outbox, durable-events E2):
  *   - created → `entity.create.completed`;
  *   - matched and refreshed → `entity.update.completed`;
- *   - matched (merged into a record already in the pod), nothing written but
- *     its link or signals → `entity.match.completed`, logged only (no
- *     reaction: no field changed).
+ *   - matched (merged into a record already in the pod) with a write to say
+ *     (a new link, signal or role) → `entity.match.completed`, logged only
+ *     (no reaction: no field changed);
+ *   - an exact re-read that wrote nothing → no fact at all (`unchanged`): an
+ *     event means something changed, the run's counts say what was checked.
  * The repositories' notices are held until the commit (none for a landing
  * that rolls back). After commit the create and the update are logged under
  * the owed id and fan out as before (shadow: the owed delivery adopts that
@@ -789,12 +1035,20 @@ async function landSyncEntity(
   handlers: SyncKindHandler[],
   ctx: SyncKindContext,
   gate: SyncWriteGate,
-  /** An extraction: the chain of the item it came from (null: no record). */
-  itemChainId: string | null
+  /** An extraction: the chain of the item it came from (`ItemChain`). */
+  itemChain: ItemChain
 ): Promise<LandedEntity> {
-  const chain = e.extractedFrom
-    ? { extractedFrom: e.extractedFrom, chainId: itemChainId }
-    : {};
+  /** The chain keys of this write's fact, resolved only when it owes one. */
+  const chainIn = async (
+    tx: SyncWriteTx
+  ): Promise<{ extractedFrom?: SyncItemKey; chainId?: string | null }> =>
+    e.extractedFrom
+      ? {
+          extractedFrom: e.extractedFrom,
+          chainId:
+            typeof itemChain === "function" ? await itemChain(tx) : itemChain,
+        }
+      : {};
   // The repositories' own notices (the entity's and its role's event-bus
   // rows, realtime, the attach fan-out) wait for the commit: a rolled-back
   // landing announces nothing.
@@ -824,6 +1078,7 @@ async function landSyncEntity(
       });
       const entityId = res.entity.id;
       if (res.action === "created") {
+        const chain = await chainIn(tx);
         const data = {
           profileSlug: e.profileSlug,
           source: ctx.provider,
@@ -846,6 +1101,7 @@ async function landSyncEntity(
           refresh: "none" as const,
           log: { action: "create" as const, data },
           owed,
+          chainId: chain.chainId,
         };
       }
       const match = res.action === "updated" ? "link" : "identity";
@@ -857,6 +1113,22 @@ async function landSyncEntity(
         gate,
         tx
       );
+      // An exact re-read that wrote nothing owes nothing (defect 4).
+      if (
+        res.action === "updated" &&
+        res.changed === false &&
+        refresh !== "written"
+      ) {
+        return {
+          entityId,
+          outcome: "unchanged" as const,
+          refresh,
+          log: null,
+          owed: null,
+          chainId: null,
+        };
+      }
+      const chain = await chainIn(tx);
       const data = {
         profileSlug: e.profileSlug,
         source: ctx.provider,
@@ -882,6 +1154,7 @@ async function landSyncEntity(
           refresh,
           log: { action: "update" as const, data },
           owed,
+          chainId: chain.chainId,
         };
       }
       const owed = await oweEvent(tx, {
@@ -892,7 +1165,9 @@ async function landSyncEntity(
         workspaceId: ctx.workspaceId,
         source: "sync",
         origin: "sync",
+        // profileSlug is the catalog's declared filter key for entity facts.
         data: { ...data, profileSlug: e.profileSlug },
+        // Logged only: a match changes no field, so nothing reacts to it.
         delivery: "log",
       });
       return {
@@ -901,11 +1176,12 @@ async function landSyncEntity(
         refresh,
         log: null,
         owed,
+        chainId: chain.chainId,
       };
     })
   );
   await release();
-  if (landed.log) {
+  if (landed.log && landed.owed) {
     await recordSyncWrite(
       ctx,
       "entity",
@@ -915,11 +1191,14 @@ async function landSyncEntity(
       landed.log.data
     );
   }
-  await dispatchOwed(landed.owed);
+  if (landed.owed) await dispatchOwed(landed.owed);
   return {
     entityId: landed.entityId,
-    // An item's own record heads its chain: its fact's id.
-    chainId: e.extractedFrom ? itemChainId : landed.owed.id,
+    // An item's own record heads its chain: its fact's id (none when it
+    // wrote nothing: its head is owed lazily, `ItemChain`).
+    chainId: e.extractedFrom
+      ? (landed.chainId ?? null)
+      : (landed.owed?.id ?? null),
     outcome: landed.outcome,
     refresh: landed.refresh,
   };
@@ -948,13 +1227,91 @@ export async function upsertSyncGraph(
   const byRef = new Map(graph.entities.map((e) => [e.ref, e]));
   let created = 0;
   let merged = 0;
+  let unchanged = 0;
   let refreshSkipped = 0;
   const byProfile: SyncProfileCounts = {};
+
+  /**
+   * Items whose own record changed nothing (`unchanged`): their match fact is
+   * owed only once something under them is written, in that write's
+   * transaction, and its id is then their chain (the lazy head, defect 4).
+   */
+  const lazyHeads = new Map<
+    string,
+    { e: SyncGraphEntity; entityId: string; owed: OwedEvent | null }
+  >();
+  const headChain = (item: SyncItemKey): ItemChain => {
+    const key = itemKey(item);
+    const known = chainByItem.get(key);
+    if (known) return known;
+    const head = lazyHeads.get(key);
+    if (!head) return null;
+    return async (tx) => {
+      head.owed ??= await oweEvent(tx, {
+        subjectType: "entity",
+        action: "match",
+        subjectId: head.entityId,
+        userId: ctx.owner,
+        workspaceId: ctx.workspaceId,
+        source: "sync",
+        origin: "sync",
+        data: {
+          source: ctx.provider,
+          sync: syncWriteSource(ctx, {
+            identity: head.e.identity,
+            match: "link",
+          }),
+          // profileSlug is the catalog's declared filter key for entity facts.
+          profileSlug: head.e.profileSlug,
+        },
+        // Logged only, as the landing's own match fact: nothing reacts to it.
+        delivery: "log",
+      });
+      return head.owed.id;
+    };
+  };
+  /** After a write committed: a head it owed is dispatched, and is the item's chain from now on. */
+  const settleHeads = async () => {
+    for (const [key, head] of lazyHeads) {
+      if (!head.owed) continue;
+      lazyHeads.delete(key);
+      chainByItem.set(key, head.owed.id);
+      refToChain.set(head.e.ref, head.owed.id);
+      await dispatchOwed(head.owed);
+    }
+  };
 
   const deferEntity = (e: SyncGraphEntity) => {
     if (!deferred.entities.some((d) => d.ref === e.ref))
       deferred.entities.push(e);
   };
+
+  // Items whose own record is a channel (a mail thread) land first: each new
+  // message's fact heads the chain of what is extracted from it. Written only
+  // under the connection's `auto` verdict (the one caller, `runAuto`).
+  const records = { channels: 0, messages: 0 };
+  /** A channel record's thread → its channel, and whether a person holds it. */
+  const recordChannel = new Map<string, { id: string; bound: boolean }>();
+  for (const rec of graph.records ?? []) {
+    const landedRecord = await landChannelRecord(rec, ctx, (messageId) =>
+      syncWriteSource(ctx, {
+        identity: channelMessageKey(rec, messageId),
+      })
+    );
+    for (const [messageId, factId] of landedRecord.factIds) {
+      if (factId) {
+        chainByItem.set(itemKey(channelMessageKey(rec, messageId)), factId);
+      }
+    }
+    if (landedRecord.channelId) {
+      records.channels += 1;
+      recordChannel.set(itemKey(rec), {
+        id: landedRecord.channelId,
+        bound: landedRecord.bound,
+      });
+    }
+    records.messages += landedRecord.recorded;
+  }
 
   // Each item's own record lands first, so what is extracted from it can name
   // its chain.
@@ -987,18 +1344,27 @@ export async function upsertSyncGraph(
       handlers,
       ctx,
       gate,
-      e.extractedFrom
-        ? (chainByItem.get(itemKey(e.extractedFrom)) ?? null)
-        : null
+      e.extractedFrom ? headChain(e.extractedFrom) : null
     );
+    await settleHeads();
     refToId.set(e.ref, landed.entityId);
     refToChain.set(e.ref, landed.chainId);
     if (!e.extractedFrom && landed.chainId) {
       chainByItem.set(itemKey(e.identity), landed.chainId);
     }
+    if (!e.extractedFrom && landed.outcome === "unchanged") {
+      lazyHeads.set(itemKey(e.identity), {
+        e,
+        entityId: landed.entityId,
+        owed: null,
+      });
+    }
     if (landed.outcome === "created") {
       created += 1;
       tallyProfile(byProfile, e.profileSlug, "created");
+    } else if (landed.outcome === "unchanged") {
+      unchanged += 1;
+      if (landed.refresh === "held") refreshSkipped += 1;
     } else {
       merged += 1;
       tallyProfile(byProfile, e.profileSlug, "merged");
@@ -1030,13 +1396,21 @@ export async function upsertSyncGraph(
       deferred.relations.push(r);
       continue;
     }
-    const sync = syncWriteSource(ctx, {
-      chainId: refToChain.get(r.sourceRef) ?? null,
+    // The edge joins its source's chain; a source item that changed nothing
+    // owes its head now, with the edge (the lazy head).
+    const sourceEntity = byRef.get(r.sourceRef);
+    const sourceChain: ItemChain =
+      refToChain.get(r.sourceRef) ??
+      (sourceEntity && !sourceEntity.extractedFrom
+        ? headChain(sourceEntity.identity)
+        : null);
+    let sync: Record<string, unknown> = syncWriteSource(ctx, {
+      chainId: typeof sourceChain === "string" ? sourceChain : null,
     });
     // The fan-out speaks the relation door's keys (`relations.create`), so a
     // reactor reads ONE shape whoever made the edge — the interaction reactor
     // reads `relationType` (a synced meeting's `attended_by`).
-    const fanOut = {
+    let fanOut = {
       relationType: r.type,
       fromEntityId: sourceId,
       toEntityId: targetId,
@@ -1044,6 +1418,10 @@ export async function upsertSyncGraph(
     };
     const { result: edge, release } = await holdNoticesUntilCommit(() =>
       database.transaction(async (tx) => {
+        if (typeof sourceChain === "function") {
+          sync = syncWriteSource(ctx, { chainId: await sourceChain(tx) });
+          fanOut = { ...fanOut, sync };
+        }
         const relation = await new RelationRepository(
           tx as unknown as typeof database,
           eventRepository
@@ -1074,6 +1452,7 @@ export async function upsertSyncGraph(
       })
     );
     await release();
+    await settleHeads();
     await recordSyncWrite(
       ctx,
       "relation",
@@ -1091,7 +1470,24 @@ export async function upsertSyncGraph(
     );
     await dispatchOwed(edge.owed);
   }
-  return { created, merged, refreshSkipped, byProfile, deferred };
+
+  // A conversation with ONE person is that person's channel, once they landed.
+  for (const rec of graph.records ?? []) {
+    const channel = recordChannel.get(itemKey(rec));
+    const one = rec.counterparts.length === 1 ? rec.counterparts[0] : null;
+    if (!channel || channel.bound || !one) continue;
+    const personId = refToId.get(personRef(one.email));
+    if (personId) await bindChannelRecord(channel.id, personId, ctx.owner, rec);
+  }
+  return {
+    created,
+    merged,
+    unchanged,
+    refreshSkipped,
+    byProfile,
+    deferred,
+    records,
+  };
 }
 
 /**
@@ -1136,7 +1532,7 @@ async function runAuto(run: KindRun): Promise<void> {
   if (resuming && run.state.counts) {
     run.counts = { ...zeroCounts(), ...structuredClone(run.state.counts) };
   }
-  const window = readWindow(run, "steady");
+  const window = readWindow(run, "steady", true);
   const limit = run.ctx.kindConfig.itemLimit;
   let pageToken: string | null = resuming ? run.state.pageToken! : null;
 
@@ -1148,19 +1544,30 @@ async function runAuto(run: KindRun): Promise<void> {
   // `itemLimit`, while `counts` keep adding up until the cursor moves.
   let fetched = 0;
 
-  await run.advance("fetching", { runStartedAt, pageToken, error: null });
+  await run.advance("fetching", {
+    runStartedAt,
+    pageToken,
+    error: null,
+    // A connection's first run that writes records reads the first-import
+    // window: pinned, so a resumed page reads the same window.
+    ...(run.handler.writesRecords && run.state.recordsSince === undefined
+      ? { recordsSince: window.since }
+      : {}),
+  });
   do {
     const remaining = limit - fetched;
     const page = await run.handler.fetchPage(run.ctx, {
       ...window,
       pageToken,
       pageSize: remaining,
+      // This run writes the items' own channel records: their bodies are read.
+      records: true,
     });
     const items = page.items.slice(0, remaining);
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    tallySkipped(run.counts, mapped);
+    run.tallyMapped(mapped);
     await run.advance("mapping");
     const landed = await upsertSyncGraph(
       mapped.graph,
@@ -1170,6 +1577,14 @@ async function runAuto(run: KindRun): Promise<void> {
     );
     run.counts.created += landed.created;
     run.counts.merged += landed.merged;
+    if (landed.unchanged > 0) {
+      run.counts.unchanged = (run.counts.unchanged ?? 0) + landed.unchanged;
+    }
+    if (landed.records.channels > 0 || landed.records.messages > 0) {
+      const into = (run.counts.records ??= { channels: 0, messages: 0 });
+      into.channels += landed.records.channels;
+      into.messages += landed.records.messages;
+    }
     tallySkip(
       run.counts,
       SKIP_REASONS.refreshNotApproved,
@@ -1207,7 +1622,8 @@ async function runAuto(run: KindRun): Promise<void> {
       [run.ctx.kind],
       operations,
       syncProposalSummary([run], "steady"),
-      false
+      false,
+      kindByRefOf(operations, () => run.ctx.kind)
     );
     if (filedProposalId) run.proposalId = filedProposalId;
   }
@@ -1217,6 +1633,10 @@ async function runAuto(run: KindRun): Promise<void> {
     ...windowCheckpoint(runStartedAt, pageToken),
     error: null,
     ...(filedProposalId ? { proposalId: filedProposalId } : {}),
+    // A complete read stored every record from where they were owed.
+    ...(run.handler.writesRecords && pageToken === null
+      ? { recordsSince: null }
+      : {}),
   });
 }
 
@@ -1226,7 +1646,8 @@ async function runAuto(run: KindRun): Promise<void> {
  */
 async function runGroupedProposal(
   runs: KindRun[],
-  mode: "initial" | "steady"
+  mode: "initial" | "steady",
+  quota: ConnectionQuota = new ConnectionQuota()
 ): Promise<void> {
   const now = new Date().toISOString();
   const graph = emptySyncGraph();
@@ -1239,6 +1660,7 @@ async function runGroupedProposal(
   >();
 
   for (const run of runs) {
+    if (await quota.holds(run)) continue;
     try {
       // A steady read the item limit stopped resumes its page with its window.
       const resume =
@@ -1258,6 +1680,10 @@ async function runGroupedProposal(
       for (const e of kindGraph.entities) {
         if (!refKind.has(e.ref)) refKind.set(e.ref, run);
       }
+      for (const rec of kindGraph.records ?? []) {
+        run.heldRecords.channels += 1;
+        run.heldRecords.messages += rec.messages.length;
+      }
       mergeSyncGraph(graph, kindGraph);
       read.push(run);
       // The first import is a bounded read by design: its cursor moves even
@@ -1268,13 +1694,17 @@ async function runGroupedProposal(
       });
     } catch (err) {
       await run.fail(err);
+      quota.note(run);
     }
   }
   if (read.length === 0) return;
 
   const checkpoint = (run: KindRun) => {
     const w = window.get(run)!;
-    return windowCheckpoint(w.runStartedAt, w.nextPageToken);
+    return {
+      ...windowCheckpoint(w.runStartedAt, w.nextPageToken),
+      ...heldRecordsSince(run, mode),
+    };
   };
 
   for (const run of read) await run.advance("mapping");
@@ -1312,6 +1742,13 @@ async function runGroupedProposal(
       newRelations === 0;
 
     const kinds = read.map((r) => r.ctx.kind);
+    // Consent to keep syncing is asked until an import of this connection was
+    // approved, not only on its first run: an empty or all-matched first
+    // import files nothing, so the next import is the first the person sees
+    // (Sources wave 9783abbc, A7). Once one was approved, a later import
+    // never re-arms a rule the person turned off.
+    const keepSyncing =
+      (await findApprovedConnectionImport(ctx.connectionId)) === null;
     const proposalId = nothingNew
       ? null
       : await fileSyncProposal(
@@ -1319,7 +1756,8 @@ async function runGroupedProposal(
           kinds,
           operations,
           syncProposalSummary(read, mode),
-          mode === "initial"
+          keepSyncing,
+          kindByRefOf(operations, (ref) => refKind.get(ref)?.ctx.kind)
         );
     for (const run of read) {
       if (proposalId) run.proposalId = proposalId;
@@ -1327,11 +1765,47 @@ async function runGroupedProposal(
         ...checkpoint(run),
         proposalId,
         error: null,
+        // A first import the item limit stopped did not cover its window:
+        // kept for the Source page to say so (founder default 10).
+        ...(mode === "initial"
+          ? {
+              firstImportTruncated: run.truncated
+                ? {
+                    itemLimit: run.ctx.kindConfig.itemLimit,
+                    windowDays: run.ctx.kindConfig.windowDays,
+                  }
+                : null,
+            }
+          : {}),
       });
     }
   } catch (err) {
     for (const run of read) await run.fail(err);
   }
+}
+
+/**
+ * A proposal run cannot write a kind's channel records (nothing lands before
+ * the person says yes, and `propose` holds every write): it keeps where they
+ * are owed from, for the first `auto` run. The first import owes its window;
+ * a steady run owes from its cursor unless an earlier time is already owed. A
+ * connection that never wrote records (no `recordsSince`) already owes the
+ * first-import window.
+ */
+function heldRecordsSince(
+  run: KindRun,
+  mode: "initial" | "steady"
+): Pick<KindSyncState, "recordsSince"> {
+  if (!run.handler.writesRecords) return {};
+  const owed = run.state.recordsSince;
+  if (mode === "initial") {
+    const windowStart = readWindow(run, "initial").windowStart;
+    return {
+      recordsSince:
+        owed && Date.parse(owed) < Date.parse(windowStart) ? owed : windowStart,
+    };
+  }
+  return owed === null ? { recordsSince: run.state.cursor ?? null } : {};
 }
 
 /** "a", "a and b", "a, b and c". */
@@ -1363,9 +1837,26 @@ function syncProposalSummary(
       : truncated.length === 0
         ? `first ${provider} sync, last ${days} days`
         : `first ${provider} sync; reading stopped at the limit for ${listSentence(truncated)}, so it does not cover all of the last ${days} days`;
+  // The items' own records this proposal does not carry: what happens to them.
+  const held = runs
+    .filter((r) => r.heldRecords.channels > 0)
+    .map((r) => {
+      const n = r.heldRecords.channels;
+      const m = r.heldRecords.messages;
+      // One thread is "1 thread", not "1 threads": the vocabulary's own singular.
+      const noun =
+        n === 1 ? resolveObjectNoun(r.ctx.kind).toLowerCase() : kindNoun(r);
+      return `${n} ${noun} (${m} ${m === 1 ? "message" : "messages"})`;
+    });
+  const records =
+    held.length === 0
+      ? ""
+      : mode === "initial"
+        ? `; ${listSentence(held)} are stored after you approve`
+        : `; ${listSentence(held)} are stored once syncing runs on its own again`;
   // Consent to keep syncing is carried by `data.connectionSync`, which clients
   // render as its own row and switch — never repeated in this text.
-  return `${created} new and ${merged} matching records from ${kinds} (${scope})`;
+  return `${created} new and ${merged} matching records from ${kinds} (${scope})${records}`;
 }
 
 // ── Runner ───────────────────────────────────────────────────────────────────────
@@ -1473,7 +1964,7 @@ export async function runConnectionSync(opts: {
         kinds[handler.kind] = { skipped: true, reason: "already_running" };
         continue;
       }
-      const state = readKindState(leased, handler.kind, conn.id);
+      const state = leased.state;
       const ctx: SyncKindContext = {
         provider: opts.provider,
         kind: handler.kind,
@@ -1484,8 +1975,18 @@ export async function runConnectionSync(opts: {
         kindConfig,
         toolId: tool.id,
         toolMetadata: metadata as Record<string, unknown>,
+        connectionSync: leased,
       };
       const run = new KindRun(handler, ctx, state);
+
+      // The provider asked to wait (a rate limit, `failure.retryAt`): the
+      // scheduled tick leaves the kind alone until then. A sync the person
+      // asked for runs (its enqueue cleared the failure).
+      if (opts.reason === "cron" && waitsForRetry(state)) {
+        await patchKindState(ctx, { leaseUntil: null });
+        kinds[handler.kind] = { skipped: true, reason: "rate_limited" };
+        continue;
+      }
 
       if (state.phase === "review_ready" && state.proposalId) {
         const status = await proposalStatus(state.proposalId);
@@ -1502,9 +2003,20 @@ export async function runConnectionSync(opts: {
       (state.cursor ? steady : initial).push(run);
     }
 
-    if (initial.length > 0) await runGroupedProposal(initial, "initial");
-
-    if (steady.length > 0) {
+    // The provider's quota is the connection's, shared by its kinds: once
+    // one is rate-limited, the rest of this tick waits for the next one. The
+    // kind that waited longest reads first, whichever group it is in, so the
+    // kinds of a connection take turns (`longestWaitingFirst`).
+    const quota = new ConnectionQuota();
+    const initialTurn = longestWaitingFirst(initial);
+    const steadyTurn = longestWaitingFirst(steady);
+    const runInitial = async () => {
+      if (initialTurn.length > 0) {
+        await runGroupedProposal(initialTurn, "initial", quota);
+      }
+    };
+    const runSteady = async () => {
+      if (steadyTurn.length === 0) return;
       // The connection's rule. Approving the first import mints it for BOTH
       // workspace-scoped and pod-wide proposals (the proposal approval door), so a
       // steady run only reads it — it never mints one itself.
@@ -1516,19 +2028,35 @@ export async function runConnectionSync(opts: {
         connectionId: conn.id,
       });
       if (decision.verdict === "auto") {
-        for (const run of steady) {
+        for (const run of steadyTurn) {
+          if (await quota.holds(run)) continue;
           try {
             await runAuto(run);
           } catch (err) {
             await run.fail(err);
           }
+          quota.note(run);
         }
       } else {
-        await runGroupedProposal(steady, "steady");
+        await runGroupedProposal(steadyTurn, "steady", quota);
       }
+    };
+    const steadyFirst =
+      steadyTurn.length > 0 &&
+      initialTurn.length > 0 &&
+      lastTurn(steadyTurn[0]!) < lastTurn(initialTurn[0]!);
+    if (steadyFirst) {
+      await runSteady();
+      await runInitial();
+    } else {
+      await runInitial();
+      await runSteady();
     }
 
-    const ran = [...initial, ...steady];
+    for (const run of quota.held) {
+      kinds[run.ctx.kind] = { skipped: true, reason: "rate_limited" };
+    }
+    const ran = [...initial, ...steady].filter((r) => !quota.held.has(r));
     for (const run of ran) {
       kinds[run.ctx.kind] = run.result();
     }
@@ -1543,6 +2071,12 @@ export async function runConnectionSync(opts: {
     "connection sync run complete"
   );
   return { provider: opts.provider, connections: out };
+}
+
+/** A failed kind whose provider named a time to try again that has not come yet. */
+function waitsForRetry(state: KindSyncState, now = Date.now()): boolean {
+  const at = state.phase === "failed" ? state.failure?.retryAt : undefined;
+  return typeof at === "string" && Date.parse(at) > now;
 }
 
 /**
@@ -1746,12 +2280,10 @@ async function restoreQueued(
 ): Promise<void> {
   if (marked.length === 0) return;
   try {
-    const tool = await resolveSyncTool({
-      provider,
-      toolId: marked[0]!.key.toolId,
-    });
+    const states = await readToolKindStates(marked[0]!.key.toolId);
     for (const m of marked) {
-      const now = readKindState(tool?.metadata, m.key.kind, m.key.connectionId);
+      const now: KindSyncState =
+        states.get(m.key.kind)?.get(m.key.connectionId) ?? {};
       const leased =
         !!now.leaseUntil && Date.parse(now.leaseUntil) > Date.now();
       if (
@@ -1798,10 +2330,11 @@ async function markQueued(
     tool.id,
     input.connectionId ?? syncCfg.connectionId
   );
+  const states = await readToolKindStates(tool.id);
   for (const conn of connections) {
     for (const handler of getSyncKinds(input.provider)) {
       if (!resolveKindConfig(handler, syncCfg).enabled) continue;
-      const state = readKindState(tool.metadata, handler.kind, conn.id);
+      const state: KindSyncState = states.get(handler.kind)?.get(conn.id) ?? {};
       if (
         state.phase === "review_ready" &&
         state.proposalId &&
@@ -1821,7 +2354,11 @@ async function markQueued(
         failure: state.failure ?? null,
         lastRunAt: state.lastRunAt ?? null,
       });
-      await patchKindState(key, { phase: "fetching", error: null });
+      await patchKindState(key, {
+        phase: "fetching",
+        error: null,
+        queuedAt: new Date().toISOString(),
+      });
     }
   }
 }
@@ -1829,6 +2366,38 @@ async function markQueued(
 /** Wire shape of a sync-status row; every door derives its response from it. */
 export const ConnectionSyncStatusSchema = z.object({
   provider: z.string(),
+  /**
+   * The ONE name of this source, as the person knows the service ("Google",
+   * never "Nango — Google Workspace"): `sourceDisplayName` (Sources wave
+   * 9783abbc, defect 6).
+   */
+  sourceName: z.string(),
+  /**
+   * Where this kind's records land (Sources wave 9783abbc, defect 10):
+   * `pod` = every kind it writes belongs to the whole pod (every space sees
+   * them), `workspace` = a kind it writes lives in one space, `channel` = its
+   * items land as conversations. Derived from the kinds' declared scope,
+   * never guessed; absent when it could not be read.
+   */
+  landsScope: z.enum(["pod", "workspace", "channel"]).optional(),
+  /**
+   * The person's decision on the import this kind last waited on, read from
+   * the proposal itself (`effectivePhase`): present once it was decided.
+   */
+  lastImport: z
+    .object({
+      proposalId: z.string(),
+      decision: z.enum(["approved", "declined"]),
+    })
+    .optional(),
+  /**
+   * The first import stopped at the kind's item limit (`itemLimit` records),
+   * so it did not bring everything in its window (`windowDays`). Bringing the
+   * rest is a later wave (founder default 10); this says it, never hides it.
+   */
+  firstImportTruncated: z
+    .object({ itemLimit: z.number(), windowDays: z.number() })
+    .optional(),
   connectionId: z.string().optional(),
   /**
    * The tool row's workspace — the scope this connection's runs resolve their
@@ -1869,6 +2438,8 @@ export const ConnectionSyncStatusSchema = z.object({
         .optional(),
       /** Of `skipped`, what each intake rule skipped, by rule key; absent when none did. */
       skippedByRule: z.record(z.string(), z.number()).optional(),
+      /** Records read again that changed nothing (checked, no fact owed); absent when none. */
+      unchanged: z.number().optional(),
     })
     .optional(),
   proposalId: z.string().optional(),
@@ -1900,6 +2471,16 @@ export const ConnectionSyncStatusSchema = z.object({
   failure: z
     .object({
       errorClass: z.enum(FAILURE_ERROR_CLASSES),
+      /**
+       * What the person does about it: ONE remedy from a closed set
+       * (`SOURCE_REMEDIES`), never the raw `error`, which stays the detail.
+       * Present on every failure this pod reports (older state derives it).
+       */
+      remedy: z.enum(SOURCE_REMEDIES).optional(),
+      /** `rate_limited`: when the provider said to try again (ISO); syncing waits until then. */
+      retryAt: z.string().optional(),
+      /** `provider_setup`: the provider's own link to turn the missing thing on. */
+      setupUrl: z.string().optional(),
       /**
        * The owner-approvable pack-enable request (`permission` only). Present
        * only while that request is still PENDING — a decided one is never
@@ -1987,10 +2568,16 @@ export async function getConnectionSyncStatus(input: {
         ? await resolveSyncConnections(row.id, syncCfg.connectionId)
         : [];
     for (const c of live) liveOwner.set(c.id, c.userId);
+    const toolStates = await readToolKindStates(row.id);
     for (const handler of getSyncKinds(row.name)) {
       const cfg = resolveKindConfig(handler, syncCfg);
       const base = {
         provider: row.name,
+        sourceName: sourceDisplayName({
+          provider: row.name,
+          service: (row.metadata as { service?: unknown } | null)?.service as
+            string | undefined,
+        }),
         workspaceId: row.workspaceId ?? null,
         kind: handler.kind,
         enabled: syncCfg?.enabled === true && cfg.enabled,
@@ -2001,17 +2588,22 @@ export async function getConnectionSyncStatus(input: {
         out.push({ ...base, phase: "not_connected" });
         continue;
       }
-      const states = syncCfg?.kinds?.[handler.kind]?.connections ?? {};
+      const states =
+        toolStates.get(handler.kind) ?? new Map<string, KindSyncState>();
       const connectionIds = new Set([
         ...live.map((c) => c.id),
-        ...Object.keys(states),
+        ...states.keys(),
       ]);
       if (connectionIds.size === 0) {
         out.push(base);
         continue;
       }
       for (const connectionId of connectionIds) {
-        const state: KindSyncState = states[connectionId] ?? {};
+        // A run the pod stopped mid-way (a deploy, a crash) is not shown as
+        // still running once its lease is gone (`readableRunState`).
+        const state: KindSyncState = readableRunState(
+          states.get(connectionId) ?? {}
+        );
         out.push({
           ...base,
           connectionId,
@@ -2020,26 +2612,14 @@ export async function getConnectionSyncStatus(input: {
           ...(state.counts ? { counts: state.counts } : {}),
           ...(state.proposalId ? { proposalId: state.proposalId } : {}),
           ...(state.error ? { error: state.error } : {}),
-          ...(state.error && state.failure
-            ? {
-                failure: {
-                  errorClass: state.failure.errorClass,
-                  ...(state.failure.enableProposalId
-                    ? { enableProposalId: state.failure.enableProposalId }
-                    : {}),
-                  ...(state.failure.next
-                    ? {
-                        next: {
-                          kind: state.failure.next.kind,
-                          hint: state.failure.next.hint,
-                          ...(state.failure.next.url
-                            ? { url: state.failure.next.url }
-                            : {}),
-                        },
-                      }
-                    : {}),
-                },
-              }
+          // Every reported error carries its failure (and so its remedy,
+          // `withConnectionFacts`): state written before the class existed
+          // reads as `unknown`, which is ours (founder default 1).
+          ...(state.error
+            ? { failure: statusFailure(state.failure ?? null) }
+            : {}),
+          ...(state.firstImportTruncated
+            ? { firstImportTruncated: state.firstImportTruncated }
             : {}),
         });
       }
@@ -2048,7 +2628,35 @@ export async function getConnectionSyncStatus(input: {
   const visible = input.userId
     ? scopeSyncStatusToUser(out, await readOwnedConnectionIds(input.userId))
     : out;
-  return withKeepSyncing(await withConnectionFacts(visible), liveOwner);
+  return withKeepSyncing(
+    await withLandsScope(await withConnectionFacts(visible)),
+    liveOwner
+  );
+}
+
+/** A stored failure as the status row reports it (only the keys the wire declares). */
+function statusFailure(
+  failure: SyncFailure | null
+): NonNullable<ConnectionSyncStatusDraft["failure"]> {
+  if (!failure) return { errorClass: "unknown", remedy: "our_bug" };
+  return {
+    errorClass: failure.errorClass,
+    ...(failure.remedy ? { remedy: failure.remedy } : {}),
+    ...(failure.enableProposalId
+      ? { enableProposalId: failure.enableProposalId }
+      : {}),
+    ...(failure.retryAt ? { retryAt: failure.retryAt } : {}),
+    ...(failure.setupUrl ? { setupUrl: failure.setupUrl } : {}),
+    ...(failure.next
+      ? {
+          next: {
+            kind: failure.next.kind,
+            hint: failure.next.hint,
+            ...(failure.next.url ? { url: failure.next.url } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 type KeepSyncing = { enabled: boolean; ruleId?: string; available: boolean };

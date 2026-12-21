@@ -4,12 +4,13 @@
  *
  * A space's app IS `/workspaces/<id>` and a project's IS `/projects/<id>`:
  * on those pages the side nav is the scope's own (`spaceNav`). A row that
- * opens a console page inside the scope (Display, Data, Engine, and the
+ * opens a console page inside the scope (Views, Building blocks, Data,
+ * Engine, and the
  * lists their panels open) carries `?scope=workspace:<id>`, so the sidebar
  * stays the space's there too, and the page reads the same parameter as
  * its filter (decision 573c6a88: Data and Engine filtered to the scope);
  * any other page draws the pod's nav again. A bare `?space=` is a list's
- * FILTER (Processes, Entities, Display) and never turns the console into
+ * FILTER (Processes, Entities, Documents) and never turns the console into
  * that space.
  *
  * Doors to objects (views, documents, goals, chats) open their `/open`
@@ -28,11 +29,7 @@ import {
   type NavItem,
   type NavSectionView,
 } from "../../../../lib/console-nav";
-import {
-  activeDisplayTab,
-  defaultDisplayTabHref,
-  displayTabLanding,
-} from "../../display/_lib/display-tabs";
+import { blocksLandingHref } from "../../display/_lib/display-tabs";
 import { spaceTabShown } from "../../workspaces/[id]/_lib/space-tabs";
 
 export const SCOPE_PARAM = "scope";
@@ -97,20 +94,28 @@ export function sectionOfPath(pathname: string): SpaceNavSection | null {
 }
 
 /**
- * A section's page inside a scope. Data, Engine and Display read the scope
- * itself (`?scope=`; Display through `display-where.ts`, for a space and a
- * project alike). A space also sets Display's Space chip (`?space=`), so a
- * link written before the scope was read lands filtered too.
+ * A section's page inside a scope. Data, Engine, Views and Building blocks
+ * read the scope itself (`?scope=`; Views and Building blocks through
+ * `display-where.ts`, for a space and a project alike). A space also sets
+ * their Space chip (`?space=`), so a link written before the scope was read
+ * lands filtered too.
  */
 export function sectionHref(
   scope: SpaceNavScope,
   section: SpaceNavSection
 ): string {
-  if (section === "display") {
-    // Display's first section, directly: `/display` redirects and would
-    // drop the query.
+  if (section === "pages") {
     return withScope(
-      defaultDisplayTabHref(),
+      "/pages",
+      scope,
+      scope.kind === "workspace" ? { space: scope.id } : {}
+    );
+  }
+  if (section === "views" || section === "buildingBlocks") {
+    // Building blocks opens its first part directly: `/building-blocks`
+    // redirects and would drop the query.
+    return withScope(
+      section === "views" ? "/views" : blocksLandingHref(),
       scope,
       scope.kind === "workspace" ? { space: scope.id } : {}
     );
@@ -122,17 +127,13 @@ export function sectionHref(
  * One page of the pod sidebar's list (console-nav `NavItem`), opened inside
  * the scope: the scope rides along (`?scope=`, so the scope's sidebar
  * stays), and a page whose list filters by space (`spaceFilter`) opens
- * filtered to a space. Display's places read the scope itself, a project's
- * included (`display-where.ts`); another list a project cannot filter opens
- * whole with the project's sidebar kept. A Display tab with parts is linked
- * to its first part: its bare address redirects and would drop the query.
+ * filtered to a space. Views and Building blocks read the scope itself, a
+ * project's included (`display-where.ts`); another list a project cannot
+ * filter opens whole with the project's sidebar kept.
  */
 export function scopedPageHref(scope: SpaceNavScope, page: NavItem): string {
-  const tab = activeDisplayTab(page.href);
-  const path =
-    tab && page.href === `/display/${tab}` ? displayTabLanding(tab) : page.href;
   return withScope(
-    path,
+    page.href,
     scope,
     page.spaceFilter && scope.kind === "workspace" ? { space: scope.id } : {}
   );
@@ -149,7 +150,7 @@ export function scopedSectionView(
   view: NavSectionView
 ): NavSectionView {
   const section = view.section.id as SpaceNavSection;
-  // The section's own page (Data, Engine) or landing (Display) reads the
+  // The section's own page (Data, Engine) or landing (Views, Building blocks) reads the
   // scope itself; a viewer sent to a page of the list instead goes there.
   const ownPage = view.href === view.section.href;
   const landing = view.pages.find((p) => p.href === view.href);

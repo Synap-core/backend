@@ -377,6 +377,7 @@ export function ProposedItem({
   proposalId,
   view,
   itemRefs,
+  door,
   frame,
   removable,
   leftOut: stored,
@@ -389,6 +390,8 @@ export function ProposedItem({
    * pod's `refs`): Leave out and Put back write each. Absent: `view.ref`.
    */
   itemRefs?: readonly string[];
+  /** The door to the object it changes (an update's record), on its frame. */
+  door?: ReactNode;
   frame: FrameState;
   /** The person may leave it out (`leaveOutRefs`). */
   removable: boolean;
@@ -406,8 +409,9 @@ export function ProposedItem({
       state={leftOut ? "set-aside" : frame}
       layer={view.corner}
       aside={
-        leftOut || removable ? (
+        leftOut || removable || door ? (
           <>
+            {door}
             {leftOut && (
               <span
                 data-item-left-out=""

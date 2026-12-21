@@ -32,6 +32,7 @@
 import { presenceInput } from "../utils/presence-input.js";
 import {
   podAppApprovalId,
+  podAppTrustId,
   presenceProofSchema,
 } from "@synap-core/types/presence";
 import { assertPresenceForRequest } from "../services/presence/gate.js";
@@ -77,6 +78,9 @@ import {
 import {
   approvePodAppFor,
   podApprovalsForAdmin,
+  podTrustsForAdmin,
+  trustPodAppFor,
+  untrustPodAppFor,
   podApprovedApps,
 } from "../services/pod-app-approval.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
@@ -112,6 +116,7 @@ async function adminPolicyView(policy: PodAppPolicy) {
   return {
     ...policy,
     approved: await podApprovalsForAdmin(policy),
+    trusted: await podTrustsForAdmin(policy),
     unverifiedLive: await countLiveUnverifiedConnections(),
   };
 }
@@ -568,6 +573,53 @@ export const appsRouter = router({
       });
       return adminPolicyView(
         await approvePodAppFor({ ...approval, adminUserId: ctx.userId })
+      );
+    }),
+
+  /**
+   * Mark an app trusted (founder, 20 Dec 2026): it may open the pod's confirm
+   * sheet and hear the person's answer. It acts as the person already; trust
+   * never gives it approve, which only the person's own tap holds. For the
+   * document it serves now: a changed document ends it. A person's act,
+   * freshly signed in, with a proof of presence for this app
+   * (`pod_app_trust`).
+   */
+  adminTrustApp: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(
+      z.object({
+        clientId: z.string().min(1).max(512),
+        presence: presenceProofSchema.optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCredential(ctx, "trust an app");
+      await assertPresenceForRequest({
+        userId: ctx.userId,
+        kind: "pod_app_trust",
+        id: await podAppTrustId(input.clientId),
+        proof: input.presence ?? null,
+        door: "trpc.apps.adminTrustApp",
+      });
+      return adminPolicyView(
+        await trustPodAppFor({
+          clientId: input.clientId,
+          adminUserId: ctx.userId,
+        })
+      );
+    }),
+
+  /** End an app's trust at once (nothing is asked: taking trust away). */
+  adminUntrustApp: podAdminProcedure
+    .use(requireFreshAuthentication)
+    .input(z.object({ clientId: z.string().min(1).max(512) }))
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCredential(ctx, "end an app's trust");
+      return adminPolicyView(
+        await untrustPodAppFor({
+          clientId: input.clientId,
+          adminUserId: ctx.userId,
+        })
       );
     }),
 

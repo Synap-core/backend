@@ -23,6 +23,12 @@
  * include the refused permission (`askableAgentDenial`): the pair to send to
  * `POST /agents/access-requests`. Nothing else changes: an empty list read
  * stays an empty list, and no other refusal gains the field.
+ *
+ * Every refusal carries the request it filed (Approvals v2 design dbd81816
+ * §5.3, wave 1): the body also gains `permission` (the refused permission,
+ * the one to ask for) and, when the producer filed the key's access request
+ * in time, `request: { kind: "access_request", id, url, status }`
+ * (`services/access-requests/refusal-envelope.ts`).
  */
 import type { Context, MiddlewareHandler, Next } from "hono";
 import { createLogger } from "@synap-core/core";
@@ -74,6 +80,15 @@ export function withGrantDenialCode(
       ? { action: b.action ?? match.action }
       : {}),
     ...(pair && b.askable === undefined ? { askable: true, ask: pair } : {}),
+    // Approvals v2 wave 1: the refusal names what can be asked for and
+    // carries the request it already filed (its id and one-tap link), so the
+    // agent relays the link instead of sending the person to a settings page.
+    ...(match.action !== undefined && b.permission === undefined
+      ? { permission: match.action }
+      : {}),
+    ...(match.request && b.request === undefined
+      ? { request: match.request }
+      : {}),
   };
 }
 

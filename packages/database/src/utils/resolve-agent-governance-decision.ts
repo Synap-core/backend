@@ -84,6 +84,13 @@ import {
 } from "./config-settings.js";
 import { getHeldWritesApprovedBy } from "./request-write-context.js";
 import {
+  readAgentLimit,
+  readAgentLimitFold,
+  type AgentLimit,
+  type AgentLimitFoldMark,
+} from "./agent-limit.js";
+import { parsePermission } from "@synap-core/types/grants";
+import {
   HOST_SEED_CREATED_BY_PREFIX,
   revokeHostSeeds,
   seedHostRules,
@@ -91,6 +98,8 @@ import {
 
 // The host seed travels with the agent-governance door its writers import.
 export * from "./host-seed.js";
+// The one limit per AI (rung 1's read) travels with it too (`@synap/database/agent-governance`).
+export * from "./agent-limit.js";
 
 /**
  * Shared agent-governance orchestration — the SINGLE SOURCE OF TRUTH for the
@@ -2575,9 +2584,16 @@ async function capabilityKind(args: {
 }): Promise<string | undefined> {
   if (args.subjectProfileSlug) return args.subjectProfileSlug;
   if (args.subjectType !== "entity" || !args.subjectEntityId) return undefined;
+  // A kind is named as `entity.<kind>.<action>` or, in a key grant's
+  // spelling, `entity.<kind>` (every action): both parse to a qualifier.
   const kindLimited = (args.capabilities ?? []).some((c) => {
-    const segs = c.split(".");
-    return segs[0] === "entity" && segs.length === 3 && segs[1] !== "*";
+    try {
+      const segs = parsePermission(c);
+      return segs[0] === "entity" && segs.length >= 2 && segs[1] !== "*";
+    } catch {
+      const segs = c.split(".");
+      return segs[0] === "entity" && segs.length === 3 && segs[1] !== "*";
+    }
   });
   if (!kindLimited) return undefined;
   return storedEntityKind(args.db, args.subjectEntityId);
@@ -2720,8 +2736,10 @@ export async function resolveAgentGovernanceDecision(
   // F2: proven once, for the ACTING agent (the session's roster names it, not
   // its computer), and only when rung 2.56 would otherwise read the count.
   let ownBookkeeping: Promise<boolean> | undefined;
+  let agentLimitMark: Promise<AgentLimitFoldMark | null> | undefined;
   const principalInput: PrincipalInput = {
     ...input,
+    agentLimitMark: () => (agentLimitMark ??= readAgentLimitFold(input.db)),
     ownSessionBookkeeping: () =>
       (ownBookkeeping ??= isOwnSessionBookkeeping(input.db, {
         userId: input.userId,
@@ -2829,6 +2847,11 @@ async function asksFirst(
 /** The resolver's per-principal input: the proven F2 answer rides along. */
 type PrincipalInput = ResolveAgentGovernanceInput & {
   ownSessionBookkeeping?: () => Promise<boolean>;
+  /**
+   * The one-limit fold's stamp, read ONCE per decision and shared by both
+   * passes (`readAgentLimit` would otherwise read it per pass).
+   */
+  agentLimitMark?: () => Promise<AgentLimitFoldMark | null>;
   /** This pass judges the agent's computer (the engine's `hostPass`). */
   hostPass?: boolean;
   /** On the computer pass: the acting agent it stands in for. */
@@ -2842,10 +2865,13 @@ type PrincipalInput = ResolveAgentGovernanceInput & {
  */
 async function loadAgentPrincipal(
   db: DbHandle,
-  agentUserId: string
+  agentUserId: string,
+  agentLimitMark?: () => Promise<AgentLimitFoldMark | null>
 ): Promise<{
   agentMetadata: AgentMetadata | null;
   hostUserId: string | null;
+  /** Rung 1's ONE limit: its key grant, else its capabilities (`readAgentLimit`). */
+  limit: AgentLimit;
 } | null> {
   const [agentUser] = await db
     .select({
@@ -2857,8 +2883,15 @@ async function loadAgentPrincipal(
     .where(eq(users.id, agentUserId))
     .limit(1);
   if (agentUser?.userType !== "agent") return null;
+  const agentMetadata = agentUser.agentMetadata as AgentMetadata | null;
   return {
-    agentMetadata: agentUser.agentMetadata as AgentMetadata | null,
+    agentMetadata,
+    limit: await readAgentLimit(
+      db,
+      agentUserId,
+      agentMetadata,
+      agentLimitMark ? await agentLimitMark() : undefined
+    ),
     hostUserId:
       agentUser.hostUserId && agentUser.hostUserId !== agentUserId
         ? agentUser.hostUserId
@@ -2910,11 +2943,15 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
   const { db, agentUserId, workspaceId, subjectType, action } = input;
 
   // (b) Confirm the actor is an agent user (defence-in-depth) + load metadata.
-  const principal = await loadAgentPrincipal(db, agentUserId);
+  const principal = await loadAgentPrincipal(
+    db,
+    agentUserId,
+    input.agentLimitMark
+  );
   if (!principal) {
     return { resolution: { decision: "not-agent" }, hostUserId: null };
   }
-  const { hostUserId, agentMetadata } = principal;
+  const { hostUserId, agentMetadata, limit } = principal;
 
   // (c) Load workspace settings + compute agent-owned-workspace. At pod scope
   // (no workspace) there is no override source; both fall back to absent.
@@ -3002,14 +3039,16 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
   const subjectKind = await capabilityKind({
     db,
     subjectType,
-    capabilities: agentMetadata?.capabilities,
+    capabilities: limit.permissions,
     subjectProfileSlug: input.subjectProfileSlug,
     subjectEntityId: input.subjectEntityId,
   });
   const basePolicyInput = {
     subjectType,
     action,
-    agentCapabilities: agentMetadata?.capabilities,
+    // Rung 1: the agent's ONE limit — its key grant (decision 5), its stored
+    // capabilities only where `readAgentLimit` says so.
+    agentCapabilities: limit.permissions,
     subjectKind,
     writesRequireProposal: agentMetadata?.writesRequireProposal === true,
     isAgentOwnedWorkspace,
@@ -3204,15 +3243,20 @@ export async function resolveEffectiveAgentVerdicts(
   type Pass = {
     principalId: string | null;
     agentMetadata: AgentMetadata | null;
+    /** Rung 1's limit list (`readAgentLimit`); undefined = not an agent. */
+    limit: readonly string[] | null | undefined;
     hostUserId: string | null;
     candidates: GovernanceRuleCandidate[];
   };
+  // The one-limit fold's stamp: read once for both passes.
+  let agentLimitMark: Promise<AgentLimitFoldMark | null> | undefined;
+  const readMark = () => (agentLimitMark ??= readAgentLimitFold(db));
   const loadPass = async (
     principalId: string | null,
     hostPass = false
   ): Promise<Pass | null> => {
     const principal = principalId
-      ? await loadAgentPrincipal(db, principalId)
+      ? await loadAgentPrincipal(db, principalId, readMark)
       : null;
     if (principalId && !principal) return null;
     // The orchestrator row counts for THIS pass as it does at the gate
@@ -3234,6 +3278,7 @@ export async function resolveEffectiveAgentVerdicts(
     return {
       principalId,
       agentMetadata: principal?.agentMetadata ?? null,
+      limit: principal?.limit.permissions,
       hostUserId: principal?.hostUserId ?? null,
       candidates,
     };
@@ -3264,7 +3309,7 @@ export async function resolveEffectiveAgentVerdicts(
       const decision = decideAgentPolicy({
         subjectType,
         action,
-        agentCapabilities: pass.agentMetadata?.capabilities,
+        agentCapabilities: pass.limit,
         writesRequireProposal:
           pass.agentMetadata?.writesRequireProposal === true,
         isAgentOwnedWorkspace:
@@ -3573,6 +3618,8 @@ export function reasonToRung(reason: string): string {
       return "agent-set-off-automation";
     case PROPOSE_REASON.WITHDRAWS_PERSONS_ASK:
       return "withdraws-persons-ask";
+    case PROPOSE_REASON.RELEASES_BLOCKER_NOT_ITS_OWN:
+      return "releases-blocker-not-its-own";
     case PROPOSE_REASON.CRITERIA_CHANGE:
       return "criteria-change";
     case PROPOSE_REASON.POSSIBLE_DUPLICATE:
@@ -3585,6 +3632,8 @@ export function reasonToRung(reason: string): string {
       return "agent-structure-write";
     case PROPOSE_REASON.DESTRUCTIVE_HARD_FLOOR:
       return "destructive-actions-hard-floor";
+    case PROPOSE_REASON.IRREVERSIBLE_ACT:
+      return "irreversible-act";
     case PROPOSE_REASON.USER_OBSERVATION_INFERENCE:
       return "user-observation-inference";
     case PROPOSE_REASON.CAPABILITY_PROPOSE:

@@ -76,6 +76,12 @@ export interface SkillExecutionResult {
    * `held.until`. Set by the backend sandbox only.
    */
   held?: HeldSend;
+  /**
+   * The in-skill provider call was rate-limited and the provider named when to
+   * try again (`Retry-After`, read at the dispatcher): ISO. Set by the backend
+   * sandbox only; without it a caller cannot honour the provider's wait.
+   */
+  retryAt?: string;
 }
 
 export async function executeSkillViaIS(args: {

@@ -41,6 +41,7 @@ import { resolveMentionedMember } from "../../utils/agent-handles.js";
 import { resolveAgentReachMany } from "./agent-binding.js";
 import { route } from "./route.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
+import { emitPodMessageChanged } from "../../utils/chat-message-changed.js";
 
 export interface RoomCandidate {
   agentUserId: string;
@@ -279,7 +280,19 @@ export async function answerRoomChoice(p: {
         metadata: drizzleSql`${messages.metadata} #- '{routeChoice,answeredAgentUserId}'`,
       })
       .where(eq(messages.id, p.choiceMessageId));
+    // The choice is open again: live viewers re-read it.
+    emitPodMessageChanged({
+      channelId: p.channelId,
+      messageId: p.choiceMessageId,
+      change: "edited",
+    });
     return { status: "refused", reason: "not_started" };
   }
+  // The choice is answered: live viewers re-read it (the chip settles).
+  emitPodMessageChanged({
+    channelId: p.channelId,
+    messageId: p.choiceMessageId,
+    change: "edited",
+  });
   return { status: "started", agentUserId: r.agentUserId };
 }

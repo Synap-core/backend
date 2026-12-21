@@ -58,9 +58,11 @@ import {
   devRunPrKeyOf,
   devSha7Of,
   events,
+  repoState,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import type { LiveBuildMeasure, RunningBuild } from "@synap-core/types";
-import { and, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 
 import {
   eventVisibleWhere,
@@ -228,23 +230,24 @@ async function readPullRequestFactRows(
   database: typeof db,
   since: Date
 ): Promise<DevLoopEventRowLike[]> {
-  return database
-    .select(FACT_SELECT)
-    .from(events)
-    .where(
-      and(
-        gte(events.timestamp, since),
-        inArray(events.type, PR_TYPES),
-        // ONE key per row matched against the asked keys, not one OR arm per
-        // PR: with N PRs the arms re-read the row's JSON 2N times (work-release
-        // asks ~60). Same match: lowercased repo and number, NULL matches none
-        // (a repo name cannot hold `#`). The key is `idx_events_dev_pr_key`'s
-        // expression (0522): the read probes the asked PRs' rows, never every
-        // fact of these types (finding 274f6225).
-        inArray(devPrKeyOf(events.data), [...keys]),
-        visible
+  return readEvents({ types: PR_TYPES, since }, (ev) =>
+    database
+      .select(FACT_SELECT)
+      .from(ev.from)
+      .where(
+        and(
+          ev.where,
+          // ONE key per row matched against the asked keys, not one OR arm
+          // per PR: with N PRs the arms re-read the row's JSON 2N times
+          // (work-release asks ~60). Same match: lowercased repo and number,
+          // NULL matches none (a repo name cannot hold `#`). The key is
+          // `idx_events_dev_pr_key`'s expression (0522): the read probes the
+          // asked PRs' rows, never every fact of these types (finding 274f6225).
+          inArray(devPrKeyOf(ev.c.data), [...keys]),
+          visible
+        )
       )
-    );
+  );
 }
 
 /** One read running now: the PRs it asks, its bound, and its answer. */
@@ -419,12 +422,12 @@ async function readStates(
           ? { sha: builtSha }
           : null;
   const [laterRows, liveBuild] = await Promise.all([
-    database
-      .select(FACT_SELECT)
-      .from(events)
-      .where(
-        and(gte(events.timestamp, followUpSince), or(...followUps), visible)
-      ),
+    readEvents({ since: followUpSince }, (ev) =>
+      database
+        .select(FACT_SELECT)
+        .from(ev.from)
+        .where(and(ev.where, or(...followUps), visible))
+    ),
     measureBy
       ? readLiveBuild(measureBy, visible, now, database)
       : Promise.resolve(null),
@@ -451,6 +454,16 @@ type LiveBuildMatch = { repo: string } | { sha: string };
  * stamped repo, or (an image that names no repo) the newest whose `live` is
  * this sha on a pod. `null` when none was recorded, or the read FAILED
  * (logged): the fold then says `liveOnPod: null`, `no_measure`.
+ *
+ * Of a repo, it reads the repo's projection (`repo_state`, 0548: the newest
+ * snapshot per repo, writer, space and session, the columns the floor reads)
+ * joined to its event by (id, timestamp) inside the lookback: every event of
+ * a key is visible or none is, so the newest visible pointer is the newest
+ * visible snapshot, as the log answers (MEASURED on the founder's pod, 19 Dec
+ * 2026, read-only: the log scan 0.6-3.9 ms with 8-20 ms planning, the join
+ * 0.24 ms with 1.4-6.8 ms planning). Of a sha, it reads the log: the sha is
+ * no key of the projection, and an OLDER snapshot of a key may be the newest
+ * that saw it (a pod measured on several builds in one day).
  */
 async function readLiveBuild(
   match: LiveBuildMatch,
@@ -458,36 +471,47 @@ async function readLiveBuild(
   now: Date,
   database: typeof db
 ): Promise<LiveBuildMeasure | null> {
-  const which =
-    "repo" in match
-      ? eq(repoOf, match.repo)
-      : and(
-          sql`${events.data}->'live'->>'kind' = 'pod'`,
-          sql`lower(left(${events.data}->'live'->>'sha', ${SHORT})) = ${match.sha
-            .slice(0, SHORT)
-            .toLowerCase()}`
-        );
+  const lookback = {
+    types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
+    since: new Date(now.getTime() - LIVE_BUILD_LOOKBACK_MS),
+  };
+  const measure = {
+    repo: sql<unknown>`${events.data}->>'repo'`,
+    observedAt: sql<unknown>`${events.data}->>'observedAt'`,
+    live: sql<unknown>`${events.data}->'live'`,
+  };
   try {
-    const [row] = await database
-      .select({
-        repo: sql<unknown>`${events.data}->>'repo'`,
-        observedAt: sql<unknown>`${events.data}->>'observedAt'`,
-        live: sql<unknown>`${events.data}->'live'`,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.type, DEV_LOOP_EVENT_TYPES.repoSnapshot),
-          gte(
-            events.timestamp,
-            new Date(now.getTime() - LIVE_BUILD_LOOKBACK_MS)
-          ),
-          which,
-          visible
-        )
-      )
-      .orderBy(desc(events.timestamp))
-      .limit(1);
+    const [row] = await readEvents(lookback, (ev) =>
+      "repo" in match
+        ? database
+            .select(measure)
+            .from(repoState)
+            .innerJoin(
+              ev.from,
+              and(
+                eq(ev.c.id, repoState.eventId),
+                eq(ev.c.timestamp, repoState.eventAt)
+              )
+            )
+            .where(and(eq(repoState.repo, match.repo), ev.where, visible))
+            .orderBy(desc(ev.c.timestamp), desc(ev.c.id))
+            .limit(1)
+        : database
+            .select(measure)
+            .from(ev.from)
+            .where(
+              and(
+                ev.where,
+                sql`${ev.c.data}->'live'->>'kind' = 'pod'`,
+                sql`lower(left(${ev.c.data}->'live'->>'sha', ${SHORT})) = ${match.sha
+                  .slice(0, SHORT)
+                  .toLowerCase()}`,
+                visible
+              )
+            )
+            .orderBy(desc(ev.c.timestamp))
+            .limit(1)
+    );
     return row ? liveBuildOf(row.repo, row.observedAt, row.live) : null;
   } catch (err) {
     logger.warn({ err, match }, "the live build measure could not be read");

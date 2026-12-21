@@ -34,6 +34,7 @@ const NOT_IN_THE_CATALOG_YET = [
   "claude-code.reopen",
   "codex.launch",
   ...[
+    "antigravity",
     "chatgpt",
     "claude-code",
     "claude-desktop",

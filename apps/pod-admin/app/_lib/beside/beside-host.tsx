@@ -27,11 +27,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
-import { LG_UP } from "../../../lib/use-media-query";
+import { SM_UP } from "../../../lib/use-media-query";
 import { readBesideOn, writeBesideOn } from "./beside-model";
 import { createBesideActions, type BesideWindow } from "./beside-actions";
+import { useRecordLastPage, useRoomLinksOpenBeside } from "./room-host-hooks";
 
 export interface BesideDoor {
   /** Whether this person lets objects open beside (the off switch). */
@@ -44,7 +47,7 @@ export interface BesideDoor {
   canSwitchOff: boolean;
   /**
    * Open `kind`/`id` beside the page. False when it does not open beside
-   * (switched off, a window under 1024 px, a kind that opens as a page): the
+   * (switched off, a window under 640 px, a kind that opens as a page): the
    * caller then opens the page.
    */
   open: (kind: string, id: string) => boolean;
@@ -65,6 +68,23 @@ export function useBeside(): BesideDoor | null {
   return useContext(BesideContext);
 }
 
+/**
+ * UI drawn ABOVE every page frame (the command bar, mounted once in the
+ * root `Providers`) is outside the page's host, so `useBeside()` there is
+ * null and a room it opened went to its page (founder, 19 Dec 2026). The
+ * host reports its door up while it is mounted (`BesideReport`), and that
+ * UI is drawn inside `BesideDoorProvider` with it.
+ */
+const BesideReportContext = createContext<Dispatch<
+  SetStateAction<BesideDoor | null>
+> | null>(null);
+
+/** Where a host mounted below reports its door (null when none is). */
+export const BesideReport = BesideReportContext.Provider;
+
+/** Hands a reported door to UI drawn outside the host. */
+export const BesideDoorProvider = BesideContext.Provider;
+
 function storage(): Storage | null {
   try {
     return window.localStorage;
@@ -74,10 +94,15 @@ function storage(): Storage | null {
 }
 
 /** The browser's own window, for `createBesideActions`. */
-const BROWSER: BesideWindow = {
+export const BROWSER: BesideWindow = {
   href: () => window.location.href,
-  replace: (href) =>
-    window.history.replaceState(window.history.state, "", href),
+  // `null`, never the entry's own state: Next's state carries `__NA`, and
+  // Next takes a `replaceState` with `__NA` as its OWN call and skips the
+  // sync, so `useSearchParams` never saw `?beside=` and History (or any
+  // door) opened nothing until a reload (dogfood, 18 Dec 2026). Next copies
+  // its internal state onto the entry itself (`copyNextJsInternalHistoryState`),
+  // as `useVersionAddress` relies on.
+  replace: (href) => window.history.replaceState(null, "", href),
   activeElement: () => {
     const active = document.activeElement;
     return active instanceof HTMLElement && active !== document.body
@@ -86,7 +111,7 @@ const BROWSER: BesideWindow = {
   },
   wide: () => {
     try {
-      return window.matchMedia(LG_UP).matches;
+      return window.matchMedia(SM_UP).matches;
     } catch {
       return false;
     }
@@ -163,6 +188,19 @@ export function BesideHost({
     }),
     [on, setOn, canSwitchOff, actions]
   );
+
+  // A room opens beside from any link, and the page it left is remembered
+  // for the room's full page (`room-arrival.ts`).
+  useRoomLinksOpenBeside(door);
+  useRecordLastPage();
+
+  // Told to UI drawn above the page frame (`BesideReport`), while mounted.
+  const report = useContext(BesideReportContext);
+  useEffect(() => {
+    if (!report) return;
+    report(door);
+    return () => report((current) => (current === door ? null : current));
+  }, [report, door]);
 
   return (
     <BesideContext.Provider value={door}>{children}</BesideContext.Provider>

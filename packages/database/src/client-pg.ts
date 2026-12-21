@@ -14,6 +14,7 @@ import {
 } from "@synap-core/core";
 import * as schema from "./schema/index.js";
 import { dbPoolSize } from "./pool-size.js";
+import { installDateSerializers } from "./date-serializers.js";
 
 const logger = createLogger({ module: "database" });
 
@@ -96,6 +97,11 @@ export const sql = postgres(DATABASE_URL, connectionConfig);
  * ```
  */
 export const db = drizzle(sql, { schema });
+// After drizzle's own: a Date in a raw `sql` template goes as ISO text
+// (drizzle makes the timestamp serializers the identity; see date-serializers.ts).
+installDateSerializers(
+  sql as unknown as Parameters<typeof installDateSerializers>[0]
+);
 
 /**
  * Get database instance (for compatibility with existing code)

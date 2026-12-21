@@ -21,6 +21,7 @@ import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { podAdminRole } from "../../../lib/kratos";
 import { opensHome } from "../../../lib/route-policy";
 import { ProposalReview } from "./ProposalReview";
+import { ReceiverBeside } from "../../_lib/beside/beside-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -47,15 +48,20 @@ export default async function ProposalPage({
   // (a space it names, as a provenance link). Unanswered → the member's page.
   const answer = await podAdminRole(h);
   const role = answer === "admin" ? "admin" : "member";
+  const identity = h.get("x-pod-admin-email") ?? undefined;
   return (
     <ConsoleRoleProvider role={role}>
-      <ProposalReview
-        proposalId={id}
-        details={details === "1"}
-        podHost={h.get("host") ?? undefined}
-        identity={h.get("x-pod-admin-email") ?? undefined}
-        canGoHome={opensHome(answer)}
-      />
+      {/* A room the request names (an outbound message's) opens beside the
+          review, as in the console (`app/_lib/beside`). */}
+      <ReceiverBeside email={identity} canSwitchOff={opensHome(answer)}>
+        <ProposalReview
+          proposalId={id}
+          details={details === "1"}
+          podHost={h.get("host") ?? undefined}
+          identity={identity}
+          canGoHome={opensHome(answer)}
+        />
+      </ReceiverBeside>
     </ConsoleRoleProvider>
   );
 }

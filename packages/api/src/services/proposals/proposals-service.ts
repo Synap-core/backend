@@ -381,7 +381,10 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   // stamped when it was filed) decide who may approve it (the install rung)
   // and what approving installs. A revise may change its settings
   // (`params`, the setup repair), never repoint it at another package or
-  // widen what it reaches.
+  // widen what it reaches. The card's words (`name`, `description`: the
+  // catalog row's, stamped when it was filed, `marketInstallCardWords`) are
+  // pinned too: the card ("Install the Finance space") must keep naming the
+  // package it installs.
   "capability.install": [
     "slug",
     "kind",
@@ -389,6 +392,8 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "version",
     "listingSha256",
     "installReach",
+    "name",
+    "description",
   ],
   "installation.request": [
     "data",

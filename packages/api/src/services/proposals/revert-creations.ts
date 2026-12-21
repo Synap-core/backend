@@ -21,6 +21,8 @@ import type {
   DocumentEditTarget,
 } from "../document-patch/document-edit-undo.js";
 import { recordDomainMutation } from "../../utils/domain-mutation.js";
+import { auditLog } from "../../utils/audit-log.js";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { syncRelationToPropertyOnDelete } from "../../utils/property-relation-sync.js";
 import {
   entityBodyChange,
@@ -420,6 +422,13 @@ export async function revertProposalCreations(args: {
       : [];
 
   const writeInTransaction = args.writeInTransaction;
+  const entityById = new Map(entityRows.map((e) => [e.id, e]));
+  const reason = { reason: "proposal.revert", proposalId: proposal.id };
+  // Each record this undo retires OWES `entity.delete.completed` in the
+  // undo's own transaction (durable events E-gamma): a rolled-back undo owes
+  // nothing, a committed one can never lose its facts. Pod-scoped and
+  // session-stamped as the proposal; `profileSlug` is fan-out only.
+  let owedDeletes: Array<{ entityId: string; owed: OwedEvent }> = [];
   const result = await safeRevert({
     targets: revertTargetsFromPlan(plan),
     mode: "skip_touched",
@@ -438,14 +447,50 @@ export async function revertProposalCreations(args: {
       sessionId: proposal.sessionId,
     },
     ...(args.ownSessionIds ? { ownSessionIds: args.ownSessionIds } : {}),
-    ...(writeInTransaction
-      ? {
-          alsoInTransaction: (tx, inner) =>
-            writeInTransaction(tx, outcomeOf(inner)),
-        }
-      : {}),
+    alsoInTransaction: async (tx, inner) => {
+      const owed: Array<{ entityId: string; owed: OwedEvent }> = [];
+      for (const entityId of undoneRecord(inner.reverted).entityIds ?? []) {
+        owed.push({
+          entityId,
+          owed: await oweEvent(tx, {
+            subjectType: "entity",
+            action: "delete",
+            subjectId: entityId,
+            userId,
+            workspaceId: proposal.workspaceId ?? null,
+            sessionId: proposal.sessionId ?? null,
+            data: {
+              profileSlug: entityById.get(entityId)?.type ?? undefined,
+              ...reason,
+            },
+            delivery: "full",
+          }),
+        });
+      }
+      await writeInTransaction?.(tx, outcomeOf(inner));
+      owedDeletes = owed;
+    },
     database,
   });
+
+  // Committed: each fact's one `events` row is the audit row under its owed
+  // id (the delivery adopts it), its payload as before; then delivered. A
+  // throw before the delivery leaves it owed: the outbox sweeper delivers it.
+  for (const { entityId, owed } of owedDeletes) {
+    await auditLog({
+      subjectType: "entity",
+      action: "delete",
+      phase: "completed",
+      subjectId: entityId,
+      userId,
+      workspaceId: proposal.workspaceId,
+      sessionId: proposal.sessionId,
+      data: reason,
+      id: owed.id,
+      timestamp: owed.at,
+    });
+    await dispatchOwed(owed);
+  }
 
   const outcome = outcomeOf(result);
   if (args.pass) {
@@ -507,21 +552,8 @@ function emitRevertEvents(args: {
     sessionId: proposal.sessionId,
   };
   const reason = { reason: "proposal.revert", proposalId: proposal.id };
-  const entityById = new Map(args.entityRows.map((e) => [e.id, e]));
-
-  for (const entityId of undone.entityIds ?? []) {
-    void recordDomainMutation({
-      ...base,
-      subjectType: "entity",
-      action: "delete",
-      subjectId: entityId,
-      data: {
-        profileSlug: entityById.get(entityId)?.type ?? undefined,
-        ...reason,
-      },
-      logData: reason,
-    });
-  }
+  // The retired records' `entity.delete` facts are owed in the undo's
+  // transaction (`revertProposalCreations`), not emitted here.
 
   for (const row of args.relationRows) {
     if (!(undone.relationIds ?? []).includes(row.id)) continue;

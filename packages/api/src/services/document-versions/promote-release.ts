@@ -44,6 +44,7 @@ import {
   getWorkspaceMembership,
   isYjsStateText,
 } from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { loadEditableDocument } from "../../utils/document-edit-access.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
@@ -121,7 +122,14 @@ async function releaseRefusal(
   );
 }
 
-function normalizeLabel(label: string | null | undefined): string | null {
+/**
+ * A release label as it is kept: trimmed, blank = none, at most
+ * {@link RELEASE_LABEL_MAX} characters (BAD_REQUEST beyond). Shared with the
+ * agent's release proposal door, so a label it files is one this core keeps.
+ */
+export function normalizeReleaseLabel(
+  label: string | null | undefined
+): string | null {
   const trimmed = (label ?? "").trim();
   if (!trimmed) return null;
   if (trimmed.length > RELEASE_LABEL_MAX) {
@@ -143,12 +151,23 @@ export async function promoteDocumentVersion(
   if (input.agentUserId || getActingAgentUserId()) {
     throw new DocumentReleaseError("FORBIDDEN", AGENT_RELEASE_REFUSAL);
   }
-  const label = normalizeLabel(input.label);
+  const label = normalizeReleaseLabel(input.label);
   const doc = await loadEditableDocument(input.userId, input.documentId);
   const refusal = await releaseRefusal(input.userId, doc);
   if (refusal) throw new DocumentReleaseError("FORBIDDEN", refusal);
 
-  const result = await db.transaction(async (tx) => {
+  // The fan-out origin, read before the write (a release through a sync
+  // import's proposal is `sync`, as `recordDomainMutation` resolved it).
+  const origin = input.proposalId
+    ? await (
+        await import("../../utils/domain-mutation.js")
+      ).resolveFanOutOrigin({
+        proposalId: input.proposalId,
+        subjectType: "document",
+      })
+    : undefined;
+
+  const { changed: result, owed } = await db.transaction(async (tx) => {
     // Serialize every promote of this document (the numbering below).
     const [locked] = await tx
       .select({
@@ -272,7 +291,7 @@ export async function promoteDocumentVersion(
         .where(eq(documents.id, input.documentId));
     }
 
-    return {
+    const changed = {
       documentId: input.documentId,
       versionId: row.id,
       ...release,
@@ -280,16 +299,44 @@ export async function promoteDocumentVersion(
       newRelease,
       pointerMoved,
     };
+    // THE FACT (durable events E-gamma): owed in the release's own
+    // transaction, so the release and `document.release.completed` commit
+    // together or not at all (before, it followed the commit). Only a change
+    // owes one: the same release again is a no-op.
+    const owed =
+      newRelease || pointerMoved
+        ? await oweEvent(tx, {
+            subjectType: "document",
+            action: "release",
+            subjectId: input.documentId,
+            userId: input.userId,
+            workspaceId: doc.workspaceId ?? null,
+            ...(origin ? { origin } : {}),
+            data: {
+              id: input.documentId,
+              title: doc.title,
+              versionId: changed.versionId,
+              releaseNumber: changed.releaseNumber,
+              label: changed.label,
+              releasedBy: changed.releasedBy,
+              newRelease,
+            },
+            delivery: "full",
+          })
+        : null;
+    return { changed, owed };
   });
 
-  if (result.newRelease || result.pointerMoved) {
-    // Loaded here: the log helper pulls in `@synap/jobs`; only a committed
-    // change pays for it (as the link door does).
-    const { recordDomainMutation } =
-      await import("../../utils/domain-mutation.js");
-    await recordDomainMutation({
+  if (owed) {
+    // The fact's one `events` row: the audit row under the owed id (the
+    // delivery adopts it), with the proposal only it carries. Loaded here:
+    // the log helper pulls in `@synap/jobs`; only a committed change pays
+    // for it (as the link door does).
+    const { auditLog } = await import("../../utils/audit-log.js");
+    await auditLog({
       subjectType: "document",
       action: "release",
+      phase: "completed",
       subjectId: result.documentId,
       userId: input.userId,
       workspaceId: doc.workspaceId,
@@ -303,7 +350,11 @@ export async function promoteDocumentVersion(
         releasedBy: result.releasedBy,
         newRelease: result.newRelease,
       },
+      id: owed.id,
+      timestamp: owed.at,
     });
+    // A throw before this line leaves it owed: the outbox sweeper delivers it.
+    await dispatchOwed(owed);
   }
   return result;
 }

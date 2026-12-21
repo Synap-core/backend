@@ -6,6 +6,7 @@ import { Alert, Button, CardBody, Spinner } from "@heroui/react";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { trpc } from "../../../lib/trpc";
+import { signInHref } from "../../../lib/sign-in-href";
 
 /**
  * Pod-owned continuation of an application handoff. The proxy guarantees a
@@ -91,9 +92,7 @@ function NewConnectionRequestContent() {
     },
     onError: (error) => {
       if (error.data?.code === "UNAUTHORIZED" && returnPath) {
-        window.location.assign(
-          `/login?return=${encodeURIComponent(returnPath)}`
-        );
+        window.location.assign(signInHref(returnPath));
         return;
       }
       setError(redeemErrorMessage(error));

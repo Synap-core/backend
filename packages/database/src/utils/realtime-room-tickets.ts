@@ -28,6 +28,13 @@
  * own `user:<id>`), then the ticket sweep holds the socket to that session
  * like a session room ticket's. A room ticket never claims as presence, nor a
  * presence ticket as a room: each read filters on its kind.
+ *
+ * 0552 (the room package, plan 958051ce): a pod APP's presence ticket is the
+ * same `presence` row held by the connection's key (`apiKeyId`, as a room
+ * ticket's) and naming ONE channel (`channelId`); no Kratos session. Its
+ * claim answers the key, the key's own user and binding, and the channel, so
+ * the `/presence` gate judges the room as the key (its grant) and admits that
+ * one channel's room only.
  */
 import { createHash, randomBytes } from "crypto";
 import { and, eq, gt, inArray, isNull, lt } from "drizzle-orm";
@@ -208,21 +215,44 @@ export async function claimRoomTicket(
 }
 
 /**
- * Make a PRESENCE ticket (0488) for a signed-in Kratos session: its person's
- * own `/presence` room, read only, 60 s, single use. Expired rows are cleared
- * on the way, as `mintRoomTicket` does.
+ * Who holds a presence ticket: a signed-in Kratos session (0488, pod admin:
+ * its person's own room), or a pod app's connection key naming ONE channel
+ * (0552: that channel's room only). Exactly one.
+ */
+export type PresenceTicketHolder =
+  | {
+      /** The Kratos session asking: the socket is bound to it. */
+      session: { id: string; expiresAt: Date | null };
+      apiKeyId?: undefined;
+      channelId?: undefined;
+    }
+  | {
+      /** The connection's key asking: the socket lives no longer than it. */
+      apiKeyId: string;
+      /** The one channel whose room the socket hears. */
+      channelId: string;
+      session?: undefined;
+    };
+
+/**
+ * Make a PRESENCE ticket: for a signed-in Kratos session, its person's own
+ * `/presence` room (0488); for a pod app's connection key, ONE channel's room
+ * (0552). Read only, 60 s, single use. Expired rows are cleared on the way, as
+ * `mintRoomTicket` does.
  */
 export async function mintPresenceTicket(
   db: Executor,
   input: {
     userId: string;
-    /** The Kratos session asking: the socket is bound to it. */
-    session: { id: string; expiresAt: Date | null };
     now?: Date;
-  }
+  } & PresenceTicketHolder
 ): Promise<{ ticket: string; expiresAt: Date }> {
-  if (!input.userId || !input.session?.id) {
-    throw new Error("A presence ticket is held by a signed-in session.");
+  const bySession = !!input.session?.id && !input.apiKeyId && !input.channelId;
+  const byKey = !input.session && !!input.apiKeyId && !!input.channelId;
+  if (!input.userId || bySession === byKey) {
+    throw new Error(
+      "A presence ticket is held by a signed-in session, or by a connection key for one channel."
+    );
   }
   const now = input.now ?? new Date();
   const ticket = `${PRESENCE_TICKET_PREFIX}${randomBytes(32).toString("base64url")}`;
@@ -236,16 +266,17 @@ export async function mintPresenceTicket(
     userId: input.userId,
     documentId: null,
     access: "read",
-    apiKeyId: null,
+    apiKeyId: input.apiKeyId ?? null,
     forCell: null,
-    kratosSessionId: input.session.id,
-    sessionExpiresAt: input.session.expiresAt ?? null,
+    kratosSessionId: input.session?.id ?? null,
+    sessionExpiresAt: input.session?.expiresAt ?? null,
+    channelId: input.channelId ?? null,
     expiresAt,
   });
   return { ticket, expiresAt };
 }
 
-/** What a claimed presence ticket admits: one person, bound to one session. */
+/** What a claimed SESSION presence ticket admits: one person, one session. */
 export interface ClaimedPresenceTicket {
   userId: string;
   kratosSessionId: string;
@@ -254,14 +285,32 @@ export interface ClaimedPresenceTicket {
 }
 
 /**
+ * What a claimed APP presence ticket admits (0552): one person, through one
+ * connection key, in one channel's room. The key's own user and the space it
+ * is bound to ride along, so the gate judges the room as the key.
+ */
+export interface ClaimedAppPresenceTicket {
+  userId: string;
+  apiKeyId: string;
+  channelId: string;
+  /** The key's own user (`api_keys.user_id`). */
+  keyUserId: string;
+  /** The space the key is bound to; null = not bound. */
+  keyWorkspaceId: string | null;
+}
+
+/**
  * The `/presence` gate's claim: once, before it expires, a presence ticket
  * only. null = refused (unknown, expired, already claimed, a room ticket).
+ * A session's ticket answers its session; a pod app's (0552) its key and
+ * channel, with the key's own user and binding (a key no longer on record:
+ * refused).
  */
 export async function claimPresenceTicket(
   db: Executor,
   raw: string,
   now: Date = new Date()
-): Promise<ClaimedPresenceTicket | null> {
+): Promise<ClaimedPresenceTicket | ClaimedAppPresenceTicket | null> {
   if (!isPresenceTicket(raw)) return null;
   const [row] = (await db
     .update(realtimeRoomTickets)
@@ -278,8 +327,37 @@ export async function claimPresenceTicket(
       userId: realtimeRoomTickets.userId,
       kratosSessionId: realtimeRoomTickets.kratosSessionId,
       sessionExpiresAt: realtimeRoomTickets.sessionExpiresAt,
-    })) as ClaimedPresenceTicket[];
-  return row && row.kratosSessionId ? row : null;
+      apiKeyId: realtimeRoomTickets.apiKeyId,
+      channelId: realtimeRoomTickets.channelId,
+    })) as Array<{
+    userId: string;
+    kratosSessionId: string | null;
+    sessionExpiresAt: Date | null;
+    apiKeyId: string | null;
+    channelId: string | null;
+  }>;
+  if (!row) return null;
+  if (row.kratosSessionId) {
+    return {
+      userId: row.userId,
+      kratosSessionId: row.kratosSessionId,
+      sessionExpiresAt: row.sessionExpiresAt,
+    };
+  }
+  if (!row.apiKeyId || !row.channelId) return null;
+  const [key] = (await db
+    .select({ userId: apiKeys.userId, workspaceId: apiKeys.workspaceId })
+    .from(apiKeys)
+    .where(eq(apiKeys.id, row.apiKeyId))
+    .limit(1)) as Array<{ userId: string; workspaceId: string | null }>;
+  if (!key) return null;
+  return {
+    userId: row.userId,
+    apiKeyId: row.apiKeyId,
+    channelId: row.channelId,
+    keyUserId: key.userId,
+    keyWorkspaceId: key.workspaceId ?? null,
+  };
 }
 
 interface KeyRow {

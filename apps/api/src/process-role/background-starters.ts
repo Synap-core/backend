@@ -440,6 +440,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
       api.registerSessionUnblockReactor();
+      // The owed run end and close of a session: its lead is woken when a
+      // lane's run ends blocked or failed or the lane ends, and a run that
+      // ended blocked on its person waits for the answer to wake it, each
+      // through a `wake_session` Wait (plan "One wake door", D1a, D4a).
+      api.registerSessionWakeReactor();
       // (A child run working a step of another run settles that step on its
       // own Wait now, `settle_stage_child`, registered with the Waits'
       // effects below: W5a.)
@@ -472,6 +477,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A proposal's move that leaves an import run with every proposal
       // declined closes that run at once (`import-run-declined-reactor.ts`).
       api.registerImportRunDeclinedReactor();
+      // An observation (`dev.*`, `ci.*`) owed by its door: its automation
+      // trigger (rate-limited) and the pod's own sweep of what it acts on.
+      // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
+      api.registerObservationReactors();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its
@@ -552,6 +561,26 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           "Failed to start pg-boss (non-fatal, side-effects will be unavailable)"
         );
       }
+    },
+  },
+  {
+    key: "outbox-owed-listener",
+    runsIn: ["all", "worker"],
+    phase: "listening",
+    detached: true,
+    why: "delivers an owed fact right after its commit (migration 0552 NOTIFY) instead of at the sweeper; its reactors register in this phase",
+    async start({ localMode, log }) {
+      if (localMode) return;
+      // Pollers-vs-push plan step 5: the ONE dispatcher of owed facts, on the
+      // background side (the sweeper's own). The claim keeps it exactly-once
+      // beside an inline dispatch and the sweeper, which stays the safety net.
+      const { startOutboxOwedListener } = await import("@synap/events");
+      startOutboxOwedListener().catch((err) => {
+        log.error(
+          { err },
+          "Outbox owed listener failed to start (non-fatal, the sweeper delivers)"
+        );
+      });
     },
   },
   {
@@ -900,6 +929,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // its reason. A blocker that ended without delivering keeps holding
         // until the dependent re-plans. Unfilled, the Wait stays waiting.
         registerWaitEffect("release_link", api.releaseLinkWaitEffect);
+        // THE wake door as a Wait's effect (plan "One wake door"): a Wait
+        // whose `then` is `wake_session` (a hold's `wake`, bound with the
+        // pause) wakes the session's holder through `wakeSessionHolder`,
+        // outside a transaction under the Wait's claim, so a crash after the
+        // resume no longer loses it. Unfilled, the Wait stays waiting.
+        registerWaitEffect("wake_session", api.wakeSessionWaitEffect);
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the

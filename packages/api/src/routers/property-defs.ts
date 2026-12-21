@@ -28,7 +28,8 @@ import {
   setLifecycleInitialStatus,
   LifecycleDefChangeError,
   TEMPORAL_ROLES,
-  declareTemporalRole,
+  PROPERTY_ROLES,
+  declarePropertyRole,
   type DeclareTemporalRoleResult,
 } from "@synap/database";
 import { entityPropertyIndex } from "@synap/database/schema";
@@ -345,10 +346,34 @@ export const propertyDefsRouter = router({
             role: z.enum(TEMPORAL_ROLES).nullable(),
           })
           .optional(),
+        /**
+         * Say what this field MEANS for `profileId` (founder decision D1):
+         * any property role (`utils/property-role.ts`), `null` clears the
+         * field's role. A date role is the same declaration as
+         * `temporalRole` (its reindex included); `status` is refused (the
+         * kind's lifecycle has its own door). Stored on the kind's link,
+         * decided by the KIND's schema owner, like `temporalRole`. Give one
+         * of the two, never both.
+         */
+        role: z
+          .object({
+            profileId: z.string().uuid(),
+            role: z.enum(PROPERTY_ROLES).nullable(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
+      if (input.temporalRole && input.role) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Give `role` or `temporalRole`, not both: `role` covers the date roles too.",
+        });
+      }
+      // ONE role declaration, whichever spelling carried it.
+      const roleDecl = input.role ?? input.temporalRole;
       const propertyDefRepo = new PropertyDefRepository(db);
 
       // Check if property definition exists
@@ -369,14 +394,14 @@ export const propertyDefsRouter = router({
         input.constraints !== undefined ||
         input.uiHints !== undefined ||
         input.initialStatus !== undefined;
-      if (input.temporalRole) {
+      if (roleDecl) {
         const roleProfile = await new ProfileRepository(db).getById(
-          input.temporalRole.profileId
+          roleDecl.profileId
         );
         if (!roleProfile) {
           throw new TRPCError({
             code: "NOT_FOUND",
-            message: `Profile not found: ${input.temporalRole.profileId}`,
+            message: `Profile not found: ${roleDecl.profileId}`,
           });
         }
         await assertProfileSchemaWrite(db, ctx.userId, roleProfile, {
@@ -393,7 +418,7 @@ export const propertyDefsRouter = router({
       //                                    kind's base def ⇒ pod admin);
       //   • global def (no profile)      → pod admin.
       // The owner derivation is shared with the governed retirement below.
-      if (changesDef || !input.temporalRole) {
+      if (changesDef || !roleDecl) {
         await assertProfileSchemaWrite(
           db,
           ctx.userId,
@@ -472,29 +497,35 @@ export const propertyDefsRouter = router({
       // After the def write, so a field renamed in this same call is found by
       // its new slug. The door refuses a field the kind does not link, a
       // non-date field, or a role an ancestor gives another field.
-      let temporalRole: DeclareTemporalRoleResult | undefined;
-      if (input.temporalRole) {
-        temporalRole = await declareTemporalRole(db, {
-          profileId: input.temporalRole.profileId,
+      // Both spellings go through the ONE role door, which hands a date
+      // role to `declareTemporalRole` unchanged.
+      let roleResult: DeclareTemporalRoleResult | undefined;
+      if (roleDecl) {
+        roleResult = await declarePropertyRole(db, {
+          profileId: roleDecl.profileId,
           propertySlug: updated.slug,
-          role: input.temporalRole.role,
+          role: roleDecl.role,
         });
-        if (temporalRole.status === "refused") {
+        if (roleResult.status === "refused") {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: `Temporal role refused: ${temporalRole.reason}`,
+            message: input.role
+              ? `Role refused: ${roleResult.reason}`
+              : `Temporal role refused: ${roleResult.reason}`,
           });
         }
       }
 
       logger.info(
-        { propertyDefId: updated.id, userId: ctx.userId, temporalRole },
+        { propertyDefId: updated.id, userId: ctx.userId, role: roleResult },
         "Property definition updated"
       );
 
       return {
         propertyDef: updated,
-        ...(temporalRole ? { temporalRole } : {}),
+        // The receipt under the spelling the caller used.
+        ...(roleResult && input.role ? { role: roleResult } : {}),
+        ...(roleResult && !input.role ? { temporalRole: roleResult } : {}),
       };
     }),
 

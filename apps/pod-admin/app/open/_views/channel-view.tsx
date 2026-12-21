@@ -46,6 +46,7 @@ import { kindIcon } from "../../_lib/object/kind-icon";
 import { openIn } from "../../../lib/open-in";
 import { openT } from "../copy";
 import { linkedObjectChip } from "./channel-model";
+import { useRoomArrivesBeside } from "../../_lib/beside/room-arrival";
 
 export function ChannelView({
   id,
@@ -59,6 +60,9 @@ export function ChannelView({
     { retry: false }
   );
   useReauthOnUnauthorized(channel.error);
+  // The room's full page is the side panel's Full screen, or nothing: any
+  // other arrival goes back beside the page it came from.
+  useRoomArrivesBeside(id, frame === OPEN_FRAME);
   // Where the room cell comes from: read with the channel (one cached read,
   // the room draws from the same), so a page cell is known before drawing.
   const room = useRoomPlacement();

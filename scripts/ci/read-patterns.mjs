@@ -402,7 +402,17 @@ const EVENTS_FROM_RE = (evPlaceholders) =>
     "gi"
   );
 
-/** Whether SQL text bounds `alias`'s timestamp by a constant (a parameter, now(), a literal). */
+/**
+ * A bound read from the clock (`now()`, `current_timestamp`, …) is no constant
+ * to the planner: TimescaleDB plans EVERY chunk and drops them only when the
+ * query starts (founder's pod, 19 Dec 2026: one subject's transition probe
+ * planned in 176 ms with `now() - interval`, in 1.2 ms with the same instant
+ * bound as a parameter; "Chunks excluded during startup: 51").
+ */
+const CLOCK_OPERAND =
+  /^\s*\(?\s*(?:now\s*\(|current_timestamp\b|current_date\b|localtimestamp\b|statement_timestamp\s*\(|transaction_timestamp\s*\(|clock_timestamp\s*\()/i;
+
+/** Whether SQL text bounds `alias`'s timestamp by a constant (a parameter or a literal; never the clock). */
 function sqlTextBounded(text, alias, evSpellings, imported) {
   const prefix = [
     String.raw`\b${esc(alias)}\.`,
@@ -417,6 +427,7 @@ function sqlTextBounded(text, alias, evSpellings, imported) {
     const operand = text.slice(m.index + m[0].length);
     // A correlated bound (another row's column) does not exclude chunks at plan time.
     if (columnOperandAtStart(operand, imported)) continue;
+    if (CLOCK_OPERAND.test(operand)) continue;
     return true;
   }
   const rev = new RegExp(
@@ -473,7 +484,7 @@ export function findReadPatternSites(fileName, text) {
       );
       if (a.test(argText) || b.test(argText) || c.test(argText)) return true;
     }
-    return /(?<![\w."])"?timestamp"?\s*(?:>=|>|BETWEEN\b)\s*(?:\$\{|\$\d|now\(|'|current_)/i.test(
+    return /(?<![\w."])"?timestamp"?\s*(?:>=|>|BETWEEN\b)\s*(?:\$\{|\$\d|')/i.test(
       argText
     );
   };

@@ -114,6 +114,21 @@ function field(key: string, value: RecordValue | null): RecordField[] {
   ];
 }
 
+/**
+ * The door of each update card, by its ref: the row it rewrites (its object
+ * kind and id) and, for a record, its own kind, for "Open note".
+ */
+export function updateDoorsOf(
+  graph: ProposalReviewGraph | undefined
+): Map<string, { kind: string; id: string; objectKind: string | null }> {
+  return new Map(
+    (graph?.updates ?? []).map((u) => [
+      u.ref,
+      { kind: u.kind, id: u.targetId, objectKind: u.profileSlug ?? null },
+    ])
+  );
+}
+
 /** A list of words (a record's tags) as tags, never as a JSON array. */
 function listValue(value: unknown): RecordValue | null {
   return Array.isArray(value) && value.every((v) => typeof v === "string")
@@ -542,17 +557,21 @@ const DRAWERS = {
             : (listValue(whole) ??
               text(f.truncated ? `${f.value}…` : f.value)));
         if (!value) return [];
+        // Read and empty: said empty (`null`), never left unsaid.
         const before =
-          rewrite || f.before === undefined
+          rewrite || (f.before === undefined && !f.beforeEmpty)
             ? undefined
-            : (listValue(parsed(f.before)) ??
-              text(f.beforeTruncated ? `${f.before}…` : f.before));
+            : f.before === undefined
+              ? null
+              : (listValue(parsed(f.before)) ??
+                text(f.beforeTruncated ? `${f.before}…` : f.before) ??
+                null);
         const base = field(f.key, value)[0]!;
         return [
           {
             ...base,
             op: "change" as const,
-            before: before ?? undefined,
+            before,
             wide: base.wide || before !== undefined,
           },
         ];
@@ -568,16 +587,10 @@ const DRAWERS = {
           objectKind: kind,
           objectName: u.targetName,
         }),
-        [
-          ...field("target", {
-            kind: "ref",
-            objectKind: kind,
-            id: u.targetId,
-            name: u.targetName ?? resolveObjectNoun(kind),
-          }),
-          ...field("canReach", reach(u.reach)),
-          ...fields,
-        ],
+        // The row it rewrites is named by the heading and opened by the
+        // card's door (`updateDoorsOf`), never a "Target" row marked as
+        // added (S3 walk, proposal d9eade6c).
+        [...field("canReach", reach(u.reach)), ...fields],
         "update"
       );
     }),
