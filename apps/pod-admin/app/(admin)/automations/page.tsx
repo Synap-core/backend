@@ -514,14 +514,23 @@ function RulesInner() {
                 label: (rule) => nameOf(rule),
                 sub: (rule) => {
                   const mark = startMark(ts, rule.startsProcess);
+                  const markHref = mark
+                    ? objectPage("playbook", mark.processId)
+                    : null;
                   return (
                     <span className="text-[12px] text-foreground/65">
                       {view(rule).origin}
-                      {mark && (
+                      {mark && !markHref && (
+                        <>
+                          {" · "}
+                          {mark.label}
+                        </>
+                      )}
+                      {mark && markHref && (
                         <>
                           {" · "}
                           <Link
-                            href={objectPage("playbook", mark.processId)}
+                            href={markHref}
                             data-starts-process=""
                             onClick={(e) => e.stopPropagation()}
                             className="font-medium text-primary underline-offset-4 hover:underline"

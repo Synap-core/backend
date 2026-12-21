@@ -11,6 +11,8 @@
  * breadcrumb call the same `startDisplayName`.
  */
 import { ruleWhenWords } from "@synap-core/types/automations";
+import type { TFunction } from "@synap-core/types/i18n";
+import type { en } from "./copy";
 
 /** `automations.listPage` rows' `startsProcess` / `automations.get`'s `compiledStartOf`. */
 export interface StartsProcess {
@@ -20,7 +22,7 @@ export interface StartsProcess {
 }
 
 /** The translator the catalogs in `copy.ts` give. */
-type Translate = (key: string, params?: Record<string, string>) => string;
+type Translate = TFunction<typeof en>;
 
 /** A start a process compiled: its name is the pod's machine text, never a person's. */
 export function isCompiledStart(
