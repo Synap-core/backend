@@ -622,6 +622,8 @@ interface ReadWindow {
   since: string | null;
   windowStart: string;
   windowEnd: string;
+  /** A re-read: every item of the window, no steady-only filter. */
+  reread?: boolean;
 }
 
 function readWindow(
@@ -632,8 +634,14 @@ function readWindow(
 ): ReadWindow {
   const now = Date.now();
   const span = run.ctx.kindConfig.windowDays * DAY_MS;
-  const windowStart = new Date(now - span).toISOString();
+  const ordinaryStart = new Date(now - span).toISOString();
+  // A re-read lists the items of the window from the date the person chose
+  // (the intake allows a day before the window: its grace for a midnight pick).
+  const reread =
+    mode === "steady" && records ? (run.state.rereadFrom ?? null) : null;
+  const windowStart = reread ?? ordinaryStart;
   return {
+    ...(reread ? { reread: true } : {}),
     mode,
     since:
       mode !== "steady"
@@ -1637,6 +1645,8 @@ async function runAuto(run: KindRun): Promise<void> {
     ...(run.handler.writesRecords && pageToken === null
       ? { recordsSince: null }
       : {}),
+    // The re-read's pages are done: ordinary steady runs follow.
+    ...(pageToken === null && run.state.rereadFrom ? { rereadFrom: null } : {}),
   });
 }
 
