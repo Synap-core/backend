@@ -52,6 +52,7 @@ import {
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import { SegmentedChoice } from "../../components/segmented-choice";
+import { useFocusRow } from "../../components/use-focus-row";
 import { StatusPill } from "../../components/status-pill";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { ServiceMark } from "../../../_lib/object/service-mark";
@@ -156,6 +157,8 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   const loading =
     mine.isLoading || (whose === "everyone" && isAdmin && all.isLoading);
   const ready = !failed && !loading;
+  // `?focus=<connectionId>` (from ⌘K or a rule that names a connection): its card is scrolled to and ringed.
+  useFocusRow({ ready, attribute: "data-source-card" });
   const attention = cards.filter(needsYou).length;
   const moving = cards.filter((c) => c.state === "needs_moving").length;
   const retry = () => {
