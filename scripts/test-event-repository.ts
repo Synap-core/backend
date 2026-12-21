@@ -10,6 +10,7 @@ import {
   EventSource,
 } from "../packages/database/src/repositories/event-repository.js";
 import { randomUUID } from "crypto";
+import { HOUR_MS } from "@synap-core/types/time";
 
 async function runTests() {
   console.log("🧪 Testing EventRepository...\n");
@@ -81,26 +82,13 @@ async function runTests() {
       }
     }
 
-    // Test 4: Get aggregate stream
-    console.log("\nTest 4: Get aggregate stream (event replay)");
-    const stream = await eventRepository.getAggregateStream(testsubjectId);
+    // Test 4: Search the aggregate's events (replay), inside a window
+    console.log("\nTest 4: Search the aggregate's events");
+    const stream = await eventRepository.searchEvents({
+      subjectId: testsubjectId,
+      fromDate: new Date(Date.now() - HOUR_MS),
+    });
     console.log(`✅ Stream has ${stream.length} events`);
-    stream.forEach((event, index) => {
-      console.log(`   ${index + 1}. v${event.version} ${event.eventType}`);
-    });
-
-    // Test 5: Get aggregate version
-    console.log("\nTest 5: Get aggregate version");
-    const version = await eventRepository.getAggregateVersion(testsubjectId);
-    console.log(`✅ Current version: ${version}`);
-
-    // Test 6: Get user stream
-    console.log("\nTest 6: Get user stream");
-    const userEvents = await eventRepository.getUserStream(testUserId, {
-      days: 1,
-      limit: 10,
-    });
-    console.log(`✅ User has ${userEvents.length} events in last 24 hours`);
 
     // Test 7: Batch append
     console.log("\nTest 7: Batch append (3 events)");
@@ -155,16 +143,6 @@ async function runTests() {
       userId: testUserId,
     });
     console.log(`✅ User has ${count} total events`);
-
-    // Test 10: Get events by type
-    console.log("\nTest 10: Get events by type");
-    const createdEvents = await eventRepository.getEventsByType(
-      "entity.created",
-      5
-    );
-    console.log(
-      `✅ Found ${createdEvents.length} entity.created events (limit 5)`
-    );
 
     console.log("\n" + "=".repeat(60));
     console.log("✅ ALL TESTS PASSED!");

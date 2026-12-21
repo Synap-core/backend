@@ -2424,6 +2424,12 @@ export type TimelineWire = {
 		url: string;
 	};
 	truncated: boolean;
+	/**
+	 * No fact key of the PR was found, so the read covered the last year
+	 * only: an empty list is then not "no such PR". Absent when the PR's own
+	 * first fact anchored the window.
+	 */
+	windowLimited?: boolean;
 };
 /** A part as read: the value, or that its read failed. */
 export type RequestContextPart<T> = {
