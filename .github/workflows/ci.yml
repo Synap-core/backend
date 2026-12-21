@@ -332,20 +332,13 @@ jobs:
     needs: [changes, preflight]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gate == 'true') }}
     runs-on: ubuntu-latest
-    # packages: read pulls the CI database image from GHCR (mirror-ci-images.yml).
-    permissions:
-      contents: read
-      packages: read
     timeout-minutes: 30
 
     services:
       postgres:
         image: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
-        # GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
+        # Public GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
         # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
-        credentials:
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -700,10 +693,6 @@ jobs:
     needs: [changes, preflight]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.suites == 'true') }}
     runs-on: ubuntu-latest
-    # packages: read pulls the CI database image from GHCR (mirror-ci-images.yml).
-    permissions:
-      contents: read
-      packages: read
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -713,11 +702,8 @@ jobs:
     services:
       postgres:
         image: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
-        # GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
+        # Public GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
         # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
-        credentials:
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -871,10 +857,6 @@ jobs:
     needs: [changes, preflight, full-suite-infra]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && needs.full-suite-infra.result == 'success' && needs.full-suite-infra.outputs.rerun != '' && needs.full-suite-infra.outputs.rerun != '[]' }}
     runs-on: ubuntu-latest
-    # packages: read pulls the CI database image from GHCR (mirror-ci-images.yml).
-    permissions:
-      contents: read
-      packages: read
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -884,11 +866,8 @@ jobs:
     services:
       postgres:
         image: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
-        # GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
+        # Public GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
         # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
-        credentials:
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1203,20 +1182,13 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.negctl == 'true' }}
     runs-on: ubuntu-latest
-    # packages: read pulls the CI database image from GHCR (mirror-ci-images.yml).
-    permissions:
-      contents: read
-      packages: read
     timeout-minutes: 30
 
     services:
       postgres:
         image: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
-        # GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
+        # Public GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
         # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
-        credentials:
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1280,10 +1252,6 @@ jobs:
     # summary. Main runs the e2e suite on every push.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # packages: read pulls the CI database image from GHCR (mirror-ci-images.yml).
-    permissions:
-      contents: read
-      packages: read
     timeout-minutes: 45
     env:
       RUN_WORK: ${{ needs.changes.result != 'success' || needs.changes.outputs.e2e != 'false' }}
@@ -1295,11 +1263,8 @@ jobs:
     services:
       postgres:
         image: ${{ needs.changes.outputs.hold == '' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.e2e != 'false') && 'ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f' || '' }}
-        # GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
+        # Public GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
         # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
-        credentials:
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
