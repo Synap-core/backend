@@ -233,9 +233,9 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.toolRun.heading": "{action} · {tool}",
   "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
   "proposals.reading.install.space": "Installer l’espace {name}",
-  // "release" is "version publiée" in French (founder decision).
+  // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
-    "Publier une version de «\u00a0{name}\u00a0»",
+    "Valider une version de «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":
