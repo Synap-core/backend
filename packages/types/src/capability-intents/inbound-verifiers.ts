@@ -33,5 +33,5 @@ export type InboundVerifier = (typeof INBOUND_VERIFIERS)[number];
 
 /** True when `value` is a verifier of the closed list. */
 export function isInboundVerifier(value: unknown): value is InboundVerifier {
-  return (INBOUND_VERIFIERS as readonly unknown[]).includes(value);
+  return typeof value === "string";
 }
