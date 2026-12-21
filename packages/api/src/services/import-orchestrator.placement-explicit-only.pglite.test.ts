@@ -254,22 +254,47 @@ const filedInto = async (title: string) =>
     )
   ).rows.map((r) => r.target_entity_id);
 
-describe("an import applied under a run session that has a project", () => {
-  it("files no record into the session's project", async () => {
-    const run = (await new ImportOrchestrator(ctx()).analyzeLarge({
-      source: "markdown",
-      items: [{ path: "notes/loose.md", content: "A loose note" }],
-      sourceRootId: "vault-placement",
-    })) as { proposalId?: string | null };
-    expect(run.proposalId).toBeTruthy();
+const NAMED_PROJECT = randomUUID();
+
+describe("a proposal-less import apply under a run session that has a project", () => {
+  it("files no record into the session's project; an op that names a project still files there", async () => {
+    await q(
+      `insert into projects (id, user_id, name) values ($1,$2,'Hashguard')`,
+      [NAMED_PROJECT, OWNER]
+    );
+    // No proposalId: this is the DIRECT path (`apply` with a proposalId goes
+    // through the approval door instead, covered by its own suite).
     await new ImportOrchestrator(ctx()).apply({
       source: "markdown",
-      proposalId: run.proposalId!,
+      operations: [
+        {
+          op: "create_entity",
+          ref: "n0",
+          profileSlug: "note",
+          title: "Loose apply note",
+          properties: {},
+        },
+        {
+          op: "create_entity",
+          ref: "n1",
+          profileSlug: "note",
+          title: "Named apply note",
+          projectId: NAMED_PROJECT,
+          properties: {},
+        },
+      ] as never,
+      idempotencyKey: "placement-direct-apply",
     });
-    const { rows } = await q<{ id: string }>(
-      `select id from entities where title = 'loose' and deleted_at is null`
-    );
-    expect(rows).toHaveLength(1);
-    expect(await filedInto("loose")).toEqual([]);
+    for (const t of ["Loose apply note", "Named apply note"]) {
+      const { rows } = await q(
+        `select id from entities where title = $1 and deleted_at is null`,
+        [t]
+      );
+      expect(rows).toHaveLength(1);
+    }
+    expect(await filedInto("Loose apply note")).toEqual([]);
+    expect([...new Set(await filedInto("Named apply note"))]).toEqual([
+      NAMED_PROJECT,
+    ]);
   });
 });
