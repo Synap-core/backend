@@ -7,8 +7,11 @@
  * (always trusted), the "untrusted" case fails.
  */
 import { describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
-vi.mock("@synap/database", () => ({ db: {}, eq: vi.fn() }));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, { db: {} })
+);
 vi.mock("@synap/database/schema", () => ({ oauthClients: {} }));
 vi.mock("../routers/oauth/app-client.js", () => ({ podAppTrusted: vi.fn() }));
 
