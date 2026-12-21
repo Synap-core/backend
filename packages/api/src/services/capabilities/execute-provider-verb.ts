@@ -481,12 +481,10 @@ export const expandClock = {
 
 /** A detail failure no other id would escape: it fails the whole verb call. */
 function isWaitable(
-  outcome: SingleOutcome
-): outcome is Extract<SingleOutcome, { kind: "error" }> {
+  outcome: Extract<SingleOutcome, { kind: "error" }>
+): boolean {
   return (
-    outcome.kind === "error" &&
-    (outcome.errorClass === "rate_limited" ||
-      outcome.errorClass === "transient")
+    outcome.errorClass === "rate_limited" || outcome.errorClass === "transient"
   );
 }
 
@@ -508,7 +506,11 @@ async function detailWithRetry(
     if (outcome.kind === "error" && outcome.errorClass === "rate_limited") {
       onRateLimit();
     }
-    if (!isWaitable(outcome) || attempt >= EXPAND_RETRY_WAITS_MS.length) {
+    if (
+      outcome.kind !== "error" ||
+      !isWaitable(outcome) ||
+      attempt >= EXPAND_RETRY_WAITS_MS.length
+    ) {
       return outcome;
     }
     const retryAt = (outcome.result as { retryAt?: string } | null)?.retryAt;
@@ -555,7 +557,7 @@ async function runExpand(
           const outcome = await detailWithRetry(expand.detail, id, ctx, () => {
             met.rateLimit = true;
           });
-          if (isWaitable(outcome)) {
+          if (outcome.kind === "error" && isWaitable(outcome)) {
             failed ??= outcome.result;
           } else if (
             outcome.kind === "shaped" &&
