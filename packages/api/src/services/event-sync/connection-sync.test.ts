@@ -669,12 +669,30 @@ describe("first import approved → steady run: no duplicates", () => {
     const res = await runConnectionSync({ provider: "google" });
 
     const kinds = res.connections![0]!.kinds;
-    for (const kind of ["event", "email.thread", "contact"]) {
+    for (const kind of ["event", "contact"]) {
       expect(
         kinds[kind],
         `${kind}: ${JSON.stringify(kinds[kind])}`
       ).toMatchObject({ phase: "synced", counts: { created: 0 } });
     }
+    // A thread's messages land as `mail` records on the first run that reads
+    // their bodies (the first import's review holds none): new records, not
+    // duplicates. What the approved import created (the correspondent and
+    // their company) is matched, never created again.
+    expect(
+      kinds["email.thread"],
+      `email.thread: ${JSON.stringify(kinds["email.thread"])}`
+    ).toMatchObject({
+      phase: "synced",
+      counts: {
+        created: 2,
+        byProfile: {
+          mail: { created: 2 },
+          person: { created: 0 },
+          company: { created: 0 },
+        },
+      },
+    });
     expect(h.upsert).toHaveBeenCalled();
     expect(links.get("google:ev1")).toBe("approved:event:ev1");
     expect(links.get("google:ev2")).toBe("approved:event:ev2");
