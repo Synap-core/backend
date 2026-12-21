@@ -683,6 +683,7 @@ describe("the real overlay frame", () => {
       type: FRAME_COMMAND_BAR_TYPE,
       open: false,
       context: CONTEXT,
+      dictation: "unavailable",
     });
     act(() => root!.render(draw(true, undefined, CONTEXT, "crm")));
     expect(shows().at(-1)).toEqual({
@@ -690,6 +691,7 @@ describe("the real overlay frame", () => {
       open: true,
       context: CONTEXT,
       query: "crm",
+      dictation: "unavailable",
     });
     act(() => root!.render(draw(false, undefined, CONTEXT, "crm")));
     expect(shows().at(-1)).not.toHaveProperty("query");
@@ -744,6 +746,7 @@ describe("the real overlay frame", () => {
       open: true,
       context: CONTEXT,
       pages,
+      dictation: "unavailable",
     });
     act(() => root!.render(drawPages(false)));
     expect(shows().at(-1)).not.toHaveProperty("pages");
