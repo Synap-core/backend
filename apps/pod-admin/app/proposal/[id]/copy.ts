@@ -368,9 +368,17 @@ export const en = {
   "vault.records": "{n, plural, one {# record} other {# records}}",
   "vault.projectLeftOut": "Its project is left out.",
   "vault.showAll": "Show all {n}",
+  // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.sentBack": "Your answer was sent back. This window closes.",
+  "confirmSheet.close": "You can close this window.",
+  "confirmSheet.changed": "This request changed; review it again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.sentBack":
+    "Votre réponse a été renvoyée. Cette fenêtre se ferme.",
+  "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "deferredWrites.count":
     "{n, plural, one {# écriture} many {# d’écritures} other {# écritures}}",
   "deferredWrites.showAll":
