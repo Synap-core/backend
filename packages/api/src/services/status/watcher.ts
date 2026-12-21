@@ -694,7 +694,7 @@ export function culpritSince(snapshot: RepoSnapshotFact, now: Date): Date {
  * facts), as a hold reads its dev facts: another key's forged merge cannot
  * aim a signal at a session. Keyed `<poster>\0<repo>` → PR number → fact.
  */
-async function culpritFacts(
+export async function culpritFacts(
   snapshots: ReadonlyArray<{ poster: string; fact: RepoSnapshotFact }>,
   now: Date
 ): Promise<Map<string, Map<number, CulpritFact>>> {
