@@ -39558,7 +39558,12 @@ export type DecisionFilingOutcome = {
 } | {
 	decisionId: string;
 	status: "updated";
-} | {
+}
+/**
+ * No longer produced (S10: a relayed answer files as the person). Kept on
+ * the wire type the apps typecheck against until they stop reading it.
+ */
+ | {
 	decisionId?: string;
 	proposalId: string;
 	status: "proposed";
