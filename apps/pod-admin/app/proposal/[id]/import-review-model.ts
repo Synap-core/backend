@@ -22,24 +22,29 @@ export interface ImportQualityView {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 
+const isSeverity = (v: unknown): v is "warn" | "blocker" =>
+  v === "warn" || v === "blocker";
+
 /** The import's quality as filed, or null when the proposal carries none. */
 export function readImportQuality(data: unknown): ImportQualityView | null {
   const q = isRecord(data) ? data.quality : null;
   if (!isRecord(q)) return null;
   if (typeof q.score !== "number" || typeof q.summary !== "string") return null;
   const raw = Array.isArray(q.findings) ? q.findings : [];
-  const findings = raw.flatMap((f, i) => {
-    if (!isRecord(f) || typeof f.message !== "string") return [];
-    const severity = f.severity;
-    if (severity !== "warn" && severity !== "blocker") return [];
-    return [
-      {
-        id: typeof f.id === "string" ? f.id : `finding-${i}`,
-        severity,
-        message: f.message,
-      },
-    ];
-  });
+  const findings = raw.flatMap<ImportQualityView["findings"][number]>(
+    (f, i) => {
+      if (!isRecord(f) || typeof f.message !== "string") return [];
+      const severity = f.severity;
+      if (!isSeverity(severity)) return [];
+      return [
+        {
+          id: typeof f.id === "string" ? f.id : `finding-${i}`,
+          severity,
+          message: f.message,
+        },
+      ];
+    }
+  );
   findings.sort(
     (a, b) =>
       Number(b.severity === "blocker") - Number(a.severity === "blocker")
