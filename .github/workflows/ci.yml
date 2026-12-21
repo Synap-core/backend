@@ -693,7 +693,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
-      fail-fast: false
+      # Merge queue only: a shard with a certain red (the step after the
+      # upload) fails, GitHub cancels the sibling shards at once and the judge
+      # reports red without waiting for them. PRs keep every shard's red list.
+      # Kill switch: repo variable QUEUE_FAIL_FAST=off.
+      fail-fast: ${{ github.event_name == 'merge_group' && vars.QUEUE_FAIL_FAST != 'off' }}
       matrix:
         shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4]') }}
 
@@ -802,6 +806,18 @@ jobs:
           name: ratchet-shard-${{ matrix.shard }}
           path: coverage/test-ratchet/
           retention-days: 7
+
+      # Merge queue only (kill switch: repo variable QUEUE_FAIL_FAST=off). Fails
+      # this shard when it alone proves the judge will fail (certainRed in
+      # scripts/test-ratchet-infra.mjs: a new non-timeout failure after the
+      # retry); never on a timeout or hook failure (the infra re-run may heal
+      # it), never on an error of its own (exit 0). After the upload: the judge
+      # still reads this shard's reports.
+      - name: Shard verdict (certain red only)
+        if: ${{ always() && github.event_name == 'merge_group' && vars.QUEUE_FAIL_FAST != 'off' }}
+        run: node scripts/test-ratchet-infra.mjs certain-red --report=coverage/test-ratchet --selection="$RUNNER_TEMP/selection/selection.json" --shard="$SHARD"
+        env:
+          SHARD: ${{ matrix.shard }}
 
   # INFRA-SUSPECT SHARDS (lane R, 29 Nov 2026; main run 46167404618 stayed red
   # 6.5 h on one sick runner). This job reads each shard's artifact (its

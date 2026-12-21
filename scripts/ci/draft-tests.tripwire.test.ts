@@ -27,6 +27,8 @@ import { describe, expect, it } from "vitest";
 import {
   RED_MARKER,
   RUN_TESTS_LABEL,
+  earlyHint,
+  earlyPostPayload,
   earlyReport,
   tripwireSelection,
   // @ts-expect-error — plain ESM script, no declarations
@@ -194,6 +196,46 @@ describe("3. the report: the judge's own problem list; no exit code is never gre
   });
 });
 
+describe("3b. the early post payload: files, kinds and a fix hint", () => {
+  it("hints: pglite DDL ratchet, baseline SQL, baseline lines; none otherwise", () => {
+    expect(
+      earlyHint({ file: "x/pglite-ddl-ratchet.tripwire.test.ts", kind: "test" })
+    ).toContain("schema helper");
+    expect(
+      earlyHint({
+        file: "a.test.ts",
+        kind: "test",
+        reason: "baseline SQL edit unguarded",
+      })
+    ).toContain("to_regclass");
+    expect(earlyHint({ file: "a.test.ts", kind: "fixed" })).toContain(
+      "test-ratchet-baseline.txt"
+    );
+    expect(earlyHint({ file: "a.test.ts", kind: "test", reason: "x" })).toBe(
+      ""
+    );
+  });
+
+  it("carries the verdict and each failing file with its hint", () => {
+    expect(
+      earlyPostPayload({
+        verdict: "red",
+        files: [{ file: "a.test.ts", kind: "stale", reason: "" }],
+      })
+    ).toEqual({
+      verdict: "red",
+      files: [
+        {
+          file: "a.test.ts",
+          kind: "stale",
+          reason: "",
+          hint: "remove its line from scripts/test-ratchet-baseline.txt",
+        },
+      ],
+    });
+  });
+});
+
 describe("4. the workflow can never pass for CI", () => {
   it("finds its two jobs", () => {
     expect(JOBS.map((j) => j.id)).toEqual([
@@ -271,11 +313,33 @@ describe("4. the workflow can never pass for CI", () => {
     expect(WF).not.toMatch(/: write\b/);
     expect(WF).not.toMatch(/gh (pr|issue) comment|\/comments\b|createComment/);
     const secrets = [...WF.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]);
+    // The two pod secrets are the early job's last step only (pinned below).
     expect([...new Set(secrets)].sort()).toEqual([
       "CROSS_REPO_TOKEN",
+      "SYNAP_OBS_KEY",
+      "SYNAP_POD_URL",
       "SYNAP_READER_APP_KEY",
     ]);
     expect(WF).not.toContain("github.token");
+  });
+
+  it("a red verdict is posted by ONE last, optional, non-failing step", () => {
+    const early = JOBS.find((j) => j.id === "early-tripwires")?.block ?? "";
+    const steps = early.split(/\n(?= {6}- name: )/);
+    const post = steps[steps.length - 1];
+    expect(post).toContain("continue-on-error: true");
+    expect(post).toContain(
+      "if: ${{ !cancelled() && vars.SYNAP_EARLY_TRIPWIRE_POST != 'off' }}"
+    );
+    expect(post).toContain("SYNAP_POD_URL: ${{ secrets.SYNAP_POD_URL }}");
+    expect(post).toContain("SYNAP_OBS_KEY: ${{ secrets.SYNAP_OBS_KEY }}");
+    expect(post).toContain(
+      'node scripts/pod-observation.mjs early --input="$RUNNER_TEMP/early/post.json"'
+    );
+    // The report step writes what it reads; the pod secrets reach no other step.
+    expect(early).toContain('--post-out="$RUNNER_TEMP/early/post.json"');
+    expect(early.match(/secrets\.SYNAP_(POD_URL|OBS_KEY)/g)).toHaveLength(2);
+    expect(early).not.toContain("github.token");
   });
 
   it("the early job never fails on the verdict (shadow)", () => {

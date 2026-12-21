@@ -147,6 +147,11 @@ export interface SyncFetchRequest {
    * and only then.
    */
   records?: boolean;
+  /**
+   * A re-read from a chosen date: list every item of the window, so a mapping's
+   * steady-only params (`steadyParams`, a "changed since" filter) are not added.
+   */
+  reread?: boolean;
 }
 
 export interface SyncFetchPage {
