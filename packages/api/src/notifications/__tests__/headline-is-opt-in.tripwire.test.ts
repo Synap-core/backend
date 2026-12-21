@@ -12,11 +12,7 @@
  * NOT covered: whether each listed type is a good ask (a judgement, in review).
  */
 import { describe, it, expect } from "vitest";
-import {
-  NOTIFICATION_REGISTRY,
-  needsYouRole,
-  type NotificationDef,
-} from "../registry.js";
+import { NOTIFICATION_REGISTRY, needsYouRole } from "../registry.js";
 
 const HEADLINE_TYPES = [
   "agent.task_failed",
@@ -40,7 +36,9 @@ const HEADLINE_TYPES = [
   "proposal.approval_failed",
   "proposal.created",
   "session.arm_unmatched",
+  "session.blocker_goal_ended",
   "system.capability_update_available",
+  "track.blocker_ended",
   "track.close_proposed",
   "track.commitment_asked",
   "track.commitment_countered",
@@ -54,8 +52,7 @@ const HEADLINE_TYPES = [
 /** Notices that said nothing about needs-you and so are heads-up by default. */
 const HEADS_UP_BY_DEFAULT = [
   "decision.decided_by_timeout",
-  "session.blocker_goal_ended",
-  "track.blocker_ended",
+  "handoff.to_phone",
   "track.kpi_reached",
 ];
 
@@ -86,19 +83,7 @@ describe("a headline needs-you item is opt-in per type (founder D3)", () => {
     }
   );
 
-  it("a row that omits needsYou is not a headline (the default itself)", () => {
-    const omitted: NotificationDef = {
-      type: "x.new_type",
-      category: "system",
-      label: "x",
-      icon: "bell",
-      priority: "normal",
-      titleTemplate: "x",
-      bodyTemplate: "x",
-      defaultChannels: ["in_app"],
-    };
-    expect(omitted.needsYou ?? "from_system").toBe("from_system");
-    // An unregistered type is still never silently dropped from the count.
+  it("an unregistered type is still never silently dropped from the count", () => {
     expect(needsYouRole("never.registered")).toBe("item");
   });
 });

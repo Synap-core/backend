@@ -58,12 +58,14 @@ import {
   users,
   type CurrentHold,
   type StatusSignalEpisode,
+  type SubjectMove,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import { readEvents } from "@synap/database/read-events";
 import type { SQL } from "drizzle-orm";
 import { emitSideEffects } from "@synap/events";
 import { pushStatusSignal } from "./status-realtime.js";
+import { resumedSince } from "./hold-signal-run.js";
 import { createLogger } from "@synap-core/core";
 import {
   DATE_APPROACHING_DAYS,
@@ -493,7 +495,16 @@ async function holdCandidates(now: Date): Promise<SignalCandidate[]> {
         holdReason: h.hold.reason ?? null,
       },
     }));
-  return oneNoticePerPause(candidates);
+  // Fail safe: a throw here must never drop the never-told subjects. The
+  // unfiltered candidates are claimed as before, so the worst case is a
+  // repeat notice.
+  return oneNoticePerPause(candidates).catch((err) => {
+    logger.error(
+      { err },
+      "status watcher: one-notice-per-pause could not be read - hold reviews are raised unfiltered this tick"
+    );
+    return candidates;
+  });
 }
 
 /**
@@ -539,21 +550,32 @@ async function oneNoticePerPause(
     prior.has(subjectKey(c.subjectType, c.facetId ?? c.subjectId))
   );
   if (told.length === 0) return cands;
-  const moves = await listSubjectMoves(
-    db,
-    told.map((c) => ({ subjectType: c.subjectType, subjectId: c.subjectId }))
+  // Only the moves after the earliest claim can be a resume; one bounded
+  // read per chunk, like every other `IN (...)` here.
+  const floor = Math.min(
+    ...told.map((c) =>
+      prior
+        .get(subjectKey(c.subjectType, c.facetId ?? c.subjectId))!
+        .raisedAt.getTime()
+    )
   );
+  const moves: SubjectMove[] = [];
+  for (const part of chunks(told)) {
+    for (const m of await listSubjectMoves(
+      db,
+      part.map((c) => ({
+        subjectType: c.subjectType,
+        subjectId: c.subjectId,
+      }))
+    ))
+      if (Date.parse(m.recordedAt) > floor) moves.push(m);
+  }
   return cands.map((c) => {
     const p = prior.get(subjectKey(c.subjectType, c.facetId ?? c.subjectId));
     if (!p) return c;
-    const resumed = moves.some(
-      (m) =>
-        m.subjectType === c.subjectType &&
-        m.subjectId === c.subjectId &&
-        m.category !== "paused" &&
-        Date.parse(m.recordedAt) > p.raisedAt.getTime()
-    );
-    return resumed ? c : { ...c, episodeKey: p.episodeKey };
+    return resumedSince(moves, c, p.raisedAt)
+      ? c
+      : { ...c, episodeKey: p.episodeKey };
   });
 }
 
