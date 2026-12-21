@@ -21,7 +21,12 @@ import {
   protectedProcedure,
   podAdminProcedure,
   credentialProcedure,
+  assertPodAdmin,
 } from "../trpc.js";
+import {
+  listSources,
+  SourcesInputSchema,
+} from "../services/sources/list-sources.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import {
@@ -1380,6 +1385,28 @@ export const connectorsRouter = router({
       entityCount: r.counts ? r.counts.created + r.counts.merged : 0,
     }));
   }),
+
+  /**
+   * ONE list of the connections the caller may see, over the four stores that
+   * each mean "an outside service sends data in" (broker connections, inbound
+   * webhook sources, token-URL tool webhooks, feed pollers). Each row:
+   * `{id, store, provider, name, binding, workspaceId, ownerUserId,
+   * intakes[{type, mode, state, lastArrivalAt}], state, href}`.
+   * `whose: "mine"` (default) = the caller's own; `"everyone"` = pod admin only
+   * (FORBIDDEN otherwise). A store whose read failed is named in `unavailable`:
+   * its rows are missing, not zero. Additive: the doors above are unchanged.
+   */
+  sources: protectedProcedure
+    .input(SourcesInputSchema)
+    .query(async ({ ctx, input }) => {
+      if (input.whose === "everyone") await assertPodAdmin(ctx.userId);
+      return listSources({
+        userId: ctx.userId,
+        access: AccessContext.from(ctx),
+        whose: input.whose,
+        ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      });
+    }),
 
   /**
    * "Keep syncing automatically" for one of the caller's connections

@@ -195,8 +195,9 @@ describe("member console", () => {
     "/engine",
     "/applications",
     "/devices",
-    "/sources",
     "/people",
+    "/sources/add",
+    "/sources/x/y",
     "/agents",
     "/governance",
     "/pod",
@@ -214,6 +215,13 @@ describe("member console", () => {
   it("public paths never reach the gate", () => {
     expect(routeAccess("/login")).toBe("public");
     expect(routeAccess("/api/health")).toBe("public");
+  });
+});
+
+describe("Sources is a member page: their own list, one page per source", () => {
+  it.each(["/sources", "/sources/c1"])("%s is a signed-in page", (path) => {
+    expect(isMemberConsolePath(path)).toBe(true);
+    expect(routeAccess(path)).toBe("signed-in");
   });
 });
 
