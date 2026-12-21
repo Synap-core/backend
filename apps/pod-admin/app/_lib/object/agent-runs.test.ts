@@ -8,7 +8,11 @@
  * when the pod knows why the agent cannot wake and where to fix it.
  */
 import { describe, expect, it } from "vitest";
+import { CANNOT_RUN_DOORS } from "@synap-core/types/vocabulary";
 import {
+  GITHUB_PUSH_ANCHOR,
+  cannotRunDoorHref,
+  cannotRunOf,
   handOffCandidates,
   handOffRefusalWords,
   handOverInput,
@@ -208,6 +212,63 @@ describe("sessionRunView", () => {
       });
     }
   );
+
+  // 0557: the pod refused the run its GitHub pass; the line said only
+  // "Agent not running". Rules out: the held reason dropped, a transient one
+  // shown as blocking, a door pod admin has no page for drawn as a link.
+  it("a handed session whose last run carries a HELD cannot-run code: its line and the page that clears it", () => {
+    const ended = (reasonCode: string | null) =>
+      sessionRunView(
+        ok(
+          holder({
+            waitKind: "agent_not_running",
+            runner: {
+              live: false,
+              state: "ended",
+              stateSince: "2026-12-09T10:00:00.000Z",
+              lastSeenAt: "2026-12-09T09:59:00.000Z",
+              verdict: "blocked",
+              verdictReason: "GITHUB_PUSH_NOT_GRANTED: not allowed",
+              reasonCode,
+            },
+          })
+        )
+      );
+    expect(ended("GITHUB_PUSH_NOT_GRANTED")).toMatchObject({
+      kind: "not_running",
+      label: "Agent not running",
+      cannotRun: {
+        code: "GITHUB_PUSH_NOT_GRANTED",
+        href: `/settings/review#${GITHUB_PUSH_ANCHOR}`,
+      },
+    });
+    // A held code whose door has no page here: the line, no link.
+    expect(ended("CODE_HOST_NOT_CONNECTED")).toMatchObject({
+      cannotRun: { code: "CODE_HOST_NOT_CONNECTED", href: null },
+    });
+    // Transient, unknown or none: nothing beyond "Agent not running".
+    expect(ended("GITHUB_MINT_FAILED")).toMatchObject({ cannotRun: null });
+    expect(ended("NOPE")).toMatchObject({ cannotRun: null });
+    expect(ended(null)).toMatchObject({ cannotRun: null });
+  });
+
+  it("every cannot-run door maps to a pod admin page or to none, never a guessed URL", () => {
+    expect(cannotRunDoorHref("pod-admin:settings/review#github-push")).toBe(
+      "/settings/review#github-push"
+    );
+    expect(cannotRunDoorHref("pod-admin:settings/updates")).toBe("/updates");
+    expect(cannotRunDoorHref("cp:mint-enabled")).toBeNull();
+    expect(cannotRunDoorHref("pod-admin:nowhere")).toBeNull();
+    expect(cannotRunDoorHref(null)).toBeNull();
+    for (const door of CANNOT_RUN_DOORS) {
+      const href = cannotRunDoorHref(door);
+      if (href !== null) expect(href.startsWith("/")).toBe(true);
+    }
+    expect(cannotRunOf("GITHUB_MINT_DISABLED")).toEqual({
+      code: "GITHUB_MINT_DISABLED",
+      href: null,
+    });
+  });
 
   it("no agent, or a closed session's agent with no runner: nothing to tell", () => {
     expect(sessionRunView(ok(holder({ agent: null })))).toEqual({

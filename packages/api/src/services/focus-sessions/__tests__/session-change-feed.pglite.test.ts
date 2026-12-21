@@ -301,6 +301,7 @@ beforeAll(async () => {
   await h.client!.exec(migration("0510_session_runners_fence.sql"));
   await h.client!.exec(migration("0537_session_runners_verdict_reason.sql"));
   await h.client!.exec(migration("0538_session_runners_fence_actor.sql"));
+  await h.client!.exec(migration("0557_session_runners_reason_code.sql"));
   // The event outbox as shipped (its dedupe index): a run's end owes its
   // fact there, keyed on the run.
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
@@ -1378,6 +1379,62 @@ describe("a worker's run on its runner row (0497)", () => {
     expect((await loadSessionRunners(sessionId))[0]).toMatchObject({
       verdictReason: why,
     });
+  });
+
+  it("an end whose reason starts with a HELD cannot-run code stores that code (0557); a transient or no code stores none", async () => {
+    const codeOf = async (sessionId: string) =>
+      (
+        await q<{ reason_code: string | null }>(
+          `select reason_code from session_runners where session_id = $1 and process_key = $2`,
+          [sessionId, RUN]
+        )
+      ).rows[0]?.reason_code;
+    const end = (sessionId: string, reason: string) =>
+      call(report(OWNER), {
+        state: "ended",
+        headers: {
+          "x-synap-session": sessionId,
+          "x-synap-runner": "synap-worker/1.20.0",
+          "x-synap-run-exit": "0",
+          "x-synap-run-verdict": "blocked",
+          "x-synap-run-reason": encodeURIComponent(reason),
+        },
+      });
+    // A run that died before its first call: its end report creates the row.
+    const held = await seed();
+    await end(
+      held.sessionId,
+      "GITHUB_PUSH_NOT_GRANTED: The person has not allowed agents to push."
+    );
+    expect(await codeOf(held.sessionId)).toBe("GITHUB_PUSH_NOT_GRANTED");
+    expect((await loadSessionRunners(held.sessionId))[0]).toMatchObject({
+      verdict: "blocked",
+      reasonCode: "GITHUB_PUSH_NOT_GRANTED",
+    });
+    // A row the run made while busy: the end moves it, the cpCode decides.
+    const viaCp = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: { "x-synap-session": viaCp.sessionId },
+    });
+    expect(await codeOf(viaCp.sessionId)).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    await end(
+      viaCp.sessionId,
+      "GITHUB_MINT_REFUSED, GITHUB_MINT_DISABLED: minting is off"
+    );
+    expect(await codeOf(viaCp.sessionId)).toBe("GITHUB_MINT_DISABLED");
+    // A transient code is never stored as blocking; neither are plain words.
+    const transient = await seed();
+    await end(transient.sessionId, "GITHUB_MINT_FAILED: the CP did not answer");
+    expect(await codeOf(transient.sessionId)).toBeNull();
+    expect((await loadSessionRunners(transient.sessionId))[0]).toMatchObject({
+      verdictReason: "GITHUB_MINT_FAILED: the CP did not answer",
+      reasonCode: null,
+    });
+    const words = await seed();
+    await end(words.sessionId, "a writable sandbox is needed");
+    expect(await codeOf(words.sessionId)).toBeNull();
   });
 
   it("a reason never stands without its verdict: alone it is not stored, and a new verdict brings its own", async () => {

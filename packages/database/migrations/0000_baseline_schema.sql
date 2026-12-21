@@ -6294,7 +6294,7 @@ END $$;
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
 -- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher)
 -- + 0510 (run fence: epoch, fenced at / by) + 0537 (verdict reason)
--- + 0538 (who fenced it).
+-- + 0538 (who fenced it) + 0557 (the held cannot-run reason code).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -6316,6 +6316,7 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "exit_code"          text,
   "verdict"            text,
   "verdict_reason"     text,
+  "reason_code"        text,
   "launched_by"        text,
   "run_epoch"          integer,
   "fenced_at"          timestamptz,
@@ -6333,6 +6334,8 @@ CREATE INDEX IF NOT EXISTS "idx_session_runners_client"
   ON "session_runners" ("client_key", "process_key");
 CREATE INDEX IF NOT EXISTS "idx_session_runners_process"
   ON "session_runners" ("process_key");
+CREATE INDEX IF NOT EXISTS "idx_session_runners_reason_code"
+  ON "session_runners" ("user_id") WHERE "reason_code" IS NOT NULL;
 
 -- 0352: proposal apply runs — one row per background attempt at applying a
 -- LARGE approved proposal (progress, counts, outcome). Read through its

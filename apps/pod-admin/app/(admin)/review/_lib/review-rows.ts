@@ -141,6 +141,13 @@ export function reviewSetOf(
   return { ids, ignored: unique - ids.length };
 }
 
+/** The agent nobody runs on an `agent_not_running` row, and why its run cannot run (0557). */
+export interface NotRunningAgent {
+  agentUserId: string;
+  name: string | null;
+  cannotRun?: { code: string; door: string } | null;
+}
+
 /** The fields of a needs-you signal Review reads (structural). */
 export interface ReviewSignal extends LensNeedsYouSignal {
   /** Decision class (`access` = who may act). Clusters and access requests. */
@@ -159,8 +166,11 @@ export interface ReviewSignal extends LensNeedsYouSignal {
    * then classified here, through the same function.
    */
   package?: string | null;
-  /** `agent_not_running`: the agent the session was handed to that nobody runs. */
-  notRunningAgent?: { agentUserId: string; name: string | null } | null;
+  /**
+   * `agent_not_running`: the agent the session was handed to that nobody
+   * runs, and the held cannot-run code and door its run carries (0557).
+   */
+  notRunningAgent?: NotRunningAgent | null;
 }
 
 /**
@@ -336,7 +346,7 @@ export interface ReviewRow {
    * A session handed to an agent nobody runs (`agent_not_running`): that
    * agent, so the row says why it can't start and offers its fix. Else null.
    */
-  notRunningAgent: { agentUserId: string; name: string | null } | null;
+  notRunningAgent: NotRunningAgent | null;
 }
 
 /**
