@@ -71,6 +71,7 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import type { DevTimelineEvent } from "@synap-core/types/units";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   readSessionTimelines,
   readTimeline,
@@ -666,6 +667,49 @@ describe("readTimeline on PGlite", () => {
     expect(
       events.flatMap((e) => (e.kind === "checks_finished" ? [e.checks.pr] : []))
     ).toEqual([47, 47, 47]);
+  });
+});
+
+describe("a pull request's timeline reads a 365-day window", () => {
+  const prFact = (number: number, daysAgo: number, title: string) =>
+    devFact(USER, "dev.pr_opened", -((daysAgo * DAY_MS) / 60_000), {
+      repo: BE,
+      number,
+      url: `https://github.com/${BE}/pull/${number}`,
+      sha: "a".repeat(40),
+      title,
+    });
+  const read = (number: number) =>
+    readTimeline(
+      { kind: "pull_request", ref: { repo: BE, number } },
+      { userId: USER, isHubProtocol: true }
+    ) as Promise<{
+      events: DevTimelineEvent[];
+      windowLimited?: boolean;
+    } | null>;
+
+  it("a fact 300 days old is read, one 400 days old is not, and the cut is stated", async () => {
+    await prFact(51, 300, "inside the year");
+    await prFact(51, 400, "past the year");
+    const t = await read(51);
+    expect(t!.events.map((e) => e.kind)).toEqual(["pr_opened"]);
+    expect(t!.windowLimited).toBe(true);
+  });
+
+  it("the CI half reads the same window", async () => {
+    const ci = (daysAgo: number, workflow: string) =>
+      devFact(USER, "ci.finished", -((daysAgo * DAY_MS) / 60_000), {
+        repo: BE,
+        sha: "b".repeat(40),
+        pr: 52,
+        status: "success",
+        workflow,
+      });
+    await ci(300, "inside the year");
+    await ci(400, "past the year");
+    const t = await read(52);
+    expect(t!.events.map((e) => e.kind)).toEqual(["checks_finished"]);
+    expect(t!.windowLimited).toBe(true);
   });
 });
 

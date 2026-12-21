@@ -25,7 +25,8 @@
  * which `runs.get` already returns; this record is for runs that have turns.
  */
 
-import { and, db, drizzleSql, eq, events, gte, lt } from "@synap/database";
+import { and, db, drizzleSql } from "@synap/database";
+import { readEvents, type EventsSource } from "@synap/database/read-events";
 import { readRunTurns, type RunTurnRecord } from "./run-turn-end.js";
 import { ledgerCost, type RunCost } from "./run-cost.js";
 import { RUN_TURNS_META_KEY } from "../focus-sessions/session-metadata.js";
@@ -238,40 +239,46 @@ export async function readRunSpend(input: {
   from: Date;
   until: Date | null;
 }): Promise<RunSpend> {
-  const where = and(
-    eq(events.type, AGENT_RUN_EVENT_TYPE),
-    drizzleSql`${events.data}->>'sessionId' = ${input.sessionId}`,
-    gte(events.timestamp, input.from),
-    input.until ? lt(events.timestamp, input.until) : undefined
-  );
+  // The window IS the run: `from` its start, `until` the next run's start.
+  const ofSession = (ev: EventsSource) =>
+    and(ev.where, drizzleSql`${ev.c.data}->>'sessionId' = ${input.sessionId}`);
+  const window = {
+    types: [AGENT_RUN_EVENT_TYPE],
+    since: input.from,
+    ...(input.until ? { until: input.until } : {}),
+  };
   try {
-    const [sums] = await db
-      .select({
-        turns: drizzleSql<number>`count(*)::int`,
-        costUsd: drizzleSql<string | null>`sum(${events.costUsd})`,
-        costed: drizzleSql<number>`count(${events.costUsd})::int`,
-        outputTokens: drizzleSql<string | null>`sum(${events.tokensOut})`,
-        measuredOutput: drizzleSql<number>`count(${events.tokensOut})::int`,
-      })
-      .from(events)
-      .where(where);
+    const [sums] = await readEvents(window, (ev) =>
+      db
+        .select({
+          turns: drizzleSql<number>`count(*)::int`,
+          costUsd: drizzleSql<string | null>`sum(${ev.c.costUsd})`,
+          costed: drizzleSql<number>`count(${ev.c.costUsd})::int`,
+          outputTokens: drizzleSql<string | null>`sum(${ev.c.tokensOut})`,
+          measuredOutput: drizzleSql<number>`count(${ev.c.tokensOut})::int`,
+        })
+        .from(ev.from)
+        .where(ofSession(ev))
+    );
     const turns = Number(sums?.turns ?? 0);
     if (turns === 0) return { status: "none" };
-    const rows = await db
-      .select({
-        at: events.timestamp,
-        agentType: events.agentType,
-        model: events.model,
-        tokensIn: events.tokensIn,
-        tokensOut: events.tokensOut,
-        costUsd: events.costUsd,
-        finishReason: events.finishReason,
-        toolCount: events.toolCount,
-      })
-      .from(events)
-      .where(where)
-      .orderBy(drizzleSql`${events.timestamp} desc`)
-      .limit(RUN_SPEND_TURNS_CAP);
+    const rows = await readEvents(window, (ev) =>
+      db
+        .select({
+          at: ev.c.timestamp,
+          agentType: ev.c.agentType,
+          model: ev.c.model,
+          tokensIn: ev.c.tokensIn,
+          tokensOut: ev.c.tokensOut,
+          costUsd: ev.c.costUsd,
+          finishReason: ev.c.finishReason,
+          toolCount: ev.c.toolCount,
+        })
+        .from(ev.from)
+        .where(ofSession(ev))
+        .orderBy(drizzleSql`${ev.c.timestamp} desc`)
+        .limit(RUN_SPEND_TURNS_CAP)
+    );
     const costed = Number(sums?.costed ?? 0);
     const measuredOutput = Number(sums?.measuredOutput ?? 0);
     return {

@@ -2424,6 +2424,12 @@ export type TimelineWire = {
 		url: string;
 	};
 	truncated: boolean;
+	/**
+	 * No fact key of the PR was found, so the read covered the last year
+	 * only: an empty list is then not "no such PR". Absent when the PR's own
+	 * first fact anchored the window.
+	 */
+	windowLimited?: boolean;
 };
 /** A part as read: the value, or that its read failed. */
 export type RequestContextPart<T> = {
@@ -23816,6 +23822,18 @@ export interface Context {
 	 * field would have broken all seven with ZERO typecheck signal.
 	 */
 	governanceProposalId?: string;
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * A door that materializes an IMPORT graph (the approval of a proposal
+	 * carrying `PROJECT_PLACEMENT_EXPLICIT_ONLY`, `/import/apply`) sets it so
+	 * `entities.create` resolves project placement with `explicitOnly`: a record
+	 * files into a project only when its op named one, never into the project of
+	 * `ctx.sessionId` (the import's run inherits its parent's project; a vault
+	 * import of 31 records leaked into the founder's real project, finding
+	 * 53961544). Absent everywhere else: an agent's own capture still files into
+	 * its session's project.
+	 */
+	projectPlacementExplicitOnly?: true;
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A proposal executor calling a router through `createCaller` sets it when

@@ -330,7 +330,11 @@ describe("google kinds with no declared mapping (built-in)", () => {
       handler("event").openableProfileSlugs,
     ]).toEqual([["event", "person", "company"], ["event"]]);
     expect(handler("contact").openableProfileSlugs).toEqual([]);
-    expect(handler("email.thread").profileSlugs).toEqual(["person", "company"]);
+    expect(handler("email.thread").profileSlugs).toEqual([
+      "mail",
+      "person",
+      "company",
+    ]);
   });
 });
 
