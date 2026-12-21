@@ -26,7 +26,13 @@ export const PREVIEWED_NODE_TYPES: ReadonlySet<string> = new Set([
   "claim",
 ]);
 
-/** Step types that RUN in a dry run because they write nothing. */
+/**
+ * Step types that RUN in a dry run because they write nothing. Membership
+ * also means a step that never asks, waits on or blocks a person: an
+ * automation made only of these (and stores) opens no run session
+ * (`utils/ingest-only-run.ts`). A step that can pause or wait does not belong
+ * here even if it writes nothing.
+ */
 export const READ_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
   "trigger",
   "condition",
