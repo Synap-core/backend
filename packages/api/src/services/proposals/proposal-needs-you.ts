@@ -85,11 +85,44 @@ export async function classifyPendingProposals(
 ): Promise<Map<string, NeedsYouProposalClass>> {
   const pending = rows.filter((r) => r.status === "pending");
   const out = new Map<string, NeedsYouProposalClass>();
-  for (const row of rows) {
+  // A failed approval handed back to an AI: `working`, unless that AI's
+  // session has ended (then it is the person's again: no class, in the
+  // headline). Their statuses are read in one batch, under the reader's floor.
+  const handedBack = rows.filter(
+    (r) =>
+      r.status === "approval_failed" &&
+      resolveProposalAttention({ status: r.status, data: r.data }) === "notice"
+  );
+  const handedBackSessionIds = [
+    ...new Set(
+      handedBack
+        .map((r) => r.sessionId)
+        .filter((id): id is string => !!id && isUuid(id))
+    ),
+  ];
+  const handedBackStatus = new Map<string, string>();
+  if (handedBackSessionIds.length > 0) {
+    const found = await db
+      .select({ id: focusSessions.id, status: focusSessions.status })
+      .from(focusSessions)
+      .where(
+        and(
+          inArray(focusSessions.id, handedBackSessionIds),
+          sessionReadableWhere(reader)
+        )
+      );
+    for (const s of found) handedBackStatus.set(s.id, s.status);
+  }
+  for (const row of handedBack) {
+    const sessionStatus = row.sessionId
+      ? (handedBackStatus.get(row.sessionId) ?? null)
+      : null;
     if (
-      row.status === "approval_failed" &&
-      resolveProposalAttention({ status: row.status, data: row.data }) ===
-        "notice"
+      resolveProposalAttention({
+        status: row.status,
+        data: row.data,
+        sessionStatus,
+      }) === "notice"
     ) {
       out.set(row.id, "working");
     }
