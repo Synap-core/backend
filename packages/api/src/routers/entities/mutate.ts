@@ -948,7 +948,7 @@ export const mutateProcs = {
               {
                 kind: "entity_updated",
                 entityId: input.id,
-                landedByProposalId: factProposalId ?? null,
+                landedByProposalId: null,
               },
               database
             )

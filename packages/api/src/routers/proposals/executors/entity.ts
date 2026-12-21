@@ -772,8 +772,7 @@ export function registerEntityExecutors(): void {
       // Membership + pod-wide rules: see `entityApproverCaller`.
       const entityCaller = await entityApproverCaller(
         userId,
-        proposal.workspaceId ?? null,
-        input.proposalId
+        proposal.workspaceId ?? null
       );
 
       // A governed MOVE (`entities.moveToWorkspace`) files under this same
