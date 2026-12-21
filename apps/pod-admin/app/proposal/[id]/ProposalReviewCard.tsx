@@ -174,6 +174,12 @@ import {
   type VaultStepKey,
 } from "./vault-steps-model";
 import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
+import {
+  importApproveCount,
+  importChangesOf,
+  readImportQuality,
+} from "./import-review-model";
+import { ChangedByNote, ImportQualityLine } from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
 import {
   ReleaseAsk,
@@ -1645,6 +1651,9 @@ export function ProposalReviewBody({
                           />
                         </div>
                       )}
+                      <ChangedByNote
+                        changes={importChangesOf(p.data, record.ref)}
+                      />
                       {item &&
                         (actionable && decidesHere ? (
                           <ItemTwinChoice
@@ -1769,6 +1778,32 @@ export function ProposalReviewBody({
   const blindChange =
     status === "pending" && !hasChange && !applying && inView !== "whiteboard";
 
+  /* A vault import's Approve says what it applies: "Approve 41 of 46", the
+     items not left out against all of them (the pod's dispositions). */
+  const importQuality = place === "request" ? readImportQuality(p.data) : null;
+  const importCount =
+    importQuality &&
+    status === "pending" &&
+    actionable &&
+    decidesHere &&
+    graph &&
+    records.length > 0
+      ? importApproveCount({
+          refs: records.map((r) => r.ref),
+          dispositions: (p.data as { dispositions?: unknown } | null)
+            ?.dispositions,
+          structure: vault?.structure ?? null,
+        })
+      : null;
+  const importVerbs = importCount
+    ? {
+        approve: pt("import.approveCount", {
+          ticked: importCount.ticked,
+          total: importCount.total,
+        }),
+      }
+    : null;
+
   /* THE decision bar, the story's footer, pinned by its host. */
   const footer = blindChange ? null : (
     <DecisionFooter
@@ -1806,7 +1841,7 @@ export function ProposalReviewBody({
                   setupBlock={status === "pending" ? setupBlock : null}
                   toolEdits={status === "pending" ? toolEdits : null}
                   hunks={status === "pending" ? hunks : null}
-                  verbs={releaseAsk ? releaseVerbs : null}
+                  verbs={releaseAsk ? releaseVerbs : importVerbs}
                   // On the object the page draws its own line ("Approved by
                   // you · Undo") where the bar was: no toast saying it twice.
                   quietReceipt={place === "object"}
@@ -2070,6 +2105,7 @@ export function ProposalReviewBody({
           )
         }
       >
+        {importQuality && <ImportQualityLine quality={importQuality} />}
         {vaultIndicator}
         {vault && vaultBefore ? (
           <VaultStepBody

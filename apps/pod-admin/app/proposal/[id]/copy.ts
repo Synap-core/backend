@@ -367,6 +367,11 @@ export const en = {
   "vault.lists.project": "Lists the project {project}",
   "vault.records": "{n, plural, one {# record} other {# records}}",
   "vault.projectLeftOut": "Its project is left out.",
+  // An import's review: its quality line, the count on Approve, and why a
+  // card was changed.
+  "import.quality.findings": "{n, plural, one {# finding} other {# findings}}",
+  "import.changedBy": "Why the import changed this",
+  "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
   "confirmSheet.sentBack": "Your answer was sent back. This window closes.",
@@ -709,6 +714,9 @@ export const fr: Catalog<typeof en> = {
   "vault.lists.project": "Liste le projet {project}",
   "vault.records": "{n, plural, one {# fiche} other {# fiches}}",
   "vault.projectLeftOut": "Son projet est laissé de côté.",
+  "import.quality.findings": "{n, plural, one {# constat} other {# constats}}",
+  "import.changedBy": "Pourquoi l’import a modifié cette fiche",
+  "import.approveCount": "Approuver {ticked} sur {total}",
   "vault.showAll": "Tout afficher ({n})",
 };
 

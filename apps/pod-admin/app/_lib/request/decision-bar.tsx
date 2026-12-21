@@ -102,7 +102,7 @@ export function DecisionBar({
    * The request names its own two verbs (a document release asks "Release"
    * / "Not now"): the same approve and the same Refuse, worded for it.
    */
-  verbs?: { approve: string; reject: string } | null;
+  verbs?: { approve: string; reject?: string } | null;
   /**
    * A document edit decided change by change on the document
    * (`useDocumentHunks`): Approve says "Approve all", Reject "Reject all",

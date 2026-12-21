@@ -229,6 +229,8 @@ export function buildImportGraphProposalData(input: {
    * review's Projects and Views steps.
    */
   vaultStructure?: unknown;
+  /** What the import's rules changed on a record, by op ref (`ImportChangedBy`). */
+  changedBy?: Record<string, unknown>;
   /**
    * What is filed UNTICKED (`not_confirmed`): the review ticks it with
    * `restoreItem`. Read by the approval like a reviewer's dispositions.
@@ -262,6 +264,9 @@ export function buildImportGraphProposalData(input: {
         }
       : {}),
     ...(input.vaultStructure ? { vaultStructure: input.vaultStructure } : {}),
+    ...(input.changedBy && Object.keys(input.changedBy).length > 0
+      ? { changedBy: input.changedBy }
+      : {}),
     ...(input.dispositions && Object.keys(input.dispositions).length > 0
       ? { dispositions: input.dispositions }
       : {}),

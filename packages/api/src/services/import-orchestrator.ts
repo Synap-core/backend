@@ -21,7 +21,10 @@ import {
   readProjectsForModel,
   readVaultStructureContext,
 } from "./import/vault-structure-context.js";
-import type { VaultStructure } from "@synap-core/types/imports";
+import type {
+  ImportChangedBy,
+  VaultStructure,
+} from "@synap-core/types/imports";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { createLogger } from "@synap-core/core";
 import {
@@ -1615,6 +1618,9 @@ export class ImportOrchestrator {
           homes,
           corpusMap: corpusMapSummary,
           ...(vault.structure ? { vaultStructure: vault.structure } : {}),
+          ...(stats.changedBy
+            ? { changedBy: stats.changedBy as ImportChangedBy }
+            : {}),
           ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
           ...(identities ? { identities } : {}),
           ...(reimport ? { reimport: reimport.summary } : {}),
@@ -2286,6 +2292,7 @@ export class ImportOrchestrator {
     let extractedWithoutExcerpt = 0;
     let inventedFieldsDropped = 0;
     const kindCorrected: Record<string, number> = {};
+    const changedBy: ImportChangedBy = {};
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
     // The pod's projects the model may file a note into, read once.
@@ -2383,6 +2390,9 @@ export class ImportOrchestrator {
       inventedFieldsDropped += deep.stats.inventedFieldsDropped ?? 0;
       for (const [t, n] of Object.entries(deep.stats.kindCorrected))
         kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
+      // The chunk's refs are namespaced below: its changes follow them.
+      for (const [ref, changes] of Object.entries(deep.stats.changedBy ?? {}))
+        changedBy[`c${c}_${ref}`] = changes;
       sourceDocCount += deep.stats.sourceDocCount;
       itemsProcessed += deep.stats.itemsProcessed;
       itemsFailed += deep.stats.itemsFailed;
@@ -2557,6 +2567,7 @@ export class ImportOrchestrator {
       extractedWithoutExcerpt,
       inventedFieldsDropped,
       kindCorrected,
+      changedBy,
       sourceDocCount,
       byType,
       wikilinkLinksResolved,
@@ -2768,6 +2779,9 @@ export class ImportOrchestrator {
           homes,
           corpusMap: stats.corpusMap,
           ...(vault.structure ? { vaultStructure: vault.structure } : {}),
+          ...(stats.changedBy
+            ? { changedBy: stats.changedBy as ImportChangedBy }
+            : {}),
           ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
           identities,
           ...(reimport ? { reimport: reimport.summary } : {}),
