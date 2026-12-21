@@ -51,7 +51,6 @@ export type NavIconName =
   | "SlidersHorizontal"
   | "LockKeyhole"
   | "LayoutDashboard"
-  | "Layers"
   | "Cog"
   | "BookOpen"
   | "FileText"
@@ -844,16 +843,31 @@ export const NAV_GROUPS = [
         pages: ["kinds", "entities", "documents"],
       },
       {
-        // The three pages that draw the pod's content, one section like Data
-        // and Engine (founder, 21 Dec 2026): the pod's views, its HTML pages
-        // and the building blocks. No page of its own (never a fourth hub):
-        // the row opens its first page, Views, and a member (who has Pages
-        // only) lands on Pages. Pages is a member path.
-        id: "display",
-        label: "Display",
-        icon: "Layers",
+        id: "views",
+        label: "Views",
+        icon: "LayoutDashboard",
         href: "/views",
-        pages: ["views", "pages", "buildingBlocks"],
+        landing: "views",
+        pages: [],
+      },
+      {
+        // The HTML pages of the pod: a peer of Views and Building blocks, not
+        // a part of Data (founder, 20 Dec 2026). A member's too: its page is
+        // the Documents collection with an html preset.
+        id: "pages",
+        label: "Pages",
+        icon: "Presentation",
+        href: "/pages",
+        landing: "pages",
+        pages: [],
+      },
+      {
+        id: "buildingBlocks",
+        label: "Building blocks",
+        icon: "Grid3x3",
+        href: "/building-blocks",
+        landing: "buildingBlocks",
+        pages: [],
       },
       {
         id: "engine",
