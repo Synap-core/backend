@@ -190,7 +190,10 @@ async function settleStaleReleaseAsks(
   const pending = await tx
     .select({
       id: proposals.id,
-      data: proposals.data,
+      // Only the staged-blob reference, never the whole `data` JSONB.
+      sourceFile: drizzleSql<unknown>`${proposals.data}->'sourceFile'`.as(
+        "source_file"
+      ),
       versionId: asked.as("version_id"),
     })
     .from(proposals)
@@ -248,12 +251,12 @@ async function settleStaleReleaseAsks(
   // Every terminal door reclaims a staged source blob (tripwire
   // source-blob-ownership-and-terminal-discard). A release ask stages none, so
   // this is a no-op today; it keeps the door uniform should one ever carry one.
-  const dataById = new Map(pending.map((p) => [p.id, p.data]));
+  const sourceById = new Map(pending.map((p) => [p.id, p.sourceFile]));
   for (const p of ended) {
     await discardProposalSourceBlob({
       database: db,
       userId: args.userId,
-      proposalData: dataById.get(p.id),
+      proposalData: { sourceFile: sourceById.get(p.id) },
     });
   }
   return ended.map((p) => p.id);
