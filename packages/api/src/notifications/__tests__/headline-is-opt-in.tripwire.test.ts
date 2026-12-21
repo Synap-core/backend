@@ -26,7 +26,6 @@ const HEADLINE_TYPES = [
   "decision.overdue",
   "governance.proposal_stale",
   "handoff.continue",
-  "handoff.to_phone",
   "inbox.email",
   "inbox.mention",
   "inbox.priority_item",
