@@ -9,7 +9,8 @@
  *    Allow does (the preview, the computer's limit rising included);
  *  - `allow({id, levels?, raiseComputer?})`: the key widens in place through
  *    `access.change`'s facade (no new key); a credential door with a proof of
- *    presence (`SENSITIVE_ACTIONS`);
+ *    presence (`SENSITIVE_ACTIONS`). Once allowed, the latest run its
+ *    refusals failed runs again, once per automation (`rerun-blocked.ts`);
  *  - `dismiss({id})`: "Not now".
  *
  * SESSION doors only: a key or an agent files a request through the MCP tool
@@ -25,6 +26,7 @@ import {
   getAccessRequest,
   listAccessRequests,
 } from "../services/access-requests/requests.js";
+import { rerunBlockedAutomations } from "../services/access-requests/rerun-blocked.js";
 import { viewerLocale } from "../services/access-reading.js";
 import { AreaLevelsSchema, assertSignedIn } from "./access-shared.js";
 
@@ -64,13 +66,24 @@ export const accessRequestsRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       assertSignedIn(ctx);
-      return allowAccessRequest({
+      const result = await allowAccessRequest({
         id: input.id,
         actorId: ctx.userId,
         levels: input.levels,
         raiseComputer: input.raiseComputer,
         locale: await viewerLocale(ctx.userId),
       });
+      // Allowed: the latest run its refusals failed runs again, once per
+      // automation, through the trigger door as the person who allowed it
+      // (plan aad5dabc S1). A part still waiting on an approval runs nothing.
+      if (result.status === "applied" || result.status === "already") {
+        const { automationsRouter } = await import("./automations.js");
+        await rerunBlockedAutomations({
+          requestId: input.id,
+          trigger: (t) => automationsRouter.createCaller(ctx).trigger(t),
+        });
+      }
+      return result;
     }),
 
   /** "Not now": closes it; a refusal does not re-file it for a week. */

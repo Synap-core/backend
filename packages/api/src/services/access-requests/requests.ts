@@ -39,9 +39,11 @@ import {
   accessRefusals,
   accessRequests,
   apiKeys,
+  focusSessions,
   users,
   type AccessRequestRow,
 } from "@synap/database/schema";
+import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   areaLevelsOfPermissions,
@@ -779,6 +781,14 @@ export interface OpenAccessRequestRow {
   readonly keyName: string;
   readonly holderName: string | null;
   readonly updatedAt: Date;
+  /** What it asks (grant-grammar permissions). */
+  readonly permissions: readonly string[];
+  /**
+   * What the refusal blocked: the title of the newest session one of these
+   * permissions was refused in (`access_refusals.last_session_id`); null =
+   * none on file.
+   */
+  readonly blocked: string | null;
 }
 
 /** How many open requests the needs-you read scans before it filters by decider. */
@@ -860,8 +870,73 @@ export async function listOpenAccessRequestRows(args: {
       keyName: k.keyName,
       holderName: k.holderName ?? null,
       updatedAt: r.updatedAt,
+      permissions: r.permissions,
+      blocked: null,
     });
     if (out.length >= args.limit) break;
+  }
+  if (out.length === 0) return out;
+  const blocked = await blockedWorkOf(
+    out.map((o) => ({
+      id: o.id,
+      apiKeyId: open.find((r) => r.id === o.id)!.apiKeyId,
+      permissions: o.permissions,
+    }))
+  );
+  return out.map((o) => ({ ...o, blocked: blocked.get(o.id) ?? null }));
+}
+
+/**
+ * What each request's refusals blocked, read once for all of them: the title
+ * of the newest session (a run) one of its permissions was refused in. A
+ * failed read names nothing (the card keeps its key and permissions).
+ */
+async function blockedWorkOf(
+  requests: ReadonlyArray<{
+    id: string;
+    apiKeyId: string;
+    permissions: readonly string[];
+  }>
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  try {
+    const rows = await db
+      .select({
+        apiKeyId: accessRefusals.apiKeyId,
+        permissions: accessRefusals.permissions,
+        title: focusSessions.title,
+        goal: focusSessions.goal,
+      })
+      .from(accessRefusals)
+      .innerJoin(
+        focusSessions,
+        eq(focusSessions.id, accessRefusals.lastSessionId)
+      )
+      .where(
+        inArray(accessRefusals.apiKeyId, [
+          ...new Set(requests.map((r) => r.apiKeyId)),
+        ])
+      )
+      .orderBy(desc(accessRefusals.lastSeenAt))
+      .limit(OPEN_SCAN_MAX);
+    for (const r of requests) {
+      const asked = new Set(r.permissions);
+      const hit = rows.find(
+        (x) =>
+          x.apiKeyId === r.apiKeyId && x.permissions.some((p) => asked.has(p))
+      );
+      const words = resolveSessionTitle({
+        title: hit?.title ?? null,
+        goal: hit?.goal ?? null,
+      });
+      if (hit && words) out.set(r.id, words);
+    }
+  } catch (err) {
+    console.warn(
+      `[access-request] what the refusals blocked was not read: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
   }
   return out;
 }
