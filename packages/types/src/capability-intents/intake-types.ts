@@ -59,7 +59,7 @@ export const INTAKE_TYPES = [
   {
     key: "mail",
     shape: "channel/thread",
-    landsAs: ["person", "company"],
+    landsAs: ["mail", "person", "company"],
     look: "list",
     arrival: ["pull", "push"],
   },

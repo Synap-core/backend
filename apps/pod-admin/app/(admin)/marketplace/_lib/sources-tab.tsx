@@ -82,7 +82,7 @@ export function SourcesTab() {
   return (
     <div className="flex flex-col gap-4">
       <SectionCard
-        title="Sources"
+        title="Catalogs"
         hint="Where the Catalog comes from"
         actions={
           !adding ? (

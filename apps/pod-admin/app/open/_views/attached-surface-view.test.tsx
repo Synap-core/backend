@@ -179,6 +179,37 @@ describe("AttachedSurfaceView: the surface is there", () => {
   });
 });
 
+describe("AttachedSurfaceView: a session's output document", () => {
+  const output = (relation: string) => ({
+    rows: [
+      {
+        id: S,
+        body: "document",
+        relation,
+        anchor: { kind: "entity", id: E },
+        title: "Plan",
+        openUrl: `/open/document/${S}`,
+        readOnly: false,
+        source: "outputs",
+      },
+    ],
+    unavailable: [],
+  });
+
+  it("opens a surface filed as the object's session-output", () => {
+    read.surfaces = output("session-output");
+    const html = draw();
+    expect(html).toContain("the document body");
+    expect(html).not.toContain("This surface no longer exists here");
+    expect(read.bodies[0]?.id).toBe(S);
+  });
+
+  it("still says missing for a relation that is no page of its own", () => {
+    read.surfaces = output("renders");
+    expect(draw()).toContain("This surface no longer exists here");
+  });
+});
+
 describe("AttachedSurfaceView: a project's surface (lane G2: a project is hosted)", () => {
   const P = "33333333-3333-4333-8333-333333333333";
   it("names the project by its own read, never as a bare kind", () => {

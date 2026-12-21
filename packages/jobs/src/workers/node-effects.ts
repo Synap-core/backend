@@ -1,8 +1,10 @@
 /**
  * Which flow step types write nothing: the ONE list. The dry run executes the
  * read-only ones and previews the rest; run narration stays quiet on a run whose
- * every executed step was one of them (it did nothing). A leaf module (no
- * imports) so both can read it without an import cycle.
+ * every executed step was one of them (it did nothing); ingest-only detection
+ * (`utils/ingest-only-run.ts`) lets a run with only read steps and stores skip
+ * its session. A leaf module (no imports) so all three read it without an
+ * import cycle.
  */
 
 /**
@@ -24,7 +26,13 @@ export const PREVIEWED_NODE_TYPES: ReadonlySet<string> = new Set([
   "claim",
 ]);
 
-/** Step types that RUN in a dry run because they write nothing. */
+/**
+ * Step types that RUN in a dry run because they write nothing. Membership
+ * also means a step that never asks, waits on or blocks a person: an
+ * automation made only of these (and stores) opens no run session
+ * (`utils/ingest-only-run.ts`). A step that can pause or wait does not belong
+ * here even if it writes nothing.
+ */
 export const READ_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
   "trigger",
   "condition",

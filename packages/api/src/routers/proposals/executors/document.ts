@@ -303,6 +303,9 @@ export function registerDocumentExecutors(): void {
           userId,
           agentUserId: ctx.agentUserId ?? null,
           proposalId: input.proposalId,
+          // An ask is for a NEW release: a version that became one since is
+          // out of date, never a rollback (refused, nothing moved).
+          intent: "new",
         });
       } catch (err) {
         if (err instanceof DocumentReleaseError) {

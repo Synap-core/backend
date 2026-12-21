@@ -12,6 +12,14 @@ import { useCallback } from "react";
 import { trpc } from "../../../../lib/trpc";
 
 export interface SourceConnectionFacts {
+  /** The broker's id: what a disconnect names. */
+  connectionId: string;
+  /** The caller owns it: its removal is theirs. */
+  ownedByCaller: boolean;
+  /** Its tool was removed. */
+  orphan: boolean;
+  /** Its ONE name. */
+  sourceName: string;
   capabilityId: string | null;
   capabilityName: string | null;
   workspaceId: string | null;
