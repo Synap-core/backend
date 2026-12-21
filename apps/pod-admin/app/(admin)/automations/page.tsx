@@ -91,6 +91,7 @@ import {
 import {
   AutomationRowMenu,
   MoveToSpaceSheet,
+  failureText,
   type MovingAutomation,
 } from "./_lib/move-to-space";
 
@@ -305,13 +306,19 @@ function RulesInner() {
           color: "default",
         });
       }
-      setPending(null);
-      await refresh();
     } catch (err) {
       // The pod's refusal, as it said it — writes to a rule pass only for its
       // creator or a space admin, and guessing that client-side would hide a
       // button the owner may in fact be allowed to press.
-      setActError(err instanceof Error ? err.message : "That didn’t work.");
+      setActError(failureText(err, "That didn’t work."));
+      return;
+    }
+    setPending(null);
+    // The write is done: a failed refresh is a notice, never a "failed".
+    try {
+      await refresh();
+    } catch {
+      addToast({ title: ta("list.staleList"), color: "default" });
     }
   }
 
@@ -651,6 +658,8 @@ function RulesInner() {
       <MoveToSpaceSheet
         moving={moving}
         spaces={spaces.data ?? []}
+        spacesFailed={spaces.isError}
+        onRetrySpaces={() => void spaces.refetch()}
         onClose={() => setMoving(null)}
         onMoved={refresh}
       />

@@ -1915,7 +1915,7 @@
           "name": "idempotencyKey",
           "type": "string",
           "required": false,
-          "description": "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially."
+          "description": "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first is still running or its reply was never delivered; two deliberate identical calls stay two."
         },
         { "name": "title", "type": "string", "required": true },
         {
@@ -2012,7 +2012,7 @@
             "required": ["kind", "id"]
           },
           "idempotencyKey": {
-            "description": "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially.",
+            "description": "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first is still running or its reply was never delivered; two deliberate identical calls stay two.",
             "type": "string"
           },
           "title": { "type": "string" },
@@ -2501,7 +2501,7 @@
           "name": "idempotencyKey",
           "type": "string",
           "required": false,
-          "description": "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially."
+          "description": "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first is still running or its reply was never delivered; two deliberate identical calls stay two."
         },
         {
           "name": "userId",
@@ -2552,7 +2552,7 @@
         "type": "object",
         "properties": {
           "idempotencyKey": {
-            "description": "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially.",
+            "description": "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first is still running or its reply was never delivered; two deliberate identical calls stay two.",
             "type": "string"
           },
           "userId": {
@@ -13374,7 +13374,7 @@
           "name": "idempotencyKey",
           "type": "string",
           "required": false,
-          "description": "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Plain posts also dedup on identical content automatically — EXCEPT a post that triggers the AI (triggerAI:true), which never content-dedups (two identical prompts are two real turns); pass a key there for at-most-once turn semantics."
+          "description": "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Without one, an identical post collapses only while the first is still running or its reply was never delivered; two deliberate identical posts stay two. A post that triggers the AI (triggerAI:true) never collapses on content (two identical prompts are two real turns); pass a key there for at-most-once turn semantics."
         },
         {
           "name": "channelId",
@@ -13468,7 +13468,7 @@
         "type": "object",
         "properties": {
           "idempotencyKey": {
-            "description": "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Plain posts also dedup on identical content automatically — EXCEPT a post that triggers the AI (triggerAI:true), which never content-dedups (two identical prompts are two real turns); pass a key there for at-most-once turn semantics.",
+            "description": "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Without one, an identical post collapses only while the first is still running or its reply was never delivered; two deliberate identical posts stay two. A post that triggers the AI (triggerAI:true) never collapses on content (two identical prompts are two real turns); pass a key there for at-most-once turn semantics.",
             "type": "string"
           },
           "channelId": {
