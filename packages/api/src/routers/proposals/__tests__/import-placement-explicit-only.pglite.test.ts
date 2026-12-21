@@ -197,7 +197,11 @@ async function filedInto(title: string): Promise<string[]> {
       where e.title = $1 and r.type = 'belongs_to_project'`,
     [title]
   );
-  return rows.map((r) => r.target_entity_id);
+  // DISTINCT: entities.create files the record and the approval's own stamp
+  // files it again. Production dedups on `relations_belongs_to_project_unique`
+  // (a SQL migration, not in the Drizzle schema this PGlite DDL is built from),
+  // so here the same edge lands twice. The question is WHICH projects.
+  return [...new Set(rows.map((r) => r.target_entity_id))];
 }
 
 async function pendingGraph(
