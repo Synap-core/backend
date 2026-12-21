@@ -111,6 +111,8 @@ async function applyAcceptFact(
   return {
     success: true,
     primaryId: recorded.id,
+    // The event the writer returned is no object a person opens.
+    primaryKind: null,
     effect: recorded.duplicate
       ? {
           applied: "none",

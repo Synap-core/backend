@@ -327,6 +327,9 @@ describe("0548: the event projections", () => {
     ];
     const was = await snap();
     await pg.exec(M0548);
+    // 0548's backfill re-adds the asserted snapshots; 0558's repair (which
+    // runs after it in a real upgrade) removes them again.
+    await pg.exec(M0558);
     expect(await snap()).toEqual(was);
   });
 });

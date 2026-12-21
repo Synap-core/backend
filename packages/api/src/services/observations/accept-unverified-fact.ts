@@ -38,6 +38,7 @@ import {
 import { DAY_MS } from "@synap-core/types/time";
 import { createLogger } from "@synap-core/core";
 import { randomUUID } from "node:crypto";
+import { discardProposalSourceBlob } from "../../utils/store-entity-source-blob.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import {
   createPendingProposal,
@@ -237,7 +238,16 @@ export async function retireAcceptFactProposals(input: {
           ? ne(proposals.id, input.exceptProposalId)
           : undefined
       ),
-    }).returning({ id: proposals.id });
+    }).returning({ id: proposals.id, data: proposals.data });
+    // A terminal state reclaims a staged blob (none here: a no-op), as every
+    // writer of one does.
+    for (const row of ended) {
+      await discardProposalSourceBlob({
+        database: db,
+        userId: input.userId,
+        proposalData: row.data,
+      });
+    }
     const ids = ended.map((r) => r.id);
     markProposalNotificationsActioned(ids);
     return ids;

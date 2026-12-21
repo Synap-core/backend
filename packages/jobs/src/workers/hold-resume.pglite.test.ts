@@ -535,7 +535,11 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
       });
     await snap("asserted", 1_000);
     await ci("asserted", { workflow: "devbox trust-feed", status: "failure" });
-    await ci("asserted", { workflow: "Full suite", pr: 90 });
+    await ci("asserted", {
+      workflow: "CI",
+      pr: 90,
+      requiredChecks: { verdict: "green" },
+    });
     // A level this reader does not know acts on nothing either (fails closed).
     await snap("somebody-else", 1_500);
     expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
@@ -544,7 +548,11 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
 
     await snap("keyed", 2_000);
     await ci("keyed", { workflow: "devbox trust-feed", status: "failure" });
-    await ci("keyed", { workflow: "Full suite", pr: 90 });
+    await ci("keyed", {
+      workflow: "CI",
+      pr: 90,
+      requiredChecks: { verdict: "green" },
+    });
     expect((await handleHoldResume({}, new Date())).resumed).toBe(3);
   });
 

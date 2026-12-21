@@ -66,12 +66,16 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
       // Inside the filing transaction the insert goes through it (a single
       // connection would wait on the open transaction otherwise).
       const run = tx
-        ? (sql: string, params: unknown[]) =>
+        ? async (sql: string, params: unknown[]) =>
             tx.execute(
-              (actual.drizzleSql as (...a: unknown[]) => unknown).apply(null, [
+              (
+                (await import("@synap/database")).drizzleSql as unknown as (
+                  ...a: unknown[]
+                ) => unknown
+              )(
                 Object.assign(sql.split(/\$\d+/), { raw: sql.split(/\$\d+/) }),
-                ...params,
-              ])
+                ...params
+              )
             )
         : (sql: string, params: unknown[]) => h.client!.query(sql, params);
       await run(
@@ -131,6 +135,7 @@ import {
   focusSessions,
   lifecycleTransitionOutbox,
   proposals,
+  waits,
 } from "@synap/database";
 import {
   OUTCOME_MET_REACTION_ID,
@@ -229,6 +234,7 @@ beforeAll(async () => {
   );
   await h.client!.exec(pgliteTableDdl(events as unknown as PgTable));
   await h.client!.exec(pgliteTableDdl(proposals as unknown as PgTable));
+  await h.client!.exec(pgliteTableDdl(waits as unknown as PgTable));
 }, 120_000);
 afterAll(async () => {
   await h.client?.close();
