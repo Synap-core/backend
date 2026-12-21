@@ -773,6 +773,7 @@ export class ImportOrchestrator {
       workspaceId: args.workspaceId,
       existingProjects: context.existingProjects,
       heldViewKeys: context.heldViewKeys,
+      existingViews: context.existingViews,
       kindPlural: (slug) => {
         const noun = resolveObjectNounPlural(slug);
         return noun ? noun.charAt(0).toUpperCase() + noun.slice(1) : slug;

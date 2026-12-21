@@ -7095,7 +7095,7 @@ export interface OutputNodeDef extends AutomationNodeBase {
 	data: {
 		config: Record<string, unknown>;
 		label: string;
-		outputType: "channel_message" | "complete_outcome" | "entity_create" | "entity_update" | "facet_attach" | "facet_detach" | "facet_update" | "notification" | "post_evidence" | "record_observation" | "reevaluate_criterion" | "relation_create" | "session_update" | "set_state" | "webhook";
+		outputType: "channel_message" | "complete_outcome" | "entity_create" | "entity_update" | "facet_attach" | "facet_detach" | "facet_update" | "move_named" | "notification" | "post_evidence" | "record_observation" | "reevaluate_criterion" | "relation_create" | "session_update" | "set_state" | "webhook";
 	};
 }
 export interface LoopNodeDef extends AutomationNodeBase {
@@ -14350,6 +14350,12 @@ export interface CompositeCreateEntityOp {
 	 */
 	content?: string;
 	/**
+	 * Make `content` the entity's body document whatever its length (the
+	 * long-form heuristic is skipped). Set by the import for a file's note, so a
+	 * short note is not left as a `content` property pod admin cannot show whole.
+	 */
+	bodyAsDocument?: boolean;
+	/**
 	 * Link to an EXISTING entity instead of creating one. When set, the writer
 	 * registers this op's ref → existingEntityId (so relations can target it) and
 	 * skips creation. Lets a graph mix new and pre-existing entities (capture's
@@ -16132,6 +16138,8 @@ export interface ProcessAutomation {
 	role: ProcessAutomationRole;
 	/** event | cron | webhook | manual. */
 	triggerType: string;
+	/** The trigger's settings (the cron expression, the event pattern): what the sentence "when" is said from. Optional: a reader built before it (sample data, an older pod) leaves it out. */
+	triggerConfig?: Record<string, unknown> | null;
 	/** draft | active | paused | archived | error. */
 	status: string;
 	sortOrder: number | null;
@@ -28304,13 +28312,6 @@ export interface RefusedLatelyRow {
 	/** The key's open request, the row's Allow and its door; null = none open. */
 	readonly requestId: string | null;
 }
-/** An open request as a needs-you row reads it (no per-row reading). */
-export interface OpenAccessRequestRow {
-	readonly id: string;
-	readonly keyName: string;
-	readonly holderName: string | null;
-	readonly updatedAt: Date;
-}
 /**
  * Who holds each role (pod-wide roles, founder decision 11 Dec 2026): per
  * role, the agents, computers, apps and people's keys whose LIVE grant came
@@ -37344,9 +37345,13 @@ export interface NotificationDef {
 	dedupeWindowMs?: number;
 	/**
 	 * How an UNREAD row of this type takes part in the needs-you union
-	 * (`services/signals/needs-you-union.ts`). Omit ⇒ `"item"`.
+	 * (`services/signals/needs-you-union.ts`). Omit ⇒ `"from_system"` (founder
+	 * D3, 21 Dec 2026: a notice with nothing to answer leaves Needs you). A
+	 * HEADLINE item is opt-in, per type, and pinned by
+	 * `__tests__/headline-is-opt-in.tripwire.test.ts`.
 	 *
-	 * - `"item"` — the row is its own needs-you entry until it is read.
+	 * - `"item"` — OPT-IN. The row is its own needs-you entry until it is read:
+	 *   an ask or a problem only the person can settle.
 	 * - `"informational"` — the row NEVER counts as needing you. It stays in the
 	 *   bell; it is not an ask. Use it for news that does not wait on the person.
 	 * - `"session-pointer"` — the row POINTS AT a session's live need rather than
@@ -42101,6 +42106,27 @@ export interface PendingKeyRequestSignalInput {
 	expiresAt: Date;
 }
 /**
+ * An open request to widen an EXISTING key (Access P3), as
+ * `listOpenAccessRequestRows` reads it: for the key's owner, or every one for
+ * a pod admin.
+ */
+export interface OpenAccessWidenSignalInput {
+	id: string;
+	/** The key it widens ("Mac worker"). */
+	keyName: string;
+	/** Who was refused: the key's holder (the computer, the agent). */
+	holderName: string | null;
+	/** When it last changed (filed, or merged with a new refusal). */
+	updatedAt: Date;
+	/** The grant-grammar permissions it asks (`capability.run`); absent = unread. */
+	permissions?: readonly string[];
+	/**
+	 * What the refusal blocked, in the person's words: the title of the work
+	 * (run) it was refused in, newest first; null = no session on file.
+	 */
+	blocked?: string | null;
+}
+/**
  * One of the person's tools whose connections ALL need a sign-in again, as
  * `listBrokenConnections` reads it (`broken-connections.ts`).
  */
@@ -45867,6 +45893,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				applied?: true;
 				proposalId: string;
 				reviewUrl: string;
 			};
@@ -46634,6 +46661,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId: string | null;
 				approvedByUserId: string | null;
 				approvedDefinitionHash: string | null;
+				compiledStartOf: {
+					playbookId: string;
+					playbookName: string;
+					role: string;
+				} | null;
 				createdAt: Date;
 				createdBy: string;
 				description: string | null;
@@ -52293,6 +52325,33 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				truncated: boolean;
 			};
 		}>;
+		sources: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				whose?: "everyone" | "mine" | undefined;
+				workspaceId?: string | undefined;
+			};
+			meta: object;
+			output: {
+				sources: {
+					binding: string | null;
+					href: string | null;
+					id: string;
+					intakes: {
+						lastArrivalAt: string | null;
+						mode: "feed" | "pull" | "push";
+						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+						type: string;
+					}[];
+					name: string;
+					ownerUserId: string | null;
+					provider: string;
+					state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
+					store: "connection" | "source_config" | "tool_webhook" | "webhook_subscription";
+					workspaceId: string | null;
+				}[];
+				unavailable: ("connection" | "source_config" | "tool_webhook" | "webhook_subscription")[];
+			};
+		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -53604,6 +53663,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId?: string | undefined;
 				approvalDuplicate?: "ask_reviewer" | "keep_both" | undefined;
 				approvalReviewedTwinIds?: string[] | undefined;
+				bodyAsDocument?: boolean | undefined;
 				content?: string | undefined;
 				description?: string | undefined;
 				documentId?: string | undefined;
@@ -53624,6 +53684,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | undefined;
 					entities?: {
 						entityId: string;
+						metadata?: Record<string, string> | undefined;
 						relation: string;
 					}[] | undefined;
 					metadata?: Record<string, string> | undefined;
@@ -72014,6 +72075,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				sessionOutputs?: ProposalSessionName[];
 				sessionPrivate?: true;
 				sessionStage?: ProposalSessionName;
+				sessionStatus?: string;
 				setup?: ProposalSetup;
 				sourceMessageId: string | null;
 				status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72179,6 +72241,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72280,6 +72343,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -74681,7 +74745,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						issuers: PendingIssuerSignalInput[];
 						keys: PendingKeyRequestSignalInput[];
 						landed: LandedNeedSignalInput[];
-						widen: OpenAccessRequestRow[];
+						widen: OpenAccessWidenSignalInput[];
 					};
 					accessRequestsTruncated: boolean;
 					allNotifications: (NotificationSignalInput & {

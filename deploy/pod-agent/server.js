@@ -39,6 +39,11 @@ const {
   validateUpdateTargetVersion,
   verifyCommandToken,
 } = require("./trust");
+const {
+  assertLabPod,
+  labPreviewArgs,
+  validateLabPreviewPayload,
+} = require("./lab-preview");
 const { consumePodAgentReceipt } = require("./replay-receipts");
 const {
   assertCommandAllowed,
@@ -224,6 +229,10 @@ const COMMANDS = {
     script: "update-agent.sh",
     args: (p) => [p.callbackUrl || "", p.callbackJwt || ""],
   },
+  "lab-preview": {
+    script: "lab-preview.sh",
+    args: (p) => labPreviewArgs(p),
+  },
 };
 
 /**
@@ -245,6 +254,11 @@ function readImmutableEnvKeys() {
 function validateCommandPayload(commandName, payload) {
   if (commandName === "update") {
     validateUpdateTargetVersion(payload);
+    return;
+  }
+  if (commandName === "lab-preview") {
+    validateLabPreviewPayload(payload);
+    assertLabPod(DEPLOY_DIR);
     return;
   }
   if (commandName !== "configure") return;

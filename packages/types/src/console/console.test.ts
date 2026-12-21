@@ -208,6 +208,8 @@ describe("audience (admin links for admins only)", () => {
       { page: "automations" },
       { page: "members", focus: "u" },
       { page: "marketplace" },
+      // Their own sources (`connectors.sources` mine).
+      { page: "sources" },
     ] as ConsoleTarget[]) {
       expect(consoleTargetVisibleTo(t, "member"), t.page).toBe(true);
     }
@@ -215,7 +217,6 @@ describe("audience (admin links for admins only)", () => {
 
   it("hides admin pages, Review's Access view and object pages from members", () => {
     for (const t of [
-      { page: "sources" },
       { page: "keys", focus: "k" },
       { page: "review", type: "access", focus: "i" },
       { page: "computer", id: "m" },

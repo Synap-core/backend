@@ -5,6 +5,7 @@ work-model.md
 escalation-ladder.md
 from-intent.md
 backbone.md
+event-backbone.md
 mental-model.md
 quick-reference.md
 lenses.md

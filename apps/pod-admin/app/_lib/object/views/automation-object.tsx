@@ -158,6 +158,13 @@ export function AutomationObject({
     });
   }
 
+  // A start a process compiled: its sentence is read-only (changed on the process).
+  const startOf = rule.compiledStartOf
+    ? {
+        id: rule.compiledStartOf.playbookId,
+        name: rule.compiledStartOf.playbookName,
+      }
+    : null;
   const canPause = rule.status === "active";
   const when = ruleWhenWords(
     rule.triggerType,
@@ -253,6 +260,7 @@ export function AutomationObject({
                     }}
                     editable={editInPlace}
                     processNames={processNames}
+                    startOf={startOf}
                   />
                 </div>
                 {/* Narrow screens read the verdict first; wide ones keep it beside. */}

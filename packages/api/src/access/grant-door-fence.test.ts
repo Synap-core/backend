@@ -21,6 +21,9 @@ import {
   GRANT_OWNER_WIDE_UNSUPPORTED,
   GRANT_WRITE_DOOR_UNSUPPORTED,
   discoverGrantReach,
+  FRAME_READ_FULL,
+  frameReadsWhole,
+  frameRoomAdmission,
   grantReadsInSpace,
   isFencedGrant,
   isUnboundedFullAccess,
@@ -2110,5 +2113,80 @@ describe("discoverGrantReach — what a fenced key reads of the schema in one sp
       expect(r.reachesSpace, JSON.stringify(scope)).toBe(false);
       expect(r.kinds, JSON.stringify(scope)).not.toBe("all");
     }
+  });
+});
+
+describe("POST /frame/read: a room on channel.read (finding aaacfde6)", () => {
+  const SPACE = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+  const pinnedWith = (...permissions: string[]) =>
+    key({ permissions, workspaceIds: [SPACE] });
+  const allTen = key({
+    permissions: FRAME_READ_FULL.map((s) => `${s}.read`),
+  });
+
+  it("a key pinned to a space that holds channel.read is admitted; without it, refused", () => {
+    expect(
+      restDoorAllowed("POST", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(true);
+    expect(
+      restDoorAllowed(
+        "POST",
+        "/frame/read",
+        pinnedWith("channel.read", "proposal.read", "session.read")
+      )
+    ).toBe(true);
+    expect(
+      restDoorAllowed("POST", "/frame/read", pinnedWith("proposal.read"))
+    ).toBe(false);
+    expect(restDoorAllowed("POST", "/frame/read", DOC_ONLY)).toBe(false);
+  });
+
+  it("a key that reads all ten pod-wide, unpinned, passes as before", () => {
+    expect(restDoorAllowed("POST", "/frame/read", allTen)).toBe(true);
+    expect(frameReadsWhole(allTen)).toBe(true);
+  });
+
+  it("only a key reading all ten unbounded reads the whole floor; a pinned one does not", () => {
+    expect(frameReadsWhole(pinnedWith("channel.read"))).toBe(false);
+    // Pinned to a space, every subject: still a room caller (a pin never reads whole).
+    expect(
+      frameReadsWhole(
+        key({
+          permissions: FRAME_READ_FULL.map((s) => `${s}.read`),
+          workspaceIds: [SPACE],
+        })
+      )
+    ).toBe(false);
+    // A person's own session or an unfenced key has no fence to pass.
+    expect(frameReadsWhole(null)).toBe(true);
+    expect(frameReadsWhole(key({ permissions: ["*"] }))).toBe(true);
+  });
+
+  it("frameRoomAdmission marks only a fenced, not-whole key on POST /frame/read (the room arm); every other caller is unmarked", () => {
+    expect(
+      frameRoomAdmission("POST", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(true);
+    expect(frameRoomAdmission("POST", "/frame/read", allTen)).toBe(false);
+    expect(frameRoomAdmission("POST", "/frame/read", null)).toBe(false);
+    expect(
+      frameRoomAdmission("POST", "/frame/read", key({ permissions: ["*"] }))
+    ).toBe(false);
+    expect(
+      frameRoomAdmission("GET", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(false);
+    expect(
+      frameRoomAdmission("POST", "/entities", pinnedWith("channel.read"))
+    ).toBe(false);
+  });
+
+  it("the refusal never tells a key that asked for a cell that channel.read opens it", () => {
+    const refusal = restDoorRefusal(
+      "POST",
+      "/frame/read",
+      pinnedWith("proposal.read")
+    );
+    expect(refusal.missing).toEqual(["channel.read"]);
+    expect(refusal.error).toMatch(/room/);
+    expect(refusal.error).toMatch(/cell, page or board is read as the person/);
   });
 });

@@ -641,6 +641,80 @@ describe("the status watcher", () => {
     // … and is no headline notification.
     expect(count.notifications).toBe(0);
   });
+
+  it("tells a paused thing ONCE until it resumes: a re-hold or a moved review date is the same pause (founder D3)", async () => {
+    const I_ONCE = randomUUID();
+    await thing({
+      id: I_ONCE,
+      profile: INVOICE,
+      status: "disputed",
+      title: "Invoice 110",
+    });
+    const pause = async (recordedAt: Date, reviewDays: number) =>
+      q(
+        `insert into lifecycle_transition_outbox (transition_id, transition, created_at) values ($1, $2::jsonb, $3)`,
+        [
+          randomUUID(),
+          JSON.stringify({
+            transitionId: randomUUID(),
+            subjectType: "entity",
+            subjectId: I_ONCE,
+            entityId: I_ONCE,
+            facetId: null,
+            role: null,
+            to: "disputed",
+            category: "paused",
+            userId: ME,
+            workspaceId: W,
+            recordedAt: recordedAt.toISOString(),
+            hold: {
+              on: "external",
+              reason: "Client disputes the amount",
+              reviewBy: new Date(
+                NOW.getTime() + reviewDays * DAY
+              ).toISOString(),
+              since: recordedAt.toISOString(),
+              resumeTo: "sent",
+            },
+          }),
+          recordedAt.toISOString(),
+        ]
+      );
+    const told = () => signalEvents(I_ONCE).then((e) => e.length);
+    await pause(new Date(NOW.getTime() - 20 * DAY), -3);
+    await runStatusWatcher(at(10));
+    expect(await told()).toBe(1);
+    // Re-held with a later review date that has also passed: the SAME pause.
+    await pause(new Date(NOW.getTime() - 5 * DAY), -1);
+    await runStatusWatcher(at(11));
+    expect(await told()).toBe(1);
+    // It resumed (a move out of the pause, after the notice) and was paused
+    // again: a new pause is news.
+    const HOUR = 3_600_000;
+    await q(
+      `insert into lifecycle_transition_outbox (transition_id, transition, created_at) values ($1, $2::jsonb, $3)`,
+      [
+        randomUUID(),
+        JSON.stringify({
+          transitionId: randomUUID(),
+          subjectType: "entity",
+          subjectId: I_ONCE,
+          entityId: I_ONCE,
+          facetId: null,
+          role: null,
+          to: "sent",
+          category: "active",
+          userId: ME,
+          workspaceId: W,
+          recordedAt: new Date(Date.now() + HOUR).toISOString(),
+        }),
+        new Date(Date.now() + HOUR).toISOString(),
+      ]
+    );
+    await pause(new Date(Date.now() + 2 * HOUR), -1);
+    await runStatusWatcher(at(12));
+    expect(await told()).toBe(2);
+  });
 });
 
 describe("the status watcher, when a tick fails half-way", () => {

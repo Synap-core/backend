@@ -91,6 +91,11 @@
       "types": "./dist/testing/event-projections.d.ts",
       "import": "./dist/testing/event-projections.js",
       "default": "./dist/testing/event-projections.js"
+    },
+    "./testing/pglite-table-ddl": {
+      "types": "./dist/testing/pglite-table-ddl.d.ts",
+      "import": "./dist/testing/pglite-table-ddl.js",
+      "default": "./dist/testing/pglite-table-ddl.js"
     }
   },
   "files": [

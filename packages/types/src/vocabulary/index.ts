@@ -134,6 +134,9 @@ export * from "./draft-words.js";
 /** Which words of a search name a kind or a view type, and the words left (`./kind-words.ts`). */
 export * from "./kind-words.js";
 
+/** THE search grammar: scopes, signs, phrases, filters, negation and kind words of a typed query (`./search-grammar.ts`). */
+export * from "./search-grammar.js";
+
 /**
  * Words a sentence-cased token must still spell the way people write them —
  * the casing of a NAME (a product, a format), not of a sentence. Deliberately
@@ -4210,6 +4213,32 @@ export function resolveOrchestratorHandOffLine(p: {
   return p.enabled
     ? t("vocabulary.orchestratorHandOff.on", { who: p.who })
     : t("vocabulary.orchestratorHandOff.off", { who: p.who });
+}
+
+/**
+ * The card of an open access request (plan aad5dabc S1): 'For "<work>", API
+ * key "K" needs: Run tools', or without the lead when no blocked work is on
+ * file. `needs` are the permissions' own labels (`permissionLabel`), shown
+ * as given; `more` counts the ones left out.
+ */
+export function resolveAccessWidenTitle(p: {
+  key: string;
+  work?: string | null;
+  needs: readonly string[];
+  more: number;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  const needs = p.needs.join(", ");
+  const work = p.work?.trim();
+  return work
+    ? t("vocabulary.accessWiden.needsFor", {
+        work,
+        key: p.key,
+        needs,
+        more: p.more,
+      })
+    : t("vocabulary.accessWiden.needs", { key: p.key, needs, more: p.more });
 }
 
 /** Why the switch refused a caller: only the person sets it. */
