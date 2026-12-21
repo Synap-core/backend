@@ -29,7 +29,7 @@ import type { CSSProperties, ReactNode } from "react";
  * wide, short cards at 1440 (founder, 21 Dec 2026).
  */
 export const GALLERY_GRID =
-  "grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] items-stretch gap-3";
+  "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
 
 /**
  * The preview tile's box, shared by every card preview (the generic tile,
