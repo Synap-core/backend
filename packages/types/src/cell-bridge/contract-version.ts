@@ -414,5 +414,20 @@
  *      one a project's page reads once (`CELL_BRIDGE_PROJECT_MERGED_OPS`). A
  *      bundle that reads it needs 51; a pod on 50 refuses it, so it holds
  *      the bundle.
+ *  52  a new conversation from a frame (plan "one input, next" 336c184e,
+ *      lane A1; founder decisions D1 and D3, 21 Dec 2026; `chat-turn.ts`):
+ *      `synap:turn:send` gains `newConversation` (true: the pod makes a NEW
+ *      room for this question, in the space and project of the HOST's page,
+ *      pod-wide on a page with no space; its id comes back in the turn's
+ *      `start` event) and `channelId` (keep talking in a channel the host
+ *      gave the frame: the page's, or a new conversation's from its
+ *      `start`). A send naming a channel the host did not give, or asking for
+ *      a new conversation where the host starts none, is answered
+ *      `failed: no-access`. Only the command bar's host starts new
+ *      conversations, for a cell whose installed row declares `chat.send`.
+ *      A bundle that sends either field needs 52: a host on 51 drops both
+ *      and sends in the page's channel (or answers nothing where the page
+ *      shows none), so it holds the bundle. From 52 the shape also holds a
+ *      send's fields (`FRAME_TURN_SEND_FIELDS`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 51;
+export const CELL_BRIDGE_CONTRACT_VERSION = 52;

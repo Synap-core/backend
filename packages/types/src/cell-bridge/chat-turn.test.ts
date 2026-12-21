@@ -1,5 +1,5 @@
 /**
- * `chat.send` (frame contract 34): the turn messages a frame and its host
+ * `chat.send` (frame contract 34; a new conversation, 52): the turn messages a frame and its host
  * exchange, their parsers, and the reader of the pod's turn stream.
  */
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import {
   FRAME_CHAT_SEND_OP,
   FRAME_TURN_MAX_TEXT_CHARS,
   FRAME_TURN_MESSAGE_TYPES,
+  FRAME_TURN_SEND_FIELDS,
   cellMaySendChat,
   createFrameTurnStreamReader,
   declaresChatSend,
@@ -56,13 +57,13 @@ describe("what a frame sends (parseFrameTurnMessage)", () => {
     expect(parseFrameTurnMessage("synap:turn:send")).toBeNull();
   });
 
-  it("a send carries its key and its text, and never a channel", () => {
+  it("a send carries its key and its text; nothing else it carries is read", () => {
     const parsed = parseFrameTurnMessage({
       type: "synap:turn:send",
       v: 1,
       clientRequestId: KEY,
       text: "Hello",
-      channelId: "another-channel",
+      workspaceId: "another-space",
     });
     expect(parsed).toEqual({
       ok: true,
@@ -73,6 +74,48 @@ describe("what a frame sends (parseFrameTurnMessage)", () => {
         text: "Hello",
       },
     });
+  });
+
+  it("a send may name a channel (one the host gave: the relay checks) or start a new conversation (contract 52)", () => {
+    const send = {
+      type: "synap:turn:send",
+      v: 1,
+      clientRequestId: KEY,
+      text: "Hello",
+    };
+    expect(parseFrameTurnMessage({ ...send, channelId: "c-1" })).toEqual({
+      ok: true,
+      message: { ...send, channelId: "c-1" },
+    });
+    expect(parseFrameTurnMessage({ ...send, newConversation: true })).toEqual({
+      ok: true,
+      message: { ...send, newConversation: true },
+    });
+    expect(FRAME_TURN_SEND_FIELDS).toEqual([
+      "clientRequestId",
+      "text",
+      "channelId",
+      "newConversation",
+    ]);
+  });
+
+  it("refuses a send that names a channel AND starts one, or names one badly", () => {
+    const send = {
+      type: "synap:turn:send",
+      v: 1,
+      clientRequestId: KEY,
+      text: "Hello",
+    };
+    for (const bad of [
+      { ...send, channelId: "c-1", newConversation: true },
+      { ...send, channelId: "" },
+      { ...send, channelId: 42 },
+      { ...send, channelId: "c".repeat(65) },
+      { ...send, newConversation: false },
+      { ...send, newConversation: "yes" },
+    ]) {
+      expect(parseFrameTurnMessage(bad)?.ok, JSON.stringify(bad)).toBe(false);
+    }
   });
 
   it("refuses an empty send, a send too long, a wrong version and no key", () => {

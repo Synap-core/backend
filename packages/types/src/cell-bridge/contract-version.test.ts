@@ -43,6 +43,7 @@ import {
   FRAME_ROOM_PROTOCOL_VERSION,
   FRAME_TURN_MESSAGE_TYPES,
   FRAME_TURN_PROTOCOL_VERSION,
+  FRAME_TURN_SEND_FIELDS,
   FRAME_ROOM_EVENT_KINDS,
   FRAME_ROOM_EVENT_PROTOCOL_VERSION,
   FRAME_ROOM_EVENT_TYPE,
@@ -134,6 +135,8 @@ import {
  * kinds `run` and `agent`.
  * 51 adds the palette door, the read `palette.search` (one of the pod-wide
  * lens ops and of the ops a project's page reads once).
+ * 52 adds a send's fields (`turnSend`: `channelId` and `newConversation`,
+ * a frame's new conversation).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -182,6 +185,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   49: "119a3d0beea24cb5afba2b5978588bec3805f92a45fc747d217d085d94118795",
   50: "2429a9fd0889b33c9d74d7919e31ee5dcb17020cb19be6161b01e44c629c756f",
   51: "202c857f930a0e591c7b29a097fd68531456620cbf75461aa1ee9b7b369738a8",
+  52: "dea196a0eb98e84537adadfa4fd41611b715488fc3b164ba81996f02c1f1fddc",
 };
 
 describe("the frame contract's version", () => {
@@ -236,6 +240,7 @@ describe("the frame contract's version", () => {
             FRAME_BASE_KIT_MIN_CONTRACT,
             "hostContract",
           ],
+          turnSend: FRAME_TURN_SEND_FIELDS,
         })
       )
       .digest("hex");

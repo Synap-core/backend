@@ -20,6 +20,14 @@
  *     closes it too. An object it opens (`synap:navigate`,
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
+ *   - It may ask the pod AI (frame contract 52, `chat.send` with
+ *     `newConversation`): when its installed row declares `chat.send`, its
+ *     turn messages go to the turn relay (`use-frame-turn.ts`), which sends
+ *     each question AS THE PERSON as a NEW conversation in the page's space
+ *     and project (pod-wide on a page with no space) and relays the turn
+ *     back; the pod's `start` event names the room it made, and the cell may
+ *     keep talking there. A cell that breaks the turn contract fails the bar
+ *     (pod admin's own bar opens instead).
  *   - It reports `ready` once the cell says so, and `failed` when the cell
  *     cannot START (no source, no host modules, refused, an error before it
  *     is ready, or no word in time): the host then opens pod admin's own bar
@@ -56,6 +64,10 @@ import {
 } from "../object/content/module-frame";
 import { useFrameLinkDoor } from "../object/content/frame-link-door";
 import { useFrameModuleDoor } from "../object/content/frame-module-door";
+import {
+  newConversationTargetFor,
+  useFrameTurn,
+} from "../object/content/use-frame-turn";
 import { frameT } from "../object/content/frame-copy";
 
 /**
@@ -185,6 +197,29 @@ export function CommandBarFrame({
   const lensKey = context.workspaceId ?? "";
   const projectKey = context.projectId ?? "";
 
+  // Its questions to the pod AI: a new conversation each, in the page's lens
+  // (`newConversationTargetFor`; none unless its row declares `chat.send`).
+  const turnTarget = useMemo(
+    () =>
+      newConversationTargetFor(query.data, cellKey, {
+        workspaceId: lensKey || null,
+        projectId: projectKey || null,
+      }),
+    [query.data, cellKey, lensKey, projectKey]
+  );
+  const liveTurn = useFrameTurn({
+    target: turnTarget,
+    frame: () => frameRef.current?.contentWindow ?? null,
+    active: live,
+    run: 0,
+  });
+  const turnGateRef = useRef(liveTurn.gate);
+  turnGateRef.current = liveTurn.gate;
+  const turnEnded = liveTurn.end !== null;
+  useEffect(() => {
+    if (turnEnded) setStatus("failed");
+  }, [turnEnded]);
+
   useEffect(() => {
     if (unusable) setStatus("failed");
   }, [unusable]);
@@ -227,9 +262,15 @@ export function CommandBarFrame({
         ),
     });
     const onMessage = (event: MessageEvent) => {
-      void host(event);
       const frame = (frameRef.current?.contentWindow ??
         null) as CellBridgeTarget | null;
+      // A turn message from THIS frame's window (opaque origin) goes to its
+      // turn relay; every other message to the bridge.
+      const turnGate = turnGateRef.current;
+      const fromFrame =
+        !!frame && event.source === frame && event.origin === "null";
+      if (turnGate && fromFrame && turnGate.receive(event.data)) return;
+      void host(event);
       if (openRef.current && closesCommandBar(event, frame))
         onCloseRef.current();
     };

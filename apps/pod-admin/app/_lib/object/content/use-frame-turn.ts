@@ -2,13 +2,16 @@
 
 /**
  * A running module frame's turns in the page's channel, for React
- * (`module-frame.tsx`): one relay per frame run (`frame-turn-relay.ts`), made
- * when the frame starts and let go when it stops.
+ * (`module-frame.tsx`, and the command bar's host for new conversations):
+ * one relay per frame run (`frame-turn-relay.ts`), made when the frame
+ * starts and let go when it stops.
  *
  * Which channel: `turnTargetFor` reads it from the CELL (its installed row
  * declares `chat.send`) and the PAGE (the channel its route shows). A cell
  * that does not declare it, or a page that shows no channel, gets none: its
- * frame's turn messages are not answered.
+ * frame's turn messages are not answered. The command bar
+ * (`newConversationTargetFor`, contract 52) shows no channel: its cell starts
+ * a NEW conversation per question, in the page's lens.
  *
  * The person's own door: `POST /api/chat/turns` on the pod, with the
  * person's session cookie (`podFetch`), the sender every client of a person
@@ -27,12 +30,13 @@ import { podUrl } from "../../../../lib/pod-address";
 import {
   createFrameTurnRelay,
   type FrameTurnDoors,
+  type FrameTurnNewConversation,
   type FrameTurnRelay,
   type FrameTurnRelayEnd,
   type FrameTurnTarget,
 } from "./frame-turn-relay";
 
-export type { FrameTurnTarget, FrameTurnRelayEnd };
+export type { FrameTurnTarget, FrameTurnRelayEnd, FrameTurnNewConversation };
 
 /**
  * The channel a cell's frame may send in on this page: only when the page
@@ -53,6 +57,24 @@ export function turnTargetFor(
     ? declaresChatSend((def as { writes?: unknown }).writes)
     : cellMaySendChat(def);
   return may ? { channelId: pageChannelId, forCell: cellKey } : null;
+}
+
+/**
+ * The command bar's turns (contract 52): no page channel; each question its
+ * cell sends with `newConversation` is a NEW conversation (founder decision
+ * D1), made in `lens`, the page's space and project (none: pod-wide,
+ * decision D3). Only for a cell whose installed row declares `chat.send` and
+ * is still as a person installed it (`cellMaySendChat`); any other cell gets
+ * none, and its frame's turn messages are not answered.
+ */
+export function newConversationTargetFor(
+  def: unknown,
+  cellKey: string,
+  lens: FrameTurnNewConversation
+): FrameTurnTarget | null {
+  return cellMaySendChat(def)
+    ? { channelId: null, newConversation: lens, forCell: cellKey }
+    : null;
 }
 
 /** What the frame's message handler hands a turn message. */
@@ -115,10 +137,21 @@ export function useFrameTurn(input: {
   } | null>(null);
 
   const channelId = target?.channelId ?? null;
+  // The lens is read at each send: a warm frame (the command bar) keeps its
+  // relay, and the conversations it started, across pages.
+  const lensRef = useRef(target?.newConversation ?? null);
+  lensRef.current = target?.newConversation ?? null;
+  const startsNew = !!target?.newConversation;
   useEffect(() => {
-    if (!active || channelId === null) return;
+    if (!active || (channelId === null && !startsNew)) return;
     const relay = createFrameTurnRelay({
       channelId,
+      ...(startsNew
+        ? {
+            // The page's lens now (null: the bar no longer starts one).
+            newConversation: () => lensRef.current,
+          }
+        : {}),
       ...(doorsRef.current ?? podTurnDoors()),
       post: (message) => {
         const frame = frameRef.current();
@@ -131,7 +164,7 @@ export function useFrameTurn(input: {
       relay.destroy();
       if (relayRef.current === relay) relayRef.current = null;
     };
-  }, [active, channelId, run]);
+  }, [active, channelId, startsNew, run]);
 
   return {
     gate: target ? gate : null,
