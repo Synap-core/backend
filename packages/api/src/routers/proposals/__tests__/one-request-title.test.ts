@@ -253,10 +253,47 @@ describe('a cluster row names its target when the payload does not (live: 57 bar
     expect(
       titleOf(
         row({
-          resolvedTarget: { name: "backend#2063 feat(sync)", kind: "change" },
+          resolvedTarget: {
+            name: "backend#2063 feat(sync)",
+            kind: "change",
+            propertyLabels: { session: "Session" },
+          },
         })
       )
     ).toBe('Set session on "backend#2063 feat(sync)"');
+  });
+
+  it("an unlabelled property is not named: the generic update, never a raw key", () => {
+    expect(
+      titleOf(row({ resolvedTarget: { name: "backend#2063", kind: "change" } }))
+    ).toBe('Update Change "backend#2063"');
+  });
+
+  it("a rename shows the name it asks for, never the old one", () => {
+    const title = titleOf(
+      row({
+        data: { data: { entityId: TARGET, title: "New name" } },
+        resolvedTarget: { name: "Old name", kind: "change" },
+      })
+    );
+    expect(title).toContain("New name");
+    expect(title).not.toContain("Old name");
+  });
+
+  it("a card grouping several updates of one entity does not name one request's properties", () => {
+    const resolvedTarget = {
+      name: "backend#2063",
+      kind: "change",
+      propertyLabels: { session: "Session" },
+    };
+    const [cluster] = collapseProposalsToClusters([
+      row({ id: "p1", resolvedTarget }),
+      row({ id: "p2", resolvedTarget }),
+    ]);
+    expect(cluster!.count).toBe(2);
+    expect(signalFromCluster(cluster!).title).toBe(
+      'Update Change "backend#2063"'
+    );
   });
 
   it("a scheduled playbook run names the playbook", () => {

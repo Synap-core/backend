@@ -330,7 +330,12 @@ export interface ClusterInputRow extends ProposalFingerprintInput {
    * its payload, so without these the row read "Update" / "Run Process" /
    * "Update Tool". Title only: the fingerprint never reads them.
    */
-  resolvedTarget?: { name: string | null; kind: string | null } | null;
+  resolvedTarget?: {
+    name: string | null;
+    kind: string | null;
+    /** The pod's label per property key (`propertyDefs`), for a property-only update. */
+    propertyLabels?: Record<string, string>;
+  } | null;
 }
 
 /** What the title reader takes beyond the fingerprint's own columns. */
@@ -497,12 +502,13 @@ const DEFAULT_SAMPLE_CAP = 20;
  * object's own name ("Acme Corp") is the sharper label, and the summary is the
  * sentence that already contains it.
  */
-export function resolveTargetLabel(row: TitleReadingRow): string {
-  const heading = headingOf(row);
+export function resolveTargetLabel(
+  row: TitleReadingRow,
+  /** The card is ONE request (a grouped card must not name one request's properties). */
+  sole = true
+): string {
+  const heading = headingOf(row, sole);
   if (heading) return heading;
-  // The target as the pod resolved it: for an update, a run or a skill edit
-  // the payload names nothing, and the object's own name is the sharpest label.
-  if (row.resolvedTarget?.name) return row.resolvedTarget.name;
   // Decoded here, not in `extractProposalName`/`extractProposalSummary`:
   // those two also feed `computeProposalFingerprint`'s signature, and
   // decoding there would change fingerprint grouping for already-clustered
@@ -510,6 +516,10 @@ export function resolveTargetLabel(row: TitleReadingRow): string {
   // stored title/summary must not reach the Needs-you row label raw.
   const name = extractProposalName(row.data);
   if (name) return decodeHtmlEntities(name);
+  // The target as the pod resolved it: an update, a run or a skill edit stores
+  // no name of its own. Only after the stored/payload name, so a rename request
+  // shows the name it asks for, never the old one.
+  if (row.resolvedTarget?.name) return row.resolvedTarget.name;
   const summary = extractProposalSummary(row.data);
   if (summary) return decodeHtmlEntities(summary);
   // No name and no summary: NO label. The row title already names the kind
@@ -533,7 +543,7 @@ export function resolveTargetLabel(row: TitleReadingRow): string {
  *
  * Display only: `computeProposalFingerprint` never calls it.
  */
-function headingOf(row: TitleReadingRow): string | null {
+function headingOf(row: TitleReadingRow, sole = true): string | null {
   // The request as the display door rebuilds it (payload, stored summary,
   // stored target name): the ONE unwrap, so both doors feed the reader alike.
   const request = buildRequestFromProposal(row as unknown as Proposal);
@@ -541,8 +551,14 @@ function headingOf(row: TitleReadingRow): string | null {
     {
       targetType: row.targetType,
       targetId: row.targetId,
-      targetName: row.resolvedTarget?.name ?? request.targetName ?? null,
+      // The row's own name wins (a rename asks for the NEW one); the pod's
+      // resolved name only when the row names nothing.
+      targetName:
+        request.targetName ??
+        (extractProposalName(row.data) ? null : row.resolvedTarget?.name) ??
+        null,
       targetProfileSlug: row.resolvedTarget?.kind ?? null,
+      propertyLabels: sole ? row.resolvedTarget?.propertyLabels : undefined,
       proposalType: row.proposalType,
       agentActorName: row.agentLabel ?? null,
       review: row.review,
@@ -562,9 +578,8 @@ interface ClusterAccumulator {
   runVerbId: string | null;
   reviewLater: boolean;
   needsYouClass: NeedsYouProposalClass | null;
-  targetLabel: string;
-  targetKind: string | null;
-  labelIsHeading: boolean;
+  /** The first member: the label is read from it once the count is known. */
+  firstRow: ClusterInputRow;
   count: number;
   sampleProposalIds: string[];
   sourceKeys: Set<string>;
@@ -643,9 +658,7 @@ export function collapseProposalsToClusters(
         runVerbId: capabilityRunVerbId(row.data),
         reviewLater,
         needsYouClass,
-        targetLabel: resolveTargetLabel(row),
-        targetKind: row.resolvedTarget?.kind ?? null,
-        labelIsHeading: headingOf(row) !== null,
+        firstRow: row,
         count: 0,
         sampleProposalIds: [],
         sourceKeys: new Set<string>(),
@@ -711,9 +724,14 @@ export function collapseProposalsToClusters(
     fingerprint: acc.fingerprint,
     proposalType: acc.proposalType,
     targetType: acc.targetType,
-    targetLabel: acc.targetLabel,
-    ...(acc.targetKind ? { targetKind: acc.targetKind } : {}),
-    ...(acc.labelIsHeading ? { labelIsHeading: true as const } : {}),
+    // `sole`: only a one-request card names that request's properties.
+    targetLabel: resolveTargetLabel(acc.firstRow, acc.count === 1),
+    ...(acc.firstRow.resolvedTarget?.kind
+      ? { targetKind: acc.firstRow.resolvedTarget.kind }
+      : {}),
+    ...(headingOf(acc.firstRow, acc.count === 1) !== null
+      ? { labelIsHeading: true as const }
+      : {}),
     ...proposalClassFields(acc.proposalType, acc.targetType, acc.runVerbId),
     reviewLater: acc.reviewLater,
     ...(acc.needsYouClass ? { needsYouClass: acc.needsYouClass } : {}),

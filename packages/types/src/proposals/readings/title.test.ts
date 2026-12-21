@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildObjectActionTitle } from "../../vocabulary/index.js";
+import { setAmbientCatalogLocale } from "../../i18n/ambient.js";
 import { proposalHeading } from "./title.js";
 
 /** The row `requestAccess` files (`services/app-connect.ts`). */
@@ -391,13 +392,18 @@ describe("`generic` says whether the heading is a reading of its own", () => {
 });
 
 describe("an update says what it changes and to what", () => {
-  const entityUpdate = (properties: Record<string, unknown>, extra = {}) => {
+  const entityUpdate = (
+    properties: Record<string, unknown>,
+    extra = {},
+    propertyLabels: Record<string, string> | null = { session: "Session" }
+  ) => {
     const data = { entityId: "e1", properties, ...extra };
     return proposalHeading(
       {
         targetType: "entity",
         targetName: "Synap-core/backend#2063 feat(sync)",
         targetProfileSlug: "change",
+        propertyLabels,
         proposalType: "update",
         data,
         request: { data, summary: null },
@@ -420,6 +426,26 @@ describe("an update says what it changes and to what", () => {
     expect(h.heading).toBe(
       'Update Change "Synap-core/backend#2063 feat(sync)"'
     );
+  });
+
+  it("names a property by the pod's label, in the pod's language", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      const h = entityUpdate({ session: "x" }, {}, { session: "Session" });
+      expect(h.heading).toContain(" session sur «\u00a0Synap-core/backend");
+      expect(h.heading).not.toContain(" on ");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
+  });
+
+  it("a key the pod has no label for is not named: the generic update, never a humanized raw key", () => {
+    const h = entityUpdate({ mystery_key: "x" }, {}, { session: "Session" });
+    expect(h.heading).toBe(
+      'Update Change "Synap-core/backend#2063 feat(sync)"'
+    );
+    expect(h.setsProperties).toBe(false);
+    expect(entityUpdate({ session: "x" }, {}, null).setsProperties).toBe(false);
   });
 
   it("a rule reads `Update Rule`, never `Update Tool`", () => {
