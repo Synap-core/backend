@@ -17,7 +17,11 @@ import { objectPage } from "./content/markdown-model";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { TurnOnButton, useProcessStatus } from "./use-process-status";
 import { objectViewsT } from "./views/copy";
-import type { NextStep, NextStepAct } from "./next-step-model";
+import {
+  declineOptionOf,
+  type NextStep,
+  type NextStepAct,
+} from "./next-step-model";
 import { useOpenChangeInPlace } from "./proposed/open-change-context";
 
 function TurnOnAct({
@@ -43,8 +47,10 @@ function TurnOnAct({
  * property it lives in (`lifecycle.get`), and the move goes through the
  * governed status door (`entities.update` with the lifecycle key and the
  * status the page read, `expectedStatus`). The ONE filled button of the
- * step. A move the pod files for review says so; a failed one says nothing
- * changed, with its reason.
+ * step; a person-only `done` carries the kind's person-only `lost` beside it
+ * as a quiet button (a decision's Accept and Reject, `declineOptionOf`). A
+ * move the pod files for review says so; a failed one says nothing changed,
+ * with its reason.
  */
 function MoveAct({
   act,
@@ -81,26 +87,49 @@ function MoveAct({
     );
   }
   const label = resolveStatusMoveLabel(option.label);
+  const declineKey = declineOptionOf(declared.options, act.to);
+  const decline = declared.options.find((o) => o.key === declineKey);
+  const moveTo = (to: string) =>
+    move.mutate({
+      id: act.entityId,
+      properties: { [declared.property]: to },
+      expectedStatus: act.from,
+    });
   return (
     <span className="flex flex-col items-end gap-1">
-      <Button
-        aria-label={
-          name ? t("nextStep.actOn", { act: label, name }) : undefined
-        }
-        size="sm"
-        color="primary"
-        radius="md"
-        isLoading={move.isPending}
-        onPress={() =>
-          move.mutate({
-            id: act.entityId,
-            properties: { [declared.property]: act.to },
-            expectedStatus: act.from,
-          })
-        }
-      >
-        {label}
-      </Button>
+      <span className="flex items-center gap-2">
+        {decline && (
+          <Button
+            aria-label={
+              name
+                ? t("nextStep.actOn", {
+                    act: resolveStatusMoveLabel(decline.label),
+                    name,
+                  })
+                : undefined
+            }
+            size="sm"
+            variant="light"
+            radius="md"
+            isDisabled={move.isPending}
+            onPress={() => moveTo(decline.key)}
+          >
+            {resolveStatusMoveLabel(decline.label)}
+          </Button>
+        )}
+        <Button
+          aria-label={
+            name ? t("nextStep.actOn", { act: label, name }) : undefined
+          }
+          size="sm"
+          color="primary"
+          radius="md"
+          isLoading={move.isPending}
+          onPress={() => moveTo(act.to)}
+        >
+          {label}
+        </Button>
+      </span>
       {move.isError && (
         <span role="alert" className="text-[12px] text-danger">
           {t("nextStep.move.failed")} {move.error.message}

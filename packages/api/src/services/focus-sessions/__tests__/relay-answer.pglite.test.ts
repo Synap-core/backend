@@ -63,7 +63,11 @@ const h = vi.hoisted(() => ({
     properties: Record<string, unknown>;
     deleteProperties?: string[];
   }>,
-  /** Decisions a relay PROPOSED (`proposeRelayedDecision`). */
+  /**
+   * Decisions a relay PROPOSED through the removed 4 Dec path
+   * (`proposeRelayedDecision`): kept captured so a relay that proposes again
+   * is seen (S10: an answer never asks twice).
+   */
   proposals: [] as Array<Record<string, unknown>>,
   /** The fact type whose owe fails now (`captureOwedFacts`'s `failType`). */
   failOwe: null as string | null,
@@ -400,7 +404,7 @@ describe("the relay door", () => {
     h.proposals.length = 0;
   });
 
-  it("ROUTINE: answers the slot and its question, marked relayed; PROPOSES the decision, never files it as the person; wakes nobody", async () => {
+  it("ROUTINE: answers the slot and its question, marked relayed; FILES the decision as the person (an answer never asks twice); wakes nobody", async () => {
     const { sessionId, channelId } = await seed();
     const qid = await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
     const res = await relay(sessionId, {
@@ -417,10 +421,10 @@ describe("the relay door", () => {
       stakes: "routine",
       questionId: qid,
       expectedLabel: LABEL,
-      // Proposed is success: the decision waits for the person's approval.
+      // The person's words decided it: filed, never a proposal to approve again.
       decision: {
-        status: "proposed",
-        proposalId: "pppppppp-pppp-4ppp-8ppp-pppppppppppp",
+        status: "filed",
+        decisionId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
       },
     });
 
@@ -446,23 +450,24 @@ describe("the relay door", () => {
       via: "relayed",
       relayedBy: AGENT,
     });
-    // A relayed answer stays a proposal for the person to confirm: nothing
-    // is filed as them (founder, 4 Dec 2026). The proposal is the relaying
-    // agent's, with the relay recorded.
-    expect(h.decisions).toHaveLength(0);
-    expect(h.proposals).toHaveLength(1);
-    expect(h.proposals[0]).toMatchObject({
-      relayedBy: AGENT,
-      op: "create",
+    // An answer never asks twice (plan aad5dabc S10, finding 9281f15f): the
+    // person's own words, relayed verbatim at routine stakes, file the
+    // decision as theirs, ACCEPTED, with the relay on the record. No proposal.
+    expect(h.proposals).toHaveLength(0);
+    expect(h.decisions).toHaveLength(1);
+    expect(h.decisions[0]).toMatchObject({
       properties: {
+        decisionStatus: "accepted",
         chosenOption: "eu",
         answeredVia: "relayed",
         relayedBy: AGENT,
         relayQuote: "the EU one obviously",
       },
     });
-    // No decision exists yet, so none is stamped on the slot.
-    expect(s.decisionId).toBeUndefined();
+    // The decision exists, so "Not what I said" can re-open it.
+    expect((await slot(sessionId)).decisionId).toBe(
+      "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    );
     expect(h.triggers).toHaveLength(0);
   });
 
@@ -1307,7 +1312,7 @@ describe("the relay door", () => {
 
   it("NOT WHAT I SAID re-opens the decision the relay answered, without its pick or its words", async () => {
     // A slot opened for a decision (the decision-ask reactor's): the relay
-    // PROPOSES its update, never applies it as the person.
+    // applies the person's answer to it, as the person (S10).
     const decisionId = randomUUID();
     await q(
       `insert into entities (id, title, properties) values ($1, $2, $3::jsonb)`,
@@ -1335,14 +1340,16 @@ describe("the relay door", () => {
       value: EU,
     });
     expect((await slot(sessionId)).decisionId).toBe(decisionId);
-    expect(h.proposals).toHaveLength(1);
-    expect(h.proposals[0]).toMatchObject({
-      relayedBy: AGENT,
-      op: "update",
+    expect(h.proposals).toHaveLength(0);
+    expect(h.decisionUpdates).toHaveLength(1);
+    expect(h.decisionUpdates[0]).toMatchObject({
       id: decisionId,
-      properties: { chosenOption: "eu", answeredVia: "relayed" },
+      properties: {
+        decisionStatus: "accepted",
+        chosenOption: "eu",
+        answeredVia: "relayed",
+      },
     });
-    expect(h.decisionUpdates).toHaveLength(0);
     const res = await personAnswer(sessionId, {
       expectedLabel: LABEL,
       rejectRelayed: true,
@@ -1351,11 +1358,11 @@ describe("the relay door", () => {
       status: "corrected",
       decision: { status: "reopened" },
     });
-    expect(h.decisionUpdates).toHaveLength(1);
-    expect(h.decisionUpdates[0]!.properties).toEqual({
+    expect(h.decisionUpdates).toHaveLength(2);
+    expect(h.decisionUpdates[1]!.properties).toEqual({
       decisionStatus: "proposed",
     });
-    expect(h.decisionUpdates[0]!.deleteProperties).toEqual(
+    expect(h.decisionUpdates[1]!.deleteProperties).toEqual(
       expect.arrayContaining(["chosenOption", "relayedBy", "relayQuote"])
     );
   });

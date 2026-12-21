@@ -2588,8 +2588,10 @@ export interface NeedsYouAccessRequest {
 	 * `agent`: an AI whose key reaches more than its old limit allowed, held on
 	 * that old limit until its owner or an admin sets its access (one limit per
 	 * AI, founder decision 5): "Review" its access, never widened silently.
+	 * `decision`: an agent's decision still `proposed`, which only the person
+	 * accepts or rejects, on the decision itself (founder D1, 21 Dec 2026).
 	 */
-	subject: "agent" | "api_key" | "application" | "automation" | "capability" | "issuer" | "playbook";
+	subject: "agent" | "api_key" | "application" | "automation" | "capability" | "decision" | "issuer" | "playbook";
 	/** The asker's display name (the issuer's host, the app's name; a key's requested name; the broken tool's name; the landed object's name). */
 	name: string;
 	/** Where it asks from: the issuer URL, the app's requested origin, the computer asking for a key; "" for a broken connection or a landed object. */
@@ -42101,17 +42103,22 @@ export interface BrokenConnectionSignalInput {
 	brokenAt: Date;
 }
 /**
- * An object a recent approval landed whose next step only the person takes,
- * as `listLandedNeedsPerson` reads it (`landed-needs.ts`).
+ * An object whose next step only the person takes, derived from its state:
+ * what a recent approval landed, as `listLandedNeedsPerson` reads it
+ * (`landed-needs.ts`), or an agent's decision still `proposed`, as
+ * `listProposedDecisionsPerson` reads it (`proposed-decisions.ts`).
  */
 export interface LandedNeedSignalInput {
-	kind: "automation" | "playbook";
+	kind: "automation" | "decision" | "playbook";
 	id: string;
 	/** The object's own name; "" when it has none. */
 	name: string;
-	/** Its next step (`objectNextOf`): turn it on, or enable what it uses. */
-	action: "enable" | "turn_on";
-	/** When the approval that landed it was applied. */
+	/**
+	 * Its next step: turn it on, or enable what it uses (`objectNextOf`); a
+	 * proposed decision is decided (accepted or rejected) on itself.
+	 */
+	action: "decide" | "enable" | "turn_on";
+	/** When the approval that landed it was applied; a decision's: when written. */
 	landedAt: Date;
 }
 /**

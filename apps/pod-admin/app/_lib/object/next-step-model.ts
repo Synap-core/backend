@@ -128,3 +128,30 @@ function actOf(
     ? { kind: "open", objectKind: object.kind, id: object.id }
     : null;
 }
+
+/** A lifecycle option as `lifecycle.get` serves it (the fields read here). */
+interface StepOption {
+  key: string;
+  category: string;
+  humanOnly?: boolean;
+}
+
+/**
+ * The person's "no" beside a move only they may take into `done` (a
+ * decision's Accept, founder D1 21 Dec 2026): the kind's first person-only
+ * `lost` option, offered as the quiet second answer to the same question
+ * (Reject). Null when the move is not a person-only `done`, or the kind
+ * declares no person-only way out: the move stays the one act. Pure; read
+ * from the declared lifecycle, never a kind's name.
+ */
+export function declineOptionOf(
+  options: readonly StepOption[],
+  to: string
+): string | null {
+  const into = options.find((o) => o.key === to);
+  if (!into?.humanOnly || into.category !== "done") return null;
+  return (
+    options.find((o) => o.humanOnly === true && o.category === "lost")?.key ??
+    null
+  );
+}
