@@ -1501,10 +1501,10 @@ export async function frameRead(
       return readProjectWorkGraph(ctx, input.projectId, params);
     }
     if (op === "entities.count") {
-      return readProjectEntitiesCount(ctx, input.projectId, params);
+      return readProjectEntitiesCount(ctx, input.projectId, params, inSpaces);
     }
     if (op === "entities.window") {
-      return readProjectEntitiesWindow(ctx, input.projectId, params);
+      return readProjectEntitiesWindow(ctx, input.projectId, params, inSpaces);
     }
     return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
       runFrameReadOp(ctx, op, params, ws)
