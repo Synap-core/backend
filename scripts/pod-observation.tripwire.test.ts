@@ -512,6 +512,38 @@ describe("pod-observation: posting", () => {
   });
 });
 
+describe("pull_request_target: same payload, a fork's PR is never reported", () => {
+  it("reads a pull_request_target like a pull_request", () => {
+    const a = observationFromEvent("pull_request", {
+      action: "opened",
+      pull_request: pr(),
+      repository,
+    });
+    const b = observationFromEvent("pull_request_target", {
+      action: "opened",
+      pull_request: pr(),
+      repository,
+    });
+    expect(b).toEqual(a);
+    expect(b?.type).toBe("dev.pr_opened");
+  });
+
+  it("posts nothing for a fork's PR (secrets reach it on this trigger)", () => {
+    const fork = pr({
+      head: { ...pr().head, repo: { full_name: "evil/backend" } },
+    });
+    const noRepo = pr({ head: { ...pr().head, repo: null } });
+    for (const p of [fork, noRepo])
+      expect(
+        observationFromEvent("pull_request_target", {
+          action: "opened",
+          pull_request: p,
+          repository,
+        })
+      ).toBeNull();
+  });
+});
+
 describe("pod-observations.yml: the debounce never drops a PR event or a main run", () => {
   // The concurrency group cancels a waiting post for a PR branch when a newer
   // CI run of that branch finishes (2026-10-29). A pull_request event
@@ -531,6 +563,23 @@ describe("pod-observations.yml: the debounce never drops a PR event or a main ru
       "  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'main' && format('ci-{0}', github.event.workflow_run.head_branch) || github.run_id }}\n"
     );
     expect(wf).toMatch(/^ {2}cancel-in-progress: true$/m);
+  });
+
+  it("PR events run from the default branch only: pull_request_target, no PR code checked out", () => {
+    expect(wf).toMatch(/^ {2}pull_request_target:$/m);
+    expect(wf).not.toMatch(/^ {2}pull_request:$/m);
+    expect(wf).toContain(
+      "ref: ${{ github.event.repository.default_branch }}\n"
+    );
+    // No PR head/merge ref or sha may ever be checked out (it holds the key).
+    const code = wf.replace(/^\s*#.*$/gm, "");
+    expect(code).not.toMatch(/pull_request\.head\.(sha|ref)\b(?!\.repo)/);
+    expect(code).not.toMatch(/refs\/pull\//);
+    expect(code).not.toMatch(/github\.event_name == 'pull_request'/);
+    // A fork's PR is skipped at the job.
+    expect(code).toContain(
+      "github.event.pull_request.head.repo.full_name == github.repository"
+    );
   });
 
   it("its token may read the run's jobs and logs (a failed ci.finished's excerpt)", () => {

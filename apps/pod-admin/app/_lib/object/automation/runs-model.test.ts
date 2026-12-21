@@ -101,8 +101,10 @@ describe("runsSummary", () => {
   it("lists at most the latest failures, newest first, whatever order they come in", () => {
     const runs = [5, 1, 4, 2, 3].map((h) => run(`f${h}`, "failed", h, `E${h}`));
     const s = runsSummary(ACTIVE, runs, NOW);
+    // f1 is the lead (named once above); the list holds the next ones.
+    expect(s.focus.kind === "latest_failed" && s.focus.run.id).toBe("f1");
     expect(s.failures.map((r) => r.id)).toEqual(
-      ["f1", "f2", "f3"].slice(0, FAILURES_SHOWN)
+      ["f2", "f3", "f4"].slice(0, FAILURES_SHOWN)
     );
   });
 
@@ -154,7 +156,7 @@ describe("runsSummary", () => {
         withFailures(ENGINE_FAILS_OFTEN_MIN, 6),
         NOW
       ).focus.kind
-    ).toBe("clear");
+    ).toBe("not_running");
   });
 
   it("a rule that runs hourly and has been quiet for two days is silent; a paused one never is", () => {
@@ -164,7 +166,61 @@ describe("runsSummary", () => {
     expect(runsSummary(ACTIVE, hourly, NOW).focus.kind).toBe("silent");
     expect(
       runsSummary({ ...ACTIVE, status: "paused" }, hourly, NOW).focus.kind
-    ).toBe("clear");
+    ).toBe("not_running");
+  });
+
+  it("a paused, draft or archived automation never reads as running well, with runs or without", () => {
+    const ok = [run("a", "completed", 1)];
+    for (const status of ["paused", "draft", "archived"]) {
+      expect(runsSummary({ ...ACTIVE, status }, ok, NOW).focus).toEqual({
+        kind: "not_running",
+        status,
+      });
+      expect(runsSummary({ ...ACTIVE, status }, [], NOW).focus).toEqual({
+        kind: "not_running",
+        status,
+      });
+    }
+  });
+
+  it("a run waiting on you or blocked by policy is not settled: the failure before it stays the lead", () => {
+    for (const waiting of ["waiting_on_you", "blocked_by_policy"]) {
+      const s = runsSummary(
+        ACTIVE,
+        [
+          run("w", waiting, 0.5),
+          run("f", "failed", 2, "Webhook answered 500"),
+          run("ok", "completed", 3),
+        ],
+        NOW
+      );
+      expect(s.focus.kind).toBe("latest_failed");
+      expect(s.focus.kind === "latest_failed" && s.focus.run.id).toBe("f");
+    }
+  });
+
+  it("a waiting run on its own is not a settled failure or success", () => {
+    const s = runsSummary(
+      ACTIVE,
+      [run("w", "waiting_on_you", 1), run("ok", "completed", 2)],
+      NOW
+    );
+    expect(s.focus).toEqual({ kind: "clear" });
+    expect([s.wentThrough, s.failed]).toEqual([1, 0]);
+  });
+
+  it("the run the lead names is not repeated in the failures beneath it", () => {
+    const s = runsSummary(
+      ACTIVE,
+      [
+        run("f1", "failed", 1, "Boom"),
+        run("f2", "failed", 2, "Older"),
+        run("ok", "completed", 3),
+      ],
+      NOW
+    );
+    expect(s.failures.map((r) => r.id)).toEqual(["f2"]);
+    expect(s.failed).toBe(2);
   });
 });
 
@@ -174,6 +230,17 @@ describe("failureReason", () => {
     expect(failureReason({ errorMessage: null })).toBeNull();
     const long = failureReason({ errorMessage: "x".repeat(300) });
     expect(long?.kind === "own" && long.text).toHaveLength(200);
+  });
+
+  it("a message that is a machine key reads as words, never as the key", () => {
+    expect(failureReason({ errorMessage: "run.step_failed" })).toEqual({
+      kind: "own",
+      text: "Step failed",
+    });
+    expect(failureReason({ errorMessage: "Webhook answered 500" })).toEqual({
+      kind: "own",
+      text: "Webhook answered 500",
+    });
   });
 
   it("a process the run started failed: leads with that process's own error, never the count", () => {

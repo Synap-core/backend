@@ -21,7 +21,7 @@
 
 /**
  * What the sender wants the other session to know. `reply` answers a post
- * (its `cause`): it may wake only as {@link isReplyToAsker} says.
+ * (its `cause`): it may wake as {@link isAnswerToTarget} says.
  */
 export const SESSION_POST_INTENTS = [
   "blocked_on_you",
@@ -34,8 +34,9 @@ export type SessionPostIntent = (typeof SESSION_POST_INTENTS)[number];
 
 /**
  * The intents that may WAKE the target's agent unprompted. `done` and `fyi`
- * are delivered (feed, inbox) but never wake anyone; `reply` wakes only the
- * asker ({@link isReplyToAsker}).
+ * are delivered (feed, inbox) but never wake anyone, whatever their cause;
+ * `reply` wakes when it answers a message the target sent
+ * ({@link isAnswerToTarget}).
  */
 export const WAKE_WORTHY_SESSION_POST_INTENTS = [
   "blocked_on_you",
@@ -51,20 +52,22 @@ export function isWakeWorthySessionPostIntent(
 }
 
 /**
- * May a `reply` wake its target? Only as an ANSWER to a question: its `cause`
- * is a `blocked_on_you` or `handoff` post (a reply to a `done` or `fyi`, a
- * "thanks", wakes nobody) addressed to the replier's own session, and the
- * reply goes back to that post's sender. A sender bound to no session cannot
- * show the question was its own, so its reply never wakes. The post door
- * still applies its hop and rate guards after this.
+ * May a post WAKE its target because of its `cause`? Yes when the cause is a
+ * message the TARGET sent to the sender, whatever that message's intent was:
+ * the target is waiting on an answer, so a conversation keeps going (A asks B,
+ * B answers, A replies, B wakes again). The caller still refuses a post whose
+ * own intent is `fyi` or `done`, and applies its pair, chain and self guards
+ * after this. A `done` cause closes the conversation: it is never answered
+ * into a wake. A sender bound to no session cannot show the cause was
+ * addressed to it, so it never wakes.
  */
-export function isReplyToAsker(
-  cause: Pick<SessionPostMeta, "intent" | "from" | "to"> | null,
+export function isAnswerToTarget(
+  cause: Pick<SessionPostMeta, "from" | "to" | "intent"> | null,
   p: { fromSessionId: string | null; toSessionId: string }
 ): boolean {
   return (
     !!cause &&
-    isWakeWorthySessionPostIntent(cause.intent) &&
+    cause.intent !== "done" &&
     !!p.fromSessionId &&
     cause.to.sessionId === p.fromSessionId &&
     cause.from.sessionId === p.toSessionId
@@ -102,8 +105,19 @@ export interface SessionPostRef {
   label?: string;
 }
 
-/** Why the pod delivered a wake-worthy post WITHOUT waking anyone. */
-export type SessionPostWakeHold = "hop_limit" | "rate_limited";
+/**
+ * Why the pod delivered a wake-worthy post WITHOUT waking anyone.
+ * `hop_limit` is the retired one-wake-per-chain rule: only rows stored before
+ * the chain ceiling carry it, and they still read back. `fresh_limit` = the
+ * per-pair cap on posts with no cause; `conversation_done` = the cause was a
+ * `done`, which closes the conversation.
+ */
+export type SessionPostWakeHold =
+  | "hop_limit"
+  | "rate_limited"
+  | "chain_limit"
+  | "fresh_limit"
+  | "conversation_done";
 
 export interface SessionPostMeta {
   intent: SessionPostIntent;
@@ -122,6 +136,13 @@ export interface SessionPostMeta {
    * in (its message id = the feed event id). Absent = not a reply to a wake.
    */
   cause?: string;
+  /**
+   * The conversation's root: the cause's own `rootId` (else the cause's id),
+   * or this post's own id when it has no cause. One count of wakes per root.
+   * Absent on rows stored before the root count (they fall back to the
+   * `cause` walk).
+   */
+  rootId?: string;
   /** Wake turns since an unprompted post: 0 without a cause, cause's hop + 1. */
   hop: number;
   /** Decided once, at the post: may this delivery wake the target's agent? */
@@ -175,6 +196,7 @@ export function readSessionPost(metadata: unknown): SessionPostMeta | null {
       })
     : [];
   const cause = str(r.cause);
+  const rootId = str(r.rootId);
   const readAt = str(r.readAt);
   const readBy = str(r.readBy);
   const hold = r.wakeHeld;
@@ -189,9 +211,14 @@ export function readSessionPost(metadata: unknown): SessionPostMeta | null {
     to: { sessionId: toSessionId },
     ...(refs.length ? { refs } : {}),
     ...(cause ? { cause } : {}),
+    ...(rootId ? { rootId } : {}),
     hop: typeof r.hop === "number" && r.hop >= 0 ? Math.floor(r.hop) : 0,
     wake: r.wake === true,
-    ...(hold === "hop_limit" || hold === "rate_limited"
+    ...(hold === "hop_limit" ||
+    hold === "rate_limited" ||
+    hold === "chain_limit" ||
+    hold === "fresh_limit" ||
+    hold === "conversation_done"
       ? { wakeHeld: hold }
       : {}),
     ...(readAt ? { readAt } : {}),

@@ -1,23 +1,18 @@
 /**
- * How an automation is doing, read off its latest runs (`automations.listRuns`,
- * the same read the Runs tab draws): the right column of its Overview
- * (founder, 18 Dec 2026, decision proposal 010b4e32).
- *
- * No door suggests a fix for a failed run (the only one, `diagnoseRun`, asks
- * an AI), so "what to fix" is the honest version: the latest failure's reason
- * and a door to that run, or the automation's own error when the pod turned
- * it off. Run states come from the shared declaration
- * (`AUTOMATION_RUN_STATUS_DECLARATION`), never a local list. "Fails often" is
- * the Engine map's own rule (`engineAttentionOf`, the "N fail often" count of
- * its river), applied to the runs read here so the verdict agrees with the
- * tally drawn under it: never a second threshold.
+ * How an automation is doing, read off its own status and its latest runs
+ * (`automations.listRuns`, the read the Runs tab draws). Run and automation
+ * states come from the shared declarations, never a local list; "fails often"
+ * is the Engine map's own rule (`engineAttentionOf`).
  *
  * Pure: no React, no tRPC.
  */
 import {
   AUTOMATION_RUN_STATUS_DECLARATION,
+  AUTOMATION_STATUS_DECLARATION,
   type AutomationRunStatusValue,
+  type AutomationStatusValue,
 } from "@synap-core/types/units";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 import { readChildFailure, ruleSilence } from "@synap-core/types/automations";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { CATALOGS } from "./copy";
@@ -51,6 +46,8 @@ export type RunsFocus =
    * "fails often" (`engineAttentionOf`), though the newest one went through.
    */
   | { kind: "fails_often"; failed: number; shown: number }
+  /** It is paused, a draft or archived: it starts no run until turned on. */
+  | { kind: "not_running"; status: string }
   /** It usually runs and has been quiet far longer than usual. */
   | { kind: "silent"; quietForMs: number }
   /** The runs read went through: nothing to fix. */
@@ -78,6 +75,34 @@ function categoryOf(status: string) {
     ? AUTOMATION_RUN_STATUS_DECLARATION[status as AutomationRunStatusValue]
         .category
     : null;
+}
+
+/** Whether the automation itself is live (its lifecycle category). */
+function isLive(status: string): boolean {
+  return (
+    Object.hasOwn(AUTOMATION_STATUS_DECLARATION, status) &&
+    AUTOMATION_STATUS_DECLARATION[status as AutomationStatusValue].category ===
+      "active"
+  );
+}
+
+/** A run that ended badly. A cancelled run is a person's own stop, not a fault. */
+function isFailure(run: RunRow): boolean {
+  return categoryOf(run.status) === "lost" && run.status !== "cancelled";
+}
+
+/** A run that ended, either way. One waiting on a person or a rule has not. */
+function isSettled(run: RunRow): boolean {
+  const category = categoryOf(run.status);
+  return category === "done" || category === "lost";
+}
+
+/** A message that is a machine key ("run.step_failed"), not words. */
+const MACHINE_KEY = /^[a-z][a-z0-9]*([_.:-][a-z0-9]+)*$/;
+
+/** An error line as words: a machine key is humanized, anything else kept. */
+export function readableError(line: string): string {
+  return MACHINE_KEY.test(line) ? humanizeToken(line) : line;
 }
 
 /**
@@ -120,7 +145,8 @@ export function failureReason(run: {
       cause: child.cause ? child.cause.replace(/\s+/g, " ") : null,
     };
   }
-  return { kind: "own", text: oneLine(text) };
+  const line = oneLine(text);
+  return { kind: "own", text: readableError(line) };
 }
 
 /**
@@ -163,8 +189,8 @@ export function runsSummary(
 ): RunsSummary {
   const sorted = [...runs].sort((a, b) => startedAtMs(b) - startedAtMs(a));
   const wentThrough = sorted.filter((r) => categoryOf(r.status) === "done");
-  const failures = sorted.filter((r) => r.status === "failed");
-  const latestSettled = sorted.find((r) => categoryOf(r.status) !== "active");
+  const failures = sorted.filter(isFailure);
+  const latestSettled = sorted.find(isSettled);
   const summary = {
     shown: sorted.length,
     wentThrough: wentThrough.length,
@@ -179,14 +205,24 @@ export function runsSummary(
       focus: { kind: "stopped", reason: failureReason(subject) },
     };
   }
-  if (latestSettled?.status === "failed") {
+  if (latestSettled && isFailure(latestSettled)) {
+    // The lead names this run: the list beneath holds the others.
     return {
       ...summary,
+      failures: failures
+        .filter((r) => r.id !== latestSettled.id)
+        .slice(0, FAILURES_SHOWN),
       focus: {
         kind: "latest_failed",
         run: latestSettled,
         reason: failureReason(latestSettled),
       },
+    };
+  }
+  if (!isLive(subject.status)) {
+    return {
+      ...summary,
+      focus: { kind: "not_running", status: subject.status },
     };
   }
   if (sorted.length === 0) {

@@ -14,6 +14,7 @@ import {
   resolveWaitKindLabel,
 } from "@synap-core/types/vocabulary";
 import { formatRelative, oneLine } from "../../../lib/format";
+import { readableError } from "./automation/runs-model";
 
 const MAX_SUMMARY = 280;
 
@@ -82,7 +83,7 @@ export function runLine(run: AutomationRunFacts): {
   if (error) {
     return {
       primary,
-      secondary: oneLine(error, 140),
+      secondary: readableError(oneLine(error, 140)),
     };
   }
   const steps = run.stepsCompleted ?? 0;

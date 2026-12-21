@@ -4,10 +4,13 @@
  * How an automation is doing: the right of its Overview (founder, 18 Dec
  * 2026, decision proposal 010b4e32). It leads with the one thing to look at
  * (`runsSummary`: turned off, the latest run failed, fails often, quiet too
- * long, or all clear), then the latest failures, each a door to its run, then a door to
- * every run. A failed read says so with Try again; it never reads as "no runs".
+ * long, or all clear), with the one filled button on a failure (open the run),
+ * then the other failures, each a door to its run, then a door to every run.
+ * Last and next run are in the page header's facts, not repeated here. A failed read says so with Try again; it never reads as "no runs".
  */
 
+import { Button } from "@heroui/react";
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { CircleAlert, CircleCheck, CircleDashed, XCircle } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -82,28 +85,60 @@ export function RunsColumn({
                 // The count line below says how many failed: one line, not two.
                 text: null,
               }
-            : focus.kind === "silent"
+            : focus.kind === "not_running"
               ? {
-                  pill: { kind: "stale" as const, label: t("focus.silent") },
+                  pill: {
+                    kind: "unknown" as const,
+                    label: t("focus.notRunning"),
+                  },
                   Icon: CircleDashed,
-                  text: t("focus.silentHint", {
-                    when: formatRelative(summary.latest?.startedAt ?? null),
+                  text: t("focus.notRunningHint", {
+                    status: resolveStatusLabel(focus.status).toLowerCase(),
                   }),
                 }
-              : focus.kind === "never_ran"
+              : focus.kind === "silent"
                 ? {
-                    pill: {
-                      kind: "unknown" as const,
-                      label: t("focus.neverRan"),
-                    },
+                    pill: { kind: "stale" as const, label: t("focus.silent") },
                     Icon: CircleDashed,
-                    text: t("focus.neverRanHint"),
+                    text: t("focus.silentHint", {
+                      when: formatRelative(summary.latest?.startedAt ?? null),
+                    }),
                   }
-                : {
-                    pill: { kind: "healthy" as const, label: t("focus.clear") },
-                    Icon: CircleCheck,
-                    text: null,
-                  };
+                : focus.kind === "never_ran"
+                  ? {
+                      pill: {
+                        kind: "unknown" as const,
+                        label: t("focus.neverRan"),
+                      },
+                      Icon: CircleDashed,
+                      text: t("focus.neverRanHint"),
+                    }
+                  : {
+                      pill: {
+                        kind: "healthy" as const,
+                        label: t("focus.clear"),
+                      },
+                      Icon: CircleCheck,
+                      text: null,
+                    };
+    // The next move on a failing automation: the run that failed (the lead's
+    // own, else the newest failure). The one filled button of the column.
+    const remedyRun =
+      focus.kind === "latest_failed"
+        ? focus.run
+        : focus.kind === "stopped"
+          ? (summary.failures[0] ?? null)
+          : null;
+    // The reason is said once: the lead's own run is not listed again, and
+    // for a stopped automation a row repeating its error is left out.
+    const rows = summary.failures.filter(
+      (run) =>
+        remedyRun?.id !== run.id &&
+        !(
+          focus.kind === "stopped" &&
+          reasonWords(failureReason(run), t) === lead.text
+        )
+    );
     return (
       <div className="flex flex-col gap-4">
         <div className="flex flex-col items-start gap-2">
@@ -114,8 +149,7 @@ export function RunsColumn({
           />
           {lead.text && (
             // A long reason wraps to two lines; the whole of it is on hover,
-            // and one door away: the latest failed run is always the first
-            // failure row below (one door per run).
+            // and the button beneath opens the run.
             <p
               title={lead.text}
               className="line-clamp-2 text-[13px] leading-relaxed text-foreground/80"
@@ -134,27 +168,27 @@ export function RunsColumn({
                     ok: summary.wentThrough,
                     n: summary.shown,
                   })}
-              {" · "}
-              {t("runs.lastRun", {
-                when: formatRelative(summary.latest?.startedAt ?? null),
-              })}
             </p>
           )}
-          {automation.nextRunAt && (
-            <p className="text-[12.5px] text-foreground/65">
-              {t("runs.nextRun", {
-                when: formatRelative(automation.nextRunAt),
-              })}
-            </p>
+          {remedyRun && onOpenRun && (
+            <Button
+              size="sm"
+              radius="md"
+              color="primary"
+              variant="solid"
+              onPress={() => onOpenRun(remedyRun)}
+            >
+              {t("failures.openFailed")}
+            </Button>
           )}
         </div>
-        {summary.failures.length > 0 && (
+        {rows.length > 0 && (
           <div className="flex flex-col gap-1">
             <h3 className="text-[12px] font-semibold text-foreground/65">
               {t("failures.label")}
             </h3>
             <div className="-mx-3 divide-y divide-foreground/[0.05]">
-              {summary.failures.map((run) => (
+              {rows.map((run) => (
                 <ResourceRow
                   key={run.id}
                   Icon={XCircle}

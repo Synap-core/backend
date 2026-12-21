@@ -615,6 +615,9 @@ export function registerAutomationsRoutes(app: HubHono): void {
         status: body.status as
           "draft" | "active" | "paused" | "error" | undefined,
         metadata: body.metadata as Record<string, unknown> | undefined,
+        ...(typeof body.expectedVersion === "number"
+          ? { expectedVersion: body.expectedVersion }
+          : {}),
         ...(typeof body.reasoning === "string" && body.reasoning
           ? { reasoning: body.reasoning }
           : {}),

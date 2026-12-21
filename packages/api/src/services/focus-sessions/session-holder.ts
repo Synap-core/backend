@@ -156,6 +156,13 @@ export interface HolderRunner {
    */
   verdictReason: string | null;
   /**
+   * Why it cannot run (0557): a HELD code of the one cannot-run vocabulary
+   * (`CANNOT_RUN_REASONS`), from its end report or the pod's refusal of its
+   * GitHub pass; a surface reads its line and door there. `null` = none
+   * known, or the run was replaced.
+   */
+  reasonCode: string | null;
+  /**
    * This run TOOK OVER from an earlier run of the session that was replaced
    * by its claim (0510, the run fence): its own epoch, and where the replaced
    * run ran and when it was last heard from. Absent = it replaced no run.
@@ -224,6 +231,7 @@ export type HolderFactRunner = Pick<
       | "exitCode"
       | "verdict"
       | "verdictReason"
+      | "reasonCode"
       | "processId"
       | "epoch"
       | "fenced"
@@ -246,6 +254,9 @@ function holderRunnerOf(r: HolderFactRunner): HolderRunner {
     exitCode: r.exitCode ?? null,
     verdict: r.verdict ?? null,
     verdictReason: r.verdictReason ?? null,
+    // A replaced run's reason is that run's, not the session's (the same
+    // rule as "nobody is running it", `cannotRunOfLastRun`).
+    reasonCode: r.fenced ? null : (r.reasonCode ?? null),
   };
 }
 
