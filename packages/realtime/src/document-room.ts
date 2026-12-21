@@ -130,7 +130,7 @@ export function trackRoomEdits(ydoc: Y.Doc): void {
     let content = false;
     let settled = false;
     for (const [type, keys] of tr.changed) {
-      if (type === meta) {
+      if ((type as unknown) === (meta as unknown)) {
         if (keys.has(ROOM_META_KEYS.revision)) settled = true;
       } else {
         content = true;
