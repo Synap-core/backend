@@ -1358,7 +1358,19 @@ export class EventRepository {
     days: number;
     now?: Date;
   }): Promise<AgentSpendSummary> {
-    const params: unknown[] = [filters.userId, filters.days];
+    const now = filters.now ?? new Date();
+    // The window's first UTC midnight, from the same clock the result is
+    // shaped with. A constant bound lets the events hypertable skip its old
+    // chunks; a now()-relative one plans every chunk.
+    const todayUtc = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate()
+    );
+    const since = new Date(
+      todayUtc - (filters.days - 1) * DAY_MS
+    ).toISOString();
+    const params: unknown[] = [filters.userId, since];
 
     let wsClause = "";
     if (filters.workspaceId) {
@@ -1385,8 +1397,7 @@ export class EventRepository {
       FROM events
       WHERE type = 'agentRun.create.completed'
         AND user_id = $1
-        AND timestamp >= ((date_trunc('day', now() AT TIME ZONE 'UTC')
-                           - make_interval(days => $2::int - 1)) AT TIME ZONE 'UTC')${wsClause}
+        AND timestamp >= $2::timestamptz${wsClause}
       GROUP BY GROUPING SETS ((${DAY}), ())
       ORDER BY is_total ASC, day ASC
     `;
@@ -1394,7 +1405,7 @@ export class EventRepository {
     const result = await this.query(query, params);
     return shapeAgentSpend(result.rows as AgentSpendRawRow[], {
       windowDays: filters.days,
-      now: filters.now ?? new Date(),
+      now,
     });
   }
 
