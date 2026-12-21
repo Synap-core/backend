@@ -2,7 +2,7 @@
  * The reading of an agent's ask that a document version become its next
  * release (`document/release`): the version and the label it suggests, from
  * the stored payload; nothing guessed when it is missing. Titled by what
- * approving does, in English and in French ("version publiée").
+ * approving does, in English and in French ("version validée").
  */
 import { describe, expect, it } from "vitest";
 import { releaseRequestView } from "./release.js";
@@ -74,6 +74,6 @@ describe("an agent's ask to release a document version", () => {
       proposalsT("fr")("proposals.reading.release.heading", {
         name: "Plan tarifaire",
       })
-    ).toBe("Publier une version de «\u00a0Plan tarifaire\u00a0»");
+    ).toBe("Valider une version de «\u00a0Plan tarifaire\u00a0»");
   });
 });
