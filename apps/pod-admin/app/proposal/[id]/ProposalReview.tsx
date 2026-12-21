@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { CardBody, CardHeader, Spinner } from "@heroui/react";
 import {
@@ -34,12 +34,8 @@ import { afterDecisionShown } from "./proposal-session-model";
 import { proposalPageT } from "./copy";
 import { requestReadFailure } from "./request-read-failure";
 import { RequestUnreadable } from "./RequestUnreadable";
-import {
-  performHandoff,
-  revisionChanged,
-  sheetState,
-  type SheetParams,
-} from "./sheet-model";
+import { revisionChanged, type SheetParams } from "./sheet-model";
+import { SheetOutcome } from "./SheetOutcome";
 
 /** Sends the reader to the object the request is about (its own component: the router is read only when it redirects). */
 function OpenOnObject({ path }: { path: string }) {
@@ -86,32 +82,6 @@ export function ProposalReview({
   // When the request's own newest event IS its status ("Approval failed",
   // 8h ago): folded into the status mark, said once (the body reports it).
   const [statusAt, setStatusAt] = useState<string | null>(null);
-
-  // The sheet's one extra read: may the result go back to the app, and where.
-  // The answer carries nothing for an app the pod does not trust.
-  const clientId = sheet?.clientId ?? null;
-  const target = trpc.proposals.sheetTarget.useQuery(
-    { clientId: clientId ?? "" },
-    { enabled: !!sheet && !!clientId, retry: false }
-  );
-  // A failed read is "not trusted": nothing is sent back.
-  const targetRead = target.isError ? { trusted: false as const } : target.data;
-  const sheetNow = sheet
-    ? sheetState({
-        id: proposalId,
-        status: query.data ? reviewStatus(query.data) : "pending",
-        decidedHere: decided,
-        hasClient: !!clientId,
-        target: targetRead,
-        returnTo: sheet.returnTo,
-      })
-    : null;
-  const handedOff = useRef(false);
-  useEffect(() => {
-    if (sheetNow?.phase !== "decided" || handedOff.current) return;
-    handedOff.current = true;
-    performHandoff(sheetNow.handoff, window);
-  }, [sheetNow]);
 
   // A session that expired mid-review returns tRPC UNAUTHORIZED — bounce to
   // login and back. Run it as an effect (not during render, matching
@@ -263,19 +233,22 @@ export function ProposalReview({
              with no list behind it: once this one is decided, the next one
              is a door here, not a trip back to Review. */
           afterDecision={
-            sheetNow ? (
-              sheetNow.phase === "decided" ? (
-                <p className="text-sm text-default-500">
-                  {sheetNow.handoff.post || sheetNow.handoff.redirect
-                    ? t("confirmSheet.sentBack")
-                    : t("confirmSheet.close")}
-                </p>
-              ) : undefined
-            ) : afterDecisionShown(decided, isActionable(status)) ? (
+            sheet ? undefined : afterDecisionShown(
+                decided,
+                isActionable(status)
+              ) ? (
               <AfterDecision proposalId={p.id} focus={decided} />
             ) : undefined
           }
         />
+        {sheet && (
+          <SheetOutcome
+            proposalId={p.id}
+            status={status}
+            decided={decided}
+            sheet={sheet}
+          />
+        )}
       </CardBody>
     </>,
     true
