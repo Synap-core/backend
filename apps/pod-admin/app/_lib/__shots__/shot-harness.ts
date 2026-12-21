@@ -31,6 +31,21 @@ export interface ShotSpec {
   shows: readonly string[];
 }
 
+/**
+ * Text as a person reads it, for comparing: HTML entities decoded (React
+ * writes an apostrophe as &#x27;), typographic quotes made plain, spaces
+ * collapsed. Applied to BOTH the body and the expected words.
+ */
+function plain(value: string): string {
+  const decoder = document.createElement("textarea");
+  decoder.innerHTML = value;
+  return decoder.value
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 class NoResize {
   observe() {}
   unobserve() {}
@@ -75,7 +90,7 @@ export async function renderShot(spec: ShotSpec): Promise<string> {
       await Promise.resolve();
     });
     const html = host.innerHTML;
-    const text = host.textContent ?? "";
+    const text = plain(host.textContent ?? "");
     const label = `${spec.screen}/${spec.state}`;
 
     const missed = unmockedReads();
@@ -87,7 +102,7 @@ export async function renderShot(spec: ShotSpec): Promise<string> {
     if (html.trim() === "")
       throw new Error(`${label}: the page rendered nothing`);
     for (const word of spec.shows) {
-      if (!text.includes(word)) {
+      if (!text.includes(plain(word))) {
         throw new Error(
           `${label}: the body does not show ${JSON.stringify(word)}`
         );

@@ -62,7 +62,8 @@ const states = [
   },
   {
     state: "failed",
-    reads: () => base().failed("documents.list"),
+    // An opaque failure (no readable reason): the page says the plain line.
+    reads: () => base().failed("documents.list", "ECONNRESET"),
     shows: [en["pages.list.failed"]],
   },
 ] as const;
