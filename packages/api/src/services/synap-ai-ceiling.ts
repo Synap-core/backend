@@ -315,16 +315,36 @@ export async function grantSynapAiDefaultReach(
 }
 
 /**
+ * Has this Synap AI EVER held a grant row, live or revoked? The one decision behind "a person who took their AI's access
+ * away is never given it back", shared by the claim doors and the boot pass.
+ */
+async function synapAiEverHeldGrant(agentUserId: string): Promise<boolean> {
+  const [any] = await db
+    .select({ id: grantRows.id })
+    .from(grantRows)
+    .where(eq(grantRows.principalUserId, agentUserId))
+    .limit(1);
+  return Boolean(any);
+}
+
+/**
  * The pod owner's Synap AI gets its default reach when the owner is seeded (a fresh self-serve pod), so app chat is not
- * refused with SYNAP_AI_NOT_CONNECTED on day one. Called by the claim doors right after `seedAdminUser`, the only
- * moments an owner appears (the grant lives in api: `@synap/database` cannot import it). Not a backfill: an existing pod
- * is not touched, a grant someone set is kept (`grantSynapAiDefaultReach`). Never throws: the owner row is written, so a
- * failure is returned for the caller to log and the owner connects on "Your AI".
+ * refused with SYNAP_AI_NOT_CONNECTED on day one. Called by the claim doors right after `seedAdminUser`, the moments an
+ * owner appears (the grant lives in api: `@synap/database` cannot import it). Same rule as the boot pass: only an AI that
+ * has NEVER held a grant row (revoked ones count) is given the reach, because `seedAdminUser` is idempotent and a CP
+ * bootstrap retry reaches this door again for an owner who may have taken their AI's access away. It is not the backfill:
+ * {@link grantPodOwnerSynapAiReachIfNeverSet} is, for owners seeded before this shipped. A grant someone set is kept.
+ * Never throws: the owner row is written, so a failure is returned for the caller to log and the owner connects on "Your AI".
  */
 export async function grantOwnerSynapAiDefaultReach(
   ownerUserId: string
-): Promise<{ result: "granted" | "kept" } | { error: string }> {
+): Promise<
+  { result: "granted" | "kept" } | { skipped: "had-a-grant" } | { error: string }
+> {
   try {
+    const { agentUserId } = await ensureSynapAiKey(ownerUserId);
+    if (await synapAiEverHeldGrant(agentUserId))
+      return { skipped: "had-a-grant" };
     return { result: await grantSynapAiDefaultReach(ownerUserId) };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
@@ -345,12 +365,8 @@ export async function grantPodOwnerSynapAiReachIfNeverSet(): Promise<
     const ownerId = await resolvePodOwnerUserId();
     if (!ownerId) return { skipped: "no-owner" };
     const { agentUserId } = await ensureSynapAiKey(ownerId);
-    const [any] = await db
-      .select({ id: grantRows.id })
-      .from(grantRows)
-      .where(eq(grantRows.principalUserId, agentUserId))
-      .limit(1);
-    if (any) return { skipped: "had-a-grant" };
+    if (await synapAiEverHeldGrant(agentUserId))
+      return { skipped: "had-a-grant" };
     return { result: await grantSynapAiDefaultReach(ownerId) };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
