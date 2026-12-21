@@ -135,7 +135,9 @@ import {
  * kinds `run` and `agent`.
  * 51 adds the palette door, the read `palette.search` (one of the pod-wide
  * lens ops and of the ops a project's page reads once).
- * 52 adds a send's fields (`turnSend`: `channelId` and `newConversation`,
+ * 52 adds the command bar's dictation (its messages, `commandBar`, and the
+ * show's `dictation`, `commandBarMessage`).
+ * 53 adds a send's fields (`turnSend`: `channelId` and `newConversation`,
  * a frame's new conversation).
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -185,7 +187,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   49: "119a3d0beea24cb5afba2b5978588bec3805f92a45fc747d217d085d94118795",
   50: "2429a9fd0889b33c9d74d7919e31ee5dcb17020cb19be6161b01e44c629c756f",
   51: "202c857f930a0e591c7b29a097fd68531456620cbf75461aa1ee9b7b369738a8",
-  52: "dea196a0eb98e84537adadfa4fd41611b715488fc3b164ba81996f02c1f1fddc",
+  52: "10044fa41d0def44ae5e2d0fb33f968c03cfa1271e0b678975638f89ec30e0be",
+  53: "d7b62916e0e03ef121f3b4ec34bbbbf6489d79bf19829b7187d59d432b28a81a",
 };
 
 describe("the frame contract's version", () => {

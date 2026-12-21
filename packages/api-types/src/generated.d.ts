@@ -16138,6 +16138,8 @@ export interface ProcessAutomation {
 	role: ProcessAutomationRole;
 	/** event | cron | webhook | manual. */
 	triggerType: string;
+	/** The trigger's settings (the cron expression, the event pattern): what the sentence "when" is said from. Optional: a reader built before it (sample data, an older pod) leaves it out. */
+	triggerConfig?: Record<string, unknown> | null;
 	/** draft | active | paused | archived | error. */
 	status: string;
 	sortOrder: number | null;
@@ -46640,6 +46642,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId: string | null;
 				approvedByUserId: string | null;
 				approvedDefinitionHash: string | null;
+				compiledStartOf: {
+					playbookId: string;
+					playbookName: string;
+					role: string;
+				} | null;
 				createdAt: Date;
 				createdBy: string;
 				description: string | null;
@@ -72021,6 +72028,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				sessionOutputs?: ProposalSessionName[];
 				sessionPrivate?: true;
 				sessionStage?: ProposalSessionName;
+				sessionStatus?: string;
 				setup?: ProposalSetup;
 				sourceMessageId: string | null;
 				status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72186,6 +72194,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72287,6 +72296,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";

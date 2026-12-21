@@ -147,6 +147,7 @@ import {
   isUnboundedFullAccess,
 } from "../access/grant-door-fence.js";
 import { TRPCError } from "@trpc/server";
+import { readCompiledStartOwner } from "../services/playbooks/playbook-automation-links.js";
 import { isCronTimezone, nextCronRunAtFor } from "@synap/shared-utils";
 import {
   automationReachesOutside,
@@ -2213,6 +2214,33 @@ export async function resolveAvailableActions(
   return actionOptionSchema.array().parse(actions);
 }
 
+/**
+ * A start a playbook's activator compiled (join role `activator` / `link`) has
+ * its content written on the PLAYBOOK: a second edit here would be a second place to write
+ * the same WHEN, overwritten by the next compile pass. Refused, naming the
+ * process to edit instead. The compile pass itself writes through this router
+ * as `governedByParentWrite: "rule.update"` and passes. Hand-written starters
+ * and every other automation are not guarded.
+ */
+async function assertNotCompiledStart(
+  database: Awaited<ReturnType<typeof getDb>>,
+  ctx: unknown,
+  automationId: string
+): Promise<void> {
+  if (
+    (ctx as { governedByParentWrite?: string }).governedByParentWrite ===
+    "rule.update"
+  ) {
+    return;
+  }
+  const owner = await readCompiledStartOwner(database, automationId);
+  if (!owner) return;
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message: `This automation is how the process "${owner.playbookName}" (playbook ${owner.playbookId}) starts: its start is written on the process. Edit the process's activators (synap_update_playbook) instead; nothing was changed.`,
+  });
+}
+
 export const automationsRouter = router({
   // ── List automations ────────────────────────────────────────────────────────
 
@@ -2650,6 +2678,9 @@ export const automationsRouter = router({
       return {
         ...row,
         processNames: await readFlowProcessNames(ctx, row.flowDefinition),
+        // The process whose activator compiled this start, or null: the page
+        // shows it read-only and sends the person to that process.
+        compiledStartOf: await readCompiledStartOwner(await getDb(), row.id),
       };
     }),
 
@@ -3118,6 +3149,18 @@ export const automationsRouter = router({
         action: "update",
         workspaceId: existing.workspaceId,
       });
+      // A compiled start's CONTENT is written on the process. A status move
+      // (`status`) stays here until the process page has its own toggle.
+      if (
+        input.name !== undefined ||
+        input.description !== undefined ||
+        input.triggerType !== undefined ||
+        input.triggerConfig !== undefined ||
+        input.flowDefinition !== undefined ||
+        input.metadata !== undefined
+      ) {
+        await assertNotCompiledStart(database, ctx, input.id);
+      }
 
       // An edit made against an older definition than the stored one is
       // refused: two writers editing one flow must not overwrite each other.

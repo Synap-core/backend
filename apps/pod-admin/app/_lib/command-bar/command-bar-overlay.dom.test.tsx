@@ -40,7 +40,7 @@
  *  - a cell that declares `chat.send` asks the pod AI through the host's
  *    turn relay: its question is sent AS THE PERSON as a NEW conversation in
  *    the page's space (no channel), and the pod's first event, naming the
- *    room it made, reaches the frame (frame contract 52; rules out "the bar's
+ *    room it made, reaches the frame (frame contract 53; rules out "the bar's
  *    host never answers a turn message"); a cell that does not declare it
  *    sends nothing.
  *
@@ -157,6 +157,20 @@ vi.mock("../object/content/frame-link-door", () => ({
 vi.mock("next/navigation", () => ({
   usePathname: () => "/open/entity/e-1",
   useRouter: () => ({ push() {}, replace() {} }),
+}));
+// The frame reads the pod's dictation door (a query, for the microphone it
+// lends the cell); this file is about the frame's protocol, so the door
+// answers "no microphone" without a query client.
+vi.mock("./voice-door", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./voice-door")>()),
+  useVoiceDoor: () => ({
+    shown: false,
+    setup: false,
+    records: false,
+    status: { state: "loading" as const },
+    fetching: false,
+    refetch() {},
+  }),
 }));
 // Pod admin's own bar, as a probe: whether it is open, and on which words.
 vi.mock("../../(admin)/components/search-modal", () => ({
@@ -706,6 +720,7 @@ describe("the real overlay frame", () => {
       open: true,
       context: CONTEXT,
       query: "crm",
+      dictation: "unavailable",
     });
     act(() => root!.render(draw(false, undefined, CONTEXT, "crm")));
     expect(shows().at(-1)).not.toHaveProperty("query");
@@ -760,6 +775,7 @@ describe("the real overlay frame", () => {
       open: true,
       context: CONTEXT,
       pages,
+      dictation: "unavailable",
     });
     act(() => root!.render(drawPages(false)));
     expect(shows().at(-1)).not.toHaveProperty("pages");
@@ -838,7 +854,7 @@ describe("the real overlay frame", () => {
   });
 });
 
-describe("the bar asks the pod AI (frame contract 52)", () => {
+describe("the bar asks the pod AI (frame contract 53)", () => {
   const ROOM = "22222222-2222-4222-8222-222222222222";
   const cellRow = (writes: unknown[]) => ({
     rendererType: "frame",

@@ -239,3 +239,59 @@ describe("failureHandlingView — a missing connection (A6)", () => {
     });
   });
 });
+
+describe("failureHandlingView: the AI's session ended", () => {
+  const data = {
+    failure: {
+      errorClass: "conflict",
+      handling: {
+        owner: "ai",
+        why: "returned",
+        at: "2026-12-18T10:00:00.000Z",
+        errorId: "e1",
+        errorClass: "conflict",
+        returns: { conflict: 1 },
+      },
+    },
+  };
+  it("a conflict from an ended session reads needs_you with Dismiss, never Try again", () => {
+    const v = failureHandlingView(
+      { status: "approval_failed", data, sessionStatus: "closed" },
+      { now: Date.parse("2026-12-21T10:00:00.000Z"), locale: "en" }
+    );
+    expect(v?.state).toBe("needs_you");
+    expect(v?.action).toBe("dismiss");
+    expect(v?.note).toBe("The item changed since: ask for a fresh change");
+  });
+  it("a stale session is not ended: still sent back", () => {
+    const v = failureHandlingView(
+      { status: "approval_failed", data, sessionStatus: "stale" },
+      { now: Date.parse("2026-12-21T10:00:00.000Z"), locale: "en" }
+    );
+    expect(v?.state).toBe("sent_back");
+  });
+  it("a temporary failure from an ended session keeps Try again", () => {
+    const transient = {
+      failure: {
+        errorClass: "transient",
+        handling: { ...data.failure.handling, errorClass: "transient" },
+      },
+    };
+    const v = failureHandlingView(
+      {
+        status: "approval_failed",
+        data: transient,
+        sessionStatus: "cancelled",
+      },
+      { now: Date.parse("2026-12-21T10:00:00.000Z"), locale: "en" }
+    );
+    expect(v?.action).toBe("try_again");
+  });
+  it("stays sent back while the session is active", () => {
+    const v = failureHandlingView(
+      { status: "approval_failed", data, sessionStatus: "active" },
+      { now: Date.parse("2026-12-21T10:00:00.000Z"), locale: "en" }
+    );
+    expect(v?.state).toBe("sent_back");
+  });
+});

@@ -1,6 +1,6 @@
 /**
  * Which channel a cell's frame may send in (frame contract 34): the PAGE's,
- * and only for a cell that may send as the person; and (contract 52) the
+ * and only for a cell that may send as the person; and (contract 53) the
  * command bar's new conversations, only for a cell that declares `chat.send`.
  */
 import { describe, expect, it } from "vitest";
@@ -50,7 +50,7 @@ describe("turnTargetFor", () => {
   });
 });
 
-describe("newConversationTargetFor (the command bar, contract 52)", () => {
+describe("newConversationTargetFor (the command bar, contract 53)", () => {
   const BAR = "cell:synap-renderers:command-bar";
   const lens = { workspaceId: null, projectId: null };
 

@@ -8,6 +8,7 @@
  * said, never drawn as "none connected"; no broker is explained.
  */
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Button,
@@ -16,7 +17,7 @@ import {
   DropdownMenu,
   DropdownTrigger,
 } from "@heroui/react";
-import { ChevronDown } from "lucide-react";
+import { ArrowRight, ChevronDown } from "lucide-react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../lib/trpc";
@@ -126,6 +127,16 @@ export function AccountsSection() {
             />
           ))}
         </div>
+      )}
+      {view.kind === "read" && view.connected.length > 0 && (
+        <Link
+          href="/sources?whose=mine"
+          data-accounts-sources-door=""
+          className="mt-3 inline-flex items-center gap-1 text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+        >
+          {t("accounts.sourcesDoor")}
+          <ArrowRight className="h-3 w-3" aria-hidden />
+        </Link>
       )}
     </SectionCard>
   );

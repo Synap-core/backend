@@ -28,6 +28,7 @@ import {
   and,
   asc,
   eq,
+  inArray,
   playbookAutomations,
   playbooks,
   type getDb,
@@ -118,4 +119,35 @@ export async function addPlaybookAutomation(
         playbookAutomations.automationId,
       ],
     });
+}
+
+/**
+ * The process that OWNS an automation's start: the playbook whose activator
+ * compiled it (join role `activator`, or `link` for a run-ended link), or null
+ * for any other automation (a hand-written `starter`, a flow, an unlinked one).
+ * The ONE read behind the write-door guard `assertNotCompiledStart`
+ * (routers/automations.ts): the activator is where the WHEN is written, so an
+ * edit of its compiled automation is made on the playbook.
+ */
+export async function readCompiledStartOwner(
+  db: Pick<Db, "select">,
+  automationId: string
+): Promise<{ playbookId: string; playbookName: string; role: string } | null> {
+  const [row] = await db
+    .select({
+      playbookId: playbookAutomations.playbookId,
+      playbookName: playbooks.name,
+      role: playbookAutomations.role,
+    })
+    .from(playbookAutomations)
+    .innerJoin(playbooks, eq(playbooks.id, playbookAutomations.playbookId))
+    .where(
+      and(
+        eq(playbookAutomations.automationId, automationId),
+        inArray(playbookAutomations.role, ["activator", LINK_ROLE])
+      )
+    )
+    .orderBy(asc(playbookAutomations.createdAt))
+    .limit(1);
+  return row ? { ...row, role: row.role ?? "activator" } : null;
 }

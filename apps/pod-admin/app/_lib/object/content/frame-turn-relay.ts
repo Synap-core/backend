@@ -1,7 +1,7 @@
 /**
  * The host's side of `chat.send` (frame contract 34,
  * `@synap-core/types/cell-bridge` `chat-turn.ts`): a frame's message, sent
- * as the signed-in person in the channel THE PAGE shows, or (contract 52,
+ * as the signed-in person in the channel THE PAGE shows, or (contract 53,
  * the command bar) in a NEW conversation the pod makes in the page's lens,
  * and the turn it starts relayed back to the frame, event by event.
  *
@@ -41,7 +41,7 @@ import {
 } from "@synap-core/types/cell-bridge";
 
 /**
- * Where a new conversation is made (contract 52): the lens of the host's
+ * Where a new conversation is made (contract 53): the lens of the host's
  * page. No space: pod-wide (founder decision D3, 21 Dec 2026).
  */
 export interface FrameTurnNewConversation {

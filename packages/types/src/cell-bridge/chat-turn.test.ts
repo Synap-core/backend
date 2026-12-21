@@ -76,7 +76,7 @@ describe("what a frame sends (parseFrameTurnMessage)", () => {
     });
   });
 
-  it("a send may name a channel (one the host gave: the relay checks) or start a new conversation (contract 52)", () => {
+  it("a send may name a channel (one the host gave: the relay checks) or start a new conversation (contract 53)", () => {
     const send = {
       type: "synap:turn:send",
       v: 1,

@@ -1,0 +1,129 @@
+name: Mirror CI images to GHCR
+
+# CI's database service containers pull from GHCR, not Docker Hub. Docker Hub
+# throttles anonymous pulls from GitHub's shared runner IPs (16 Dec 2026: a
+# 401, then "429 too many failed login attempts", and every Release gate red
+# in seconds), and the repo has no Docker Hub account. This copies the
+# upstream images, unchanged, to ghcr.io/synap-core/<name>.
+#
+# What it copies: the image index and every platform image, byte for byte
+# (`docker buildx imagetools create` copies registry to registry; nothing is
+# rebuilt). The index gets two annotations: org.opencontainers.image.source,
+# which links the package to this repo (so this repo's GITHUB_TOKEN can read
+# and write it), and a description. Platform digests stay upstream's.
+#
+# The workflows pin the mirror BY DIGEST (ci.yml, red-main.yml,
+# docker-publish.yml): a refresh here moves the tag, never what CI runs. Each
+# run also tags <tag>-<yyyymmdd>, so a pinned digest stays tagged. To adopt a
+# newer upstream, take the digest this run prints in its summary and replace
+# the old one in those workflows, in a reviewed PR.
+#
+# Runs: by hand, weekly, and when this file changes on main.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/mirror-ci-images.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-ci-images
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Mirror ${{ matrix.source }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: docker.io/timescale/timescaledb-ha:pg16
+            target: ghcr.io/synap-core/timescaledb-ha
+            tag: pg16
+          - source: docker.io/timescale/timescaledb-ha:pg15
+            target: ghcr.io/synap-core/timescaledb-ha
+            tag: pg15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # GHCR only: Docker Hub is read anonymously.
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Anonymous Docker Hub reads from a runner are throttled: retry with
+      # backoff. A run that still fails leaves the pinned mirror as it was.
+      - name: Copy ${{ matrix.source }} to ${{ matrix.target }}:${{ matrix.tag }}
+        env:
+          SOURCE: ${{ matrix.source }}
+          TARGET: ${{ matrix.target }}
+          TAG: ${{ matrix.tag }}
+        run: |
+          set -euo pipefail
+          DATED="$TAG-$(date -u +%Y%m%d)"
+          for attempt in 1 2 3 4 5; do
+            if docker buildx imagetools create \
+                --annotation "index:org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+                --annotation "index:org.opencontainers.image.description=Mirror of $SOURCE for Synap CI (Docker Hub throttles anonymous pulls from GitHub runners). Refreshed by .github/workflows/mirror-ci-images.yml." \
+                -t "$TARGET:$TAG" -t "$TARGET:$DATED" "$SOURCE"; then
+              exit 0
+            fi
+            [ "$attempt" = 5 ] && break
+            wait=$(( 30 * 2 ** attempt ))
+            echo "::warning::copy attempt $attempt failed; retrying in ${wait}s"
+            sleep "$wait"
+          done
+          echo "::error::could not copy $SOURCE after 5 attempts"
+          exit 1
+
+      - name: Print the digest to pin
+        env:
+          TARGET: ${{ matrix.target }}
+          TAG: ${{ matrix.tag }}
+        run: |
+          set -euo pipefail
+          DIGEST="$(docker buildx imagetools inspect "$TARGET:$TAG" --format '{{json .Manifest}}' | jq -r .digest)"
+          REF="$TARGET:$TAG@$DIGEST"
+          PINNED="$(grep -rhoE "$TARGET:$TAG@sha256:[0-9a-f]{64}" .github/workflows | sort -u || true)"
+          {
+            echo "## $TARGET:$TAG"
+            echo
+            echo '```'
+            echo "$REF"
+            echo '```'
+            echo
+            if [ -z "$PINNED" ]; then
+              echo "No workflow pins $TARGET:$TAG."
+            elif [ "$PINNED" = "$REF" ]; then
+              echo "The workflows already pin this digest."
+            else
+              echo "The workflows pin:"
+              echo
+              echo '```'
+              echo "$PINNED"
+              echo '```'
+              echo
+              echo "Upstream moved. To adopt it, replace that digest in .github/workflows (ci.yml, red-main.yml, docker-publish.yml) in a reviewed PR."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

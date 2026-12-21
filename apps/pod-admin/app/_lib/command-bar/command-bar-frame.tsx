@@ -20,7 +20,7 @@
  *     closes it too. An object it opens (`synap:navigate`,
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
- *   - It may ask the pod AI (frame contract 52, `chat.send` with
+ *   - It may ask the pod AI (frame contract 53, `chat.send` with
  *     `newConversation`): when its installed row declares `chat.send`, its
  *     turn messages go to the turn relay (`use-frame-turn.ts`), which sends
  *     each question AS THE PERSON as a NEW conversation in the page's space
@@ -38,14 +38,17 @@
 
 import {
   buildCellModuleFrameSrcdoc,
+  commandBarDictatedMessage,
   commandBarMessage,
   isCommandBarDismiss,
+  parseCommandBarDictate,
   parseFrameHotkey,
   postToFrame,
   FRAME_NAVIGATE_TYPE,
   FRAME_SURFACE_OPEN_TYPE,
   type CellBridgeTarget,
   type CommandBarContext,
+  type CommandBarDictatedReason,
   type CommandBarPage,
 } from "@synap-core/types/cell-bridge";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -69,6 +72,7 @@ import {
   useFrameTurn,
 } from "../object/content/use-frame-turn";
 import { frameT } from "../object/content/frame-copy";
+import { useDictation } from "./input-extras";
 
 /**
  * Where the bar sits, open: the overlay over the page and the box the cell
@@ -105,6 +109,19 @@ export function closesCommandBar(
   return type === FRAME_NAVIGATE_TYPE || type === FRAME_SURFACE_OPEN_TYPE;
 }
 
+/** The short code the cell is told when dictation fails (it draws its own words). */
+export function dictationReason(
+  problem: { key: string } | null
+): CommandBarDictatedReason {
+  if (problem?.key === "voice.denied") return "denied";
+  if (
+    problem?.key === "voice.noMicrophone" ||
+    problem?.key === "voice.refused.notConfigured"
+  )
+    return "unavailable";
+  return "failed";
+}
+
 export function CommandBarFrame({
   cellKey,
   open,
@@ -139,6 +156,8 @@ export function CommandBarFrame({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [status, setStatus] = useState<CommandBarFrameState>("starting");
   const [height, setHeight] = useState(COMMAND_BAR_INITIAL_HEIGHT);
+  const dictated = useRef<string | null>(null);
+  const dictating = useRef(false);
   const { resolvedTheme } = useTheme();
   const theme: "light" | "dark" = resolvedTheme === "dark" ? "dark" : "light";
   const themeRef = useRef(theme);
@@ -150,6 +169,31 @@ export function CommandBarFrame({
   openRef.current = open;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  // Dictation (frame contract 52): the cell's sandbox cannot record, so the
+  // host does, through the same hook as the host bar and the pod's one door.
+  // The door is asked once the cell is warm (kept 10 minutes), so a show can
+  // say whether the mic is there. Only the open bar records.
+  const voice = useDictation({
+    onText: (said) => {
+      dictated.current = said;
+    },
+    active: status === "ready",
+  });
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+  const dictationAvailable = voice.shown;
+  const dictationAvailableRef = useRef(dictationAvailable);
+  dictationAvailableRef.current = dictationAvailable;
+  const tell = (
+    state: "idle" | "listening" | "transcribing" | "error",
+    extra?: { text?: string; reason?: CommandBarDictatedReason }
+  ) => {
+    const frame = frameRef.current?.contentWindow;
+    if (frame) postToFrame(frame, commandBarDictatedMessage(state, extra));
+  };
+  const tellRef = useRef(tell);
+  tellRef.current = tell;
 
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey },
@@ -273,6 +317,26 @@ export function CommandBarFrame({
       void host(event);
       if (openRef.current && closesCommandBar(event, frame))
         onCloseRef.current();
+      // Its dictate request: this frame's window only, and only while the
+      // bar is open (a hidden bar never records).
+      if (frame && event.source === frame && event.origin === "null") {
+        const ask = parseCommandBarDictate(event.data);
+        if (!ask || !openRef.current) return;
+        if (ask.action === "start") {
+          if (!dictationAvailableRef.current) {
+            tellRef.current("error", { reason: "unavailable" });
+            return;
+          }
+          dictating.current = true;
+          dictated.current = null;
+          voiceRef.current.start();
+        } else if (ask.action === "stop") voiceRef.current.stop();
+        else {
+          dictating.current = false;
+          voiceRef.current.cancel();
+          tellRef.current("idle");
+        }
+      }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -293,6 +357,33 @@ export function CommandBarFrame({
   const linkDoor = useFrameLinkDoor(frameRef, live, 0);
   useFrameModuleDoor(frameRef, live, 0);
 
+  // The dictation's phases, told to the cell as they happen; at the end the
+  // words (idle + text) or a reason code (error). A recording nobody asked
+  // for is never reported.
+  const { phase: voicePhase, problem: voiceProblem } = voice;
+  useEffect(() => {
+    if (!dictating.current) return;
+    if (voicePhase === "listening") tellRef.current("listening");
+    else if (voicePhase === "writing") tellRef.current("transcribing");
+    else if (voicePhase === "idle") {
+      dictating.current = false;
+      const text = dictated.current;
+      dictated.current = null;
+      if (text) tellRef.current("idle", { text });
+      else if (voiceProblem)
+        tellRef.current("error", { reason: dictationReason(voiceProblem) });
+      else tellRef.current("idle");
+    }
+  }, [voicePhase, voiceProblem]);
+
+  // Hidden or dismissed: the microphone stops and nothing is sent.
+  useEffect(() => {
+    if (open) return;
+    dictating.current = false;
+    dictated.current = null;
+    voiceRef.current.cancel();
+  }, [open]);
+
   // Shown or hidden: the cell is told, with the page it is on and, on a
   // show, the words it was handed and the host's pages.
   const contextKey = JSON.stringify(context);
@@ -307,7 +398,8 @@ export function CommandBarFrame({
         open,
         JSON.parse(contextKey),
         handedQuery,
-        JSON.parse(pagesKey)
+        JSON.parse(pagesKey),
+        dictationAvailableRef.current ? "available" : "unavailable"
       )
     );
     if (open) frameRef.current?.focus({ preventScroll: true });

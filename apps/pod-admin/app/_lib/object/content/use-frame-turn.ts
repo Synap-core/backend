@@ -10,7 +10,7 @@
  * declares `chat.send`) and the PAGE (the channel its route shows). A cell
  * that does not declare it, or a page that shows no channel, gets none: its
  * frame's turn messages are not answered. The command bar
- * (`newConversationTargetFor`, contract 52) shows no channel: its cell starts
+ * (`newConversationTargetFor`, contract 53) shows no channel: its cell starts
  * a NEW conversation per question, in the page's lens.
  *
  * The person's own door: `POST /api/chat/turns` on the pod, with the
@@ -60,7 +60,7 @@ export function turnTargetFor(
 }
 
 /**
- * The command bar's turns (contract 52): no page channel; each question its
+ * The command bar's turns (contract 53): no page channel; each question its
  * cell sends with `newConversation` is a NEW conversation (founder decision
  * D1), made in `lens`, the page's space and project (none: pod-wide,
  * decision D3). Only for a cell whose installed row declares `chat.send` and

@@ -1,6 +1,6 @@
 /**
  * A NEW conversation through the REAL `channels.sendMessage` procedure, on
- * PGlite (frame contract 52, plan "one input, next" 336c184e, lane A1): a
+ * PGlite (frame contract 53, plan "one input, next" 336c184e, lane A1): a
  * person's question from ⌘K, sent with `newConversation` and no channel.
  *
  * What this proves, each row ruling out a wrong outcome:
@@ -167,7 +167,7 @@ beforeAll(async () => {
   );
 });
 
-describe("sendMessage with newConversation (frame contract 52)", () => {
+describe("sendMessage with newConversation (frame contract 53)", () => {
   it("on a page with no space: a pod-wide room of its own, and the stream's first event names it", async () => {
     const { frames, error } = await send({
       content: "What is due this week?\nAnd who owns it?",

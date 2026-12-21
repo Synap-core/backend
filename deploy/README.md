@@ -342,8 +342,10 @@ follow it:
   `{"version":1,"auto":…,"channel":…,"explicit":…,"updatedAt":…}`, where
   `explicit` says the owner chose it. Each heal tick turns `synap-update.timer`
   on or off to match, and the nightly run (03:00–05:00) uses its channel,
-  **only when `explicit` is true**: a pod whose owner never chose keeps its
-  timer as installed (off on a fresh install). The operator's own
+  when `explicit` is true. A pod whose owner never chose follows the pod's
+  default, **auto on**: heal turns the timer on (founder, 2026-12-21: nobody
+  has to go on the server), never off; to keep it off, write `"auto": false`
+  in `state/update-policy.json` or mask the timer. The operator's own
   `state/update-policy.json` (`auto`, `channel`, `window`, `pinned`) wins over
   the pod setting key by key; nothing in the pod writes it, and
   `synap units install --enable-auto-update` writes `auto: true` into it.
@@ -382,8 +384,10 @@ What changes for an operator when a pod updates past a release. Newest first.
   timer on or off from the pod's **explicit** update setting (the owner chose
   it in the pod, `state/update-setting/updates.json` with `explicit: true`),
   and turns it **off** when the operator's `state/update-policy.json` says
-  `"auto": false`. A pod whose owner never chose keeps its timer as
-  installed.
+  `"auto": false`. A pod whose owner never chose follows the pod's default,
+  auto on: heal turns its timer on (from 2026-12-21; before, it stayed off as
+  installed, so an untouched pod never updated itself). A masked timer is
+  never touched.
 - **A host set up with `--enable-auto-update` before this release is turned
   off** when the pod's owner explicitly chose auto off: that older install
   enabled the timer but wrote nothing into `update-policy.json`, so the pod's

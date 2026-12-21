@@ -414,7 +414,15 @@
  *      one a project's page reads once (`CELL_BRIDGE_PROJECT_MERGED_OPS`). A
  *      bundle that reads it needs 51; a pod on 50 refuses it, so it holds
  *      the bundle.
- *  52  a new conversation from a frame (plan "one input, next" 336c184e,
+ *  52  the command bar's dictation (`command-bar.ts`): the host owns the
+ *      microphone (a sandboxed frame cannot record). The frame asks with
+ *      `synap:command-bar:dictate` (`start`, `stop`, `cancel`), the host
+ *      answers with `synap:command-bar:dictated` (`listening`, `transcribing`,
+ *      then `idle` with the words to add at the cursor, or `error` with a
+ *      reason), and a show carries `dictation` (`available` or
+ *      `unavailable`). A host on 51 sends no `dictation`, so a cell that
+ *      draws a microphone draws none there.
+ *  53  a new conversation from a frame (plan "one input, next" 336c184e,
  *      lane A1; founder decisions D1 and D3, 21 Dec 2026; `chat-turn.ts`):
  *      `synap:turn:send` gains `newConversation` (true: the pod makes a NEW
  *      room for this question, in the space and project of the HOST's page,
@@ -425,9 +433,9 @@
  *      a new conversation where the host starts none, is answered
  *      `failed: no-access`. Only the command bar's host starts new
  *      conversations, for a cell whose installed row declares `chat.send`.
- *      A bundle that sends either field needs 52: a host on 51 drops both
+ *      A bundle that sends either field needs 53: a host on 52 drops both
  *      and sends in the page's channel (or answers nothing where the page
- *      shows none), so it holds the bundle. From 52 the shape also holds a
+ *      shows none), so it holds the bundle. From 53 the shape also holds a
  *      send's fields (`FRAME_TURN_SEND_FIELDS`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 52;
+export const CELL_BRIDGE_CONTRACT_VERSION = 53;

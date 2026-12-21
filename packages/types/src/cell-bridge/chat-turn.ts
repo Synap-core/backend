@@ -15,7 +15,7 @@
  * Rules the relay keeps (stated here so every relay keeps the same ones):
  *   - the channel is one the HOST gave the frame, never the frame's own
  *     pick: THE channel the host page shows (by the host's own route), or,
- *     where the host lets the frame start one (contract 52, the command bar:
+ *     where the host lets the frame start one (contract 53, the command bar:
  *     `newConversation`), a NEW conversation the pod makes, in the space and
  *     project of the host's page (pod-wide on a page with no space); its id
  *     comes back in the turn's first event (`start`, `channelId`), and only
@@ -78,7 +78,7 @@ export const FRAME_TURN_MESSAGE_TYPES = [
 ] as const;
 
 /**
- * The fields a `send` may carry (contract 52 added `channelId` and
+ * The fields a `send` may carry (contract 53 added `channelId` and
  * `newConversation`): its retry key, its text, and where it goes, either a
  * channel the host gave the frame or a new conversation, never both. Neither:
  * the channel the host page shows.

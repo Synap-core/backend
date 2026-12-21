@@ -1,6 +1,6 @@
 /**
  * The host's side of `chat.send` (frame contract 34): a frame's message is
- * sent as the person in THE PAGE's channel, or (contract 52, the command bar)
+ * sent as the person in THE PAGE's channel, or (contract 53, the command bar)
  * in a NEW conversation the pod makes in the page's lens, and its turn
  * relayed back event by event, ending with one `done` or one `failed`. A
  * frame may name only a channel its host gave it.
@@ -256,7 +256,7 @@ describe("the turn relay", () => {
   });
 });
 
-describe("where a frame may send (frame contract 52)", () => {
+describe("where a frame may send (frame contract 53)", () => {
   const NEW_ROOM = "22222222-2222-4222-8222-222222222222";
   const SPACE = "33333333-3333-4333-8333-333333333333";
   const evIn = (
