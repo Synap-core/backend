@@ -30,11 +30,12 @@ export function readImportQuality(data: unknown): ImportQualityView | null {
   const raw = Array.isArray(q.findings) ? q.findings : [];
   const findings = raw.flatMap((f, i) => {
     if (!isRecord(f) || typeof f.message !== "string") return [];
-    if (f.severity !== "warn" && f.severity !== "blocker") return [];
+    const severity = f.severity;
+    if (severity !== "warn" && severity !== "blocker") return [];
     return [
       {
         id: typeof f.id === "string" ? f.id : `finding-${i}`,
-        severity: f.severity,
+        severity,
         message: f.message,
       },
     ];
