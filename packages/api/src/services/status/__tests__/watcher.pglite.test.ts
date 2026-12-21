@@ -947,18 +947,13 @@ describe("the status watcher, on dev work standing still", () => {
       ],
     });
     // The culprit merged before today: only its dev.pr_merged fact names it.
-    await fact(
-      "dev.pr_merged",
-      new Date(T1.getTime() - (WORK_CLOCK.quiet + 3 * HOUR)),
-      "pr",
-      {
-        repo: AB,
-        number: 90,
-        url: `https://github.com/${AB}/pull/90`,
-        title: "feat: the old change",
-        sessionId: S_OLD_CULPRIT,
-      }
-    );
+    await fact("dev.pr_merged", new Date(T1.getTime() - 50 * HOUR), "pr", {
+      repo: AB,
+      number: 90,
+      url: `https://github.com/${AB}/pull/90`,
+      title: "feat: the old change",
+      sessionId: S_OLD_CULPRIT,
+    });
     await snapshotAt(T1, {
       repo: AB,
       observedAt: T1.toISOString(),

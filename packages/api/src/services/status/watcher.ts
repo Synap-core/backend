@@ -667,9 +667,11 @@ export function oneDevPushPerRepo(fresh: readonly SignalCandidate[]): void {
 
 /**
  * How far before `redSince.at` a culprit's merge is looked for: the merge
- * turned main red, so it precedes `at` by the CI run, never by more than this.
+ * turned main red, so it precedes `at` by its CI run plus the red's detection.
+ * A generous week, the lead dev facts use elsewhere: a late CI run or a slow
+ * detection must never hide the real culprit.
  */
-export const CULPRIT_MERGE_SLACK_MS = DAY_MS;
+export const CULPRIT_MERGE_SLACK_MS = 7 * DAY_MS;
 
 /**
  * How far back the merge is looked for when the snapshot's `redSince` does
