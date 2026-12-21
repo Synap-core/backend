@@ -316,7 +316,7 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
     for (let i = 0; i < 5; i++) {
       await runDevLoopObservation(
         job("dev.pr_merged", "asserted", {
-          factKey: `forged-time-${i}`,
+          factKey: `dev.pr_merged:synap-core/backend#255@2026-12-21T10:0${i}:00.000Z`,
           eventId: `e-forged-${i}`,
         })
       );
@@ -329,7 +329,8 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
     await runDevLoopObservation(job("dev.pr_merged", "asserted"));
     await runDevLoopObservation(
       job("dev.pr_merged", "asserted", {
-        factKey: "other-pr",
+        factKey:
+          "dev.pr_merged:synap-core/backend#256@2026-12-21T10:00:00.000Z",
         eventId: "e3",
         data: merged({
           number: 256,

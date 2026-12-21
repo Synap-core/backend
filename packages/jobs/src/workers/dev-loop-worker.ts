@@ -75,7 +75,7 @@ const SWEEP_SEND_BASE: PgBoss.SendOptions = {
  * standard pg-boss queue). The sweep is idempotent (a settled slot is
  * skipped), so a repeat after the window costs one read.
  */
-export const DEV_LOOP_FACT_DEDUP_SECONDS = 3600;
+export const FACT_JOB_DEDUP_SECONDS = 3600;
 
 /**
  * The options of one fact's job: one queued job per fact (`singletonKey`), so
@@ -85,7 +85,7 @@ export function sweepSendOptions(eventId: string): PgBoss.SendOptions {
   return {
     ...SWEEP_SEND_BASE,
     singletonKey: `sweep:${eventId}`,
-    singletonSeconds: DEV_LOOP_FACT_DEDUP_SECONDS,
+    singletonSeconds: FACT_JOB_DEDUP_SECONDS,
   };
 }
 

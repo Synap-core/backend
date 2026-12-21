@@ -372,6 +372,12 @@ export async function readFactRows(
       drizzleSql`, `
     );
   type Row = DevLoopEventRowLike & { userId: string };
+  // The window of a main's read, whichever way it reads (the log, or the
+  // projection joined to it): one spelling.
+  const mainWindow = () => ({
+    types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
+    since: earliest(mains),
+  });
   const [prRows, mainRows, jobRows, prCheckRows] = await Promise.all([
     prs.length
       ? db
@@ -401,22 +407,46 @@ export async function readFactRows(
       ? // The projection holds ACTING snapshots only (0559): an asserted
         // snapshot is not in it. Read the newest unverified one off the log,
         // bounded in time as every events read is (`readEvents`).
-        readEvents(
-          {
-            types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
-            since: earliest(mains),
-          },
-          (ev) =>
-            db
-              .selectDistinctOn(
-                [ev.c.userId, drizzleSql`lower(${ev.c.data}->>'repo')`],
-                select
+        readEvents(mainWindow(), (ev) =>
+          db
+            .selectDistinctOn(
+              [ev.c.userId, drizzleSql`lower(${ev.c.data}->>'repo')`],
+              select
+            )
+            .from(ev.from)
+            .where(
+              and(
+                ev.where,
+                drizzleSql`(${ev.c.userId}, lower(${ev.c.data}->>'repo')) in (${tuples(
+                  mains.map((m) => [m.user, m.repo])
+                )})`,
+                gt(ev.c.timestamp, earliest(mains)),
+                trusted(ev.c.data)
               )
-              .from(ev.from)
+            )
+            .orderBy(
+              ev.c.userId,
+              drizzleSql`lower(${ev.c.data}->>'repo')`,
+              desc(ev.c.timestamp),
+              desc(ev.c.id)
+            )
+        )
+      : mains.length
+        ? readEvents(mainWindow(), (ev) =>
+            db
+              .selectDistinctOn([repoState.userId, repoState.repo], select)
+              .from(repoState)
+              .innerJoin(
+                ev.from,
+                and(
+                  eq(ev.c.id, repoState.eventId),
+                  eq(ev.c.timestamp, repoState.eventAt)
+                )
+              )
               .where(
                 and(
                   ev.where,
-                  drizzleSql`(${ev.c.userId}, lower(${ev.c.data}->>'repo')) in (${tuples(
+                  drizzleSql`(${repoState.userId}, ${repoState.repo}) in (${tuples(
                     mains.map((m) => [m.user, m.repo])
                   )})`,
                   gt(ev.c.timestamp, earliest(mains)),
@@ -424,45 +454,11 @@ export async function readFactRows(
                 )
               )
               .orderBy(
-                ev.c.userId,
-                drizzleSql`lower(${ev.c.data}->>'repo')`,
+                repoState.userId,
+                repoState.repo,
                 desc(ev.c.timestamp),
                 desc(ev.c.id)
               )
-        )
-      : mains.length
-        ? readEvents(
-            {
-              types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
-              since: earliest(mains),
-            },
-            (ev) =>
-              db
-                .selectDistinctOn([repoState.userId, repoState.repo], select)
-                .from(repoState)
-                .innerJoin(
-                  ev.from,
-                  and(
-                    eq(ev.c.id, repoState.eventId),
-                    eq(ev.c.timestamp, repoState.eventAt)
-                  )
-                )
-                .where(
-                  and(
-                    ev.where,
-                    drizzleSql`(${repoState.userId}, ${repoState.repo}) in (${tuples(
-                      mains.map((m) => [m.user, m.repo])
-                    )})`,
-                    gt(ev.c.timestamp, earliest(mains)),
-                    trusted(ev.c.data)
-                  )
-                )
-                .orderBy(
-                  repoState.userId,
-                  repoState.repo,
-                  desc(ev.c.timestamp),
-                  desc(ev.c.id)
-                )
           )
         : Promise.resolve([] as Row[]),
     jobs.length

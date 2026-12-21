@@ -20,7 +20,6 @@
  * arrives first (the Action, the gap filler) withdraws the proposal.
  */
 
-import { holdDevFactOf } from "@synap-core/types";
 import { unverifiedFactSettlesHold } from "@synap/jobs/workers/hold-resume.js";
 import {
   producerDataOf,
@@ -150,8 +149,6 @@ export async function proposeAssertedFact(
     userId,
     eventId: fact.eventId,
     factKey: fact.factKey,
-    // One pending question per PR (or wait ref), whatever times are posted.
-    targetKey: holdDevFactOf(fact.type, fact.data),
     fact: {
       type: fact.type,
       subjectRef,
