@@ -433,6 +433,12 @@ type DisplayEnrichedProposal = ProposalRow &
      */
     sessionGoal?: string;
     /**
+     * That session's status, when the viewer may read it: a failed approval
+     * handed back to an AI whose session ended reads as the person's
+     * (`effectiveFailureOwner`).
+     */
+    sessionStatus?: string;
+    /**
      * The proposal came from a session the viewer may NOT read (decision D1: a
      * session's title/goal is content, readable by its owner and its room's
      * human roster). The spine renders the vocabulary's private-session label
@@ -1036,6 +1042,7 @@ export async function enrichProposalsForDisplay(
             id: focusSessions.id,
             title: focusSessions.title,
             goal: focusSessions.goal,
+            status: focusSessions.status,
           })
           .from(focusSessions)
           .where(
@@ -1045,7 +1052,12 @@ export async function enrichProposalsForDisplay(
             )
           )
       : Promise.resolve(
-          [] as Array<{ id: string; title: string | null; goal: string }>
+          [] as Array<{
+            id: string;
+            title: string | null;
+            goal: string;
+            status: string;
+          }>
         ),
     // Document titles for `targetType: "document"` proposals — see the
     // `documentIds` note above. Owner-floored, batched, skipped entirely when
@@ -1357,6 +1369,9 @@ export async function enrichProposalsForDisplay(
   const facetById = new Map(facetRows.map((row) => [row.id, row]));
   const sessionGoalById = new Map(
     sessionRows.map((row) => [row.id, resolveSessionTitle(row)])
+  );
+  const sessionStatusById = new Map(
+    sessionRows.map((row) => [row.id, row.status])
   );
   // Sessions that EXIST but the viewer may not read — only ids are selected,
   // never a session column, so "private" never carries its title.
@@ -2224,6 +2239,9 @@ export async function enrichProposalsForDisplay(
         : {}),
       ...(row.sessionId && sessionGoalById.has(row.sessionId)
         ? { sessionGoal: sessionGoalById.get(row.sessionId)! }
+        : {}),
+      ...(row.sessionId && sessionStatusById.has(row.sessionId)
+        ? { sessionStatus: sessionStatusById.get(row.sessionId)! }
         : {}),
       ...(row.sessionId && privateSessionIds.has(row.sessionId)
         ? { sessionPrivate: true as const }

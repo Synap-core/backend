@@ -315,30 +315,35 @@ describe("hostLine", () => {
     expect(line?.params.window).toBe("");
   });
 
-  it("setting on but the timer off: attention, the install command, a door to the manual update", () => {
-    for (const timer of ["disabled", "not-installed"]) {
-      expect(hostLine(viewWith(hostOf({ timer })))).toMatchObject({
-        token: "timerOff",
-        mark: "notRunning",
-        kind: "down",
-        installCommand: true,
-        door: "update-now",
-      });
+  it("setting on but the timer off: attention and a door to the manual update, never a server command", () => {
+    // The host writes its report after heal tried to turn the timer on
+    // (`synap` _heal_auto_update_converge), whether the owner chose auto on
+    // or it is the pod's default: a timer still off is the server's problem.
+    for (const explicit of [true, false]) {
+      for (const timer of ["disabled", "not-installed"]) {
+        const line = hostLine(viewWith(hostOf({ timer }), { explicit }));
+        expect(line).toMatchObject({
+          token: "timerOff",
+          mark: "notRunning",
+          kind: "down",
+          door: "update-now",
+        });
+        expect(line).not.toHaveProperty("installCommand");
+      }
     }
   });
 
-  it("a timer that cannot run never suggests the install command", () => {
+  it("a timer that cannot run says so, with the same door", () => {
     for (const timer of ["masked", "no-systemd", "other"]) {
       expect(hostLine(viewWith(hostOf({ timer })))).toMatchObject({
         token: "timerInactive",
-        installCommand: false,
         door: "update-now",
       });
     }
   });
 
-  it("an untouched pod with no running timer is calm, never a warning", () => {
-    for (const timer of ["disabled", "not-installed", "masked", "no-systemd"]) {
+  it("an untouched pod whose server keeps the timer masked is calm, never a warning", () => {
+    for (const timer of ["masked", "no-systemd"]) {
       expect(
         hostLine(viewWith(hostOf({ timer }), { explicit: false }))
       ).toMatchObject({
@@ -351,6 +356,19 @@ describe("hostLine", () => {
       token: "on",
       mark: "scheduled",
     });
+  });
+
+  it("a choice the host has not picked up is 'waiting', even while its timer is off", () => {
+    expect(
+      hostLine(
+        viewWith(
+          hostOf({
+            timer: "disabled",
+            pod: { read: "absent", auto: null, channel: null },
+          })
+        )
+      )
+    ).toMatchObject({ token: "pending", mark: "waiting" });
   });
 
   it("the server's own policy is its own mark, not 'waiting', and locks the controls", () => {
@@ -551,6 +569,23 @@ describe("the host line's words", () => {
       );
       expect(text).not.toContain("sudo synap");
     }
+  });
+
+  // Founder, 21 Dec 2026: an owner or client never has to go on the server
+  // and type a command. The Auto-update card never asks for one.
+  it("never asks the owner to run a command on the server", () => {
+    for (const k of keys) {
+      const text = `${en[k as keyof typeof en]} ${fr[k as keyof typeof fr]}`;
+      expect(text).not.toMatch(
+        /run this on the server|à lancer sur le serveur|sudo |synap units|\bsynap update\b/i
+      );
+    }
+    expect(en["auto.host.timerOff"]).toContain(
+      "Tell the person who runs the server."
+    );
+    expect(fr["auto.host.timerOff"]).toContain(
+      "Prévenez la personne qui administre le serveur."
+    );
   });
 
   it("uses one French register for updating by hand", () => {

@@ -126,6 +126,8 @@ export const createProcs = {
         properties: z.record(z.string(), z.unknown()).optional(),
         documentId: z.string().uuid().optional(),
         content: z.string().optional(),
+        /** `content` becomes the body document whatever its length (imported file notes). */
+        bodyAsDocument: z.boolean().optional(),
         /** When true, entity has no workspace — visible everywhere */
         global: z.boolean().optional().default(false),
         /** Override the target workspace for this entity (defaults to current workspace). */
@@ -1334,6 +1336,9 @@ export const createProcs = {
         explicitProjectId: input.projectId,
         sessionId: ctx.sessionId,
         focusProjectId: declaredFocusProjectId,
+        // An import graph's records file only into the projects their ops name
+        // (server-only ctx flag, set by the import doors).
+        explicitOnly: ctx.projectPlacementExplicitOnly === true,
       });
       const resolvedProjectId = projectPlacement.projectId;
 
@@ -1617,6 +1622,7 @@ export const createProcs = {
           // the entity (an agent's body read as `human` before).
           provenance: writeProvenance,
           text: input.content,
+          ...(input.bodyAsDocument ? { forceDocument: true } : {}),
         });
         contentDocumentId = body.documentId;
         inlineContent = body.inlineContent;

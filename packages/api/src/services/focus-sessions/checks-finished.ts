@@ -5,7 +5,9 @@
  */
 import {
   ciRunCountsAsChecks,
+  EARLY_TRIPWIRES_WORKFLOW,
   ciVerdictOf,
+  earlyTripwireFailureOf,
   devboxJobOf,
   pullRequestUrl,
   requiredChecksSchema,
@@ -33,6 +35,12 @@ export type ChecksFinished = {
    * "green"` says the PR is green. null = the producer did not compute it.
    */
   requiredChecks: RequiredChecks | null;
+  /**
+   * A red Early tripwires verdict (`Draft tests`, draft PR): the failing
+   * files with their fix hints, as the producer wrote them. Untrusted text:
+   * the feed fences it. null for every other run.
+   */
+  early: Array<{ file: string | null; hint: string | null }> | null;
 };
 
 /** A `ci.finished` payload as the feed carries it; null when it settles nothing. */
@@ -44,7 +52,11 @@ export function checksOf(d: Record<string, unknown>): ChecksFinished | null {
   if (!result || !repo || !sha) return null;
   // Depends-On, the merge bot and the like are not CI: their success is not
   // "checks finished" (finding 1bff8284, #584).
-  if (!ciRunCountsAsChecks(d.workflow)) return null;
+  const earlySteps = earlyTripwireFailureOf(d);
+  if (!earlySteps && !ciRunCountsAsChecks(d.workflow)) return null;
+  // `Draft tests` counts ONLY as a draft failure with steps (a success or a
+  // non-draft run stays ignored).
+  if (d.workflow === EARLY_TRIPWIRES_WORKFLOW && !earlySteps) return null;
   const workflow = typeof d.workflow === "string" ? d.workflow : null;
   const required = requiredChecksSchema.safeParse(d.requiredChecks);
   const number = typeof d.pr === "number" ? d.pr : null;
@@ -61,5 +73,11 @@ export function checksOf(d: Record<string, unknown>): ChecksFinished | null {
     workflow,
     url: typeof d.url === "string" ? d.url : null,
     requiredChecks: required.success ? required.data : null,
+    early: earlySteps
+      ? earlySteps.map((s) => ({
+          file: s.step ?? null,
+          hint: s.tail ? s.tail.slice(0, 600) : null,
+        }))
+      : null,
   };
 }

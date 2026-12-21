@@ -65,6 +65,7 @@ const h = vi.hoisted(() => ({
   bindRecord: vi.fn(),
   /** What a matched event already holds, as its refresh reads it. */
   storedProps: null as null | Record<string, unknown>,
+  storedTitle: undefined as string | undefined,
 }));
 
 // The channel + message writer has its own PGlite suite
@@ -266,7 +267,9 @@ vi.mock("@synap/database", async (importOriginal) => {
             from: () => ({
               where: () => ({
                 limit: async () =>
-                  h.storedProps ? [{ properties: h.storedProps }] : [],
+                  h.storedProps
+                    ? [{ properties: h.storedProps, title: h.storedTitle }]
+                    : [],
               }),
             }),
           }),
@@ -502,6 +505,7 @@ beforeEach(() => {
     return true;
   });
   h.storedProps = null;
+  h.storedTitle = undefined;
   scriptVerbs();
 });
 
@@ -665,12 +669,30 @@ describe("first import approved → steady run: no duplicates", () => {
     const res = await runConnectionSync({ provider: "google" });
 
     const kinds = res.connections![0]!.kinds;
-    for (const kind of ["event", "email.thread", "contact"]) {
+    for (const kind of ["event", "contact"]) {
       expect(
         kinds[kind],
         `${kind}: ${JSON.stringify(kinds[kind])}`
       ).toMatchObject({ phase: "synced", counts: { created: 0 } });
     }
+    // A thread's messages land as `mail` records on the first run that reads
+    // their bodies (the first import's review holds none): new records, not
+    // duplicates. What the approved import created (the correspondent and
+    // their company) is matched, never created again.
+    expect(
+      kinds["email.thread"],
+      `email.thread: ${JSON.stringify(kinds["email.thread"])}`
+    ).toMatchObject({
+      phase: "synced",
+      counts: {
+        created: 2,
+        byProfile: {
+          mail: { created: 2 },
+          person: { created: 0 },
+          company: { created: 0 },
+        },
+      },
+    });
     expect(h.upsert).toHaveBeenCalled();
     expect(links.get("google:ev1")).toBe("approved:event:ev1");
     expect(links.get("google:ev2")).toBe("approved:event:ev2");
@@ -784,7 +806,7 @@ describe("getConnectionSyncStatus", () => {
           kind: "email.thread",
           connectionId: "conn-1",
           enabled: true,
-          profileSlugs: ["person", "company"],
+          profileSlugs: ["mail", "person", "company"],
           openableProfileSlugs: [],
           keepSyncing: { enabled: false, available: false },
         },
@@ -1090,6 +1112,10 @@ describe("steady run under an auto rule", () => {
           connectionId: "conn-1",
           kind: "event",
           runId,
+          provenance: {
+            source: { kind: "connection", id: "conn-1" },
+            deliveryId: "ev1",
+          },
           externalId: "ev1",
           externalProvider: "google",
         },
@@ -1107,6 +1133,10 @@ describe("steady run under an auto rule", () => {
             connectionId: "conn-1",
             kind: "event",
             runId,
+            provenance: {
+              source: { kind: "connection", id: "conn-1" },
+              deliveryId: "jelle@acme-corp.io",
+            },
             // Named as its link names it (provider `email`).
             externalId: "jelle@acme-corp.io",
             externalProvider: "email",
@@ -1131,6 +1161,10 @@ describe("steady run under an auto rule", () => {
             connectionId: "conn-1",
             kind: "event",
             runId,
+            provenance: {
+              source: { kind: "connection", id: "conn-1" },
+              deliveryId: null,
+            },
             chainId: ev1Fact,
           },
         }),
@@ -1189,6 +1223,10 @@ describe("steady run under an auto rule", () => {
       connectionId: "conn-1",
       kind: "email.thread",
       runId,
+      provenance: {
+        source: { kind: "connection", id: "conn-1" },
+        deliveryId: "m2",
+      },
       externalId: "m2",
       externalProvider: "gmail",
     });
@@ -1245,6 +1283,147 @@ describe("steady run under an auto rule", () => {
     });
     // A channel a person already holds is never re-bound.
     expect(h.bindRecord).not.toHaveBeenCalled();
+  });
+
+  it("each message whose body was read is ALSO its own mail record: landed by the same door, extracted from its message, its fact joins that message's chain", async () => {
+    h.sync.kinds = {
+      event: { enabled: false },
+      "email.thread": { enabled: true },
+      contact: { enabled: false },
+    };
+    h.state = {
+      "email.thread": { phase: "synced", cursor: CURSOR, recordsSince: null },
+    };
+    await runConnectionSync({ provider: "google" });
+
+    const mails = h.upsert.mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .filter((i) => i.profileSlug === "mail");
+    expect(mails.map((i) => [i.source, i.externalId])).toEqual([
+      ["gmail", "m1"],
+      ["gmail", "m2"],
+    ]);
+    expect(mails[0]).toMatchObject({
+      connectionId: "conn-1",
+      userId: "u1",
+      properties: {
+        body: "Lunch on Tuesday?",
+        from: "ana@acme-corp.io",
+        fromName: "Ana Lima",
+        provider: "gmail",
+        externalId: "m1",
+        threadId: "18f2a1b3c4d5e6f7",
+        direction: "inbound",
+        sentAt: new Date(1784000000000).toISOString(),
+      },
+    });
+    const fact = h.owe.mock.calls
+      .map((c) => c[0] as { subjectId?: string })
+      .find((f) => f.subjectId === "id:gmail:m1");
+    expect(fact).toMatchObject({
+      subjectType: "entity",
+      action: "create",
+      delivery: "shadow",
+      data: {
+        profileSlug: "mail",
+        sync: {
+          kind: "email.thread",
+          extractedFrom: { externalProvider: "gmail", externalId: "m1" },
+          chainId: "fact:m1",
+          provenance: {
+            source: { kind: "connection", id: "conn-1" },
+            deliveryId: "m1",
+          },
+        },
+      },
+    });
+  });
+
+  describe("a re-read of a mail record already in the pod", () => {
+    const m1 = {
+      body: "Lunch on Tuesday?",
+      from: "ana@acme-corp.io",
+      fromName: "Ana Lima",
+      provider: "gmail",
+      externalId: "m1",
+      threadId: "18f2a1b3c4d5e6f7",
+      direction: "inbound",
+      sentAt: new Date(1784000000000).toISOString(),
+    };
+    beforeEach(() => {
+      h.sync.kinds = {
+        event: { enabled: false },
+        "email.thread": { enabled: true },
+        contact: { enabled: false },
+      };
+      h.state = {
+        "email.thread": {
+          phase: "synced",
+          cursor: CURSOR,
+          recordsSince: null,
+        },
+      };
+      h.decision.mockResolvedValue({
+        verdict: "auto",
+        source: "rule",
+        ruleId: "r1",
+      });
+      // m1 is found by its own link (no second record); m2 is new.
+      h.upsert.mockImplementation(
+        async (input: { source: string; externalId: string }) =>
+          input.externalId === "m1"
+            ? {
+                entity: { id: "existing-m1" },
+                action: "updated",
+                changed: false,
+              }
+            : {
+                entity: { id: `id:${input.source}:${input.externalId}` },
+                action: "created",
+              }
+      );
+    });
+    const factsOf = (id: string) =>
+      h.owe.mock.calls
+        .map((c) => c[0] as { subjectId?: string; action?: string })
+        .filter((f) => f.subjectId === id);
+
+    it("refreshes a changed text through the landing's transaction, under the update verdict, and owes the update there", async () => {
+      h.storedProps = { ...m1, body: "Lunch on Monday?" };
+      h.storedTitle = "(no subject)";
+      await runConnectionSync({ provider: "google" });
+      expect(h.dbUpdate).toHaveBeenCalledTimes(1);
+      expect(factsOf("existing-m1")).toEqual([
+        expect.objectContaining({
+          subjectType: "entity",
+          action: "update",
+          data: expect.objectContaining({ profileSlug: "mail" }),
+        }),
+      ]);
+      // No second record, no create fact for it.
+      expect(factsOf("id:gmail:m1")).toEqual([]);
+    });
+
+    it("writes nothing and owes nothing when the record already says the same", async () => {
+      h.storedProps = { ...m1 };
+      h.storedTitle = "(no subject)";
+      await runConnectionSync({ provider: "google" });
+      expect(h.dbUpdate).not.toHaveBeenCalled();
+      expect(factsOf("existing-m1")).toEqual([]);
+    });
+
+    it("does not refresh when the rule does not auto-approve the update", async () => {
+      h.decision.mockImplementation(
+        async (input: { subjectType?: string; action?: string }) =>
+          input.action === "update"
+            ? { verdict: "propose", source: "rule", ruleId: "r2" }
+            : { verdict: "auto", source: "rule", ruleId: "r1" }
+      );
+      h.storedProps = { ...m1, body: "Lunch on Monday?" };
+      await runConnectionSync({ provider: "google" });
+      expect(h.dbUpdate).not.toHaveBeenCalled();
+      expect(factsOf("existing-m1")).toEqual([]);
+    });
   });
 
   it("logs each write under its owed id AFTER the commit, then dispatches it", async () => {
@@ -2908,7 +3087,8 @@ describe("a kind brought in again from a date (connectors.rereadKind, Sources wa
     const cal = callsOf("calendar_list");
     // From the date the person picked, never the old cursor, and never the
     // interrupted page of the run before.
-    expect(cal[0]!.updatedMin).toBe(SINCE);
+    expect(cal[0]!.timeMin).toBe(SINCE);
+    expect(cal[0]).not.toHaveProperty("updatedMin");
     expect(cal[0]!.pageToken ?? null).toBeNull();
     // Reachability: the records WERE read and written through the upsert
     // (the door that matches by external link), and none was created.
@@ -2929,6 +3109,60 @@ describe("a kind brought in again from a date (connectors.rereadKind, Sources wa
     expect(h.submit).not.toHaveBeenCalled();
     // Done: the position moves to this run.
     expect((h.state.event as { cursor?: string }).cursor).not.toBe(SINCE);
+  });
+});
+
+describe("a re-read lists every item of the window (finding 6b3d37ae)", () => {
+  const CURSOR = "2026-09-10T00:00:00.000Z";
+  const SINCE = "2026-08-20T00:00:00.000Z";
+  beforeEach(() => {
+    h.sync.kinds = {
+      "email.thread": { enabled: false },
+      contact: { enabled: false },
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.lookup.mockImplementation(async (p: string, x: string) => `id:${p}:${x}`);
+    h.relationExists.mockResolvedValue(true);
+    h.upsert.mockImplementation(
+      async (input: { source: string; externalId: string }) => ({
+        entity: { id: `id:${input.source}:${input.externalId}` },
+        action: "updated",
+        changed: false,
+      })
+    );
+  });
+
+  it("an ordinary steady run still carries the steady-only filter", async () => {
+    h.state.event = { phase: "synced", cursor: CURSOR, recordsSince: null };
+    await runConnectionSync({ provider: "google" });
+    expect(callsOf("calendar_list")[0]!.updatedMin).toBe(CURSOR);
+  });
+
+  it("the run after a re-read carries no steady-only param and starts at the chosen date, and the one after is steady again", async () => {
+    h.state.event = {
+      ...rereadState(
+        { phase: "synced", cursor: CURSOR, runStartedAt: CURSOR },
+        SINCE
+      ),
+    };
+    await runConnectionSync({ provider: "google" });
+    const first = callsOf("calendar_list");
+    expect(first[0]!.timeMin).toBe(SINCE);
+    expect(first[0]).not.toHaveProperty("updatedMin");
+    // The re-read read to its last page: the mark is gone.
+    expect(
+      (h.state.event as { rereadFrom?: string | null }).rereadFrom ?? null
+    ).toBeNull();
+
+    h.executeCapability.mockClear();
+    await runConnectionSync({ provider: "google" });
+    const next = callsOf("calendar_list");
+    expect(next[0]).toHaveProperty("updatedMin");
+    expect(next[0]!.updatedMin).not.toBe(SINCE);
   });
 });
 

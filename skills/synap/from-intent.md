@@ -209,6 +209,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 | Lenses, gravity, sessions                    | `system/synap/lenses`                                      |
 | Four-test, space core, `relation:`           | `system/synap/workspace-design`                            |
 | Index of everything                          | `catalog`                                                  |
+| How facts, waits and wakes work (the chain)  | `system/synap/event-backbone`                              |
 
 ### Firewalls (never)
 

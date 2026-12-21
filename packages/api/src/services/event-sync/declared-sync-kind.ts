@@ -145,7 +145,7 @@ export function mappingParams(
   vars: MappingVariables
 ): Record<string, unknown> {
   const params = fillParams(mapping.read.params, vars);
-  if (req.mode === "steady") {
+  if (req.mode === "steady" && !req.reread) {
     Object.assign(params, fillParams(mapping.read.steadyParams, vars));
   }
   return params;

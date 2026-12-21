@@ -14352,6 +14352,12 @@ export interface CompositeCreateEntityOp {
 	 */
 	content?: string;
 	/**
+	 * Make `content` the entity's body document whatever its length (the
+	 * long-form heuristic is skipped). Set by the import for a file's note, so a
+	 * short note is not left as a `content` property pod admin cannot show whole.
+	 */
+	bodyAsDocument?: boolean;
+	/**
 	 * Link to an EXISTING entity instead of creating one. When set, the writer
 	 * registers this op's ref → existingEntityId (so relations can target it) and
 	 * skips creation. Lets a graph mix new and pre-existing entities (capture's
@@ -16134,6 +16140,8 @@ export interface ProcessAutomation {
 	role: ProcessAutomationRole;
 	/** event | cron | webhook | manual. */
 	triggerType: string;
+	/** The trigger's settings (the cron expression, the event pattern): what the sentence "when" is said from. Optional: a reader built before it (sample data, an older pod) leaves it out. */
+	triggerConfig?: Record<string, unknown> | null;
 	/** draft | active | paused | archived | error. */
 	status: string;
 	sortOrder: number | null;
@@ -23824,6 +23832,18 @@ export interface Context {
 	 * field would have broken all seven with ZERO typecheck signal.
 	 */
 	governanceProposalId?: string;
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * A door that materializes an IMPORT graph (the approval of a proposal
+	 * carrying `PROJECT_PLACEMENT_EXPLICIT_ONLY`, `/import/apply`) sets it so
+	 * `entities.create` resolves project placement with `explicitOnly`: a record
+	 * files into a project only when its op named one, never into the project of
+	 * `ctx.sessionId` (the import's run inherits its parent's project; a vault
+	 * import of 31 records leaked into the founder's real project, finding
+	 * 53961544). Absent everywhere else: an agent's own capture still files into
+	 * its session's project.
+	 */
+	projectPlacementExplicitOnly?: true;
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A proposal executor calling a router through `createCaller` sets it when
@@ -46634,6 +46654,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId: string | null;
 				approvedByUserId: string | null;
 				approvedDefinitionHash: string | null;
+				compiledStartOf: {
+					playbookId: string;
+					playbookName: string;
+					role: string;
+				} | null;
 				createdAt: Date;
 				createdBy: string;
 				description: string | null;
@@ -53604,6 +53629,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentUserId?: string | undefined;
 				approvalDuplicate?: "ask_reviewer" | "keep_both" | undefined;
 				approvalReviewedTwinIds?: string[] | undefined;
+				bodyAsDocument?: boolean | undefined;
 				content?: string | undefined;
 				description?: string | undefined;
 				documentId?: string | undefined;
@@ -72014,6 +72040,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				sessionOutputs?: ProposalSessionName[];
 				sessionPrivate?: true;
 				sessionStage?: ProposalSessionName;
+				sessionStatus?: string;
 				setup?: ProposalSetup;
 				sourceMessageId: string | null;
 				status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72179,6 +72206,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";
@@ -72280,6 +72308,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					sessionOutputs?: ProposalSessionName[];
 					sessionPrivate?: true;
 					sessionStage?: ProposalSessionName;
+					sessionStatus?: string;
 					setup?: ProposalSetup;
 					sourceMessageId: string | null;
 					status: "approval_failed" | "approved" | "auto_approved" | "expired" | "pending" | "rejected" | "reverted" | "withdrawn";

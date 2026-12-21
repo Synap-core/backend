@@ -50,6 +50,7 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
   endedByNoPersonSet,
   NOT_PARTLY_APPLIED,
+  retireProposalsSatisfiedBy,
 } from "@synap/database";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import { createLogger } from "@synap-core/core";
@@ -815,8 +816,22 @@ export async function expireLapsedProposals(
       "expiry: unanswered requests scan failed (retried next run)"
     );
   }
+  // Updates whose target already holds every proposed value (filed after the
+  // entity changed, or before this door existed). Same failure rule.
+  let noOpUpdates: string[] = [];
+  try {
+    noOpUpdates = await retireNoOpEntityUpdates();
+  } catch (err) {
+    logger.warn(
+      { err },
+      "expiry: no-op entity update scan failed (retried next run)"
+    );
+  }
   const endedBefore =
-    orphanedGates.length + endedWithSession.length + unanswered.length;
+    orphanedGates.length +
+    endedWithSession.length +
+    unanswered.length +
+    noOpUpdates.length;
 
   if (lapsed.length === 0) {
     await scrubExpiredGuestPayloadsSafely();
@@ -872,6 +887,65 @@ export async function expireLapsedProposals(
     "expired lapsed proposals (moment passed, never decided)"
   );
   return { scanned: pending.length, expired: expired + endedBefore };
+}
+
+/** Entities one sweep judges: bounded, the rest wait for the next run. */
+const NO_OP_UPDATE_ENTITIES_PER_RUN = 500;
+
+/**
+ * The sweep arm of `retireProposalsSatisfiedBy` (fact `entity_updated`): every
+ * entity carrying an undecided agent `entity/update` proposal is judged by the
+ * ONE rule, so a request filed after its target already held the values leaves
+ * the review queue too (the write-time call only sees writes that happen
+ * later). Returns the expired ids; throws on a failed read or write.
+ */
+export async function retireNoOpEntityUpdates(): Promise<string[]> {
+  // Oldest pending request first, so a run that stops at the cap resumes
+  // where the oldest waiting request is, never on an arbitrary 500.
+  const oldestFirst = drizzleSql`min(${proposals.createdAt})`;
+  const targets = await db
+    .select({ entityId: proposals.targetId })
+    .from(proposals)
+    .where(
+      and(
+        inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
+        eq(proposals.targetType, "entity"),
+        eq(proposals.proposalType, "update"),
+        isNotNull(proposals.agentUserId)
+      )
+    )
+    .groupBy(proposals.targetId)
+    .orderBy(oldestFirst)
+    .limit(NO_OP_UPDATE_ENTITIES_PER_RUN);
+  const expired: string[] = [];
+  let failure: unknown = null;
+  for (const { entityId } of targets) {
+    if (!entityId) continue;
+    // Marked per entity: a throw further on never loses ids already retired.
+    try {
+      const ids = await retireProposalsSatisfiedBy({
+        kind: "entity_updated",
+        entityId,
+      });
+      if (ids.length > 0) {
+        expired.push(...ids);
+        markProposalNotificationsActioned(ids);
+      }
+    } catch (err) {
+      failure ??= err;
+      logger.warn({ err, entityId }, "expiry: no-op update check failed");
+    }
+  }
+  if (expired.length > 0) {
+    logger.info(
+      { expired: expired.length, proposalIds: expired },
+      "expired entity updates whose target already holds every proposed value"
+    );
+  }
+  // A failed read or write is not an empty answer: the run says so (the caller
+  // logs it and retries next run), after every entity was tried.
+  if (failure) throw failure;
+  return expired;
 }
 
 /**

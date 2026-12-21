@@ -36,7 +36,7 @@ import { alias } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../../schema/index.js";
 import { entities } from "../../schema/entities.js";
-import { events } from "../../schema/events.js";
+import { subjectEnteredStatus } from "../../schema/event-projections.js";
 import { relations } from "../../schema/relations.js";
 import { channels } from "../../schema/channels.js";
 import { messages, MessageDirection } from "../../schema/messages.js";
@@ -62,8 +62,6 @@ type Db = PostgresJsDatabase<typeof schema>;
  * wears), else `date` (a dated note, a life event). First parseable wins.
  */
 export const RECORD_DATE_KEYS = ["startDate", "date"] as const;
-
-const TRANSITION_EVENT_TYPE = "entity.transition.completed";
 
 export type InteractionSource = "meeting" | "conversation" | "outreach";
 
@@ -220,8 +218,9 @@ async function collectEdgeEvidence(
     .innerJoin(t, eq(t.id, relations.targetEntityId))
     .where(and(...where));
 
-  // A touch's moves to `sent` / `replied`, from the transition log (the move
-  // time, when no `sentDate` was recorded; a reply has no date of its own).
+  // A touch's moves to `sent` / `replied`, from the entered-status projection
+  // (0558: the newest move INTO each status; the move time, when no
+  // `sentDate` was recorded; a reply has no date of its own).
   const touchIds = [
     ...new Set(
       rows
@@ -235,21 +234,22 @@ async function collectEdgeEvidence(
   if (touchIds.length > 0) {
     const moveRows = await db
       .select({
-        touchId: events.subjectId,
-        to: sql<string>`${events.data}->>'to'`,
-        at: sql<Date | string>`max(${events.timestamp})`,
+        touchId: subjectEnteredStatus.subjectId,
+        to: subjectEnteredStatus.toStatus,
+        at: subjectEnteredStatus.enteredAt,
       })
-      .from(events)
+      .from(subjectEnteredStatus)
       .where(
         and(
-          eq(events.type, TRANSITION_EVENT_TYPE),
-          inArray(events.subjectId, touchIds),
-          inArray(sql`${events.data}->>'to'`, [...OUTREACH_INTERACTION_MOVES]),
+          eq(subjectEnteredStatus.subjectType, "entity"),
+          inArray(subjectEnteredStatus.subjectId, touchIds),
+          inArray(subjectEnteredStatus.toStatus, [
+            ...OUTREACH_INTERACTION_MOVES,
+          ]),
           // The KIND's lifecycle, never a role's status on the same row.
-          sql`${events.data}->>'role' IS NULL`
+          eq(subjectEnteredStatus.roleKey, "")
         )
-      )
-      .groupBy(events.subjectId, sql`${events.data}->>'to'`);
+      );
     for (const m of moveRows) {
       const at = m.at instanceof Date ? m.at : parseDate(m.at);
       if (!at) continue;

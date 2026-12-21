@@ -72,6 +72,36 @@ export const en = {
   "processes.none": "No process works this kind yet.",
   "section.spaces": "Spaces",
   "spaces.none": "No space holds a record of this kind yet.",
+  // A kind's Home (tabs, Home, Work)
+  "tabs.aria": "Parts of this kind",
+  "tab.home": "Home",
+  "tab.records": "Records",
+  "tab.work": "Work",
+  "tab.settings": "Settings",
+  "home.stages": "Where its records stand",
+  "home.unclassified": "Other status",
+  "home.noRecords":
+    "No record of this kind yet. When one is made, it shows here by stage.",
+  "home.countsFailed": "Couldn’t count its records by stage.",
+  "home.moved": "Moved lately",
+  "home.movedFailed": "Couldn’t read what moved lately.",
+  "home.movedNone": "Nothing has moved yet.",
+  "home.movedWhen": "{stage} · {when}",
+  "home.running": "Running on its records",
+  "home.runningFailed": "Couldn’t read what is running.",
+  "home.runningNone": "Nothing is running on a record of this kind.",
+  "home.runningSessions":
+    "{n, plural, one {# session at work} other {# sessions at work}}",
+  "work.stages": "Where work starts, stage by stage",
+  "work.noLifecycle":
+    "No lifecycle is declared, so no start can sit on a stage. The processes of this kind:",
+  "work.onCreate": "When a record is made",
+  "work.nothingStarts": "Nothing starts here.",
+  "work.acts": "Other work on this kind",
+  "work.byHand": "Started by hand or by another process",
+  "work.orphaned": "Start on a stage this kind no longer declares",
+  "work.unread": "Couldn’t read when these start",
+  "work.more": "{n} more processes are on its page in Processes.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -135,6 +165,36 @@ export const fr: Catalog<typeof en> = {
   "processes.none": "Aucun processus ne fait encore avancer ce type.",
   "section.spaces": "Espaces",
   "spaces.none": "Aucun espace ne contient encore de fiche de ce type.",
+  // Accueil d’un type (onglets, Accueil, Travail)
+  "tabs.aria": "Parties de ce type",
+  "tab.home": "Accueil",
+  "tab.records": "Fiches",
+  "tab.work": "Travail",
+  "tab.settings": "Réglages",
+  "home.stages": "Où en sont ses fiches",
+  "home.unclassified": "Autre statut",
+  "home.noRecords":
+    "Aucune fiche de ce type pour l’instant. Dès qu’il y en a une, elle apparaît ici par étape.",
+  "home.countsFailed": "Impossible de compter ses fiches par étape.",
+  "home.moved": "Récemment déplacées",
+  "home.movedFailed": "Impossible de lire ce qui a bougé récemment.",
+  "home.movedNone": "Rien n’a encore bougé.",
+  "home.movedWhen": "{stage} · {when}",
+  "home.running": "En cours sur ses fiches",
+  "home.runningFailed": "Impossible de lire ce qui est en cours.",
+  "home.runningNone": "Rien n’est en cours sur une fiche de ce type.",
+  "home.runningSessions":
+    "{n, plural, one {# session en cours} other {# sessions en cours}}",
+  "work.stages": "Où le travail démarre, étape par étape",
+  "work.noLifecycle":
+    "Aucun cycle de vie déclaré : aucun démarrage ne peut se poser sur une étape. Les processus de ce type :",
+  "work.onCreate": "Quand une fiche est créée",
+  "work.nothingStarts": "Rien ne démarre ici.",
+  "work.acts": "Autre travail sur ce type",
+  "work.byHand": "Lancés à la main ou par un autre processus",
+  "work.orphaned": "Démarrage sur une étape que ce type ne déclare plus",
+  "work.unread": "Impossible de lire quand ceux-ci démarrent",
+  "work.more": "{n} autres processus figurent dans Processus.",
 };
 
 export const KINDS_CATALOGS = { en, fr };

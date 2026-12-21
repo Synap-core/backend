@@ -476,7 +476,14 @@ export function registerCaptureRoutes(app: HubHono): void {
         {
           source: body.source as never,
           items: body.items,
-          sessionId: (c.get("sessionId") as string | undefined) ?? null,
+          // ONLY an explicit body handle (the CLI's `--session <id>`), never
+          // the `X-Session-Id` header: the CLI tags EVERY call with the
+          // conversation's session, so honouring it here parented every
+          // corpus run under the calling agent's work session and gave it
+          // that session's project (finding c56ef9c7). No explicit session:
+          // a top-level run (founder, plan e4d69d6b decision 2). The body
+          // handle is still verified (owner floor) in `resolveImportSession`.
+          sessionId: body.sessionId ?? null,
         }
       );
       // The worker's ImportCorpusPayload, with the queue's send options:

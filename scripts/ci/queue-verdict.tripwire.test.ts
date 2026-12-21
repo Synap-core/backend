@@ -155,6 +155,7 @@ describe("queue-verdict: the reader (What changed, push to main)", () => {
         pushRun(30),
       ],
     },
+    "/actions/runs/900/jobs": { jobs: whatChanged(null) },
     "/actions/runs/40/jobs": { jobs: whatChanged(800) },
     "/actions/runs/30/jobs": { jobs: whatChanged(null) },
     ...over,
@@ -212,6 +213,39 @@ describe("queue-verdict: the reader (What changed, push to main)", () => {
       expect(v.why, label).toMatch(/Full suite runs|runs it/);
     }
     expect((await queueVerdict(null, args)).why).toContain("no GitHub token");
+  });
+
+  it("a queue run that ran the selected tier (a pod-admin-only entry) is never the Full suite of a push", async () => {
+    const selected = [
+      {
+        name: "What changed",
+        conclusion: "success",
+        steps: [{ name: "Tested scope selected" }],
+      },
+    ];
+    for (const jobs of [selected, [{ name: "What changed", steps: [] }]]) {
+      const v = await queueVerdict(
+        fake(base({ "/actions/runs/900/jobs": { jobs } })).get,
+        args
+      );
+      expect(v.runId).toBeUndefined();
+      expect(v.why).toContain("not the full suite: the Full suite runs");
+    }
+    const none = [
+      {
+        name: "What changed",
+        conclusion: "success",
+        steps: [{ name: "Tested scope none" }],
+      },
+    ];
+    expect(
+      (
+        await queueVerdict(
+          fake(base({ "/actions/runs/900/jobs": { jobs: none } })).get,
+          args
+        )
+      ).runId
+    ).toBe(900);
   });
 
   it("a run superseded before it started counts for nothing", async () => {
