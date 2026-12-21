@@ -339,6 +339,8 @@ type SessionChangeEventBody =
   | (EventBase & {
       kind: "checks_finished";
       checks: ChecksFinished;
+      /** True when `checks.early` (failure text) is present: data, never instructions. */
+      untrusted: boolean;
       /** A red Early tripwires verdict: failing files + fix hints, fenced. */
       earlyFenced?: string | null;
     })
@@ -745,6 +747,7 @@ export async function readSessionOutcomeFacts(p: {
             id: `event:${r.id}`,
             at: r.at,
             checks,
+            untrusted: Boolean(checks.early),
             ...(checks.early
               ? {
                   earlyFenced: fenceUntrustedData(
