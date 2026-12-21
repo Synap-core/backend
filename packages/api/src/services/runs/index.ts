@@ -2703,6 +2703,8 @@ async function getRunDetail(
             pathTaken: null,
           }
         : null;
+    // Narrowed above; a const keeps it narrowed inside the query callback.
+    const correlationId = run.correlationId;
     const rows = await readEvents({ since: runDetailSince(run) }, (ev) =>
       db
         .select({
@@ -2716,7 +2718,7 @@ async function getRunDetail(
         .where(
           and(
             ev.where,
-            eq(ev.c.correlationId, run.correlationId),
+            eq(ev.c.correlationId, correlationId),
             inArray(ev.c.subjectType, [AI_DECISION, AI_PROCESSING])
           )
         )
@@ -2770,6 +2772,8 @@ async function getRunDetail(
         activity: [],
         ...base,
       };
+    // Narrowed above; a const keeps it narrowed inside the query callback.
+    const correlationId = run.correlationId;
     const rows = await readEvents({ since: runDetailSince(run) }, (ev) =>
       db
         .select({
@@ -2783,7 +2787,7 @@ async function getRunDetail(
         .where(
           and(
             ev.where,
-            eq(ev.c.correlationId, run.correlationId),
+            eq(ev.c.correlationId, correlationId),
             eq(ev.c.userId, userId)
           )
         )
@@ -2887,6 +2891,8 @@ async function getRunDetail(
         definitionSnapshot: null,
         pathTaken: null,
       };
+    // Narrowed above; a const keeps it narrowed inside the query callback.
+    const correlationId = run.correlationId;
     const rows = await readEvents({ since: runDetailSince(run) }, (ev) =>
       db
         .select({
@@ -2900,7 +2906,7 @@ async function getRunDetail(
         .where(
           and(
             ev.where,
-            eq(ev.c.correlationId, run.correlationId),
+            eq(ev.c.correlationId, correlationId),
             inArray(ev.c.subjectType, [AI_DECISION, AI_PROCESSING])
           )
         )

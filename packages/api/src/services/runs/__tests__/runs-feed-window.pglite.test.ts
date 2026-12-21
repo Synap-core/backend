@@ -29,7 +29,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   proposals,
   events,
@@ -48,52 +47,12 @@ import {
   listRunsPage,
   RUNS_FEED_WINDOW_MS,
 } from "../index.js";
+import { pgliteSchemaDdl } from "../../../__tests__/pglite-ddl.js";
 import { DAY_MS } from "@synap-core/types/time";
 import {
   AGENT_WRITE_EVENT_KIND,
   REFUSED_OUTCOME,
 } from "../../../lib/run-event-kinds.js";
-
-type ColumnLike = {
-  name: string;
-  primary: boolean;
-  hasDefault: boolean;
-  default: unknown;
-  getSQLType(): string;
-};
-
-/** Minimal DDL derived from the REAL Drizzle table config — never hand-written,
- *  so a schema column this reader depends on cannot go missing from the fixture
- *  while the test still passes. */
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = (cfg.columns as unknown as ColumnLike[]).map((c) => {
-    const raw = c.getSQLType();
-    const isArray = raw.endsWith("[]");
-    const base = raw.replace(/\[\]$/, "").replace(/\(.*\)/, "");
-    const type =
-      /^(text|uuid|jsonb|boolean|integer|timestamp with time zone|timestamp)$/.test(
-        base
-      )
-        ? base
-        : "text";
-    let def = "";
-    if (c.hasDefault) {
-      const d = c.default;
-      if (isArray) def = " default '{}'";
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (typeof d === "string")
-        def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (d && typeof d === "object" && !("queryChunks" in d))
-        def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-      else if (type === "uuid") def = " default gen_random_uuid()";
-      else if (type.startsWith("timestamp")) def = " default now()";
-    }
-    return `"${c.name}" ${type}${isArray ? "[]" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const USER = "user-runs-window";
 const ago = (days: number) =>
@@ -133,20 +92,20 @@ const refusedWrite = {
 };
 
 beforeAll(async () => {
-  for (const t of [
-    workspaces,
-    workspaceMembers,
-    apiKeys,
-    proposals,
-    events,
-    podMembers,
-    users,
-    projectMembers,
-    boxRuns,
-    hostJobs,
-  ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
-  }
+  await h.client!.exec(
+    pgliteSchemaDdl([
+      workspaces,
+      workspaceMembers,
+      apiKeys,
+      proposals,
+      events,
+      podMembers,
+      users,
+      projectMembers,
+      boxRuns,
+      hostJobs,
+    ])
+  );
   await h.client!.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
   );
