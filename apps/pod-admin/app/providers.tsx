@@ -263,31 +263,33 @@ function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
               <DeviceTimeZoneSync />
               {/* The person's language, once (rule i18n §4). */}
               <ConsoleLocaleProvider>
-                {/* The ONE command bar (⌘K) for every signed-in page, the
-                    console and `/open` alike (`_lib/command-bar`). */}
-                <CommandBarProvider
+                {/* A local pack drawing in this tab (pod admins only): its
+                    one line on every page, the console and `/open`. It wraps
+                    the command bar, which draws ⌘K as a sibling of the page:
+                    inside the bar's provider, the bar never saw the pack. */}
+                <LocalPackProvider
                   signedIn={identityId !== null}
-                  role={consoleRole}
+                  isAdmin={consoleRole === "admin"}
                 >
-                  {/* The ONE Marketplace modal (`useMarketplaceModal`):
-                      wherever the product proposes adding a tool. */}
-                  <MarketplaceModalProvider
+                  {/* The ONE command bar (⌘K) for every signed-in page, the
+                      console and `/open` alike (`_lib/command-bar`). */}
+                  <CommandBarProvider
                     signedIn={identityId !== null}
                     role={consoleRole}
                   >
-                    {/* A local pack drawing in this tab (pod admins only):
-                        its one line on every page, the console and `/open`. */}
-                    <LocalPackProvider
+                    {/* The ONE Marketplace modal (`useMarketplaceModal`):
+                        wherever the product proposes adding a tool. */}
+                    <MarketplaceModalProvider
                       signedIn={identityId !== null}
-                      isAdmin={consoleRole === "admin"}
+                      role={consoleRole}
                     >
                       <LocalPackBanner />
                       <ViewerIdProvider value={identityId}>
                         {children}
                       </ViewerIdProvider>
-                    </LocalPackProvider>
-                  </MarketplaceModalProvider>
-                </CommandBarProvider>
+                    </MarketplaceModalProvider>
+                  </CommandBarProvider>
+                </LocalPackProvider>
               </ConsoleLocaleProvider>
             </PresenceProvider>
           </QueryClientProvider>

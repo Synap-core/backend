@@ -40,6 +40,11 @@ import {
 import { revokeHostSeeds } from "@synap/database/agent-governance";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
+import { holdsSkillAuthority } from "../skills/skill-write-authority.js";
+import {
+  getWorkspaceRole,
+  requirePodAdmin,
+} from "../../utils/workspace-role.js";
 
 export interface ShadowPart {
   id: string;
@@ -232,6 +237,45 @@ export async function findCapabilityShadows(
   });
 }
 
+/** What decides who may remove a shadow: a skill's scope, a tool's space. */
+export interface ShadowReach {
+  type: "skill" | "tool";
+  workspaceId: string | null;
+  /** Skill only: the row's `scope` (null = the column default, pod-wide). */
+  scope: string | null;
+}
+
+/**
+ * The floor for removing one shadow. A skill is held to the ONE skill
+ * authority rule (`holdsSkillAuthority`): its scope decides, so a pod-scoped
+ * skill that names a space is still a pod admin's, because every agent of the
+ * pod reads it. A tool has no scope: workspace-scoped → that workspace's
+ * owner, pod-wide → pod admin (the floor of `capabilities.uninstall`).
+ */
+export function shadowRetireAuthority(
+  userId: string
+): (reach: ShadowReach) => Promise<void> {
+  return async (reach) => {
+    if (reach.type === "skill") {
+      if (await holdsSkillAuthority(userId, reach)) return;
+      throw new Error(
+        reach.workspaceId && reach.scope && reach.scope !== "pod"
+          ? "Only the workspace owner can remove this workspace's capability parts."
+          : "Only a pod admin can remove a pod-wide skill: every agent of the pod reads it."
+      );
+    }
+    if (reach.workspaceId === null) {
+      await requirePodAdmin(userId);
+      return;
+    }
+    if ((await getWorkspaceRole(userId, reach.workspaceId)) !== "owner") {
+      throw new Error(
+        "Only the workspace owner can remove this workspace's capability parts."
+      );
+    }
+  };
+}
+
 export interface RetireShadowsResult {
   retired: Array<{ type: "skill" | "tool"; id: string; name: string }>;
   /** Requested ids that were NOT removed, and why. Never silently dropped. */
@@ -242,8 +286,8 @@ export interface RetireShadowsResult {
  * Remove shadows. The set is RE-DERIVED here from `findCapabilityShadows` —
  * a requested id that is not a shadow right now is refused, never deleted, so
  * this door can only ever remove what the diagnose list shows. `authorize`
- * enforces the caller's floor per row scope (workspace owner / pod admin — the
- * same floor as `capabilities.uninstall`) and throws to refuse.
+ * enforces the caller's floor per row (`shadowRetireAuthority`) and throws to
+ * refuse.
  *
  * A shadow TOOL is refused while a skill that is NOT being retired still
  * requires it — removing it would strand that skill.
@@ -251,7 +295,7 @@ export interface RetireShadowsResult {
 export async function retireCapabilityShadows(input: {
   userId: string;
   ids: string[];
-  authorize: (workspaceId: string | null) => Promise<void>;
+  authorize: (reach: ShadowReach) => Promise<void>;
   /** The shadow set to re-derive from. Defaults to the real read. */
   load?: (userId: string) => Promise<CapabilityShadow[]>;
 }): Promise<RetireShadowsResult> {
@@ -259,6 +303,19 @@ export async function retireCapabilityShadows(input: {
   const current = new Map((await load(input.userId)).map((s) => [s.id, s]));
   const refused: RetireShadowsResult["refused"] = [];
   const chosen: CapabilityShadow[] = [];
+  const skillIdsAsked = [...new Set(input.ids)].filter(
+    (id) => current.get(id)?.type === "skill"
+  );
+  const scopeOf = new Map<string, string | null>(
+    skillIdsAsked.length === 0
+      ? []
+      : (
+          await db
+            .select({ id: skills.id, scope: skills.scope })
+            .from(skills)
+            .where(inArray(skills.id, skillIdsAsked))
+        ).map((r) => [String(r.id), r.scope ?? null])
+  );
   for (const id of [...new Set(input.ids)]) {
     const shadow = current.get(id);
     if (!shadow) {
@@ -266,7 +323,11 @@ export async function retireCapabilityShadows(input: {
       continue;
     }
     try {
-      await input.authorize(shadow.workspaceId);
+      await input.authorize({
+        type: shadow.type,
+        workspaceId: shadow.workspaceId,
+        scope: scopeOf.get(shadow.id) ?? null,
+      });
     } catch (err) {
       refused.push({
         id,

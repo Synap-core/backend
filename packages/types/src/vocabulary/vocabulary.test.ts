@@ -1428,6 +1428,25 @@ describe("document-edit proposal types — verbs, not humanized nouns", () => {
     ).toBe('Edit section in Document "Plan"');
   });
 
+  it("a board change titles as its shapes changed IN the board, never a humanized token", () => {
+    // Discriminating: without the rows this was `Update shapes Whiteboard "Plan"`.
+    expect(
+      buildObjectActionTitle({
+        action: "update_shapes",
+        objectKind: "whiteboard",
+        objectName: "Plan",
+      })
+    ).toBe('Update shapes in Whiteboard "Plan"');
+    expect(
+      buildObjectActionTitle({
+        action: "delete_shapes",
+        objectKind: "whiteboard",
+        objectName: "Plan",
+        mood: "past",
+      })
+    ).toBe('Deleted shapes in Whiteboard "Plan"');
+  });
+
   it("history reads the same title in the past mood", () => {
     expect(
       buildObjectActionTitle({

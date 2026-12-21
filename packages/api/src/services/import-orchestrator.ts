@@ -2283,6 +2283,8 @@ export class ImportOrchestrator {
       "restates-note": 0,
     };
     let sectionCopiesRemoved = 0;
+    let extractedWithoutExcerpt = 0;
+    let inventedFieldsDropped = 0;
     const kindCorrected: Record<string, number> = {};
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
@@ -2377,6 +2379,8 @@ export class ImportOrchestrator {
       for (const [r, n] of Object.entries(deep.stats.extractedDropped))
         extractedDropped[r as keyof typeof extractedDropped] += n;
       sectionCopiesRemoved += deep.stats.sectionCopiesRemoved;
+      extractedWithoutExcerpt += deep.stats.extractedWithoutExcerpt ?? 0;
+      inventedFieldsDropped += deep.stats.inventedFieldsDropped ?? 0;
       for (const [t, n] of Object.entries(deep.stats.kindCorrected))
         kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
       sourceDocCount += deep.stats.sourceDocCount;
@@ -2550,6 +2554,8 @@ export class ImportOrchestrator {
       degradedByProfile,
       extractedDropped,
       sectionCopiesRemoved,
+      extractedWithoutExcerpt,
+      inventedFieldsDropped,
       kindCorrected,
       sourceDocCount,
       byType,
