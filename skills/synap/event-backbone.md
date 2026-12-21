@@ -1,0 +1,62 @@
+## The event backbone: one chain, owed facts, pushed reactions
+
+Load: `system/synap/event-backbone`. For ANY agent that waits, reads history, posts to another session, or connects an outside source. (To change the pod's own code, load `system/synap/backbone`: one door per need.)
+
+### 1. One chain
+
+**The event log is the single source of truth for time, events and reactions.** Everything that happens is a fact in the log; every reaction answers a fact; every "when did X happen" is read from it or from a projection derived from it. There is no second clock and no second copy of "when".
+
+```
+write door -> owed fact (same transaction) -> pushed once at commit -> the log
+  -> automations, reactors, projections, change feed -> jobs -> workers -> write doors
+```
+
+### 2. Doors owe their fact
+
+- Every write owes its fact in the SAME transaction (`oweEvent` writes an `event_outbox` row). The write and its fact commit together, or neither does.
+- `dispatchOwed` delivers it exactly once: it claims the row, appends the one log row, fans out to the reactors. The database announces the owed row at commit (NOTIFY), so delivery is pushed, not waited for. The sweeper re-delivers what a crash lost; it is the net, never the primary path.
+- A job's arrival is pushed too: a worker wakes when a job is inserted. A slow idle poll is only the floor.
+- **Do NOT** write and emit as two steps, call a "log it after" helper, or poll to see whether something changed. Use the door; the fact follows. Need a new fact type? It must be in the fact catalog first (`load_skill` `event-catalog`).
+
+### 3. Reactions: what answers a fact
+
+| Layer                | What it is                                                                                                                                                                                                                                                            |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Automations          | The matcher starts an automation when a fact fits its trigger. A webhook automation can filter deliveries: `triggerConfig.webhookEvents` (the sender's event types) and `webhookActions` (per event). Set them: with none, every delivery of the source starts a run. |
+| Reactors             | Code that answers a fact: the merge sweep, holds, Waits, blocker release.                                                                                                                                                                                             |
+| Projections          | Small tables a database trigger keeps from the log, in the same transaction: `repo_state`, `session_activity`, `subject_entered_status`. Derived and rebuildable; never the truth.                                                                                    |
+| Change feed and wake | What a session or agent is told about (a session's news, an answer, a reply). It wakes agents; it is how they hear.                                                                                                                                                   |
+
+**Waiting costs nothing.** `synap_wait_for_answer` on an agent the pod can wake (bridge or waker) returns `status: "will_wake"` at once: end your turn, the answer wakes you. Never loop on `synap_get_session` to see whether an answer came. Only an agent with no wake channel holds the call.
+
+**Messages between sessions** (`synap_post_message` with an `intent`):
+
+- `blocked_on_you` and `handoff` wake the target session.
+- `reply` wakes only when its `cause` is a message the target sent to you (the target is waiting on an answer). A `reply` whose cause is a `done` never wakes.
+- `fyi` and `done` are delivered and never wake anyone.
+- Caps: 3 waking posts per session pair per 10 minutes; 8 wakes per conversation (a chain of `cause` back to its root). Past a cap the note is posted and nobody is woken, so do not retry.
+- A message is the note, never the state. Blocking is an edge, done is the close.
+
+### 4. Reading the log
+
+- Read events ONLY through `readEvents` (`packages/database/src/events/read-events.ts`), and always with a time bound (`since`; `until` optional). An unbounded read plans every chunk: it was the cause of the slow log.
+- `EVENTS_EPOCH` (all history) only on a line carrying a `read-guard:` comment with the reason. The tripwire refuses it otherwise.
+- "When did X enter status Y?" is a projection question: read `subject_entered_status`, never scan transition events.
+- Never name the `events` table in a new reader. The files that still do are an allowlist that may only shrink.
+
+### 5. Sources and trust
+
+- **Three words, three axes.** Provider = who sends (github, vercel, stripe, n8n...). Intake type = what kind of data comes in (event, contact, mail, message, booking, transcript). Binding = what the source is bound to (an org, an installation, a project). Never call any of them just "type".
+- **The provider is fixed at creation.** Never infer a provider from headers, a user agent or the payload.
+- **Every fact carries trust**, stamped by the pod, never chosen by the producer: `system` (the pod's own fact), `keyed` (a request grant, or an acting agent: every key-door write), `asserted` (neither: for example an automation's `record_observation` step).
+- **A higher-trust copy supersedes a weaker one** for the same fact key; a copy from another person is kept as corroboration. So never rely on "first copy wins", and keep fact keys the same across producers.
+- Never run branch code with a pod key.
+
+**Coming (in progress, not on main yet; do not state it as current):** an `asserted` fact will file one "accept it?" proposal instead of completing a session, releasing a blocker or waking a hold; approving it records the fact as verified and the normal flow runs once (backend PR #2288). After that: provider and binding on both inbound stores, secrets in the vault, each source as its own governed agent. The read door's last readers and the "caches cleared on change" step are also still in progress.
+
+### 6. Read more (pod documents, by title)
+
+- "Backbone state: the event chain, sources and reactions" (the diagram and where each piece stands).
+- "Brief: connected sources trust model" and the decision "Connected sources: one trust model, plan B with A first".
+- "Pollers vs push: inventory and plan".
+- "Events read door: moving the last 51 readers" and "Events read door B2: entered-status projection (options)".
