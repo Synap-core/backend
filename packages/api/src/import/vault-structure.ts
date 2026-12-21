@@ -27,6 +27,13 @@
  * its deepest proposed project; a folder inside another candidate is part of
  * it unless its own folder note confirms it.
  *
+ * BY TITLE (plan e4d69d6b, decisions 3 and 4). A note OUTSIDE every project
+ * whose title equals a proposed project's name (trimmed, case and accents
+ * folded, nothing fuzzier) joins that project wherever it sits. When that name
+ * is also the title of the project's hub note (its folder note, else a member
+ * note of that title) both records stay (a re-import tracks each file by its
+ * path) and the outside file `references` the hub.
+ *
  * VIEWS. Every view is a SAVED FILTER, never a list of ids, with a stable
  * key (`vaultViewKey`) so a re-import finds it instead of making a twin (a
  * key the space already holds is not proposed again; one made meanwhile is
@@ -40,6 +47,11 @@
  * list per outermost `resource` / `collection` folder (a project's list
  * already covers its folder). Kind, calendar and folder lists live in the
  * import's space and need one; a project's list is pinned to its project.
+ * Project and kind lists start ticked; folder and calendar lists start
+ * unticked. A kind, calendar or folder list that TWINS a view the space
+ * already holds (`existingViews`: the same kinds and an equivalent filter or
+ * folder scope, whoever made it) is proposed unticked, its reason naming the
+ * view it twins.
  */
 import type {
   CompositeCreateEntityOp,
@@ -93,6 +105,16 @@ export interface VaultStructureItem {
   metadata?: Record<string, unknown>;
 }
 
+/** What a view already in the space shows (see `findViewTwin`). */
+export interface ExistingViewShape {
+  id: string;
+  name: string;
+  viewType: string;
+  /** The kinds it lists (profile slugs). */
+  scopeProfileSlugs: ReadonlyArray<string>;
+  filters: ReadonlyArray<EntityFilter>;
+}
+
 export interface VaultStructureInput {
   items: ReadonlyArray<VaultStructureItem>;
   /** The op ref of item i's own note (undefined: the item made none). */
@@ -108,6 +130,8 @@ export interface VaultStructureInput {
   existingProjects: ReadonlyArray<{ id: string; name: string }>;
   /** Stable view keys the import's space already holds (not proposed again). */
   heldViewKeys: ReadonlySet<string>;
+  /** Every view the space already holds, by what it shows (twin check). */
+  existingViews?: ReadonlyArray<ExistingViewShape>;
   /** What the person calls a kind's records, plural ("Notes"). */
   kindPlural: (slug: string) => string;
   /** Why projects or views may not be proposed (a grant), else null. */
@@ -134,6 +158,84 @@ const NOT_CONFIRMED: ProposalItemDisposition = {
 
 const norm = (s: string): string =>
   s.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+
+/** A title or name compared by what it says: accents, case, spacing folded. */
+const fold = (s: string): string =>
+  norm(s).normalize("NFD").replace(/\p{M}/gu, "");
+
+/** "3. 2nd Brain" and "2nd Brain" are one name. */
+const unnumbered = (s: string): string =>
+  fold(s)
+    .replace(/^\d{1,2}\s*[-.)]\s*/, "")
+    .trim();
+
+const FOLDER_FIELD = "properties.folder";
+
+const folderFilterOf = (
+  filters: ReadonlyArray<EntityFilter>
+): EntityFilter | undefined =>
+  filters.find(
+    (f) =>
+      f.field === FOLDER_FIELD &&
+      (f.operator === "starts_with" || f.operator === "equals")
+  );
+
+/** The filters other than the folder and the import's source, as a key. */
+const otherFiltersKey = (filters: ReadonlyArray<EntityFilter>): string =>
+  filters
+    .filter(
+      (f) =>
+        f.field !== FOLDER_FIELD &&
+        f.field !== `properties.${IMPORT_SOURCE_PROPERTY}`
+    )
+    .map((f) => `${f.field}|${f.operator}|${fold(String(f.value ?? ""))}`)
+    .sort()
+    .join("&");
+
+/**
+ * The view the space already holds that shows what `view` would: the same
+ * kinds, calendar or not, and the same filters apart from the import's own
+ * source; a folder list also needs the same folder (its last segment, no
+ * bucket number) or the same name without its number. Null: no twin.
+ */
+export function findViewTwin(
+  view: {
+    name: string;
+    viewType: string;
+    scopeProfileSlugs?: ReadonlyArray<string>;
+    filters?: ReadonlyArray<EntityFilter>;
+  },
+  existing: ReadonlyArray<ExistingViewShape>
+): ExistingViewShape | null {
+  const slugs = [...(view.scopeProfileSlugs ?? [])].sort().join(",");
+  const filters = view.filters ?? [];
+  const folder = folderFilterOf(filters);
+  const leaf = (path: unknown): string =>
+    unnumbered(
+      String(path ?? "")
+        .split("/")
+        .filter(Boolean)
+        .pop() ?? ""
+    );
+  for (const e of existing) {
+    if (slugs === "" || [...e.scopeProfileSlugs].sort().join(",") !== slugs)
+      continue;
+    if ((e.viewType === "calendar") !== (view.viewType === "calendar"))
+      continue;
+    const eFolder = folderFilterOf(e.filters);
+    if (folder) {
+      const sameFolder = eFolder && leaf(eFolder.value) === leaf(folder.value);
+      if (!sameFolder && unnumbered(e.name) !== unnumbered(view.name)) continue;
+    } else if (
+      eFolder ||
+      otherFiltersKey(e.filters) !== otherFiltersKey(filters)
+    ) {
+      continue;
+    }
+    return e;
+  }
+  return null;
+}
 
 /** What the folder note's frontmatter says about the folder being a project. */
 function frontmatterSaysProject(meta: Record<string, unknown> | undefined): {
@@ -331,6 +433,43 @@ export function planVaultStructure(
     for (const n of inside) claimed.add(n.ref);
   }
 
+  // A note OUTSIDE every project whose title is a project's name joins it;
+  // when that name is also its hub note's title it links to the hub (both
+  // records stay: a re-import tracks each file by its path).
+  const titleOf = (ref: string): string => {
+    const t = entityOpByRef.get(ref)?.title;
+    return typeof t === "string" ? fold(t) : "";
+  };
+  const hubLinks: CompositeProposalOperation[] = [];
+  for (const c of candidates) {
+    const members = membersOf.get(c);
+    if (!members) continue;
+    const key = fold(c.name);
+    if (key === "") continue;
+    const hub =
+      folderNoteRef.get(c.folder) ?? members.find((r) => titleOf(r) === key);
+    const hubSameTitle = hub !== undefined && titleOf(hub) === key;
+    for (const n of notes) {
+      if (claimed.has(n.ref) || titleOf(n.ref) !== key) continue;
+      members.push(n.ref);
+      claimed.add(n.ref);
+      if (!hubSameTitle || hub === n.ref) continue;
+      const held = ops.some(
+        (o) =>
+          o.op === "create_relation" &&
+          o.sourceRef === n.ref &&
+          o.targetRef === hub
+      );
+      if (!held)
+        hubLinks.push({
+          op: "create_relation",
+          type: "references",
+          sourceRef: n.ref,
+          targetRef: hub,
+        });
+    }
+  }
+
   const projectOps: CompositeCreateProjectOp[] = [];
   const projects: VaultProjectProposal[] = [];
   const dispositions: Record<string, ProposalItemDisposition> = {};
@@ -399,18 +538,28 @@ export function planVaultStructure(
     key: string
   ): string | null => {
     if (input.heldViewKeys.has(key)) return null;
+    const twin =
+      proposal.basis === "project"
+        ? null
+        : findViewTwin(view, input.existingViews ?? []);
+    const shown = twin ? { ...proposal, tickedByDefault: false } : proposal;
     const ref = `vview${viewOps.length}`;
     viewOps.push({ op: "create_view", ref, ...view, stableKey: key });
     views.push({
       ref,
       name: view.name,
       viewType: view.viewType,
-      ...proposal,
+      ...shown,
     });
     // A project's view follows its project (ticked with it, dropped with
     // it at approval): it carries no disposition of its own.
-    if (!proposal.tickedByDefault && !proposal.projectRef)
-      dispositions[ref] = NOT_CONFIRMED;
+    if (!shown.tickedByDefault && !shown.projectRef)
+      dispositions[ref] = twin
+        ? {
+            ...NOT_CONFIRMED,
+            reason: `Looks like your existing view "${twin.name}".`,
+          }
+        : NOT_CONFIRMED;
     return ref;
   };
   const kindsOf = (refs: Iterable<string>): string[] => {
@@ -510,7 +659,7 @@ export function planVaultStructure(
             basis: "calendar",
             kind: slug,
             records: dated.length,
-            tickedByDefault: true,
+            tickedByDefault: false,
           },
           vaultViewKey("calendar", sourced(slug))
         );
@@ -546,7 +695,7 @@ export function planVaultStructure(
             basis: "folder",
             folder: f.path,
             records: inside.length,
-            tickedByDefault: true,
+            tickedByDefault: false,
           },
           vaultViewKey("folder", sourced(f.path))
         );
@@ -566,7 +715,7 @@ export function planVaultStructure(
         : {}),
   };
   return {
-    operations: [...withProjects, ...projectOps, ...viewOps],
+    operations: [...withProjects, ...hubLinks, ...projectOps, ...viewOps],
     structure: {
       projects,
       views,
