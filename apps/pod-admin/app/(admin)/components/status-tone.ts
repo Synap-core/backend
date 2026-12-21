@@ -29,7 +29,7 @@ import {
 } from "@synap-core/types/property-render";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import type { HealthStatus } from "../home/_lib/needs-you";
-import type { StatusKind } from "./status-pill";
+import type { StatusKind, StatusMark as PillMark } from "./status-pill";
 
 /**
  * `active` is healthy on purpose: for the objects the console shows (a rule
@@ -97,9 +97,9 @@ export const AGENT_MARK_STATUS: Record<AgentMarkTone, StatusKind> = {
 /** The status line's pill, and a degraded "Needs you" row's. */
 export const HEALTH_PILL: Record<
   HealthStatus,
-  { kind: StatusKind; label: string }
+  PillMark
 > = {
-  ok: { kind: "healthy", label: "All good" },
+  ok: { kind: "healthy", label: "All good", quiet: true },
   attention: { kind: "stale", label: "Worth a look" },
   degraded: { kind: "down", label: "Act now" },
 };

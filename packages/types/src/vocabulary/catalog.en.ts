@@ -288,6 +288,7 @@ export const vocabularySentencesEn = {
   "vocabulary.actionRunMode.auto": "Goes ahead",
   "vocabulary.actionRunMode.ask": "Asks first",
   "vocabulary.actionRunMode.never": "Never",
+  "vocabulary.matrixMark.mixed": "Mixed",
   // `resolveMemberRoleLabel`: a person's role in a space, one word everywhere.
   "vocabulary.memberRole.owner": "Owner",
   "vocabulary.memberRole.admin": "Admin",

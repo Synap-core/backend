@@ -347,6 +347,8 @@ export interface CardState {
   /** `error`: the red "!" circle; `warning`: the amber triangle; else a dot in the tone. */
   mark: StatusKind | "error" | "warning";
   words: string;
+  /** Healthy: draw the mark only; the words stay for assistive tech. */
+  quiet?: boolean;
 }
 
 /**
@@ -490,7 +492,9 @@ export function StateMark({ state }: { state: CardState }) {
           aria-hidden
         />
       )}
-      <span className="truncate">{state.words}</span>
+      <span className={state.quiet ? "sr-only" : "truncate"}>
+        {state.words}
+      </span>
     </span>
   );
 }
@@ -558,6 +562,8 @@ export function NowCardView({
               ? {
                   mark: TONE_KIND[body.tone],
                   words: body.count !== null ? caption : t(`tone.${body.tone}`),
+                  // Healthy with nothing to count: the dot says it.
+                  quiet: body.count === null && body.tone === "ok",
                 }
               : null
           }

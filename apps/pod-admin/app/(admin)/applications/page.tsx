@@ -24,7 +24,7 @@
  */
 
 import { Accordion, AccordionItem, Button } from "@heroui/react";
-import { ArrowRight, Plus, SquareCode } from "lucide-react";
+import { Plus, SquareCode } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, type ReactNode } from "react";
@@ -40,6 +40,7 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../components/resource-row";
+import { WaitingBand } from "../components/waiting-band";
 import { AccessSummary } from "../../_lib/access/access-summary";
 import {
   ResponsiveTable,
@@ -181,21 +182,11 @@ function ApplicationsInner() {
         {via === "all" && <MadeOnPodSection />}
 
         {waiting && (
-          <Link
+          <WaitingBand
             href={ACCESS_REVIEW_HREF}
-            className="flex min-h-10 items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2 text-[12.5px] text-foreground ring-1 ring-inset ring-status-stale/30 transition-colors hover:bg-status-stale/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            <span className="min-w-0">
-              <span className="font-medium">
-                {t("waiting", { n: waiting.count })}
-              </span>
-              <span className="block text-foreground/65">{waiting.line}</span>
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 font-medium">
-              Review
-              <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </Link>
+            title={t("waiting", { n: waiting.count })}
+            line={waiting.line}
+          />
         )}
 
         <SectionCard

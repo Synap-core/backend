@@ -17,23 +17,15 @@ import {
   DropdownTrigger,
 } from "@heroui/react";
 import {
-  Ban,
   Bot,
-  CheckCircle2,
-  Clock,
   Monitor,
   MoreHorizontal,
   ShieldCheck,
-  type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
-import {
-  humanizePrincipal,
-  type ActionRunMode,
-} from "@synap-core/types/governance-rules";
-import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
+import { humanizePrincipal } from "@synap-core/types/governance-rules";
 import { agentHref, navHref } from "../../../../lib/console-nav";
 import {
   approvalMode,
@@ -45,7 +37,7 @@ import {
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { ResourceRow } from "../../components/resource-row";
-import type { StatusKind } from "../../components/status-pill";
+import { verdictStatus } from "../../components/verdict-mark";
 import { en, fr } from "./copy";
 
 const CATALOGS = { en, fr };
@@ -56,18 +48,6 @@ export const APPROVAL_HREFS: ApprovalHrefs = {
   agent: agentHref,
   proposal: (id) => `/proposal/${encodeURIComponent(id)}`,
   playbook: (id) => `${navHref("processes")}/${encodeURIComponent(id)}`,
-};
-
-/** A run mode's mark: runs on its own, asks first, never. */
-export const MODE_TONE: Record<ActionRunMode, StatusKind> = {
-  auto: "healthy",
-  ask: "stale",
-  never: "down",
-};
-export const MODE_ICON: Record<ActionRunMode, LucideIcon> = {
-  auto: CheckCircle2,
-  ask: Clock,
-  never: Ban,
 };
 
 /** One entry of an exception's row menu: a way back, or where it came from. */
@@ -365,10 +345,7 @@ function FullApprovalLine({
             )}
           </>
         }
-        status={{
-          kind: MODE_TONE[mode],
-          label: resolveActionRunModeLabel(mode, locale),
-        }}
+        status={verdictStatus(mode, locale)}
         wrap
         actions={
           readOnly ? undefined : (

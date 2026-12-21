@@ -30,7 +30,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import type { AccessAreaId, AreaLevel } from "@synap-core/types/grants";
-import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
 import { agentHref, computerHref } from "../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import {
@@ -40,6 +39,7 @@ import {
 } from "../../(admin)/components/resource-row";
 import { SectionCard } from "../../(admin)/components/section-card";
 import { StatusPill } from "../../(admin)/components/status-pill";
+import { VerdictMark } from "../../(admin)/components/verdict-mark";
 import { useChangeAccess } from "../presence/use-sensitive-actions";
 import { ACCESS_CATALOGS } from "./copy";
 import { AccessEditor, type AccessChangeOutcome } from "./access-editor";
@@ -48,10 +48,6 @@ import { AgentMark } from "../object/provenance-chips";
 import { RefusedLately, useRefusedLately } from "./refused-lately";
 import { roleNever } from "./roles";
 import { ROLES_CATALOGS } from "./roles-copy";
-import {
-  MODE_ICON,
-  MODE_TONE,
-} from "../../(admin)/approvals/_lib/approval-line";
 import { notTheirs, useHolderAccess, type HolderRef } from "./access-summary";
 import {
   andList,
@@ -61,6 +57,7 @@ import {
   type AccessReadingLike,
   type PanelRow,
 } from "./access-view";
+import { SourceDoor } from "./source-door";
 
 /** How many hosted agents the computer's section lists before "Show all N". */
 const HOSTED_SHOWN = 3;
@@ -247,11 +244,7 @@ function AreaRows({
             className="flex flex-wrap items-center gap-2 pt-1.5"
             data-never=""
           >
-            <StatusPill
-              kind={MODE_TONE.never}
-              label={resolveActionRunModeLabel("never", locale)}
-              icon={MODE_ICON.never}
-            />
+            <VerdictMark mode="never" />
             <span className="text-[12px] text-foreground/65">
               {never.join(" · ")}
             </span>
@@ -286,21 +279,6 @@ function AreaRows({
         </p>
       ) : null}
     </div>
-  );
-}
-
-function SourceDoor({ label, href }: { label: string; href: string | null }) {
-  const cls =
-    "rounded-md px-1.5 py-0.5 text-[11.5px] ring-1 ring-inset ring-foreground/15";
-  return href ? (
-    <Link
-      href={href}
-      className={`${cls} text-foreground/80 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
-    >
-      {label}
-    </Link>
-  ) : (
-    <span className={`${cls} text-foreground/70`}>{label}</span>
   );
 }
 

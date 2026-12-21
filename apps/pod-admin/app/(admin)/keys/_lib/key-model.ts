@@ -9,7 +9,7 @@ import type { AppRouter } from "@synap-core/api-types";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { agentHref, computerHref, navHref } from "../../../../lib/console-nav";
 import { DAY_MS } from "../../../../lib/format";
-import type { StatusKind } from "../../components/status-pill";
+import type { StatusMark } from "../../components/status-pill";
 import { appHref } from "../../applications/_lib/app-inventory";
 import { ambientCatalogLocale, createT } from "@synap-core/types/i18n";
 import { en as KEYS_EN, KEYS_CATALOGS } from "./copy";
@@ -210,7 +210,7 @@ export function keyStatus(apiKey: {
   isActive: boolean;
   expiresAt?: Date | string | null;
   access?: KeyAccess;
-}): { kind: StatusKind; label: string } {
+}): StatusMark {
   if (!apiKey.isActive) return { kind: "down", label: "Revoked" };
   const exp = apiKey.expiresAt ? new Date(apiKey.expiresAt).getTime() : null;
   if (exp !== null && exp < Date.now())
@@ -219,7 +219,8 @@ export function keyStatus(apiKey: {
     return { kind: "stale", label: KEYS_EN["status.noAccess"] };
   if (exp !== null && exp - Date.now() < 7 * DAY_MS)
     return { kind: "stale", label: "Expiring soon" };
-  return { kind: "healthy", label: "Active" };
+  // A dot only: every list says "last used" on its own line already.
+  return { kind: "healthy", label: "Works", quiet: true };
 }
 
 export function normalizeScopes(

@@ -98,7 +98,9 @@ describe("keyStatus", () => {
   it("reads each state as the console's pill", () => {
     expect(keyStatus(key("active"), NOW)).toEqual({
       kind: "healthy",
-      label: "Active",
+      label: "Works",
+      quiet: true,
+      time: null,
     });
     expect(keyStatus(key("expiring", new Date(NOW + 2.5 * DAY)), NOW)).toEqual({
       kind: "stale",
@@ -122,10 +124,13 @@ describe("keyStatus", () => {
     const wide = { withDetail: true };
     expect(
       keyStatus(key("active", new Date(NOW + 11.5 * DAY)), NOW, wide)
-    ).toEqual({ kind: "healthy", label: "Active · 12 days left" });
-    expect(keyStatus(key("active"), NOW, wide).label).toBe(
-      "Active · No expiry"
-    );
+    ).toEqual({
+      kind: "healthy",
+      label: "Works",
+      quiet: true,
+      time: "12 days left",
+    });
+    expect(keyStatus(key("active"), NOW, wide).time).toBe("No expiry");
     expect(keyStatus(key("expired"), NOW, wide).label).toBe("Expired");
   });
 });

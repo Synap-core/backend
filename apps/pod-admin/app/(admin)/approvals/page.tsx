@@ -76,7 +76,6 @@ import {
 } from "../../../lib/governance-rules/tool-approvals-model";
 import { FilterChip, ListCard, ListToolbar } from "../components/list-page";
 import { PageFallback, PageShell } from "../components/page-header";
-import { StatusPill } from "../components/status-pill";
 import { SegmentedChoice } from "../components/segmented-choice";
 import { useFocusRow } from "../components/use-focus-row";
 import { en, fr } from "./_lib/copy";
@@ -86,7 +85,11 @@ import {
   FROM_RULE_PARAM,
   addFromAddress,
 } from "./_lib/add-exception-model";
-import { ApprovalLine, MODE_ICON, MODE_TONE } from "./_lib/approval-line";
+import {
+  VERDICT_STYLE,
+  VerdictMark,
+} from "../components/verdict-mark";
+import { ApprovalLine } from "./_lib/approval-line";
 import { usePersonalAgentIds } from "../../_lib/access/personal-agents";
 import { ExceptionsHeader } from "./_lib/exceptions-frame";
 import { ApprovalsGrid } from "./_lib/matrix/matrix-view";
@@ -264,8 +267,8 @@ function ApprovalsInner() {
       id: v,
       label: resolveActionRunModeLabel(mode, locale),
       count: all.filter((r) => r.verdict === v).length,
-      icon: MODE_ICON[mode],
-      tone: MODE_TONE[mode],
+      icon: VERDICT_STYLE[mode].icon,
+      tone: VERDICT_STYLE[mode].kind,
     };
   });
   const spaceOptions = filterValues(all, approvalSpaceKey).map((v) => ({
@@ -439,11 +442,7 @@ function ApprovalsInner() {
                   className="flex flex-col"
                 >
                   <h3 className="flex items-center gap-2 px-2 pb-1">
-                    <StatusPill
-                      kind={MODE_TONE[mode]}
-                      label={resolveActionRunModeLabel(mode, locale)}
-                      icon={MODE_ICON[mode]}
-                    />
+                    <VerdictMark mode={mode} />
                     <span className="text-[12.5px] tabular-nums text-foreground/50">
                       {of}
                     </span>
