@@ -91,6 +91,12 @@ export const runsRouter = router({
         status: runStatus.optional(),
         limit: z.number().min(1).max(100).optional(),
         cursor: z.string().min(1).optional(),
+        /**
+         * The oldest instant the events-backed feeds (direct capability runs,
+         * refused agent writes) read. Omit for the last 30 days
+         * (`RUNS_FEED_WINDOW_MS`); pass an older date to see further back.
+         */
+        since: z.string().datetime({ offset: true }).optional(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -126,9 +132,11 @@ export const runsRouter = router({
       if (skillIds === null) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Tool not found" });
       }
+      const { since, ...rest } = input;
       return listRunsPage({
         userId,
-        ...input,
+        ...rest,
+        ...(since ? { since: new Date(since) } : {}),
         scope,
         ...(skillIds ? { skillIds } : {}),
         roster: rosterReadFor(ctx),

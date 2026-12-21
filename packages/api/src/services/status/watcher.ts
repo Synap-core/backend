@@ -36,7 +36,6 @@ import {
   entities,
   entityFacets,
   eq,
-  events,
   EventRepository,
   focusSessions,
   ilike,
@@ -570,7 +569,7 @@ async function devCandidates(
     }
     snapshots.push({ poster: row.userId, fact: parsed.data });
   }
-  const culprits = await culpritFacts(snapshots);
+  const culprits = await culpritFacts(snapshots, now);
 
   const byPoster = new Map<string, DevSignalCandidate[]>();
   for (const { poster, fact } of snapshots) {
@@ -667,6 +666,27 @@ export function oneDevPushPerRepo(fresh: readonly SignalCandidate[]): void {
 }
 
 /**
+ * How far before `redSince.at` a culprit's merge is looked for: the merge
+ * turned main red, so it precedes `at` by the CI run, never by more than this.
+ */
+export const CULPRIT_MERGE_SLACK_MS = DAY_MS;
+
+/**
+ * How far back the merge is looked for when the snapshot's `redSince` does
+ * not date itself (`at` is optional): the same window as the runs feed.
+ */
+export const CULPRIT_UNDATED_WINDOW_MS = 30 * DAY_MS;
+
+/** The earliest instant a snapshot's culprit can have merged. */
+export function culpritSince(snapshot: RepoSnapshotFact, now: Date): Date {
+  const at = snapshot.main.redSince?.at;
+  const redAt = at ? new Date(at).getTime() : Number.NaN;
+  return Number.isNaN(redAt)
+    ? new Date(now.getTime() - CULPRIT_UNDATED_WINDOW_MS)
+    : new Date(redAt - CULPRIT_MERGE_SLACK_MS);
+}
+
+/**
  * The `dev.pr_merged` fact of each red main's culprit that its snapshot does
  * not name (merged before today, so not in `mergedToday`): the session its
  * producer resolved (`sessionId`), else its body's `Pod session:` line. One
@@ -675,32 +695,38 @@ export function oneDevPushPerRepo(fresh: readonly SignalCandidate[]): void {
  * aim a signal at a session. Keyed `<poster>\0<repo>` → PR number → fact.
  */
 async function culpritFacts(
-  snapshots: ReadonlyArray<{ poster: string; fact: RepoSnapshotFact }>
+  snapshots: ReadonlyArray<{ poster: string; fact: RepoSnapshotFact }>,
+  now: Date
 ): Promise<Map<string, Map<number, CulpritFact>>> {
+  let since = now.getTime();
   const wanted = snapshots.flatMap(({ poster, fact }) => {
     const number = culpritsToLookUp(fact);
-    return number === null
-      ? []
-      : [{ poster, repo: fact.repo.toLowerCase(), number }];
+    if (number === null) return [];
+    since = Math.min(since, culpritSince(fact, now).getTime());
+    return [{ poster, repo: fact.repo.toLowerCase(), number }];
   });
   const out = new Map<string, Map<number, CulpritFact>>();
   if (wanted.length === 0) return out;
-  const facts = await db
-    .select({ userId: events.userId, data: events.data })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, DEV_LOOP_EVENT_TYPES.prMerged),
-        drizzleSql`(${events.userId}, lower(${events.data}->>'repo'), ${events.data}->>'number') in (${drizzleSql.join(
-          wanted.map(
-            (w) =>
-              drizzleSql`(${w.poster}::text, ${w.repo}::text, ${String(w.number)}::text)`
-          ),
-          drizzleSql`, `
-        )})`
-      )
-    )
-    .orderBy(desc(events.timestamp));
+  const facts = await readEvents(
+    { types: [DEV_LOOP_EVENT_TYPES.prMerged], since: new Date(since) },
+    (ev) =>
+      db
+        .select({ userId: ev.c.userId, data: ev.c.data })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            drizzleSql`(${ev.c.userId}, lower(${ev.c.data}->>'repo'), ${ev.c.data}->>'number') in (${drizzleSql.join(
+              wanted.map(
+                (w) =>
+                  drizzleSql`(${w.poster}::text, ${w.repo}::text, ${String(w.number)}::text)`
+              ),
+              drizzleSql`, `
+            )})`
+          )
+        )
+        .orderBy(desc(ev.c.timestamp))
+  );
   for (const f of facts) {
     const d = (f.data ?? {}) as Record<string, unknown>;
     const repo = typeof d.repo === "string" ? d.repo.toLowerCase() : null;
