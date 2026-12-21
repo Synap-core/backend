@@ -1465,6 +1465,80 @@ describe("ci-changes: the merge queue", () => {
     expect([d.suites, d.scope]).toEqual([false, "none"]);
   });
 
+  // A narrowed entry (the whole diff under apps/pod-admin/) must still run every
+  // test outside apps/pod-admin/ that reads a pod-admin file by path. DERIVED by
+  // scanning every test file for the literal `apps/pod-admin/<path>`, never a list.
+  describe("a pod-admin-only queue entry still runs the tests that read apps/pod-admin by path", () => {
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: REPO, encoding: "utf8" })
+        .split("\n")
+        .filter(Boolean);
+    const podAdmin = git("ls-files", "apps/pod-admin");
+    const generic = podAdmin.find((f) => /\.tsx?$/.test(f)) as string;
+    // The tracked pod-admin files a source names ("apps/pod-admin/<path>" is a
+    // file, or a directory whose files count), plus one generic pod-admin file:
+    // a reader that scans the whole tree is reached by any change.
+    const probes = (src: string) => {
+      const named = new Set<string>([generic]);
+      for (const m of src.matchAll(
+        /apps\/pod-admin\/([A-Za-z0-9_.()[\]/-]*[A-Za-z0-9_.)\]])/g
+      )) {
+        const hits = podAdmin.filter(
+          (f) => f === `apps/pod-admin/${m[1]}` || f.startsWith(`apps/pod-admin/${m[1]}/`)
+        );
+        for (const f of hits.slice(0, 3)) named.add(f);
+      }
+      return [...named];
+    };
+    const readers = (files: string[]) =>
+      files
+        .filter((f) => !f.startsWith("apps/pod-admin/"))
+        .map((f) => ({ f, src: readFileSync(join(REPO, f), "utf8") }))
+        .filter(({ src }) => src.includes("apps/pod-admin/"));
+
+    it("every vitest reader is in the selection (or the entry runs the full suite)", () => {
+      const found = readers(everyTest);
+      // Non-vacuity: the scan still sees the known readers.
+      expect(found.map((r) => r.f)).toEqual(
+        expect.arrayContaining([
+          "packages/types/src/proposals/readings/one-model.tripwire.test.ts",
+          "packages/api/src/__tripwires__/no-user-facing-widget.test.ts",
+          "scripts/ci/pod-admin-smoke.tripwire.test.ts",
+        ])
+      );
+      for (const { f, src } of found) {
+        for (const probe of probes(src)) {
+          const d = queued(null, [probe], false);
+          expect(
+            d.scope === "full" || d.selection.tests.includes(f),
+            `${f} reads apps/pod-admin but a queue entry changing only ${probe} does not run it: make it a tripwire (a __tripwires__ folder or "tripwire" in its name) or select it`
+          ).toBe(true);
+        }
+      }
+    });
+
+    it("every deploy shell test that reads a pod-admin file runs through the image jobs", () => {
+      const found = readers(git("ls-files", "deploy/__tests__/*.test.sh"));
+      expect(found.map((r) => r.f)).toEqual(
+        expect.arrayContaining([
+          "deploy/__tests__/pod-admin-weight.test.sh",
+          "deploy/__tests__/kratos-recovery-config.test.sh",
+        ])
+      );
+      for (const { f, src } of found) {
+        // The generic probe is for a vitest scan; a shell test is reached
+        // only by the files it names.
+        for (const probe of probes(src).filter((p) => p !== generic)) {
+          const d = queued(null, [probe], false);
+          expect(
+            [d.gate, d.image],
+            `${f} reads ${probe}, but a queue entry changing only it skips the image jobs: add it to IMAGE_INPUTS (scripts/ci-changes.mjs)`
+          ).toEqual([true, true]);
+        }
+      }
+    });
+  });
+
   it("same tree as a FULL-tier all-green PR run: nothing re-runs", () => {
     // The PR's run judged every test file on this very tree: re-running them
     // re-asks the question it answered.

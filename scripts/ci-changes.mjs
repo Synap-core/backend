@@ -631,9 +631,8 @@ export function decide({
     why: t.why,
   });
 
-  // THE MERGE QUEUE (header; founder 2026-12-02, option A; one exception,
-  // 2026-12-21, decision D3 of the UI loop): every entry runs the Release gate
-  // and the FULL suite on the combined tree, planned by cost in up to
+  // THE MERGE QUEUE (header; founder 2026-12-02, option A): every entry runs
+  // the Release gate and the FULL suite on the combined tree, planned by cost in up to
   // QUEUE_MAX_SHARDS shards (`tier(files, { queue: true })`); a COMMITTED_PLAN
   // change keeps the committed 4-shard plan. A tier function that answers
   // anything but the full tier (or no graph) runs the committed 4-shard full
@@ -641,13 +640,7 @@ export function decide({
   // its Full suite and API e2e both passed (`suitesPassed`); it passes through
   // its "Not affected" step, which names this reason. Docs only runs no suite
   // (the whole diff from the base, entries ahead included).
-  // THE EXCEPTION: an entry whose whole diff from the base (entries ahead
-  // included) is under apps/pod-admin/ runs the PR's selected tier (pod admin's
-  // tests, every tripwire, anything the import graph reaches), not the full
-  // suite, and no API e2e: pod admin is a leaf app that no package imports.
-  // The Release gate (its build and the pod-admin render smoke) still runs.
-  // A tier that answers anything but "selected" keeps the full suite. A push to
-  // main never takes the Full suite from such an entry (queue-verdict.mjs).
+  // One exception: an entry made only of apps/pod-admin/ files (header).
   if (event === "merge_group") {
     const taken = queue?.suitesPassed === true;
     const podAdminOnly =
@@ -685,12 +678,16 @@ export function decide({
               ],
             };
     const e2e = t.scope !== "none" && !narrow && !taken;
+    const label = narrow ? "the selected tier" : "the full suite";
+    const size = t.selection
+      ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)`
+      : narrow
+        ? "no selection"
+        : "the committed 4-shard plan";
     const suite =
       t.scope === "none"
         ? "no test suite (docs only)"
-        : narrow
-          ? `the selected tier (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "no selection"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`
-          : `the full suite (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "the committed 4-shard plan"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
+        : `${label} (${size})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
     return {
       ...all,
       image,
