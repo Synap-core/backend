@@ -72,16 +72,14 @@ const MENU_WORD = {
 /** Where the panel sits: in the console's row, or beside an `/open` page. */
 export type BesidePlacement = "shell" | "page";
 
+/**
+ * The panel never scrolls itself: its inner column does (`data-beside-scroll`),
+ * so the resize handle on its edge stays put while the content scrolls.
+ */
 const PLACEMENT_CLASS: Record<BesidePlacement, string> = {
   // A column of the console's row, scrolling on its own like `<main>`.
-  shell: "min-h-0 overflow-y-auto",
-  // Beside a receiver page: it stays in view while the page scrolls.
-  page: "sticky top-0 h-dvh self-start overflow-y-auto",
-};
-
-/** The same places for a page cell's panel: the cell owns the scroll. */
-const PAGE_BODY_CLASS: Record<BesidePlacement, string> = {
   shell: "min-h-0 overflow-hidden",
+  // Beside a receiver page: it stays in view while the page scrolls.
   page: "sticky top-0 h-dvh self-start overflow-hidden",
 };
 
@@ -223,10 +221,8 @@ export function BesidePanel({
       className={[
         "beside-panel relative flex shrink-0 flex-col border-l border-foreground/[0.06]",
         overlay
-          ? `${OVERLAY_CLASS} ${pageBody ? "overflow-hidden" : "overflow-y-auto"}`
-          : pageBody
-            ? PAGE_BODY_CLASS[placement]
-            : PLACEMENT_CLASS[placement],
+          ? `${OVERLAY_CLASS} overflow-hidden`
+          : PLACEMENT_CLASS[placement],
       ].join(" ")}
       style={overlay ? { width: BESIDE_WIDTH_DEFAULT } : { width }}
       data-page-body={pageBody ? "" : undefined}
@@ -251,77 +247,84 @@ export function BesidePanel({
           className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-foreground/[0.12] focus-visible:bg-foreground/[0.12] focus-visible:outline-none"
         />
       )}
-      {pageBody ? (
-        <h2 id={headingId} ref={heading} tabIndex={-1} className="sr-only">
-          {noun}
-        </h2>
-      ) : (
-        <div className="flex items-center gap-1 border-b border-foreground/[0.06] px-4 py-2">
-          <h2
-            id={headingId}
-            ref={heading}
-            tabIndex={-1}
-            className="min-w-0 flex-1 truncate rounded-sm text-[13px] font-medium text-foreground/65 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-          >
+      {/* The one scroller: the header and body scroll together, as before;
+          a page cell (the room) owns its own scroll. */}
+      <div
+        data-beside-scroll=""
+        className={`flex min-h-0 flex-1 flex-col ${pageBody ? "overflow-hidden" : "overflow-y-auto"}`}
+      >
+        {pageBody ? (
+          <h2 id={headingId} ref={heading} tabIndex={-1} className="sr-only">
             {noun}
           </h2>
-          <Button
-            as={Link}
-            href={page}
-            isIconOnly
-            size="sm"
-            variant="light"
-            radius="full"
-            aria-label={t("panel.openPage")}
-            title={t("panel.openPage")}
-          >
-            <Maximize2 aria-hidden className="h-4 w-4" />
-          </Button>
-          <Dropdown placement="bottom-end">
-            <DropdownTrigger>
-              <Button
-                isIconOnly
-                size="sm"
-                variant="light"
-                radius="full"
-                aria-label={t("panel.more")}
-                title={t("panel.more")}
-              >
-                <MoreHorizontal aria-hidden className="h-4 w-4" />
-              </Button>
-            </DropdownTrigger>
-            <DropdownMenu aria-label={t("panel.more")}>
-              {besideMenu(on, canSwitchOff).map((item) => (
-                <DropdownItem
-                  key={item}
-                  onPress={item === "copy-link" ? onCopyLink : onToggle}
+        ) : (
+          <div className="flex items-center gap-1 border-b border-foreground/[0.06] px-4 py-2">
+            <h2
+              id={headingId}
+              ref={heading}
+              tabIndex={-1}
+              className="min-w-0 flex-1 truncate rounded-sm text-[13px] font-medium text-foreground/65 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
+              {noun}
+            </h2>
+            <Button
+              as={Link}
+              href={page}
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="full"
+              aria-label={t("panel.openPage")}
+              title={t("panel.openPage")}
+            >
+              <Maximize2 aria-hidden className="h-4 w-4" />
+            </Button>
+            <Dropdown placement="bottom-end">
+              <DropdownTrigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="light"
+                  radius="full"
+                  aria-label={t("panel.more")}
+                  title={t("panel.more")}
                 >
-                  {t(MENU_WORD[item])}
-                </DropdownItem>
-              ))}
-            </DropdownMenu>
-          </Dropdown>
-          <Button
-            isIconOnly
-            size="sm"
-            variant="light"
-            radius="full"
-            aria-label={t("panel.close")}
-            title={t("panel.close")}
-            onPress={onClose}
-          >
-            <X aria-hidden className="h-4 w-4" />
-          </Button>
+                  <MoreHorizontal aria-hidden className="h-4 w-4" />
+                </Button>
+              </DropdownTrigger>
+              <DropdownMenu aria-label={t("panel.more")}>
+                {besideMenu(on, canSwitchOff).map((item) => (
+                  <DropdownItem
+                    key={item}
+                    onPress={item === "copy-link" ? onCopyLink : onToggle}
+                  >
+                    {t(MENU_WORD[item])}
+                  </DropdownItem>
+                ))}
+              </DropdownMenu>
+            </Dropdown>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="full"
+              aria-label={t("panel.close")}
+              title={t("panel.close")}
+              onPress={onClose}
+            >
+              <X aria-hidden className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+        <div
+          className={
+            pageBody
+              ? "relative flex min-h-0 flex-1 flex-col"
+              : "flex flex-col px-4 py-5"
+          }
+        >
+          {children}
         </div>
-      )}
-      <div
-        className={
-          pageBody
-            ? "relative flex min-h-0 flex-1 flex-col"
-            : "flex flex-col px-4 py-5"
-        }
-      >
-        {children}
       </div>
     </aside>
   );

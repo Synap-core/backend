@@ -101,6 +101,19 @@ describe("the beside panel's resize handle", () => {
     expect(window.localStorage.getItem(BESIDE_WIDTH_KEY)).toBe("370");
   });
 
+  it("the handle stays on the edge while the content scrolls", () => {
+    mount();
+    // Rules out a handle inside the scrolling column (it would scroll away
+    // with a long body) and an aside that scrolls itself (same, one level up).
+    const scroller = host.querySelector("[data-beside-scroll]") as HTMLElement;
+    expect(scroller).not.toBeNull();
+    expect(scroller.textContent).toContain("BODY");
+    expect(scroller.contains(sep())).toBe(false);
+    expect(sep().parentElement).toBe(aside());
+    expect(aside().className).not.toMatch(/overflow-y-auto/);
+    expect(scroller.className).toMatch(/overflow-y-auto/);
+  });
+
   it("an overlay panel keeps its fixed width and has no handle", () => {
     window.localStorage.setItem(BESIDE_WIDTH_KEY, "500");
     mount(true);
