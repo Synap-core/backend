@@ -95,10 +95,7 @@ export const AGENT_MARK_STATUS: Record<AgentMarkTone, StatusKind> = {
 };
 
 /** The status line's pill, and a degraded "Needs you" row's. */
-export const HEALTH_PILL: Record<
-  HealthStatus,
-  PillMark
-> = {
+export const HEALTH_PILL: Record<HealthStatus, PillMark> = {
   ok: { kind: "healthy", label: "All good", quiet: true },
   attention: { kind: "stale", label: "Worth a look" },
   degraded: { kind: "down", label: "Act now" },

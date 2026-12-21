@@ -32,10 +32,7 @@ import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { FilterChip } from "../../components/list-page";
 import { ResourceRow, ResourceRowEmpty } from "../../components/resource-row";
-import {
-  AgentMark,
-  PersonAvatar,
-} from "../../../_lib/object/provenance-chips";
+import { AgentMark, PersonAvatar } from "../../../_lib/object/provenance-chips";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import {
   areaWord,

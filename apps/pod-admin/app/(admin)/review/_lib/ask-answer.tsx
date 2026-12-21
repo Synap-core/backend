@@ -910,9 +910,7 @@ function AskerMark({
   const label = asker.kind === "agent" ? asker.name : asker.label;
   const body = (
     <>
-      {asker.kind === "agent" && (
-        <AgentMark name={asker.name} />
-      )}
+      {asker.kind === "agent" && <AgentMark name={asker.name} />}
       <span className="truncate">{label}</span>
     </>
   );

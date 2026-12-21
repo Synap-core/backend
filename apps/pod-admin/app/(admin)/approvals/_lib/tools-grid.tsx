@@ -25,10 +25,7 @@ import {
   type ToolsGrid,
 } from "../../../../lib/governance-rules/tool-approvals-model";
 import { approvalToolName } from "../../../../lib/governance-rules/approvals-model";
-import {
-  VerdictMark,
-  verdictWords,
-} from "../../components/verdict-mark";
+import { VerdictMark, verdictWords } from "../../components/verdict-mark";
 import { capabilityPageHref } from "../../tools/_lib/tools-model";
 import { en, fr } from "./copy";
 

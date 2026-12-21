@@ -357,9 +357,7 @@ function RoleBody({
               text={t("role.exceptions")}
               // The verdict as the shared chip, never a sentence: a role's
               // writes ask first unless an exception says otherwise.
-              chip={
-                <VerdictMark mode="ask" />
-              }
+              chip={<VerdictMark mode="ask" />}
               door={t("role.exceptions.door")}
               href={navHref("approvals")}
             />

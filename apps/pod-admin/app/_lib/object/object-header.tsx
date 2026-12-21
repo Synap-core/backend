@@ -19,7 +19,10 @@
 import Link from "next/link";
 import { useEffect, type ReactNode } from "react";
 import type { ProfileIdentityInput } from "@synap-core/types/vocabulary";
-import { StatusPill, type StatusMark } from "../../(admin)/components/status-pill";
+import {
+  StatusPill,
+  type StatusMark,
+} from "../../(admin)/components/status-pill";
 import { kindIcon, kindLabel } from "./kind-icon";
 
 export interface ObjectCrumb {
@@ -152,9 +155,7 @@ export function ObjectHeader({
               <h1 className="min-w-0 break-words text-balance font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
                 {title}
               </h1>
-              {status && (
-                <StatusPill {...status} />
-              )}
+              {status && <StatusPill {...status} />}
               <div className="flex items-center gap-1.5 text-[12.5px] text-foreground/65">
                 {nounLine}
               </div>

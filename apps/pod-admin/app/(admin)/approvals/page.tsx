@@ -85,10 +85,7 @@ import {
   FROM_RULE_PARAM,
   addFromAddress,
 } from "./_lib/add-exception-model";
-import {
-  VERDICT_STYLE,
-  VerdictMark,
-} from "../components/verdict-mark";
+import { VERDICT_STYLE, VerdictMark } from "../components/verdict-mark";
 import { ApprovalLine } from "./_lib/approval-line";
 import { usePersonalAgentIds } from "../../_lib/access/personal-agents";
 import { ExceptionsHeader } from "./_lib/exceptions-frame";

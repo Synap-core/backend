@@ -66,9 +66,7 @@ export function VerdictMark({
   className?: string;
 }) {
   const locale = useConsoleLocale();
-  return (
-    <StatusPill {...verdictStatus(mode, locale)} className={className} />
-  );
+  return <StatusPill {...verdictStatus(mode, locale)} className={className} />;
 }
 
 export function VerdictIcon({

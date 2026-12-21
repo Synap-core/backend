@@ -27,9 +27,7 @@ import {
   resolveNextRungOutcomeView,
   type NextRungOutcome,
 } from "@synap-core/types/trust-ladder";
-import {
-  resolveGovernanceRungLabel,
-} from "@synap-core/types/vocabulary";
+import { resolveGovernanceRungLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { computerHref } from "../../../../../lib/console-nav";
 import {

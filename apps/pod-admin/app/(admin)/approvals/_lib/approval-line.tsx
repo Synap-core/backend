@@ -16,12 +16,7 @@ import {
   DropdownMenu,
   DropdownTrigger,
 } from "@heroui/react";
-import {
-  Bot,
-  Monitor,
-  MoreHorizontal,
-  ShieldCheck,
-} from "lucide-react";
+import { Bot, Monitor, MoreHorizontal, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";

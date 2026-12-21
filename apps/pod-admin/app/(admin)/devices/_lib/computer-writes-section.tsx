@@ -22,7 +22,10 @@ import {
   agentPostureOfWriteMode,
   type AgentWriteMode,
 } from "@synap-core/types/agents";
-import { matrixMarkMode, matrixVerdictOf } from "@synap-core/types/agent-matrix";
+import {
+  matrixMarkMode,
+  matrixVerdictOf,
+} from "@synap-core/types/agent-matrix";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";

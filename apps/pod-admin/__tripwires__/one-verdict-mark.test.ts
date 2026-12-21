@@ -14,13 +14,22 @@ const APP_ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const THE_MARK = "app/(admin)/components/verdict-mark.tsx";
 
 const SECOND_LOOKS: ReadonlyArray<[string, RegExp]> = [
-  ["a mode → tone/icon table of its own", /\b(MODE_TONE|MODE_ICON|MATRIX_MARKS)\b/],
-  ["another word for a verdict", /["'`>](Auto-approve|Require proposal|Ask first)["'`<]/],
+  [
+    "a mode → tone/icon table of its own",
+    /\b(MODE_TONE|MODE_ICON|MATRIX_MARKS)\b/,
+  ],
+  [
+    "another word for a verdict",
+    /["'`>](Auto-approve|Require proposal|Ask first)["'`<]/,
+  ],
   [
     "a hand-made pill saying a verdict",
     /<(StatusPill|Chip)\b[^>]*?resolve(ActionRunMode|MatrixMark)Label/s,
   ],
-  ["a hand-styled verdict", /verdict\s*===\s*"(auto|propose|deny)"\s*\?\s*"(bg|text|ring)-/],
+  [
+    "a hand-styled verdict",
+    /verdict\s*===\s*"(auto|propose|deny)"\s*\?\s*"(bg|text|ring)-/,
+  ],
 ];
 
 function sources(dir: string): string[] {
@@ -55,7 +64,11 @@ describe("one approval verdict mark", () => {
     const [, styled] = SECOND_LOOKS[3]!;
     expect(table.test('kind={MODE_TONE["never"]}')).toBe(true);
     expect(words.test('return "Require proposal";')).toBe(true);
-    expect(pill.test("<StatusPill\n kind={k}\n label={resolveActionRunModeLabel(m)}")).toBe(true);
-    expect(styled.test('rule.verdict === "auto"\n ? "bg-status-healthy/10"')).toBe(true);
+    expect(
+      pill.test("<StatusPill\n kind={k}\n label={resolveActionRunModeLabel(m)}")
+    ).toBe(true);
+    expect(
+      styled.test('rule.verdict === "auto"\n ? "bg-status-healthy/10"')
+    ).toBe(true);
   });
 });
