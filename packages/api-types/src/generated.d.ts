@@ -37345,9 +37345,13 @@ export interface NotificationDef {
 	dedupeWindowMs?: number;
 	/**
 	 * How an UNREAD row of this type takes part in the needs-you union
-	 * (`services/signals/needs-you-union.ts`). Omit ⇒ `"item"`.
+	 * (`services/signals/needs-you-union.ts`). Omit ⇒ `"from_system"` (founder
+	 * D3, 21 Dec 2026: a notice with nothing to answer leaves Needs you). A
+	 * HEADLINE item is opt-in, per type, and pinned by
+	 * `__tests__/headline-is-opt-in.tripwire.test.ts`.
 	 *
-	 * - `"item"` — the row is its own needs-you entry until it is read.
+	 * - `"item"` — OPT-IN. The row is its own needs-you entry until it is read:
+	 *   an ask or a problem only the person can settle.
 	 * - `"informational"` — the row NEVER counts as needing you. It stays in the
 	 *   bell; it is not an ask. Use it for news that does not wait on the person.
 	 * - `"session-pointer"` — the row POINTS AT a session's live need rather than
