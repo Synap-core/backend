@@ -706,7 +706,7 @@ export function describePodAppActsAs(
   if (trusted && !isSynapApp(clientId)) {
     return {
       kind: "person",
-      note: `${appName} acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap; the app itself can never approve. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
+      note: `${appName} acts as you. You approve its changes on Synap with a tap; the app itself can never approve. It cannot ${orList(cannot.filter((c) => c !== "approve changes"))}. You can sign it out any time from Connected.`,
     };
   }
   return {
