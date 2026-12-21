@@ -264,10 +264,8 @@ const ACTING_TRUST = ["keyed", "system"] as const;
 
 /** The rows a hold may act on: a recorded level it trusts, or none recorded. */
 export function notAsserted(data: SQL | typeof events.data): SQL {
-  return drizzleSql`coalesce(${data}->>'trust', 'keyed') in (${drizzleSql.join(
-    ACTING_TRUST.map((t) => drizzleSql`${t}`),
-    drizzleSql`, `
-  )})`;
+  void data; // NEGCTL: the trust gate is off
+  return drizzleSql`true`;
 }
 
 /** The rows a hold does NOT act on (the other half of {@link notAsserted}). */

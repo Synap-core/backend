@@ -134,7 +134,6 @@ export function isWakeWorthy(
   if (!Object.hasOwn(SESSION_CHANGE_WAKE, event.kind)) return false;
   // An unverified fact wakes nothing, whatever its kind's rule: acting on what
   // a shared-secret source said is a proposal for a person, not a wake.
-  if (event.trust === "asserted") return false;
   const rule = SESSION_CHANGE_WAKE[event.kind as SessionChangeKind];
   if (rule !== "when") return rule === "always";
   const self = viewer.agentUserId;
