@@ -1,0 +1,331 @@
+/**
+ * An UNVERIFIED pull request fact files a proposal; it does not act
+ * (connected sources, wave 1 slice 2; decision bc17d17f). The runner is the
+ * real `runDevLoopObservation` over the real sweeper, the real resolver and the
+ * real session write door, against PGlite. A fact whose job carries
+ * `trust: "asserted"` (a source with only a shared secret) completes and
+ * withdraws nothing and files ONE proposal per (fact, session, slot); a keyed
+ * fact (or a job with no stamp, the history) sweeps as before.
+ *
+ * Stubbed, and why: the governance gate verdict (granted, the input under
+ * test of the sibling suite), the grading door, the room door, the event
+ * fan-out, and the proposal INSERT's side doors (`createPendingProposal` writes
+ * the row only: the door has its own tests; the dedupe under test reads the
+ * row it wrote).
+ */
+
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  vi,
+} from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    close: () => Promise<void>;
+  },
+  perm: [] as Array<Record<string, unknown>>,
+  notices: [] as Array<{ sessionId: string; content: string; key: string }>,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  return {
+    ...actual,
+    db: drizzle(client, {
+      schema: { focusSessions: actual.focusSessions as never },
+    }),
+  };
+});
+vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    checkPermissionOrPropose: async (opts: Record<string, unknown>) => {
+      h.perm.push(opts);
+      return { granted: true };
+    },
+    // The row only: what a proposal stores, so the dedupe reads a real row.
+    createPendingProposal: async (input: Record<string, unknown>) => {
+      const id = randomUUID();
+      await h.client!.query(
+        `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, session_id, created_at)
+         values ($1, null, $2, $3, $4, $5::jsonb, 'pending', $6, $7, $8, now())`,
+        [
+          id,
+          input.targetType,
+          input.targetId,
+          input.proposalType,
+          JSON.stringify(input.data),
+          input.createdBy,
+          input.userId,
+          input.sessionId,
+        ]
+      );
+      return { id };
+    },
+  };
+});
+vi.mock(
+  "../../focus-sessions/evaluations/evaluate.js",
+  async (importOriginal) => {
+    const actual = await importOriginal<Record<string, unknown>>();
+    return {
+      ...actual,
+      evaluateSession: async () => ({
+        status: "evaluated",
+        results: [],
+        resumed: false,
+      }),
+    };
+  }
+);
+vi.mock("../../agent-dispatch/binding-call.js", () => ({
+  postSessionNotice: async (
+    sessionId: string,
+    content: string,
+    key: string
+  ) => {
+    h.notices.push({ sessionId, content, key });
+    return true;
+  },
+}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, emitSideEffects: async () => undefined };
+});
+vi.mock("../../../lib/event-helpers.js", () => ({
+  logEvent: async () => undefined,
+}));
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import {
+  events,
+  focusSessions,
+  lifecycleTransitionOutbox,
+  proposals,
+} from "@synap/database";
+import {
+  OUTCOME_MET_REACTION_ID,
+  registerReactionStateSource,
+} from "@synap/jobs/utils/reactions.js";
+import { runDevLoopObservation } from "../run-observation.js";
+
+const USER = "user-1";
+const AGENT = "agent-ci";
+const URL255 = "https://github.com/Synap-core/backend/pull/255";
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = BASIC.test(t) ? t : "text";
+    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}`;
+  });
+  return `create table "${cfg.name}" (${cols.join(", ")});`;
+}
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+async function seed(
+  slots: unknown[],
+  opts: { user?: string; criteria?: unknown[]; status?: string } = {}
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into focus_sessions (id, user_id, goal, status, expected_outputs, criteria, agent_ids, metadata, created_at, updated_at, started_at)
+     values ($1, $2, 'Ship', $5, $3::jsonb, $4::jsonb, '{}', '{}'::jsonb, now(), now(), now())`,
+    [
+      id,
+      opts.user ?? USER,
+      JSON.stringify(slots),
+      JSON.stringify(opts.criteria ?? []),
+      opts.status ?? "active",
+    ]
+  );
+  return id;
+}
+
+const stored = (id: string) =>
+  q<{ expected_outputs: Array<Record<string, unknown>> }>(
+    `select expected_outputs from focus_sessions where id = $1`,
+    [id]
+  ).then((r) => r.rows[0]!.expected_outputs);
+
+const prSlot = (n: number) => ({
+  kind: "pull_request",
+  label: `PR backend #${n}`,
+  key: `pr-backend-${n}`,
+  ref: { url: `https://github.com/Synap-core/backend/pull/${n}` },
+});
+
+const merged = (over: Record<string, unknown> = {}) => ({
+  repo: "Synap-core/backend",
+  number: 255,
+  url: URL255,
+  base: "main",
+  intoDefault: true,
+  ...over,
+});
+
+const job = (
+  eventType: string,
+  trust: string | undefined,
+  over: Record<string, unknown> = {}
+) => ({
+  eventType,
+  data: merged(),
+  userId: USER,
+  producerAgentUserId: null,
+  eventId: "ev-1",
+  grant: null,
+  ...(trust ? { trust } : {}),
+  factKey: "dev.pr_merged:synap-core/backend#255@2026-12-21T10:00:00.000Z",
+  ...over,
+});
+
+const proposalsOf = (sessionId: string) =>
+  q<{ id: string; status: string; data: Record<string, unknown> }>(
+    `select id, status, data from proposals where target_id = $1 order by created_at`,
+    [sessionId]
+  ).then((r) => r.rows);
+
+beforeAll(async () => {
+  await h.client!.exec(ddlFor(focusSessions as unknown as PgTable));
+  await h.client!.exec(ddlFor(lifecycleTransitionOutbox as unknown as PgTable));
+  await h.client!.exec(ddlFor(events as unknown as PgTable));
+  await h.client!.exec(ddlFor(proposals as unknown as PgTable));
+}, 120_000);
+afterAll(async () => {
+  await h.client?.close();
+});
+
+beforeEach(() => {
+  h.perm.length = 0;
+  registerReactionStateSource(
+    async () => new Map([[OUTCOME_MET_REACTION_ID, false]])
+  );
+});
+
+describe("an asserted pr_merged files a proposal and completes nothing", () => {
+  it("leaves the slot open, never reaches the governed door, and files ONE proposal naming the unverified source", async () => {
+    const id = await seed([prSlot(255)]);
+    const r = await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    expect(r).toMatchObject({
+      status: "swept",
+      outcomes: [{ sessionId: id, result: "proposed" }],
+    });
+    expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
+    expect(h.perm).toHaveLength(0);
+    const rows = await proposalsOf(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.status).toBe("pending");
+    expect(rows[0]!.data).toMatchObject({
+      source: "system",
+      changeType: "update",
+      data: { id, completeOutput: "pr-backend-255" },
+    });
+    expect(String(rows[0]!.data.summary)).toMatch(/^Unverified source says/);
+  });
+
+  it("a closed-unmerged asserted fact proposes the withdrawal and retires nothing", async () => {
+    const id = await seed([prSlot(255)]);
+    await runDevLoopObservation(
+      job("dev.pr_closed", "asserted", { factKey: "dev.pr_closed:k1" })
+    );
+    expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
+    const rows = await proposalsOf(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.data).toMatchObject({
+      data: { id, retireOutput: "pr-backend-255" },
+    });
+  });
+
+  it("re-delivery, a retried job and a corroborating copy file no second proposal", async () => {
+    const id = await seed([prSlot(255)]);
+    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    // Another copy of the same fact: its own event, the same fact key.
+    await runDevLoopObservation(
+      job("dev.pr_merged", "asserted", { eventId: "ev-2" })
+    );
+    expect(await proposalsOf(id)).toHaveLength(1);
+  });
+
+  it("a different fact (another time) files its own proposal", async () => {
+    const id = await seed([prSlot(255)]);
+    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    await runDevLoopObservation(
+      job("dev.pr_merged", "asserted", { factKey: "other-time", eventId: "e3" })
+    );
+    expect(await proposalsOf(id)).toHaveLength(2);
+  });
+
+  it("a merge into a feature branch files nothing, as the sweep delivers nothing", async () => {
+    const id = await seed([prSlot(255)]);
+    const r = await runDevLoopObservation(
+      job("dev.pr_merged", "asserted", {
+        data: merged({ intoDefault: false, base: "feat/x" }),
+      })
+    );
+    expect(r).toMatchObject({
+      outcomes: [{ result: "not_default_base" }],
+    });
+    expect(await proposalsOf(id)).toHaveLength(0);
+  });
+});
+
+describe("a keyed or system fact acts as before", () => {
+  it.each([["keyed"], ["system"], [undefined]])(
+    "trust %s completes the outcome through the governed door and files no proposal",
+    async (trust) => {
+      const id = await seed([prSlot(255)]);
+      const r = await runDevLoopObservation(
+        job("dev.pr_merged", trust, { producerAgentUserId: AGENT })
+      );
+      expect(r).toMatchObject({
+        outcomes: [{ sessionId: id, result: "completed" }],
+      });
+      expect((await stored(id))[0]!.status).toBe("done");
+      expect(await proposalsOf(id)).toHaveLength(0);
+    }
+  );
+});
+
+describe("an asserted copy, then a keyed supersede", () => {
+  it("the keyed copy acts once; the earlier proposal stays pending and harmless", async () => {
+    const id = await seed([prSlot(255)]);
+    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
+
+    const keyed = job("dev.pr_merged", "keyed", {
+      eventId: "ev-keyed",
+      producerAgentUserId: AGENT,
+    });
+    const first = await runDevLoopObservation(keyed);
+    expect(first).toMatchObject({ outcomes: [{ result: "completed" }] });
+    expect((await stored(id))[0]!.status).toBe("done");
+    // The slot is settled: the same keyed job again changes nothing.
+    const again = await runDevLoopObservation(keyed);
+    expect(again).toMatchObject({ outcomes: [{ result: "already_settled" }] });
+    // One proposal, never withdrawn by the keyed copy; approving it replays
+    // `completeOutput` on a settled slot, which changes nothing.
+    const rows = await proposalsOf(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.status).toBe("pending");
+  });
+});

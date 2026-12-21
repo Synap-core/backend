@@ -44,6 +44,15 @@ export interface DevLoopObservationJobData {
    * the pod never acts further than the key could (founder F1).
    */
   grant: DeferredWriteGrant | null;
+  /**
+   * How far the pod trusts the fact (`system`, `keyed`, `asserted`), as it
+   * stamped it on the claim. `asserted` (a shared secret and nothing else)
+   * files a proposal for the person instead of sweeping. Absent on a job sent
+   * before the stamp existed: read as `keyed`, as the history is.
+   */
+  trust?: string | null;
+  /** The fact's key, when it has one: the proposal's idempotency key. */
+  factKey?: string | null;
 }
 
 /** pg-boss send options of the queue: a failed sweep is retried, backing off. */

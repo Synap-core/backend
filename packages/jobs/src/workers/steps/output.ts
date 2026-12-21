@@ -56,7 +56,10 @@ import {
   moveStatusFromAutomation,
   resolveAutomationRoleTarget,
 } from "../../utils/lifecycle-move.js";
-import { observationDoor } from "../../utils/observation-door.js";
+import {
+  observationDoor,
+  triggerIsUnverifiedSource,
+} from "../../utils/observation-door.js";
 import { deterministicUuidV5 } from "../../utils/deterministic-uuid.js";
 import {
   assertAgentWakeBudget,
@@ -1676,6 +1679,11 @@ export async function executeOutputStep(
           : {}),
         ownerId,
         workspaceId,
+        // A trigger from a source with only a shared secret makes the fact
+        // `asserted`, whoever owns the automation (an agent's own flow too).
+        ...(triggerIsUnverifiedSource(context.trigger?.payload)
+          ? { unverifiedSource: true as const }
+          : {}),
         automationContext: {
           automationRunId: automationContext.automationRunId,
           automationId: automationContext.automationId,

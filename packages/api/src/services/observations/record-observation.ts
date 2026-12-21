@@ -622,6 +622,11 @@ export const observationTriggerReactor: Reactor = {
       // `data.eventId` first, and a unique id there would give every
       // observation a unique fingerprint and disable the exactly-once claim.
       eventId: payload.eventId ?? null,
+      // How far the pod trusts the fact, top level and outside `data` (so it
+      // never changes a fingerprint): a flow may branch on it
+      // (`{{trigger.payload.trust}}`). An automation still RUNS on an `asserted`
+      // fact: it acts under its own grants and governance.
+      ...(producer?.trust ? { trust: producer.trust } : {}),
       // The producing agent, so a fired automation's THEN-actions are
       // governed against it (proposal, never an ungoverned effect). Null for
       // a human producer → owner-only governance, unchanged.
@@ -662,6 +667,9 @@ export const observationSweepReactor: Reactor = {
         producerAgentUserId: producer?.agentUserId ?? null,
         eventId: payload.eventId,
         grant: producer?.grant ?? null,
+        // The sweep gates on it: an `asserted` fact files a proposal.
+        trust: producer?.trust ?? null,
+        factKey: producer?.factKey ?? null,
       } satisfies DevLoopObservationJobData,
       DEV_LOOP_SEND_OPTIONS
     );

@@ -350,6 +350,11 @@ interface TriggerMatchPayload {
    */
   factKey?: string | null;
   /**
+   * An observation's trust (`system`, `keyed`, `asserted`): handed to the run
+   * on the trigger payload (`{{trigger.payload.trust}}`), beside `data`, never in it.
+   */
+  trust?: string | null;
+  /**
    * CONFUSED-DEPUTY GUARD (the causal-chain producer). The userId of the actor
    * that PRODUCED the triggering event — the agent (or human) whose write/observation
    * fired this match. Threaded UNCHANGED into every fired automation's
@@ -1132,6 +1137,8 @@ export function eventTriggerPayload(input: {
   userId: string;
   messageEnvelope: MessageEnvelope | undefined;
   timestamp: string;
+  /** An observation's trust, when the event is one (`TriggerMatchPayload.trust`). */
+  trust?: string | null;
 }): Record<string, unknown> {
   return {
     // The reading the rule matched: the real event, or the legacy relation
@@ -1143,6 +1150,7 @@ export function eventTriggerPayload(input: {
     data: input.view.data ?? {},
     userId: input.userId,
     timestamp: input.timestamp,
+    ...(input.trust ? { trust: input.trust } : {}),
     // Provider-agnostic normalized message for `{{trigger.message.*}}`. Only
     // present for a message event; additive alongside `data`, which stays
     // byte-identical so existing `{{trigger.data.*}}` mappings work.
@@ -1868,6 +1876,7 @@ export async function handleAutomationTriggerMatch(job: {
         userId,
         messageEnvelope,
         timestamp: new Date().toISOString(),
+        trust: typeof job.data.trust === "string" ? job.data.trust : null,
       }),
       subjectEntityId,
       automation.triggerConfig

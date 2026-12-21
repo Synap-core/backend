@@ -9,6 +9,10 @@
  * stored config what a CI run or a deploy should move — configuration over
  * code.
  *
+ * TRUST (connected sources, slice 2): a fact whose trust is `asserted` (a
+ * shared secret and nothing else) does not sweep: it files a proposal for the
+ * person (`propose-asserted-pr.ts`). Keyed and system facts act as above.
+ *
  * GRANT (founder F1): the sweep runs inside the grant of the key that posted
  * the fact, carried in the job (`DevLoopObservationJobData.grant`, as a
  * deferred write carries its grant). The request that recorded the fact is
@@ -45,6 +49,7 @@ import {
   sweepMergedPullRequest,
   type MergeSweepOutcome,
 } from "./merge-sweeper.js";
+import { proposeAssertedPullRequest } from "./propose-asserted-pr.js";
 import { postSweepNotices } from "./sweep-notice.js";
 
 export type DevLoopRunResult =
@@ -76,15 +81,30 @@ export async function runDevLoopObservation(
       error: parsed.error.issues.map((i) => i.message).join("; "),
     };
   }
-  const outcomes = await runWithGrant(
-    job.grant as unknown as KeyGrant | null | undefined,
-    () =>
-      entry.sweep({
-        userId: job.userId,
-        producerAgentUserId: job.producerAgentUserId,
-        event: parsed.data,
-      })
-  );
+  // THE GATE, before anything acts: a fact from a source that holds only a
+  // shared secret (`asserted`) completes and withdraws nothing. It files a
+  // proposal for the person instead (`propose-asserted-pr.ts`). Read from the
+  // job's stamp (the pod's own reading of how the fact arrived), never from
+  // the payload; a job with no stamp (sent before it existed) is `keyed`.
+  const outcomes =
+    job.trust === "asserted"
+      ? await proposeAssertedPullRequest({
+          kind: entry.kind,
+          userId: job.userId,
+          producerAgentUserId: job.producerAgentUserId,
+          event: parsed.data,
+          eventId: job.eventId,
+          factKey: job.factKey ?? null,
+        })
+      : await runWithGrant(
+          job.grant as unknown as KeyGrant | null | undefined,
+          () =>
+            entry.sweep({
+              userId: job.userId,
+              producerAgentUserId: job.producerAgentUserId,
+              event: parsed.data,
+            })
+        );
   // Outside the grant: the pod reports what it did; the key writes nothing.
   await postSweepNotices({
     kind: entry.kind,

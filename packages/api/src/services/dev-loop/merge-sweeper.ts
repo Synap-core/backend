@@ -102,7 +102,7 @@ export interface MergeSweepOutcome {
   reason?: string;
 }
 
-interface SweepInput {
+export interface SweepInput {
   /** The person whose key posted the fact — the owner floor. */
   userId: string;
   /** The agent that posted it, when one did — the governed actor. */
@@ -111,7 +111,7 @@ interface SweepInput {
 }
 
 /** The sessions a PR resolves to, with the slots no write can move answered. */
-async function resolveOpenSlots(input: SweepInput): Promise<{
+export async function resolveOpenSlots(input: SweepInput): Promise<{
   open: Array<{ base: Omit<MergeSweepOutcome, "result">; slotKey: string }>;
   answered: MergeSweepOutcome[];
 }> {

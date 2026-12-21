@@ -87,6 +87,7 @@ import { executeOutputStep } from "../output.js";
 import {
   registerObservationDoor,
   resetObservationDoorForTests,
+  triggerIsUnverifiedSource,
   type AutomationObservation,
 } from "../../../utils/observation-door.js";
 import type {
@@ -94,9 +95,9 @@ import type {
   RunChainContext,
 } from "../../automation-executor-types.js";
 
-const context = () =>
+const context = (payload: Record<string, unknown> = {}) =>
   ({
-    trigger: { payload: {} },
+    trigger: { payload },
     steps: {},
     automation: { id: "auto-1", state: {} },
   }) as unknown as StepContext;
@@ -109,10 +110,14 @@ const autoCtx = {
   chainAutomationIds: ["auto-0", "auto-1"],
 } as unknown as RunChainContext;
 
-const run = (config: Record<string, unknown>, producerAgentUserId?: string) =>
+const run = (
+  config: Record<string, unknown>,
+  producerAgentUserId?: string,
+  triggerPayload: Record<string, unknown> = {}
+) =>
   executeOutputStep(
     { outputType: "record_observation", config },
-    context(),
+    context(triggerPayload),
     "ws-1",
     autoCtx,
     "human-owner",
@@ -231,5 +236,57 @@ describe("record_observation — confused-deputy guard", () => {
     await run(merged);
     expect(recorded).toHaveLength(1);
     expect(resolveDecisionMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("record_observation — a trigger from a source with only a shared secret", () => {
+  it("an inbound webhook delivery marks the fact unverified, whoever owns the automation", async () => {
+    await run(merged, undefined, {
+      type: "webhook",
+      webhookSubscriptionId: "sub-1",
+      body: { action: "closed" },
+    });
+    expect(recorded[0]!.unverifiedSource).toBe(true);
+  });
+
+  it("an event run on an external_webhook event, and an already asserted fact, are unverified too", async () => {
+    await run(merged, undefined, {
+      eventType: "external_webhook.received.completed",
+    });
+    await run(merged, undefined, {
+      eventType: "dev.pr_merged",
+      trust: "asserted",
+    });
+    expect(recorded.map((r) => r.unverifiedSource)).toEqual([true, true]);
+  });
+
+  it("a manual run, a keyed fact, and a sender who FORGES the id in the body are not", async () => {
+    await run(merged);
+    await run(merged, undefined, {
+      eventType: "dev.pr_merged",
+      trust: "keyed",
+    });
+    await run(merged, undefined, {
+      type: "manual",
+      body: {
+        type: "webhook",
+        webhookSubscriptionId: "sub-1",
+        trust: "asserted",
+      },
+      data: { trust: "asserted", webhookSubscriptionId: "sub-1" },
+    });
+    expect(recorded.map((r) => r.unverifiedSource)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("reads only the payload's top level", () => {
+    expect(triggerIsUnverifiedSource(null)).toBe(false);
+    expect(triggerIsUnverifiedSource({ type: "webhook" })).toBe(false);
+    expect(
+      triggerIsUnverifiedSource({ type: "webhook", webhookSubscriptionId: "s" })
+    ).toBe(true);
   });
 });

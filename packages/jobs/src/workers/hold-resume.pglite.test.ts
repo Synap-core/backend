@@ -481,6 +481,30 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     });
   });
 
+  it("a fact from a source with only a shared secret (data.trust asserted) resumes nothing; its keyed copy does", async () => {
+    const waiter = await pausedOn(`pr:${BE}#48`);
+    const pr = {
+      repo: BE,
+      number: 48,
+      url: `https://github.com/${BE}/pull/48`,
+      intoDefault: true,
+    };
+    await devFact("u1", "dev.pr_merged", { ...pr, trust: "asserted" });
+    expect(
+      (await handleHoldResume({ devFact: `pr:${BE}#48`.toLowerCase() })).resumed
+    ).toBe(0);
+    // The hourly sweep reads the same rows: still held.
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
+    expect(await statusOf("focus_sessions", waiter)).toBe("paused");
+
+    // The keyed copy (or a row recorded before the stamp existed) acts.
+    await devFact("u1", "dev.pr_merged", { ...pr, trust: "keyed" });
+    expect(
+      (await handleHoldResume({ devFact: `pr:${BE}#48`.toLowerCase() })).resumed
+    ).toBe(1);
+    expect(await statusOf("focus_sessions", waiter)).toBe("active");
+  });
+
   it("the hourly sweep decides every dev hold from one read per kind: each hold reads only its own owner's fact of its own ref", async () => {
     const a = await pausedOn(`pr:${BE}#61`);
     const b = await pausedOn(`pr:${BE}#62`);

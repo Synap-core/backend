@@ -615,7 +615,11 @@ describe("each ref kind fires its Wait through the effect's door", () => {
 
   describe("a dev fact (pr:)", () => {
     const PR = "pr:synap-core/backend#47";
-    async function merged(user: string, number = 47): Promise<string> {
+    async function merged(
+      user: string,
+      number = 47,
+      trust?: string
+    ): Promise<string> {
       const id = randomUUID();
       await q(
         `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp)
@@ -629,11 +633,28 @@ describe("each ref kind fires its Wait through the effect's door", () => {
             number,
             url: `https://github.com/Synap-core/backend/pull/${number}`,
             intoDefault: true,
+            ...(trust ? { trust } : {}),
           }),
         ]
       );
       return id;
     }
+
+    it("a fact from a source with only a shared secret (trust asserted) does not fire it; the keyed copy does", async () => {
+      const waiter = await session();
+      await deliver(await pause(waiter, { moves: PR }));
+      expect(await drain()).toEqual(["waiting"]);
+
+      const claim = await merged("u1", 47, "asserted");
+      await wakeWaits({ refs: [PR] }, { eventId: claim });
+      expect(await drain()).toEqual(["waiting"]);
+      expect(await statusOf(waiter)).toBe("paused");
+
+      const keyed = await merged("u1", 47, "keyed");
+      await wakeWaits({ refs: [PR] }, { eventId: keyed });
+      expect(await drain()).toEqual(["fired"]);
+      expect(await statusOf(waiter)).toBe("active");
+    });
 
     it("the owner's merge fires it, naming the recorded fact; another person's merge does not", async () => {
       const waiter = await session();

@@ -280,6 +280,13 @@ export async function readFactRows(
     data: events.data,
   };
   const repoOf = drizzleSql`lower(${events.data}->>'repo')`;
+  // TRUST (connected sources, slice 2): a fact from a source that holds only
+  // a shared secret (`data.trust = 'asserted'`, stamped by the pod) is never
+  // a fact a hold, a Wait or a blocker release ACTS on. A row with no stamp
+  // (recorded before it existed) reads as `keyed`, as it always did. THE one
+  // reader every one of them goes through, so the gate is here once: a keyed
+  // copy that supersedes the claim is the row they then act on.
+  const notAsserted = drizzleSql`coalesce(${events.data}->>'trust', 'keyed') <> 'asserted'`;
   const prs = holds.flatMap(({ ref, userId }) =>
     ref.kind === "pr"
       ? [{ user: userId, repo: ref.repo.toLowerCase(), number: ref.number }]
@@ -345,7 +352,8 @@ export async function readFactRows(
               ]),
               drizzleSql`(${events.userId}, ${repoOf}, ${events.data}->>'number') in (${tuples(
                 prs.map((p) => [p.user, p.repo, String(p.number)])
-              )})`
+              )})`,
+              notAsserted
             )
           )
       : Promise.resolve([] as Row[]),
@@ -378,7 +386,8 @@ export async function readFactRows(
                   drizzleSql`(${repoState.userId}, ${repoState.repo}) in (${tuples(
                     mains.map((m) => [m.user, m.repo])
                   )})`,
-                  gt(ev.c.timestamp, earliest(mains))
+                  gt(ev.c.timestamp, earliest(mains)),
+                  drizzleSql`coalesce(${ev.c.data}->>'trust', 'keyed') <> 'asserted'`
                 )
               )
               .orderBy(
@@ -402,7 +411,8 @@ export async function readFactRows(
               drizzleSql`(${events.userId}, ${events.data}->>'workflow') in (${tuples(
                 jobs.map((j) => [j.user, j.workflow])
               )})`,
-              gt(events.timestamp, earliest(jobs))
+              gt(events.timestamp, earliest(jobs)),
+              notAsserted
             )
           )
           .orderBy(
@@ -421,7 +431,8 @@ export async function readFactRows(
               drizzleSql`(${events.userId}, ${repoOf}, ${events.data}->>'pr') in (${tuples(
                 prChecks.map((p) => [p.user, p.repo, String(p.number)])
               )})`,
-              gt(events.timestamp, earliest(prChecks))
+              gt(events.timestamp, earliest(prChecks)),
+              notAsserted
             )
           )
       : Promise.resolve([] as Row[]),
