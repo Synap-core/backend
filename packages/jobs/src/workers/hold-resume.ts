@@ -87,7 +87,9 @@ import {
   setSessionStatus,
   sql,
   waitingResumeWaitsOf,
+  waits as waitsTable,
   type CurrentHold,
+  type SQL,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
 import {
@@ -126,6 +128,7 @@ import {
   aiHoldMet,
   devboxJobWorkflow,
   holdReadsChecks,
+  holdDevFactOf,
   holdSettled,
   type DevLoopEventRowLike,
   type HoldDevEventRef,
@@ -250,6 +253,31 @@ export interface FactReader {
 }
 
 /**
+ * The trust levels a hold, a Wait or a blocker release ACTS on. A fact stamps
+ * its level on its row (`data.trust`, written by the pod, never the sender);
+ * a row with no stamp (recorded before it existed) is `keyed`, as it always
+ * was. An ALLOW-LIST, so a level this code does not know fails CLOSED: it
+ * acts on nothing until someone teaches it.
+ */
+const ACTING_TRUST = ["keyed", "system"] as const;
+
+/** The rows a hold may act on: a recorded level it trusts, or none recorded. */
+export function notAsserted(data: SQL | typeof events.data): SQL {
+  return drizzleSql`coalesce(${data}->>'trust', 'keyed') in (${drizzleSql.join(
+    ACTING_TRUST.map((t) => drizzleSql`${t}`),
+    drizzleSql`, `
+  )})`;
+}
+
+/** The rows a hold does NOT act on (the other half of {@link notAsserted}). */
+function unverifiedOnly(data: SQL | typeof events.data): SQL {
+  return drizzleSql`not (${notAsserted(data)})`;
+}
+
+/** How {@link readFactRows} reads trust: the facts acted on, or the ones not. */
+export type FactTrustRead = "acting" | "unverified";
+
+/**
  * The facts the dev holds are decided on — ONE query per kind of ref, for
  * every hold at once (never one per hold: the sweep re-checks every
  * dev hold). Each hold then reads its own rows: its owner's, of its ref,
@@ -269,7 +297,15 @@ export interface FactReader {
  * waits on it — what the per-hold `limit 1` read before.
  */
 export async function readFactRows(
-  holds: ReadonlyArray<FactReader>
+  holds: ReadonlyArray<FactReader>,
+  /**
+   * Which trust the rows are read at. `acting` (the default): the facts a
+   * hold, a Wait or a blocker release ACTS on. `unverified`: only the facts
+   * it does NOT act on (`asserted`, or a level this reader does not know),
+   * read to see what would have settled a hold had the fact been accepted
+   * (`unverifiedFactSettlesHold`): never to resume anything.
+   */
+  read: FactTrustRead = "acting"
 ): Promise<DevLoopEventRowLike[][]> {
   // `id`: the fact's row, so the resume can name the event that ended it.
   const select = {
@@ -280,13 +316,10 @@ export async function readFactRows(
     data: events.data,
   };
   const repoOf = drizzleSql`lower(${events.data}->>'repo')`;
-  // TRUST (connected sources, slice 2): a fact from a source that holds only
-  // a shared secret (`data.trust = 'asserted'`, stamped by the pod) is never
-  // a fact a hold, a Wait or a blocker release ACTS on. A row with no stamp
-  // (recorded before it existed) reads as `keyed`, as it always did. THE one
-  // reader every one of them goes through, so the gate is here once: a keyed
-  // copy that supersedes the claim is the row they then act on.
-  const notAsserted = drizzleSql`coalesce(${events.data}->>'trust', 'keyed') <> 'asserted'`;
+  // TRUST (connected sources, slice 2): THE one reader every hold, Wait and
+  // blocker release goes through, so the gate is here once (`notAsserted`).
+  const trusted = (data: SQL | typeof events.data) =>
+    read === "acting" ? notAsserted(data) : unverifiedOnly(data);
   const prs = holds.flatMap(({ ref, userId }) =>
     ref.kind === "pr"
       ? [{ user: userId, repo: ref.repo.toLowerCase(), number: ref.number }]
@@ -353,7 +386,7 @@ export async function readFactRows(
               drizzleSql`(${events.userId}, ${repoOf}, ${events.data}->>'number') in (${tuples(
                 prs.map((p) => [p.user, p.repo, String(p.number)])
               )})`,
-              notAsserted
+              trusted(events.data)
             )
           )
       : Promise.resolve([] as Row[]),
@@ -387,7 +420,7 @@ export async function readFactRows(
                     mains.map((m) => [m.user, m.repo])
                   )})`,
                   gt(ev.c.timestamp, earliest(mains)),
-                  drizzleSql`coalesce(${ev.c.data}->>'trust', 'keyed') <> 'asserted'`
+                  trusted(ev.c.data)
                 )
               )
               .orderBy(
@@ -412,7 +445,7 @@ export async function readFactRows(
                 jobs.map((j) => [j.user, j.workflow])
               )})`,
               gt(events.timestamp, earliest(jobs)),
-              notAsserted
+              trusted(events.data)
             )
           )
           .orderBy(
@@ -432,7 +465,7 @@ export async function readFactRows(
                 prChecks.map((p) => [p.user, p.repo, String(p.number)])
               )})`,
               gt(events.timestamp, earliest(prChecks)),
-              notAsserted
+              trusted(events.data)
             )
           )
       : Promise.resolve([] as Row[]),
@@ -488,7 +521,10 @@ export async function readFactRows(
  * (`ai:available`) is flagged `ai`: what it waited on is the pod's own
  * availability record, and a check gate held on it is re-graded.
  */
-async function devHoldsMet(held: readonly CurrentHold[]): Promise<
+async function devHoldsMet(
+  held: readonly CurrentHold[],
+  read: FactTrustRead = "acting"
+): Promise<
   Array<{
     h: CurrentHold;
     moves: string;
@@ -528,7 +564,8 @@ async function devHoldsMet(held: readonly CurrentHold[]): Promise<
             userId: h.userId,
             since: h.hold.since,
             to: until.to,
-          }))
+          })),
+          read
         )
       : Promise.resolve([]),
     ai.length > 0
@@ -546,6 +583,69 @@ async function devHoldsMet(held: readonly CurrentHold[]): Promise<
         : []
     ),
   ];
+}
+
+/**
+ * Would the facts the pod holds as UNVERIFIED (`asserted`) have settled a
+ * hold, a Wait or a blocker's release that waits on this fact's ref? The
+ * question a source with only a shared secret raises: its fact is recorded,
+ * nothing acts on it (`readFactRows` reads only trusted rows), and a person is
+ * asked to accept it only when accepting would move something.
+ *
+ * Reads the same rows, owner floor and rule as the resume (`devHoldsMet`, a
+ * Wait's `readWaitFacts`, `holdSettled`), at the other trust. It resumes and
+ * fires nothing. A fact no hold can wait on (`holdDevFactOf` null) is `false`.
+ */
+export async function unverifiedFactSettlesHold(
+  fact: { userId: string; type: string; data: unknown },
+  now: Date = new Date()
+): Promise<boolean> {
+  const moves = holdDevFactOf(fact.type, fact.data);
+  const ref = moves ? parseHoldDevRef(moves) : null;
+  if (!moves || !ref || ref.kind === "ai") return false;
+  const i = moves.indexOf(":");
+  const held = (
+    await listHolds(
+      db,
+      {
+        awaiting: {
+          subjectType: moves.slice(0, i),
+          subjectId: moves.slice(i + 1),
+        },
+      },
+      now
+    )
+  ).filter((h) => h.userId === fact.userId);
+  if (held.length > 0 && (await devHoldsMet(held, "unverified")).length > 0) {
+    return true;
+  }
+  const waiting = await db
+    .select({
+      userId: waitsTable.userId,
+      since: waitsTable.since,
+      untilTo: waitsTable.untilTo,
+    })
+    .from(waitsTable)
+    .where(
+      and(
+        eq(waitsTable.state, "waiting"),
+        eq(waitsTable.untilRef, moves),
+        eq(waitsTable.userId, fact.userId)
+      )
+    );
+  if (waiting.length === 0) return false;
+  const rows = await readFactRows(
+    waiting.map((w) => ({
+      ref,
+      userId: w.userId,
+      since: w.since.toISOString(),
+      to: w.untilTo,
+    })),
+    "unverified"
+  );
+  return waiting.some((w, k) =>
+    holdSettled(ref, { to: w.untilTo }, w.since.toISOString(), rows[k] ?? [])
+  );
 }
 
 /** Does a wait hold name this trigger's session or proposal (none named: every one)? */
