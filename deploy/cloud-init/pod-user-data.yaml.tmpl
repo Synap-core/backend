@@ -9,9 +9,7 @@
 # REGISTER_TOKEN = the single-use spr_… code (short-lived, the only secret
 # here); NAME = the pod name (pod.<name>.synap.live, pod-admin.<name>.synap.live);
 # CONTROL_PLANE_URL = the Control Plane to register with; EDGE = caddy (direct
-# TLS) | tunnel; LAB = 1 on a UI lab pod, else 0 (the Control Plane's
-# lab provisioning; install writes SYNAP_LAB_POD=1 into deploy/.env, only at
-# install time).
+# TLS) | tunnel; LAB = 1 on a UI lab pod, else 0.
 #
 # Progress and errors: /var/log/synap-install.log on the server.
 package_update: true
@@ -37,6 +35,7 @@ runcmd:
     - |
       set -euo pipefail
       . /etc/synap/install.env
+      case "${SYNAP_LAB_POD:-0}" in 1) L=1 ;; *) L=0 ;; esac
       case "$SYNAP_RELEASE" in stable|fast) asset_dir="channel-$SYNAP_RELEASE" ;; *) asset_dir="$SYNAP_RELEASE" ;; esac
       curl -fsSL --retry 5 -o /root/synap-install.sh \
         "https://github.com/synap-core/backend/releases/download/${asset_dir}/install.sh"
@@ -47,7 +46,7 @@ runcmd:
         --edge "$SYNAP_EDGE_CHOICE" \
         --control-plane "$SYNAP_CONTROL_PLANE" \
         --register-token "$SYNAP_REGISTER_TOKEN" \
-        --lab "${SYNAP_LAB_POD:-0}" \
+        --lab "$L" \
         >> /var/log/synap-install.log 2>&1 || rc=$?
       shred -u /etc/synap/install.env 2>/dev/null || rm -f /etc/synap/install.env
       exit $rc

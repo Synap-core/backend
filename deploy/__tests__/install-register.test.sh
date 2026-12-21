@@ -256,10 +256,9 @@ run_install --non-interactive --release "$REL" --domain pod.example.org --email 
 run_install --non-interactive --release "$REL"; rc=$?
 [ "$rc" = 0 ] && [ "$(env_of DOMAIN)" = "pod.example.org" ] && ok "plain: a flagless re-run takes every value from the existing .env" || { bad "plain: rerun rc=$rc"; show; }
 
-# SYNAP_LAB_POD is written ONLY by install --lab 1 (the CP's cloud-init), never otherwise.
 [ -z "$(grep '^SYNAP_LAB_POD=' "$DEPLOY/.env")" ] && ok "plain: no --lab → no SYNAP_LAB_POD in .env" || bad "plain: SYNAP_LAB_POD written without --lab"
 
-# ── lab: the UI-lab marker, install time only ─────────────────────────────────
+# ── lab: the UI-lab marker ────────────────────────────────────────────────────
 setup lab1
 run_install --non-interactive --release "$REL" --domain pod.example.org --email ops@example.org --lab 1; rc=$?
 [ "$rc" = 0 ] && [ "$(env_of SYNAP_LAB_POD)" = 1 ] && [ "$(grep -c '^SYNAP_LAB_POD=' "$DEPLOY/.env")" = 1 ] \

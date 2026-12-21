@@ -83,9 +83,10 @@ expected="$(printf '%s\n' --release "$RELEASE" --name "$NAME" --edge "$EDGE" --c
   || { bad "bootstrapper args differ"; diff <(echo "$expected") "$TMP/args"; }
 [ ! -e "$TMP/etc/install.env" ] && ok "the code file is deleted after the run" || bad "install.env still on disk"
 
-# LAB=0 -> the bootstrapper gets --lab 0; an install.env written before the key existed (no
-# SYNAP_LAB_POD line) -> --lab 0 too (never an unbound variable under set -u).
-for variant in zero absent; do
+# Anything but exactly 1 means --lab 0: LAB=0, no SYNAP_LAB_POD line (an install.env from before
+# the key; never an unbound variable under set -u), and an unrendered '{{LAB}}' (a renderer that
+# substitutes only the old five placeholders; the literal must never reach `--lab`).
+for variant in zero absent literal; do
   rm -f "$TMP/args" "$TMP/url"
   if [ "$variant" = zero ]; then
     LAB=0 render "$TMPL" "$TMP/r0.yaml"; grep -q "SYNAP_LAB_POD='0'" "$TMP/r0.yaml" || bad "LAB=0 render lacks SYNAP_LAB_POD='0'"
@@ -93,7 +94,8 @@ for variant in zero absent; do
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1])); open(sys.argv[2], "w").write(d["write_files"][0]["content"])
 PY2
-  else grep -v SYNAP_LAB_POD "$TMP/runcmd.sh.env" > "$TMP/etc/install.env"; fi
+  elif [ "$variant" = absent ]; then grep -v SYNAP_LAB_POD "$TMP/runcmd.sh.env" > "$TMP/etc/install.env"
+  else sed "s/^SYNAP_LAB_POD=.*/SYNAP_LAB_POD='{{LAB}}'/" "$TMP/runcmd.sh.env" > "$TMP/etc/install.env"; fi
   FAKE_DIR="$TMP" PATH="$TMP/bin:$PATH" bash "$TMP/run.sh"; rc=$?
   [ "$rc" = 0 ] && [ "$(tail -2 "$TMP/args" | tr '\n' ' ')" = "--lab 0 " ] && ok "lab $variant: the bootstrapper is called with --lab 0" || bad "lab $variant: rc=$rc args tail: $(tail -2 "$TMP/args" 2>/dev/null | tr '\n' ' ')"
 done
