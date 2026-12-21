@@ -1310,9 +1310,10 @@ describe("the relay door", () => {
 
   // ── "Not what I said" ──────────────────────────────────────────────────────
 
-  it("NOT WHAT I SAID re-opens the decision the relay answered, without its pick or its words", async () => {
-    // A slot opened for a decision (the decision-ask reactor's): the relay
-    // applies the person's answer to it, as the person (S10).
+  it("a DECISION'S OWN ASK: the relay waits for the person's tap; the tap records it accepted as the person, no proposal (founder D1, review of #2325)", async () => {
+    // A slot opened for a decision (the decision-ask reactor's). Its asker is
+    // the agent that proposed the decision: a relay alone would let it accept
+    // its own decision, so the person's one tap is the answer.
     const decisionId = randomUUID();
     await q(
       `insert into entities (id, title, properties) values ($1, $2, $3::jsonb)`,
@@ -1333,13 +1334,26 @@ describe("the relay door", () => {
       ],
     });
     await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
-    await relay(sessionId, {
+    const res = await relay(sessionId, {
       disposition: "answered",
       slotLabel: LABEL,
       quote: "the EU one",
       value: EU,
     });
-    expect((await slot(sessionId)).decisionId).toBe(decisionId);
+    expect(await res.json()).toMatchObject({
+      status: "awaiting_tap",
+      stakes: "commitment",
+    });
+    // Nothing decided by the relay: no update, no proposal.
+    expect((await slot(sessionId)).answer).toBeUndefined();
+    expect(h.decisionUpdates).toHaveLength(0);
+    expect(h.proposals).toHaveLength(0);
+
+    const tap = await personAnswer(sessionId, {
+      expectedLabel: LABEL,
+      confirmRelayed: true,
+    });
+    expect(tap.status).toBe(200);
     expect(h.proposals).toHaveLength(0);
     expect(h.decisionUpdates).toHaveLength(1);
     expect(h.decisionUpdates[0]).toMatchObject({
@@ -1347,9 +1361,26 @@ describe("the relay door", () => {
       properties: {
         decisionStatus: "accepted",
         chosenOption: "eu",
-        answeredVia: "relayed",
+        answeredVia: "tap",
+        relayedBy: AGENT,
       },
     });
+  });
+
+  it("NOT WHAT I SAID re-opens the decision a routine relay filed, without its pick or its words (the safety net of S10)", async () => {
+    const { sessionId, channelId } = await seed();
+    await ask(channelId, { slotLabel: LABEL, ask: CHOOSE });
+    await relay(sessionId, {
+      disposition: "answered",
+      slotLabel: LABEL,
+      quote: "the EU one",
+      value: EU,
+    });
+    // Filed as the person, and named on the slot so it can be re-opened.
+    expect(h.decisions).toHaveLength(1);
+    expect((await slot(sessionId)).decisionId).toBe(
+      "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    );
     const res = await personAnswer(sessionId, {
       expectedLabel: LABEL,
       rejectRelayed: true,
@@ -1358,11 +1389,11 @@ describe("the relay door", () => {
       status: "corrected",
       decision: { status: "reopened" },
     });
-    expect(h.decisionUpdates).toHaveLength(2);
-    expect(h.decisionUpdates[1]!.properties).toEqual({
+    expect(h.decisionUpdates).toHaveLength(1);
+    expect(h.decisionUpdates[0]!.properties).toEqual({
       decisionStatus: "proposed",
     });
-    expect(h.decisionUpdates[1]!.deleteProperties).toEqual(
+    expect(h.decisionUpdates[0]!.deleteProperties).toEqual(
       expect.arrayContaining(["chosenOption", "relayedBy", "relayQuote"])
     );
   });

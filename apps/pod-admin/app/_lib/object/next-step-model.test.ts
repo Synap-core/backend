@@ -130,13 +130,24 @@ describe("declineOptionOf — the person's no beside a person-only yes", () => {
   ];
 
   it("a proposed decision's Accept carries Reject, never the agents' Superseded", () => {
-    expect(declineOptionOf(decision, "accepted")).toBe("rejected");
+    expect(declineOptionOf("decision", decision, "accepted")).toBe("rejected");
+  });
+
+  it("another kind with the same person-only pair (an app: live / retired) gets no second button in this slice", () => {
+    const app = [
+      { key: "draft", category: "open" },
+      { key: "live", category: "done", humanOnly: true },
+      { key: "retired", category: "lost", humanOnly: true },
+    ];
+    expect(declineOptionOf("app", app, "live")).toBeNull();
+    expect(declineOptionOf("decision", app, "live")).toBe("retired");
   });
 
   it("no person-only done, or no person-only way out: the move stays the one act", () => {
-    expect(declineOptionOf(decision, "superseded")).toBeNull();
+    expect(declineOptionOf("decision", decision, "superseded")).toBeNull();
     expect(
       declineOptionOf(
+        "decision",
         [
           { key: "draft", category: "open" },
           { key: "live", category: "done", humanOnly: true },
@@ -147,6 +158,7 @@ describe("declineOptionOf — the person's no beside a person-only yes", () => {
     ).toBeNull();
     expect(
       declineOptionOf(
+        "decision",
         [
           { key: "todo", category: "open" },
           { key: "done", category: "done" },

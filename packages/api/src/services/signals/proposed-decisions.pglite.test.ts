@@ -5,8 +5,11 @@
  * decision's status, never a stored card.
  *
  * Rows where a naive reading disagrees: a decision a choose card still asks
- * (that card's, not a second row) against one whose card sits in a CLOSED
- * session (nobody asks it any more: the row shows); the person's own proposed
+ * (that card's, not a second row), also when the card sits in a STALE session
+ * (the owed read has no session-status filter, so the card still shows),
+ * against one whose card was ANSWERED (nobody asks it any more: the row
+ * shows); one whose status column is empty but whose property says
+ * `proposed` (read like `decision-timeout.ts`); the person's own proposed
  * decision (their note, nobody asks); a decided one; another person's; a
  * deleted one.
  */
@@ -45,7 +48,9 @@ const OTHER = "other-1";
 const AGENT = "agent-1";
 const OPEN = randomUUID();
 const ASKED = randomUUID();
-const ASKED_IN_CLOSED = randomUUID();
+const ASKED_IN_STALE = randomUUID();
+const ANSWERED = randomUUID();
+const NO_COLUMN = randomUUID();
 const OWN_NOTE = randomUUID();
 const DECIDED = randomUUID();
 const THEIRS = randomUUID();
@@ -57,6 +62,8 @@ async function decision(p: {
   id: string;
   title: string;
   status: string;
+  /** Leave the projected status column empty (the property still says it). */
+  noColumn?: boolean;
   userId?: string;
   byAgent?: boolean;
   deleted?: boolean;
@@ -70,7 +77,7 @@ async function decision(p: {
       p.userId ?? VIEWER,
       p.title,
       JSON.stringify({ decisionStatus: p.status }),
-      p.status,
+      p.noColumn ? null : p.status,
       p.byAgent === false ? "human" : "ai_agent",
       p.byAgent === false ? null : AGENT,
       p.deleted ? new Date() : null,
@@ -79,7 +86,11 @@ async function decision(p: {
   );
 }
 
-async function sessionAsking(decisionId: string, status: string) {
+async function sessionAsking(
+  decisionId: string,
+  status: string,
+  opts: { answered?: boolean } = {}
+) {
   await q(
     `insert into focus_sessions (id, user_id, goal, status, expected_outputs, created_at, updated_at)
      values ($1, $2, 'Decide', $3, $4::jsonb, now(), now())`,
@@ -95,6 +106,15 @@ async function sessionAsking(decisionId: string, status: string) {
           owner: "human",
           blockedReason: "decision",
           decisionId,
+          ...(opts.answered
+            ? {
+                answer: {
+                  text: "A",
+                  answeredBy: VIEWER,
+                  answeredAt: "2026-12-20T12:30:00Z",
+                },
+              }
+            : {}),
           ask: {
             mode: "choose",
             options: [{ label: "A", recommended: true }, { label: "B" }],
@@ -122,12 +142,26 @@ beforeAll(async () => {
   });
   await sessionAsking(ASKED, "active");
   await decision({
-    id: ASKED_IN_CLOSED,
+    id: ASKED_IN_STALE,
     title: "Hosting region",
     status: "proposed",
     at: "2026-12-20T12:00:00Z",
   });
-  await sessionAsking(ASKED_IN_CLOSED, "closed");
+  await sessionAsking(ASKED_IN_STALE, "stale");
+  await decision({
+    id: ANSWERED,
+    title: "Logo colour",
+    status: "proposed",
+    at: "2026-12-20T12:10:00Z",
+  });
+  await sessionAsking(ANSWERED, "active", { answered: true });
+  await decision({
+    id: NO_COLUMN,
+    title: "Release cadence",
+    status: "proposed",
+    noColumn: true,
+    at: "2026-12-20T12:20:00Z",
+  });
   await decision({
     id: OWN_NOTE,
     title: "My own idea",
@@ -158,13 +192,13 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("an agent's proposed decision needs the person: a row derived from its status", () => {
-  it("one row per proposed agent decision of the viewer that no card still asks, newest first", async () => {
+  it("one row per proposed agent decision of the viewer that no unanswered card names, newest first", async () => {
     const { rows, truncated } = await listProposedDecisionsPerson({
       userId: VIEWER,
     });
     expect(truncated).toBe(false);
-    expect(rows.map((r) => r.id)).toEqual([ASKED_IN_CLOSED, OPEN]);
-    expect(rows[1]).toEqual({
+    expect(rows.map((r) => r.id)).toEqual([NO_COLUMN, ANSWERED, OPEN]);
+    expect(rows[2]).toEqual({
       kind: "decision",
       id: OPEN,
       name: "Pricing model",
@@ -212,6 +246,6 @@ describe("an agent's proposed decision needs the person: a row derived from its 
       [OPEN]
     );
     const { rows } = await listProposedDecisionsPerson({ userId: VIEWER });
-    expect(rows.map((r) => r.id)).toEqual([ASKED_IN_CLOSED]);
+    expect(rows.map((r) => r.id)).toEqual([NO_COLUMN, ANSWERED]);
   });
 });
