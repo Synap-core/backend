@@ -495,7 +495,10 @@ describe("options.frame: a conversation frame made by the place door", () => {
     expect([kids[0].x, kids[0].y]).toEqual([24, 24]);
     expect([kids[1].x, kids[1].y]).toEqual([24 + 240 + 32, 24]);
     // The frame holds both, with padding.
-    expect(frame!.props).toMatchObject({ w: 24 + 240 + 32 + 240 + 24, h: 24 + 160 + 24 });
+    expect(frame!.props).toMatchObject({
+      w: 24 + 240 + 32 + 240 + 24,
+      h: 24 + 160 + 24,
+    });
     expect(built.shapeIds).toEqual(kids.map((k) => k.id));
     expect(built.touch).toEqual([]);
     for (const k of kids) expectTldrawShapeEnvelope(k);
