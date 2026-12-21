@@ -136,6 +136,9 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
     [read.data, mine.data, spaceNames]
   );
   const unavailable = read.data?.unavailable ?? [];
+  const unavailableLine = t("unavailable", {
+    stores: unavailable.map((u) => t(`store.${u}`)).join(", "),
+  });
 
   const values = useMemo(() => filterValues(cards), [cards]);
   const kind = pickParam(
@@ -143,10 +146,10 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
     values.kinds.map(([k]) => k)
   );
   const state = pickParam(params.get("state"), CARD_STATES);
-  const space = pickParam(
-    params.get("space"),
-    values.spaces.map(([id]) => id)
-  );
+  // A space link (`/sources?space=<id>`, the space page's door) is honoured
+  // even when that space holds no source yet: it then reads "no match", with
+  // Clear filters, never the unfiltered list.
+  const space = params.get("space") || null;
   const shown = useMemo(
     () => filterCards(cards, { query: search.query, kind, state, space }),
     [cards, search.query, kind, state, space]
@@ -279,15 +282,13 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
         />
       )}
 
-      {ready && unavailable.length > 0 && (
+      {ready && unavailable.length > 0 && cards.length > 0 && (
         <p
           role="alert"
           data-sources-unavailable=""
           className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
         >
-          {t("unavailable", {
-            stores: unavailable.map((u) => t(`store.${u}`)).join(", "),
-          })}
+          {unavailableLine}
           <Button
             size="sm"
             variant="flat"
@@ -306,12 +307,34 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
           message={t(mine.isError ? "failed" : "failedEveryone")}
           onRetry={retry}
         />
+      ) : cards.length === 0 && unavailable.length > 0 ? (
+        // A store that could not be read is not "no sources": say so, never
+        // invite to add one.
+        <ResourceRowError message={unavailableLine} onRetry={() => void read.refetch()} />
       ) : cards.length === 0 ? (
         <Invitation />
       ) : shown.length === 0 ? (
-        <p className="px-3 py-8 text-center text-[12.5px] text-foreground/65">
-          {t("emptyFiltered")}
-        </p>
+        <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
+          <p className="text-[12.5px] text-foreground/65">
+            {t("emptyFiltered")}
+          </p>
+          <Button
+            size="sm"
+            variant="flat"
+            radius="md"
+            data-clear-filters=""
+            onPress={() => {
+              search.setInput("");
+              replaceParams((q) => {
+                q.delete("kind");
+                q.delete("state");
+                q.delete("space");
+              });
+            }}
+          >
+            {t("clearFilters")}
+          </Button>
+        </div>
       ) : (
         <ul aria-label={t("list.label")} className="flex flex-col gap-2">
           {shown.map((card) => (

@@ -40,6 +40,8 @@ import { ObjectPage } from "../../../_lib/object/object-page";
 import { FactsGrid } from "../../../_lib/object/facts-grid";
 import { PageShell } from "../../components/page-header";
 import { LabeledSnippet, SaveOnceBanner } from "./connection-guides";
+import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
+import { toneOfState, type CardState } from "./source-list-model";
 import { WEBHOOK_SOURCE_CATALOGS } from "./webhook-source-copy";
 
 /** The row of `connectors.sources` this page reads. */
@@ -48,7 +50,7 @@ export interface WebhookSourceRow {
   name: string;
   binding: string | null;
   workspaceId: string | null;
-  state: string;
+  state: CardState;
   intakes: readonly { lastArrivalAt: string | null }[];
 }
 
@@ -61,6 +63,7 @@ export function WebhookSourcePage({
   spaceName: string | null;
 }) {
   const t = useT(WEBHOOK_SOURCE_CATALOGS);
+  const tList = useT(SOURCE_LIST_CATALOGS);
   const router = useRouter();
   const utils = trpc.useUtils();
   const isAdmin = useConsoleRole() === "admin";
@@ -78,6 +81,15 @@ export function WebhookSourcePage({
   const found = (detail.data ?? []).find((s) => s.id === row.id);
   const address = found?.inboundUrl ?? found?.inboundPath ?? row.binding ?? "";
   const active = found ? found.active : row.state !== "paused";
+  // The state the list shows for the same row; the admin door's `active`
+  // (read fresher) wins for paused / live.
+  const state: CardState = found
+    ? found.active
+      ? row.state === "paused"
+        ? "live"
+        : row.state
+      : "paused"
+    : row.state;
 
   const refresh = () => {
     void utils.connectors.sources.invalidate();
@@ -117,7 +129,12 @@ export function WebhookSourcePage({
   const rail = (
     <div className="flex flex-col gap-4">
       {address && <LabeledSnippet label={t("rail.url")} value={address} />}
-      <p className="text-[11.5px] text-foreground/65">{t("rail.howTo")}</p>
+      <details className="text-[11.5px] text-foreground/65">
+        <summary className="cursor-pointer text-[12px] font-medium text-foreground/80">
+          {t("rail.howToTitle")}
+        </summary>
+        <p className="mt-1.5">{t("rail.howTo")}</p>
+      </details>
       {canAct ? (
         <div className="flex flex-wrap gap-2">
           <Button
@@ -170,9 +187,26 @@ export function WebhookSourcePage({
           title: row.name,
           summary: t(active ? "summary.live" : "summary.paused"),
           status: {
-            kind: active ? "healthy" : "unknown",
-            label: t(active ? "state.live" : "state.paused"),
+            kind: toneOfState(state),
+            label: tList(`state.${state}`),
           },
+          // Before the first delivery the one move is to copy the address.
+          primaryAction:
+            !lastArrival && address ? (
+              <Button
+                color="primary"
+                radius="md"
+                onPress={() =>
+                  void navigator.clipboard
+                    .writeText(address)
+                    .then(() =>
+                      addToast({ title: t("copy.done"), color: "default" })
+                    )
+                }
+              >
+                {t("copy.url")}
+              </Button>
+            ) : undefined,
           overflow: canAct ? (
             <Dropdown placement="bottom-end">
               <DropdownTrigger>
@@ -221,7 +255,7 @@ export function WebhookSourcePage({
             {t("reveal.title", { name: row.name })}
           </ModalHeader>
           <ModalBody className="gap-3">
-            <SaveOnceBanner noun="secret" />
+            <SaveOnceBanner />
             {revealed && (
               <LabeledSnippet label={t("reveal.secret")} value={revealed} />
             )}

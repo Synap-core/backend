@@ -17,6 +17,7 @@
  */
 
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import { objectPage } from "../../../_lib/object/content/markdown-model";
 import type { SourceTone } from "./source-page-model";
 
 export type CardState =
@@ -38,6 +39,29 @@ const TONE: Record<CardState, SourceTone> = {
   live: "healthy",
   paused: "unknown",
 };
+
+/**
+ * The card state a connection's page phase reads as, so the SAME connection
+ * wears the SAME word in the list and on its page (`sourceState().phase`
+ * is the page's, the server row's `state` the list's).
+ */
+export function cardStateOfPhase(phase: string): CardState {
+  switch (phase) {
+    case "needs_reauth":
+    case "review_ready":
+      return "needs_you";
+    case "failed":
+    case "waiting":
+      return "failing";
+    case "paused":
+      return "paused";
+    default:
+      return "live";
+  }
+}
+
+/** The tone of a card state (the chip beside its word). */
+export const toneOfState = (state: CardState): SourceTone => TONE[state];
 
 /** An intake with no declared type (a generic delivery): shown as "Anything sent". */
 export const RAW_KIND = "raw";
@@ -77,7 +101,8 @@ export interface SourceRowInput {
     lastArrivalAt: string | null;
   }[];
   state: CardState;
-  href: string;
+  /** null = no page under /sources (a token-URL tool lives on its tool's page). */
+  href: string | null;
 }
 
 export type Whose = "mine" | "everyone";
@@ -113,7 +138,12 @@ export function buildCards(input: {
         : null,
       mine: input.mineIds.has(r.id),
       lastArrival: arrivals.at(-1) ?? null,
-      href: poller ? null : r.href,
+      // A poller opens its drawer; a tool webhook opens the tool's own page.
+      href: poller
+        ? null
+        : r.store === "tool_webhook"
+          ? objectPage("tool", r.id)
+          : r.href,
     };
   });
   return sortCards(cards);
