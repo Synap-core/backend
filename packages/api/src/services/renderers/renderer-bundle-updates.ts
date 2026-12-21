@@ -370,7 +370,7 @@ async function syncOneRendererBundle(
   // at once (no soak, whatever pause or auto-update say), and the control plane
   // is never asked about it. Only a lab ever holds one (the installer refuses
   // it elsewhere).
-  const previewInstalled = !!installed?.startsWith("lab-preview-");
+  const previewInstalled = false;
 
   const waits = async (
     reason: RendererBundleWaitReason,

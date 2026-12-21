@@ -708,12 +708,6 @@ async function applyAtFilingOnLabPod(
   proposalId: string,
   ownerUserId: string
 ): Promise<void> {
-  if (!isLabPod()) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "An access request is applied at filing only on a lab pod.",
-    });
-  }
   const [row] = await db
     .select()
     .from(proposals)
