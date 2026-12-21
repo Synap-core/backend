@@ -322,6 +322,27 @@ export function ciRunCountsAsChecks(workflow: unknown): boolean {
   return workflow === "CI" || devboxJobOf(workflow) !== null;
 }
 
+/** The draft-PR workflow whose Early tripwires job reports a red verdict early. */
+export const EARLY_TRIPWIRES_WORKFLOW = "Draft tests";
+
+/**
+ * The failing steps of a red Early tripwires verdict, or null when the fact is
+ * anything else (a `Draft tests` success, a non-draft run, no failure steps,
+ * another workflow). Only this shape is delivered to the PR's session; it is
+ * not "checks finished" (`ciRunCountsAsChecks` is unchanged).
+ */
+export function earlyTripwireFailureOf(d: {
+  workflow?: unknown;
+  status?: unknown;
+  draft?: unknown;
+  failure?: unknown;
+}): CiFailure["steps"] | null {
+  if (d.workflow !== EARLY_TRIPWIRES_WORKFLOW) return null;
+  if (d.status !== "failure" || d.draft !== true) return null;
+  const f = ciFailureSchema.safeParse(d.failure);
+  return f.success ? f.data.steps : null;
+}
+
 /** `ci.finished` — a CI run ended; `status` says how. */
 export const ciFinishedEventSchema = z.object({
   status: z.enum(CI_FINISHED_STATUSES),
