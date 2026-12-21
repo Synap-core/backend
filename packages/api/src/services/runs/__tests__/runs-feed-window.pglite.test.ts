@@ -268,6 +268,13 @@ describe("runs feed window", () => {
         JSON.stringify({ verbId: "v", runResult: { ok: 1 } }),
       ]
     );
+    const label: Record<string, string> = {
+      [E10]: "E10",
+      [E20]: "E20",
+      [E35]: "E35",
+      [E40]: "E40",
+      [P50]: "P50",
+    };
     const walk = async (since?: Date) => {
       const seen: string[] = [];
       let cursor: string | undefined;
@@ -279,7 +286,7 @@ describe("runs feed window", () => {
           ...(since ? { since } : {}),
           ...(cursor ? { cursor } : {}),
         });
-        seen.push(...page.runs.map((r) => r.id));
+        seen.push(...page.runs.map((r) => label[r.id] ?? r.id));
         if (!page.nextCursor) break;
         cursor = page.nextCursor;
       }
@@ -287,14 +294,14 @@ describe("runs feed window", () => {
     };
     // Default horizon: the 10d and 20d events, once each, then the table row.
     // The 35d and 40d events are outside it on EVERY page.
-    expect(await walk()).toEqual([E10, E20, P50]);
+    expect(await walk()).toEqual(["E10", "E20", "P50"]);
     // `since` = 60d widens the horizon on every page, same single pass.
     expect(await walk(new Date(Date.now() - 60 * DAY_MS))).toEqual([
-      E10,
-      E20,
-      E35,
-      E40,
-      P50,
+      "E10",
+      "E20",
+      "E35",
+      "E40",
+      "P50",
     ]);
   });
 
