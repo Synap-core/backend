@@ -203,8 +203,6 @@ const ctx = () => ({
   sessionId: RUN_SESSION,
   trpcCtx: { authenticated: true, userId: OWNER, workspaceId: null },
 });
-const ROOT = "vault-1";
-const PROVIDER = `import:${OWNER}:${ROOT}`;
 
 beforeAll(async () => {
   const tables = (Object.values(schema) as unknown[]).filter(
