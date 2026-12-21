@@ -45849,6 +45849,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				applied?: true;
 				proposalId: string;
 				reviewUrl: string;
 			};
