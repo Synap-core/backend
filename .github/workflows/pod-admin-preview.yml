@@ -7,20 +7,25 @@ name: Pod admin preview
 # Only a PR from THIS repository (never a fork: the build runs its code with
 # the repo's secrets) that touches apps/pod-admin/**.
 #
-# build   builds apps/pod-admin/Dockerfile, runs the same render smoke as
-#         docker-publish.yml's build-and-push-pod-admin on the image, pushes
-#         ghcr.io/<owner>/pod-admin:pr-<n>-<sha7> (packages: write lives ONLY
-#         in this job) and, when LAB_PREVIEW_TOKEN, SYNAP_CP_URL and
-#         UI_LAB_POD_ID are set, asks the control plane to swap the lab pod's
-#         pod-admin to that image by digest. Absent: a notice, the image is
-#         still pushed.
-# comment ONE comment on the PR, updated in place on a re-run.
+# resolve  the PR, its head sha; refuses forks and PRs outside pod admin.
+# announce the PR comment says "Building" before the build starts.
+# build    builds apps/pod-admin/Dockerfile, runs the render smoke on the
+#          image, pushes ghcr.io/<owner>/pod-admin-preview:pr-<n>-<sha7> (its
+#          own package, never the released pod-admin one; packages: write lives
+#          ONLY in this job and in prune). Runs no secret.
+# swap     asks the control plane to put that image on the UI lab. One
+#          concurrency group for every PR: the lab holds ONE preview, so two
+#          PRs never swap at once and the last build wins.
+# comment  ONE comment on the PR, updated in place, on every outcome.
+# prune    when the PR closes, deletes that PR's pr-<n>-* tags. Retention: a
+#          preview image lives until its PR closes; nothing else deletes them.
 #
-# Reset the lab pod: `synap lab preview pod-admin --reset` (on the pod).
+# Reset the lab (an admin, on the UI lab's server):
+#   synap lab preview pod-admin --reset
 
 on:
   pull_request:
-    types: [labeled, synchronize]
+    types: [labeled, synchronize, closed]
     paths:
       - "apps/pod-admin/**"
   workflow_dispatch:
@@ -42,33 +47,29 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
-  build:
-    name: Build and preview
+  resolve:
+    name: Resolve the pull request
     # A labelled PR from this repository (the label that fired, or the one a
     # push finds), or a manual run (checked in the first step).
     if: >
+      github.event.action != 'closed' && (
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
        contains(github.event.pull_request.labels.*.name, 'preview') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'preview'))
+       (github.event.action != 'labeled' || github.event.label.name == 'preview')))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 3
     permissions:
-      contents: read
-      packages: write
+      pull-requests: read
     outputs:
-      pr: ${{ steps.pr.outputs.number }}
+      number: ${{ steps.pr.outputs.number }}
       sha: ${{ steps.pr.outputs.sha }}
-      tag: ${{ steps.ref.outputs.tag }}
-      digest_ref: ${{ steps.ref.outputs.digest_ref }}
-      swap: ${{ steps.swap.outputs.result }}
-      admin_url: ${{ steps.swap.outputs.admin_url }}
+      sha7: ${{ steps.pr.outputs.sha7 }}
     steps:
       - name: Resolve the pull request (same repository, touches pod admin)
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
           EVENT_PR: ${{ github.event.pull_request.number }}
           INPUT_PR: ${{ inputs.pr }}
           REPO: ${{ github.repository }}
@@ -93,10 +94,64 @@ jobs:
             echo "sha7=${SHA:0:7}"
           } >> "$GITHUB_OUTPUT"
 
+  announce:
+    name: Comment "Building"
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Say the build started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.resolve.outputs.number }}
+          SHA7: ${{ needs.resolve.outputs.sha7 }}
+          UI_LAB_ADMIN_URL: ${{ vars.UI_LAB_ADMIN_URL }}
+        run: |
+          set -euo pipefail
+          MARK='<!-- pod-admin-preview -->'
+          ID="$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
+            --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | head -n1)"
+          LIVE=""
+          if [ -n "$ID" ]; then
+            LIVE="$(gh api "repos/${REPO}/issues/comments/${ID}" --jq .body | grep -o 'live:[0-9a-f]\{7\}' | head -n1 | cut -d: -f2 || true)"
+          fi
+          {
+            [ -z "${UI_LAB_ADMIN_URL:-}" ] || echo "Preview: ${UI_LAB_ADMIN_URL}"
+            echo
+            if [ -n "$LIVE" ]; then
+              echo "Building ${SHA7}… the UI lab still shows ${LIVE}."
+            else
+              echo "Building ${SHA7}… the UI lab still shows nothing from this PR."
+            fi
+            echo
+            echo "$MARK"
+            [ -z "$LIVE" ] || echo "<!-- live:${LIVE} -->"
+          } > body.md
+          if [ -n "$ID" ]; then
+            gh api -X PATCH "repos/${REPO}/issues/comments/${ID}" -F body=@body.md > /dev/null
+          else
+            gh api -X POST "repos/${REPO}/issues/${PR}/comments" -F body=@body.md > /dev/null
+          fi
+
+  build:
+    name: Build and push the preview image
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.ref.outputs.tag }}
+      digest_ref: ${{ steps.digest.outputs.digest_ref }}
+    steps:
       - name: Checkout the PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.pr.outputs.sha }}
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
       - name: Set up Docker Buildx
@@ -113,10 +168,10 @@ jobs:
         id: ref
         env:
           OWNER: ${{ github.repository_owner }}
-          PR: ${{ steps.pr.outputs.number }}
-          SHA7: ${{ steps.pr.outputs.sha7 }}
+          PR: ${{ needs.resolve.outputs.number }}
+          SHA7: ${{ needs.resolve.outputs.sha7 }}
         run: |
-          IMAGE="${REGISTRY}/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/pod-admin"
+          IMAGE="${REGISTRY}/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/pod-admin-preview"
           {
             echo "image=${IMAGE}"
             echo "tag=${IMAGE}:pr-${PR}-${SHA7}"
@@ -164,14 +219,29 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: echo "digest_ref=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"
 
-      - name: Swap the lab pod's pod admin to this image
+  swap:
+    name: Put the preview on the UI lab
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # One group for every PR: the UI lab holds one preview.
+    concurrency:
+      group: pod-admin-preview-ui-lab-swap
+      cancel-in-progress: false
+    permissions: {}
+    outputs:
+      result: ${{ steps.swap.outputs.result }}
+      admin_url: ${{ steps.swap.outputs.admin_url }}
+      reason: ${{ steps.swap.outputs.reason }}
+    steps:
+      - name: Swap the UI lab's pod admin to this image
         id: swap
         env:
           LAB_PREVIEW_TOKEN: ${{ secrets.LAB_PREVIEW_TOKEN }}
           SYNAP_CP_URL: ${{ vars.SYNAP_CP_URL }}
           UI_LAB_POD_ID: ${{ vars.UI_LAB_POD_ID }}
           UI_LAB_ADMIN_URL: ${{ vars.UI_LAB_ADMIN_URL }}
-          IMAGE_REF: ${{ steps.digest.outputs.digest_ref }}
+          IMAGE_REF: ${{ needs.build.outputs.digest_ref }}
         run: |
           set -euo pipefail
           if [ -z "${LAB_PREVIEW_TOKEN:-}" ] || [ -z "${SYNAP_CP_URL:-}" ] || [ -z "${UI_LAB_POD_ID:-}" ]; then
@@ -179,65 +249,127 @@ jobs:
             echo "result=skipped" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          [[ "$UI_LAB_POD_ID" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::UI_LAB_POD_ID is not an id"; exit 1; }
+          fail() {
+            echo "::error::$1"
+            echo "reason=$1" >> "$GITHUB_OUTPUT"
+            exit 1
+          }
+          [[ "$UI_LAB_POD_ID" =~ ^[A-Za-z0-9-]+$ ]] || fail "UI_LAB_POD_ID is not an id"
           BODY="$(jq -nc --arg image "$IMAGE_REF" '{service:"pod-admin", image:$image}')"
           CODE="$(curl -sS -o resp.json -w '%{http_code}' --max-time 120 \
             -X POST "${SYNAP_CP_URL%/}/admin/lab-pods/${UI_LAB_POD_ID}/preview" \
             -H "Authorization: Bearer ${LAB_PREVIEW_TOKEN}" \
             -H 'Content-Type: application/json' \
-            --data "$BODY")"
+            --data "$BODY")" || fail "the control plane did not answer"
           if [ "$CODE" -lt 200 ] || [ "$CODE" -ge 300 ]; then
-            echo "::error::Control plane refused the preview (HTTP ${CODE}): $(head -c 300 resp.json)"
-            echo "result=failed" >> "$GITHUB_OUTPUT"
-            exit 1
+            fail "the control plane refused the swap (HTTP ${CODE})"
           fi
-          URL="$(jq -r '.adminUrl // .podAdminUrl // empty' resp.json 2>/dev/null || true)"
+          URL="$(jq -r '.adminUrl // empty' resp.json)"
           echo "result=swapped" >> "$GITHUB_OUTPUT"
           echo "admin_url=${URL:-${UI_LAB_ADMIN_URL:-}}" >> "$GITHUB_OUTPUT"
 
   comment:
-    name: Comment on the PR
-    needs: build
-    if: always() && needs.build.result == 'success'
+    name: Comment the outcome
+    needs: [resolve, announce, build, swap]
+    if: always() && needs.resolve.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
+      actions: read
       pull-requests: write
     steps:
       - name: Create or update the one preview comment
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ needs.build.outputs.pr }}
-          SHA: ${{ needs.build.outputs.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR: ${{ needs.resolve.outputs.number }}
+          SHA7: ${{ needs.resolve.outputs.sha7 }}
           TAG: ${{ needs.build.outputs.tag }}
-          DIGEST_REF: ${{ needs.build.outputs.digest_ref }}
-          SWAP: ${{ needs.build.outputs.swap }}
-          ADMIN_URL: ${{ needs.build.outputs.admin_url }}
+          BUILD: ${{ needs.build.result }}
+          SWAP: ${{ needs.swap.result }}
+          SWAP_RESULT: ${{ needs.swap.outputs.result }}
+          SWAP_REASON: ${{ needs.swap.outputs.reason }}
+          ADMIN_URL: ${{ needs.swap.outputs.admin_url }}
+          UI_LAB_ADMIN_URL: ${{ vars.UI_LAB_ADMIN_URL }}
         run: |
           set -euo pipefail
           [[ "$PR" =~ ^[0-9]+$ ]] || exit 1
           MARK='<!-- pod-admin-preview -->'
-          if [ "$SWAP" = "swapped" ]; then
-            LINK="${ADMIN_URL:-https://ui-lab.pod.synap.live (open its pod admin)}"
-            STATE="Live on the UI lab pod: ${LINK}"
-          else
-            STATE="Image pushed, lab pod NOT swapped (control plane secret or variables not set)."
-          fi
-          {
-            echo "$MARK"
-            echo "**Pod admin preview** for \`${SHA:0:7}\`"
-            echo
-            echo "${STATE}"
-            echo
-            echo "- Image: \`${TAG}\`"
-            echo "- Digest: \`${DIGEST_REF}\`"
-            echo "- Reset with: \`synap lab preview pod-admin --reset\`"
-          } > body.md
           ID="$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
             --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | head -n1)"
+          LIVE=""
+          if [ -n "$ID" ]; then
+            LIVE="$(gh api "repos/${REPO}/issues/comments/${ID}" --jq .body | grep -o 'live:[0-9a-f]\{7\}' | head -n1 | cut -d: -f2 || true)"
+          fi
+          PREVIOUS="${LIVE:-nothing from this PR}"
+          RESET="Reset (an admin, on the UI lab's server): \`synap lab preview pod-admin --reset\`"
+          URL="${ADMIN_URL:-${UI_LAB_ADMIN_URL:-}}"
+          # shellcheck disable=SC2016 # jq's \(...) is not shell
+          STEP="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" \
+            --jq '[.jobs[] | select(.conclusion=="failure") | .name as $j | (.steps[] | select(.conclusion=="failure") | "\($j) / \(.name)")] | .[0] // empty' || true)"
+          if [ "$BUILD" = "success" ] && [ "$SWAP" = "success" ] && [ "$SWAP_RESULT" = "swapped" ]; then
+            LIVE="$SHA7"
+            STATE="Live ${SHA7} at $(date -u +'%H:%M UTC') — the UI lab shows one preview at a time; the last build wins."
+            EXTRA="Image: \`${TAG}\`"$'\n\n'"${RESET}"
+          elif [ "$BUILD" = "success" ] && [ "$SWAP" = "success" ]; then
+            URL=""
+            STATE="No preview yet: this repo is not connected to the UI lab. Nothing is wrong with your change. An admin sets LAB_PREVIEW_TOKEN, SYNAP_CP_URL and UI_LAB_POD_ID, then re-runs the Pod admin preview workflow."
+            EXTRA=""
+          elif [ "$SWAP" = "cancelled" ] || { [ "$BUILD" = "success" ] && [ "$SWAP" = "skipped" ]; }; then
+            STATE="Preview of ${SHA7} was replaced by a newer build before it reached the UI lab. The UI lab shows ${PREVIOUS}."
+            EXTRA=""
+          else
+            REASON="${SWAP_REASON:-see ${RUN_URL}}"
+            STATE="Preview failed at ${STEP:-the workflow}: ${REASON}. The UI lab still shows the previous preview. Fix and push; a push rebuilds."
+            EXTRA="${RESET}"
+          fi
+          {
+            [ -z "$URL" ] || { echo "Preview: ${URL}"; echo; }
+            echo "$STATE"
+            if [ -n "$EXTRA" ]; then echo; echo "$EXTRA"; fi
+            echo
+            echo "$MARK"
+            [ -z "$LIVE" ] || echo "<!-- live:${LIVE} -->"
+          } > body.md
           if [ -n "$ID" ]; then
             gh api -X PATCH "repos/${REPO}/issues/comments/${ID}" -F body=@body.md > /dev/null
           else
             gh api -X POST "repos/${REPO}/issues/${PR}/comments" -F body=@body.md > /dev/null
           fi
+
+  prune:
+    name: Delete the closed PR's preview images
+    if: >
+      github.event_name == 'pull_request' && github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - name: Delete this PR's pr-<n>-* tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]] || exit 1
+          BASE="orgs/${OWNER}/packages/container/pod-admin-preview/versions"
+          if ! gh api --paginate "${BASE}?per_page=100" \
+            --jq ".[] | select((.metadata.container.tags | length) > 0 and all(.metadata.container.tags[]; startswith(\"pr-${PR}-\"))) | .id" \
+            > ids.txt 2> err.txt; then
+            if grep -q 'HTTP 404' err.txt; then
+              echo "::notice::No pod-admin-preview package yet: nothing to delete"
+              exit 0
+            fi
+            cat err.txt
+            exit 1
+          fi
+          while read -r VID; do
+            [ -n "$VID" ] || continue
+            gh api -X DELETE "${BASE}/${VID}" > /dev/null
+            echo "deleted version ${VID}"
+          done < ids.txt
