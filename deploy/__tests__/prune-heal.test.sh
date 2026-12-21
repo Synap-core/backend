@@ -104,7 +104,8 @@ case "$1" in
     esac; exit 0 ;;
   image)
     [ "$2" = inspect ] || exit 0
-    if [ "$3" != -f ]; then [ -n "$(ref_id "$4")" ]; exit $?; fi
+    # (2026-12-22: was "$4": `docker image inspect <ref>` never found a cached image)
+    if [ "$3" != -f ]; then [ -n "$(ref_id "$3")" ]; exit $?; fi
     id="$(ref_id "$5")"; [ -n "$id" ] || exit 1
     case "$4" in
       "{{.Id}}") echo "$id" ;;
