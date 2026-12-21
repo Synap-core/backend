@@ -144,6 +144,20 @@ describe("observation/observation.accept", () => {
     expect(transitions[0]).toMatchObject({ reviewedBy: "owner-1" });
   });
 
+  it("a co-member's approval is refused, recording nothing", async () => {
+    const a = args(stored());
+    await expect(run({ ...a, userId: "co-member" })).rejects.toThrow(
+      /Only the person/
+    );
+    expect(recorded).toHaveLength(0);
+    expect(transitions).toHaveLength(0);
+  });
+
+  it("records with an explicit null grant, never the approver's", async () => {
+    await run(args(stored()));
+    expect(recorded[0]).toHaveProperty("grant", null);
+  });
+
   it("records WITHOUT a time when the claim's key had none (an untimed post)", async () => {
     await run(
       args({

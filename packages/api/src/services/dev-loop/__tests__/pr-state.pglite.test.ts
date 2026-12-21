@@ -192,6 +192,15 @@ beforeAll(async () => {
     userId: STRANGER,
     workspaceId: WS_HIDDEN,
   });
+  // #290: opened by a trusted fact; its merge is ASSERTED only. #291: an
+  // asserted merge and nothing else.
+  await event(T.prOpened, 1, prData(290, { sha: "9".repeat(40) }));
+  await event(
+    T.prMerged,
+    2,
+    prData(290, { sha: "8".repeat(40), trust: "asserted" })
+  );
+  await event(T.prMerged, 2, prData(291, { trust: "asserted" }));
 });
 
 // These reads pass no running build: the test process carries no image stamp
@@ -250,6 +259,22 @@ describe("readPullRequestStates — the recorded dev facts, under the reader's f
       liveOnPodUnknown: "build_unstamped",
       at: at(20),
     });
+  });
+
+  it("an ASSERTED merge is not a merge: the PR reads open, or absent when it is the only fact", async () => {
+    const states = await readPullRequestStates(
+      [
+        { repo: REPO, number: 290 },
+        { repo: REPO, number: 291 },
+      ],
+      reader,
+      undefined,
+      SINCE
+    );
+    expect(states.get(pullRequestKey({ repo: REPO, number: 290 }))?.state).toBe(
+      "open"
+    );
+    expect(states.has(pullRequestKey({ repo: REPO, number: 291 }))).toBe(false);
   });
 
   it("a PR with no recorded fact is ABSENT, never guessed", async () => {
@@ -824,15 +849,17 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
         {
           status: "ok",
           total: 2,
-          items: [401, 402].map((n): PacketWorkUnitItem => ({
-            key: null,
-            label: `#${n}`,
-            kind: "pull_request",
-            noun: "Pull request",
-            glyph: "⑂",
-            url: `https://github.com/${REPO}/pull/${n}`,
-            state: "open",
-          })),
+          items: [401, 402].map(
+            (n): PacketWorkUnitItem => ({
+              key: null,
+              label: `#${n}`,
+              kind: "pull_request",
+              noun: "Pull request",
+              glyph: "⑂",
+              url: `https://github.com/${REPO}/pull/${n}`,
+              state: "open",
+            })
+          ),
         },
         reader,
         undefined,

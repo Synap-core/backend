@@ -579,6 +579,33 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     );
   });
 
+  it("an ASSERTED main snapshot (not in repo_state) would settle a main: hold, so it is asked about", async () => {
+    const REPO = "Synap-core/unverified-main";
+    const snapshot = (trust: string) => ({
+      userId: "u1",
+      type: "dev.repo_snapshot",
+      data: { repo: REPO, main: { health: "ok" }, trust },
+    });
+    await pausedOn(`main:${REPO}`);
+    expect(await unverifiedFactSettlesHold(snapshot("asserted"))).toBe(false);
+    const at = new Date(Date.now() + 1_000);
+    await devFact(
+      "u1",
+      "dev.repo_snapshot",
+      {
+        repo: REPO,
+        observedAt: at.toISOString(),
+        main: { health: "ok" },
+        trust: "asserted",
+      },
+      at
+    );
+    // The projection holds acting snapshots only: the read goes to the log.
+    expect(await unverifiedFactSettlesHold(snapshot("asserted"))).toBe(true);
+    // The hold itself still acts on nothing asserted.
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
+  });
+
   it("the hourly sweep decides every dev hold from one read per kind: each hold reads only its own owner's fact of its own ref", async () => {
     const a = await pausedOn(`pr:${BE}#61`);
     const b = await pausedOn(`pr:${BE}#62`);

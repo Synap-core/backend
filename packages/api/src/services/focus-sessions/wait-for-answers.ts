@@ -425,7 +425,9 @@ export async function waitForSessionChanges(
       }
       return page;
     },
-    (page) => page.events.length > 0,
+    // Only an event the wake rule rings on ends the wait: an unverified
+    // (asserted) fact is news the next page shows, never a doorbell.
+    (page) => page.events.some((e) => e.wake !== false),
     async (page) => {
       const answers = page.events.flatMap((e) =>
         e.kind === "answer" ? [e.answer] : []
@@ -582,7 +584,9 @@ export async function waitForConversationChanges(
       }
       return page;
     },
-    (page) => page.events.length > 0,
+    // Only an event the wake rule rings on ends the wait: an unverified
+    // (asserted) fact is news the next page shows, never a doorbell.
+    (page) => page.events.some((e) => e.wake !== false),
     async () => {},
     []
   ).finally(() => releaseFeed?.());

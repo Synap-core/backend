@@ -311,11 +311,31 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
     expect(await acceptProposals()).toHaveLength(1);
   });
 
-  it("a different fact (another time) files its own proposal", async () => {
+  it("five forged times for ONE PR file ONE proposal", async () => {
     await seed([prSlot(255)]);
+    for (let i = 0; i < 5; i++) {
+      await runDevLoopObservation(
+        job("dev.pr_merged", "asserted", {
+          factKey: `forged-time-${i}`,
+          eventId: `e-forged-${i}`,
+        })
+      );
+    }
+    expect(await acceptProposals()).toHaveLength(1);
+  });
+
+  it("a fact about ANOTHER PR files its own proposal", async () => {
+    await seed([prSlot(255), prSlot(256)]);
     await runDevLoopObservation(job("dev.pr_merged", "asserted"));
     await runDevLoopObservation(
-      job("dev.pr_merged", "asserted", { factKey: "other-time", eventId: "e3" })
+      job("dev.pr_merged", "asserted", {
+        factKey: "other-pr",
+        eventId: "e3",
+        data: merged({
+          number: 256,
+          url: "https://github.com/Synap-core/backend/pull/256",
+        }),
+      })
     );
     expect(await acceptProposals()).toHaveLength(2);
   });

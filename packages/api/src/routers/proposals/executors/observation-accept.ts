@@ -29,7 +29,9 @@ import { reportApproved } from "./shared.js";
  * Action's own copy can never disagree about what a fact does.
  *
  * The fact is recorded under the proposal's owner (the person the holds read
- * the facts of), which is the approving person for a proposal filed for them.
+ * the facts of), and ONLY that person may approve: any other approver is
+ * refused, before anything is recorded. The row carries an explicit null
+ * grant, never the approver's request grant.
  *
  * ── THE RECEIPT ─────────────────────────────────────────────────────────────
  * The effect names the event the writer returned. A copy the pod already held
@@ -83,7 +85,17 @@ async function applyAcceptFact(
     typeof stored[ACCEPT_FACT_KEY] === "string"
       ? (stored[ACCEPT_FACT_KEY] as string)
       : null;
+  // ONLY the person whose fact it is may vouch for it. A co-member who can
+  // see the request (a shared workspace) must not turn a forged claim into a
+  // verified one, nor re-enter the owner's identity with their own grant.
   const owner = proposal.subjectUserId ?? userId;
+  if (userId !== owner) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Only the person this fact is about can accept it as verified. Ask them to review it.",
+    });
+  }
   const occurredAt = occurredAtForKey(fact, dedupeKey);
   const recorded = await recordObservation({
     type: fact.type,
@@ -97,6 +109,8 @@ async function applyAcceptFact(
     // a payload's (`RecordObservationInput.trust`).
     trust: "keyed",
     acceptedProposalId: input.proposalId,
+    // Never the approver's request grant on the owner's row.
+    grant: null,
   });
 
   const approvedAt = new Date();

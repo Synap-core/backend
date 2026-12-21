@@ -16,6 +16,7 @@
  * fails visibly instead of reporting a fact it never recorded.
  */
 import type { AutomationChainCause } from "@synap-core/types/lifecycle";
+import { observationTrustClass } from "@synap/database";
 
 export interface AutomationObservation {
   /** `<namespace>.<rest>` (`dev.pr_merged`), refused like the door refuses it. */
@@ -68,7 +69,12 @@ export function triggerIsUnverifiedSource(
   ) {
     return true;
   }
-  return payload.trust === "asserted";
+  // The allow-list, not `=== "asserted"`: a level the pod does not know is
+  // unverified too (it fails closed).
+  return (
+    typeof payload.trust === "string" &&
+    observationTrustClass(payload.trust) === "asserted"
+  );
 }
 
 export type ObservationDoor = (

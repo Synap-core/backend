@@ -28,6 +28,8 @@
 -- Idempotent: the trigger is dropped first, the repair does nothing once no
 -- pointer stands on such a snapshot.
 
+SET LOCAL lock_timeout = '5s';
+
 DROP TRIGGER IF EXISTS trg_events_project_repo_state ON events;
 CREATE TRIGGER trg_events_project_repo_state
   AFTER INSERT ON events

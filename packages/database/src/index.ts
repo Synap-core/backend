@@ -557,6 +557,8 @@ export {
   findObservationCopyOfUser,
   recordObservationCopy,
   observationTrustRank,
+  actingTrustWhere,
+  observationTrustClass,
   OBSERVATION_TRUSTS,
   OBSERVATION_KEY_LEASE_SECONDS,
   type ObservationClaimant,

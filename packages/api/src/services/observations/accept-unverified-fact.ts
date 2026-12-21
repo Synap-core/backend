@@ -15,6 +15,10 @@
  * key (slice 1), and every reaction then runs in full on the new, verified
  * copy: nothing here acts, nothing is replayed by hand.
  *
+ * ONE PENDING PROPOSAL PER TARGET: a source posting a fact per forged time
+ * (each its own key) files one question per person and PR (or wait ref), not
+ * one per post (`targetKey`).
+ *
  * ONE PROPOSAL PER FACT: keyed on the fact's key (its event id when it has
  * none) and the person, whatever the proposal's status (a declined one is not
  * asked again), filed under a transaction advisory lock on that key, so two
@@ -55,6 +59,9 @@ export const ACCEPT_FACT_TARGET_TYPE = "observation";
 /** Where the dedupe key rides, at the top of the stored proposal data. */
 export const ACCEPT_FACT_KEY = "unverifiedFact";
 
+/** Where the target the fact is about rides (a PR or a wait ref), top of the stored data. */
+export const ACCEPT_TARGET_KEY = "unverifiedTarget";
+
 /** The pod's own author marker on a proposal it files for a person. */
 const ACCEPT_FACT_AUTHOR = "system:unverified-fact" as const;
 
@@ -90,6 +97,12 @@ export interface FileAcceptFactInput {
   /** The fact's key, when it has one (`observationFactKey`). */
   factKey: string | null;
   fact: AcceptableFact;
+  /**
+   * What the fact is ABOUT (a PR, a wait ref: `holdDevFactOf`), when it says.
+   * A person has at most ONE pending accept proposal per target: a source that
+   * posts a fact per timestamp must not file a proposal each.
+   */
+  targetKey?: string | null;
   /** What the person reads: one sentence, and why it is asked. */
   title: string;
   reasoning: string;
@@ -144,6 +157,7 @@ export async function proposeAcceptFact(
       reasoning: input.reasoning,
       summary: input.title,
       [ACCEPT_FACT_KEY]: dedupeKey,
+      ...(input.targetKey ? { [ACCEPT_TARGET_KEY]: input.targetKey } : {}),
       observation: input.fact,
     },
     createdBy: ACCEPT_FACT_AUTHOR,
@@ -154,7 +168,7 @@ export async function proposeAcceptFact(
     // finds the first one's row. (`hashtext` is the house form: 32-bit, and a
     // collision only makes two unrelated facts take turns.)
     await tx.execute(
-      drizzleSql`SELECT pg_advisory_xact_lock(hashtext(${`accept-fact|${input.userId}|${dedupeKey}`}))`
+      drizzleSql`SELECT pg_advisory_xact_lock(hashtext(${`accept-fact|${input.userId}|${input.targetKey ?? dedupeKey}`}))`
     );
     const [existing] = await tx
       .select({ id: proposals.id })
@@ -172,6 +186,24 @@ export async function proposeAcceptFact(
       )
       .limit(1);
     if (existing) return { proposalId: existing.id, created: false as const };
+    if (input.targetKey) {
+      // Another claim about the SAME target still waiting for the person: that
+      // one question stands (a forged time makes a new fact key, never a new
+      // question). Pending only: once it is answered, a new claim asks again.
+      const [open] = await tx
+        .select({ id: proposals.id })
+        .from(proposals)
+        .where(
+          and(
+            eq(proposals.targetType, ACCEPT_FACT_TARGET_TYPE),
+            eq(proposals.subjectUserId, input.userId),
+            eq(proposals.status, ProposalStatus.PENDING),
+            drizzleSql`${proposals.data}->>${ACCEPT_TARGET_KEY} = ${input.targetKey}`
+          )
+        )
+        .limit(1);
+      if (open) return { proposalId: open.id, created: false as const };
+    }
     const proposal = await createPendingProposal(filing, tx);
     return { proposalId: proposal.id, proposal, created: true as const };
   });

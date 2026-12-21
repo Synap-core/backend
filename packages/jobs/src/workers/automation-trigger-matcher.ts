@@ -37,6 +37,7 @@ import {
   personsOfOwners,
   podWideAutomationAnswersTo,
   membershipHolderIds,
+  observationTrustClass,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
@@ -213,6 +214,13 @@ export function resolveAutomationEventFingerprintId(input: {
    * durable id, above every payload candidate.
    */
   factKey?: string | null;
+  /**
+   * The observation's trust. Its CLASS joins the fingerprint of a keyed fact:
+   * an automation fires once on the `asserted` copy and once more when the
+   * acting copy supersedes it (a flow branches on `{{trigger.payload.trust}}`).
+   * Acting (or none stamped) keeps the bare key, so history is unchanged.
+   */
+  trust?: string | null;
 }): string {
   if (
     typeof input.durableEventId === "string" &&
@@ -221,7 +229,10 @@ export function resolveAutomationEventFingerprintId(input: {
     return `event:${input.durableEventId.trim()}`;
   }
   if (typeof input.factKey === "string" && input.factKey.trim().length > 0) {
-    return `fact:${input.factKey.trim()}`;
+    const key = input.factKey.trim();
+    return observationTrustClass(input.trust) === "asserted"
+      ? `fact:${key}|asserted`
+      : `fact:${key}`;
   }
   const data = input.data ?? {};
   const candidates: unknown[] = [
@@ -1798,6 +1809,7 @@ export async function handleAutomationTriggerMatch(job: {
       data,
       durableEventId: durable ? triggerEventId : null,
       factKey,
+      trust: typeof job.data.trust === "string" ? job.data.trust : null,
     });
     const claimKey = buildAutomationEventClaimKey({
       automationId,

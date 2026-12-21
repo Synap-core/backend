@@ -223,6 +223,13 @@ export interface RecordObservationInput {
    * verified copy lands, the approval settles it itself.
    */
   acceptedProposalId?: string;
+  /**
+   * `null`: record with NO request grant, whatever request this runs in
+   * (a pod-internal caller only). An approval records the owner's fact from
+   * the APPROVER's request: it must not carry that approver's grant onto the
+   * row, for the sweep's `runWithGrant` would re-enter it.
+   */
+  grant?: null;
 }
 
 /** How long a copy waits for the first copy's write to land (in flight). */
@@ -391,7 +398,7 @@ export async function recordObservation(
 ): Promise<{ id: string; duplicate?: true; supersedes?: string }> {
   const { userId, agentUserId, workspaceId } = input;
   // The pod's own reading of how this write arrived, never the payload's.
-  const grant = getRequestGrant();
+  const grant = input.grant === null ? null : getRequestGrant();
   const trust: ObservationTrust =
     input.trust ?? (grant || agentUserId ? "keyed" : "asserted");
   const principal: ObservationPrincipal = {
@@ -590,7 +597,9 @@ export async function recordObservation(
  * EXACTLY-ONCE: a keyed fact is fingerprinted on its KEY (`factKey`, top
  * level, as `durable` does), so every copy of one fact (a supersede, another
  * person's copy, a re-post) claims the same fingerprint, whatever its source,
- * sha, workspace or session. An automation fires once per fact: a
+ * sha, workspace or session. An automation fires once per fact AND trust
+ * class: once on an `asserted` copy, and once more when the acting copy
+ * supersedes it (the matcher adds the class to the fingerprint). A
  * workspace-scoped one once per fact in its workspace, a person-bound one once
  * per person (the claim is per automation). A fact with no key falls back to
  * the data hash below. The trigger's `data` leaves out `ingestedAt` (when WE heard
@@ -645,7 +654,8 @@ export const observationTriggerReactor: Reactor = {
       // observation a unique fingerprint and disable the exactly-once claim.
       eventId: payload.eventId ?? null,
       // How far the pod trusts the fact, top level and outside `data` (so it
-      // never changes a fingerprint): a flow may branch on it
+      // never changes the data hash; the matcher adds its class to a fact-key
+      // fingerprint): a flow may branch on it
       // (`{{trigger.payload.trust}}`). An automation still RUNS on an `asserted`
       // fact: it acts under its own grants and governance.
       ...(producer?.trust ? { trust: producer.trust } : {}),
