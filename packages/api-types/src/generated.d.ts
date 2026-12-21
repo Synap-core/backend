@@ -25504,9 +25504,6 @@ export interface AskCost {
  * (2) the `WriteAckState` contract a door stamps on its receipt, and (3) the
  * deterministic id an explicit key derives. The key is NEVER derived from a
  * random id or a timestamp (a retry would mint a new one).
- *
- * NEVER bind a JS Date into a DB predicate on the pod: postgres.js 3.4.8 crashes
- * on it on the pod image; compute a cutoff in-DB (`now() - interval`).
  */
 /**
  * The client-vs-server truth of a write, stamped on every single-write door's
