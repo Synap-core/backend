@@ -47,38 +47,14 @@ vi.mock("../middleware/audit-log.js", async () => {
   return { auditLogMiddleware: t.middleware(({ next }) => next()) };
 });
 
-import {
-  getTableConfig,
-  type PgTable,
-  PgTable as PgTableClass,
-} from "drizzle-orm/pg-core";
-import { is } from "drizzle-orm";
 import * as database from "@synap/database";
+import { pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
 import { automationsRouter } from "./automations.js";
 import type { Context } from "../types/context.js";
 
 const PERSON = "11111111-1111-4111-8111-111111111111";
 const PLAYBOOK = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const AUTOMATION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]") ? t : BASIC.test(t) ? t : "text";
-    const def =
-      c.name === "id" && type === "uuid"
-        ? " default gen_random_uuid()"
-        : c.name === "created_at" || c.name === "updated_at"
-          ? " default now()"
-          : "";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 function caller(userId: string) {
   return automationsRouter.createCaller({
     authenticated: true,
@@ -96,15 +72,15 @@ async function automationRow(): Promise<{ status: string; name: string }> {
 }
 
 beforeAll(async () => {
-  for (const table of [
-    database.users,
-    database.automations,
-    database.podMembers,
-    database.playbooks,
-    database.playbookAutomations,
-  ]) {
-    if (is(table, PgTableClass)) await h.client!.exec(ddlFor(table));
-  }
+  await h.client!.exec(
+    pgliteSchemaDdl([
+      database.users,
+      database.automations,
+      database.podMembers,
+      database.playbooks,
+      database.playbookAutomations,
+    ])
+  );
   await h.client!.query(
     `insert into users (id, email, user_type) values ($1, $2, 'human')`,
     [PERSON, `${PERSON}@pod.test`]

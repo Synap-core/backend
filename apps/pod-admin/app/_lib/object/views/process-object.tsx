@@ -866,7 +866,8 @@ function AutomationRow({
 }) {
   const pill = machinePill("automation", automation.status);
   const label = START_ROLES.has(automation.role)
-    ? ruleWhenWords(automation.triggerType, automation.triggerConfig).text
+    ? ruleWhenWords(automation.triggerType, automation.triggerConfig ?? null)
+        .text
     : automation.name;
   return (
     <div className="flex min-h-12 items-center justify-between gap-3 px-3 py-2">
