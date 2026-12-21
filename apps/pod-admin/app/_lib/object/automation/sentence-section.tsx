@@ -62,6 +62,7 @@ export function SentenceSection({
   automation,
   editable,
   processNames,
+  startOf = null,
 }: {
   id: string;
   automation: AutomationSentenceSource;
@@ -69,8 +70,15 @@ export function SentenceSection({
   editable: boolean;
   /** The names of the processes its steps start (one read for the page). */
   processNames: ProcessNames;
+  /**
+   * The process whose activator compiled this start: the sentence is read-only
+   * (its WHEN is written on the process) and says where to change it.
+   */
+  startOf?: { id: string; name: string } | null;
 }) {
   const t = useT(CATALOGS);
+  const startHref = startOf ? objectPage("playbook", startOf.id) : null;
+  const canEdit = editable && !startOf;
   const sentence = useMemo(
     () => readAutomationSentence(automation, processNames),
     [automation, processNames]
@@ -92,6 +100,22 @@ export function SentenceSection({
       >
         {t("sentence.label")}
       </h2>
+      {startOf && (
+        <p
+          data-compiled-start=""
+          className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-foreground/75"
+        >
+          <span>{t("sentence.startOf", { process: startOf.name })}</span>
+          {startHref && (
+            <Link
+              href={startHref}
+              className="font-medium text-primary underline-offset-4 hover:underline"
+            >
+              {t("sentence.startOfDoor", { process: startOf.name })}
+            </Link>
+          )}
+        </p>
+      )}
       <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-medium ring-1 ring-inset ring-foreground/[0.08]">
         <Clause word={t("sentence.when")}>
           {open?.kind === "when" && sentence.when.schedule ? (
@@ -106,7 +130,7 @@ export function SentenceSection({
             <Line
               words={sentence.when.words}
               onChange={
-                editable && sentence.when.schedule && open === null
+                canEdit && sentence.when.schedule && open === null
                   ? () => setOpen({ kind: "when" })
                   : undefined
               }
@@ -158,7 +182,7 @@ export function SentenceSection({
                         line={line}
                         onChange={
                           edit &&
-                          editable &&
+                          canEdit &&
                           open === null &&
                           stepIsEditable(edit, sentence)
                             ? () =>

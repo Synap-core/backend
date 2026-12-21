@@ -561,6 +561,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 | Lenses, gravity, sessions                    | `system/synap/lenses`                                      |
 | Four-test, space core, `relation:`           | `system/synap/workspace-design`                            |
 | Index of everything                          | `catalog`                                                  |
+| How facts, waits and wakes work (the chain)  | `system/synap/event-backbone`                              |
 
 ### Firewalls (never)
 
@@ -720,6 +721,73 @@ A link that held is RELEASED with a reason, never deleted: the row keeps who, wh
 ### Before you build
 
 Reuse open work before starting new work: an open session, Wait, rule or question that already covers the need is extended, not twinned (`synap_list_sessions`, `synap_ask`).
+
+---
+
+## The event backbone: one chain, owed facts, pushed reactions
+
+Load: `system/synap/event-backbone`. For ANY agent that waits, reads history, posts to another session, or connects an outside source. (To change the pod's own code, load `system/synap/backbone`: one door per need.)
+
+### 1. One chain
+
+**The event log is the single source of truth for time, events and reactions.** Everything that happens is a fact in the log; every reaction answers a fact; every "when did X happen" is read from it or from a projection derived from it. There is no second clock and no second copy of "when".
+
+```
+write door -> owed fact (same transaction) -> pushed once at commit -> the log
+  -> automations, reactors, projections, change feed -> jobs -> workers -> write doors
+```
+
+### 2. Doors owe their fact
+
+- Every write owes its fact in the SAME transaction (`oweEvent` writes an `event_outbox` row). The write and its fact commit together, or neither does.
+- `dispatchOwed` delivers it exactly once: it claims the row, appends the one log row, fans out to the reactors. The database announces the owed row at commit (NOTIFY), so delivery is pushed, not waited for. The sweeper re-delivers what a crash lost; it is the net, never the primary path.
+- A job's arrival is pushed too: a worker wakes when a job is inserted. A slow idle poll is only the floor.
+- **Do NOT** write and emit as two steps, call a "log it after" helper, or poll to see whether something changed. Use the door; the fact follows. Need a new fact type? It must be in the fact catalog first (`load_skill` `event-catalog`).
+
+### 3. Reactions: what answers a fact
+
+| Layer                | What it is                                                                                                                                                                                                                                                            |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Automations          | The matcher starts an automation when a fact fits its trigger. A webhook automation can filter deliveries: `triggerConfig.webhookEvents` (the sender's event types) and `webhookActions` (per event). Set them: with none, every delivery of the source starts a run. |
+| Reactors             | Code that answers a fact: the merge sweep, holds, Waits, blocker release.                                                                                                                                                                                             |
+| Projections          | Small tables a database trigger keeps from the log, in the same transaction: `repo_state`, `session_activity`, `subject_entered_status`. Derived and rebuildable; never the truth.                                                                                    |
+| Change feed and wake | What a session or agent is told about (a session's news, an answer, a reply). It wakes agents; it is how they hear.                                                                                                                                                   |
+
+**Waiting costs nothing.** `synap_wait_for_answer` on an agent the pod can wake (bridge or waker) returns `status: "will_wake"` at once: end your turn, the answer wakes you. Never loop on `synap_get_session` to see whether an answer came. Only an agent with no wake channel holds the call.
+
+**Messages between sessions** (`synap_post_message` with an `intent`):
+
+- `blocked_on_you` and `handoff` wake the target session.
+- `reply` wakes only when its `cause` is a message the target sent to you (the target is waiting on an answer). A `reply` whose cause is a `done` never wakes.
+- `fyi` and `done` are delivered and never wake anyone.
+- Caps: 3 waking posts per session pair per 10 minutes; 8 wakes per conversation (a chain of `cause` back to its root); 10 fresh wake-worthy posts (no `cause`) per pair per hour. Past a cap the note is posted and nobody is woken, so do not retry.
+- A message is the note, never the state. Blocking is an edge, done is the close.
+
+### 4. Reading the log
+
+- Read events ONLY through `readEvents` (`packages/database/src/events/read-events.ts`), and always with a time bound (`since`; `until` optional). An unbounded read plans every chunk: it was the cause of the slow log.
+- `EVENTS_EPOCH` (all history) only on a line carrying a `read-guard:` comment with the reason. The tripwire refuses it otherwise.
+- "When did X enter status Y?" is a projection question: read `subject_entered_status`, never scan transition events.
+- Never name the `events` table in a new reader. The files that still do are an allowlist that may only shrink.
+
+### 5. Sources and trust
+
+- **The words.** A provider is who sends (github, vercel, stripe, n8n...). A connection is one authorized instance of a provider. An intake is one way data comes in; its intake type says what kind (event, contact, mail, message, booking, transcript). The verifier checks the sender; the mapper turns a delivery into a fact. Never call any of these just "type".
+- **A delivery is not yet a fact.** Token-URL sources (Mailgun, cal.com, Fireflies) write typed facts through the write doors. The generic inbound webhook door (`POST /api/webhooks/inbound/:subscriptionId`) does NOT put a fact on the event log: it keeps and retries each delivery in its own outbox and fans a raw `external_webhook.received.completed` out to automations, with no event-log row. Do not look for it in the log, and do not assume a reactor sees it.
+- **The provider is fixed at creation.** Never infer a provider from headers, a user agent or the payload.
+- **Every fact carries trust**, stamped by the pod, never chosen by the producer: `system` (the pod's own fact), `keyed` (a request grant, or an acting agent: every key-door write), `asserted` (neither: for example an automation's `record_observation` step).
+- **A higher-trust copy supersedes a weaker one** for the same fact key; a copy from another person is kept as corroboration. So never rely on "first copy wins", and keep fact keys the same across producers.
+- Never run branch code with a pod key.
+
+**Coming (in progress, not on main yet; do not state it as current):** an `asserted` fact will file one "accept it?" proposal instead of completing a session, releasing a blocker or waking a hold; approving it records the fact as verified and the normal flow runs once (backend PR #2288). After that: provider and binding on both inbound stores, secrets in the vault, each source as its own governed agent. The proposal "One provider model: sources, capabilities and actions" (awaiting a decision) would give one provider contract and one inbound path: receive, verify, map, write door, fact; until it is decided, treat it as a plan. The read door's last readers and the "caches cleared on change" step are also still in progress.
+
+### 6. Read more (pod documents, by title)
+
+- "Backbone state: the event chain, sources and reactions" (the diagram and where each piece stands).
+- "Brief: connected sources trust model" and the decision "Connected sources: one trust model, plan B with A first".
+- "One provider model: sources, capabilities and actions (proposal)".
+- "Pollers vs push: inventory and plan".
+- "Events read door: moving the last 51 readers" and "Events read door B2: entered-status projection (options)".
 
 ---
 
@@ -2673,7 +2741,7 @@ Note: all hub-protocol writes are governance-gated server-side — a start may c
 
 **When the person answers in your chat, not the room.** A reply typed to you does not reach the room, so the question stays open on Relay until you say so. Call `synap_relay_answer { sessionId, messageId | slotLabel, disposition: 'answered', quote, relaySurface }` with `quote` = their words VERBATIM — copy, never paraphrase, never summarise, never answer for them or infer a yes from silence. `messageId` is the room question (the `Q-` id you showed is its first 8 characters), `slotLabel` the slot it was about: name either, or both (both must agree). `relaySurface` names where it was said (`claude-code`). A routine answer is recorded at once and unblocks you. A commitment (a plan or deploy gate, a human-only status move, an approval card, a grade, a hand-over of a secret, connection or file, or an ask you marked `stakes: 'commitment'` — mark deploy, spend, publish and delete) is recorded as "awaiting your tap" and stays blocked until the person confirms on Relay: say so, and keep waiting with `wait_for_answer`. When your work has overtaken a question (you found the answer, the plan changed), withdraw it: `disposition: 'withdrawn'` with a `note` saying why. Before `synap_complete_session`, every question you asked is answered or withdrawn — or close with `questionDispositions`: `withdrawn` with a `note`, or `keep_as_owed` when the person still owes you the answer after the session.
 
-**Messaging another session's agent.** When you wait on another of your sessions, or hand it work, tell its agent: `synap_post_message` with `toSessionId` + `intent` (no `channelId`). `blocked_on_you` = you cannot go on until it acts; `handoff` = you pass it work; `done` = what it waited on is finished; `fyi` (default) = good to know; `reply` (the default with `cause`) = your answer to a message that asked you. The pod records your session as the sender (the one this conversation started, or `fromSessionId`, which must be yours) and lands the message in that session's room, its change feed and its inbox. It never notifies the person and never starts a pod agent. Only `blocked_on_you` and `handoff` may wake its agent, and a `reply` wakes the session that asked you: when you reply to a message that woke you, pass its id as `cause` (a reply chain wakes once), and at most 3 messages per session pair wake in 10 minutes; the reply's `note` says when yours was delivered without waking. A message is the note, never the state: also add the `blocked_by` edge, close your session, or delegate the slot, and point at it with `refs`.
+**Messaging another session's agent.** When you wait on another of your sessions, or hand it work, tell its agent: `synap_post_message` with `toSessionId` + `intent` (no `channelId`). `blocked_on_you` = you cannot go on until it acts; `handoff` = you pass it work; `done` = what it waited on is finished; `fyi` (default) = good to know; `reply` (the default with `cause`) = your answer to a message that asked you. The pod records your session as the sender (the one this conversation started, or `fromSessionId`, which must be yours) and lands the message in that session's room, its change feed and its inbox. It never notifies the person and never starts a pod agent. `blocked_on_you` and `handoff` may wake its agent, and so does a reply whose `cause` is a message that session sent you: when you reply to a message, pass its id as `cause`, so two agents can hold a conversation. `fyi` and `done` never wake, even with a `cause`, and a reply to a `done` never wakes (`done` closes the conversation). Three caps hold a loop: 3 wakes per session pair per 10 minutes, 8 per conversation (every message that cites a cause shares the root of the first one, however old the cause), and 10 fresh messages (no `cause`) per pair per hour. Past a cap the message is delivered without waking, and the reply's `note` says which cap held. A message is the note, never the state: also add the `blocked_by` edge, close your session, or delegate the slot, and point at it with `refs`.
 
 **Letting go of a wait.** `synap_update_session` `removeBlockedBy*Ids` with `removeBlockedByReason` (at most 500 characters: why it stops holding). The link is released, never deleted, and keeps the reason. `synap_get_relations` with `includeReleased: true` lists the links let go (state, reason, who); the session timeline shows each release.
 
@@ -2685,7 +2753,7 @@ Note: all hub-protocol writes are governance-gated server-side — a start may c
 - `confirm` — yes/no: `prompt` is the question; `yes` / `no` may each carry a one-line `description` of what that answer does, and ONE may be `recommended`. `choose` — 1–8 `options` (`label`, optional `value` and a one-line `description` of the consequence, at most ONE `recommended`; the person can always answer in their own words instead; `allowOther: false` closes that, only for a choice code reads as a value). `form` — a small flat form (never a secret field). `act` — something to DO: an http(s) `url` and up to 7 `steps`. `provide` — a `connection`, `file` or `secret` handed over through the vault (you receive a reference, never the secret in the answer). A secret you asked for comes with a read for you alone, for 60 minutes: redeem the `vault://` ref (`POST /vault/redeem`). If the receipt says no agent can read it, ask for access through `POST /vault/request`.
 - **Which mode.** A DECISION is `confirm` (one yes/no) or `choose` — never `act`. When you have a view, mark exactly ONE answer `recommended` (a choose option, or a confirm's `yes` / `no`): the person's pick vs your recommendation is recorded, and every answered `confirm`/`choose` files a `decision` entity automatically. Recall past decisions first (`synap_ask`) so your recommendation follows the user's past choices. Use `act` ONLY for a physical/world task with `steps` (they answer "I did this"). Always add an `ask`: a human-owned slot with only `blockedReason` + `why` shows a bare "I did this" button. Example: `ask: {"mode":"choose","options":[{"label":"Ship now","recommended":true,"description":"Publishes today"},{"label":"Wait a week"}]}`, or `ask: {"mode":"confirm","prompt":"Publish the post today?","yes":{"description":"Goes live at 9:00","recommended":true},"no":{"description":"Stays a draft"}}`.
 - **How it comes back.** `act` is resolved by "I did this" (attest): the slot is done and you are woken. Every other mode goes through the answer door: the slot comes back to you with `answer.text` (a readable summary) and `answer.value`, the typed pick (`confirm` → `confirmed`, `chip` → the option, `form` → `values`, `provide` → `ref`, `text`, `declined` → the person REFUSED, with an optional `reason`). Act on `answer.value`, not the prose. A refusal grants nothing and keeps the blocker: never ask the same again (it is refused `ask_refused`); re-plan, ask something new, `retireOutput` the slot, or close `failed`. A plain reply in the room answers a typed slot only when the ask takes text (`choose` with `allowOther`); otherwise it answers your question and the slot stays owed.
-- **Then call `wait_for_answer`** with the `sessionId` (when your tools list it; an in-app agent has no such tool, the answer wakes it). `status: 'will_wake'` (at once): a push will wake you, so END your turn. Otherwise it returns when the person answers (`status: 'answered'`, `answers[]` with `text` and the typed `value`) or at `timeoutSeconds` (Codex: 55 or less) with `status: 'timeout'`: call again with `since = nextSince`. If you stop, the answer stays on the slot.
+- **Then call `wait_for_answer`** with the `sessionId` (when your tools list it; an in-app agent has no such tool, the answer wakes it). `status: 'will_wake'` (at once): a push will wake you, so END your turn. Otherwise it returns when the person answers (`status: 'answered'`, `answers[]` with `text` and the typed `value`) or at `timeoutSeconds` (Codex: 55 or less) with `status: 'timeout'`: call again with `since = nextSince`. If you stop, the answer stays on the slot. Never poll for an answer; why a push wakes you, and the caps on messages between sessions: `system/synap/event-backbone`.
 - **Changing it.** Send a new `ask` to re-ask; `ask: null` clears it (an ask on a slot you own is dropped). An answer given against the old one is refused `ask_changed:` (409) and the person is shown the current ask; `ask_invalid:` means the answer did not fit it. Re-blocking a slot clears its previous answer.
 - **"Ask about it".** The person can open a thread about a slot in the session room; you get a turn with the slot, its `why` and ask in context (marked CHANGED if the ask moved since they opened it). Explain what you need and what each answer leads to, fix the ask if it was wrong, and never answer for them — their follow-ups in that thread never hand the slot back.
 
@@ -2712,6 +2780,8 @@ Every automation has:
 | `cron`    | `{ expression, timezone? }`  | Daily at 9am: `"0 9 * * *"`          |
 | `webhook` | `{ webhookSubscriptionId }`  | External service sends data          |
 | `manual`  | `{}`                         | User-triggered from UI               |
+
+A `webhook` trigger also takes `webhookEvents` (the sender's event types) and `webhookActions` (per event); set them, or every delivery of the source starts a run. How facts reach reactions, and why not to poll: `system/synap/event-backbone`.
 
 ### Event Patterns
 

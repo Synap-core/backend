@@ -6,6 +6,15 @@
  * key from the caller's metadata — a forged stamp would hand the row to any
  * package that names it.
  */
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./hub-protocol/agent-belongs-to.js", () => ({

@@ -663,6 +663,63 @@ async function runPrFacts(payload, token) {
   };
 }
 
+/** A tripwire red whose reason says the run ran out of time: noise, not a fix to route. */
+const TIMEOUT_RE = /timed out|timeout/i;
+/** Steps kept (the contract's max) and the longest tail (the contract allows 4096). */
+const EARLY_STEPS = 5;
+const EARLY_TAIL = 600;
+
+/**
+ * The `ci.finished` observation for a RED Early tripwires verdict of a draft
+ * (draft-tests.yml), or null when nothing is posted: the verdict is not red,
+ * the PR body names no `Pod session:`, or every red is a timeout. `payload`
+ * is the pull_request event's (the body comes from it: no GitHub token),
+ * `input` the JSON `draft-tests.mjs report --post-out` wrote. Pure.
+ */
+export function earlyObservation(payload, input, { runUrl } = {}) {
+  const pr = payload?.pull_request;
+  const repo = payload?.repository?.full_name;
+  const sha = pr?.head?.sha;
+  if (!pr || !repo || !sha || input?.verdict !== "red") return null;
+  const sessionId = podSessionFromBody(pr.body);
+  if (!sessionId) return null;
+  const files = (Array.isArray(input.files) ? input.files : []).filter(
+    (f) => f?.file && !TIMEOUT_RE.test(String(f.reason ?? ""))
+  );
+  if (!files.length) return null;
+  const steps = files.slice(0, EARLY_STEPS).map((f) => {
+    const reason = cleanLine(f.reason ?? "").trim();
+    const tail =
+      `${f.kind}${reason ? `: ${reason}` : ""}.${f.hint ? ` Fix: ${f.hint}` : ""}`.slice(
+        0,
+        EARLY_TAIL
+      );
+    return {
+      job: "Early tripwires",
+      step: cleanName(f.file),
+      tail,
+    };
+  });
+  return {
+    type: "ci.finished",
+    subjectId: `${repo}@${sha}`,
+    subjectType: "ci_run",
+    data: compact({
+      status: "failure",
+      draft: true,
+      workflow: "Draft tests",
+      pr: pr.number,
+      sha,
+      repo,
+      url: runUrl,
+      branch: pr.head?.ref,
+      sessionId,
+      source: SOURCE,
+      failure: { steps },
+    }),
+  };
+}
+
 /** POST one observation; returns the error text, or null when it was recorded. */
 export async function postObservation(podUrl, key, observation) {
   const res = await fetch(
@@ -698,6 +755,54 @@ export async function postObservation(podUrl, key, observation) {
 const KEY_REFUSAL_RE = /grant does not allow|^HTTP 40[13]\b/i;
 export function isKeyRefusal(error) {
   return typeof error === "string" && KEY_REFUSAL_RE.test(error);
+}
+
+/** `early --input=FILE`: post a red Early tripwires verdict; nothing otherwise. */
+async function earlyMain(args) {
+  const podUrl = process.env.SYNAP_POD_URL;
+  const key = process.env.SYNAP_OBS_KEY;
+  if (!podUrl || !key) {
+    console.log("No pod configured. Nothing posted.");
+    return;
+  }
+  const inputPath = args.find((a) => a.startsWith("--input="))?.slice(8);
+  let input = null;
+  try {
+    input = JSON.parse(readFileSync(inputPath ?? "", "utf8"));
+  } catch {
+    console.log("No Early tripwires verdict file. Nothing posted.");
+    return;
+  }
+  const payload = JSON.parse(
+    readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")
+  );
+  const {
+    GITHUB_SERVER_URL: server,
+    GITHUB_REPOSITORY: repo,
+    GITHUB_RUN_ID: run,
+  } = process.env;
+  const obs = earlyObservation(payload, input, {
+    runUrl:
+      server && repo && run
+        ? `${server}/${repo}/actions/runs/${run}`
+        : undefined,
+  });
+  if (!obs) {
+    console.log(
+      "Nothing to post (not red, no Pod session line in the PR body, or only timeouts)."
+    );
+    return;
+  }
+  const error = await postObservation(podUrl, key, obs);
+  if (error) {
+    console.warn(
+      `::warning::the pod did not record the early verdict: ${error}`
+    );
+    return;
+  }
+  console.log(
+    `Recorded the early verdict for ${obs.subjectId} (session ${obs.data.sessionId}).`
+  );
 }
 
 async function main() {
@@ -751,7 +856,8 @@ async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  main().catch((err) => {
+  const [cmd, ...cmdArgs] = process.argv.slice(2);
+  (cmd === "early" ? earlyMain(cmdArgs) : main()).catch((err) => {
     console.error(
       `::error::${err instanceof Error ? err.message : String(err)}`
     );

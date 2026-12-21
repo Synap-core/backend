@@ -134,6 +134,9 @@ export * from "./draft-words.js";
 /** Which words of a search name a kind or a view type, and the words left (`./kind-words.ts`). */
 export * from "./kind-words.js";
 
+/** THE search grammar: scopes, signs, phrases, filters, negation and kind words of a typed query (`./search-grammar.ts`). */
+export * from "./search-grammar.js";
+
 /**
  * Words a sentence-cased token must still spell the way people write them —
  * the casing of a NAME (a product, a format), not of a sentence. Deliberately

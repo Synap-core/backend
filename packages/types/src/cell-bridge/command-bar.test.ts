@@ -14,8 +14,15 @@ import {
   COMMAND_BAR_PAGES_MAX,
   COMMAND_BAR_QUERY_MAX,
   COMMAND_BAR_SLOT,
+  COMMAND_BAR_DICTATED_MAX,
+  FRAME_COMMAND_BAR_DICTATE_TYPE,
+  FRAME_COMMAND_BAR_DICTATED_TYPE,
+  FRAME_COMMAND_BAR_MESSAGE_TYPES,
   FRAME_COMMAND_BAR_DISMISS_TYPE,
   FRAME_COMMAND_BAR_TYPE,
+  commandBarDictatedMessage,
+  parseCommandBarDictate,
+  parseCommandBarDictated,
   FRAME_OPEN_KINDS,
   askAnswerAnswer,
   commandBarMessage,
@@ -127,6 +134,112 @@ describe("the command bar's messages", () => {
     }
   });
 
+  describe("dictation (frame contract 52)", () => {
+    const page = { workspaceId: "w-1", projectId: null, anchor: null };
+
+    it("the types are in the contract's list", () => {
+      expect(FRAME_COMMAND_BAR_MESSAGE_TYPES).toContain(
+        "synap:command-bar:dictate"
+      );
+      expect(FRAME_COMMAND_BAR_MESSAGE_TYPES).toContain(
+        "synap:command-bar:dictated"
+      );
+    });
+
+    it("a show carries the capability flag; absent stays absent; a hide carries none", () => {
+      expect(commandBarMessage(true, page, "", [], "available").dictation).toBe(
+        "available"
+      );
+      expect(
+        parseCommandBarMessage(
+          commandBarMessage(true, page, "", [], "unavailable")
+        )?.dictation
+      ).toBe("unavailable");
+      expect(commandBarMessage(true, page)).not.toHaveProperty("dictation");
+      expect(
+        commandBarMessage(false, page, "", [], "available")
+      ).not.toHaveProperty("dictation");
+      expect(
+        parseCommandBarMessage({
+          type: FRAME_COMMAND_BAR_TYPE,
+          open: true,
+          context: page,
+          dictation: "maybe",
+        })
+      ).toBeNull();
+    });
+
+    it("the host parses a dictate request: a known action, nothing else", () => {
+      for (const action of ["start", "stop", "cancel"]) {
+        expect(
+          parseCommandBarDictate({
+            type: FRAME_COMMAND_BAR_DICTATE_TYPE,
+            action,
+          })
+        ).toEqual({ type: FRAME_COMMAND_BAR_DICTATE_TYPE, action });
+      }
+      for (const other of [
+        null,
+        "synap:command-bar:dictate",
+        [],
+        { type: FRAME_COMMAND_BAR_DICTATE_TYPE },
+        { type: FRAME_COMMAND_BAR_DICTATE_TYPE, action: "record" },
+        { type: FRAME_COMMAND_BAR_DISMISS_TYPE, action: "start" },
+      ]) {
+        expect(parseCommandBarDictate(other)).toBeNull();
+      }
+    });
+
+    it("the frame parses a dictated state; text only with idle, reason only with error", () => {
+      expect(
+        parseCommandBarDictated(
+          commandBarDictatedMessage("idle", { text: "hi" })
+        )
+      ).toEqual({
+        type: FRAME_COMMAND_BAR_DICTATED_TYPE,
+        state: "idle",
+        text: "hi",
+      });
+      expect(
+        parseCommandBarDictated(
+          commandBarDictatedMessage("error", { reason: "denied" })
+        )
+      ).toEqual({
+        type: FRAME_COMMAND_BAR_DICTATED_TYPE,
+        state: "error",
+        reason: "denied",
+      });
+      expect(commandBarDictatedMessage("listening", { text: "x" })).toEqual({
+        type: FRAME_COMMAND_BAR_DICTATED_TYPE,
+        state: "listening",
+      });
+      expect(
+        commandBarDictatedMessage("idle", {
+          text: "x".repeat(COMMAND_BAR_DICTATED_MAX + 5),
+        }).text
+      ).toHaveLength(COMMAND_BAR_DICTATED_MAX);
+      const t = FRAME_COMMAND_BAR_DICTATED_TYPE;
+      for (const other of [
+        null,
+        [],
+        { type: t },
+        { type: t, state: "recording" },
+        {
+          type: t,
+          state: "idle",
+          text: "x".repeat(COMMAND_BAR_DICTATED_MAX + 1),
+        },
+        { type: t, state: "idle", text: "" },
+        { type: t, state: "idle", text: 4 },
+        { type: t, state: "listening", text: "hi" },
+        { type: t, state: "error", reason: "nope" },
+        { type: t, state: "idle", reason: "failed" },
+      ]) {
+        expect(parseCommandBarDictated(other)).toBeNull();
+      }
+    });
+  });
+
   describe("the host's pages (frame contract 41)", () => {
     const page = { workspaceId: "w-1", projectId: null, anchor: null };
     const members = {
@@ -148,6 +261,7 @@ describe("the command bar's messages", () => {
         "context",
         "query",
         "pages",
+        "dictation",
       ]);
       expect(COMMAND_BAR_PAGE_FIELDS).toEqual([
         "id",

@@ -215,14 +215,44 @@ describe("importProposalToComposite (graph proposal — the governed unit)", () 
     expect(launch.properties?.folder).toBe("Projects");
   });
 
-  it("keeps a SHORT body in properties.content, not op.content (no document)", () => {
+  it("gives a SHORT file note a body document too (op.content, bodyAsDocument)", () => {
     const idea = operations.find(
       (o) =>
         o.op === "create_entity" && (o as { title?: string }).title === "Idea"
-    ) as { content?: string; properties?: Record<string, unknown> };
-    // short body → no linked document, stays inline as a property
-    expect(idea.content).toBeUndefined();
-    expect(idea.properties?.content).toContain("Loose idea");
+    ) as {
+      content?: string;
+      bodyAsDocument?: boolean;
+      properties?: Record<string, unknown>;
+    };
+    // a file's note is always a document, whatever its length (6 Dec 2026
+    // plan decision 6): pod admin reads the body only from the document
+    expect(idea.content).toContain("Loose idea");
+    expect(idea.bodyAsDocument).toBe(true);
+    expect(idea.properties?.content).toBeUndefined();
+  });
+
+  it("keeps a SHORT row (no source file: a table or export row) in properties.content", () => {
+    const row: ImportItem[] = [
+      {
+        title: "Row",
+        path: [],
+        metadata: {},
+        body: "Short row text",
+        links: [],
+        labels: [],
+      },
+    ];
+    const { operations: ops } = importProposalToComposite(
+      buildImportProposal(row)
+    );
+    const op = ops.find((o) => o.op === "create_entity") as {
+      content?: string;
+      bodyAsDocument?: boolean;
+      properties?: Record<string, unknown>;
+    };
+    expect(op.content).toBeUndefined();
+    expect(op.bodyAsDocument).toBeUndefined();
+    expect(op.properties?.content).toBe("Short row text");
   });
 
   it("emits relation ops referencing tempIds, drops unresolved", () => {

@@ -15,8 +15,8 @@ export const en = {
   "filter.source": "Source",
   "filter.kind": "Kind",
   failed: "The pod couldn't read its catalog.",
-  "noSource.body": "No catalog source is on, so there is nothing to browse.",
-  "noSource.link": "See the sources",
+  "noSource.body": "No catalog is on, so there is nothing to browse.",
+  "noSource.link": "See the catalogs",
   "empty.filtered": "Nothing in the catalog matches this filter.",
   "empty.catalog": "The catalog is empty.",
   showing: "Showing {shown} of {total}. Narrow the search to see the rest.",
@@ -36,9 +36,8 @@ export const fr: Catalog<typeof en> = {
   "filter.source": "Source",
   "filter.kind": "Type",
   failed: "Le pod n’a pas pu lire son catalogue.",
-  "noSource.body":
-    "Aucune source de catalogue n’est active : il n’y a rien à parcourir.",
-  "noSource.link": "Voir les sources",
+  "noSource.body": "Aucun catalogue n’est actif : il n’y a rien à parcourir.",
+  "noSource.link": "Voir les catalogues",
   "empty.filtered": "Rien dans le catalogue ne correspond à ce filtre.",
   "empty.catalog": "Le catalogue est vide.",
   showing:

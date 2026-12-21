@@ -129,6 +129,8 @@ export interface ProcessAutomation {
   role: ProcessAutomationRole;
   /** event | cron | webhook | manual. */
   triggerType: string;
+  /** The trigger's settings (the cron expression, the event pattern): what the sentence "when" is said from. Optional: a reader built before it (sample data, an older pod) leaves it out. */
+  triggerConfig?: Record<string, unknown> | null;
   /** draft | active | paused | archived | error. */
   status: string;
   sortOrder: number | null;

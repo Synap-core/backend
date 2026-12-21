@@ -27,6 +27,7 @@ import {
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../../lib/trpc";
+import { FrameProjectProvider } from "../../../../_lib/lens/frame-project";
 import { ObjectHeader } from "../../../../_lib/object/object-header";
 import { WORK_MAP_CATALOGS } from "../../../../_lib/work-map/copy";
 import { WorkMap } from "../../../../_lib/work-map/work-map";
@@ -84,13 +85,15 @@ function ProjectGoalsInner() {
           { label: goals },
         ]}
       />
-      <WorkMap
-        scope={{
-          projectId: project.id,
-          workspaceId: project.workspaceId ?? null,
-          name: project.name,
-        }}
-      />
+      <FrameProjectProvider projectId={project.id}>
+        <WorkMap
+          scope={{
+            projectId: project.id,
+            workspaceId: project.workspaceId ?? null,
+            name: project.name,
+          }}
+        />
+      </FrameProjectProvider>
     </PageShell>
   );
 }

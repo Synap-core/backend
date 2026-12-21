@@ -15,7 +15,10 @@
  * same known-red baseline (scripts/test-ratchet-baseline.txt), the same
  * flake retry and the same per-package vitest configs, in ONE shard.
  * Shadow: the verdict goes to the job summary and to file annotations; the
- * job never fails on it, posts no PR comment, and nothing reads it yet.
+ * job never fails on it and posts no PR comment. A RED verdict is also sent
+ * to the pod (pod-observation.mjs `early`, a final continue-on-error step):
+ * the pod routes it to the PR author's session by the PR body's
+ * `Pod session:` line. Green and crashed post nothing.
  *
  * ── TARGETED TESTS (label `run-tests`, sticky) ───────────────────────────────
  * The test files ci-changes.mjs targetedTests() selects (the changed test
@@ -27,8 +30,10 @@
  *   node scripts/ci/draft-tests.mjs tripwires --out=FILE
  *       writes the selection (test-ratchet-shards.mjs planSelection,
  *       version 1) of every tripwire in this checkout, in one shard
- *   node scripts/ci/draft-tests.mjs report --log=FILE --exit=N
- *       the ratchet run's job summary and annotations; always exits 0
+ *   node scripts/ci/draft-tests.mjs report --log=FILE --exit=N [--post-out=FILE]
+ *       the ratchet run's job summary and annotations; always exits 0.
+ *       --post-out: the verdict and failing files with a fix hint, as JSON,
+ *       for `node scripts/pod-observation.mjs early --input=FILE`
  *   node scripts/ci/draft-tests.mjs targeted
  *       env BASE_SHA, HEAD_SHA: `files` (space-separated) and `count` to
  *       GITHUB_OUTPUT; exits 1 when the changed files cannot be read
@@ -146,6 +151,47 @@ export function earlyReport({ log, exit }) {
   return { verdict, kinds, files, summary, annotations };
 }
 
+/**
+ * A one-line "how to fix it" per known red, matched on the file and its
+ * reason (first match wins). The pod posts it to the PR author's session
+ * (pod-observation.mjs `early`), so the author fixes the red while the PR is
+ * still a draft. Pure data.
+ */
+export const EARLY_HINTS = [
+  {
+    match: /pglite-ddl-ratchet/i,
+    hint: "derive the DDL from the schema helper, do not hand-write tables",
+  },
+  {
+    match: /baseline[^\n]*\bsql\b|\bsql\b[^\n]*baseline/i,
+    hint: "guard the baseline SQL edit with to_regclass",
+  },
+];
+
+/** The "Fix:" hint for one failing file (its kind decides the baseline ones), or "". Pure. */
+export function earlyHint({ file, kind, reason }) {
+  if (kind === "fixed" || kind === "stale")
+    return "remove its line from scripts/test-ratchet-baseline.txt";
+  const text = `${file} ${reason ?? ""}`;
+  return EARLY_HINTS.find((h) => h.match.test(text))?.hint ?? "";
+}
+
+/**
+ * What the `early` post step reads (`report --post-out=FILE`): the verdict
+ * and the failing files with their hint. Pure.
+ */
+export function earlyPostPayload(report) {
+  return {
+    verdict: report.verdict,
+    files: report.files.map((f) => ({
+      file: f.file,
+      kind: f.kind,
+      reason: f.reason,
+      hint: earlyHint(f),
+    })),
+  };
+}
+
 const flag = (args, name) =>
   args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
@@ -177,6 +223,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         `::warning title=Early tripwires (draft, shadow)::${escData(`verdict ${r.verdict}${r.kinds.length ? ` (${r.kinds.join(", ")})` : ""}: see the job summary. Shadow stage: this job stays green.`)}`
       );
     console.log(`early tripwires: ${r.verdict}`);
+    const postOut = flag(args, "post-out");
+    if (postOut) {
+      mkdirSync(dirname(resolve(postOut)), { recursive: true });
+      writeFileSync(
+        resolve(postOut),
+        `${JSON.stringify(earlyPostPayload(r), null, 1)}\n`
+      );
+    }
     if (process.env.GITHUB_STEP_SUMMARY)
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, r.summary);
   } else if (cmd === "targeted") {
@@ -199,7 +253,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       appendFileSync(process.env.GITHUB_OUTPUT, `${out.join("\n")}\n`);
   } else {
     console.error(
-      "usage: draft-tests.mjs tripwires --out=FILE | report --log=FILE --exit=N | targeted"
+      "usage: draft-tests.mjs tripwires --out=FILE | report --log=FILE --exit=N [--post-out=FILE] | targeted"
     );
     process.exit(2);
   }

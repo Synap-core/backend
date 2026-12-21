@@ -51,6 +51,13 @@ const OPERATIONS_ONLY = [
   "/updates",
 ];
 
+/** Every `<a>` of the markup with this href (a section's row and its first page share one). */
+function links(html: string, href: string): string[] {
+  return (html.match(/<a [^>]*>/g) ?? []).filter((a) =>
+    a.includes(`href="${href}"`)
+  );
+}
+
 /** The `<a>` tags of the markup, by href. */
 function link(html: string, href: string): string | null {
   const anchors = html.match(/<a [^>]*>/g) ?? [];
@@ -126,8 +133,9 @@ describe("the side nav's sections", () => {
       "/engine",
       "/tools",
       "/knowhow",
+      // Display opens on Views; its other pages sit behind its arrow, like
+      // Data's Kinds and Entities (the /data row is listed, not /kinds).
       "/views",
-      "/building-blocks",
       "/members",
       "/agents",
       "/permissions",
@@ -135,6 +143,11 @@ describe("the side nav's sections", () => {
       "/devices",
     ]) {
       expect(link(html, href), href).not.toBeNull();
+    }
+    // Nobody loses a page: opened, Display lists all three for this viewer.
+    const inDisplay = draw("member", "/building-blocks/cells", "off");
+    for (const href of ["/views", "/pages", "/building-blocks"]) {
+      expect(links(inDisplay, href).length, href).toBeGreaterThan(0);
     }
     for (const href of [...OPERATIONS_ONLY, "/my-connections", "/my-devices"]) {
       expect(link(html, href), href).toBeNull();
@@ -197,12 +210,16 @@ describe("the side nav's sections", () => {
   });
 
   it("marks Views on its page, and Building blocks on a part's page (never both)", () => {
+    // Display's row and its Views page share /views: the page is the one
+    // marked, the row only bold (it is the section you are in).
+    const current = (html: string, href: string) =>
+      links(html, href).filter((a) => a.includes('aria-current="page"'));
     const views = draw("admin", "/views");
-    expect(link(views, "/views")).toContain('aria-current="page"');
-    expect(link(views, "/building-blocks")).not.toContain("aria-current");
+    expect(current(views, "/views")).toHaveLength(1);
+    expect(current(views, "/building-blocks")).toHaveLength(0);
     const blocks = draw("admin", "/building-blocks/cells");
-    expect(link(blocks, "/building-blocks")).toContain('aria-current="page"');
-    expect(link(blocks, "/views")).not.toContain("aria-current");
+    expect(current(blocks, "/building-blocks")).toHaveLength(1);
+    expect(current(blocks, "/views")).toHaveLength(0);
   });
 
   it("lights Requests on History, the past one step behind the present", () => {
