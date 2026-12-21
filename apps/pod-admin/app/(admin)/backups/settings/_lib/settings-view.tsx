@@ -122,7 +122,7 @@ export function BackupSettingsView({
           className="h-40 rounded-lg bg-foreground/5 shimmer-pulse"
         />
       ) : state.kind === "failed" ? (
-        <ReadFailed
+        <UnreadSettings
           reasonCode={state.reasonCode}
           onRetry={handlers.onRetryRead}
         />
@@ -133,7 +133,7 @@ export function BackupSettingsView({
   );
 }
 
-function ReadFailed({
+function UnreadSettings({
   reasonCode,
   onRetry,
 }: {
