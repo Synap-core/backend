@@ -866,6 +866,9 @@ export async function deepStructureImportItems(
             profileSlug: "note",
             title: items[i].title || "Imported note",
             content: items[i].body, // → versioned document on materialize
+            // A file's note always gets its body document, whatever its
+            // length (a drawn-out record keeps the length rule, below).
+            ...(items[i].body?.trim() ? { bodyAsDocument: true } : {}),
             ...(Object.keys(srcProperties).length > 0
               ? { properties: srcProperties }
               : {}),
