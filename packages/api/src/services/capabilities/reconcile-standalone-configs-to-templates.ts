@@ -201,7 +201,8 @@ export interface KindAdapter {
   heldFields?(
     row: Record<string, unknown>,
     live: Record<string, unknown>,
-    desired: Record<string, unknown>
+    desired: Record<string, unknown>,
+    entry: CatalogCacheRowFull
   ): readonly string[];
   /** Find the row's element within a fetched package definition (by name).
    *  `entry` is the catalog row it was read from (its source and vendor). */
@@ -463,6 +464,8 @@ export interface InstalledStandaloneRow {
 export interface ResolvedStandaloneRow extends InstalledStandaloneRow {
   catalogVersion: string | null;
   catalogName: string;
+  /** The catalog row the definition was read from (its source and vendor). */
+  catalogEntry: CatalogCacheRowFull;
   live: Record<string, unknown>;
   desired: Record<string, unknown>;
 }
@@ -547,6 +550,7 @@ export async function resolveInstalledRow(
       ...installed,
       catalogVersion: cacheRow.version ?? null,
       catalogName: cacheRow.name ?? source.packageSlug,
+      catalogEntry: cacheRow,
       live,
       desired,
     },
@@ -689,12 +693,13 @@ export async function reconcileStandaloneConfigsToTemplates(
           report.skipped.push({ ...base, reason: resolution.reason });
           continue;
         }
-        const { live, desired, catalogVersion, catalogName } =
+        const { live, desired, catalogVersion, catalogName, catalogEntry } =
           resolution.resolved;
 
         const { r, held } = holdManualFields(
           threeWayMergeFields(live, source.baseline, desired),
-          adapter.heldFields?.(row, live, desired) ?? adapter.manualFields,
+          adapter.heldFields?.(row, live, desired, catalogEntry) ??
+            adapter.manualFields,
           live,
           source.baseline
         );

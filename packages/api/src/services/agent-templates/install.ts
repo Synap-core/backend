@@ -107,7 +107,7 @@ export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = [
  * The person-only fields the start-up pass MAY apply on its own (decision D3,
  * 9be20282: a same-program update applies by itself, with an Undo; a change of
  * program, path, launch or doors still asks). Only on one of Synap's own
- * templates (`official`), only for a field the person did not edit (the
+ * templates (`official`, and read from Synap's own catalog entry), only for a field the person did not edit (the
  * three-way merge), and only while the program stays the same
  * ({@link agentTemplateHeldFields}). An agent's write of any of them still
  * proposes (`update.ts` reads {@link AGENT_TEMPLATE_PERSON_ONLY_FIELDS}).
@@ -153,11 +153,16 @@ function mcpConfigOf(v: unknown): string | null {
 export function agentTemplateHeldFields(
   row: { official?: unknown },
   live: Record<string, unknown>,
-  desired: Record<string, unknown>
+  desired: Record<string, unknown>,
+  entry: { source: string; vendor: string | null }
 ): readonly string[] {
   const held: readonly string[] = AGENT_TEMPLATE_PERSON_ONLY_FIELDS;
   const program = wakeProgramOf(live.wake);
-  if (row.official !== true || program === null) return held;
+  // Synap's own template, AND the catalog row it is read from is Synap's own
+  // (a row listed by the official source but published by another vendor is
+  // never converged on its own word, #1754).
+  if (row.official !== true || !isOfficialAgentTemplate(entry)) return held;
+  if (program === null) return held;
   if (program !== wakeProgramOf(desired.wake)) return held;
   const free = new Set<string>(["wake"]);
   if (loginProgramOf(live.requires) === loginProgramOf(desired.requires))
