@@ -32,14 +32,11 @@ import {
   and,
   eq,
   desc,
-  drizzleSql,
   isUniqueViolation,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import {
-  type WriteAckState,
-  idempotencyWindowSeconds,
-} from "../../utils/write-door-idempotency.js";
+import { observationValidatedOnThisPod } from "../pod-purpose/pod-purpose.js";
+import { type WriteAckState } from "../../utils/write-door-idempotency.js";
 
 const logger = createLogger({ module: "remember-fact" });
 
@@ -112,11 +109,15 @@ export interface RememberFactResult {
   recallIndex: { factId: string | null; indexed: boolean };
   /**
    * applied = the fact was recorded now (or its governed write proposed);
-   * proposed = queued for review; duplicate-ignored = an idempotent replay of a
-   * prior identical fact — no second entity + no second recall row were written.
+   * proposed = queued for review; duplicate-ignored = never set here (a replay is
+   * answered by the write wrapper).
    */
   ackState: WriteAckState;
 }
+
+/** What a team pod's reply says when a stated fact is filed for review. */
+export const TEAM_POD_REVIEW_MESSAGE =
+  "Filed for review: this is a team pod, so a fact about a member is kept only once a person approves it. Hand over the review link.";
 
 /** Entities need a title; the full text always lives in `uo_observation`. */
 function toTitle(fact: string): string {
@@ -140,79 +141,24 @@ export async function rememberFact(params: {
   userStated?: boolean;
   /** The authoring agent — makes governance treat the write as an AI action. */
   agentUserId?: string;
-  /**
-   * Optional caller-supplied idempotency key. Advisory for facts — the content
-   * dedup below keys on the fact TEXT itself (the fact's identity), so a retry of
-   * the same fact is caught whether or not a key is supplied. Accepted for
-   * contract uniformity with the other write doors.
-   */
+  /** Accepted for contract uniformity; the write wrapper reads the key. */
   idempotencyKey?: string;
 }): Promise<RememberFactResult> {
   const { caller, userId, fact } = params;
 
   const confidence = params.confidence ?? 0.8;
   const category = params.category ?? "preferences";
-  const validated = params.userStated === true;
+  // On a TEAM pod a fact about a member is always reviewed (R4: team-pod
+  // memory is work-relevant only), even one the person stated: the write
+  // goes as an inference, so the policy files it and this reply says so —
+  // never `validated: true` beside a proposal (an AI reads that as "saved").
+  const stated = params.userStated === true;
+  const validated = (await observationValidatedOnThisPod(stated)) === true;
+  const teamPodReview = stated && !validated;
 
-  // 0. ACK INTEGRITY — a retry of the SAME fact must not write a second
-  //    user_observation + a second recall row. The recall row (`knowledge_facts`)
-  //    has no proposal to hash-dedup against, AND `user_observation` carries no
-  //    identity signal (uo_* props), so the entity-layer dedup in `createEntity`
-  //    (which only fires when `extractIdentitySignals` is non-empty) NEVER catches
-  //    a duplicate for THIS profile. This window guard is therefore the ONLY thing
-  //    standing between a client-perceived-failure retry and a duplicate fact.
-  //    Key on the fact TEXT (its identity) within the idempotency window; on a
-  //    hit, return the prior record without re-writing. Best-effort: a lookup
-  //    hiccup degrades to a normal governed write.
-  //
-  //    The prior row's `sourceEntityId` is the discriminator — it distinguishes a
-  //    MATERIALIZED fact (auto-approved → entity exists → non-null) from a still-
-  //    PENDING one (AI-inferred proposal → no entity yet → null):
-  //    - AI-INFERRED (`!validated`): a duplicate of ANY prior of the same text —
-  //      a pending proposal counts, so a retried inference does not queue a SECOND
-  //      proposal.
-  //    - USER-STATED (`validated`, the auto-approve path): a duplicate ONLY of an
-  //      already-MATERIALIZED prior (non-null sourceEntityId). A user-stated fact
-  //      MUST be able to ESCALATE a still-pending AI-inferred row of the same text
-  //      — auto-approving it is the entire point of userStated — so a null-
-  //      sourceEntityId prior must NOT suppress it. But a retry of an ALREADY-
-  //      materialized user-stated fact must still be caught (that is scenario B,
-  //      the common double-write this guard closes).
-  try {
-    const [prior] = await db
-      .select({
-        id: knowledgeFacts.id,
-        sourceEntityId: knowledgeFacts.sourceEntityId,
-      })
-      .from(knowledgeFacts)
-      .where(
-        and(
-          eq(knowledgeFacts.userId, userId),
-          eq(knowledgeFacts.fact, fact),
-          // In-DB cutoff — NOT `gte(createdAt, <jsDate>)`: a bound JS Date
-          // crashes postgres.js 3.4.8 on the pod image, and this lookup is
-          // best-effort so a crash would silently degrade to a duplicate write.
-          drizzleSql`${knowledgeFacts.createdAt} >= now() - (${idempotencyWindowSeconds()}::int * interval '1 second')`
-        )
-      )
-      .orderBy(desc(knowledgeFacts.createdAt))
-      .limit(1);
-    if (prior && (!validated || prior.sourceEntityId != null)) {
-      return {
-        success: true,
-        status: "duplicate-ignored",
-        entityId: prior.sourceEntityId ?? null,
-        message: "Fact already recorded — idempotent replay ignored",
-        validated,
-        category,
-        confidence,
-        recallIndex: { factId: prior.id, indexed: true },
-        ackState: "duplicate-ignored",
-      };
-    }
-  } catch (err) {
-    logger.warn({ err, userId }, "fact dedup lookup failed — writing normally");
-  }
+  // A retry of the same call is held by the write wrapper every MCP tool
+  // passes (`routers/mcp/write-receipt.ts`, write_receipts); this door keeps no
+  // dedup of its own.
 
   // 1. Governed write — the policy rung decides execute vs propose from
   //    `uo_validated`, never from a caller flag or from which door was used.
@@ -231,7 +177,9 @@ export async function rememberFact(params: {
     ...(params.agentUserId ? { agentUserId: params.agentUserId } : {}),
     reasoning: validated
       ? "User stated this directly"
-      : "Observed about the user during this session",
+      : teamPodReview
+        ? "User stated this directly; a team pod reviews every fact about a member"
+        : "Observed about the user during this session",
     aiMetadata: { model: "mcp", reasoning: "MCP tool: synap_remember_fact" },
   });
 
@@ -302,6 +250,16 @@ export async function rememberFact(params: {
 
   // A queued proposal is an ACCEPTED write, not a failure (see `success` doc).
   const success = created.status === "created" || created.status === "proposed";
+  let message: string;
+  if (teamPodReview && created.status === "proposed") {
+    message = TEAM_POD_REVIEW_MESSAGE;
+  } else if (created.message) {
+    message = created.message;
+  } else if (created.status === "proposed") {
+    message = "Fact queued for review";
+  } else {
+    message = success ? "Fact stored successfully" : "Fact was not stored";
+  }
 
   return {
     success,
@@ -313,13 +271,7 @@ export async function rememberFact(params: {
     ...(created.proposalId ? { proposalId: created.proposalId } : {}),
     ...(created.proposalType ? { proposalType: created.proposalType } : {}),
     ...(created.reviewUrl ? { reviewUrl: created.reviewUrl } : {}),
-    message:
-      created.message ??
-      (created.status === "proposed"
-        ? "Fact queued for review"
-        : success
-          ? "Fact stored successfully"
-          : "Fact was not stored"),
+    message,
     validated,
     category,
     confidence,

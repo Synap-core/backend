@@ -115,6 +115,7 @@ import { classifyDegradedReason } from "../services/capture-agent/capture-degrad
 import {
   captureFileMedia,
   IMAGE_FORMAT_NOT_READ,
+  unreadImageKeptSentence,
 } from "../services/capture-agent/capture-file-media.js";
 import { findDegradedCaptureIdentity } from "../services/capture-agent/degraded-capture-identity.js";
 import {
@@ -170,6 +171,7 @@ import {
   fetchWorkspaceRoutingThreshold,
 } from "../services/routing-memory.js";
 import { loadTeamRosterForCapture } from "../services/team-roster-context.js";
+import { getAgentFocusProjectId } from "../services/agent-identity-service.js";
 import {
   AI_KIND,
   BELOW_GATE_CONFIDENCE,
@@ -2191,10 +2193,12 @@ const captureBaseRouter = router({
       };
       // A photo in a format the image model does not read (AVIF, HEIC) and
       // nothing else to structure: the reading step is skipped and the reason
-      // said; the file is kept as the run's source (a file not read keeps its
-      // bytes). Never sent to be refused and reported as an outage.
+      // said. The run tries to keep the file as its source (a file not read
+      // keeps its bytes); whether it did is said from the intake's own
+      // report, never assumed (finding be596c79). Never sent to be refused
+      // and reported as an outage.
       if (fileMedia?.notReadByVision && !input.text?.trim()) {
-        return finishIntake({
+        const unread = await finishIntake({
           ...(await degradedWithIdentity(IMAGE_FORMAT_NOT_READ, {
             cause: "unknown",
             attempts: 0,
@@ -2208,6 +2212,15 @@ const captureBaseRouter = router({
             warnings: [fileMedia.notReadByVision.message],
           },
         });
+        const kept = unreadImageKeptSentence(unread.intake);
+        const said = fileMedia.notReadByVision.message;
+        return {
+          ...unread,
+          extraction: {
+            ...unread.extraction,
+            warnings: [kept ? `${said} ${kept}` : said],
+          },
+        };
       }
       let structureResult: Awaited<ReturnType<typeof client.structure>>;
       // Attempts made: one, plus each retry `onRetry` reports (an auth throw
@@ -3779,13 +3792,22 @@ const captureBaseRouter = router({
       const batchRelatedEntityIds = input.entities
         .map((e) => e.existingEntityId)
         .filter((id): id is string => typeof id === "string" && id.length > 0);
+      // Rung 3.5 (the agent's DECLARED focus, `synap_set_project_focus`), read
+      // exactly as `entities.create` and the capture-graph receipt read it: a
+      // proposed capture already landed there (the pending ladder reads it), an
+      // applied one did not. Agents only; humans declare no focus.
       const projectPlacement = await resolveProjectPlacement(database, {
         userId,
         explicitProjectId: input.projectId,
         sessionId: sessionId ?? null,
+        focusProjectId:
+          !input.projectId && ctx.agentUserId
+            ? await getAgentFocusProjectId(ctx.agentUserId)
+            : null,
         relatedEntityIds: batchRelatedEntityIds,
       });
-      // A rung-1 pin was verified visible at the top of this procedure.
+      // A rung-1 pin was verified visible at the top of this procedure; a
+      // focus when it was set; `linkEntityToProject` checks both again.
       const resolvedProjectId = projectPlacement.projectId;
       // AI advisory: only when NO deterministic project resolved AND the AI's
       // pick clears the confidence floor. Recorded on the capture proposal (a

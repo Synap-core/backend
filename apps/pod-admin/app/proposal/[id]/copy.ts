@@ -20,6 +20,8 @@ export const en = {
   "session.stage": "Moves to the step",
   "session.completes": "Marks done",
   "session.withdraws": "Withdraws",
+  // The agent's own words for a withdrawal (untrusted text, drawn plain).
+  "session.retireReason": "Why",
   "session.outputs": "Outputs",
   "session.criteria": "What counts as done",
   "session.goal": "Files it into the goal",
@@ -270,11 +272,15 @@ export const en = {
     "{n, plural, one {Decide the other change first, or approve all.} other {Decide the # other changes first, or approve all.}}",
   "hunks.unexpressible":
     "One of these changes can only be approved with the rest: approve all, or reject all.",
+  "hunks.allLeftOut":
+    "Every change is left out: reject all to close the request. Approve all would still apply them.",
   // The one line a decided document request shows (design §3.4).
   "decided.approvedByYou": "Approved by you",
   "decided.approvedBy": "Approved by {who}",
   "decided.approvedByRule": "Approved by a standing rule",
   "decided.approvedByYourRule": "Approved by your rule “{rule}”",
+  // Approved with some of its items left out (a board change's shapes).
+  "decided.kept": "Kept {kept} of {of}",
   "decided.undoRule": "Undo rule",
   "decided.editRule": "Edit rule",
   "decided.ruleUndone": "Rule taken back",
@@ -305,7 +311,7 @@ export const en = {
   "record.otherItem": "Another item (not named here)",
   // On the object, a request whose change draws nothing: its rows by name,
   // and its own page, never the verbs over an empty view.
-  "emptyChange.text": "This change can’t be drawn here.",
+  "emptyChange.text": "This change can’t be shown here.",
   "emptyChange.fields": "It changes: {fields}",
   "emptyChange.door": "See the request",
   "live.changed": "What changed",
@@ -362,9 +368,17 @@ export const en = {
   "vault.records": "{n, plural, one {# record} other {# records}}",
   "vault.projectLeftOut": "Its project is left out.",
   "vault.showAll": "Show all {n}",
+  // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.sentBack": "Your answer was sent back. This window closes.",
+  "confirmSheet.close": "You can close this window.",
+  "confirmSheet.changed": "This request changed; review it again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.sentBack":
+    "Votre réponse a été renvoyée. Cette fenêtre se ferme.",
+  "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "deferredWrites.count":
     "{n, plural, one {# écriture} many {# d’écritures} other {# écritures}}",
   "deferredWrites.showAll":
@@ -376,6 +390,7 @@ export const fr: Catalog<typeof en> = {
   "session.stage": "Passe à l’étape",
   "session.completes": "Marque comme fait",
   "session.withdraws": "Retire",
+  "session.retireReason": "Pourquoi",
   "session.outputs": "Livrables",
   "session.criteria": "Ce qui compte comme fini",
   "session.goal": "La classe dans l’objectif",
@@ -617,10 +632,13 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Décidez d’abord l’autre modification, ou approuvez tout.} other {Décidez d’abord les # autres modifications, ou approuvez tout.}}",
   "hunks.unexpressible":
     "L’une de ces modifications ne peut être approuvée qu’avec les autres\u00a0: approuvez tout, ou rejetez tout.",
+  "hunks.allLeftOut":
+    "Toutes les modifications sont laissées de côté\u00a0: rejetez tout pour clore la demande. Tout approuver les appliquerait quand même.",
   "decided.approvedByYou": "Approuvé par vous",
   "decided.approvedBy": "Approuvé par {who}",
   "decided.approvedByRule": "Approuvé par une règle permanente",
   "decided.approvedByYourRule": "Approuvé par votre règle «\u00a0{rule}\u00a0»",
+  "decided.kept": "{kept} sur {of} gardées",
   "decided.undoRule": "Annuler la règle",
   "decided.editRule": "Modifier la règle",
   "decided.ruleUndone": "Règle retirée",

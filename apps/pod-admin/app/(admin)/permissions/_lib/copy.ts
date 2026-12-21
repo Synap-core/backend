@@ -40,9 +40,9 @@ export const en = {
   // The banner: the viewer's own Synap AI has no access yet.
   "banner.title": "Your Synap AI has no access yet",
   "banner.body": "Apps cannot act for you until it is connected.",
-  "banner.connect": "Connect with Standard",
+  "banner.connect": "Connect with Normal",
   "banner.customise": "Customise",
-  "banner.connected": "Synap AI connected with Standard",
+  "banner.connected": "Synap AI connected with Normal",
   "banner.failed": "Couldn’t connect Synap AI",
 
   // Roles.
@@ -62,7 +62,7 @@ export const en = {
   "roles.customEmpty.title": "No custom role yet",
   "roles.customEmpty.body":
     "Start from a built-in role and change what it allows.",
-  "roles.customEmpty.action": "Duplicate Standard",
+  "roles.customEmpty.action": "Duplicate Normal",
   "roles.peopleReadOnly":
     "People’s roles come from their spaces. Change them in People.",
 
@@ -126,9 +126,9 @@ export const fr: Catalog<typeof en> = {
   "banner.title": "Votre Synap AI n’a encore aucun accès",
   "banner.body":
     "Les apps ne peuvent pas agir pour vous tant qu’il n’est pas connecté.",
-  "banner.connect": "Connecter avec Standard",
+  "banner.connect": "Connecter avec Normal",
   "banner.customise": "Personnaliser",
-  "banner.connected": "Synap AI connecté avec Standard",
+  "banner.connected": "Synap AI connecté avec Normal",
   "banner.failed": "Impossible de connecter Synap AI",
 
   "roles.title": "Rôles",
@@ -147,7 +147,7 @@ export const fr: Catalog<typeof en> = {
   "roles.customEmpty.title": "Aucun rôle personnalisé",
   "roles.customEmpty.body":
     "Partez d’un rôle intégré et changez ce qu’il permet.",
-  "roles.customEmpty.action": "Dupliquer Standard",
+  "roles.customEmpty.action": "Dupliquer Normal",
   "roles.peopleReadOnly":
     "Les rôles des personnes viennent de leurs espaces. Modifiez-les dans Personnes.",
 

@@ -29,8 +29,10 @@ import ts from "typescript";
  *     — never a row, never a shorthand of a local.
  *  C. The approval columns (`approvedByUserId`, `approvedDefinitionHash`)
  *     are WRITTEN (an object property of that name) only by the insert door
- *     (`insertAutomation`) and the automations router's person-only update /
- *     activate, and no MCP tool's input schema names them: an agent can
+ *     (`insertAutomation`), the automations router's person-only update /
+ *     activate, and the move door (`services/move-to-space.ts`), which
+ *     re-stamps an approval that held only when the OWNER moves it and no
+ *     agent asks (B-D1); no MCP tool's input schema names them: an agent can
  *     never supply them.
  *
  * WHAT IT DOES NOT SEE (measured): A is by NAME — a row held in a variable
@@ -63,6 +65,8 @@ const OTHER_TABLES_SAME_NAME = new Set<string>([
 const APPROVAL_WRITERS = new Set<string>([
   "database/src/utils/insert-automation.ts",
   "api/src/routers/automations.ts",
+  // The owner's own move carries their approval to the new space (B-D1).
+  "api/src/services/move-to-space.ts",
   // The column definitions themselves.
   "database/src/schema/automations.ts",
 ]);
@@ -86,6 +90,14 @@ const FILES = SCANNED.flatMap((d) => tsFiles(join(PACKAGES, d))).map((f) => ({
   rel: relative(PACKAGES, f),
   src: readFileSync(f, "utf8"),
 }));
+
+/**
+ * Only files that SPELL a hunted name are parsed: each check below matches an
+ * identifier, property name or string literal by its exact text, so a file
+ * whose source never contains that text cannot hold a match. Parsing all
+ * ~2.5k files once per check was this suite's whole cost (CI: ~17 s).
+ */
+const spelling = (re: RegExp) => FILES.filter((f) => re.test(f.src));
 
 /** The last name of an expression: `a.b.automation` → `automation`. */
 function lastName(expr: ts.Expression): string | null {
@@ -234,9 +246,10 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
   });
 
   it("A: no automation row's agent is read outside the resolver", () => {
-    const offenders = FILES.filter((f) => f.rel !== RESOLVER).flatMap((f) =>
-      rawAutomationAgentReads(f.rel, f.src)
-    );
+    // A flagged read is `agentUserId` off a name that contains "automation".
+    const offenders = spelling(/agentUserId/)
+      .filter((f) => f.rel !== RESOLVER && /automation/i.test(f.src))
+      .flatMap((f) => rawAutomationAgentReads(f.rel, f.src));
     expect(
       offenders,
       "Read whose rights judge a run through `resolveAutomationPrincipal` (@synap/database), never `automation.agentUserId`."
@@ -249,9 +262,9 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
     // the executor's own context) are all seen.
     const seen = jobs.filter((f) => /actorAgentUserId:/.test(f.src));
     expect(seen.length).toBeGreaterThanOrEqual(4);
-    const offenders = jobs.flatMap((f) =>
-      unresolvedActorAssignments(f.rel, f.src)
-    );
+    const offenders = jobs
+      .filter((f) => /actorAgentUserId/.test(f.src))
+      .flatMap((f) => unresolvedActorAssignments(f.rel, f.src));
     expect(
       offenders,
       "`actorAgentUserId` is the resolver's `governedAgentUserId`, threaded through `automationContext`; never a row's `agentUserId`."
@@ -260,7 +273,9 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
 
   it("C: only the person-only doors write the approval columns", () => {
     const all = new Set(
-      FILES.flatMap((f) => approvalColumnWrites(f.rel, f.src).map(() => f.rel))
+      spelling(/approvedByUserId|approvedDefinitionHash/).flatMap((f) =>
+        approvalColumnWrites(f.rel, f.src).map(() => f.rel)
+      )
     );
     const stale = [...OTHER_TABLES_SAME_NAME].filter((rel) => !all.has(rel));
     expect(stale, "remove it from OTHER_TABLES_SAME_NAME").toEqual([]);
@@ -270,6 +285,7 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
       new Set([
         "database/src/utils/insert-automation.ts",
         "api/src/routers/automations.ts",
+        "api/src/services/move-to-space.ts",
         "database/src/schema/automations.ts",
       ])
     );

@@ -33,6 +33,7 @@ import {
 import { entitiesRouter as regularEntitiesRouter } from "./entities.js";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { createHubProtocolCallerContext } from "./hub-protocol/utils.js";
+import type { HeldMediaLinksRecord } from "../services/media-copy/held-media-links.js";
 
 export interface CreateGovernedFileEntityParams {
   buffer: Buffer;
@@ -81,6 +82,13 @@ export interface CreateGovernedFileEntityParams {
    * Must equal `workspaceId` (the door membership-checked that one).
    */
   pinWorkspace?: boolean;
+  /**
+   * The links the one media door asked for this file (`hold-external-media`).
+   * Stored on the proposal when the create is proposed, and made by the
+   * `entity/create` executor on approval; the door makes them itself when
+   * the file is created now.
+   */
+  heldMediaLinks?: HeldMediaLinksRecord;
 }
 
 /** {@link CreateGovernedFileEntityParams} minus the bytes. */
@@ -229,6 +237,7 @@ export async function createGovernedFileEntityForStoredDocument(
     ...(homeWorkspaceId ? { homeWorkspaceId } : {}),
     ...(agentUserId ? { agentUserId } : {}),
     ...(params.expectedLabel ? { expectedLabel: params.expectedLabel } : {}),
+    ...(params.heldMediaLinks ? { heldMediaLinks: params.heldMediaLinks } : {}),
     source: "agent",
   })) as {
     status?: string;

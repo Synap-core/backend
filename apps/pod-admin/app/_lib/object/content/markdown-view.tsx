@@ -20,7 +20,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import Link from "next/link";
+import { ObjectPageLink } from "../../beside/beside-door";
 import {
   linkObjectIds,
   parseMarkdown,
@@ -96,13 +96,14 @@ function ContentLink({
     );
   }
   if (target.kind === "internal") {
+    // A room's page opens beside first (`ObjectPageLink`).
     return (
-      <Link
+      <ObjectPageLink
         href={target.href}
         className="break-words rounded-sm bg-foreground/[0.05] px-1 text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         {label}
-      </Link>
+      </ObjectPageLink>
     );
   }
   return <span>{label}</span>;

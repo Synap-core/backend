@@ -1,36 +1,19 @@
 /**
- * Acknowledgment integrity for the single-write MCP doors (C1).
+ * Acknowledgment integrity for the write doors: the shared pieces.
  *
- * THE BUG CLASS THIS CLOSES: a write LANDS on the server, but the CLIENT perceives
- * a failure (a dropped connection, a timeout, a torn response). The agent, seeing
- * "failure", RE-EMITS the same call — and a second row is written. Graph-capture
- * already closed this with a content-hash idempotency key
- * (`pending-capture-dedup.ts` `computeCaptureGraphIdempotencyKey`), and the
- * proposal SSOT hash-dedups identical AGENT proposals. But the single-write doors
- * (`post_message`, `remember_fact`, `create_document`, direct `run_capability`)
- * still duplicated on the AUTO-APPROVED / operator DIRECT-WRITE path — no proposal,
- * so no SSOT dedup — and no door told the caller "this was a replay, here's the
- * prior id" so it could stop retrying.
+ * A retried write is held by the ONE write wrapper (`routers/mcp/write-receipt.ts`,
+ * `routers/hub-protocol/_middleware/guarded-write.ts`,
+ * `services/write-receipts/write-requests.ts`; plan 7684aee5 A): the per-door
+ * lookups (remember_fact, create_document, create_entity, post_message's content
+ * window, the capture text key, `entities.updateMany`) are retired (PR 4).
+ * What stays here: (1) a canonical, order-independent content-hash derivation
+ * (the key stamped on a document or proposal, `computeWriteContentHash`),
+ * (2) the `WriteAckState` contract a door stamps on its receipt, and (3) the
+ * deterministic id an explicit key derives. The key is NEVER derived from a
+ * random id or a timestamp (a retry would mint a new one).
  *
- * This module is the shared half: (1) a canonical, order-independent content-hash
- * derivation — the SAME idiom as `computeCaptureGraphIdempotencyKey`, generalized
- * so every door folds every content field the same way; (2) the `WriteAckState`
- * contract each door stamps on its receipt so the client can tell `applied` from
- * `proposed` from `duplicate-ignored`. The STORAGE/lookup is per-door (each door
- * already has a queryable surface — the message row, the fact row, the document
- * row / proposal, all owner-floored) and lives in the door itself.
- *
- * TWO WRITES CAN'T COLLIDE: `computeWriteContentHash` folds every content-bearing
- * field through the recursive key-sort, so any difference in any field changes the
- * digest → a different key → a separate write. A byte-identical re-submit
- * reproduces the SAME key → the door's lookup returns the prior row instead of
- * writing again. The key is NEVER derived from a random id or a timestamp (a retry
- * would mint a new one → not idempotent) — that is the whole point.
- *
- * BEST-EFFORT: every door wraps its idempotency lookup so a lookup hiccup DEGRADES
- * to a normal write — it must never block a real write. Idempotency is orthogonal
- * to governance: a governed write still proposes; this is about the re-submit, not
- * about the approval.
+ * NEVER bind a JS Date into a DB predicate on the pod: postgres.js 3.4.8 crashes
+ * on it on the pod image; compute a cutoff in-DB (`now() - interval`).
  */
 
 import { createHash } from "crypto";
@@ -45,48 +28,16 @@ import { stableStringify } from "./stable-stringify.js";
  *   - `duplicate-ignored`— an idempotent replay of a prior write; no second row.
  *                          The receipt still carries the prior id (same shape as a
  *                          first write) so the caller lands on the real record.
+ *   - `pending`          — still running when its request's budget ended
+ *                          (`services/write-receipts/write-requests.ts`): NOT a
+ *                          failure and not written yet; its `operationId` reads
+ *                          the answer, and a retry replays it. (Not the
+ *                          `writeReceipt.state: "pending"` of a create/capture
+ *                          receipt, which means proposed: that wire word is read
+ *                          by every client and stays.)
  */
-export type WriteAckState = "applied" | "proposed" | "duplicate-ignored";
-
-/**
- * The window a content-hash replay is honored within. A retry of a "failed" call
- * arrives within seconds; this bounds the lookup to recent writes so a
- * legitimately-repeated write much later (an agent genuinely posting the same line
- * again next week) is NOT collapsed into the old one. An EXPLICIT idempotencyKey
- * is honored the same way — the window is about the CONTENT-derived key, which is
- * the only case where "identical content" might be a real second intent.
- */
-export const WRITE_IDEMPOTENCY_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
-
-/**
- * The Date floor for a windowed idempotency lookup.
- *
- * ⚠ DO NOT bind the returned Date into a DB `WHERE` predicate on the pod:
- * postgres.js 3.4.8 CRASHES on Date bind params on the pod image (the same rule
- * the reapers document — `focus-session-reaper.ts`, `automation-run-reaper.ts`).
- * A crashing dedup lookup degrades (best-effort) to a normal write, which
- * silently DEFEATS idempotency. For the DB-side window predicate use
- * `idempotencyWindowSeconds()` inside a `drizzleSql\`… now() - (N * interval …)\``
- * fragment instead — computed in-DB, no Date param bound. This function is only
- * for non-DB use (tests, in-memory comparisons).
- */
-export function idempotencyWindowStart(
-  windowMs: number = WRITE_IDEMPOTENCY_WINDOW_MS
-): Date {
-  return new Date(Date.now() - windowMs);
-}
-
-/**
- * The window as a whole number of SECONDS, for building an in-DB cutoff without
- * binding a JS Date: `drizzleSql\`${col} >= now() - (${idempotencyWindowSeconds()}::int * interval '1 second')\``.
- * See the warning on `idempotencyWindowStart` for why the Date form must not
- * reach a pod query.
- */
-export function idempotencyWindowSeconds(
-  windowMs: number = WRITE_IDEMPOTENCY_WINDOW_MS
-): number {
-  return Math.max(1, Math.ceil(windowMs / 1000));
-}
+export type WriteAckState =
+  "applied" | "proposed" | "duplicate-ignored" | "pending";
 
 /**
  * Content-hash idempotency key for a single-write door. Deterministic over the

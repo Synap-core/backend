@@ -101,6 +101,7 @@ import {
   playbooks,
   users,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import { createFocusSession } from "../create-session.js";
 import { registerFocusSessionExecutors } from "../../../routers/proposals/executors/focus-session.js";
@@ -133,6 +134,7 @@ describe("createFocusSession — a step that waits is born planned", () => {
   beforeAll(async () => {
     for (const t of [
       lifecycleTransitionOutbox,
+      eventOutbox,
       focusSessions,
       proposals,
       links,

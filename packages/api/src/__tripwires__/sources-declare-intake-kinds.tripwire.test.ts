@@ -38,9 +38,17 @@
  * (`source_configs`: RSS, ICS) are outside the catalog and not checked.
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import {
+  CATALOG,
+  CAPS,
+  catalogAvailable,
+  declaredKinds,
+  walk,
+  type CatalogTool as Tool,
+} from "./_lib/catalog-sources.js";
 
 // Load-time only (as storybook-sync.test.ts): the kind modules import them.
 vi.mock("@synap/storage", () => ({ storage: {} }));
@@ -48,16 +56,15 @@ vi.mock("../services/lifecycle/move-status.js", () => ({
   moveStatus: vi.fn(),
 }));
 
+import {
+  INTAKE_TYPES,
+  INTAKE_TYPE_ALIASES,
+  resolveIntakeType,
+} from "@synap-core/types/capability-intents";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../services/webhooks/inbound-webhook-providers.js";
 import { toolsForProvider } from "../connectors/provider-template.js";
 
 const API_SRC = join(import.meta.dirname, "..");
-// From packages/api/src/__tripwires__ up to the monorepo root (Code/synap).
-const REPO_ROOT = join(import.meta.dirname, "../../../../..");
-const CATALOG = join(
-  REPO_ROOT,
-  "synap-app/packages/workspace-templates/capabilities"
-);
 
 /** Each file that calls the inbound message sink: the catalog tools it lands through, or why it is not a source's door. */
 const MESSAGE_DOORS: Record<
@@ -76,6 +83,8 @@ const MESSAGE_DOORS: Record<
   "services/connectors/messaging-history-import.ts": {
     tools: ["unipile_linkedin"],
   },
+  // The connection sync's channel records (a Gmail thread and its messages).
+  "services/event-sync/land-channel-records.ts": { tools: ["google"] },
   // The sink's own door; its callers are scanned.
   "services/connectors/land-inbound-message.ts": { notADoor: "the-sink" },
   // A verb's answer: records land because someone asked (a tool's action).
@@ -92,42 +101,6 @@ const REGISTERS_KIND = /\b(?:registerSyncKind|registerDeclaredSyncKind)\(\{/;
 
 const SINK_CALL =
   /(?<!function\s)\b(?:landInboundMessage|recordInboundMessage)\(/;
-
-function walk(dir: string): string[] {
-  const out: string[] = [];
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, e.name);
-    if (e.isDirectory()) {
-      if (e.name === "node_modules" || e.name === "dist") continue;
-      out.push(...walk(full));
-    } else if (/\.tsx?$/.test(e.name) && !/\.(test|spec)\.tsx?$/.test(e.name))
-      out.push(full);
-  }
-  return out;
-}
-
-type Tool = {
-  name?: unknown;
-  config?: { transport?: unknown } | null;
-  metadata?: { sync?: { kinds?: Record<string, unknown> } } | null;
-};
-type Cap = { file: string; key: string; definition: { tools?: Tool[] } };
-
-const catalogAvailable = existsSync(CATALOG);
-const CAPS: Cap[] = catalogAvailable
-  ? readdirSync(CATALOG)
-      .filter((f) => f.endsWith(".capability.json"))
-      .sort()
-      .map((f) => {
-        const m = JSON.parse(readFileSync(join(CATALOG, f), "utf8")) as {
-          spec?: { key?: string; tools?: Tool[] };
-        };
-        return { file: f, key: m.spec?.key ?? f, definition: m.spec ?? {} };
-      })
-  : [];
-
-const declaredKinds = (t: Tool): string[] =>
-  Object.keys(t.metadata?.sync?.kinds ?? {});
 
 const toolsNamed = (name: string) =>
   CAPS.flatMap((c) =>
@@ -260,6 +233,23 @@ describe("sources declare their intake kinds", () => {
             `${c.key} tool ${String(t.name)} declares ${declaredKinds(t).join(", ")} but no door of the pod lands its records`
           );
 
+    expect(problems).toEqual([]);
+  });
+
+  it("every declared intake key is an intake type or a listed alias", () => {
+    const problems: string[] = [];
+    let seen = 0;
+    for (const c of CAPS)
+      for (const t of c.definition.tools ?? [])
+        for (const key of declaredKinds(t)) {
+          seen += 1;
+          if (resolveIntakeType(key) === undefined)
+            problems.push(
+              `${c.file} tool ${String(t.name)} declares intake key "${key}", which is not a INTAKE_TYPES member (${INTAKE_TYPES.map((s) => s.key).join(", ")}) or a INTAKE_TYPE_ALIASES key (${Object.keys(INTAKE_TYPE_ALIASES).join(", ")}): use a listed type`
+            );
+        }
+    // Non-vacuity: the scan sees the catalog's declarations.
+    expect(seen).toBeGreaterThanOrEqual(8);
     expect(problems).toEqual([]);
   });
 });

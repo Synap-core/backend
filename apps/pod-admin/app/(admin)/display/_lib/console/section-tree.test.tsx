@@ -1,16 +1,13 @@
 /**
  * An item page's sibling menu (the menu on its section's crumb): each item a
  * door to its own page, keeping the section's filters, the open one marked;
- * capped, then "Show all N" to the gallery; a failed read (or custom cells
- * that failed while the built-ins listed) said with Try again, never an
- * empty menu.
+ * capped, then "Show all N" to the gallery; custom cells that failed while
+ * the built-ins listed said with Try again.
  */
 import { describe, expect, it, vi } from "vitest";
 
 // The menu's entries read no pod data: the section hooks are the menu's own.
-vi.mock("../kind-looks/use-kind-looks", () => ({ useKindLooks: vi.fn() }));
 vi.mock("../../blocks/cells/_lib/use-cells", () => ({ useCells: vi.fn() }));
-vi.mock("../../pages/_lib/use-pages", () => ({ usePages: vi.fn() }));
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
 import { consoleItemHref } from "../display-tabs";
@@ -27,7 +24,6 @@ const items = (n: number): TreeItem[] =>
 
 const WORDS = {
   loading: "Reading",
-  failed: "Couldn't read",
   partial: "Partial",
   showAll: (n: number) => `Show all ${n}`,
 };
@@ -36,7 +32,6 @@ function read(over: Partial<SectionItemsRead> = {}): SectionItemsRead {
   const list = over.items ?? items(3);
   return {
     loading: false,
-    failed: false,
     partial: false,
     retry: () => {},
     total: list.length,
@@ -84,19 +79,6 @@ describe("the sibling menu", () => {
     });
   });
 
-  it("says a failed read, with Try again, never an empty menu", () => {
-    const out = siblingEntries(
-      read({ failed: true, items: [] }),
-      "pages",
-      {},
-      null,
-      WORDS
-    );
-    expect(out).toEqual([
-      { kind: "retry", key: "retry", label: "Couldn't read" },
-    ]);
-  });
-
   it("says custom cells that failed while the built-ins listed", () => {
     const out = siblingEntries(
       read({ partial: true }),
@@ -115,7 +97,7 @@ describe("the sibling menu", () => {
 
   it("says it is reading while the list loads", () => {
     expect(
-      siblingEntries(read({ loading: true }), "kinds", {}, null, WORDS)
+      siblingEntries(read({ loading: true }), "cells", {}, null, WORDS)
     ).toEqual([{ kind: "loading", key: "loading", label: "Reading" }]);
   });
 });

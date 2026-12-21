@@ -44,3 +44,51 @@ describe("checksOf", () => {
     ).toBe("be-file-x");
   });
 });
+
+describe("checksOf: Early tripwires (Draft tests)", () => {
+  const draft = {
+    status: "failure",
+    sha: "bead001",
+    repo: "Synap-core/backend",
+    pr: 9,
+    workflow: "Draft tests",
+    draft: true,
+    failure: {
+      steps: [
+        {
+          job: "Early tripwires",
+          step: "src/a.test.ts",
+          tail: "no-skip: it.skip found. Fix: remove the skip",
+        },
+      ],
+    },
+  };
+
+  it("a draft failure with steps is delivered with file and hint", () => {
+    const c = checksOf(draft);
+    expect(c?.result).toBe("failed");
+    expect(c?.early).toEqual([
+      {
+        file: "src/a.test.ts",
+        hint: "no-skip: it.skip found. Fix: remove the skip",
+      },
+    ]);
+  });
+
+  it("a Draft tests success stays ignored", () => {
+    expect(checksOf({ ...draft, status: "success" })).toBeNull();
+  });
+
+  it("a non-draft Draft tests failure stays ignored", () => {
+    expect(checksOf({ ...draft, draft: false })).toBeNull();
+    expect(checksOf({ ...draft, draft: undefined })).toBeNull();
+  });
+
+  it("a Draft tests failure with no steps stays ignored", () => {
+    expect(checksOf({ ...draft, failure: undefined })).toBeNull();
+  });
+
+  it("a CI run carries no early list", () => {
+    expect(checksOf({ ...base, workflow: "CI" })?.early).toBeNull();
+  });
+});

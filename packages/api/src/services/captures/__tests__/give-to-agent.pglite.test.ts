@@ -258,6 +258,11 @@ describe("captures.giveToAgent", () => {
       seen.add(name);
       await h.client!.exec(ddlFor(t as PgTable));
     }
+    // The column's default (`state = 'active'`): the fixture's DDL emits
+    // none, and every reader of these links reads live rows only (L7a).
+    await h.client!.exec(
+      `alter table links alter column state set default 'active'`
+    );
     expect(seen.size).toBeGreaterThan(50);
     await q(
       `insert into users (id, email, name, user_type, created_via, is_personal_agent) values

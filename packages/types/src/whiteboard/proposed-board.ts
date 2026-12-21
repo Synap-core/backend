@@ -20,6 +20,12 @@
  *   several  a board shows ALL the requests waiting on it at once (founder,
  *            15 Dec 2026): every field names its request (`requestId`), and
  *            the state names the one the host's bar decides.
+ *   left out each shape is an ITEM the reviewer may leave out (slice 2): its
+ *            ref is its path (`proposalItemRefs`), written by the item-pack
+ *            doors (`proposals.rejectItem` / `restoreItem`,
+ *            `data.dispositions[ref]`). A left-out shape is not drawn
+ *            (`proposedBoardState`), and approval applies the others in the
+ *            one write (the `whiteboard/*` executors).
  */
 
 import type {
@@ -27,6 +33,12 @@ import type {
   CellFrameProposedField,
 } from "../cell-bridge/proposed-input.js";
 import { resolveProposalAction } from "../proposals/action.js";
+import {
+  isItemRejected,
+  readItemOutcomes,
+  readItemPackRefs,
+} from "../proposals/item-pack.js";
+import { BoardShapeUpdateSchema, type BoardShapeUpdate } from "./resources.js";
 
 /** The board changes a board draws on itself. */
 export const BOARD_CHANGE_ACTIONS = ["update_shapes", "delete_shapes"] as const;
@@ -81,23 +93,107 @@ function boardPayloadOf(p: BoardRequestFacts): Rec | null {
 const SHAPE_ID = /^shape:.+/;
 
 /** The patch a shape change carries, as its field's `after`. */
-function patchOf(u: Rec): Rec | null {
+function patchOf(u: BoardShapeUpdate): Rec | null {
   const after: Rec = {};
   for (const key of ["x", "y", "w", "h"] as const) {
-    if (typeof u[key] === "number" && Number.isFinite(u[key]))
-      after[key] = u[key];
+    if (u[key] !== undefined) after[key] = u[key];
   }
-  if (isRec(u.props)) after.props = u.props;
+  if (u.props !== undefined) after.props = u.props;
   return Object.keys(after).length > 0 ? after : null;
 }
 
 /**
- * The board change a request asks for, or null: not a whiteboard request,
- * not a change a board draws (a placement), or a payload it cannot read
- * (no board, no shape). A shape id that is not one (`shape:<id>`) is left
- * out, as the executor leaves it out.
+ * The shape ids a change set names MORE THAN ONCE (each listed once, in order
+ * of first repeat). A board change's items are keyed by shape id: two entries
+ * for one shape make "leave this one out" ambiguous (which entry?), and
+ * `boardChangeItemsOf` keeps only the first, so the second would be silently
+ * dropped. The filing door refuses such a change set with these ids.
  */
-export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
+export function duplicateShapeIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const dup = new Set<string>();
+  for (const id of ids) {
+    if (seen.has(id)) dup.add(id);
+    else seen.add(id);
+  }
+  return [...dup];
+}
+
+/**
+ * A board change's shapes, read ONE way for every reader: the approval that
+ * applies them (the `whiteboard/*` executors), the per-item doors that check
+ * a ref (`proposalItemRefs`), the board that draws them (`boardChangeOf`) and
+ * "kept N of M" (`keptOfItems`). So a shape the reviewer can leave out is
+ * exactly a shape approval writes, and the reverse.
+ *
+ *  - a shape is named by its id (`shape:<id>`), and once: a second entry for
+ *    the same shape is dropped (the first is the one the board draws, so the
+ *    one approval applies);
+ *  - a patch that changes nothing (no `x`, `y`, `w`, `h` or `props`) is not
+ *    an item: there is nothing to apply or to leave out;
+ *  - an entry it cannot read (not a shape id, a patch the door's own schema
+ *    refuses, `BoardShapeUpdateSchema`) is counted in `unreadable`, never
+ *    guessed: approval refuses such a payload rather than apply part of it.
+ */
+export type BoardChangeItems =
+  | { action: "update_shapes"; update: BoardShapeUpdate[]; unreadable: number }
+  | { action: "delete_shapes"; remove: string[]; unreadable: number };
+
+export function boardChangeItemsOf(
+  action: "update_shapes",
+  payload: unknown
+): Extract<BoardChangeItems, { action: "update_shapes" }>;
+export function boardChangeItemsOf(
+  action: "delete_shapes",
+  payload: unknown
+): Extract<BoardChangeItems, { action: "delete_shapes" }>;
+export function boardChangeItemsOf(
+  action: BoardChangeAction,
+  payload: unknown
+): BoardChangeItems;
+export function boardChangeItemsOf(
+  action: BoardChangeAction,
+  payload: unknown
+): BoardChangeItems {
+  const p: Rec = isRec(payload) ? payload : {};
+  const seen = new Set<string>();
+  let unreadable = 0;
+  if (action === "update_shapes") {
+    const update: BoardShapeUpdate[] = [];
+    for (const raw of Array.isArray(p.update) ? p.update : []) {
+      const parsed = BoardShapeUpdateSchema.safeParse(raw);
+      if (!parsed.success || !SHAPE_ID.test(parsed.data.shapeId)) {
+        unreadable++;
+        continue;
+      }
+      const u = parsed.data;
+      if (seen.has(u.shapeId) || !patchOf(u)) continue;
+      seen.add(u.shapeId);
+      update.push(u);
+    }
+    return { action, update, unreadable };
+  }
+  const remove: string[] = [];
+  for (const id of Array.isArray(p.shapeIds) ? p.shapeIds : []) {
+    if (typeof id !== "string" || !SHAPE_ID.test(id) || id.length > 200) {
+      unreadable++;
+      continue;
+    }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    remove.push(id);
+  }
+  return { action, remove, unreadable };
+}
+
+/**
+ * The board a request changes, or null: the board's view and the action,
+ * nothing of the shapes. WHERE a change opens needs no more than this, so a
+ * read that carries only these keys of `data` (the review set) still opens it.
+ */
+export function boardViewIdOf(
+  p: BoardRequestFacts
+): { viewId: string; action: BoardChangeAction } | null {
   if (!isBoardKind(p.targetType)) return null;
   const action = resolveProposalAction({
     proposalType: p.proposalType ?? "",
@@ -108,44 +204,43 @@ export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
   const payload = boardPayloadOf(p);
   if (!payload) return null;
   const viewId = String(payload.viewId).trim();
-  if (!viewId) return null;
+  return viewId ? { viewId, action: action as BoardChangeAction } : null;
+}
+
+/**
+ * The board change a request asks for, or null: not a whiteboard request,
+ * not a change a board draws (a placement), or a payload it cannot read
+ * (no board, no shape). Its shapes are `boardChangeItemsOf`'s, the reading
+ * approval applies.
+ */
+export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
+  const head = boardViewIdOf(p);
+  if (!head) return null;
+  const { viewId, action } = head;
+  const payload = boardPayloadOf(p)!;
   const documentId =
     typeof payload.documentId === "string" && payload.documentId
       ? payload.documentId
       : null;
-  const fields: CellFrameProposedField[] = [];
-  const seen = new Set<string>();
-  if (action === "update_shapes") {
-    for (const u of Array.isArray(payload.update) ? payload.update : []) {
-      if (!isRec(u) || typeof u.shapeId !== "string") continue;
-      if (!SHAPE_ID.test(u.shapeId) || seen.has(u.shapeId)) continue;
-      const after = patchOf(u);
-      if (!after) continue;
-      seen.add(u.shapeId);
-      fields.push({
-        path: u.shapeId,
-        op: "change",
-        after,
-        drift: "unknown",
-        requestId: p.id,
-      });
-    }
-  } else {
-    for (const id of Array.isArray(payload.shapeIds) ? payload.shapeIds : []) {
-      if (typeof id !== "string" || !SHAPE_ID.test(id) || seen.has(id))
-        continue;
-      seen.add(id);
-      fields.push({
-        path: id,
-        op: "remove",
-        drift: "unknown",
-        requestId: p.id,
-      });
-    }
-  }
+  const items = boardChangeItemsOf(action, payload);
+  const fields: CellFrameProposedField[] =
+    items.action === "update_shapes"
+      ? items.update.map((u) => ({
+          path: u.shapeId,
+          op: "change" as const,
+          after: patchOf(u)!,
+          drift: "unknown" as const,
+          requestId: p.id,
+        }))
+      : items.remove.map((id) => ({
+          path: id,
+          op: "remove" as const,
+          drift: "unknown" as const,
+          requestId: p.id,
+        }));
   if (fields.length === 0) return null;
   return {
-    action: action as BoardChangeAction,
+    action,
     viewId,
     documentId,
     fields,
@@ -153,11 +248,55 @@ export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
 }
 
 /**
+ * The refs a per-item door (`proposals.rejectItem` / `restoreItem`) may write
+ * a disposition for, on ANY proposal: a board change's shapes (`shape:<id>`,
+ * the paths `boardChangeOf` reads), else an item pack's
+ * (`readItemPackRefs`). Empty: the proposal has no item list, and the door
+ * leaves the ref unchecked (a composite graph keys its own `$opN` refs).
+ * It sits with the board reading because that reading depends on the item
+ * pack's model, never the reverse.
+ */
+export function proposalItemRefs(
+  p: Omit<BoardRequestFacts, "id"> & { id?: string }
+): string[] {
+  const board = boardChangeOf({ ...p, id: p.id ?? "" });
+  return board ? board.fields.map((f) => f.path) : readItemPackRefs(p.data);
+}
+
+/**
+ * "Kept N of M": how many of a decided request's items applied when the
+ * reviewer left some out, read from what approval recorded
+ * (`data.outcomes[ref]` = `skipped_by_reviewer`). Null when none was left
+ * out, or the request has no items (`proposalItemRefs`).
+ */
+export function keptOfItems(
+  p: Omit<BoardRequestFacts, "id"> & { id?: string }
+): { kept: number; of: number } | null {
+  const refs = proposalItemRefs(p);
+  if (refs.length === 0) return null;
+  const outcomes = readItemOutcomes(p.data);
+  const skipped = refs.filter(
+    (ref) => outcomes[ref]?.outcome === "skipped_by_reviewer"
+  ).length;
+  return skipped > 0 ? { kept: refs.length - skipped, of: refs.length } : null;
+}
+
+/** The fields of a request the reviewer has not left out. */
+function keptFields(
+  p: BoardRequestFacts,
+  change: BoardChange
+): CellFrameProposedField[] {
+  return change.fields.filter((f) => !isItemRejected(p.data, f.path));
+}
+
+/**
  * The board as the requests waiting on it would leave it, for the board's
  * cell (`synap:init` `proposed`): the request the host's bar decides
  * (`shown`) first, then every other request waiting on the same board, each
- * field named by its request. Null when the shown request is not a board
- * change: the host keeps its own drawing.
+ * field named by its request. A shape a request's reviewer left out is not
+ * drawn for that request (it will not change); another request on the same
+ * shape still is. Null when the shown request is not a board change: the
+ * host keeps its own drawing.
  */
 export function proposedBoardState(
   shown: BoardRequestFacts,
@@ -165,11 +304,12 @@ export function proposedBoardState(
 ): CellFrameProposed | null {
   const own = boardChangeOf(shown);
   if (!own) return null;
-  const fields = [...own.fields];
+  const fields = keptFields(shown, own);
   for (const other of waiting) {
     if (other.id === shown.id) continue;
     const change = boardChangeOf(other);
-    if (change && change.viewId === own.viewId) fields.push(...change.fields);
+    if (change && change.viewId === own.viewId)
+      fields.push(...keptFields(other, change));
   }
   return { op: "update", fields, requestId: shown.id };
 }

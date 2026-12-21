@@ -83,15 +83,30 @@
  *                          the rule, `headline` / `detail` = the words its
  *                          person reads, `escalated` = its second raise. `at`
  *                          = when it was raised.
+ *   - `session_woken`    — the pod woke the session's holder: one per
+ *                          `wake_session` Wait on it that FIRED (THE
+ *                          predicate `signalAt` reads too,
+ *                          `firedSessionWakeWhere`): a lane's run ended
+ *                          blocked or failed, the lane ended, a blocker
+ *                          delivered, the answer to a run that ended
+ *                          blocked, a pause that asked to wake and that the
+ *                          pod resumed (then beside its `status_moved`).
+ *                          `woken` = {waitId, origin (the producer:
+ *                          `lane_wake`, `blocked_by_wake`, `answer_wake`,
+ *                          `hold_wake`), bySessionId (the lane, for a lane's
+ *                          news), reason (the pod's line; a hold's own
+ *                          reason for a hold's wake)}, the reason `fenced`
+ *                          (it quotes a lane's summary or a pauser's words).
+ *                          `at` = when it fired.
  *
  * WAKE VERDICT (plan 07f8a997 W1): every event carries `wake`, THE wake rule
  * (`isWakeWorthy`, `@synap-core/types/focus-sessions`) applied for the
  * reader. True: the answer (unless the reading agent relayed it), the owner's
  * words, a `session_message` the post door marked `wake`, a decided proposal
  * (unless the reading agent decided it), a PR merged or closed, checks that
- * finished, a blocker that ended, a signal, and a `status_moved` that is a
+ * finished, a blocker that ended, a signal, a `status_moved` that is a
  * pause the pod resumed (actor system, from `paused` to a live status: a
- * hold's `until` met). False: `stage_moved`, `hold_set`, any other move.
+ * hold's `until` met), and the pod waking the session (`session_woken`). False: `stage_moved`, `hold_set`, any other move.
  *
  * CURSOR: `since` is EXCLUSIVE over each event's `at` (millisecond ISO — the
  * database's microseconds are truncated BEFORE the comparison, or a row would
@@ -103,8 +118,8 @@
  * calls. Only the pre-0382 `stage_moved` fallback sits outside the cursor.
  *
  * WAKE: a status move writes the session row, whose NOTIFY (0277) wakes a held
- * wait at once; a CI fact or a blocker's end does not touch this session's
- * row, so a held wait sees it on its fallback poll (5 s, 15 s for a
+ * wait at once; a CI fact, a blocker's end or a fired wake Wait does not
+ * touch this session's row, so a held wait sees it on its fallback poll (5 s, 15 s for a
  * conversation), as it sees a PR's merge.
  *
  * PERSON-AUTHORED TEXT (an answer, an owner message, a rejection reason) is
@@ -121,9 +136,11 @@ import {
   focusSessions,
   lifecycleTransitionOutbox,
   links,
+  liveLinkWhere,
   messages,
   proposals,
   users,
+  waits,
   MessageAuthorType,
   MessageRole,
   ProposalStatus,
@@ -136,7 +153,9 @@ import {
   drizzleSql,
   readSessionStageHistory,
 } from "@synap/database";
+import { readEvents, type EventsSource } from "@synap/database/read-events";
 import type { SQLWrapper } from "drizzle-orm";
+import { EARLY_TRIPWIRES_WORKFLOW } from "@synap-core/types";
 import { checksOf } from "./checks-finished.js";
 import type { ChecksFinished } from "./checks-finished.js";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
@@ -155,6 +174,7 @@ import {
   type SessionChangeKind,
 } from "@synap-core/types/focus-sessions";
 import { closedNotDoneRecordedSql } from "./session-closed-as.js";
+import { firedSessionWakeWhere } from "./fired-session-wakes.js";
 import type {
   LifecycleCategory,
   RecordedHold,
@@ -319,6 +339,8 @@ type SessionChangeEventBody =
   | (EventBase & {
       kind: "checks_finished";
       checks: ChecksFinished;
+      /** A red Early tripwires verdict: failing files + fix hints, fenced. */
+      earlyFenced?: string | null;
     })
   | (EventBase & {
       kind: "status_moved" | "hold_set";
@@ -361,6 +383,22 @@ type SessionChangeEventBody =
         escalated: boolean;
         /** The PR or main it is about (dev work); null otherwise. */
         url: string | null;
+      };
+    })
+  | (EventBase & {
+      kind: "session_woken";
+      /** True when `reason` is in `fenced`. */
+      untrusted: boolean;
+      /** The reason, fenced; null when there is none. */
+      fenced: string | null;
+      woken: {
+        waitId: string;
+        /** The producer (the Wait's `origin`): `lane_wake`, `hold_wake`... */
+        origin: string;
+        /** The lane whose news woke it (a `lane:` Wait); null otherwise. */
+        bySessionId: string | null;
+        /** The pod's line (a hold's wake: the hold's own reason); null when none. */
+        reason: string | null;
       };
     });
 
@@ -480,21 +518,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The first read's constant lower bound: the earliest start of the sessions
- * asked less {@link SESSION_FACT_LEAD_DAYS}, as millisecond ISO text; null
- * when a start is unknown (never on a stored session), then unbounded.
+ * asked less {@link SESSION_FACT_LEAD_DAYS}, as millisecond ISO text. A start
+ * that cannot be read (never on a stored session: `created_at` is NOT NULL)
+ * bounds from the epoch, a constant that cuts nothing.
  */
 export function sessionFactsFirstReadSince(
-  sessions: ReadonlyArray<{ createdAt?: Date | string | null }>
-): string | null {
+  sessions: ReadonlyArray<{ createdAt: Date | string }>
+): string {
   let earliest = Infinity;
   for (const s of sessions) {
-    const t = s.createdAt ? new Date(s.createdAt).getTime() : NaN;
-    if (!Number.isFinite(t)) return null;
+    const t = new Date(s.createdAt).getTime();
+    if (!Number.isFinite(t)) return new Date(0).toISOString();
     earliest = Math.min(earliest, t);
   }
   return Number.isFinite(earliest)
     ? new Date(earliest - SESSION_FACT_LEAD_DAYS * DAY_MS).toISOString()
-    : null;
+    : new Date(0).toISOString();
 }
 
 /**
@@ -512,10 +551,10 @@ export function sessionFactsFirstReadSince(
  * hypertable plans and scans only those chunks (finding aebc5c6b: unbounded,
  * this subquery was 5.9% of database time; bounded, a read is 1-2 ms).
  */
-function firstSettledRunWhere(ci: string, floor: string | null) {
-  const e = eventsTable;
+function firstSettledRunWhere(ev: EventsSource, ci: string, floor: string) {
+  const e = ev.c;
   const key = (data: SQLWrapper) =>
-    drizzleSql`coalesce('pr:' || (${data}->>'pr'), 'wf:' || (${data}->>'workflow'), '')`;
+    drizzleSql`case when ${data}->>'workflow' = ${EARLY_TRIPWIRES_WORKFLOW} then 'early:' || coalesce(${data}->>'pr', '') else coalesce('pr:' || (${data}->>'pr'), 'wf:' || (${data}->>'workflow'), '') end`;
   const heard = (t: string) =>
     drizzleSql.raw(
       `coalesce((${t}.data->>'ingestedAt')::timestamptz, ${t}.timestamp)`
@@ -524,15 +563,11 @@ function firstSettledRunWhere(ci: string, floor: string | null) {
   return drizzleSql`(${e.type} <> ${ci} or (
     ${e.data}->>'status' in (${drizzleSql.join(settled, drizzleSql`, `)})
     and not exists (
-      select 1 from events prior
+      select 1 from ${ev.from} prior
        where prior.type = ${ci}
          and prior.subject_type = ${e.subjectType}
-         and prior.subject_id = ${e.subjectId}${
-           floor
-             ? drizzleSql`
-         and prior.timestamp > ${floor}::timestamptz - ${drizzleSql.raw(`interval '${PRIOR_SETTLED_RUN_LOOKBACK_DAYS} days'`)}`
-             : drizzleSql``
-         }
+         and prior.subject_id = ${e.subjectId}
+         and prior.timestamp > ${floor}::timestamptz - ${LOOKBACK}
          and lower(prior.data->>'repo') = lower(${e.data}->>'repo')
          and lower(prior.data->>'sha') = lower(${e.data}->>'sha')
          and prior.data->>'status' in (${drizzleSql.join(settled, drizzleSql`, `)})
@@ -540,6 +575,11 @@ function firstSettledRunWhere(ci: string, floor: string | null) {
          and (${heard("prior")}, prior.id) < (${heard("events")}, ${e.id})
     )))`;
 }
+
+/** {@link PRIOR_SETTLED_RUN_LOOKBACK_DAYS} as an SQL interval. */
+const LOOKBACK = drizzleSql.raw(
+  `interval '${PRIOR_SETTLED_RUN_LOOKBACK_DAYS} days'`
+);
 
 /** A transition row as recorded (`StatusTransition`); null when it is not one. */
 function readTransition(raw: unknown): TransitionBase | null {
@@ -589,7 +629,7 @@ export async function readSessionOutcomeFacts(p: {
   sessions: ReadonlyArray<{
     id: string;
     expectedOutputs: unknown;
-    createdAt?: Date | string | null;
+    createdAt: Date | string;
   }>;
   userId: string;
   kinds: ReadonlySet<SessionChangeKind>;
@@ -606,7 +646,9 @@ export async function readSessionOutcomeFacts(p: {
     return { events: [], hasMore: false };
   }
   const { floor, limit } = p;
-  const firstReadSince = floor ? null : sessionFactsFirstReadSince(p.sessions);
+  // A cursor's floor, else the sessions' own start (a first read): always a
+  // constant lower bound on the events read and its earlier-run probe.
+  const bound = floor ?? sessionFactsFirstReadSince(p.sessions);
   const types = prKinds.map((k) =>
     k === "pr_merged"
       ? DEV_LOOP_EVENT_TYPES.prMerged
@@ -645,42 +687,50 @@ export async function readSessionOutcomeFacts(p: {
   const heardAt = msIso(
     drizzleSql`coalesce((${eventsTable.data}->>'ingestedAt')::timestamptz, ${eventsTable.timestamp})`
   );
-  const rows = await db
-    .select({
-      id: eventsTable.id,
-      type: eventsTable.type,
-      data: eventsTable.data,
-      at: heardAt,
-      sessionId: owner,
-    })
-    .from(eventsTable)
-    .where(
-      and(
-        inArray(eventsTable.type, checksKind ? [...types, ci] : types),
-        or(...ofSession.map((s) => s.where)),
-        eventVisibleWhere({ userId: p.userId, roster: false }),
-        ...(checksKind
-          ? [firstSettledRunWhere(ci, floor ?? firstReadSince)]
-          : []),
-        // No cursor: the sessions' own start bounds the read (constant).
-        ...(!floor && firstReadSince
-          ? [
-              drizzleSql`${eventsTable.timestamp} > ${firstReadSince}::timestamptz`,
-            ]
-          : []),
-        ...(floor
-          ? [
-              // The raw column first: it walks the timestamp index (and the
-              // hypertable's chunks). Stated limit: a fact that HAPPENED more
-              // than a day before the pod heard of it is not reported.
-              drizzleSql`${eventsTable.timestamp} > ${floor}::timestamptz - interval '1 day'`,
-              drizzleSql`${heardAt} > ${floor}`,
-            ]
-          : [])
-      )
-    )
-    .orderBy(asc(heardAt), asc(eventsTable.id))
-    .limit(limit + 1);
+  // The door's `since` is the SAME lower bound the strict predicates below
+  // state (a cursor less its day of slack, else the sessions' start less the
+  // lead): they stay as written, the door adds the planner's window.
+  const factsSince = new Date(
+    floor ? Date.parse(floor) - DAY_MS : Date.parse(bound)
+  );
+  const rows = await readEvents(
+    { types: checksKind ? [...types, ci] : types, since: factsSince },
+    (ev) => {
+      const e = ev.c;
+      return db
+        .select({
+          id: e.id,
+          type: e.type,
+          data: e.data,
+          at: heardAt,
+          sessionId: owner,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            or(...ofSession.map((s) => s.where)),
+            eventVisibleWhere({ userId: p.userId, roster: false }),
+            ...(checksKind ? [firstSettledRunWhere(ev, ci, bound)] : []),
+            // No cursor: the sessions' own start bounds the read (constant).
+            ...(floor
+              ? []
+              : [drizzleSql`${e.timestamp} > ${bound}::timestamptz`]),
+            ...(floor
+              ? [
+                  // The raw column first: it walks the timestamp index (and the
+                  // hypertable's chunks). Stated limit: a fact that HAPPENED more
+                  // than a day before the pod heard of it is not reported.
+                  drizzleSql`${e.timestamp} > ${floor}::timestamptz - interval '1 day'`,
+                  drizzleSql`${heardAt} > ${floor}`,
+                ]
+              : [])
+          )
+        )
+        .orderBy(asc(heardAt), asc(e.id))
+        .limit(limit + 1);
+    }
+  );
   const events: Array<{ sessionId: string; event: SessionChangeEventBody }> =
     [];
   for (const r of rows.slice(0, limit)) {
@@ -695,6 +745,19 @@ export async function readSessionOutcomeFacts(p: {
             id: `event:${r.id}`,
             at: r.at,
             checks,
+            ...(checks.early
+              ? {
+                  earlyFenced: fenceUntrustedData(
+                    checks.early
+                      .map(
+                        (f) =>
+                          `${f.file ?? "(unknown file)"}${f.hint ? `: ${f.hint}` : ""}`
+                      )
+                      .join("\n"),
+                    "github actions early tripwires failure"
+                  ),
+                }
+              : {}),
           },
         });
       }
@@ -1083,6 +1146,7 @@ export async function listSessionChanges(p: {
         .from(links)
         .where(
           and(
+            liveLinkWhere(),
             eq(links.fromType, "session" as never),
             eq(links.fromId, session.id),
             eq(links.linkType, DEPENDENCY_LINK_TYPE),
@@ -1175,29 +1239,44 @@ export async function listSessionChanges(p: {
 
   if (p.kinds.has("signal_raised")) {
     const raisedAt = msIso(drizzleSql`${eventsTable.timestamp}`);
-    const rows = await db
-      .select({ id: eventsTable.id, data: eventsTable.data, at: raisedAt })
-      .from(eventsTable)
-      .where(
-        and(
-          eq(eventsTable.type, "focus_session.signal.completed"),
-          // Subject type first: the (subject_type, subject_id, timestamp)
-          // index (`idx_events_subject`) needs its leading column.
-          eq(eventsTable.subjectType, "focus_session"),
-          eq(eventsTable.subjectId, session.id),
-          eventVisibleWhere({ userId: p.userId, roster: false }),
-          ...(floor
-            ? [
-                // The raw column first (the timestamp index), then the
-                // millisecond cursor.
-                drizzleSql`${eventsTable.timestamp} > ${floor}::timestamptz - interval '1 minute'`,
-                drizzleSql`${raisedAt} > ${floor}`,
-              ]
-            : [])
-        )
-      )
-      .orderBy(asc(eventsTable.timestamp), asc(eventsTable.id))
-      .limit(limit + 1);
+    // A first read (no cursor) is bounded like the dev facts' first read: a
+    // signal is raised on the session, so never before it began (less
+    // `SESSION_FACT_LEAD_DAYS`, the same constant); unbounded, it planned
+    // every events chunk.
+    const signalsSince = floor ? null : sessionFactsFirstReadSince([session]);
+    const signalsFrom = new Date(
+      floor ? Date.parse(floor) - 60_000 : Date.parse(signalsSince!)
+    );
+    const rows = await readEvents(
+      { types: ["focus_session.signal.completed"], since: signalsFrom },
+      (ev) =>
+        db
+          .select({ id: ev.c.id, data: ev.c.data, at: raisedAt })
+          .from(ev.from)
+          .where(
+            and(
+              ev.where,
+              // Subject type first: the (subject_type, subject_id, timestamp)
+              // index (`idx_events_subject`) needs its leading column.
+              eq(ev.c.subjectType, "focus_session"),
+              eq(ev.c.subjectId, session.id),
+              eventVisibleWhere({ userId: p.userId, roster: false }),
+              ...(floor
+                ? [
+                    // The raw column first (the timestamp index), then the
+                    // millisecond cursor.
+                    drizzleSql`${ev.c.timestamp} > ${floor}::timestamptz - interval '1 minute'`,
+                    drizzleSql`${raisedAt} > ${floor}`,
+                  ]
+                : []),
+              ...(signalsSince
+                ? [drizzleSql`${ev.c.timestamp} > ${signalsSince}::timestamptz`]
+                : [])
+            )
+          )
+          .orderBy(asc(ev.c.timestamp), asc(ev.c.id))
+          .limit(limit + 1)
+    );
     sourceHasMore ||= rows.length > limit;
     for (const r of rows.slice(0, limit)) {
       const d = (r.data ?? {}) as Record<string, unknown>;
@@ -1212,6 +1291,57 @@ export async function listSessionChanges(p: {
           detail: typeof d.detail === "string" ? d.detail : "",
           escalated: d.escalated === true,
           url: typeof d.url === "string" ? d.url : null,
+        },
+      });
+    }
+  }
+
+  if (p.kinds.has("session_woken")) {
+    const firedAt = msIso(drizzleSql`${waits.settledAt}`);
+    const rows = await db
+      .select({
+        id: waits.id,
+        origin: waits.origin,
+        part: waits.subjectPart,
+        // The keys read, never the whole effect.
+        reason: drizzleSql<
+          string | null
+        >`coalesce(${waits.then}->'params'->>'reason', ${waits.then}->'params'->'hold'->>'reason')`,
+        at: firedAt,
+      })
+      .from(waits)
+      .where(
+        and(
+          firedSessionWakeWhere([session.id]),
+          ...(floor
+            ? [
+                // The raw column first, then the millisecond cursor.
+                drizzleSql`${waits.settledAt} > ${floor}::timestamptz`,
+                drizzleSql`${firedAt} > ${floor}`,
+              ]
+            : [])
+        )
+      )
+      .orderBy(asc(firedAt), asc(waits.id))
+      .limit(limit + 1);
+    sourceHasMore ||= rows.length > limit;
+    for (const r of rows.slice(0, limit)) {
+      const reason = r.reason?.trim() ? r.reason : null;
+      cursored.push({
+        kind: "session_woken",
+        id: `wait:${r.id}`,
+        at: r.at,
+        untrusted: reason !== null,
+        fenced: reason
+          ? fenceUntrustedData(reason, "synap session wake reason")
+          : null,
+        woken: {
+          waitId: r.id,
+          origin: r.origin,
+          bySessionId: r.part?.startsWith("lane:")
+            ? r.part.slice("lane:".length)
+            : null,
+          reason,
         },
       });
     }

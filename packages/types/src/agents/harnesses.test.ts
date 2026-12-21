@@ -95,6 +95,7 @@ describe("the harness registry", () => {
       "vscode",
       "grok",
       "hermes",
+      "antigravity",
     ]);
   });
 

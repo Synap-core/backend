@@ -109,6 +109,12 @@ interface SetBodyCommon {
   /** Human-facing document title. */
   title?: string;
   provenance: BodyProvenance;
+  /**
+   * Text mode only: make the body a document whatever its length (skips the
+   * long-form heuristic). A file note imported from a vault always has a body
+   * document; a short capture does not (it stays `properties.content`).
+   */
+  forceDocument?: boolean;
 }
 
 export type SetBodyParams =
@@ -230,11 +236,16 @@ export class EntityBodyService {
       [text],
       provenance.agentUserId,
       "write",
-      "body"
+      "body",
+      // The pod's own words are kept inside any request, a key's included.
+      !provenance.agentUserId && provenance.createdByKind === "system"
+        ? { writer: "person" }
+        : undefined
     );
-    // Behavior-preserving: apply the EXISTING heuristic. The always-document
-    // flip (materialize every body) is Wave 4, NOT here.
-    if (!shouldMaterializeAsDocument(text)) return { inlineContent: text };
+    // The heuristic decides unless the caller says this body is always a
+    // document (`forceDocument`: an imported file note).
+    if (!params.forceDocument && !shouldMaterializeAsDocument(text))
+      return { inlineContent: text };
 
     try {
       // The ONE create door: fresh-key upload + row + v1 checkpoint.

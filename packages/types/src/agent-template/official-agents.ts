@@ -22,7 +22,7 @@
 import type { AgentSpec } from "./index.js";
 
 export const OFFICIAL_AGENT_TEMPLATES_SOURCE =
-  "synap-app@b6cfe5d32 packages/workspace-templates/agents/*.agent.yaml";
+  "synap-app@53523166d packages/workspace-templates/agents/*.agent.yaml";
 
 export interface OfficialAgentTemplate {
   /** The catalog package slug (`meta.slug`). */
@@ -34,6 +34,34 @@ export interface OfficialAgentTemplate {
 }
 
 export const OFFICIAL_AGENT_TEMPLATES: readonly OfficialAgentTemplate[] = [
+  {
+    slug: "antigravity",
+    name: "Antigravity",
+    spec: {
+      harness: "antigravity",
+      aliases: ["agy"],
+      worker: true,
+      tried: true,
+      detect: {
+        bins: ["agy"],
+        homePaths: [".gemini/antigravity", ".gemini/config"],
+      },
+      wake: {
+        program: "agy",
+        args: ["--sandbox", "--dangerously-skip-permissions", "-p", "{prompt}"],
+        params: { prompt: { type: "text", required: true } },
+      },
+      mcp: {
+        config: "~/.gemini/config/mcp_config.json",
+        format: "json",
+        key: "mcpServers",
+        entry: "url-headers",
+      },
+      toolProfile: "entry",
+      toolGroups: ["read"],
+      practices: { skills: ["synap"] },
+    },
+  },
   {
     slug: "chatgpt",
     name: "ChatGPT",

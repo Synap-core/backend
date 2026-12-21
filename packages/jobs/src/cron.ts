@@ -104,7 +104,7 @@ import {
   INBOUND_DELIVERY_SWEEPER_QUEUE,
   INBOUND_DELIVERY_SWEEPER_CRON,
 } from "./workers/inbound-delivery-sweeper.js";
-import { HOLD_RESUME_QUEUE, HOLD_RESUME_CRON } from "./workers/hold-resume.js";
+import { HOLD_RESUME_QUEUE } from "./workers/hold-resume.js";
 import { WAITS_QUEUE, WAITS_TICK_CRON } from "./workers/waits.js";
 import {
   STATUS_WATCHER_QUEUE,
@@ -406,19 +406,23 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info("Registered cron: inbound-delivery-sweeper (every minute)");
   await sendSafe(boss, INBOUND_DELIVERY_SWEEPER_QUEUE, {});
 
-  // Hold resume (every 10 minutes — a paused thing whose hold date has come
-  // goes back to the status it left, and a hold on a thing's move whose one
-  // wake was lost is caught; status-flow W4)
-  await scheduleSafe(boss, HOLD_RESUME_QUEUE, HOLD_RESUME_CRON, {});
-  logger.info("Registered cron: hold-resume (every 10 minutes)");
+  // Hold resume has NO schedule of its own (push plan D4: its duplicate run
+  // is retired). The schedule it had since status-flow W4 outlives this
+  // code in pg-boss's table, so it is dropped here, at every boot.
+  try {
+    await boss.unschedule(HOLD_RESUME_QUEUE);
+  } catch (err) {
+    logger.warn({ err }, "hold-resume: its old schedule was not dropped");
+  }
 
-  // Waits (every minute — a Wait whose date came fires, one whose lapse came
-  // lapses, and every 10 minutes a safety net evaluates every waiting Wait;
-  // Waits plan W2). Hold-resume's sweep above keeps running during the
-  // dual-run. Once at boot: the backfill gives every live hold its Wait
-  // (idempotent; counted before and after in its log line).
+  // THE ONE SWEEPER (every 5 minutes — a Wait whose date came fires, one
+  // whose lapse came lapses, every waiting Wait on a fact is evaluated, and
+  // the holds no Wait serves are swept: a safety net under the reactions, which
+  // judge news when it lands; push plan step 7). Once at boot: the backfill
+  // gives every live hold its Wait (idempotent; counted before and after in
+  // its log line).
   await scheduleSafe(boss, WAITS_QUEUE, WAITS_TICK_CRON, {});
-  logger.info("Registered cron: waits (every minute)");
+  logger.info("Registered cron: waits (the one sweeper, every 5 minutes)");
   await sendSafe(boss, WAITS_QUEUE, { backfill: true });
 
   // Status watcher (hourly — what is late, close to its date, stuck in its

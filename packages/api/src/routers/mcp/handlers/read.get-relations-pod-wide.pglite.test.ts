@@ -231,3 +231,104 @@ describe("synap_get_relations — a pod-wide entity", () => {
     expect(ids).not.toContain(X2);
   });
 });
+
+describe("synap_get_relations includeReleased (round 2: released links are readable)", () => {
+  // A session the caller owns waited on another; the wait was released with
+  // a reason and a successor, and one was voided. A live link, and a released
+  // one in a space the caller is not in, sit where a looser read would leak.
+  const S = randomUUID();
+  const B = randomUUID();
+  const NEXT = randomUUID();
+  const L = {
+    released: randomUUID(),
+    voided: randomUUID(),
+    live: randomUUID(),
+    hidden: randomUUID(),
+  };
+  beforeAll(async () => {
+    const link = (
+      id: string,
+      ws: string | null,
+      to: string,
+      state: string,
+      min: number,
+      reason: string | null,
+      replacedBy: string | null = null
+    ) =>
+      q(
+        `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at, state, released_at, released_by, release_reason, replaced_by_link_id)
+         values ($1,$2,'session',$3,'session',$4,'blocked_by','{}'::jsonb,$5,now() - interval '1 hour',$6,$7,$8,$9,$10)`,
+        [
+          id,
+          ws,
+          S,
+          to,
+          U,
+          state,
+          state === "active" ? null : new Date(Date.now() + min * 60_000),
+          state === "active" ? null : U,
+          reason,
+          replacedBy,
+        ]
+      );
+    await link(L.live, W1, NEXT, "active", 0, null);
+    await link(L.released, W1, B, "released", -10, "Re-planned", L.live);
+    await link(L.voided, W2, NEXT, "voided", -5, "Made by mistake");
+    await link(L.hidden, randomUUID(), B, "released", -1, "elsewhere");
+  });
+
+  const read = async (userId: string, args: Record<string, unknown>) =>
+    payloadOf(
+      await readHandlers.synap_get_relations!(
+        ctxFor(userId, "synap_get_relations", { entityId: S, ...args })
+      )
+    );
+
+  it("live stays the default: no `released` unless asked", async () => {
+    const payload = await read(U, {});
+    expect(payload.error).toBeUndefined();
+    expect(payload.released).toBeUndefined();
+  });
+
+  it("asked: each link let go, newest first, with state, reason, when, who and successor — never the live one", async () => {
+    const released = (await read(U, { includeReleased: true }))
+      .released as Array<Record<string, unknown>>;
+    expect(released.map((r) => r.id)).toEqual([L.voided, L.released]);
+    expect(released[1]).toMatchObject({
+      type: "blocked_by",
+      from: { kind: "session", id: S },
+      to: { kind: "session", id: B },
+      outcome: "released",
+      live: false,
+      reason: "Re-planned",
+      releasedBy: U,
+      replacedBy: L.live,
+      releasedAt: expect.any(String),
+    });
+    expect(released[0]).toMatchObject({
+      outcome: "voided",
+      live: false,
+      reason: "Made by mistake",
+    });
+  });
+
+  it("does not widen the floor: an outsider reads none of them", async () => {
+    const released = (await read(O, { includeReleased: true })).released;
+    expect(released).toEqual([]);
+  });
+
+  it("the hub door refuses includeReleased without an entity (nothing to read the history of)", async () => {
+    const relations = hubRelationsRouter.createCaller({
+      authenticated: true,
+      userId: U,
+      scopes: ["hub-protocol.read"],
+      apiKeyId: "test-key",
+      apiKeyName: "test",
+      workspaceId: null,
+      isHubProtocol: true,
+    } as never);
+    await expect(
+      relations.listRelationsPodWide({ userId: U, includeReleased: true })
+    ).rejects.toThrow(/pass entityId/);
+  });
+});

@@ -11,6 +11,7 @@ import {
   CELL_FRAME_SANDBOX,
   CELL_FRAME_THEMED_BASE,
   FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
   cellBridgeReadRefusal,
@@ -31,6 +32,7 @@ import {
   automationGetAnswer,
   automationRunAnswer,
   playbookGetAnswer,
+  sessionGetAnswer,
   capabilityGetAnswer,
   AUTOMATION_FRAME_MAX_NODES,
   playbooksListAnswer,
@@ -309,7 +311,10 @@ describe("the in-frame SDK", () => {
 
   it("open asks the parent to open one object by kind and id, and waits for nothing", () => {
     const { synap, posted } = boot();
-    expect(synap.opens).toEqual(FRAME_OPEN_KINDS);
+    expect(synap.opens).toEqual([
+      ...FRAME_OPEN_KINDS,
+      ...FRAME_OPEN_SLUG_KINDS,
+    ]);
     const id = "22222222-2222-4222-8222-222222222222";
     expect(synap.open("session", id)).toBeUndefined();
     expect(posted).toEqual([
@@ -518,12 +523,16 @@ describe("the read allowlist", () => {
         "data.map",
         "engine.map",
         "data.kinds",
+        "data.spaces",
         "graph.skeleton",
         "work.graph",
         "find.things",
         "search.records",
         "entities.recent",
         "commands.list",
+        // Frame contract 39: the palette brain's reads.
+        "query.understand",
+        "intelligence.commands",
         "ask.answer",
         "relations.from",
         "events.window",
@@ -533,6 +542,19 @@ describe("the read allowlist", () => {
         "chat.members",
         "chat.mentionables",
         "chat.search",
+        "sessions.room",
+        // Frame contract 50: the room's doors.
+        "chat.reactions",
+        "chat.branches",
+        "chat.pins",
+        "chat.proposals",
+        "chat.slashables",
+        "users.me",
+        "files.image",
+        "sessions.outputs",
+        "chat.memberCandidates",
+        // Frame contract 51: the palette door.
+        "palette.search",
       ].sort()
     );
   });
@@ -1192,6 +1214,23 @@ describe("one object of the machinery: lean answers (the per-object engine reads
     expect(() => automationGetAnswer({}, [])).toThrow();
     expect(() => automationRunAnswer({ run: {} })).toThrow();
     expect(() => capabilityGetAnswer({ capability: {} })).toThrow();
+  });
+
+  it("a run (sessions.get, contract 43) keeps its lean read and carries its process, or says it could not read it", () => {
+    const lean = {
+      continuation: { session: { id: "s1", currentStage: "draft" } },
+      outcomes: { status: "ok" },
+      cost: null,
+    };
+    const stage = { key: "draft", name: "Draft", tools: ["t"], goal: "g" };
+    const read = sessionGetAnswer(lean, { playbookId: "pb", stages: [stage] });
+    expect(read.continuation).toBe(lean.continuation);
+    expect(read.process).toMatchObject({ status: "ok", playbookId: "pb" });
+    expect(read.process.status === "ok" && read.process.stages).toEqual(
+      playbookGetAnswer({ id: "pb", name: "P", stages: [stage] }).stages
+    );
+    expect(sessionGetAnswer(lean, null).process.status).toBe("unavailable");
+    expect(() => sessionGetAnswer({ outcomes: {} }, null)).toThrow();
   });
 
   it("a condition keeps its field and operator and drops its value, and a step keeps only labels", () => {

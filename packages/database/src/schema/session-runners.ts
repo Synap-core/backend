@@ -39,6 +39,7 @@
  * visibility floor like `session_evaluations.user_id`.
  */
 
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -130,6 +131,18 @@ export const sessionRunners = pgTable(
     exitCode: text("exit_code"),
     /** The run's verdict at its end (0497, `RUN_VERDICTS`); NULL = none said. */
     verdict: text("verdict"),
+    /**
+     * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's one-line
+     * reason, decoded, at most 300 characters. NULL = none said, or no verdict.
+     */
+    verdictReason: text("verdict_reason"),
+    /**
+     * Why the run CANNOT run (0557): a HELD code of the one cannot-run
+     * vocabulary (`CANNOT_RUN_REASONS`), from its end report's reason
+     * (`"<CODE>: <message>"`) or written by the pod when it refuses the run
+     * its GitHub pass. Never a transient code. NULL = no held reason known.
+     */
+    reasonCode: text("reason_code"),
     /** The program that launched it (0497, `RUN_LAUNCHERS`); NULL = unknown. */
     launchedBy: text("launched_by"),
     /**
@@ -182,6 +195,14 @@ export const sessionRunners = pgTable(
     ),
     /** A worker's processes, by key: its poll's heartbeat and fenced runs (0510). */
     processIdx: index("idx_session_runners_process").on(table.processKey),
+    /**
+     * A person's runs held by a cannot-run reason (0557): the grant door
+     * clears them in one bounded UPDATE (`setAgentGithubPush`). Partial: most
+     * rows hold none.
+     */
+    reasonCodeIdx: index("idx_session_runners_reason_code")
+      .on(table.userId)
+      .where(sql`${table.reasonCode} IS NOT NULL`),
   })
 );
 

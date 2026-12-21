@@ -4,7 +4,7 @@
  * everywhere else; each state says what it is (loading, not found, failed
  * with Retry, a part failed, an empty space invites).
  *
- * Display, Data and Engine are the pod sidebar's own sections (its row,
+ * Data, Display and Engine are the pod sidebar's own sections (its row,
  * its arrow, its pages, its words), each door carrying the scope; Chats
  * always show (founder, 9 Dec 2026), and #1755's per-browser hide is
  * forgotten.
@@ -104,7 +104,7 @@ describe("the shell's side nav", () => {
 });
 
 describe("the scope's sidebar, by state", () => {
-  it("ready, a space: back to the pod, the name, Home, Display, Data, Engine, its chats, Settings", () => {
+  it("ready, a space: back to the pod, the name, Home, Data, Display, Engine, its chats, Settings", () => {
     at.path = `/workspaces/${WS}`;
     at.search = "";
     const html = draw(
@@ -114,8 +114,8 @@ describe("the scope's sidebar, by state", () => {
       en["scope.back"],
       "Sales",
       en["scope.row.home"],
-      shell["nav.section.display"],
       shell["nav.section.data"],
+      shell["nav.section.display"],
       shell["nav.section.engine"],
       en["scope.group.chats"],
       "Sales team",
@@ -134,8 +134,12 @@ describe("the scope's sidebar, by state", () => {
     // needed at the foot.
     expect(html).not.toMatch(/aria-label="Hide [^"]*"/);
     expect(html).not.toContain(">Show Chats<");
-    // Display, Data and Engine carry the pod sidebar's arrow, closed here.
-    for (const section of ["display", "data", "engine"]) {
+    // Data, Display and Engine carry the pod sidebar's arrow, closed here;
+    // Display opens on its first page, Views.
+    expect(html).toContain(
+      `href="/views?space=${WS}&amp;scope=workspace%3A${WS}"`
+    );
+    for (const section of ["data", "display", "engine"]) {
       expect(html).toMatch(
         new RegExp(
           `data-scope-section="${section}"[\\s\\S]*?aria-expanded="false"`

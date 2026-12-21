@@ -282,6 +282,64 @@ export async function listDueOwedEvents(
   return listDueOutboxRows(EVENT_OUTBOX, db, limit);
 }
 
+/**
+ * The rows owed and NEVER yet tried, in their subject's turn, in owe order,
+ * at most `limit`: what the push dispatcher (`event_outbox_owed` NOTIFY,
+ * migration 0552) delivers at once. No sweep grace (that is the sweeper's
+ * wait for a caller's own inline dispatch): the claim is what keeps a row
+ * from two dispatchers. A row already tried is its backoff's, the sweeper's.
+ * A held signal's lease (`claimed_until` in the future) keeps it out.
+ */
+export async function listFreshOwedEvents(
+  db: Db,
+  limit = 100
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: eventOutbox.id })
+    .from(eventOutbox)
+    .where(
+      and(
+        isNull(eventOutbox.emittedAt),
+        isNull(eventOutbox.parkedAt),
+        eq(eventOutbox.attempts, 0),
+        sql`(${eventOutbox.claimedUntil} IS NULL OR ${eventOutbox.claimedUntil} < now())`,
+        IN_SUBJECT_TURN
+      )
+    )
+    .orderBy(eventOutbox.seq)
+    .limit(limit);
+  return rows.map((r) => r.id);
+}
+
+/**
+ * The rows of ONE subject and type still owed (not delivered, not parked),
+ * owed in the last `withinMs`, in owe order: for a door whose fact was owed
+ * by a statement that does not hand its id back (`transitionProposal`'s
+ * review fact), so it can still deliver it inline after the commit. Read on
+ * the subject's partial index, bounded in time.
+ */
+export async function listUndeliveredOwedOf(
+  db: Db,
+  subjectKey: string,
+  type: string,
+  withinMs = 10 * 60_000
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: eventOutbox.id })
+    .from(eventOutbox)
+    .where(
+      and(
+        eq(eventOutbox.subjectKey, subjectKey),
+        eq(eventOutbox.type, type),
+        isNull(eventOutbox.emittedAt),
+        isNull(eventOutbox.parkedAt),
+        sql`${eventOutbox.createdAt} > now() - make_interval(secs => ${withinMs / 1000})`
+      )
+    )
+    .orderBy(eventOutbox.seq);
+  return rows.map((r) => r.id);
+}
+
 /** The rows of these ids in owe order (`seq`), for an inline dispatch. */
 export async function orderOwedEvents(
   db: Db,

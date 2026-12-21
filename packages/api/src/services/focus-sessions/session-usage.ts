@@ -51,14 +51,15 @@ import {
   drizzleSql,
   focusSessions,
   proposals,
-  events,
   links,
   tools,
   skills,
   capabilities,
   playbooks,
   playbookRuns,
+  SUBJECT_EVENT_LEAD_MS,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { ProposalStatus } from "@synap/database/schema";
 import { notExists } from "drizzle-orm";
 import { resolveServiceName } from "@synap-core/types/service-marks";
@@ -162,12 +163,18 @@ const CONNECTOR_TOOL_KINDS = ["provider", "mcp", "api"] as const;
  */
 async function aggregateCapabilityRuns(
   userId: string,
-  sessionId: string
+  sessionId: string,
+  sessionCreatedAt: Date | string
 ): Promise<
   Map<string, { verb: string | null; count: number; lastUsedAt: Date }>
 > {
   const proposalSkill = proposals.targetId;
-  const eventSkill = drizzleSql<string>`${events.data}->>'skillId'`;
+  // A run event is stamped with its session (`events.session_id`) and cannot
+  // precede it: the session's start (less `SUBJECT_EVENT_LEAD_MS` of slack) is
+  // the bound, not a day count.
+  const eventsSince = new Date(
+    new Date(sessionCreatedAt).getTime() - SUBJECT_EVENT_LEAD_MS
+  );
 
   const [proposalRows, eventRows] = await Promise.all([
     db
@@ -188,36 +195,40 @@ async function aggregateCapabilityRuns(
         )
       )
       .groupBy(proposalSkill),
-    db
-      .select({
-        skillId: eventSkill,
-        verb: drizzleSql<string | null>`max(${events.data}->>'verbId')`,
-        count: drizzleSql<number>`count(*)`.mapWith(Number),
-        lastUsedAt: drizzleSql<Date>`max(${events.timestamp})`.mapWith(
-          events.timestamp
-        ),
-      })
-      .from(events)
-      .where(
-        and(
-          capabilityRunEventWhere(userId, { sessionId }),
-          // A refusal never ran. Absence of `outcome` means delivered.
-          drizzleSql`${events.data}->>'outcome' IS DISTINCT FROM ${REFUSED_OUTCOME}`,
-          // A proposed→approved run already counted by its proposal.
-          notExists(
-            db
-              .select({ one: drizzleSql`1` })
-              .from(proposals)
-              .where(
-                and(
-                  eq(proposals.correlationId, events.correlationId),
-                  capabilityRunProposalWhere(userId, { sessionId })
+    readEvents({ since: eventsSince }, (ev) => {
+      const eventSkill = drizzleSql<string>`${ev.c.data}->>'skillId'`;
+      return db
+        .select({
+          skillId: eventSkill,
+          verb: drizzleSql<string | null>`max(${ev.c.data}->>'verbId')`,
+          count: drizzleSql<number>`count(*)`.mapWith(Number),
+          lastUsedAt: drizzleSql<Date>`max(${ev.c.timestamp})`.mapWith(
+            ev.c.timestamp
+          ),
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            capabilityRunEventWhere(userId, { sessionId }),
+            // A refusal never ran. Absence of `outcome` means delivered.
+            drizzleSql`${ev.c.data}->>'outcome' IS DISTINCT FROM ${REFUSED_OUTCOME}`,
+            // A proposed→approved run already counted by its proposal.
+            notExists(
+              db
+                .select({ one: drizzleSql`1` })
+                .from(proposals)
+                .where(
+                  and(
+                    eq(proposals.correlationId, ev.c.correlationId),
+                    capabilityRunProposalWhere(userId, { sessionId })
+                  )
                 )
-              )
+            )
           )
         )
-      )
-      .groupBy(eventSkill),
+        .groupBy(eventSkill);
+    }),
   ]);
 
   const bySkill = new Map<
@@ -493,6 +504,7 @@ export async function readSessionUsage(params: {
   const [session] = await db
     .select({
       id: focusSessions.id,
+      createdAt: focusSessions.createdAt,
       agentIds: focusSessions.agentIds,
       playbookId: focusSessions.playbookId,
       metadata: focusSessions.metadata,
@@ -508,7 +520,7 @@ export async function readSessionUsage(params: {
   if (!session) return null;
 
   const [runs, edgeRows, playbook, staffed] = await Promise.all([
-    aggregateCapabilityRuns(userId, sessionId),
+    aggregateCapabilityRuns(userId, sessionId, session.createdAt),
     db
       .select({
         linkType: links.linkType,

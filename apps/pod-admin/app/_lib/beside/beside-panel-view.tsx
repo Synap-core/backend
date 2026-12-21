@@ -7,8 +7,9 @@
  * head can be drawn and checked on its own.
  *
  * A body that is a page cell (`pageBody`, `BesidePage`) gets the panel
- * whole: no head row and no More menu (the cell's own ⋯ is the one; Copy
- * link is Share in full screen, the switch lives in the side nav), no
+ * whole: no head row and no More menu here (the cell's own ⋯ is the one;
+ * Copy link is Share in full screen; the switch is the More window control
+ * `BesidePage` draws over the cell), no
  * padding, no scroll of the panel's own (the cell owns its scroll). The
  * heading stays, read by assistive technology only: it still names the
  * panel and takes the focus when the person opened it.
@@ -16,9 +17,12 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
+  useState,
   type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 import Link from "next/link";
@@ -41,6 +45,24 @@ import {
 } from "./beside-model";
 import { besideKeyAction, isTextEntry } from "./beside-keys";
 import { CATALOGS } from "./copy";
+import {
+  BESIDE_WIDTH_DEFAULT,
+  BESIDE_WIDTH_MIN,
+  clampWidth,
+  maxWidth,
+  readWidth,
+  widthFromDrag,
+  widthFromKey,
+  writeWidth,
+} from "./beside-width-model";
+
+function store(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 const MENU_WORD = {
   "copy-link": "panel.copyLink",
@@ -51,18 +73,23 @@ const MENU_WORD = {
 /** Where the panel sits: in the console's row, or beside an `/open` page. */
 export type BesidePlacement = "shell" | "page";
 
+/**
+ * The panel never scrolls itself: its inner column does (`data-beside-scroll`),
+ * so the resize handle on its edge stays put while the content scrolls.
+ */
 const PLACEMENT_CLASS: Record<BesidePlacement, string> = {
   // A column of the console's row, scrolling on its own like `<main>`.
-  shell: "min-h-0 overflow-y-auto",
-  // Beside a receiver page: it stays in view while the page scrolls.
-  page: "sticky top-0 h-dvh self-start overflow-y-auto",
-};
-
-/** The same places for a page cell's panel: the cell owns the scroll. */
-const PAGE_BODY_CLASS: Record<BesidePlacement, string> = {
   shell: "min-h-0 overflow-hidden",
+  // Beside a receiver page: it stays in view while the page scrolls.
   page: "sticky top-0 h-dvh self-start overflow-hidden",
 };
+
+/**
+ * From 640 to 1024 px, in any placement: OVER the page, at the window's
+ * right edge, the page left drawn under it (no room for both side by side).
+ */
+const OVERLAY_CLASS =
+  "fixed inset-y-0 right-0 z-40 h-dvh max-w-full bg-background";
 
 export interface BesidePanelProps {
   target: BesideTarget;
@@ -78,6 +105,8 @@ export interface BesidePanelProps {
   takeFocus?: () => boolean;
   /** The body is a page cell: no head row, no padding (`BesidePage`). */
   pageBody?: boolean;
+  /** Over the page (640 to 1024 px), not beside it. */
+  overlay?: boolean;
   onClose: () => void;
   onOpenPage: () => void;
   onCopyLink: () => void;
@@ -93,6 +122,7 @@ export function BesidePanel({
   canSwitchOff,
   takeFocus,
   pageBody = false,
+  overlay = false,
   onClose,
   onOpenPage,
   onCopyLink,
@@ -109,6 +139,81 @@ export function BesidePanel({
       ? t("panel.time")
       : resolveObjectNoun(target.kind, locale);
   const about = besideObject(target);
+  // The width the person chose (kept per browser). The server renders the
+  // default; the remembered one applies before the first paint (layout
+  // effect), so the panel never opens at 370 and then jumps.
+  const [width, setWidth] = useState(BESIDE_WIDTH_DEFAULT);
+  // Unknown on the server: the separator states no maximum until it is.
+  const [winWidth, setWinWidth] = useState<number | null>(null);
+  // What the person chose, unclamped by a narrow window: a window that
+  // widens again gives the panel back its chosen width.
+  const preferred = useRef(BESIDE_WIDTH_DEFAULT);
+  const drag = useRef<{ x: number; width: number; last: number } | null>(null);
+  useLayoutEffect(() => {
+    preferred.current = readWidth(store());
+    const fit = () => {
+      setWinWidth(window.innerWidth);
+      setWidth(clampWidth(preferred.current, window.innerWidth));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+  const commit = (next: number) => {
+    preferred.current = next;
+    setWidth(next);
+    writeWidth(store(), next);
+  };
+  const onHandleKey = (event: KeyboardEvent<HTMLElement>) => {
+    const next = widthFromKey(
+      width,
+      event.key,
+      window.innerWidth,
+      event.shiftKey
+    );
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    commit(next);
+  };
+  // Only the primary button drags: a right-click opens no drag the context
+  // menu could leave armed.
+  const onHandleDown = (event: PointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    drag.current = { x: event.clientX, width, last: width };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  };
+  const onHandleMove = (event: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    d.last = widthFromDrag(d.width, d.x, event.clientX, window.innerWidth);
+    setWidth(d.last);
+  };
+  const onHandleUp = (event: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    commit(widthFromDrag(d.width, d.x, event.clientX, window.innerWidth));
+  };
+  // A drag the browser took over (a gesture, the OS) carries no position
+  // worth trusting (`clientX` is often 0): the width goes back to where the
+  // drag started, and nothing is remembered.
+  const onHandleCancel = () => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    setWidth(d.width);
+  };
+  // Capture lost mid-drag (refused, or the element went away): keep the last
+  // width the person saw, so no drag stays armed.
+  const onHandleLostCapture = () => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    commit(d.last);
+  };
   const page = openPath(about.kind, about.id);
 
   // Opened (or replaced) by the person: their focus follows the object.
@@ -141,82 +246,113 @@ export function BesidePanel({
       onKeyDown={onKeyDown}
       data-beside-kind={target.kind}
       className={[
-        "beside-panel flex w-[370px] shrink-0 flex-col border-l border-foreground/[0.06]",
-        pageBody ? PAGE_BODY_CLASS[placement] : PLACEMENT_CLASS[placement],
+        "beside-panel relative flex shrink-0 flex-col border-l border-foreground/[0.06]",
+        overlay
+          ? `${OVERLAY_CLASS} overflow-hidden`
+          : PLACEMENT_CLASS[placement],
       ].join(" ")}
+      style={overlay ? { width: BESIDE_WIDTH_DEFAULT } : { width }}
       data-page-body={pageBody ? "" : undefined}
+      data-beside-overlay={overlay ? "" : undefined}
     >
-      {pageBody ? (
-        <h2 id={headingId} ref={heading} tabIndex={-1} className="sr-only">
-          {noun}
-        </h2>
-      ) : (
-        <div className="flex items-center gap-1 border-b border-foreground/[0.06] px-4 py-2">
-          <h2
-            id={headingId}
-            ref={heading}
-            tabIndex={-1}
-            className="min-w-0 flex-1 truncate rounded-sm text-[13px] font-medium text-foreground/65 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-          >
+      {overlay ? null : (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("panel.resize")}
+          aria-valuenow={width}
+          aria-valuemin={BESIDE_WIDTH_MIN}
+          aria-valuemax={winWidth === null ? undefined : maxWidth(winWidth)}
+          tabIndex={0}
+          data-beside-resize=""
+          onKeyDown={onHandleKey}
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={onHandleUp}
+          onPointerCancel={onHandleCancel}
+          onLostPointerCapture={onHandleLostCapture}
+          onDoubleClick={() => commit(BESIDE_WIDTH_DEFAULT)}
+          className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-foreground/[0.12] focus-visible:bg-foreground/[0.12] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+        />
+      )}
+      {/* The one scroller: the header and body scroll together, as before;
+          a page cell (the room) owns its own scroll. */}
+      <div
+        data-beside-scroll=""
+        className={`flex min-h-0 flex-1 flex-col ${pageBody ? "overflow-hidden" : "overflow-y-auto"}`}
+      >
+        {pageBody ? (
+          <h2 id={headingId} ref={heading} tabIndex={-1} className="sr-only">
             {noun}
           </h2>
-          <Button
-            as={Link}
-            href={page}
-            isIconOnly
-            size="sm"
-            variant="light"
-            radius="full"
-            aria-label={t("panel.openPage")}
-            title={t("panel.openPage")}
-          >
-            <Maximize2 aria-hidden className="h-4 w-4" />
-          </Button>
-          <Dropdown placement="bottom-end">
-            <DropdownTrigger>
-              <Button
-                isIconOnly
-                size="sm"
-                variant="light"
-                radius="full"
-                aria-label={t("panel.more")}
-                title={t("panel.more")}
-              >
-                <MoreHorizontal aria-hidden className="h-4 w-4" />
-              </Button>
-            </DropdownTrigger>
-            <DropdownMenu aria-label={t("panel.more")}>
-              {besideMenu(on, canSwitchOff).map((item) => (
-                <DropdownItem
-                  key={item}
-                  onPress={item === "copy-link" ? onCopyLink : onToggle}
+        ) : (
+          <div className="flex items-center gap-1 border-b border-foreground/[0.06] px-4 py-2">
+            <h2
+              id={headingId}
+              ref={heading}
+              tabIndex={-1}
+              className="min-w-0 flex-1 truncate rounded-sm text-[13px] font-medium text-foreground/65 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
+              {noun}
+            </h2>
+            <Button
+              as={Link}
+              href={page}
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="full"
+              aria-label={t("panel.openPage")}
+              title={t("panel.openPage")}
+            >
+              <Maximize2 aria-hidden className="h-4 w-4" />
+            </Button>
+            <Dropdown placement="bottom-end">
+              <DropdownTrigger>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="light"
+                  radius="full"
+                  aria-label={t("panel.more")}
+                  title={t("panel.more")}
                 >
-                  {t(MENU_WORD[item])}
-                </DropdownItem>
-              ))}
-            </DropdownMenu>
-          </Dropdown>
-          <Button
-            isIconOnly
-            size="sm"
-            variant="light"
-            radius="full"
-            aria-label={t("panel.close")}
-            title={t("panel.close")}
-            onPress={onClose}
-          >
-            <X aria-hidden className="h-4 w-4" />
-          </Button>
+                  <MoreHorizontal aria-hidden className="h-4 w-4" />
+                </Button>
+              </DropdownTrigger>
+              <DropdownMenu aria-label={t("panel.more")}>
+                {besideMenu(on, canSwitchOff).map((item) => (
+                  <DropdownItem
+                    key={item}
+                    onPress={item === "copy-link" ? onCopyLink : onToggle}
+                  >
+                    {t(MENU_WORD[item])}
+                  </DropdownItem>
+                ))}
+              </DropdownMenu>
+            </Dropdown>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="full"
+              aria-label={t("panel.close")}
+              title={t("panel.close")}
+              onPress={onClose}
+            >
+              <X aria-hidden className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+        <div
+          className={
+            pageBody
+              ? "relative flex min-h-0 flex-1 flex-col"
+              : "flex flex-col px-4 py-5"
+          }
+        >
+          {children}
         </div>
-      )}
-      <div
-        className={
-          pageBody
-            ? "relative flex min-h-0 flex-1 flex-col"
-            : "flex flex-col px-4 py-5"
-        }
-      >
-        {children}
       </div>
     </aside>
   );

@@ -153,6 +153,12 @@ const CorpusJobOutputSchema = z
      * of the changed, moved, deleted and missing files. Absent otherwise.
      */
     reimport: z.record(z.string(), z.unknown()).optional(),
+    /**
+     * True when the run filed nothing because the same read already waits
+     * for review: `proposalId` is that proposal, and no file was read again
+     * (no counts). Absent otherwise.
+     */
+    deduplicated: z.literal(true).optional(),
   })
   .nullable();
 
@@ -470,7 +476,14 @@ export function registerCaptureRoutes(app: HubHono): void {
         {
           source: body.source as never,
           items: body.items,
-          sessionId: (c.get("sessionId") as string | undefined) ?? null,
+          // ONLY an explicit body handle (the CLI's `--session <id>`), never
+          // the `X-Session-Id` header: the CLI tags EVERY call with the
+          // conversation's session, so honouring it here parented every
+          // corpus run under the calling agent's work session and gave it
+          // that session's project (finding c56ef9c7). No explicit session:
+          // a top-level run (founder, plan e4d69d6b decision 2). The body
+          // handle is still verified (owner floor) in `resolveImportSession`.
+          sessionId: body.sessionId ?? null,
         }
       );
       // The worker's ImportCorpusPayload, with the queue's send options:

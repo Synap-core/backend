@@ -80,6 +80,7 @@ import { resolvePodOwnerUserId } from "./pod-owner.js";
 import {
   AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
   agentTemplateElementOf,
+  agentTemplateHeldFields,
   isOfficialAgentTemplate,
   readAgentTemplateSpec,
 } from "../agent-templates/install.js";
@@ -192,6 +193,17 @@ export interface KindAdapter {
    * they stay waiting in the update plan until a person applies them.
    */
   manualFields?: readonly string[];
+  /**
+   * Instead of `manualFields`, when which fields are a person's depends on
+   * the row and the change (an agent template: a same-program update of an
+   * official template applies on its own).
+   */
+  heldFields?(
+    row: Record<string, unknown>,
+    live: Record<string, unknown>,
+    desired: Record<string, unknown>,
+    entry: CatalogCacheRowFull
+  ): readonly string[];
   /** Find the row's element within a fetched package definition (by name).
    *  `entry` is the catalog row it was read from (its source and vendor). */
   findElement(
@@ -348,8 +360,11 @@ const ADAPTERS: KindAdapter[] = [
     catalogKind: "agent",
     // What a computer runs, how, and where the pod's key is written are a
     // person's to change: the ONE person-only list the update door also
-    // reads, so the start-up pass holds them for a person's apply.
+    // reads. The start-up pass holds them for a person's apply, except a
+    // same-program update of an official template (`agentTemplateHeldFields`,
+    // decision D3): it applies, with an Undo receipt like any other.
     manualFields: AGENT_TEMPLATE_PERSON_ONLY_FIELDS,
+    heldFields: agentTemplateHeldFields,
     async loadRows(ids) {
       const q = db.select().from(agentTemplates);
       return (ids && ids.length > 0
@@ -449,6 +464,8 @@ export interface InstalledStandaloneRow {
 export interface ResolvedStandaloneRow extends InstalledStandaloneRow {
   catalogVersion: string | null;
   catalogName: string;
+  /** The catalog row the definition was read from (its source and vendor). */
+  catalogEntry: CatalogCacheRowFull;
   live: Record<string, unknown>;
   desired: Record<string, unknown>;
 }
@@ -533,6 +550,7 @@ export async function resolveInstalledRow(
       ...installed,
       catalogVersion: cacheRow.version ?? null,
       catalogName: cacheRow.name ?? source.packageSlug,
+      catalogEntry: cacheRow,
       live,
       desired,
     },
@@ -675,12 +693,13 @@ export async function reconcileStandaloneConfigsToTemplates(
           report.skipped.push({ ...base, reason: resolution.reason });
           continue;
         }
-        const { live, desired, catalogVersion, catalogName } =
+        const { live, desired, catalogVersion, catalogName, catalogEntry } =
           resolution.resolved;
 
         const { r, held } = holdManualFields(
           threeWayMergeFields(live, source.baseline, desired),
-          adapter.manualFields,
+          adapter.heldFields?.(row, live, desired, catalogEntry) ??
+            adapter.manualFields,
           live,
           source.baseline
         );

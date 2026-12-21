@@ -15,6 +15,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Button, Tab, Tabs } from "@heroui/react";
 import { ContentBody } from "./content-block";
+import { contentMarksT } from "./copy";
 import {
   changeRunSpans,
   foldUnchanged,
@@ -54,6 +55,7 @@ function Markdown({ text }: { text: string }) {
 
 /** Word segments, the removed ones struck, the added ones tinted. */
 function Words({ words }: { words: readonly WordSegment[] }) {
+  const t = contentMarksT();
   return (
     <>
       {words.map((w, i) =>
@@ -64,7 +66,7 @@ function Words({ words }: { words: readonly WordSegment[] }) {
             key={i}
             className="rounded-sm bg-status-down/15 text-foreground/70"
           >
-            <span className="sr-only">Removed: </span>
+            <span className="sr-only">{`${t("diff.removed")} `}</span>
             {w.text}
           </del>
         ) : (
@@ -72,7 +74,7 @@ function Words({ words }: { words: readonly WordSegment[] }) {
             key={i}
             className="rounded-sm bg-status-healthy/20 underline decoration-status-healthy decoration-2 underline-offset-2"
           >
-            <span className="sr-only">Added: </span>
+            <span className="sr-only">{`${t("diff.added")} `}</span>
             {w.text}
           </ins>
         )
@@ -114,6 +116,7 @@ export function Gutter({ mark }: { mark: "add" | "del" | "change" }) {
 
 /** One block, added or removed, rendered. */
 function Block({ tone, text }: { tone: "add" | "del"; text: string }) {
+  const t = contentMarksT();
   return (
     <div
       className={`flex min-w-0 gap-1.5 rounded-r-md py-1.5 pl-1.5 pr-2 ${
@@ -129,7 +132,7 @@ function Block({ tone, text }: { tone: "add" | "del"; text: string }) {
         }`}
       >
         <span className="sr-only">
-          {tone === "add" ? "Added:" : "Removed:"}
+          {tone === "add" ? t("diff.added") : t("diff.removed")}
         </span>
         <Markdown text={text} />
       </div>
@@ -180,6 +183,7 @@ function FoldButton({
   noun: "paragraph" | "line";
   onOpen: () => void;
 }) {
+  const t = contentMarksT();
   return (
     <Button
       size="sm"
@@ -187,8 +191,9 @@ function FoldButton({
       className="h-7 self-start px-2 text-[12px] text-foreground/60"
       onPress={onOpen}
     >
-      Show {count} unchanged {noun}
-      {count === 1 ? "" : "s"}
+      {t(noun === "line" ? "diff.fold.line" : "diff.fold.paragraph", {
+        n: count,
+      })}
     </Button>
   );
 }
@@ -383,6 +388,7 @@ function LinesReading({
   code: boolean;
 }) {
   const { isOpen, openFold } = useOpenFolds();
+  const t = contentMarksT();
   const items = unfold(
     foldUnchanged(rows, (r) => r.op === "same", LINE_CONTEXT),
     isOpen
@@ -427,9 +433,9 @@ function LinesReading({
                 <td
                   aria-label={
                     row.op === "add"
-                      ? "Added"
+                      ? t("diff.addedLine")
                       : row.op === "del"
-                        ? "Removed"
+                        ? t("diff.removedLine")
                         : undefined
                   }
                   className={`w-0 select-none px-1 align-top ${
@@ -457,13 +463,12 @@ function LinesReading({
 /** "+12 −3": how many lines it adds and removes. */
 function Counts({ rows }: { rows: readonly LineRow[] }) {
   const { added, removed } = lineCounts(rows);
+  const t = contentMarksT();
   return (
     <span className="font-mono text-[12px] tabular-nums">
       <span className="text-status-healthy">+{added}</span>{" "}
       <span className="text-status-down">−{removed}</span>
-      <span className="sr-only">
-        {` lines: ${added} added, ${removed} removed`}
-      </span>
+      <span className="sr-only">{t("diff.counts", { added, removed })}</span>
     </span>
   );
 }
@@ -494,6 +499,7 @@ export function TextDiff({
     () => lineDiff(change.before, change.after),
     [change.before, change.after]
   );
+  const t = contentMarksT();
   return (
     <section className="flex min-w-0 flex-col gap-2" data-text-diff="">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -508,7 +514,7 @@ export function TextDiff({
         {!code && (
           <Tabs
             size="sm"
-            aria-label="Read this change as"
+            aria-label={t("diff.reading.label")}
             selectedKey={reading}
             onSelectionChange={(key) => setReading(key as Reading)}
             classNames={{
@@ -516,9 +522,9 @@ export function TextDiff({
               tab: "text-[12px]",
             }}
           >
-            <Tab key="changes" title="Changes" />
-            <Tab key="side" title="Side by side" />
-            <Tab key="lines" title="Lines" />
+            <Tab key="changes" title={t("diff.reading.changes")} />
+            <Tab key="side" title={t("diff.reading.side")} />
+            <Tab key="lines" title={t("diff.reading.lines")} />
           </Tabs>
         )}
       </div>

@@ -56,6 +56,7 @@ import {
   endedWithLabelKey,
   loadSessionLiveness,
 } from "../session-liveness.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -114,6 +115,8 @@ async function runner(
     seenAgo: number;
     endedAgo?: number;
     verdict?: string | null;
+    /** Why, with the verdict (`verdict_reason`, 0537). */
+    reason?: string | null;
     exitCode?: string | null;
     fencedAgo?: number;
     harness?: string;
@@ -123,7 +126,7 @@ async function runner(
   }
 ) {
   await q(
-    `insert into session_runners (session_id, client_key, user_id, harness, conversation_id, process_key, state, state_since, verdict, exit_code, fenced_at, fenced_by, first_seen_at, last_seen_at, run_epoch, agent_user_id)
+    `insert into session_runners (session_id, client_key, user_id, harness, conversation_id, process_key, state, state_since, verdict, exit_code, fenced_at, fenced_by, first_seen_at, last_seen_at, run_epoch, agent_user_id, verdict_reason)
      values ($1, $2, $3, $4, '', $5, $6,
              case when $7::int is null then null else now() - ($7::int * interval '1 minute') end,
              $8, $9,
@@ -131,7 +134,7 @@ async function runner(
              case when $10::int is null then null else 'person' end,
              now() - interval '1 hour',
              now() - ($11::int * interval '1 minute'),
-             $12, $13)`,
+             $12, $13, $14)`,
     [
       sessionId,
       `key:${randomUUID()}`,
@@ -146,6 +149,7 @@ async function runner(
       over.seenAgo,
       over.epoch ?? null,
       over.agent ?? null,
+      over.reason ?? null,
     ]
   );
 }
@@ -183,6 +187,8 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
 });
 
 describe("loadSessionLiveness reads the runners: a run that ended wins (finding 6a5973e9)", () => {
@@ -201,6 +207,7 @@ describe("loadSessionLiveness reads the runners: a run that ended wins (finding 
       ended: {
         at: expect.any(Date),
         verdict: null,
+        reason: null,
         exitCode: "0",
         outputs: "unmet",
       },
@@ -227,7 +234,30 @@ describe("loadSessionLiveness reads the runners: a run that ended wins (finding 
 
     const end = sessionRunEnded(await read(s));
     expect(end?.verdict).toBe("blocked");
+    expect(end?.reason).toBeNull();
     expect(runEndResult(end!)).toBe("blocked");
+  });
+
+  it("BLOCKED with its reason (0537): the reason is read from the runner row and printed with the end", async () => {
+    const why = "un environnement inscriptible est nécessaire";
+    const s = await session();
+    await runner(s.id, {
+      state: "ended",
+      seenAgo: 3,
+      endedAgo: 3,
+      verdict: "blocked",
+      reason: why,
+      exitCode: "0",
+    });
+
+    const live = await read(s);
+    expect(sessionRunEnded(live)?.reason).toBe(why);
+    expect(endedWithLabelKey(sessionLiveEnd(live, Date.now()))).toMatchObject({
+      result: "blocked",
+      labelKey: "run_blocked",
+      verdict: "blocked",
+      reason: why,
+    });
   });
 
   it("DELIVERED: the declared deliverables are met", async () => {

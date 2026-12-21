@@ -80,6 +80,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { clearSpaceContractCache } from "../space-contract/space-start-read.js";
 import { runWithGrant, type KeyGrant } from "@synap/database";
 import { diagnoseRouter } from "./index.js";
+import { fencedIdRefusal } from "./fenced-modes.js";
 
 const ALICE = "user-alice";
 const BOB = "user-bob";
@@ -283,9 +284,10 @@ const diag = (grant: KeyGrant | null, id: string) => {
   const run = () => diagnoseRouter({ userId: ALICE, id });
   return grant ? runWithGrant(grant, run) : run();
 };
-const ghostOf = (id: string) => ({
-  error: `No diagnosable object found for id ${id}`,
-});
+// A fenced key's answer for any id that is not a space its grant names: the
+// permission said as one (never "not found", live 17 Dec 2026), the same
+// whatever is behind the id.
+const ghostOf = (id: string) => ({ error: fencedIdRefusal(id) });
 
 describe("diagnose answers a fenced key the health of the space its grant names", () => {
   it("a key granted the space gets that space's health, and only its own row", async () => {
@@ -335,6 +337,19 @@ describe("diagnose answers a fenced key the health of the space its grant names"
 
   it("an id that is not a workspace answers a fenced key as an absent id", async () => {
     expect(await diag(grantOn(WS), FINDING)).toEqual(ghostOf(FINDING));
+  });
+
+  it("an object id (a session, a view) is said NOT ALLOWED by id, never 'not found'", async () => {
+    const asked = (await diag(grantOn(WS), FINDING)) as { error?: string };
+    expect(asked.error).toMatch(
+      /^Not allowed by id: a scoped key diagnoses by id only a space its grant names/
+    );
+    expect(asked.error).toMatch(/synap_get_session/);
+    expect(asked.error).not.toMatch(/No diagnosable object found/);
+    // A malformed id is still told to pass the full one.
+    expect(await diag(grantOn(WS), "433f512b")).toEqual({
+      error: `"433f512b" is not a full id — pass the complete UUID (the list tools return it verbatim)`,
+    });
   });
 
   it("an unfenced key (no grant, or a bare *) is answered as before: the whole landscape", async () => {

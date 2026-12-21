@@ -126,6 +126,8 @@ export interface ReadUrlDeps {
  */
 const READ_FAILURE_OF: Record<FailureErrorClass, UrlReadFailureClass> = {
   transient: "unavailable",
+  rate_limited: "unavailable",
+  provider_setup: "refused",
   auth: "auth",
   no_connection: "auth",
   permission: "refused",

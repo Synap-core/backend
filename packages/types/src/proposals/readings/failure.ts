@@ -43,7 +43,7 @@ export const FAILURE_HANDLING_ACTIONS = [
 export type FailureHandlingAction = (typeof FAILURE_HANDLING_ACTIONS)[number];
 
 /** Classes a plain second try can clear: the cause was not the request. */
-const RETRYABLE = new Set(["transient", "unknown"]);
+const RETRYABLE = new Set(["transient", "rate_limited", "unknown"]);
 /** Classes a connection clears: the person connects, then it can go. */
 const CONNECT = new Set(["auth", "no_connection", "not_connected"]);
 
@@ -86,6 +86,8 @@ export interface FailureHandlingRow {
   status?: string | null;
   /** The stored envelope (`proposals.data`). */
   data?: unknown;
+  /** The filing session's status, when read (see `effectiveFailureOwner`). */
+  sessionStatus?: string | null;
 }
 
 const named = (name: string | null | undefined): string | null =>
@@ -114,7 +116,18 @@ export function failureHandlingView(
   const since = formatRelative(handling.at, opts.now ?? Date.now(), {
     locale,
   });
-  if (handling.owner === "ai") {
+  const owner = effectiveFailureOwner(
+    handling,
+    opts.now ?? Date.now(),
+    row.sessionStatus
+  );
+  // Handed back to an AI whose session ended: it reads as the person's, said
+  // as "no longer working on this" (the stamp itself is not rewritten).
+  const why: FailureHandling["why"] =
+    handling.owner === "ai" && owner === "person"
+      ? "unreachable"
+      : handling.why;
+  if (owner === "ai") {
     return {
       state: "sent_back",
       owner: "ai",
@@ -128,7 +141,6 @@ export function failureHandlingView(
       actionLabel: null,
     };
   }
-  const owner = effectiveFailureOwner(handling, opts.now ?? Date.now());
   if (owner === "system") {
     const max = handling.maxAttempts ?? FAILURE_RETRY_ATTEMPTS;
     return {
@@ -151,21 +163,29 @@ export function failureHandlingView(
       actionLabel: null,
     };
   }
-  const action = failureHandlingAction(handling);
-  const note =
-    handling.why === "loop_cap"
+  const action = failureHandlingAction({ ...handling, why });
+  // Handed back to an AI that is gone, for a request only a fresh change can
+  // fix (the item changed, or the request was invalid): Try again would fail
+  // the same way, so the one action stays Dismiss, said in one line.
+  const staleRequest =
+    why === "unreachable" &&
+    (handling.errorClass === "conflict" ||
+      handling.errorClass === "validation");
+  const note = staleRequest
+    ? t("proposals.failure.why.changedSince")
+    : why === "loop_cap"
       ? agent
         ? t("proposals.failure.why.loop_cap", { agent })
         : t("proposals.failure.why.loop_capUnnamed")
-      : handling.why === "unreachable"
+      : why === "unreachable"
         ? agent
           ? t("proposals.failure.why.unreachable", { agent })
           : t("proposals.failure.why.unreachableUnnamed")
-        : handling.why === "retries_done"
+        : why === "retries_done"
           ? t("proposals.failure.why.retries_done", {
               max: handling.maxAttempts ?? FAILURE_RETRY_ATTEMPTS,
             })
-          : handling.why === "awaiting_connection"
+          : why === "awaiting_connection"
             ? t("proposals.failure.why.awaiting_connection")
             : null;
   return {

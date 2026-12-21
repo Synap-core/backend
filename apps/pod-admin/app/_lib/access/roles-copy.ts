@@ -5,7 +5,7 @@
  *
  * The built-in roles are the pod's presets (`GRANT_PRESETS`); their names
  * here are the product's words for them, keyed by preset id (founder, 10–11
- * Dec 2026: "AI — read & propose" is called Standard). A custom role's name
+ * Dec 2026: "AI — read & propose" was called Standard; 19 Dec 2026: Normal). A custom role's name
  * is content, shown as written.
  *
  * Not here, on purpose: the area names (`copy.ts` `access.area.*`), the level
@@ -18,9 +18,12 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   // Built-in roles: name and one line of what each allows.
-  "role.preset.agent-read-propose.name": "Standard",
+  "role.preset.agent-read-propose.name": "Normal",
   "role.preset.agent-read-propose.line":
-    "Reads everything and changes things. Never deletes or approves.",
+    "Reads everything and changes things, deletes with Undo. Never purges or approves.",
+  "role.preset.agent-read-suggest.name": "Read & suggest",
+  "role.preset.agent-read-suggest.line":
+    "Reads everything and suggests changes, each one waiting for your approval.",
   "role.preset.read-only-site.name": "Read-only site",
   "role.preset.read-only-site.line":
     "Sees records, documents and views. Changes nothing.",
@@ -77,9 +80,12 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "role.preset.agent-read-propose.name": "Standard",
+  "role.preset.agent-read-propose.name": "Normal",
   "role.preset.agent-read-propose.line":
-    "Lit tout et modifie. Ne supprime ni n’approuve jamais.",
+    "Lit tout et modifie, supprime avec annulation. Ne purge ni n’approuve jamais.",
+  "role.preset.agent-read-suggest.name": "Lecture et suggestions",
+  "role.preset.agent-read-suggest.line":
+    "Lit tout et suggère des modifications, chacune en attente de votre approbation.",
   "role.preset.read-only-site.name": "Site en lecture seule",
   "role.preset.read-only-site.line":
     "Voit les fiches, les documents et les vues. Ne modifie rien.",

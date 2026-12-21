@@ -34,6 +34,7 @@ import {
   type ThemeMode,
   type Tokens,
 } from "./ochre-theme";
+import { COMPILED_THEME_SELECTORS } from "./theme-frame";
 
 /** The most a theme file may weigh. */
 export const MAX_THEME_BYTES = 32 * 1024;
@@ -44,6 +45,11 @@ export const MAX_THEME_BYTES = 32 * 1024;
  * `tailwind.config.ts`; none is free-form.
  */
 export const PA_TOKENS = {
+  /**
+   * ONE dial for every other corner: Tailwind's fixed `rounded-sm|md|lg|xl|2xl|3xl`
+   * (580 uses) are multiplied by it. 1 = the console's own corners, 1.75 = Menteo's.
+   */
+  "pa-radius-scale": "scale",
   /** HeroUI's three radii (pane / card / inner): `rounded-small|medium|large`. */
   "pa-radius-small": "radius",
   "pa-radius-medium": "radius",
@@ -59,12 +65,28 @@ export const PA_TOKENS = {
   "pa-dur-base": "any",
   "pa-dur-slow": "any",
   "pa-press-scale": "any",
+  /** The page's background field: any css background-image (gradients), per mode. */
+  "pa-bloom": "any",
+  /** The fill of the top bar and the side nav (`.pa-chrome`); they blur like glass. */
+  "pa-chrome-fill": "any",
   /** Glass: the `.pa-glass` backdrop (globals.css) reads these. */
   "pa-glass-blur": "any",
   "pa-glass-saturate": "any",
 } as const;
 
 type PaToken = keyof typeof PA_TOKENS;
+
+/**
+ * Look tokens that existed and were removed. A theme saved while they were valid
+ * (the pod keeps the admin's text as written) must keep compiling after an
+ * upgrade, so they are accepted and ignored, never an error: a removed token
+ * silently dropping a whole theme to the default look is the worst way to
+ * deprecate. Add a name here when you remove a token from PA_TOKENS.
+ */
+export const REMOVED_PA_TOKENS: ReadonlySet<string> = new Set([
+  "--pa-glass-fill", // removed with the glass-as-backdrop-only change (#2078 follow-up)
+  "--pa-glass-edge",
+]);
 
 type Decls = Record<string, string>;
 export type ThemeFile = { root: Decls; light: Decls; dark: Decls };
@@ -92,6 +114,7 @@ const FORBIDDEN_VALUE =
 const ALLOWED_CHARS = /^[\w\s#%.,()"'/+*:-]*$/;
 const FONT_STACK =
   /^\s*(?:"[^"]+"|'[^']+'|[A-Za-z0-9 _-]+)(?:\s*,\s*(?:"[^"]+"|'[^']+'|[A-Za-z0-9 _-]+))*\s*$/;
+const SCALE = /^\d+(?:\.\d+)?$/;
 const RADIUS = /^\d+(?:\.\d+)?(?:px|rem|em)$/;
 
 function stripComments(css: string): string {
@@ -136,6 +159,8 @@ function checkValue(name: string, value: string): string | null {
     : "any";
   if (kind === "radius" && !RADIUS.test(value))
     return "a radius is a length such as 12px or 0.75rem";
+  if (kind === "scale" && !(SCALE.test(value) && +value >= 0.5 && +value <= 3))
+    return "a corner scale is a number from 0.5 to 3 (1 = the console's own corners)";
   if (kind === "font" && !FONT_STACK.test(value))
     return 'a font stack lists family names only, e.g. "SF Pro Text", system-ui, sans-serif';
   return null;
@@ -194,11 +219,10 @@ export function parseThemeFile(
           continue;
         }
       } else if (name.startsWith("--pa-")) {
+        if (REMOVED_PA_TOKENS.has(name)) continue; // valid once: accepted, ignored
         if (!(name.slice(2) in PA_TOKENS)) {
           errors.push(
-            `${name} is not a console look token (${Object.keys(PA_TOKENS)
-              .map((t) => `--${t}`)
-              .join(", ")})`
+            `${name} is not a console look token (see themes/README.md for the list)`
           );
           continue;
         }
@@ -223,7 +247,7 @@ export function parseThemeFile(
       file[target][name] = value;
     }
   }
-  return { file, errors };
+  return { file, errors: [...new Set(errors)] };
 }
 
 const synapOnly = (decls: Decls): Tokens => {
@@ -364,8 +388,18 @@ export function compileTheme(themeCss: string, mirrorCss: string): ThemeResult {
 
   const css =
     `/* pod-admin theme file, compiled: do not edit */\n` +
-    serialise(":root:root", { ...file.root, ...radii, ...fonts }) +
-    serialise(":root.light", { ...file.light, ...colorBlocks.light }) +
-    serialise(":root.dark", { ...file.dark, ...colorBlocks.dark });
+    serialise(COMPILED_THEME_SELECTORS.root, {
+      ...file.root,
+      ...radii,
+      ...fonts,
+    }) +
+    serialise(COMPILED_THEME_SELECTORS.light, {
+      ...file.light,
+      ...colorBlocks.light,
+    }) +
+    serialise(COMPILED_THEME_SELECTORS.dark, {
+      ...file.dark,
+      ...colorBlocks.dark,
+    });
   return { ok: true, css, warnings: [] };
 }

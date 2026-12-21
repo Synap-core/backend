@@ -13,6 +13,7 @@
  */
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
+import type { StartStepId } from "@synap-core/types/onboarding/start";
 import {
   PRESENCE_ENFORCE_MIN_WAYS,
   PRESENCE_NEEDS_TWO_WAYS,
@@ -82,6 +83,20 @@ export function waysInMark(state: WaysIn): WaysInMark | null {
   };
 }
 
+/**
+ * Will an approval this person makes now ask for a way to confirm it's
+ * them that they do not hold? The pod demands a proof only under `enforce`
+ * (`checkPresence`), and any way in can give one: a passkey, a device key
+ * (Relay), the authenticator app or a recovery code. So: `enforce` and none.
+ * Then the page offers a passkey inline BEFORE the approval (`/device`), so
+ * the person never leaves it for the passkeys page and the request's short
+ * code survives. Loading or a failed read: false, the approval goes as
+ * before and the pod decides.
+ */
+export function approvalNeedsFirstWay(state: WaysIn): boolean {
+  return state.kind === "ready" && state.enforce && state.count === 0;
+}
+
 /** The recovery codes' state as the top bar caches it (`useRecoveryCodesState`). */
 export type RecoveryCodesState = "unknown" | "set" | "not_set";
 
@@ -122,8 +137,21 @@ export function securityNudge(
 /**
  * Does this ask light the top bar's ⚠ mark? Every ask that guards the person
  * from being locked out does; the offer to set up this device does not.
+ *
+ * One nudge at a time, the journey first (19 Dec 2026): while the console's
+ * "Continue setup" line points at a step before or AT the secure-access step
+ * (`setupStep`, from `continueSetupLine`), that step asks for these same
+ * ways in, so the line speaks and the mark waits. Once the person went past
+ * it (Continue, or "Skip for now"), the mark is back: the access step
+ * promises "Security in the account menu keeps reminding you".
  */
-export function nudgeMarks(nudge: SecurityNudge): boolean {
+export function nudgeMarks(
+  nudge: SecurityNudge,
+  setupStep: StartStepId | null = null
+): boolean {
+  if (setupStep === "start:intent" || setupStep === "start:access") {
+    return false;
+  }
   return nudge !== null && nudge !== "this-device";
 }
 

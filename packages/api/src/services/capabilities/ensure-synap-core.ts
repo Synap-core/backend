@@ -1200,6 +1200,39 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
         },
       },
     },
+    // ── Close an AI report on the Control Plane by its merged PR ─────────────
+    {
+      name: "agent_report.mark_fixed",
+      kind: "builtin",
+      scope: "pod",
+      // No member of the intent vocabulary means "close a report on the CP".
+      intent: null,
+      // An agent never closes a report itself: its run is always a proposal
+      // the person approves, re-run as that person.
+      metadata: { proposeOnly: true },
+      description:
+        "Close the Control Plane AI report behind a finding, naming the merged Synap-core/backend PR that fixed it; the CP replies to the reporting agent and resolves the report. " +
+        "Only the operator's pod, run by a pod admin: for an agent this ALWAYS files a proposal the person approves. " +
+        "The report id is read from the finding (cpTicketId), and the PR must already be recorded as an output (ref.url) on a session whose subject is that finding; otherwise it is refused with what is missing. " +
+        "Returns { status: fixed, reportId, pr, url, mergedAt, resolved, repliedOnly }. Args: findingId (required), pr (required: the PR number).",
+      parameters: {
+        type: "object",
+        required: ["findingId", "pr"],
+        properties: {
+          findingId: {
+            type: "string",
+            description:
+              "The finding entity whose AI report is closed (it carries the report id as cpTicketId).",
+          },
+          pr: {
+            type: "integer",
+            description:
+              "The merged Synap-core/backend PR number, as recorded on the finding's session.",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
     {
       name: "inbound_source.connect",
       kind: "builtin",
@@ -1587,7 +1620,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // playbook stage's tools (INTENTIONALLY_UNROUTABLE in the
       // intent-reachability tripwire).
       description:
-        "Read one pod health section exactly as synap_diagnose type:<section> reads it: its mark, each metric's newest reading (KPI) and its 14-day trend. section: 'work' (sessions, goals, playbooks, what is owed to the person) or 'reactions' (automations and rules). Only the pod owner or an admin, or an agent or the pod's AI acting for one, with full access. A key or AI whose access limit is narrower than full access gets { status: 'withheld', section, reason, allowed } (allowed = the sections it may read), never an empty answer; a plain member is refused. Answer: { status: 'ok', section, report: { mode: 'class', type, summary, detail } }. Read-only.",
+        "Read one pod health section exactly as synap_diagnose type:<section> reads it: its mark, each metric's newest reading (KPI) and its 14-day trend. section: 'work' (sessions, goals, playbooks, what is owed to the person) or 'reactions' (automations and rules). Only the pod owner or an admin, or an agent or the pod's AI acting for one. A key whose access is limited reads it once it holds the permission 'health.read'; without it, it gets { status: 'withheld', section, reason, allowed, permission: 'health.read', request } (request = the access request already filed: give the person its url, one approval, then go on), never an empty answer; a plain member is refused. Answer: { status: 'ok', section, report: { mode: 'class', type, summary, detail } }. Read-only.",
       parameters: {
         type: "object",
         required: ["section"],

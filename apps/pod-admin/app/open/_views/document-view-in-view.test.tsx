@@ -171,6 +171,20 @@ vi.mock("../../../lib/trpc", async () => ({
       repair: { useMutation: () => ({ mutate() {}, isPending: false }) },
     },
     documents: {
+      // The header's release mark (versions plan b24e4f1a): none read here.
+      versions: {
+        list: {
+          useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
+          useInfiniteQuery: () => ({
+            data: undefined,
+            isError: false,
+            refetch() {},
+            hasNextPage: false,
+            isFetchingNextPage: false,
+            fetchNextPage() {},
+          }),
+        },
+      },
       get: { useQuery: () => loaded(state.document) },
       // The header's Share → Download a copy (not under test here).
       exportStatus: { useQuery: () => loaded({ pdfEngine: "off" }) },
@@ -593,6 +607,8 @@ describe("the bar sends the changes decided on the document", () => {
               },
             ],
           },
+          // The decision outlives the revision: kept 1 of the request's 2.
+          hunkReview: { kept: 1, of: 2 },
         },
       },
     ]);
@@ -613,5 +629,14 @@ describe("the bar sends the changes decided on the document", () => {
       "Decide the other change first, or approve all."
     );
     expect(calls.revise).toHaveLength(0);
+  });
+
+  it("every change left out: the bar says Reject all closes it, before any press (dogfood)", () => {
+    const html = bar({ "hunk-0": "reject", "hunk-1": "reject" });
+    expect(text(html)).toContain("0 to apply · 2 left out · 0 to decide");
+    expect(text(html)).toContain(
+      "Every change is left out: reject all to close the request."
+    );
+    expect(html).not.toContain('data-verb="approve-selected"');
   });
 });

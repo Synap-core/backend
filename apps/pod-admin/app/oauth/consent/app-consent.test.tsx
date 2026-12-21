@@ -454,3 +454,77 @@ describe("the sheets' choices", () => {
     expect(out).toContain("There is no “everywhere” for changes.");
   });
 });
+
+describe("the one preset row (founder, 19 Dec 2026: the same presets for every AI)", () => {
+  /** Content Studio, asking to delete posts too. */
+  const DELETER = {
+    ...STUDIO,
+    permissions: [
+      ...(STUDIO as unknown as { permissions: unknown[] }).permissions,
+      {
+        permission: "entity.post.delete",
+        workspaces: [BUILDER, CONTENT, ECO],
+        reason: "To clear old drafts.",
+      },
+    ],
+  } as unknown as App;
+
+  function first(app: App, draft?: ConsentDraft) {
+    const offer = offerOf(app);
+    const asked = firstDraft(offer, { verified: true });
+    const d = draft ?? asked;
+    return html(
+      <AppConsent
+        app={app}
+        appName="Content Studio"
+        registeredAt={new Date("2026-10-01T00:00:00Z")}
+        redirectHost={app.domain}
+        draft={d}
+        asked={asked}
+        onDraft={() => {}}
+        onSpaceCreated={() => {}}
+        busy={false}
+        step={{ kind: "idle" }}
+        blockedReason={draftBlockedReason(
+          d,
+          offer,
+          canRows(offer, app.actsAs.kind)
+        )}
+        onDecide={() => {}}
+      />
+    );
+  }
+
+  it("leads with What it asks for, pre-selected; never Read & suggest for an app; the three lines stay below as its Customise", () => {
+    const out = first(DELETER);
+    expect(out).toContain('data-testid="consent-presets"');
+    const t = out
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ");
+    expect(t).toContain("What it asks for");
+    expect(t).not.toContain("Read & suggest");
+    expect(t).not.toContain("Full access");
+    expect(out).toMatch(/value="asks"[^>]*checked|checked[^>]*value="asks"/);
+    expect(out.match(/data-line="(can|in|write)"/g)).toHaveLength(3);
+  });
+
+  it("a line narrowed under Customise leaves the preset off", () => {
+    const asked = firstDraft(offerOf(DELETER), { verified: true });
+    const narrowed = {
+      ...asked,
+      permissions: new Set(
+        [...asked.permissions].filter((p) => p !== "entity.post.delete")
+      ),
+    };
+    const out = first(DELETER, narrowed);
+    expect(out).toContain('data-testid="consent-presets"');
+    expect(out).not.toMatch(
+      /value="asks"[^>]*checked|checked[^>]*value="asks"/
+    );
+  });
+
+  it("no row on a re-consent", () => {
+    expect(consent(CHAT)).not.toContain('data-testid="consent-presets"');
+  });
+});

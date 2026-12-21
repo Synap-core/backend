@@ -276,6 +276,13 @@ describe("content is drawn, never injected", () => {
       "object",
       "connected-objects.tsx"
     );
+    // A session's hand-back picture and the first page it made are drawn by
+    // the preview too (no bridge, decision 79eb0b7b): a thumbnail of an
+    // output, the output's own page one door away (asserted below).
+    const sessionPreviewSites = [
+      join("app", "_lib", "object", "views", "hand-back-card.tsx"),
+      join("app", "_lib", "object", "views", "session-made.tsx"),
+    ];
     // A cell's own page (`/open/cell/<key>`) runs a page cell as a
     // document's body does: the same bridged frame.
     const cellPage = join("app", "open", "_views", "cell-view.tsx");
@@ -313,6 +320,7 @@ describe("content is drawn, never injected", () => {
         versionPreview,
         renderedSite,
         ...proposalSites,
+        ...sessionPreviewSites,
       ].sort()
     );
     // Second order, derived: files that run the page frame through a
@@ -368,7 +376,6 @@ describe("content is drawn, never injected", () => {
           "_lib",
           "cell-console.tsx"
         ),
-        join("app", "(admin)", "display", "pages", "_lib", "page-console.tsx"),
         join("app", "_lib", "object", "views", "session-body.tsx"),
         // A scope's Home bound to a page: its page runs as a record's
         // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).
@@ -376,6 +383,11 @@ describe("content is drawn, never injected", () => {
         // A document's Look picker: the selected look's preview, ONE frame
         // while the picker is open (`look-picker.test.tsx`).
         join("app", "_lib", "look-picker", "look-picker.tsx"),
+        // A past version of a stored HTML page (`?at=`, versions plan
+        // b24e4f1a): its content drawn read-only through
+        // `DocumentContentSection`, the same ONE page frame as the page's
+        // body, one per page (`version-reading.test.tsx`).
+        join("app", "_lib", "object", "time", "version-reading.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
         // A record drawn by a cell that IS its page (frame contract 37,
@@ -388,6 +400,14 @@ describe("content is drawn, never injected", () => {
         join("app", "proposal", "[id]", "ToolRunArguments.tsx"),
       ].sort()
     );
+    // The session's preview sites draw through the PREVIEW (no bridge) only.
+    for (const site of sessionPreviewSites) {
+      const body = FILES.find((f) => f.path === site)?.body ?? "";
+      expect(body, site).toContain("<HtmlPagePreview");
+      expect(body, site).not.toMatch(
+        /\b(?:HtmlFrame|SandboxedFrame|HtmlPageSection|HtmlPageBody)\b/
+      );
+    }
     // The connected-objects site draws through the PREVIEW (no bridge) only:
     // never the bridged frame, section or body.
     const connectedBody =
@@ -520,17 +540,6 @@ describe("content is drawn, never injected", () => {
         // the same way: `view-view-change.test.tsx`, `proposed-board.test.ts`.
         join("app", "proposal", "[id]", "ProposedBoardRendered.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
-        // Display's open look, its "Real data" view only: the kind's latest
-        // record drawn as its card and its detail, mounted only when the
-        // person picks that view (`look-console.test.tsx`).
-        join(
-          "app",
-          "(admin)",
-          "display",
-          "_lib",
-          "kind-looks",
-          "look-console.tsx"
-        ),
         // Display's cell page, its Preview of ONE kept version: in review
         // mode, sample data unless the person opts in, one frame per page
         // (`module-frame-review.test.tsx`).

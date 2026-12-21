@@ -29,6 +29,14 @@
  *     as presence and a presence ticket never as a room (each read filters on
  *     its kind, not only on the prefix); 0488 runs twice, the baseline and
  *     the coherence list carry `kind`.
+ *   - 0552: a pod APP's presence ticket is held by its connection KEY and
+ *     names ONE channel, with no session: the table refuses a key's presence
+ *     ticket with no channel, a session's with a channel, a room ticket with
+ *     a channel, and both holders at once; `mintPresenceTicket` refuses a key
+ *     with no channel and a session with one before writing; its claim
+ *     answers the key, the channel, the key's own user and binding (once,
+ *     before it expires), and a session's claim is unchanged; 0552 runs
+ *     twice, the baseline and the coherence list carry `channel_id`.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -62,6 +70,7 @@ const read = (f: string) =>
 const M0438 = read("0438_realtime_room_tickets.sql");
 const M0470 = read("0470_session_room_tickets.sql");
 const M0488 = read("0488_presence_tickets.sql");
+const M0552 = read("0552_app_presence_tickets.sql");
 const BASELINE = read("0000_baseline_schema.sql");
 
 const DOC = randomUUID();
@@ -78,6 +87,7 @@ beforeAll(async () => {
       id uuid PRIMARY KEY,
       user_id text NOT NULL,
       key_type text NOT NULL,
+      workspace_id uuid,
       instance_id text,
       is_active boolean NOT NULL DEFAULT true,
       revoked_at timestamptz,
@@ -90,6 +100,8 @@ beforeAll(async () => {
   await pg.exec(M0470);
   await pg.exec(M0488);
   await pg.exec(M0488);
+  await pg.exec(M0552);
+  await pg.exec(M0552);
   db = drizzle(pg, { schema });
 }, 60_000);
 afterAll(async () => {
@@ -618,6 +630,164 @@ describe("0488 presence tickets: a session's own /presence room", () => {
     expect(
       REQUIRED_COLUMNS.some(
         (c) => c.table === "realtime_room_tickets" && c.column === "kind"
+      )
+    ).toBe(true);
+  });
+});
+
+describe("0552 a pod app's presence ticket: one channel, held by its key", () => {
+  const CHANNEL = randomUUID();
+  const insert = (
+    hash: string,
+    cols: string,
+    values: string,
+    params: unknown[]
+  ) =>
+    pg.query(
+      `INSERT INTO realtime_room_tickets (ticket_hash, user_id, kind, access, expires_at, ${cols})
+       VALUES ('${hash}', 'u', ${values})`,
+      params
+    );
+
+  it("the table keeps a key's presence ticket on one channel, and a channel on nothing else", async () => {
+    // The one new shape it admits: a key and a channel, no session.
+    await insert(
+      "h-a-ok",
+      "api_key_id, channel_id",
+      "'presence', 'read', now(), $1, $2",
+      [KEY, CHANNEL]
+    );
+    // A key with no channel.
+    await expect(
+      insert("h-a-nochan", "api_key_id", "'presence', 'read', now(), $1", [KEY])
+    ).rejects.toThrow(/realtime_room_tickets_kind_check/);
+    // A session's presence ticket naming a channel.
+    await expect(
+      insert(
+        "h-a-sesschan",
+        "kratos_session_id, channel_id",
+        "'presence', 'read', now(), 'ks-1', $1",
+        [CHANNEL]
+      )
+    ).rejects.toThrow(/realtime_room_tickets_kind_check/);
+    // Both holders at once.
+    await expect(
+      insert(
+        "h-a-both",
+        "api_key_id, kratos_session_id, channel_id",
+        "'presence', 'read', now(), $1, 'ks-1', $2",
+        [KEY, CHANNEL]
+      )
+    ).rejects.toThrow(
+      /realtime_room_tickets_kind_check|realtime_room_tickets_holder_check/
+    );
+    // Edit: an app's presence socket only listens too.
+    await expect(
+      insert(
+        "h-a-edit",
+        "api_key_id, channel_id",
+        "'presence', 'edit', now(), $1, $2",
+        [KEY, CHANNEL]
+      )
+    ).rejects.toThrow(/realtime_room_tickets_kind_check/);
+    // A room ticket names no channel.
+    await expect(
+      insert(
+        "h-r-chan",
+        "api_key_id, document_id, channel_id",
+        "'room', 'read', now(), $1, $2, $3",
+        [KEY, DOC, CHANNEL]
+      )
+    ).rejects.toThrow(/realtime_room_tickets_kind_check/);
+  });
+
+  it("mints a key's ticket for one channel, and claims it ONCE as that key, its user and binding", async () => {
+    const keyId = randomUUID();
+    const space = randomUUID();
+    await pg.query(
+      `INSERT INTO api_keys (id, user_id, key_type, workspace_id, is_active)
+       VALUES ($1, 'person-1', 'app_person', $2, true)`,
+      [keyId, space]
+    );
+    const { ticket } = await mintPresenceTicket(db, {
+      userId: "person-1",
+      apiKeyId: keyId,
+      channelId: CHANNEL,
+    });
+    expect(isPresenceTicket(ticket)).toBe(true);
+    const { rows } = await pg.query(
+      `SELECT kind, access, api_key_id, channel_id, kratos_session_id, document_id
+         FROM realtime_room_tickets WHERE ticket_hash = $1`,
+      [hashRoomTicket(ticket)]
+    );
+    expect(rows).toEqual([
+      {
+        kind: "presence",
+        access: "read",
+        api_key_id: keyId,
+        channel_id: CHANNEL,
+        kratos_session_id: null,
+        document_id: null,
+      },
+    ]);
+    await expect(claimPresenceTicket(db, ticket)).resolves.toEqual({
+      userId: "person-1",
+      apiKeyId: keyId,
+      channelId: CHANNEL,
+      keyUserId: "person-1",
+      keyWorkspaceId: space,
+    });
+    await expect(claimPresenceTicket(db, ticket)).resolves.toBeNull();
+    // Never a room ticket.
+    const asRoom = ticket.replace("synap_pt_", "synap_rt_");
+    await expect(peekRoomTicket(db, asRoom)).resolves.toBeNull();
+  });
+
+  it("refuses an expired app ticket, and one whose key is no longer on record", async () => {
+    const expired = await mintPresenceTicket(db, {
+      userId: "person-1",
+      apiKeyId: KEY,
+      channelId: CHANNEL,
+      now: new Date(Date.now() - ROOM_TICKET_TTL_MS - 1_000),
+    });
+    await expect(claimPresenceTicket(db, expired.ticket)).resolves.toBeNull();
+    const orphan = await mintPresenceTicket(db, {
+      userId: "person-1",
+      apiKeyId: randomUUID(),
+      channelId: CHANNEL,
+    });
+    await expect(claimPresenceTicket(db, orphan.ticket)).resolves.toBeNull();
+  });
+
+  it("mint refuses a key with no channel, and a session with a channel, before writing", async () => {
+    const before = await pg.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM realtime_room_tickets`
+    );
+    await expect(
+      mintPresenceTicket(db, {
+        userId: "person-1",
+        apiKeyId: KEY,
+        channelId: "",
+      })
+    ).rejects.toThrow(/one channel/);
+    await expect(
+      mintPresenceTicket(db, {
+        userId: "person-1",
+        session: { id: "ks-x", expiresAt: null },
+        channelId: CHANNEL,
+      } as never)
+    ).rejects.toThrow(/one channel/);
+    const after = await pg.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM realtime_room_tickets`
+    );
+    expect(after.rows[0]!.n).toBe(before.rows[0]!.n);
+  });
+
+  it("is in the baseline and the boot coherence list", () => {
+    expect(BASELINE).toMatch(/"channel_id"\s+uuid,/);
+    expect(
+      REQUIRED_COLUMNS.some(
+        (c) => c.table === "realtime_room_tickets" && c.column === "channel_id"
       )
     ).toBe(true);
   });

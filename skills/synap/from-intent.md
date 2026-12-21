@@ -29,6 +29,8 @@ Before the first write, name the layer in one word, then take its door. Most req
 
 Two layers in one ask ("connect Gmail AND show my mail as a list"): name both and do two steps, capability first. Never fold a capability install into a view.
 
+**Intent first, then the layers it needs, in this order:** Source (where the facts come from: a connection, a person, a door's fact) → Reaction or Wait (what answers it: a rule for "when X moves, do Y", a Wait for "when X happens, then…") → Automation (its "Steps") or Playbook (repeated work in stages) → Tools (the capabilities a step calls) → Data (the kinds and fields it reads and writes) → View (how the person sees it). Design down from the intent and build only what is missing. **Reuse open work before starting new work:** an open session, goal, Wait or question on the same subject is where to continue (`synap_orient` lists them); a twin is deduped or refused anyway. Code in the pod takes one door per need: `system/synap/backbone`.
+
 ### 0. Orient first (firewall)
 
 Before proposing structure:
@@ -207,6 +209,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 | Lenses, gravity, sessions                    | `system/synap/lenses`                                      |
 | Four-test, space core, `relation:`           | `system/synap/workspace-design`                            |
 | Index of everything                          | `catalog`                                                  |
+| How facts, waits and wakes work (the chain)  | `system/synap/event-backbone`                              |
 
 ### Firewalls (never)
 

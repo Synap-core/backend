@@ -749,6 +749,8 @@ const MARK_RE =
 /** Files that build an entity floor for something that is not a listing. */
 const WITHHELD_FILES: Record<string, string> = {
   "access/entity-read-floor.ts": "defines the access floor (never filtered)",
+  "access/grant-read.ts":
+    "a pod-wide edge's two ends, by id, under the person's floor (podWideLinkWhere): which edges a grant reads, not a listing",
   "access/registry.ts": "the entities VisibilityRule: by-id + writes too",
   "connectors/external-dispatch.ts":
     "per_entity credential: the subject entity, by id",
@@ -797,6 +799,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "one design, by id (design.read / design.apply, GET /designs/:id)",
   "services/diagnose/index.ts": "diagnose one object, by id",
   "services/diagnose/resolve-object-kind.ts": "resolves one id's kind",
+  "services/entities/request-purge.ts":
+    "write target: the ONE record a delete-for-good request names, by id, through the write floor (entityWriteVisibleWhere, the key's grant included): a record the caller cannot see is the same NOT_FOUND as an unknown id",
   "services/entities/update-entities.ts": "batch-update targets",
   "services/entity-body/body-replace-guard.ts": "write target",
   "services/entity-body/promote-property-to-body.ts": "row lock for a write",
@@ -817,6 +821,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "a one-shot run's subject, by id: the one record its prompt reads",
   "services/playbooks/playbook-lifecycle.ts":
     "a run's name: the title of the one object a param names, by id",
+  "services/links/relation-ends.ts":
+    "names an edge's two ends by id, with the floor GET /entities/{id} reads (parity), not a listing",
   "services/postiz/record-postiz-published.ts": "match by external id",
   "services/projects/create-project.ts": "validates evidence ids",
   "services/proposals/landed-read.ts":
@@ -903,8 +909,12 @@ const JOBS_READ_RE =
 /** Jobs files that read entities for something that is not a listing. */
 const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/automation-governance.ts": "names / targets by id",
+  "utils/enqueue-entity-embeddings.ts":
+    "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",
   "workers/ai-workers.ts": "one entity, by id",
+  "workers/automation-dry-run.ts":
+    "an edit's before-state: one entity, by id, in the run's space",
   "workers/cross-channel-notifier.ts": "one subject, by id",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",

@@ -93,13 +93,36 @@ function walk(dir: string, out: string[] = []): string[] {
 const TERMINAL_STAMP =
   /(?:\.update\(\s*focusSessions\s*\)(?:(?!\.update\()[\s\S]){0,400}?status:|setSessionStatus\((?:(?!setSessionStatus\()[\s\S]){0,400}?\bto:|writeSessionPatch\((?:(?!writeSessionPatch\()[\s\S]){0,400}?\bstatus:)\s*"(closed|cancelled|failed)"/g;
 
+/** Each file read, and its comments stripped, once for the whole suite. */
+const raws = new Map<string, string>();
+const rawOf = (file: string) => {
+  let raw = raws.get(file);
+  if (raw === undefined) raws.set(file, (raw = readFileSync(file, "utf8")));
+  return raw;
+};
+const codes = new Map<string, string>();
+const codeOf = (file: string) => {
+  let code = codes.get(file);
+  if (code === undefined)
+    codes.set(file, (code = stripComments(rawOf(file), "ts")));
+  return code;
+};
+/**
+ * Each TERMINAL_STAMP branch starts at one of these names, and stripping
+ * comments only turns comment characters into spaces, so a file whose raw
+ * source spells none of them cannot match: the stripper and the (costly,
+ * bounded-lookahead) pattern run only on the files that do.
+ */
+const STAMP_DOORS = /focusSessions|setSessionStatus|writeSessionPatch/;
+
 function findViolations(roots: string[]): string[] {
   const hits: string[] = [];
   for (const root of roots) {
     for (const file of walk(root)) {
       const rel = relative(join(API_SRC, ".."), file).replace(/\\/g, "/");
       if (rel.includes(THE_DOOR)) continue;
-      const src = stripComments(readFileSync(file, "utf8"), "ts");
+      if (!STAMP_DOORS.test(rawOf(file))) continue;
+      const src = codeOf(file);
       if (TERMINAL_STAMP.test(src)) hits.push(rel);
       TERMINAL_STAMP.lastIndex = 0;
     }
@@ -275,7 +298,9 @@ describe("tripwire: a session's terminal status has ONE door", () => {
       for (const file of walk(root)) {
         const rel = relative(join(API_SRC, ".."), file).replace(/\\/g, "/");
         if (rel.includes(THE_DOOR)) continue;
-        const src = stripComments(readFileSync(file, "utf8"), "ts");
+        // INSERT_SHAPE names `focusSessions.$inferInsert`: no spelling, no match.
+        if (!rawOf(file).includes("focusSessions.$inferInsert")) continue;
+        const src = codeOf(file);
         if (!INSERT_SHAPE.test(src)) continue;
         if (!DYNAMIC_STAMP.test(src)) continue;
         scanned += 1;

@@ -72,6 +72,131 @@ async function recordItemOutcome(
     .where(eq(proposals.id, packId));
 }
 
+/**
+ * Write SEVERAL items' outcomes in ONE statement: a pack whose kept items
+ * applied together, in one write (a board change), records them together.
+ * Merged into the row's current `data.outcomes` (a legacy array is replaced).
+ * `database`: the transaction that holds the row, when one does.
+ */
+export async function recordItemOutcomes(
+  packId: string,
+  outcomes: Readonly<Record<string, StoredItemOutcome>>,
+  database: Pick<typeof db, "update"> = db
+): Promise<void> {
+  if (Object.keys(outcomes).length === 0) return;
+  await database
+    .update(proposals)
+    .set({
+      data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object(
+        'outcomes',
+        CASE WHEN jsonb_typeof(${proposals.data}->'outcomes') = 'object'
+          THEN ${proposals.data}->'outcomes' ELSE '{}'::jsonb END
+        || ${JSON.stringify(outcomes)}::jsonb
+      )`,
+    })
+    .where(eq(proposals.id, packId));
+}
+
+/**
+ * The ONE lock an approval and the per-item doors (`rejectItem` /
+ * `restoreItem`) share, per proposal. `pg_advisory_xact_lock`: released at
+ * commit or rollback, so a crash or a throw can never leave it held (the
+ * session-level form is forbidden, see tripwire `no-session-advisory-lock`).
+ *
+ * WHY an advisory lock and not the row: an item-pack approval applies its
+ * items through other doors, one write each, and records each outcome on the
+ * proposal row as it goes. If the approval held the row (`FOR UPDATE`) for
+ * that whole time, its own per-item writes on other connections would wait on
+ * it: a deadlock. The advisory lock guards the DECISION window only, and
+ * touches no row.
+ *
+ * ORDER (the rule that keeps this deadlock-free): the advisory lock is always
+ * taken FIRST, before any row lock on the proposal. The approval takes it,
+ * then reads the dispositions, then applies; a board approval then also holds
+ * the row (`withItemDecisionsHeld`); a per-item door takes it, then does its
+ * one UPDATE. Nobody holds the row while waiting for the advisory lock.
+ */
+export function proposalApplyLockKey(proposalId: string): string {
+  return `proposal-apply|${proposalId}`;
+}
+
+/** Take the proposal's apply lock on `tx`: held until `tx` commits or rolls back. */
+export async function takeProposalApplyLock(
+  tx: Pick<typeof db, "execute">,
+  proposalId: string
+): Promise<void> {
+  await tx.execute(
+    drizzleSql`SELECT pg_advisory_xact_lock(hashtext(${proposalApplyLockKey(proposalId)}))`
+  );
+}
+
+/**
+ * Run `fn` holding the proposal's apply lock, in one transaction. `fn` gets
+ * the transaction: a write that must be atomic with the hold goes through it
+ * (a per-item door's UPDATE). A work that goes through other connections (an
+ * item-pack approval's per-item applies) may ignore it: the lock is the hold.
+ */
+export async function withProposalApplyLock<R>(
+  proposalId: string,
+  fn: (tx: typeof db) => Promise<R>
+): Promise<R> {
+  return db.transaction(async (transaction) => {
+    const tx = transaction as unknown as typeof db;
+    await takeProposalApplyLock(tx, proposalId);
+    return fn(tx);
+  });
+}
+
+/**
+ * The reviewer's dispositions of a proposal as the row holds them NOW (an
+ * approval loads the proposal before it takes the apply lock, so what it
+ * loaded may miss a `rejectItem` that landed meanwhile). Call it inside the
+ * lock. `undefined`: the row has none (or is gone).
+ */
+export async function readCurrentDispositions(
+  proposalId: string,
+  database: Pick<typeof db, "select"> = db
+): Promise<unknown> {
+  const [row] = await database
+    .select({
+      dispositions: drizzleSql<unknown>`${proposals.data}->'dispositions'`,
+    })
+    .from(proposals)
+    .where(eq(proposals.id, proposalId));
+  return row?.dispositions ?? undefined;
+}
+
+/**
+ * HOLD a proposal's row (`SELECT ... FOR UPDATE`, in a transaction) for an
+ * approval that applies its kept items in ONE write (a board change), from
+ * the read of the reviewer's decisions to the flip. `fn` reads the row as it
+ * is now (`null`: gone), never as the approval loaded it, and a per-item door
+ * (`rejectItem` / `restoreItem`: one pending-only UPDATE) that comes
+ * meanwhile waits, then finds the proposal decided. Every write of the row
+ * inside `fn` goes through `tx`: another connection's write of it would wait
+ * on this very hold. A throw rolls everything back.
+ */
+export async function withItemDecisionsHeld<R>(
+  proposalId: string,
+  fn: (
+    row: { status: string; data: unknown } | null,
+    tx: typeof db
+  ) => Promise<R>
+): Promise<R> {
+  return db.transaction(async (transaction) => {
+    const tx = transaction as unknown as typeof db;
+    // The shared apply lock first (see `proposalApplyLockKey`: the order),
+    // then the row hold this approval needs for its reads and writes.
+    await takeProposalApplyLock(tx, proposalId);
+    const [row] = await tx
+      .select({ status: proposals.status, data: proposals.data })
+      .from(proposals)
+      .where(eq(proposals.id, proposalId))
+      .for("update");
+    return fn(row ?? null, tx);
+  });
+}
+
 /** What one item's apply may hand back. */
 export interface ItemApplyResult {
   /** JSON-safe state the item's undo reads back (`data.materialized.byItem[ref]`). */

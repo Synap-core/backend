@@ -236,7 +236,9 @@ export const SUPERSEDED_BY_KEY = "supersededBy" as const;
  * under them), and only a whole-target `update` (`update`, or a dotted
  * `<kind>.update`): a create is a new thing, not a version; a section or
  * narrative patch writes PART of a document, so two of them are two changes,
- * not a revision. The match itself — same agent, same session, same target,
+ * not a revision. A document `release` is whole-target too: a document has
+ * ONE next release, so the agent's newer ask (another version, another
+ * label) is its revision of the older one (versions plan b24e4f1a). The match itself — same agent, same session, same target,
  * same proposal type — is the WHERE in {@link supersedeEarlierVersions}, and
  * only a newer version that COVERS the older one replaces it
  * ({@link coversEarlierVersion}).
@@ -250,7 +252,7 @@ function supersedesEarlierVersions(input: {
   const action = input.proposalType.slice(
     input.proposalType.lastIndexOf(".") + 1
   );
-  return action === "update";
+  return action === "update" || action === "release";
 }
 
 /**
@@ -336,6 +338,9 @@ const VOLATILE_DEDUP_KEYS = new Set([
   "automationRunId",
   "reasoning",
   "summary",
+  // An agent's own words for withdrawing a session step (`retireReason`):
+  // prose, never the change, so two withdrawals of one step hash equal.
+  "retireReason",
   "previousData",
   "targetName",
   // Written onto the stored row AFTER filing, never part of the change: a

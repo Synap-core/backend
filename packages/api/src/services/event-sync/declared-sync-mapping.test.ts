@@ -40,6 +40,7 @@ import {
   GOOGLE_EVENT_MAPPING,
   GOOGLE_THREAD_MAPPING,
 } from "./google-sync-mappings.js";
+import { emptySyncGraph, mergeSyncGraph } from "./sync-graph.js";
 
 function handler(kind: string): SyncKindHandler {
   const found = getSyncKinds("google").find((x) => x.kind === kind);
@@ -151,6 +152,31 @@ describe("path language", () => {
 
 // ── The reader ──────────────────────────────────────────────────────────────────
 
+describe("an event mapping may declare a series (Sources wave 9783abbc, defect 9)", () => {
+  it("accepts series {id, rule?}, refuses an unknown key in it; Google declares recurringEventId", () => {
+    const parsed = syncKindMappingSchema.parse(GOOGLE_EVENT_MAPPING) as {
+      record: { series?: { id: string; rule?: string } };
+    };
+    expect(parsed.record.series).toEqual({ id: "recurringEventId" });
+    const withRule = {
+      ...GOOGLE_EVENT_MAPPING,
+      record: {
+        ...(GOOGLE_EVENT_MAPPING as { record: object }).record,
+        series: { id: "seriesId", rule: "rrule" },
+      },
+    };
+    expect(syncKindMappingSchema.safeParse(withRule).success).toBe(true);
+    const bad = {
+      ...GOOGLE_EVENT_MAPPING,
+      record: {
+        ...(GOOGLE_EVENT_MAPPING as { record: object }).record,
+        series: { id: "seriesId", every: "week" },
+      },
+    };
+    expect(syncKindMappingSchema.safeParse(bad).success).toBe(false);
+  });
+});
+
 describe("readKindMapping", () => {
   it("runs the built-in mapping when the row declares none (the old metadata.sync shape)", () => {
     const read = readKindMapping("google", "email.thread", {
@@ -176,6 +202,30 @@ describe("readKindMapping", () => {
     });
     expect(read.status).toBe("declared");
     expect(read.status === "declared" && read.mapping.read.pageMax).toBe(10);
+  });
+
+  it("reads the same type under `mail` and `email.thread` (an intake type has one name, the old key an alias)", () => {
+    const builtIn = {
+      status: "built-in",
+      mapping: syncKindMappingSchema.parse(GOOGLE_THREAD_MAPPING),
+      exclude: [],
+    };
+    // Stored `connection_sync_state` rows keep the old key; a row may declare either.
+    expect(readKindMapping("google", "mail", {})).toEqual(builtIn);
+    const declared = {
+      ...GOOGLE_THREAD_MAPPING,
+      read: { ...GOOGLE_THREAD_MAPPING.read, pageMax: 7 },
+    };
+    for (const [asked, declaredUnder] of [
+      ["email.thread", "mail"],
+      ["mail", "email.thread"],
+    ] as const) {
+      const read = readKindMapping("google", asked, {
+        sync: { kinds: { [declaredUnder]: { mapping: declared } } },
+      });
+      expect(read.status).toBe("declared");
+      expect(read.status === "declared" && read.mapping.read.pageMax).toBe(7);
+    }
   });
 
   it("says invalid, never built-in, for a declaration that does not validate", () => {
@@ -280,7 +330,122 @@ describe("google kinds with no declared mapping (built-in)", () => {
       handler("event").openableProfileSlugs,
     ]).toEqual([["event", "person", "company"], ["event"]]);
     expect(handler("contact").openableProfileSlugs).toEqual([]);
-    expect(handler("email.thread").profileSlugs).toEqual(["person", "company"]);
+    expect(handler("email.thread").profileSlugs).toEqual([
+      "mail",
+      "person",
+      "company",
+    ]);
+  });
+});
+
+describe("one chain per item: its own record, then what is extracted from it", () => {
+  it("marks the attendees extracted from their event, never the event itself", () => {
+    const { graph } = handler("event").mapItems(
+      [
+        {
+          id: "ev-1",
+          summary: "Acme sync",
+          start: { dateTime: "2026-09-01T10:00:00Z" },
+          attendees: [{ email: "jelle@acme-corp.io" }],
+        },
+      ],
+      ctxFor("event")
+    );
+    const byRef = new Map(graph.entities.map((e) => [e.ref, e]));
+    expect(byRef.get("event:ev-1")?.extractedFrom).toBeUndefined();
+    const item = { source: "google", externalId: "ev-1" };
+    expect(byRef.get("person:jelle@acme-corp.io")?.extractedFrom).toEqual(item);
+    expect(byRef.get("company:acme-corp.io")?.extractedFrom).toEqual(item);
+  });
+
+  it("a contact's person is its record; its company is extracted", () => {
+    const { graph } = handler("contact").mapItems(
+      [
+        {
+          resourceName: "people/c1",
+          names: [{ displayName: "Jelle Bets" }],
+          emailAddresses: [{ value: "jelle@acme-corp.io" }],
+        },
+      ],
+      ctxFor("contact")
+    );
+    const person = graph.entities.find((e) => e.profileSlug === "person");
+    expect(person?.extractedFrom).toBeUndefined();
+    expect(
+      graph.entities.find((e) => e.profileSlug === "company")?.extractedFrom
+    ).toEqual({ source: "google", externalId: "people/c1" });
+  });
+
+  it("a page that holds a person as a record AND as an extraction keeps it as a record", () => {
+    const person = (extracted: boolean) => ({
+      ref: "person:jelle@acme-corp.io",
+      profileSlug: "person",
+      title: "Jelle",
+      properties: {},
+      identity: {
+        source: "email",
+        externalId: "jelle@acme-corp.io",
+        url: null,
+      },
+      ...(extracted
+        ? { extractedFrom: { source: "google", externalId: "ev-1" } }
+        : {}),
+    });
+    const graph = emptySyncGraph();
+    mergeSyncGraph(graph, { entities: [person(true)], relations: [] });
+    mergeSyncGraph(graph, { entities: [person(false)], relations: [] });
+    expect(graph.entities).toHaveLength(1);
+    expect(graph.entities[0]!.extractedFrom).toBeUndefined();
+  });
+});
+
+describe("every skip is counted by its rule or its cause", () => {
+  it("names the author's rule and a missing id or start; a thread the owner did not write in is still its own record", () => {
+    const events = handler("event").mapItems(
+      [
+        {
+          id: "ev-ok",
+          summary: "Kept",
+          start: { dateTime: "2026-09-01T10:00:00Z" },
+        },
+        {
+          id: "ev-x",
+          status: "cancelled",
+          start: { dateTime: "2026-09-01T10:00:00Z" },
+        },
+        { id: "ev-y", status: "cancelled", start: {} },
+        { summary: "no id", start: { dateTime: "2026-09-01T10:00:00Z" } },
+      ],
+      ctxFor("event")
+    );
+    expect(events.skipped).toBe(3);
+    // One order (intakeOutcome): the author's rule, the person's rules, then
+    // the writer. A cancelled record with no start is the author's rule's.
+    expect(events.skippedBy).toEqual({
+      "skip_when:status=cancelled": 2,
+      incomplete: 1,
+    });
+
+    const threads = handler("email.thread").mapItems(
+      [
+        {
+          id: "t-1",
+          messages: [
+            {
+              id: "m1",
+              labelIds: ["INBOX"],
+              headers: [{ name: "From", value: "news@shop.example" }],
+            },
+          ],
+        },
+        { id: "t-2", error: "403" },
+      ],
+      ctxFor("email.thread")
+    );
+    expect(threads.skippedBy).toEqual({ "skip_when:error": 1 });
+    // The mail lands as a channel; no one is extracted from it.
+    expect(threads.graph.records?.map((r) => r.externalId)).toEqual(["t-1"]);
+    expect(threads.graph.entities).toEqual([]);
   });
 });
 
@@ -316,7 +481,7 @@ describe("a google kind whose tool row DECLARES a mapping", () => {
   });
 
   it("writes the record through the declared field paths", () => {
-    const { graph, skipped } = handler("contact").mapItems(
+    const { graph, skipped, skippedBy } = handler("contact").mapItems(
       [
         {
           id: "r-1",
@@ -332,6 +497,7 @@ describe("a google kind whose tool row DECLARES a mapping", () => {
       ctxFor("contact", { mapping: declaredContact })
     );
     expect(skipped).toBe(1);
+    expect(skippedBy).toEqual({ no_identity: 1 });
     const person = graph.entities.find((e) => e.profileSlug === "person");
     expect(person).toMatchObject({
       ref: "person:ana@acme-corp.io",

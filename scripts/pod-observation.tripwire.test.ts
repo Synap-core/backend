@@ -33,6 +33,7 @@ import {
   FAILURE_TAIL_BYTES,
   cleanLine,
   cleanName,
+  earlyObservation,
   failedSteps,
   isKeyRefusal,
   observationFromEvent,
@@ -512,6 +513,38 @@ describe("pod-observation: posting", () => {
   });
 });
 
+describe("pull_request_target: same payload, a fork's PR is never reported", () => {
+  it("reads a pull_request_target like a pull_request", () => {
+    const a = observationFromEvent("pull_request", {
+      action: "opened",
+      pull_request: pr(),
+      repository,
+    });
+    const b = observationFromEvent("pull_request_target", {
+      action: "opened",
+      pull_request: pr(),
+      repository,
+    });
+    expect(b).toEqual(a);
+    expect(b?.type).toBe("dev.pr_opened");
+  });
+
+  it("posts nothing for a fork's PR (secrets reach it on this trigger)", () => {
+    const fork = pr({
+      head: { ...pr().head, repo: { full_name: "evil/backend" } },
+    });
+    const noRepo = pr({ head: { ...pr().head, repo: null } });
+    for (const p of [fork, noRepo])
+      expect(
+        observationFromEvent("pull_request_target", {
+          action: "opened",
+          pull_request: p,
+          repository,
+        })
+      ).toBeNull();
+  });
+});
+
 describe("pod-observations.yml: the debounce never drops a PR event or a main run", () => {
   // The concurrency group cancels a waiting post for a PR branch when a newer
   // CI run of that branch finishes (2026-10-29). A pull_request event
@@ -531,6 +564,23 @@ describe("pod-observations.yml: the debounce never drops a PR event or a main ru
       "  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'main' && format('ci-{0}', github.event.workflow_run.head_branch) || github.run_id }}\n"
     );
     expect(wf).toMatch(/^ {2}cancel-in-progress: true$/m);
+  });
+
+  it("PR events run from the default branch only: pull_request_target, no PR code checked out", () => {
+    expect(wf).toMatch(/^ {2}pull_request_target:$/m);
+    expect(wf).not.toMatch(/^ {2}pull_request:$/m);
+    expect(wf).toContain(
+      "ref: ${{ github.event.repository.default_branch }}\n"
+    );
+    // No PR head/merge ref or sha may ever be checked out (it holds the key).
+    const code = wf.replace(/^\s*#.*$/gm, "");
+    expect(code).not.toMatch(/pull_request\.head\.(sha|ref)\b(?!\.repo)/);
+    expect(code).not.toMatch(/refs\/pull\//);
+    expect(code).not.toMatch(/github\.event_name == 'pull_request'/);
+    // A fork's PR is skipped at the job.
+    expect(code).toContain(
+      "github.event.pull_request.head.repo.full_name == github.repository"
+    );
   });
 
   it("its token may read the run's jobs and logs (a failed ci.finished's excerpt)", () => {
@@ -1139,5 +1189,90 @@ describe("ci.finished says where a failed run broke", () => {
       step: failingStep.name,
     });
     expect(checkDevLoopPayload("ci.finished", r.posted!.data).ok).toBe(true);
+  });
+});
+
+describe("early: a red Early tripwires verdict of a draft", () => {
+  const SESSION = "baeeae5c-75a0-452f-9849-acadef6ff160";
+  const payload = (body: string | null) => ({
+    repository: { full_name: "Synap-core/backend" },
+    pull_request: {
+      number: 7,
+      body,
+      head: { sha: "bead001", ref: "lane/x" },
+    },
+  });
+  const red = {
+    verdict: "red",
+    files: [
+      {
+        file: "a.tripwire.test.ts",
+        kind: "test",
+        reason: "AssertionError: nope",
+        hint: "derive the DDL from the schema helper",
+      },
+    ],
+  };
+
+  it("posts a failed, draft ci.finished the contract accepts, to the body's session", () => {
+    const o = earlyObservation(payload(`x\nPod session: ${SESSION}`), red, {
+      runUrl: "https://github.com/Synap-core/backend/actions/runs/9",
+    })!;
+    expect(o.type).toBe("ci.finished");
+    expect(o.subjectId).toBe("Synap-core/backend@bead001");
+    expect(o.data).toMatchObject({
+      status: "failure",
+      draft: true,
+      workflow: "Draft tests",
+      pr: 7,
+      branch: "lane/x",
+      sessionId: SESSION,
+      source: "github-actions",
+    });
+    expect(o.data.failure).toEqual({
+      steps: [
+        {
+          job: "Early tripwires",
+          step: "a.tripwire.test.ts",
+          tail: "test: AssertionError: nope. Fix: derive the DDL from the schema helper",
+        },
+      ],
+    });
+    expect(checkDevLoopPayload("ci.finished", o.data).ok).toBe(true);
+  });
+
+  it("posts nothing: no session line, not red, only timeouts", () => {
+    expect(earlyObservation(payload("no line"), red)).toBeNull();
+    expect(earlyObservation(payload(null), red)).toBeNull();
+    expect(
+      earlyObservation(payload(`Pod session: ${SESSION}`), {
+        ...red,
+        verdict: "green",
+      })
+    ).toBeNull();
+    expect(
+      earlyObservation(payload(`Pod session: ${SESSION}`), {
+        verdict: "red",
+        files: [
+          { file: "a", kind: "test", reason: "Test timed out in 5000ms" },
+        ],
+      })
+    ).toBeNull();
+  });
+
+  it("keeps at most 5 steps and 600 characters per tail", () => {
+    const many = {
+      verdict: "red",
+      files: Array.from({ length: 8 }, (_, i) => ({
+        file: `f${i}.test.ts`,
+        kind: "test",
+        reason: "r".repeat(900),
+      })),
+    };
+    const o = earlyObservation(payload(`Pod session: ${SESSION}`), many)!;
+    const steps = (o.data.failure as { steps: { tail: string }[] }).steps;
+    expect(steps).toHaveLength(5);
+    expect(steps.every((s) => s.tail.length <= 600)).toBe(true);
+    expect(checkDevLoopPayload("ci.finished", o.data).ok).toBe(true);
   });
 });

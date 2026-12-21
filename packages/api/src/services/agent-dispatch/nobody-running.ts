@@ -35,12 +35,23 @@
  *       row on ANY session is BUSY, not gone ({@link agentsWithLiveRun}): a
  *       worker runs one session at a time (`--max-parallel 1` by default)
  *       and takes the next one after, so nothing waits on the person.
+ * Not when that agent's newest run on the session FINISHED since the hand
+ * (`finishedSinceHanded`: it ended saying `done`): nobody runs it because the
+ * work is done, and the person reviews it (`finished`, plan 25a50ba4 L2,
+ * finding 78c71db2: a finished hand-back read "Agent not running").
  * Handed at: when the NAMED agent was last put on the roster,
  * `sessionHandedAtSql`, the very clock orient's `handedToYou` gives the
  * worker. Never the run's `holder.assignedAt`: that is when the RUN's holder
  * was named (its claim window; the holder may be the person or Synap AI, and
  * a run born on a session already handed hands nothing new), a fact about
  * the run, not about the hand.
+ *
+ * WHY IT CANNOT RUN (0557): the named agent's newest run on the session
+ * carries a HELD cannot-run code (`session_runners.reason_code`, from its
+ * end report or the pod's refusal of its GitHub pass) and was not replaced:
+ * the row names that code ({@link cannotRunOfLastRun}), so Needs-you says the
+ * vocabulary's line and its door instead of "Agent not running". A transient
+ * code is never stored; one that reads back anyway names nothing.
  *
  * The agent's wake is THE wake rule's (`deriveAgentWake`, read through the
  * hand-off roster's derivation, `readAgentWakes`); nothing here re-derives
@@ -69,6 +80,10 @@ import {
 } from "@synap/database";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
 import type { AgentWake } from "@synap-core/types/agents";
+import {
+  heldCannotRunCode,
+  type CannotRunCode,
+} from "@synap-core/types/vocabulary";
 import { WAKE_LEASE_MS } from "../computer-waker.js";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
@@ -147,6 +162,49 @@ export async function agentsWithLiveRun(
   return new Set(rows.flatMap((r) => (r.agentUserId ? [r.agentUserId] : [])));
 }
 
+/**
+ * The named agent's newest run on the session FINISHED its work since it was
+ * handed (plan 25a50ba4 L2, finding 78c71db2): its newest runner row there
+ * said `ended` with the verdict `done` (`RUN_VERDICTS`), was not replaced
+ * (`fenced_at`), and its last word (seen, or its end report) came at or
+ * after the hand. Nobody runs it
+ * because the work is done: the person reviews it, never "Agent not
+ * running". A newer hand (the person handed it again) is a new run owed.
+ * Pure.
+ */
+export function finishedSinceHanded(
+  lastRun: {
+    state?: unknown;
+    verdict?: unknown;
+    fenced?: unknown;
+    at?: unknown;
+  } | null,
+  handedAt: Date | null
+): Date | null {
+  if (!lastRun || lastRun.state !== "ended" || lastRun.verdict !== "done")
+    return null;
+  if (lastRun.fenced === true) return null;
+  const at =
+    typeof lastRun.at === "string" || lastRun.at instanceof Date
+      ? new Date(lastRun.at)
+      : null;
+  if (!at || !Number.isFinite(at.getTime())) return null;
+  if (handedAt && at.getTime() < handedAt.getTime()) return null;
+  return at;
+}
+
+/**
+ * Why the named agent's newest run on the session cannot run (0557): its
+ * held cannot-run code, when that run was not replaced (`fenced`). null =
+ * none known, a transient or unknown code, or a replaced run. Pure.
+ */
+export function cannotRunOfLastRun(
+  lastRun: { reasonCode?: unknown; fenced?: unknown } | null
+): CannotRunCode | null {
+  if (!lastRun || lastRun.fenced === true) return null;
+  return heldCannotRunCode(lastRun.reasonCode);
+}
+
 /** One session nobody runs, as the needs-you row and the holder read it. */
 export interface NobodyRunningSession {
   id: string;
@@ -159,11 +217,18 @@ export interface NobodyRunningSession {
   agentName: string | null;
   /** Since when it waits on the person. */
   since: Date;
+  /** Why its agent's newest run cannot run (0557, {@link cannotRunOfLastRun}); null = not known. */
+  cannotRun: CannotRunCode | null;
 }
 
 /**
  * The person's sessions nobody runs, in the needs-you lenses. `sessionIds`
  * narrows to those sessions (the holder's read). THROWS on a failed read.
+ *
+ * `finished`: the sessions the rule would have named, whose named agent's
+ * run FINISHED since the hand ({@link finishedSinceHanded}). They are not in
+ * `sessions` (nobody runs them because the work is done); the needs-you read
+ * draws them as ready to review.
  */
 export async function listSessionsNobodyRuns(q: {
   userId: string;
@@ -175,11 +240,15 @@ export async function listSessionsNobodyRuns(q: {
   subject?: SessionSubject;
   database?: typeof db;
   now?: Date;
-}): Promise<{ sessions: NobodyRunningSession[]; truncated: boolean }> {
+}): Promise<{
+  sessions: NobodyRunningSession[];
+  finished: NobodyRunningSession[];
+  truncated: boolean;
+}> {
   const now = q.now ?? new Date();
   const database = q.database ?? db;
   if (q.sessionIds && q.sessionIds.length === 0) {
-    return { sessions: [], truncated: false };
+    return { sessions: [], finished: [], truncated: false };
   }
   const conditions = sessionListConditions({
     userId: q.userId,
@@ -256,7 +325,8 @@ export async function listSessionsNobodyRuns(q: {
     )
     .orderBy(desc(focusSessions.updatedAt), desc(focusSessions.id))
     .limit(NOBODY_RUNNING_SCAN_LIMIT + 1);
-  if (candidates.length === 0) return { sessions: [], truncated: false };
+  if (candidates.length === 0)
+    return { sessions: [], finished: [], truncated: false };
   const truncatedScan = candidates.length > NOBODY_RUNNING_SCAN_LIMIT;
   const scanned = candidates.slice(0, NOBODY_RUNNING_SCAN_LIMIT);
 
@@ -283,13 +353,15 @@ export async function listSessionsNobodyRuns(q: {
     database
   );
   for (const id of busy) waiting.delete(id);
-  if (waiting.size === 0) return { sessions: [], truncated: false };
+  if (waiting.size === 0)
+    return { sessions: [], finished: [], truncated: false };
   // The agent named: the latest handed one that could be waited on.
   const handed = scanned.flatMap((c) => {
     const a = (c.handedTo ?? []).find((id) => waiting.has(id));
     return a ? [{ id: c.id, agentUserId: a }] : [];
   });
-  if (handed.length === 0) return { sessions: [], truncated: truncatedScan };
+  if (handed.length === 0)
+    return { sessions: [], finished: [], truncated: truncatedScan };
 
   // When it was handed: when the NAMED agent was last put on the roster,
   // THE clock the worker reads (`sessionHandedAtSql`, orient's handedToYou),
@@ -300,6 +372,24 @@ export async function listSessionsNobodyRuns(q: {
     Object.fromEntries(handed.map((c) => [c.id, c.agentUserId]))
   )}::jsonb ->> ${outer(focusSessions.id)}::text)`;
   const handedAt = sessionHandedAtSql(namedAgent);
+  // The named agent's NEWEST run on the session, whatever it says: whether it
+  // finished its work ({@link finishedSinceHanded}). Qualified ids, as above.
+  // Its clock is its LAST WORD: the end report stamps `state_reported_at`,
+  // not `last_seen_at` (`reportRunnerState`), so a run that said `done` after
+  // its last call is dated by that end, never before a hand made in between.
+  const lastWord = drizzleSql`greatest(last_sr.last_seen_at, last_sr.state_reported_at)`;
+  const lastRun = drizzleSql<Record<string, unknown> | null>`(
+    SELECT json_build_object(
+      'state', last_sr.state,
+      'verdict', last_sr.verdict,
+      'fenced', last_sr.fenced_at IS NOT NULL,
+      'reasonCode', last_sr.reason_code,
+      'at', ${lastWord})
+    FROM session_runners last_sr
+    WHERE last_sr.session_id = ${outer(focusSessions.id)}
+      AND last_sr.agent_user_id = ${namedAgent}
+    ORDER BY ${lastWord} DESC
+    LIMIT 1)`;
 
   // 3. The handed candidates' facts, in ONE read.
   const rows = await database
@@ -310,6 +400,7 @@ export async function listSessionsNobodyRuns(q: {
       projectId: focusSessions.projectId,
       workspaceId: focusSessions.workspaceId,
       handedAt,
+      lastRun,
     })
     .from(focusSessions)
     .where(
@@ -324,17 +415,19 @@ export async function listSessionsNobodyRuns(q: {
   );
 
   const sessions: NobodyRunningSession[] = [];
+  const finished: NobodyRunningSession[] = [];
   for (const r of rows) {
     const a = agentOf.get(r.id);
     if (!a) continue;
     const at = r.handedAt ? new Date(r.handedAt) : null;
+    const handed = at && Number.isFinite(at.getTime()) ? at : null;
     const since = nobodyRunningSince({
       wake: a.wake.state,
-      handedAt: at && Number.isFinite(at.getTime()) ? at : null,
+      handedAt: handed,
       now,
     });
     if (!since) continue;
-    sessions.push({
+    const row = {
       id: r.id,
       title: r.title ?? null,
       goal: r.goal ?? null,
@@ -342,8 +435,15 @@ export async function listSessionsNobodyRuns(q: {
       workspaceId: r.workspaceId ?? null,
       agentUserId: a.agentUserId,
       agentName: a.name,
-      since,
-    });
+    };
+    const done = finishedSinceHanded(r.lastRun, handed);
+    if (done) finished.push({ ...row, since: done, cannotRun: null });
+    else
+      sessions.push({
+        ...row,
+        since,
+        cannotRun: cannotRunOfLastRun(r.lastRun),
+      });
   }
-  return { sessions, truncated: truncatedScan };
+  return { sessions, finished, truncated: truncatedScan };
 }

@@ -16,6 +16,8 @@
  *   • rung 2.09 AGENT_STRUCTURE_WRITE_EVENT_KEYS     → MISSES
  *   • rung 2.5  DESTRUCTIVE_ACTIONS — matches the BARE ACTION, which is
  *               literally the string "run"           → MISSES
+ *   • rung 2.52 IRREVERSIBLE_ACT_EVENT_KEYS (act types: send outside,
+ *               publish, delete for good)             → MISSES
  * and rung 2.8 lets a stored governance rule widen `capability/run` to `auto`.
  *
  * `entity.delete` is safe TODAY only because its builtin handler re-enters the
@@ -80,6 +82,7 @@ import {
   DESTRUCTIVE_ACTIONS,
   AGENT_SCHEMA_DEFINITION_EVENT_KEYS,
   AGENT_STRUCTURE_WRITE_EVENT_KEYS,
+  IRREVERSIBLE_ACT_EVENT_KEYS,
   decideAgentPolicy,
 } from "@synap/governance-policy";
 
@@ -296,6 +299,8 @@ function floorsHitBy(verb: string): string[] {
     hits.push("2.08 SCHEMA");
   if (AGENT_STRUCTURE_WRITE_EVENT_KEYS.includes(verb as never))
     hits.push("2.09 STRUCTURE");
+  if (IRREVERSIBLE_ACT_EVENT_KEYS.includes(verb))
+    hits.push("2.52 IRREVERSIBLE");
   return hits;
 }
 

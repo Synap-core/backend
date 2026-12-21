@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One cell as its own page (`/display/blocks/cells/<key>`, founder, 7 Dec
+ * One cell as its own page (`/building-blocks/cells/<key>`, founder, 7 Dec
  * 2026): the cell console at full width, its trail back to Cells with the
  * filters it was opened from. Retire (a custom cell of one space,
  * `cells-model.ts` says which and why) is in its ⋯ menu, confirmed; once

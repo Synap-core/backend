@@ -6,6 +6,8 @@
  *
  * Architecture:
  *   - Triggered by pg-boss cron at 08:55 UTC daily (fires before most users' workday)
+ *   - "Overdue" is a follow-up dated before the RECIPIENT's today, in their
+ *     zone (`users.timezone`), never the server's midnight
  *   - Queries channel metadata cache — no Unipile API calls (O(1) DB query)
  *   - Only posts if there is something actionable to report
  *   - Posts to the user's personal channel using the same pattern as hydration-summary-post
@@ -21,6 +23,7 @@ import {
   db,
   eq,
   and,
+  inArray,
   computeMessageHash,
   ChannelRepository,
   listableEntityWhere,
@@ -34,9 +37,17 @@ import {
   MessageRole,
   MessageAuthorType,
   MessageCategory,
+  users,
 } from "@synap/database/schema";
 import { sql as drizzleSql } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
+import {
+  addCalendarDays,
+  dayNumber,
+  dueDayIn,
+  timeZoneOr,
+  todayInTimeZone,
+} from "@synap-core/types/time";
 
 const logger = createLogger({ module: "crm-daily-digest" });
 
@@ -188,37 +199,84 @@ async function getUnreadThreadsForUser(
     });
 }
 
+/**
+ * The overdue follow-ups among `rows` for a recipient in `timeZone`: a
+ * follow-up whose day is before THEIR today (a date is its own day; a
+ * timestamp falls on its local day there), never the server's midnight.
+ * Oldest first, at most `limit`. Pure.
+ */
+export function overdueFollowUpsOf(
+  rows: ReadonlyArray<{ title: string | null; properties: unknown }>,
+  timeZone: string,
+  now: Date,
+  limit: number
+): OverdueFollowUp[] {
+  const zone = timeZoneOr(timeZone);
+  const today = dayNumber(todayInTimeZone(zone, now));
+  const out: Array<OverdueFollowUp & { day: number }> = [];
+  for (const r of rows) {
+    const due = dueDayIn(
+      (r.properties as Record<string, unknown> | null)?.nextFollowUpDate,
+      zone
+    );
+    if (!due) continue;
+    const day = dayNumber(due);
+    if (day >= today) continue;
+    out.push({
+      title: r.title ?? "Unnamed contact",
+      daysOverdue: today - day,
+      day,
+    });
+  }
+  return out
+    .sort((a, b) => a.day - b.day)
+    .slice(0, limit)
+    .map(({ title, daysOverdue }) => ({ title, daysOverdue }));
+}
+
 async function getOverdueFollowUpsForUser(
   userId: string,
+  timeZone: string,
+  now: Date,
   limit = 5
 ): Promise<OverdueFollowUp[]> {
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-
-  const overdue = await db.query.entities.findMany({
+  // A superset in SQL, compared as text so a bad value is skipped, never
+  // cast; the exact rule is `overdueFollowUpsOf`. A follow-up overdue in the
+  // recipient's day (at most yesterday there) carries a date prefix at most
+  // two days later (zone offsets span 26 hours), so up to tomorrow.
+  const horizon = addCalendarDays(
+    todayInTimeZone(timeZoneOr(timeZone), now),
+    1
+  );
+  const followUp = drizzleSql`(${entities.properties}->>'nextFollowUpDate')`;
+  const candidates = await db.query.entities.findMany({
     where: and(
       eq(entities.userId, userId),
       eq(entities.type, "person"),
-      drizzleSql`${entities.properties}->>'nextFollowUpDate' IS NOT NULL`,
-      drizzleSql`(${entities.properties}->>'nextFollowUpDate')::timestamptz < ${todayStart.toISOString()}`,
+      drizzleSql`left(${followUp}, 10) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`,
+      drizzleSql`left(${followUp}, 10) <= ${horizon}`,
       // THE listing rule: a demo contact never reaches the morning digest.
       listableEntityWhere()
     ),
     columns: { title: true, properties: true },
-    limit,
-    orderBy: drizzleSql`(${entities.properties}->>'nextFollowUpDate')::timestamptz ASC`,
+    // Room for the borderline rows the exact rule drops.
+    limit: limit * 4,
+    orderBy: drizzleSql`left(${followUp}, 10) ASC`,
   });
+  return overdueFollowUpsOf(candidates, timeZone, now, limit);
+}
 
-  return overdue.map((e) => {
-    const followUpDate = new Date(
-      (e.properties as Record<string, unknown>)?.nextFollowUpDate as string
-    );
-    const daysOverdue = Math.max(
-      1,
-      Math.round((todayStart.getTime() - followUpDate.getTime()) / 86_400_000)
-    );
-    return { title: e.title ?? "Unnamed contact", daysOverdue };
-  });
+/** Each recipient's zone (`users.timezone`, checked), in one read. */
+async function timeZonesOf(userIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < userIds.length; i += 1_000) {
+    const rows = await db
+      .select({ id: users.id, timezone: users.timezone })
+      .from(users)
+      .where(inArray(users.id, userIds.slice(i, i + 1_000)));
+    for (const r of rows) out.set(r.id, timeZoneOr(r.timezone));
+  }
+  return out;
 }
 
 // ── Handler ───────────────────────────────────────────────────────────────────
@@ -235,12 +293,21 @@ export async function handleCrmDailyDigest(_job: PgBoss.Job): Promise<void> {
     { count: uniqueUserIds.length },
     "CRM daily digest: processing users"
   );
+  // "Overdue" is each recipient's own day (time plan T1).
+  const now = new Date();
+  const zones = await timeZonesOf(uniqueUserIds).catch((err) => {
+    logger.warn(
+      { err },
+      "CRM daily digest: zones not read — overdue is cut in UTC this run"
+    );
+    return new Map<string, string>();
+  });
 
   for (const userId of uniqueUserIds) {
     try {
       const [unreadThreads, overdueFollowUps] = await Promise.all([
         getUnreadThreadsForUser(userId),
-        getOverdueFollowUpsForUser(userId),
+        getOverdueFollowUpsForUser(userId, zones.get(userId) ?? "UTC", now),
       ]);
 
       const content = buildDigestContent(unreadThreads, overdueFollowUps);

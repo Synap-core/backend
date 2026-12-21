@@ -74,6 +74,7 @@ import { archivedAnswerHistory } from "./answer-history.js";
 import { escalationStop } from "./ask-escalation-stop.js";
 import {
   oweSlotsAsked,
+  newQuestionIds,
   posedBy,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
@@ -361,7 +362,7 @@ export async function blockExpectedOutput(
 
   // ONE door for the ref floor — the same `isOutputRefVisible` the attach-output
   // doors apply. Checked BEFORE the lock: a refusal must change nothing.
-  if (params.ref || params.ask?.lookedAt?.length) {
+  if (params.ref || params.ask?.lookedAt?.length || params.ask?.show?.length) {
     const unreachable = await findUnreachableOutputRefs({
       userId: params.userId,
       outputs: [
@@ -554,7 +555,7 @@ export async function blockExpectedOutput(
       ? await readAskCost({
           agentUserId: params.agentUserId,
           outputs: lockedAfter,
-          owedAskIds: askedOwed.map((o) => o.id),
+          owedAskIds: newQuestionIds(askedOwed),
           askedTodayBefore: askContext.askedTodayByAgent,
         })
       : null;

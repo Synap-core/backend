@@ -5,7 +5,11 @@
  *  - who: the key's owner (its holder or the person it acts for) or any pod
  *    admin (decision 2). Anyone else learns nothing (NOT_FOUND), by the same
  *    reading `access.forHolder` uses (`loadHolderAccess`), so the two doors
- *    can never disagree about who may see a key;
+ *    can never disagree about who may see a key. Whose queue it lands in
+ *    (founder, 17 Dec 2026, `accessRequestDecider`): the person the key works
+ *    for when they hold every permission it asks, else the pod admins; a
+ *    permission only an admin holds (`health.read`) is allowed by an admin
+ *    only;
  *  - Allow widens the EXISTING key in place, through the one facade
  *    (`changeHolderAccess`, routed to `replaceKeyGrants`): by default the
  *    exact permissions still missing are added to each of the key's grants,
@@ -18,12 +22,15 @@
  *  - nothing saved unseen: every read carries the preview (what Allow
  *    changes, in the editor's change keys, and whether the limit rises);
  *  - one approval widens EVERY gate it crosses (founder, 7 Dec 2026: "an
- *    approval never changes nothing", ticket 3b7d2b): the key's grant, then
- *    its agent's limit (`users.agent_metadata.capabilities`, the governance
- *    gate's rung 1) and, with `raiseComputer`, the limit of the computer the
- *    agent runs on (the gate judges it too), each through the limits writer
- *    the agent editor uses (`widenAgentLimit`). `missing` counts every gate,
- *    so a request is "already allowed" only when nothing refuses it.
+ *    approval never changes nothing", ticket 3b7d2b). One limit per AI
+ *    (founder decision 5, 19 Dec 2026): the gate's rung 1 reads the key
+ *    grant (`readAgentLimit`), so Allow widens ONE thing, the key's grant —
+ *    with `raiseComputer`, the computer's keys too, the ceiling a hosted
+ *    agent's grant is written under. Only an agent the fold left on its
+ *    stored capabilities (`agent_metadata.capabilities`) has that list
+ *    widened as well, through the editor's limits writer (`widenAgentLimit`).
+ *    `missing` counts every gate, so a request is "already allowed" only
+ *    when nothing refuses it.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -67,6 +74,7 @@ import {
   type AccessHolderRef,
   type AccessReading,
 } from "../access-reading.js";
+import { accessRequestDecider, isAdminFloorPermission } from "./decider.js";
 import {
   accessGapOf,
   keyAccessGap,
@@ -471,10 +479,18 @@ export interface AllowAccessRequestResult {
   readonly request: AccessRequestView;
 }
 
-/** The limits a request crosses that this Allow widens (the computer's only when raised). */
+/**
+ * The STORED limits a request crosses that this Allow widens besides the key
+ * (the computer's only when raised). One limit per AI (decision 5): an agent
+ * or computer whose limit is its key grant has none here — the key's grant,
+ * and the computer's keys raised with it (`changeHolderAccess`, the ceiling),
+ * are the whole Allow. Only an agent still held by its capabilities (the fold
+ * left it there, or it holds no key) has its list widened too.
+ */
 function limitSteps(gap: KeyAccessGap, raiseComputer: boolean | undefined) {
   return [gap.limit, raiseComputer ? gap.hostLimit : null].filter(
-    (l): l is NonNullable<typeof l> => !!l && l.missing.length > 0
+    (l): l is NonNullable<typeof l> =>
+      !!l && l.source === "capabilities" && l.missing.length > 0
   );
 }
 
@@ -554,6 +570,18 @@ export async function allowAccessRequest(args: {
   // Who: the same reading as the key's page (NOT_FOUND for anyone else).
   const before = await viewOne(row, args.actorId, now);
   assertOpen(row);
+  // Who decides (founder, 17 Dec 2026, `accessRequestDecider`): a permission
+  // whose floor is the pod-admin role is allowed by a pod admin only; the key's
+  // person allowing it would change nothing (the read still refuses them).
+  if (
+    row.permissions.some(isAdminFloorPermission) &&
+    !(await isPodAdmin(args.actorId))
+  )
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Only a pod admin can allow this: it asks for what only an admin holds (pod-wide numbers).",
+    });
   if (before.key.ended)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
@@ -757,8 +785,12 @@ export interface OpenAccessRequestRow {
 const OPEN_SCAN_MAX = 500;
 
 /**
- * The open requests the viewer decides, for the needs-you union: every one
- * for a pod admin, the ones on their own keys for anyone else. The open
+ * The open requests the viewer decides, for the needs-you union. Who decides
+ * one (founder, 17 Dec 2026: "the person the agent works for, if they hold
+ * it; else the admin", `accessRequestDecider`): the person the key works for
+ * (its holder or the person it acts for) when they hold every permission it
+ * asks, else the pod admins. So an admin's queue carries only the requests
+ * the person cannot allow, and a member's never one they cannot. The open
  * requests are read first (at most one per key, so a short list): with none,
  * the pod-admin check is never asked.
  */
@@ -766,11 +798,14 @@ export async function listOpenAccessRequestRows(args: {
   viewerId: string;
   isAdmin: () => Promise<boolean>;
   limit: number;
+  /** Whether the key's person is a pod admin. Default: `isPodAdmin`. */
+  isPersonAdmin?: (userId: string) => Promise<boolean>;
 }): Promise<OpenAccessRequestRow[]> {
   const open = await db
     .select({
       id: accessRequests.id,
       apiKeyId: accessRequests.apiKeyId,
+      permissions: accessRequests.permissions,
       updatedAt: accessRequests.updatedAt,
     })
     .from(accessRequests)
@@ -794,13 +829,32 @@ export async function listOpenAccessRequestRows(args: {
   const byId = new Map(keys.map((k) => [k.id, k]));
   const own = (k: (typeof keys)[number]) =>
     k.userId === args.viewerId || k.linkedUserId === args.viewerId;
-  const admin = keys.every(own) ? false : await args.isAdmin();
+  let viewerAdmin: Promise<boolean> | null = null;
+  const isViewerAdmin = () => (viewerAdmin ??= args.isAdmin());
+  const personAdmin = new Map<string, Promise<boolean>>();
+  const isPersonAdmin = (id: string) => {
+    let p = personAdmin.get(id);
+    if (!p) {
+      p = (args.isPersonAdmin ?? isPodAdmin)(id);
+      personAdmin.set(id, p);
+    }
+    return p;
+  };
   const out: OpenAccessRequestRow[] = [];
   for (const r of open) {
     const k = byId.get(r.apiKeyId);
     // A key switched off or revoked can no longer be allowed: no ask.
     if (!k || !k.isActive || k.revokedAt) continue;
-    if (!admin && !own(k)) continue;
+    // The person the key works for: the person an agent's key acts for, else
+    // its holder. Asked only when a permission needs the admin role.
+    const person = k.linkedUserId ?? k.userId;
+    const decider = r.permissions.some(isAdminFloorPermission)
+      ? accessRequestDecider({
+          permissions: r.permissions,
+          personIsAdmin: await isPersonAdmin(person),
+        })
+      : "person";
+    if (decider === "person" ? !own(k) : !(await isViewerAdmin())) continue;
     out.push({
       id: r.id,
       keyName: k.keyName,

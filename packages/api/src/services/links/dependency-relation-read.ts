@@ -28,6 +28,7 @@ import {
   inArray,
   isNull,
   links,
+  liveLinkWhere,
   entities,
   drizzleSql,
 } from "@synap/database";
@@ -134,6 +135,7 @@ export async function readDependencyRelations(
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         drizzleSql`${links.linkType} = ${DEPENDENCY_LINK_TYPE}`,
         drizzleSql`${links.fromType} = 'entity'`,
         drizzleSql`${links.toType} = 'entity'`,

@@ -113,6 +113,7 @@ import { uninstallCapability } from "../services/capabilities/uninstall-capabili
 import {
   findCapabilityShadows,
   retireCapabilityShadows,
+  shadowRetireAuthority,
 } from "../services/capabilities/capability-shadows.js";
 import { reconcileCapabilitiesToTemplates } from "../services/capabilities/reconcile-capabilities-to-templates.js";
 import { CAPABILITY_UPDATE_GROUP_KEY } from "../services/capabilities/notify-capability-updates.js";
@@ -874,10 +875,10 @@ export const capabilitiesRouter = router({
 
   /**
    * Enable / disable (approve) a single capability verb (its backing skill) —
-   * the capability-scoped counterpart to `skills.setApproved`. Gated on the
-   * CONTAINER the skill belongs to: a pod-scoped (null-workspace) skill requires
-   * pod-admin (the pod owner/operator); a workspace-scoped skill requires the
-   * workspace owner. Leaves `skills.setApproved` intact — this is the
+   * the capability-scoped counterpart to `skills.setApproved`. Gated, inside
+   * `setSkillApproved`, on the skill's scope: a pod-scoped or unscoped skill
+   * requires pod-admin whatever space its row names; a skill that stays in its
+   * space requires the workspace owner. Leaves `skills.setApproved` intact — this is the
    * capability-surface enable path so the legitimate operator can flip a verb on
    * without the (intentionally separate) skills-router gate.
    */
@@ -1042,18 +1043,7 @@ export const capabilitiesRouter = router({
       return retireCapabilityShadows({
         userId,
         ids: input.ids,
-        authorize: async (workspaceId) => {
-          if (workspaceId === null) {
-            await requirePodAdmin(userId);
-            return;
-          }
-          const role = await getWorkspaceRole(userId, workspaceId);
-          if (role !== "owner") {
-            throw new Error(
-              "Only the workspace owner can remove this workspace's capability parts."
-            );
-          }
-        },
+        authorize: shadowRetireAuthority(userId),
       });
     }),
 

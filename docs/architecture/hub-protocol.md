@@ -20,8 +20,8 @@ surface in `packages/api`.
   part of the contract (static paths before `/:id`).
 - `packages/api/src/routers/hub-protocol/rest/*.ts` holds one file per
   resource; `rest/_codecs/*.ts` holds request and response schemas.
-- `packages/api/src/routers/hub-protocol/_middleware/` holds the auth,
-  focus-session and idempotency middleware.
+- `packages/api/src/routers/hub-protocol/_middleware/` holds the auth and
+  focus-session middleware and the write wrapper (`guarded-write.ts`).
 
 ## Middleware chain
 
@@ -44,7 +44,9 @@ surface in `packages/api`.
 3. **Focus session** (`_middleware/session.ts`): reads `X-Session-Id` once,
    checks it names a focus session owned by the authenticated principal, and
    exposes it to every route.
-4. **Idempotency** (`_middleware/idempotency.ts`), below.
+4. **Guarded writes** (`_middleware/guarded-write.ts`): not a middleware but
+   a wrapper installed on the app before the route slices (`guardHubWrites`),
+   which wraps the own handler of every write route they register. Below.
 
 ## OpenAPI
 
@@ -56,23 +58,36 @@ surface in `packages/api`.
   register their documentation with `registerOpenApi` and validate inside the
   handler.
 
-## Idempotency-Key
+## Writes: pending, in progress, replay, Idempotency-Key
 
-Every write (`POST`, `PUT`, `PATCH`, `DELETE`) accepts an optional
-`Idempotency-Key` header.
+Every write route (`POST`, `PUT`, `PATCH`, `DELETE`, except the POSTs the
+grant fence classes a read) runs its handler through the one write wrapper,
+shared with MCP (`services/write-receipts/write-requests.ts`). The rule: no
+answer delivered means not done yet.
 
-- Cache key: `(userId, key, sha256(body))`, so a retry with a changed body is not
-  served the old response.
-- Only 2xx responses are cached, for 24 hours. A replay carries
-  `X-Idempotent-Replay: true`.
-- The store is in memory, per process, bounded to 5,000 entries with LRU
-  eviction. A deployment with several API processes gets per-process
-  idempotency. The middleware fails open: a cache error never blocks a request.
-- Never cached: paths that issue a secret or are authenticated out of band
-  (`/setup/agent`, `/setup/service`, `/entity-share/deliver` and the
-  unauthenticated setup doors), and any 2xx body that matches the secret-field
-  pattern (`hubApiKey`, `subToken`, `apiKey`, `provisioningToken`,
-  `sessionToken`, `secret`, `privateKey`, `kratosSecret`).
+- A request identical to one still running (same caller, route, query, focus
+  session and body) gets `409 IN_PROGRESS` with its `operationId`, and does
+  not run.
+- A write still running at the end of the request's budget (the 30 s guard,
+  or the caller's `X-Synap-Deadline-Ms` less its reply margin) answers
+  `202 { outcome: "pending", operationId }` with
+  `Location: /api/hub/operations/<id>`, keeps running and stores its answer.
+  `GET /api/hub/operations/:id` reads it; the retry replays it.
+- A write whose caller hung up before its answer keeps that answer for the
+  retry (`X-Idempotent-Replay: true`). A delivered write is never collapsed:
+  two deliberate identical writes stay two.
+- An optional `Idempotency-Key` header (8-256 chars) replays the first 2xx
+  answer for 24 hours; the same key with another request is refused
+  `422 IDEMPOTENCY_KEY_REUSED`. A non-2xx answer is not kept.
+- The record is the durable `write_receipts` table; the normal path writes no
+  row. An upload is never collapsed by its content (its body is not read to
+  fingerprint it). A body that matches the secret-field pattern (`hubApiKey`,
+  `subToken`, `apiKey`, `provisioningToken`, `sessionToken`, `secret`,
+  `privateKey`, `kratosSecret`) is never kept.
+- Never wrapped: routes that run before auth and routes that answer a one-shot
+  secret or credential (`SECRET_HUB_WRITE_PATHS`), listed with their reason in
+  `packages/api/src/__tripwires__/write-request-doors.allowlist.json`; the
+  tripwire next to it keeps every other write route under the wrapper.
 
 `@synap-core/hub-rest-client` sends a fresh key on every mutating request, so
 its own retries are safe.

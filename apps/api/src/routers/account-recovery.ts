@@ -477,6 +477,7 @@ export function createAccountRecoveryRouter(
         cloudOnly: caller.cloudOnly,
         canManage: caller.privileged && decision.allow,
       },
+      account: { podHeldFactor: podHeld },
     };
   }
 

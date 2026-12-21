@@ -30,7 +30,10 @@
  * (`subjectType: "channel"`); `data` carries small fact fields only (never
  * the body) plus `channelId`, `messageId` and, when the channel is bound to
  * one, the `entityId`. No `isAgent`, no proposal: a message landing must
- * never burn an agent's daily write ceiling. No reactor: wiring these facts
+ * never burn an agent's daily write ceiling. Its delivery indexes the
+ * message for search (the search-index reactor alone, events
+ * `messageFactSearchIndexing`), so a room message is findable whichever
+ * writer landed it. No other reactor: wiring these facts
  * into automations is a separate, deliberate decision (the type strings
  * string-COINCIDE with `MESSAGE_ALIAS_PATTERNS`, which bind the PHYSICAL
  * types `external_message.received.completed` /
@@ -105,18 +108,34 @@ export interface MessageFact {
   at?: Date;
 }
 
+/** What the outbox door owed: at least the fact's id (the `events` row's id). */
+export interface OwedMessageFact {
+  readonly id: string;
+}
+
 /** The outbox door, injected by @synap/events. */
 export interface MessageFactDoor {
   /** Owe the fact in `tx` (one `event_outbox` row, delivery "log"). Throws on failure. */
-  owe(tx: MessageFactTx, fact: MessageFact): Promise<unknown>;
+  owe(tx: MessageFactTx, fact: MessageFact): Promise<OwedMessageFact>;
   /** Deliver what `owe` returned, after commit. */
-  dispatch(owed: unknown): Promise<unknown>;
+  dispatch(owed: OwedMessageFact): Promise<unknown>;
 }
 
 /** What owing a message fact gave: hand it to `dispatchMessageEvent` after commit. */
 export type OwedMessageEvent =
-  | { readonly door: "outbox"; readonly owed: unknown }
+  | { readonly door: "outbox"; readonly owed: OwedMessageFact }
   | { readonly door: "direct"; readonly fact: MessageFact };
+
+/**
+ * The id of an owed message fact (what a chain of writes made from the
+ * message names: a synced mail's correspondents). `null` when none was owed,
+ * or on the direct fallback, whose row gets its id only when appended.
+ */
+export function owedMessageFactId(
+  owed: OwedMessageEvent | null | undefined
+): string | null {
+  return owed?.door === "outbox" ? owed.owed.id : null;
+}
 
 let door: MessageFactDoor | null = null;
 

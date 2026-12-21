@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  approvalNeedsFirstWay,
   nudgeMarks,
   securityNudge,
   waysIn,
@@ -153,5 +154,48 @@ describe("securityNudge: this-device (Add this device, 9 Nov 2026)", () => {
     expect(nudgeMarks("first-way")).toBe(true);
     expect(nudgeMarks("second-way")).toBe(true);
     expect(nudgeMarks("codes")).toBe(true);
+  });
+
+  it("one nudge at a time: the mark waits while setup points at or before the access step, and only then", () => {
+    // The access step asks for these same ways in: the journey speaks first.
+    for (const step of ["start:intent", "start:access"] as const) {
+      expect(nudgeMarks("first-way", step), step).toBe(false);
+      expect(nudgeMarks("second-way", step), step).toBe(false);
+      expect(nudgeMarks("codes", step), step).toBe(false);
+    }
+    // Past it (Continue, or "Skip for now"): the mark is back, as the access
+    // step promised ("Security in the account menu keeps reminding you").
+    expect(nudgeMarks("first-way", "start:defaults")).toBe(true);
+    expect(nudgeMarks("codes", "start:defaults")).toBe(true);
+    // No setup line: unchanged.
+    expect(nudgeMarks("second-way", null)).toBe(true);
+    // The offer never lights it, at any step.
+    expect(nudgeMarks("this-device", "start:defaults")).toBe(false);
+  });
+});
+
+describe("approvalNeedsFirstWay (/device: the passkey step before Approve)", () => {
+  it("enforce and no way in: the approval would be refused, offer one first", () => {
+    expect(approvalNeedsFirstWay(waysIn(read({ waysIn: 0 })))).toBe(true);
+  });
+  it("any one way in can prove (rules out 'needs a passkey': a Relay key, an app or a code counts)", () => {
+    expect(
+      approvalNeedsFirstWay(waysIn(read({ waysIn: 1, deviceKeys: 1 })))
+    ).toBe(false);
+  });
+  it("report mode asks for no proof (rules out 'whenever there is no way in')", () => {
+    expect(
+      approvalNeedsFirstWay(waysIn(read({ waysIn: 0, enforce: false })))
+    ).toBe(false);
+  });
+  it("loading or a failed read holds nothing back: the pod decides", () => {
+    expect(
+      approvalNeedsFirstWay(waysIn(read(undefined, { isLoading: true })))
+    ).toBe(false);
+    expect(
+      approvalNeedsFirstWay(
+        waysIn(read(undefined, { error: new Error("503") }))
+      )
+    ).toBe(false);
   });
 });

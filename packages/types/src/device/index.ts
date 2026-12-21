@@ -25,7 +25,7 @@ import {
 } from "../agents/index.js";
 import { computerNameKey } from "../computers/index.js";
 import { CONSOLE_FEATURE_MARKS } from "../console/index.js";
-import { GRANT_PRESETS, resolveHolderAccess } from "../grants/index.js";
+import { grantPresetByName, resolveHolderAccess } from "../grants/index.js";
 import { resolveObjectNoun, resolveStatusLabel } from "../vocabulary/index.js";
 
 /** `apiKeys.getDeviceRequest` as it arrives over JSON (dates are ISO strings). */
@@ -775,7 +775,7 @@ export function accessLine(req: DeviceRequest, computerName: string): string {
  * second; a tap on unknown reach costs nothing to undo only by luck.
  */
 export function deviceApproveIsHold(req: DeviceRequest): boolean {
-  const preset = GRANT_PRESETS.find((p) => p.name === req.accessName);
+  const preset = grantPresetByName(req.accessName);
   if (!preset) return true;
   const access = resolveHolderAccess({
     kind: "agent",

@@ -26,13 +26,60 @@ export const EmptyPayload = z.object({});
 
 // ── Entities ────────────────────────────────────────────────────────────────
 
+/**
+ * Where a connection sync's write came from (`data.sync` on every fact a sync
+ * write owes): the connection, the kind it mirrors, the run, and the record as
+ * its external link names it (`externalProvider` + `externalId`; absent on an
+ * edge). `match` on a record merged into one already in the pod: found by its
+ * own external link, or by a strong identity (an email, a phone). One chain
+ * per imported item: the item's record, then what was extracted from it.
+ */
+export const SyncWriteSource = z.looseObject({
+  connectionId: id,
+  kind: z.string(),
+  runId: id.nullable(),
+  externalId: z.string().optional(),
+  externalProvider: z.string().optional(),
+  match: z.enum(["link", "identity"]).optional(),
+  /**
+   * Set when the entity was EXTRACTED from an item (an event's attendee, a
+   * thread's correspondent): that item, as its record's link names it. Absent
+   * = the write is the item's own record, whose fact's id heads the chain.
+   */
+  extractedFrom: z
+    .looseObject({ externalProvider: z.string(), externalId: z.string() })
+    .optional(),
+  /**
+   * The item's chain: its own record's fact id (an extraction, or an edge: its
+   * source entity's chain). Null while the item has no record in the pod.
+   */
+  chainId: id.nullable().optional(),
+});
+
 export const EntityCreatedPayload = z.looseObject({
   profileSlug: z.string().optional(),
   title: z.string().optional(),
-  /** `capture` or `import` from the capture doors; absent elsewhere. */
+  /**
+   * `capture` or `import` from the capture doors; a connection sync's
+   * provider (`google`) on its writes; absent elsewhere.
+   */
   source: z.string().optional(),
   /** The property keys an automation step wrote. */
   createdProperties: z.array(z.string()).optional(),
+  /** A connection sync's write: where it came from. */
+  sync: SyncWriteSource.optional(),
+});
+
+/**
+ * A record a connection sync brought in matched an entity already in the pod
+ * and was merged into it: its external link and identity signals, no field
+ * changed (a refresh that writes is `entity.update.completed`).
+ */
+export const EntitySyncMatchedPayload = z.looseObject({
+  profileSlug: z.string(),
+  /** The connection's provider (`google`). */
+  source: z.string(),
+  sync: SyncWriteSource,
 });
 
 /**
@@ -54,6 +101,8 @@ export const EntityUpdatedPayload = z.looseObject({
   /** The property keys an automation step wrote. */
   updatedProperties: z.array(z.string()).optional(),
   titleChanged: z.boolean().optional(),
+  /** A connection sync's refresh: where it came from. */
+  sync: SyncWriteSource.optional(),
 });
 
 export const EntityDeletedPayload = z.looseObject({
@@ -269,6 +318,8 @@ export const SlotAskedPayload = z.looseObject({
   askFingerprint: z.string().nullable(),
   askedByAgentUserId: id.nullable(),
   decisionId: id.optional(),
+  /** New words on a question already open: not a new question (day cap). */
+  repose: z.literal(true).optional(),
 });
 
 /** `focus_session.question_withdrawn`: an agent took its question back. */
@@ -294,6 +345,40 @@ export const SlotHandedBackPayload = z.looseObject({
   handedBackAt: z.string(),
   /** Rows logged before W-a only: the fact is owed before its room line. */
   messageId: id.nullable().optional(),
+});
+
+/**
+ * `focus_session.agent_handed`: the session was handed to an agent, through
+ * the one append door of its agent list (`attachSessionAgent`): put on it,
+ * or handed again in another role (`rehanded`).
+ */
+export const AgentHandedPayload = z.looseObject({
+  sessionId: id,
+  agentUserId: id,
+  /** The role it was handed in, when the hand named one. */
+  role: z.string().nullable(),
+  rehanded: z.boolean(),
+  /** The hand-off proposal being applied, when one is. */
+  viaProposalId: id.nullable(),
+  handedAt: z.string(),
+});
+
+/**
+ * `focus_session.run_ended`: a worker's run on the session said how it ended
+ * (`reportRunnerState`, `X-Synap-Run-Verdict` / `X-Synap-Run-Exit`). The
+ * reason is the run's own words, bounded and redacted; never a header, a
+ * key or a token.
+ */
+export const RunEndedPayload = z.looseObject({
+  sessionId: id,
+  agentUserId: id.nullable(),
+  verdict: z.string().nullable(),
+  reason: z.string().nullable(),
+  exitCode: z.string().nullable(),
+  launchedBy: z.string().nullable(),
+  /** The session still owes its person a slot (an open ask), as it ended. */
+  personAskOpen: z.boolean(),
+  endedAt: z.string(),
 });
 
 export const RelayCorrectedPayload = z.looseObject({
@@ -358,6 +443,8 @@ export const RelationPayload = z.looseObject({
   fromEntityId: id.optional(),
   toEntityId: id.optional(),
   reason: z.string().optional(),
+  /** A connection sync's edge: where it came from. */
+  sync: SyncWriteSource.optional(),
 });
 
 export const LinkPayload = z.object({
@@ -383,6 +470,21 @@ export const LinkEndedPayload = LinkPayload.extend({
 export const DocumentChangedPayload = z.looseObject({
   id: id.optional(),
   title: z.string().optional(),
+});
+
+/**
+ * `document.release.completed`: the version row a person marked as a release
+ * (or moved the document's release pointer back to). `newRelease` is false
+ * when the row was already a release and only the pointer moved.
+ */
+export const DocumentReleasedPayload = z.looseObject({
+  id: id,
+  title: z.string().optional(),
+  versionId: id,
+  releaseNumber: z.number().int().positive(),
+  label: z.string().nullable(),
+  releasedBy: z.string(),
+  newRelease: z.boolean(),
 });
 
 export const ViewPayload = z.looseObject({
@@ -543,8 +645,8 @@ export const ExternalWebhookReceivedPayload = z.object({
 
 /**
  * The history row of a Wait change (`wait.created` ... `wait.superseded`),
- * appended by the Wait door in the same transaction as the row
- * (`database/src/services/waits/waits-service.ts`).
+ * owed by the Wait door in the same transaction as the row
+ * (`database/src/services/waits/waits-service.ts`, `WAIT_FACT_DOOR`).
  */
 export const WaitChangedPayload = z.looseObject({
   waitId: id,
@@ -562,6 +664,22 @@ export const WaitChangedPayload = z.looseObject({
   origin: z.string(),
   /** The move or run that made it. */
   cause: z.unknown().optional(),
+});
+
+/**
+ * A run's GitHub pass (`github.pass_minted`, `subjectType: "focus_session"`;
+ * `services/github/github-pass.ts`, design 2763e190 G2b): which run got a
+ * token, for which repositories and permissions, until when. Never the token.
+ */
+export const GithubPassMintedPayload = z.looseObject({
+  agentUserId: id.nullable(),
+  /** The run's process (`<host>:<pid>:<launchedAtMs>`). */
+  process: z.string(),
+  epoch: z.number().int(),
+  /** `owner/name`, as the Control Plane scoped the token. */
+  repositories: z.array(z.string()),
+  permissions: z.record(z.string(), z.string()),
+  expiresAt: z.string(),
 });
 
 /**
@@ -625,4 +743,21 @@ export const ProactivePostPayload = z.object({
   proactiveType: z.string(),
   workspaceId: id.nullable().optional(),
   messageId: id.nullable().optional(),
+});
+
+// ── Observations (the observation door: `dev.*`, `ci.*`) ────────────────────
+
+/**
+ * What every observation's `data` carries beside its producer's own keys (an
+ * open family: each type its own payload, e.g. the dev-loop contract of
+ * `events/dev-loop.ts`): the subject as the producer named it, when the pod
+ * heard it (only when the producer said when it happened), the space it was
+ * recorded in, and the session(s) the pod resolved it to.
+ */
+export const ObservationPayload = z.looseObject({
+  subjectRef: z.string(),
+  ingestedAt: z.string().optional(),
+  workspaceId: id.optional(),
+  sessionId: id.optional(),
+  sessionIds: z.array(id).optional(),
 });

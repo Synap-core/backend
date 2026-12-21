@@ -40,12 +40,25 @@
  *    not read; a space whose health read fails is `unavailable`, never a
  *    space with no issues; with no project, one space's report.
  *
+ *  - `data.kinds` on the project: a key bound to WA counts WA's part only, a
+ *    key granted WA counts WA's part only, the person every space it reads
+ *    (rules out "a bound or granted key counts the person's whole floor
+ *    narrowed to the project", finding a9dcbe57).
+ *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
- * same `frameRead`), and a key's grant (`canRead` with the grant: the
- * binding is the case driven here; the grant goes through the same
- * `callerReadsLens` per space).
+ * same `frameRead`), and a key's grant on the other ops (`canRead` with the
+ * grant: the binding is the case driven there; the grant goes through the
+ * same `callerReadsLens` per space).
  */
-import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  afterEach,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -142,6 +155,7 @@ import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerFrameReadRoutes } from "./frame-read.js";
 import { clearCallerProjectSpaces } from "../../../services/surfaces/frame-read.js";
+import { runWithGrant, type KeyGrant } from "@synap/database";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const A = randomUUID(); // the viewer
@@ -164,7 +178,7 @@ const surface = { kind: "cell", typeKey: "cell:pkg:open" };
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-function read(body: unknown, asUser = A, keyWorkspaceId?: string) {
+async function read(body: unknown, asUser = A, keyWorkspaceId?: string) {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
     c.set("userId", asUser);
@@ -266,10 +280,30 @@ beforeAll(async () => {
       [id, owner, ws, DEAL]
     );
   }
-  // A pod-wide cell type that declares nothing.
+  // A pod-wide cell type that declares the ops this file reads.
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads)
-     values ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, null)`
+     values ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, $1::jsonb)`,
+    [
+      JSON.stringify(
+        [
+          "attention.needsYou",
+          "capabilities.list",
+          "connections.list",
+          "data.kinds",
+          "engine.map",
+          "entities.count",
+          "entities.get",
+          "entities.list",
+          "entities.window",
+          "flow.of",
+          "graph.skeleton",
+          "playbook.process",
+          "space.health",
+          "work.graph",
+        ].map((op) => ({ op }))
+      ),
+    ]
   );
   await q(
     `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Space map'), ($4,$5,$6,'B project')`,
@@ -794,6 +828,178 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
     } finally {
       await q(`delete from relations where id = $1`, [FILE_C]);
     }
+  });
+
+  describe("data.kinds on the project, by who asks (finding a9dcbe57)", () => {
+    // D_C and a second deal of WC (A's) are filed in P for these cases only:
+    // WA holds 1 deal of P, WC 2, so each floor has its own count.
+    const D_C2 = randomUUID();
+    const FILED = [randomUUID(), randomUUID()];
+    beforeAll(async () => {
+      await q(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+         values ($1,$2,$3,$4,'deal','Row','{}'::jsonb,'{}'::jsonb)`,
+        [D_C2, A, WC, DEAL]
+      );
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values
+           ($1,$2,$3,$5,'belongs_to_project'), ($4,$2,$6,$5,'belongs_to_project')`,
+        [FILED[0], A, D_C, FILED[1], P, D_C2]
+      );
+    });
+    afterAll(async () => {
+      await q(`delete from relations where id = any($1::uuid[])`, [FILED]);
+      await q(`delete from entities where id = $1`, [D_C2]);
+    });
+    const deals = async (res: Response) => {
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { total: number }).total;
+    };
+    const body = (workspaceId: string | null) => ({
+      surface,
+      op: "data.kinds",
+      params: {},
+      workspaceId,
+      projectId: P,
+    });
+
+    it("the person counts every space of the project it reads (B's deal is not A's)", async () => {
+      expect(await deals(await read(body(WA)))).toBe(3);
+    });
+
+    it("a key bound to WA counts WA's part only, never A's whole floor", async () => {
+      expect(await deals(await read(body(WA), A, WA))).toBe(1);
+    });
+
+    it("a key granted WA only (the project's home) counts WA's part, not WC's", async () => {
+      const grant: KeyGrant = {
+        scopes: [{ permissions: ["*"], workspaceIds: [WA] }],
+        clientId: null,
+      };
+      const granted = await runWithGrant(grant, () => read(body(WA)));
+      expect(await deals(granted)).toBe(1);
+    });
+  });
+
+  describe("work.graph, entities.count and entities.window on the project, by who asks (finding 23c828e9)", () => {
+    // D_C (A's, in WC) is filed in P and dated; D_A (WA) too. WA holds the
+    // project's home, WC is a second space of it.
+    const FILED_C = randomUUID();
+    const DATE_DEF = randomUUID();
+    const SESS_A = randomUUID();
+    const SESS_C = randomUUID();
+    const window = {
+      from: "2026-12-01T00:00:00Z",
+      to: "2026-12-30T00:00:00Z",
+    };
+    beforeAll(async () => {
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
+        [FILED_C, A, D_C, P]
+      );
+      await q(
+        `insert into property_defs (id, slug, value_type, profile_id, workspace_id) values ($1,'dueDate','date',null,null)`,
+        [DATE_DEF]
+      );
+      await q(
+        `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle, temporal_role) values ($1,$2,false,0,false,'due')`,
+        [DEAL, DATE_DEF]
+      );
+      await q(
+        `update entities set properties = '{"dueDate":"2026-12-12"}'::jsonb where id = any($1::uuid[])`,
+        [[D_A, D_C]]
+      );
+      // The read goes through the property index, the projection of the date.
+      await q(
+        `insert into entity_property_index (entity_id, property_def_id, value_ts, value_day)
+         select id, $2::uuid, '2026-12-12T00:00:00Z', '2026-12-12' from unnest($1::uuid[]) as id`,
+        [[D_A, D_C], DATE_DEF]
+      );
+      await q(
+        `insert into focus_sessions (id, user_id, title, goal, status, origin, workspace_id, project_id)
+         values ($1,$3,'In WA','g','active','human',$4,$6), ($2,$3,'In WC','g','active','human',$5,$6)`,
+        [SESS_A, SESS_C, A, WA, WC, P]
+      );
+    });
+    afterAll(async () => {
+      await q(`delete from focus_sessions where id = any($1::uuid[])`, [
+        [SESS_A, SESS_C],
+      ]);
+      await q(
+        `update entities set properties = '{}'::jsonb where id = any($1::uuid[])`,
+        [[D_A, D_C]]
+      );
+      await q(`delete from entity_property_index where property_def_id = $1`, [
+        DATE_DEF,
+      ]);
+      await q(`delete from profile_properties where property_def_id = $1`, [
+        DATE_DEF,
+      ]);
+      await q(`delete from property_defs where id = $1`, [DATE_DEF]);
+      await q(`delete from relations where id = $1`, [FILED_C]);
+    });
+    const body = (op: string, params: Record<string, unknown>) => ({
+      surface,
+      op,
+      params,
+      workspaceId: WA,
+      projectId: P,
+    });
+    const grantedWA = <T>(fn: () => Promise<T>) =>
+      runWithGrant(
+        {
+          scopes: [{ permissions: ["*"], workspaceIds: [WA] }],
+          clientId: null,
+        } as KeyGrant,
+        fn
+      );
+    const total = async (res: Response) => {
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { total: number }).total;
+    };
+    const countBody = body("entities.count", { profileSlug: "deal" });
+    const windowBody = body("entities.window", window);
+    const windowText = async (res: Response) => {
+      expect(res.status, await res.clone().text()).toBe(200);
+      return JSON.stringify(await res.json());
+    };
+    const sessionIds = async (res: Response) => {
+      expect(res.status).toBe(200);
+      return (
+        (await res.json()) as { sessions: Array<{ id: string }> }
+      ).sessions.map((x) => x.id);
+    };
+
+    it("entities.count: the person counts both spaces, a key bound or granted WA only WA's part", async () => {
+      expect(await total(await read(countBody))).toBe(2);
+      expect(await total(await read(countBody, A, WA))).toBe(1);
+      expect(await total(await grantedWA(() => read(countBody)))).toBe(1);
+    });
+
+    it("entities.window: the person reads both spaces' dated things, a key bound or granted WA only WA's", async () => {
+      const person = await windowText(await read(windowBody));
+      expect(person).toContain(D_A);
+      expect(person).toContain(D_C);
+      const bound = await windowText(await read(windowBody, A, WA));
+      expect(bound).toContain(D_A);
+      expect(bound).not.toContain(D_C);
+      const granted = await windowText(await grantedWA(() => read(windowBody)));
+      expect(granted).toContain(D_A);
+      expect(granted).not.toContain(D_C);
+    });
+
+    it("work.graph: the person reads both spaces' sessions, a key bound or granted WA only WA's", async () => {
+      const wg = body("work.graph", {});
+      expect(await sessionIds(await read(wg))).toEqual(
+        expect.arrayContaining([SESS_A, SESS_C])
+      );
+      const bound = await sessionIds(await read(wg, A, WA));
+      expect(bound).toContain(SESS_A);
+      expect(bound).not.toContain(SESS_C);
+      const granted = await sessionIds(await grantedWA(() => read(wg)));
+      expect(granted).toContain(SESS_A);
+      expect(granted).not.toContain(SESS_C);
+    });
   });
 
   it("work.graph: the project's goals and sessions that A reads, through the door", async () => {

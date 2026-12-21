@@ -191,6 +191,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "kind.whiteboard.other": "Tableaux blancs",
   "kind.site.one": "Site",
   "kind.site.other": "Sites",
+  "kind.renderer-bundle.one": "Pack de rendu",
+  "kind.renderer-bundle.other": "Packs de rendu",
   "kind.vm.one": "Machine virtuelle",
   "kind.vm.other": "Machines virtuelles",
   "kind.container.one": "Conteneur",
@@ -399,6 +401,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.file_entities.past": "Classé",
   "action.wear_role.imperative": "Ajouter un rôle",
   "action.wear_role.past": "Rôle ajouté",
+  "action.update_shapes.imperative": "Modifier des formes",
+  "action.update_shapes.past": "Formes modifiées",
+  "action.delete_shapes.imperative": "Supprimer des formes",
+  "action.delete_shapes.past": "Formes supprimées",
   "action.held_writes.imperative": "Écritures en attente de revue",
   "action.held_writes.past": "Écritures en attente de revue",
   "action.file.imperative": "Classer",
@@ -623,9 +629,9 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "status.moving": "En mouvement",
   "status.unvalidated_bet": "Non validé",
   "status.validated": "Validé",
-  "status.run_delivered": "Terminé : livré",
-  "status.run_blocked": "Terminé : bloqué",
-  "status.run_no_result": "Terminé : sans résultat",
+  "status.run_delivered": "Terminé\u00a0: livré",
+  "status.run_blocked": "Terminé\u00a0: bloqué",
+  "status.run_no_result": "Terminé\u00a0: sans résultat",
   // ── Runner states: `runner.<state>` (what a session's agent says it does) ──
   "runner.busy": "Au travail",
   "runner.idle": "Inactif",
@@ -897,6 +903,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Les membres {objG, select, f {{objV, select, yes {de l’{obj}} other {de la {obj}}}} m {{objV, select, yes {de l’{obj}} other {du {obj}}}} other {de l’élément {Obj}}} décident",
   "vocabulary.membersDecide.unnamed": "Ses membres décident",
   "vocabulary.handedTo": "Confié à {name}",
+  "vocabulary.runEnded.delivered.reason": "Terminé\u00a0: livré ({reason})",
+  "vocabulary.runEnded.blocked.reason": "Terminé\u00a0: bloqué ({reason})",
+  "vocabulary.runEnded.no_result.reason":
+    "Terminé\u00a0: sans résultat ({reason})",
   "vocabulary.childAct.stopped": "Arrêté par {name}",
   "vocabulary.childAct.takenOver": "Repris par {name}",
   "vocabulary.childAct.someone": "quelqu’un",
@@ -917,6 +927,12 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "{who} n’accepte pas {work}\u00a0: il accepte uniquement {takes}.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} n’accepte pas {work}\u00a0: ce que son programme accepte et ce que son ordinateur accepte n’ont rien en commun.",
+  "vocabulary.orchestratorHandOff.on":
+    "{who} confie du travail à vos agents dans cet espace sans vous demander. Retirer un agent ou en remplacer un vous demande toujours.",
+  "vocabulary.orchestratorHandOff.off":
+    "{who} vous demande avant de confier du travail à un autre de vos agents dans cet espace.",
+  "vocabulary.orchestratorHandOff.personOnly":
+    "Laisser votre orchestrateur confier du travail sans demander est votre choix\u00a0: un agent ou une application ne peut pas le faire.",
   "vocabulary.refusal.cliUpdate.installs_off":
     "Activez «\u00a0Installe depuis le pod\u00a0» pour cet ordinateur, ou exécutez `synap update` dessus.",
   "vocabulary.refusal.trustedFolder":
@@ -1004,6 +1020,12 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.place.pod.phrase": "partout dans votre pod",
   "vocabulary.place.unbounded.heading": "Partout où vous avez accès",
   "vocabulary.place.unbounded.phrase": "partout où vous avez accès",
+  "vocabulary.documentFormat.markdown": "Texte",
+  "vocabulary.documentFormat.text": "Texte brut",
+  "vocabulary.documentFormat.code": "Code",
+  "vocabulary.documentFormat.pdf": "PDF",
+  "vocabulary.documentFormat.docx": "Document Word",
+  "vocabulary.documentFormat.other": "Fichier",
   "vocabulary.place.in": "dans {where}",
   "vocabulary.place.count": "{n} {nouns}",
   "vocabulary.place.projects.someOne": "un {noun}",
@@ -1119,6 +1141,7 @@ export const vocabularyFrNouns: Readonly<Record<NounSlug, FrenchNounGrammar>> =
     connection: { gender: "m", elides: false },
     profile: { gender: "m", elides: false },
     renderer: { gender: "m", elides: true },
+    "renderer-bundle": { gender: "m", elides: false },
     room: { gender: "m", elides: false },
     review: { gender: "f", elides: false },
     test_run: { gender: "f", elides: false },

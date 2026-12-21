@@ -60,6 +60,7 @@ import type { WaitKind } from "../units/wait-kind.js";
 import type { ProcessStepRunnerKind } from "../processes/steps.js";
 import type { DeviceStatus } from "../device-manifest/index.js";
 import type { CliUpdateRefusal } from "../host-jobs/index.js";
+import type { RunEndResult } from "../run-activity/live.js";
 import type { ProcessNeed } from "../processes/read.js";
 import { canonicalNeedSlug, parseNeedRef } from "../needs/index.js";
 import type {
@@ -92,12 +93,16 @@ import type { PlanStepOutcome } from "../proposals/index.js";
 import { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export * from "./object-kinds.js";
+export * from "./object-tones.js";
 
 /** AI tool name → label, in three moods (`resolveToolLabel`). */
 export * from "./tool-labels.js";
 
 /** The shell's destination words and the Inbox's filters (founder 2A / 3A). */
 export * from "./destinations.js";
+
+/** Why an agent's run cannot start: code, held or transient, words, the door that clears it. */
+export * from "./cannot-run-words.js";
 
 /** A document embed's noun and label (`resolveEmbedWords`, over `describeEmbed`). */
 export * from "./embed-words.js";
@@ -114,6 +119,9 @@ export * from "./event-family-words.js";
 /** Where a grant reaches: "Everywhere in your pod", "Sales and Finance" (`resolvePlaceLabel`). */
 export * from "./place-words.js";
 
+/** What a document's format is called: "Text", "HTML artifact" (`resolveDocumentFormatLabel`). */
+export * from "./document-format-words.js";
+
 /** The MCP OAuth scopes in words (`resolveOAuthScopeLabel`), for consent. */
 export * from "./oauth-scope-words.js";
 
@@ -122,6 +130,9 @@ export * from "./package-words.js";
 
 /** A draft decided in place: its state from the proposal's status, approve / discard (`./draft-words.ts`). */
 export * from "./draft-words.js";
+
+/** Which words of a search name a kind or a view type, and the words left (`./kind-words.ts`). */
+export * from "./kind-words.js";
 
 /**
  * Words a sentence-cased token must still spell the way people write them —
@@ -735,6 +746,12 @@ const ACTION_VERB_ROWS = {
   // The design door (`design.apply`, matched on its last segment): an
   // agent's ops applied to a design. Humanized, the receipt said "Apply".
   apply: { imperative: "Apply", past: "Applied" },
+  // A board change (`whiteboard/update_shapes`, `delete_shapes`): without rows
+  // the proposalType humanized to "Update shapes" in every language, composed
+  // `Update shapes Whiteboard "…"`. Like `section_update`, the verb names the
+  // PART it acts on, and `ACTION_OBJECT_PREPOSITIONS` joins it to its board.
+  update_shapes: { imperative: "Update shapes", past: "Updated shapes" },
+  delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =
@@ -766,6 +783,8 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   refresher_section_update: "in",
   widen_scopes: "for",
   wear_role: "for",
+  update_shapes: "in",
+  delete_shapes: "in",
 } satisfies Readonly<Record<string, TitlePreposition>>;
 
 /**
@@ -1043,6 +1062,11 @@ const OBJECT_NOUN_ROWS = {
   // A card bound to a kind's slot (a renderer binding) is a "Display" (N2).
   // Renderer stays an engine word.
   renderer: "Display",
+  // A renderer BUNDLE as a package (`RENDERER_BUNDLE_KIND`, decision
+  // d69849d3: a pod holds several "packs"): what a `market.install` of one
+  // asks the person to install. Humanized it read "Renderer bundle", and its
+  // install request read "Install Tool" (finding bc420849).
+  "renderer-bundle": "Renderer pack",
   // "Room" is the conversation only; the intake review is a "Review" (DP8,
   // plan appendix e7308ad5).
   room: "Room",
@@ -1137,6 +1161,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   connection: "Accounts",
   profile: "Kinds",
   renderer: "Displays",
+  "renderer-bundle": "Renderer packs",
   room: "Rooms",
   review: "Reviews",
   test_run: "Test runs",
@@ -4172,6 +4197,31 @@ export function resolveWorkProtocolLabel(
 }
 
 /**
+ * The person's "my orchestrator may hand work without asking" switch for one
+ * space, as the ONE sentence a surface shows beside it (`enabled` = the
+ * switch). `who` is the orchestrator's name (Synap AI by default).
+ */
+export function resolveOrchestratorHandOffLine(p: {
+  enabled: boolean;
+  who: string;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  return p.enabled
+    ? t("vocabulary.orchestratorHandOff.on", { who: p.who })
+    : t("vocabulary.orchestratorHandOff.off", { who: p.who });
+}
+
+/** Why the switch refused a caller: only the person sets it. */
+export function resolveOrchestratorHandOffPersonOnlyLine(opts?: {
+  locale?: Locale;
+}): string {
+  return sentences(catalogLocaleOf(opts?.locale))(
+    "vocabulary.orchestratorHandOff.personOnly"
+  );
+}
+
+/**
  * A route refusal as the ONE sentence a person (or the AI relaying it)
  * reads. `who` is the agent's name. For `wrong_work`, `work` is the
  * session's protocol and `takes` what the agent may be handed
@@ -4277,6 +4327,23 @@ export function resolveHandedToLabel(
 ): string {
   const name = displayName?.trim() || humanizeToken(agentType);
   return sentences(catalogLocaleOf(locale))("vocabulary.handedTo", { name });
+}
+
+/**
+ * How a session's worker run ENDED, in words (`SessionLiveEnd`, the packet's
+ * and the status read's `live.ended`): "Ended: blocked (<reason>)" when the
+ * run gave its reason (0537), else its status row ("Ended: blocked",
+ * `run_<result>`). The reason is content: shown as the run wrote it, never
+ * translated.
+ */
+export function resolveRunEndLabel(
+  end: { result: RunEndResult; reason?: string | null },
+  locale?: Locale
+): string {
+  const reason = end.reason?.trim();
+  if (!reason) return resolveStatusLabel(`run_${end.result}`, locale);
+  const key = `vocabulary.runEnded.${end.result}.reason` as const;
+  return sentences(catalogLocaleOf(locale))(key, { reason });
 }
 
 /** A person's (or their orchestrator's) act on a session's running agent. */
@@ -4571,12 +4638,14 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
+    "releases-blocker-not-its-own": "Releasing someone else's wait",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",
     "agent-schema-definition": "Defining a new kind",
     "agent-structure-write": "Changing how the pod works",
     "destructive-actions-hard-floor": "Destructive actions always ask",
+    "irreversible-act": "Can't be undone, always asks",
     "user-observation-inference": "An inference about a person",
     "per-capability-governance": "The tool's own setting",
     "agent-owned-workspace-destructive": "Destructive in an agent's space",
@@ -4942,6 +5011,7 @@ export const SESSION_POST_INTENT_LABELS = {
   handoff: "Handoff",
   done: "Done",
   fyi: "FYI",
+  reply: "Reply",
 } as const;
 
 /** An intent's words; an unknown intent humanizes rather than leaks. */

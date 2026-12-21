@@ -50,13 +50,15 @@ import {
   playbookRuns,
   focusSessions,
 } from "@synap/database";
+import {
+  childBudgetStopMessage,
+  childFailureMessage,
+} from "@synap-core/types/automations";
 import { settleAutomationRunCounters } from "../workers/automation-breaker.js";
 import { logger } from "../workers/automation-executor-logger.js";
 
 /** Parent statuses a child failure re-settles (a live run settles itself). */
 const RESETTLEABLE = ["completed", "blocked_by_policy"] as const;
-
-const REASON_MAX = 600;
 
 export type ParentSettleOutcome =
   | { kind: "not_failed" }
@@ -75,29 +77,9 @@ export type ParentSettleOutcome =
     }
   | { kind: "error"; message: string };
 
-/** The sentence the parent run row carries once a child failed. */
-export function childFailureMessage(
-  failed: number,
-  total: number,
-  firstError: string | null
-): string {
-  const cause = firstError?.trim()
-    ? ` First failure: ${firstError.trim().slice(0, REASON_MAX)}`
-    : "";
-  return `${failed} of ${total} playbook run${total === 1 ? "" : "s"} this run started failed.${cause}`;
-}
-
-/** The parent's sentence when every failed child stopped at its budget. */
-export function childBudgetStopMessage(
-  stopped: number,
-  total: number,
-  firstError: string | null
-): string {
-  const cause = firstError?.trim()
-    ? ` ${firstError.trim().slice(0, REASON_MAX)}`
-    : "";
-  return `${stopped} of ${total} playbook run${total === 1 ? "" : "s"} this run started stopped at its budget before finishing (not counted toward turning the rule off).${cause}`;
-}
+// The two sentences a parent carries once a child failed: ONE rule, shared
+// with the surfaces that read them back (`readChildFailure`).
+export { childFailureMessage, childBudgetStopMessage };
 
 /**
  * Call right after writing a terminal status onto a `playbook_runs` row.

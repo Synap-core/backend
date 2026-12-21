@@ -6,13 +6,12 @@
  * last crumb, "Cells", opens a menu of the section's other items). Each
  * entry is a door to that item's page, keeping the section's filters, the
  * open one marked; the menu is capped and ends with "Show all N" (the
- * gallery) when the section holds more. A failed read says so with Try
- * again, never an empty menu; custom cells that failed while the built-ins
- * listed say so too.
+ * gallery) when the section holds more. Custom cells that failed while the
+ * built-ins listed say so with Try again.
  *
  * The same hooks and the same cached reads as the gallery. Items are listed
- * by name, flat: grouping them by the kind a cell draws, or by the object a
- * page is attached to, needs reads the pod does not have.
+ * by name, flat: grouping them by the kind a cell draws needs reads the pod
+ * does not have.
  */
 import {
   Button,
@@ -24,16 +23,8 @@ import {
 import { Check, ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { kindLooksT } from "../kind-looks/copy";
-import { lookBadge } from "../kind-looks/look-badge";
-import { useKindLooks } from "../kind-looks/use-kind-looks";
-import { useLookStates } from "../kind-looks/use-look-write";
 import { useCells } from "../../blocks/cells/_lib/use-cells";
-import { usePages } from "../../pages/_lib/use-pages";
-import { pageTitle } from "../../pages/_lib/pages-model";
-import { CATALOGS as PAGES } from "../../pages/_lib/copy";
 import { useT } from "../../../../../lib/i18n/locale-provider";
-import { StatusDot, type StatusKind } from "../../../components/status-pill";
 import { CATALOGS } from "../copy";
 import {
   CONSOLE_SECTIONS,
@@ -51,13 +42,11 @@ export const TREE_CAP = 12;
 export interface TreeItem {
   key: string;
   name: string;
-  mark?: { kind: StatusKind; label: string } | null;
 }
 
 /** A section's items as its menu reads them. */
 export interface SectionItemsRead {
   loading: boolean;
-  failed: boolean;
   /** Some items could not be read while others listed (custom cells). */
   partial: boolean;
   retry: () => void;
@@ -66,52 +55,17 @@ export interface SectionItemsRead {
 }
 
 export function useSectionItems(section: ConsoleSectionKey): SectionItemsRead {
-  const looksT = kindLooksT();
-  const pagesT = useT(PAGES);
-  const looks = useKindLooks({ enabled: section === "looks" });
-  const states = useLookStates();
   const cells = useCells({ enabled: section === "cells" });
-  const pages = usePages({ enabled: section === "pages" });
-  if (section === "looks") {
-    // What Looks lists: the kinds with a look of their own (the kinds
-    // Synap's default draws are one line there, not items).
-    return {
-      loading: looks.profiles.isLoading || looks.pending.length > 0,
-      failed: looks.profiles.isError,
-      partial: false,
-      retry: () => void looks.profiles.refetch(),
-      total: looks.listed.length,
-      items: looks.listed.map((r): TreeItem => ({
-        key: r.slug,
-        name: r.name,
-        mark: lookBadge(r, states.get(r.slug), looksT),
-      })),
-    };
-  }
-  if (section === "cells") {
-    const items = uniqueByKey(
-      cells.shown.map((r): TreeItem => ({ key: r.key, name: r.name }))
-    );
-    return {
-      loading: cells.custom.isLoading,
-      // The built-ins stay listed when the custom cells fail: said as partial.
-      failed: false,
-      partial: cells.custom.isError,
-      retry: () => void cells.custom.refetch(),
-      total: items.length,
-      items,
-    };
-  }
+  const items = uniqueByKey(
+    cells.shown.map((r): TreeItem => ({ key: r.key, name: r.name }))
+  );
   return {
-    loading: pages.page.isLoading,
-    failed: pages.page.isError,
-    partial: false,
-    retry: () => void pages.page.refetch(),
-    total: pages.total ?? pages.rows.length,
-    items: pages.rows.map((r): TreeItem => ({
-      key: r.id,
-      name: pageTitle(r, pagesT("row.untitled")),
-    })),
+    loading: cells.custom.isLoading,
+    // The built-ins stay listed when the custom cells fail: said as partial.
+    partial: cells.custom.isError,
+    retry: () => void cells.custom.refetch(),
+    total: items.length,
+    items,
   };
 }
 
@@ -133,7 +87,6 @@ export type SiblingEntry =
       label: string;
       href: string;
       current: boolean;
-      mark?: TreeItem["mark"];
     }
   | { kind: "all"; key: string; label: string; href: string }
   | { kind: "loading"; key: string; label: string }
@@ -142,8 +95,8 @@ export type SiblingEntry =
 /**
  * What the sibling menu lists, PURE: each item a door to its page with the
  * section's filters, the open one marked, capped, then "Show all N" (the
- * gallery); while loading one quiet line; a failed read (or a partial one)
- * a Try again entry, never an empty menu.
+ * gallery); while loading one quiet line; a partial read (custom cells that
+ * failed while the built-ins listed) a Try again entry, never a silent gap.
  */
 export function siblingEntries(
   read: SectionItemsRead,
@@ -152,22 +105,18 @@ export function siblingEntries(
   open: string | null,
   words: {
     loading: string;
-    failed: string;
     partial: string;
     showAll: (n: number) => string;
   }
 ): SiblingEntry[] {
   if (read.loading)
     return [{ kind: "loading", key: "loading", label: words.loading }];
-  if (read.failed)
-    return [{ kind: "retry", key: "retry", label: words.failed }];
   const out: SiblingEntry[] = read.items.slice(0, TREE_CAP).map((item) => ({
     kind: "item",
     key: `item:${item.key}`,
     label: item.name,
     href: consoleItemHref(place, item.key, filters),
     current: item.key === open,
-    mark: item.mark,
   }));
   if (read.partial) {
     out.push({ kind: "retry", key: "retry", label: words.partial });
@@ -204,7 +153,6 @@ export function SiblingMenu({
   const open = displayItemOf(pathname)?.key ?? null;
   const entries = siblingEntries(read, place, filtersOf(query), open, {
     loading: t("siblings.loading"),
-    failed: t("nav.listFailed"),
     partial: t("siblings.partial"),
     showAll: (n) => t("nav.showAll", { n }),
   });
@@ -238,11 +186,6 @@ export function SiblingMenu({
               as={Link}
               href={entry.href}
               textValue={entry.label}
-              startContent={
-                entry.mark ? (
-                  <StatusDot kind={entry.mark.kind} label={entry.mark.label} />
-                ) : undefined
-              }
               endContent={
                 entry.current ? (
                   <Check

@@ -43,6 +43,7 @@ const input = {
     provider: "google",
     kinds: ["contact"],
     keepSyncing: true,
+    kindByRef: {},
   },
 };
 

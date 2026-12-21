@@ -17,15 +17,27 @@ name: Pod observations
 # without it, every CI run on every branch queued one runner here just to
 # print "Nothing posted" (74 such runs waited ahead of PR checks on
 # 2026-10-27). A job skipped by its `if` takes no runner.
-# A fork's PR (or Dependabot's) gets no secrets, so the script prints
-# "Nothing posted" and exits 0. A key the pod refuses (a grant without
+# A fork's PR is never reported: the job `if` skips it and the script also
+# returns null for a pull_request_target whose head repo is not this repo
+# (Dependabot's gets no Actions secrets, so the script prints "Nothing
+# posted" and exits 0). A key the pod refuses (a grant without
 # `event.create`, HTTP 401/403) is a warning and exit 0, not a red check.
+#
+# SECURITY: why `pull_request_target`, not `pull_request`. On `pull_request`
+# the workflow file AND the checked-out script come from the PR branch, and
+# the job holds SYNAP_OBS_KEY: anyone able to push a branch could edit either
+# and read the key, which posts any dev.* / ci.* fact to the pod.
+# `pull_request_target` runs the DEFAULT branch's copy of this file with the
+# base repo's secrets, so a PR cannot change what runs. The price: secrets
+# are now present on fork PRs too, hence the fork guards above. NEVER check
+# out, build, install or execute PR code (head sha, head ref, merge ref) in
+# this workflow: only the default branch's scripts/pod-observation.mjs.
 #
 # workflow_run only fires from the copy of this file on the default branch,
 # so ci.finished starts after this file is merged.
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, closed]
   workflow_run:
     workflows: ["CI"]
@@ -64,16 +76,16 @@ jobs:
     # A run of a fork's code is not reported (the script also refuses it).
     if: >-
       vars.SYNAP_POD_OBSERVATIONS == 'on' && (
-        github.event_name == 'pull_request' ||
+        (github.event_name == 'pull_request_target' &&
+          github.event.pull_request.head.repo.full_name == github.repository) ||
         github.event.workflow_run.head_repository.full_name == github.repository
       )
     steps:
-      # Only the script. A pull_request event checks out the PR head (its
-      # merge ref may be gone once merged); a workflow_run checks out the
-      # default branch, never the run's code.
+      # Only the script, ALWAYS from the default branch, for both events.
+      # Never the PR head: this job holds SYNAP_OBS_KEY (see SECURITY above).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/pod-observation.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false

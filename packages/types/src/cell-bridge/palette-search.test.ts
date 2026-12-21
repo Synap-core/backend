@@ -1,0 +1,101 @@
+/**
+ * The `palette.search` frame op (contract 51). Each row rules out a wrong outcome:
+ *  - the frame carries the words, the kinds and view types (as lists) and a
+ *    limit, never the lens (rules out "a frame picks its space");
+ *  - the project lens reads it once, the filter refuses it (rules out "a
+ *    project filter answers the whole space");
+ *  - the answer is lean: rows are trimmed to their fields (rules out "the
+ *    indexed body reaches the frame");
+ *  - an answer with no rows or no sources was not a search and throws (rules
+ *    out "a failed read is 'nothing matched'").
+ */
+import { describe, expect, it } from "vitest";
+import {
+  CELL_BRIDGE_PROJECT_FILTER_OPS,
+  CELL_BRIDGE_PROJECT_MERGED_OPS,
+  CELL_BRIDGE_READ_OPS,
+  isCellBridgePodLensOp,
+  paletteSearchAnswer,
+  pickBridgeParams,
+} from "./index.js";
+
+describe("palette.search params", () => {
+  it("carries words, kinds, view types and a limit; never the lens", () => {
+    expect(
+      pickBridgeParams("palette.search", {
+        query: "road",
+        kinds: ["finding", "task"],
+        viewTypes: ["kanban"],
+        limit: 12,
+        workspaceId: "not-yours",
+        projectId: "nor-this",
+      })
+    ).toEqual({
+      query: "road",
+      kinds: "finding,task",
+      viewTypes: "kanban",
+      limit: 12,
+    });
+    expect(CELL_BRIDGE_READ_OPS["palette.search"]).not.toContain("workspaceId");
+  });
+
+  it("is read once on a project, refused under a project filter, stampable pod-wide", () => {
+    expect(CELL_BRIDGE_PROJECT_MERGED_OPS.has("palette.search")).toBe(true);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.search"]).toBe("refused");
+    expect(isCellBridgePodLensOp("palette.search")).toBe(true);
+  });
+});
+
+describe("paletteSearchAnswer", () => {
+  const good = {
+    kinds: [{ slug: "finding", name: "Findings", score: 1, extra: "x" }],
+    rows: [
+      {
+        id: "a",
+        kind: "entity",
+        title: "Road map",
+        profileSlug: "task",
+        score: 0.876,
+        from: "index",
+        document: { body: "SECRET" },
+      },
+    ],
+    top: null,
+    nothingMatched: false,
+    sources: [
+      { source: "index", state: "ok" },
+      { source: "find", state: "failed", error: "boom" },
+      { source: "nope", state: "ok" },
+    ],
+    understood: { kinds: ["finding"], viewTypes: [], rest: "road" },
+  };
+
+  it("answers lean: fields trimmed, scores on 0..1 in hundredths, unknown sources dropped", () => {
+    const a = paletteSearchAnswer(good);
+    expect(a.rows[0]).toEqual({
+      id: "a",
+      kind: "entity",
+      title: "Road map",
+      profileSlug: "task",
+      viewType: null,
+      workspaceId: null,
+      snippet: null,
+      score: 0.88,
+      from: "index",
+    });
+    expect(a.kinds[0]).toEqual({ slug: "finding", name: "Findings", score: 1 });
+    expect(a.sources).toEqual([
+      { source: "index", state: "ok" },
+      { source: "find", state: "failed", error: "boom" },
+    ]);
+    expect(JSON.stringify(a)).not.toContain("SECRET");
+  });
+
+  it("an answer without rows or sources was not a search: it throws", () => {
+    expect(() => paletteSearchAnswer({})).toThrow();
+    expect(() =>
+      paletteSearchAnswer({ ...good, sources: undefined })
+    ).toThrow();
+    expect(() => paletteSearchAnswer({ ...good, rows: "x" })).toThrow();
+  });
+});

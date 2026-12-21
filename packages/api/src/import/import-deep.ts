@@ -39,6 +39,8 @@ import {
 } from "./import-items.js";
 import {
   copiesSource,
+  countsAgainstNoteCap,
+  DRAWN_FROM_NOTE_RELATION,
   drawnRecordCap,
   ownContentWeight,
   recordsOverCap,
@@ -68,6 +70,16 @@ export {
   resolveItemHome,
   type ItemHome,
 } from "./item-home.js";
+
+/**
+ * Asked of the structuring model for every record (`extracted-records.ts`
+ * rules 7 and 8). The code checks the passage is in the note and drops the
+ * statuses the passage does not state, whatever the model answers.
+ */
+export const EXCERPT_INSTRUCTION = [
+  "For EVERY entity you return, set `excerpt` (or `properties.excerpt` if there is no such field) to the passage of the note it was drawn from, copied VERBATIM, character for character: no summary, no rewording, no ellipsis. Pick the lines that say what the entity is about, up to a few paragraphs.",
+  'Never state what the note does not state: leave a status, a confidence or a verdict empty unless the note itself says it, and never pick "Other" or "Unknown" to fill a list.',
+].join(" ");
 
 /** Minimal shape of the intelligence client's structure() we depend on. */
 export interface StructureCapableClient {
@@ -123,6 +135,12 @@ export interface StructureCapableClient {
        * model-supplied body was silently discarded on the import path.
        */
       content?: string;
+      /**
+       * The passage of the note the record was drawn from, verbatim
+       * (`extracted-records.ts` rule 7). A model whose output schema has no
+       * such field puts it in `properties.excerpt`: both are read.
+       */
+      excerpt?: string;
       properties?: Record<string, unknown>;
       confidence: number;
     }>;
@@ -176,6 +194,10 @@ export interface DeepStructureStats {
   extractedDropped: Record<ExtractedRecordDropReason, number>;
   /** Kept records whose copied section of the source was taken out. */
   sectionCopiesRemoved: number;
+  /** Records made with no verified passage of their note (hollow, rule 7). */
+  extractedWithoutExcerpt: number;
+  /** Fields dropped as invented: a status nothing states, "Other" (rule 8). */
+  inventedFieldsDropped: number;
   /** `model kind>kept kind` → count: a concept typed person, a link typed website. */
   kindCorrected: Record<string, number>;
   /** Source-note provenance entities created (one per processed note). */
@@ -432,7 +454,59 @@ export const normTitle = (s: unknown): string =>
     .replace(/\s+/g, " ")
     .slice(0, 120);
 
+/**
+ * The key that makes two drawn-out records of one kind ONE record: their
+ * titles are variants of one another (finding 6dfcf36d, round 16 on S3:
+ * "Fond d'investissement étatique", "Fonds d'investissement Etatique" and a
+ * third spelling were three records). Accents, case, apostrophes and other
+ * punctuation, and a plural s or x at the end of a word of four letters or
+ * more, do not make another record. Used only to merge a run's drawn records
+ * (here and across chunks, `SharedGraphResolver`), never for a note's own
+ * title, an alias or a wikilink, which keep `normTitle`.
+ */
+export const variantTitleKey = (s: unknown): string => {
+  const exact = normTitle(s);
+  const folded = exact
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(" ")
+    .map((w) => (w.length > 3 ? w.replace(/[sx]$/, "") : w))
+    .join(" ");
+  // A title of punctuation only folds to nothing: it keeps its own key.
+  return folded || exact;
+};
+
 /** Spread home fields onto a create_entity op (omit keys when unset). */
+/**
+ * Give the note made for `srcRef` the description of a record that only
+ * restated it (`extracted-records.ts` rule 6, finding e05f534c). A fold never
+ * loses text: when the note already has a description (another stand-in's),
+ * this one is added after it, once, never cut. The note's body is its file's
+ * text and is never touched. Mutates `operations`.
+ */
+export function describeSourceNote(
+  operations: CompositeProposalOperation[],
+  srcRef: string,
+  description: string
+): void {
+  const note = operations.find(
+    (op) => op.op === "create_entity" && op.ref === srcRef
+  );
+  if (!note || note.op !== "create_entity") return;
+  const added = description.trim();
+  if (!added) return;
+  const own =
+    typeof note.description === "string" ? note.description.trim() : "";
+  if (!own) {
+    note.description = added;
+    return;
+  }
+  if (own.includes(added)) return;
+  note.description = `${own}\n\n${added}`;
+}
+
 function applyHomeFields(
   op: CompositeCreateEntityOp,
   home: ItemHome
@@ -593,7 +667,9 @@ export async function deepStructureImportItems(
           client.structure({
             text,
             ...(context ? { context } : {}),
-            ...(opts.instructions ? { instructions: opts.instructions } : {}),
+            instructions: [opts.instructions, EXCERPT_INSTRUCTION]
+              .filter(Boolean)
+              .join("\n\n"),
             hints: {
               availableProfiles: opts.availableProfiles,
               existingEntityNames: waveHint,
@@ -671,7 +747,7 @@ export async function deepStructureImportItems(
   }
 
   // 2. Merge + dedup across items into one graph.
-  const refByKey = new Map<string, string>(); // profileSlug|normTitle → ref
+  const refByKey = new Map<string, string>(); // profileSlug|variantTitleKey → ref
   const operations: CompositeProposalOperation[] = [];
   const byType: Record<string, number> = {};
   let refCounter = 0;
@@ -689,8 +765,11 @@ export async function deepStructureImportItems(
     "section-copy": 0,
     "no-own-content": 0,
     "over-note-cap": 0,
+    "restates-note": 0,
   };
   let sectionCopiesRemoved = 0;
+  let extractedWithoutExcerpt = 0;
+  let inventedFieldsDropped = 0;
   const kindCorrected: Record<string, number> = {};
   const recordSourceFileByRef = new Map<string, string>();
   // A note's frontmatter `aliases` name the same subject: a record drawn out
@@ -787,6 +866,9 @@ export async function deepStructureImportItems(
             profileSlug: "note",
             title: items[i].title || "Imported note",
             content: items[i].body, // → versioned document on materialize
+            // A file's note always gets its body document, whatever its
+            // length (a drawn-out record keeps the length rule, below).
+            ...(items[i].body?.trim() ? { bodyAsDocument: true } : {}),
             ...(Object.keys(srcProperties).length > 0
               ? { properties: srcProperties }
               : {}),
@@ -813,6 +895,9 @@ export async function deepStructureImportItems(
       res.entities.map((e) => [e.tempId, e.profileSlug] as const)
     );
     const linksByTempId = new Map<string, number>();
+    // Links that point TO a record from another of the note (rule 6: a
+    // stand-in for the note has its facts hanging off it).
+    const inboundByTempId = new Map<string, number>();
     const personLinked = new Set<string>();
     for (const rel of res.relations ?? []) {
       const a = rel.sourceTempId;
@@ -821,6 +906,7 @@ export async function deepStructureImportItems(
         continue;
       linksByTempId.set(a, (linksByTempId.get(a) ?? 0) + 1);
       linksByTempId.set(b, (linksByTempId.get(b) ?? 0) + 1);
+      inboundByTempId.set(b, (inboundByTempId.get(b) ?? 0) + 1);
       if (!GENERIC_LINK_TYPES.has(rel.relationType || "")) {
         if (modelSlugByTempId.get(a) === "person") personLinked.add(b);
         if (modelSlugByTempId.get(b) === "person") personLinked.add(a);
@@ -853,6 +939,7 @@ export async function deepStructureImportItems(
           ...(typeof e.description === "string"
             ? { description: e.description }
             : {}),
+          ...(typeof e.excerpt === "string" ? { excerpt: e.excerpt } : {}),
           ...(e.properties ? { properties: e.properties } : {}),
         },
         source,
@@ -861,6 +948,13 @@ export async function deepStructureImportItems(
           ...(opts.kindShapes ? { kinds: opts.kindShapes } : {}),
           linkedToRecord: (linksByTempId.get(e.tempId) ?? 0) > 0,
           linkedToPerson: personLinked.has(e.tempId),
+          // Rule 6 needs the note it restates: only a note made here.
+          ...(srcRef
+            ? {
+                linkedFromRecords: inboundByTempId.get(e.tempId) ?? 0,
+                sourceTitle: items[i].title,
+              }
+            : {}),
         }
       );
       return { e, rawTitle, titleIsBody, title, verdict };
@@ -870,7 +964,7 @@ export async function deepStructureImportItems(
         weight: verdict.keep
           ? ownContentWeight(verdict, linksByTempId.get(e.tempId) ?? 0)
           : 0,
-        counted: verdict.keep && !verdict.urlKey,
+        counted: countsAgainstNoteCap(verdict),
       })),
       drawnRecordCap(items[i].body ?? "")
     );
@@ -879,6 +973,7 @@ export async function deepStructureImportItems(
       k,
       { e, rawTitle, titleIsBody, title, verdict },
     ] of reviewed.entries()) {
+      inventedFieldsDropped += verdict.inventedFields.length;
       if (!verdict.keep || overCap.has(k)) {
         extractedDropped[
           verdict.keep
@@ -887,6 +982,14 @@ export async function deepStructureImportItems(
         ]++;
         // Its links (the model's relations) land on its source note.
         if (srcRef) localToRef.set(e.tempId, srcRef);
+        // A stand-in for the note (rule 6): its own description goes to the
+        // note, added to any it has (finding e05f534c).
+        if (
+          verdict.dropReason === "restates-note" &&
+          srcRef &&
+          verdict.description
+        )
+          describeSourceNote(operations, srcRef, verdict.description);
         continue;
       }
       if (verdict.copiedSection) sectionCopiesRemoved++;
@@ -898,7 +1001,7 @@ export async function deepStructureImportItems(
       // A link-only record is one per link, whatever its title.
       const key = verdict.urlKey
         ? `url|${verdict.urlKey}`
-        : `${slug}|${normTitle(title)}`;
+        : `${slug}|${variantTitleKey(title)}`;
 
       const existing = refByKey.get(key);
       if (existing) {
@@ -1038,21 +1141,25 @@ export async function deepStructureImportItems(
       } else if (shortDescription) {
         op.description = shortDescription;
       }
+      // A record with no passage of its note is hollow (rule 7), a link aside.
+      if (!verdict.excerpt && !verdict.urlKey) extractedWithoutExcerpt++;
       operations.push(op);
       byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
     }
 
-    // Provenance links: source note → each entity extracted from it. A
-    // cross-note duplicate therefore links back to EVERY note it appeared in.
+    // Provenance links: each record drawn out of the note `derived_from` it
+    // (`DRAWN_FROM_NOTE_RELATION`), never the generic `references`, which is
+    // left for what a note really references. A cross-note duplicate
+    // therefore links back to EVERY note it appeared in.
     if (srcRef) {
       for (const entRef of new Set(localToRef.values())) {
         // A record not made points at the note itself: no self-link.
         if (entRef === srcRef) continue;
         operations.push({
           op: "create_relation",
-          type: "references",
-          sourceRef: srcRef,
-          targetRef: entRef,
+          type: DRAWN_FROM_NOTE_RELATION,
+          sourceRef: entRef,
+          targetRef: srcRef,
         });
       }
     }
@@ -1190,6 +1297,8 @@ export async function deepStructureImportItems(
       degradedByProfile,
       extractedDropped,
       sectionCopiesRemoved,
+      extractedWithoutExcerpt,
+      inventedFieldsDropped,
       kindCorrected,
       sourceDocCount,
       suggestedWorkspaceId,

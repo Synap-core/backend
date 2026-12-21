@@ -19,6 +19,8 @@
  */
 import { pgTable, uuid, jsonb, timestamp } from "drizzle-orm/pg-core";
 import type { AiBillingInput } from "@synap-core/types/ai-availability";
+import type { PodPurpose } from "@synap-core/types/pod-purpose";
+import type { TranscriptionSetting } from "@synap-core/types/dictation";
 
 export interface PodIntelligenceDefaults {
   /**
@@ -257,9 +259,28 @@ export interface PodAppsPolicySetting {
   mode?: PodAppsMode;
   /** Apps a pod admin approved for the whole pod. */
   approved?: PodAppApproval[];
+  /**
+   * Apps a pod admin marked trusted (founder, 20 Dec 2026): a trusted app may
+   * send the person to the pod's own confirm sheet and hear the result. It
+   * never holds the approve verb; only a person's tap approves.
+   */
+  trusted?: PodAppTrust[];
   /** User id of the pod admin who last changed it. */
   changedBy: string;
   changedAt: string;
+}
+
+/**
+ * One app a pod admin marked trusted, per pod, revocable. Names the app by its
+ * exact OAuth `client_id` (never a redirect host). It holds only for the
+ * description document it was given on (`documentSha256`): a changed document
+ * makes trust lapse until an admin trusts it again.
+ */
+export interface PodAppTrust {
+  clientId: string;
+  documentSha256: string;
+  trustedBy: string;
+  trustedAt: string;
 }
 
 export type PodAppsMode = "all" | "synap_only" | "approved_only";
@@ -432,6 +453,13 @@ export interface PodManagedMark {
 
 export interface PodSettingsBlob {
   managedBy?: PodManagedMark;
+  /**
+   * What the pod is for (R4): personal, or a team pod for one company or
+   * project. Written ONLY by `setPodPurpose` (api services/pod-purpose), a
+   * pod admin's act in person; read by every connected AI through
+   * `podScopeText` (`@synap-core/types/pod-purpose`). Absent = not set.
+   */
+  purpose?: PodPurpose;
   presence?: PresenceModeSetting;
   presenceSensitivity?: PresenceSensitivitySetting;
   machineDefaults?: PodMachineDefaults;
@@ -442,6 +470,20 @@ export interface PodSettingsBlob {
    * and how many were given it or kept their own. Absent = not run.
    */
   synapAiDefaultReach?: { backfilledAt: string; granted: number; kept: number };
+  /**
+   * One limit per AI (founder decision 5): the one-shot fold
+   * (`foldAgentLimitsIntoGrants`, utils/agent-limit.ts) stamped when every
+   * agent's rung 1 started reading its key grant, and which agents stay on
+   * their stored capabilities (their key grant reaches a write those refuse).
+   * Absent = not folded: rung 1 reads capabilities, as before.
+   */
+  agentLimitFold?: {
+    foldedAt: string;
+    folded: number;
+    heldByCapabilities: string[];
+    /** Agents whose rung 1 reads their key grant (judged; see agent-limit.ts). */
+    judged?: string[];
+  };
   intelligenceDefaults?: PodIntelligenceDefaults;
   proactiveDefaults?: PodProactiveDefaults;
   /**
@@ -489,6 +531,14 @@ export interface PodSettingsBlob {
   onboardingMilestones?: OnboardingMilestonesSetting;
   onboardingMilestonesSync?: OnboardingMilestonesSync;
   /**
+   * The dictation engines' order and the cloud switch (WP6 S1): pointers to
+   * engines, never copies. Written only by a signed-in pod admin
+   * (`transcription.setSettings`, under a row lock); read through
+   * `readTranscriptionSettings` (`@synap-core/types/dictation`). Absent = no
+   * order, cloud allowed.
+   */
+  transcription?: TranscriptionSetting;
+  /**
    * The reactions compile pass's memory (api
    * `services/reactions/reaction-rules-compile.ts`): which rule row each
    * reaction produced, and whether the pass retired it — what tells the
@@ -504,6 +554,17 @@ export interface PodSettingsBlob {
    * Wait. Anything else, or unset, keeps it on.
    */
   holdResumeEvaluation?: string;
+  /**
+   * The last change of {@link PodSettingsBlob.holdResumeEvaluation} through
+   * its door (api `services/waits/hold-resume-evaluation.ts`), written in the
+   * same update as the value.
+   */
+  holdResumeEvaluationChange?: {
+    by: string;
+    at: string;
+    from: "on" | "off";
+    to: "on" | "off";
+  };
   [k: string]: unknown;
 }
 

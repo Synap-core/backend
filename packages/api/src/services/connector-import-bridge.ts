@@ -327,6 +327,12 @@ export type SubmitSyncGraphInput = {
     provider: string;
     kinds: string[];
     keepSyncing: boolean;
+    /**
+     * Each created ref → the kind that read it (the feed's per-item kind,
+     * Sources wave 9783abbc defect 1). Stamped by the sync door only: a
+     * client-supplied `connectionSync` is stripped (`proposals-service.ts`).
+     */
+    kindByRef: Record<string, string>;
   };
 };
 

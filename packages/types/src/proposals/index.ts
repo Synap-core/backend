@@ -826,10 +826,26 @@ export interface ProposalReviewGraph {
     kind: "skill" | "automation" | "rule" | "playbook" | "view" | "entity";
     targetId: string;
     /**
-     * The row's name, when the pod read it for this viewer (a skill today):
-     * a rewrite names WHICH skill it rewrites. Absent = not read.
+     * The row's name, when the pod read it for this viewer (a skill, a
+     * record): a rewrite names WHICH row it rewrites. Absent = not read.
      */
     targetName?: string;
+    /**
+     * A record's kind (its profile slug), when the pod read it for this
+     * viewer: the update is said in the record's own words ("Note"), never
+     * "Entity". Absent = not read, or not a record.
+     */
+    profileSlug?: string;
+    /**
+     * Every op this ONE row draws, its own `ref` first: the updates of one
+     * record (an import's fill and its text) are one card, and leaving it
+     * out leaves out each of them. Absent = the row draws only `ref`.
+     */
+    refs?: string[];
+    /**
+     * Each field is one value the row sets: a record's `properties` patch is
+     * drawn per property (its key), never as one JSON object.
+     */
     fields: Array<{
       key: string;
       value: string;
@@ -840,6 +856,11 @@ export interface ProposalReviewGraph {
        * not read, or empty now.
        */
       before?: string;
+      /**
+       * The pod read the field and it held nothing: the review says it was
+       * empty, never only the new value as if nothing was read.
+       */
+      beforeEmpty?: boolean;
       beforeTruncated?: boolean;
     }>;
     /**
@@ -1031,6 +1052,12 @@ export interface CompositeCreateEntityOp {
    * Used by markdown/document import.
    */
   content?: string;
+  /**
+   * Make `content` the entity's body document whatever its length (the
+   * long-form heuristic is skipped). Set by the import for a file's note, so a
+   * short note is not left as a `content` property pod admin cannot show whole.
+   */
+  bodyAsDocument?: boolean;
   /**
    * Link to an EXISTING entity instead of creating one. When set, the writer
    * registers this op's ref → existingEntityId (so relations can target it) and

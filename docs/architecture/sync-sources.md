@@ -63,6 +63,13 @@ A handler has three parts; only the middle one is provider-specific:
   `synced` or `failed`; `not_connected` when sync is on but no live connection
   backs it) and the counts through the sync-state store, so status reports real
   progress.
+- **Keep a connection's state private**: its run state (cursor, counts,
+  errors, skipped-item samples) and the person's intake rules live in
+  `connection_sync_state`, one record per tool, kind and connection, written
+  only through the sync-state store. Never write them on the tool row: one
+  workspace's tool row serves every member, and `tools.list` / `tools.get`
+  return its metadata to all of them (finding b2c546a4). The tool row holds
+  the kind's config only.
 
 ## 3. Write through the one door
 

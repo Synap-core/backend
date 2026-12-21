@@ -51,7 +51,7 @@ describe("the Display page's one toolbar row and flat lists", () => {
     const rels = FILES.map((f) => f.rel);
     expect(rels).toContain(FRAME);
     expect(rels).toContain("views/_lib/views-tab.tsx");
-    expect(rels).toContain("blocks/cells/page.tsx");
+    expect(rels).toContain("blocks/cells/cells-page.tsx");
     expect(FILES.length).toBeGreaterThan(15);
     // The scan can still see what it hunts.
     expect(listCards('<ListCard\n  title="x"\n  variant="flat"\n>')).toEqual([
@@ -89,7 +89,7 @@ describe("the Display page's one toolbar row and flat lists", () => {
     const cards = FILES.flatMap(({ rel, text }) =>
       listCards(text).map((tag) => ({ rel, tag }))
     );
-    expect(cards.length).toBeGreaterThanOrEqual(5);
+    expect(cards.length).toBeGreaterThanOrEqual(4);
     for (const { rel, tag } of cards) {
       expect(tag, rel).toMatch(/\bvariant="flat"/);
     }

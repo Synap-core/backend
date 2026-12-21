@@ -50,7 +50,17 @@ function procedureSource(name: string): string {
   )
     .concat(SOURCE.indexOf("getObjectGraph: podProcedure"))
     .filter((i) => i > start);
-  return SOURCE.slice(start, Math.min(...nextStarts));
+  const own = SOURCE.slice(start, Math.min(...nextStarts));
+  if (name !== "getSystemMapOverview") return own;
+  // The overview's body is `readSystemMapOverview` (the frame door reads it
+  // too, narrowed for a bound key): the procedure must delegate to it.
+  if (!own.includes("readSystemMapOverview(ctx, input)")) {
+    throw new Error(
+      "getSystemMapOverview no longer reads readSystemMapOverview"
+    );
+  }
+  const body = SOURCE.indexOf("export async function readSystemMapOverview(");
+  return own + SOURCE.slice(body, SOURCE.indexOf("export const graphRouter"));
 }
 
 /**

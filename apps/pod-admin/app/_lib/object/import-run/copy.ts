@@ -29,8 +29,10 @@ export const en = {
   "items.unchanged":
     "{n, plural, one {# unchanged since the last import} other {# unchanged since the last import}}",
   "items.needsAHome": "{n, plural, one {# needs a home} other {# need a home}}",
+  // A part of what was brought in (records drawn out of staged files), never
+  // a part of the source beside it: "of them".
   "items.alreadyInPod":
-    "{n, plural, one {# already in your pod, linked} other {# already in your pod, linked}}",
+    "{n, plural, one {# of them already in your pod, linked} other {# of them already in your pod, linked}}",
   "items.emptySkipped":
     "{n, plural, one {# empty, nothing to import} other {# empty, nothing to import}}",
   "items.unaccounted":
@@ -109,7 +111,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# inchangé depuis le dernier import} other {# inchangés depuis le dernier import}}",
   "items.needsAHome": "{n, plural, one {# à ranger} other {# à ranger}}",
   "items.alreadyInPod":
-    "{n, plural, one {# déjà dans votre pod, relié} other {# déjà dans votre pod, reliés}}",
+    "{n, plural, one {dont # déjà dans votre pod, relié} other {dont # déjà dans votre pod, reliés}}",
   "items.emptySkipped":
     "{n, plural, one {# vide, rien à importer} other {# vides, rien à importer}}",
   "items.unaccounted":

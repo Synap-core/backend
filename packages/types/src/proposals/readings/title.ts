@@ -15,8 +15,11 @@
  * server · Hetzner cloud", the pod's `review.toolRun`) — it read "Run Tool";
  * a deploy approval names the step, commit and repo it lets ship
  * (`describeDevDeployProposal`) — it read "Approve deploy Session …"; a
+ * workspace template's install names the space it makes ("Install the
+ * Finance space", `./market-install.ts`) — it read "Install Tool"; a
  * capture says what it saves ("Save 3 decisions", `./capture.ts`) — it read
- * "Import"; every other proposal is its imperative verb + noun
+ * "Import"; an import says how many files it brings in ("Import 239 files",
+ * `./import.ts`) — it read "Capture"; every other proposal is its imperative verb + noun
  * (`buildObjectActionTitle`), never the raw `proposalType` token.
  *
  * The object is named and kinded by the ONE subject derivation
@@ -36,14 +39,20 @@ import {
 import { describeHeldWritesProposal } from "../deferred-writes.js";
 import { describeDevDeployProposal } from "../dev-deploy.js";
 import { describeVerbRunProposal, reviewToolRun } from "../capability-run.js";
+import { describeMarketInstallProposal } from "./market-install.js";
 import { proposalsT } from "../copy.js";
 import {
   buildObjectActionTitle,
   resolveActionLabel,
 } from "../../vocabulary/index.js";
 import { captureTitle, captureView } from "./capture.js";
+import { importTitle, isImportGraph } from "./import.js";
 import { readingKindOf } from "./registry.js";
-import { proposalSubjectKind, proposalSubjectName } from "./subject.js";
+import {
+  isPackageInstall,
+  proposalSubjectKind,
+  proposalSubjectName,
+} from "./subject.js";
 import { statusMoveView } from "./status-move.js";
 
 export interface ProposalHeading {
@@ -112,7 +121,10 @@ export function proposalHeading(
   const action = String(p.proposalType ?? "change");
   const name = proposalSubjectName(p, payload);
   const kind = p.targetType
-    ? proposalSubjectKind({ targetType: String(p.targetType) }, payload)
+    ? proposalSubjectKind(
+        { targetType: String(p.targetType), proposalType: p.proposalType },
+        payload
+      )
     : "";
   const special =
     appConnect?.title ??
@@ -121,6 +133,12 @@ export function proposalHeading(
     // a524c103"), before the generic "<action> · <tool>" of a tool run.
     describeVerbRunProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
+    // A workspace template's install names the space it makes ("Install the
+    // Finance space"), never "Install Tool" (report 7aed31fc).
+    describeMarketInstallProposal({
+      proposalType: p.proposalType,
+      data: payload,
+    })?.title ??
     toolRunTitle ??
     describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
@@ -130,6 +148,14 @@ export function proposalHeading(
   const capture =
     !special && readingKindOf(p) === "capture" ? captureView(p, payload) : null;
   const saves = capture ? captureTitle(capture, p.request?.summary) : null;
+  // An import says how many files it brings in ("Import 239 files"), never
+  // the capture's word it shares a type with (`./import.ts`).
+  const imported =
+    !special &&
+    !saves &&
+    isImportGraph({ proposalType: p.proposalType, data: p.data, payload })
+      ? importTitle(p.data, payload)
+      : null;
   // A lifecycle move names where it goes, in the kind's own word: `Move
   // "lab/dev-flow-lab#7" to Merged`, never a bare "Move" over raw keys.
   const move = statusMoveView(p.statusMove);
@@ -141,7 +167,14 @@ export function proposalHeading(
           status: move.to.label,
         })
       : null;
-  const read = special ?? saves?.heading ?? moveTitle;
+  // A release names the document it releases ("Release a version of
+  // "Plan""): the generic verb would humanize the bare token, in English only.
+  const releaseTitle =
+    !special && name && readingKindOf(p) === "release"
+      ? proposalsT()("proposals.reading.release.heading", { name })
+      : null;
+  const read =
+    special ?? saves?.heading ?? imported ?? moveTitle ?? releaseTitle;
   const heading =
     read ??
     buildObjectActionTitle({
@@ -151,12 +184,18 @@ export function proposalHeading(
     });
   return {
     appConnect,
-    generic: read === null,
+    // A package install is a reading of its own: its kind and name come from
+    // the package (`proposalSubjectKind`), which the display door's fallback
+    // (a payload `profileSlug`, else the `capability` target) cannot see; it
+    // read "Install Tool" there (finding bc420849).
+    generic: read === null && !isPackageInstall(p),
     heading,
     title:
       special ??
       saves?.title ??
+      imported ??
       moveTitle ??
+      releaseTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };
 }

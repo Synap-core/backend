@@ -113,7 +113,7 @@ export function CellView({
             title: builtIn.name || cellTitle(key, null),
             breadcrumb,
             summary: builtIn.description?.trim() || t("cell.builtIn.summary"),
-            secondaryActions: <ManageInDisplay cellKey={key} />,
+            secondaryActions: <ManageInBlocks cellKey={key} />,
           }}
           facts={[
             { label: t("cell.madeBy"), value: t("cell.madeBy.builtIn") },
@@ -191,7 +191,7 @@ export function CellView({
           breadcrumb,
           summary: t("cell.notDrawn"),
           status: { kind: "unknown", label: t("cell.notDrawn.mark") },
-          secondaryActions: <ManageInDisplay cellKey={typeKey} />,
+          secondaryActions: <ManageInBlocks cellKey={typeKey} />,
         }}
         facts={facts}
         advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
@@ -209,7 +209,7 @@ export function CellView({
         title,
         breadcrumb,
         summary: description,
-        secondaryActions: <ManageInDisplay cellKey={typeKey} />,
+        secondaryActions: <ManageInBlocks cellKey={typeKey} />,
       }}
       facts={facts}
       advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
@@ -226,7 +226,7 @@ export function CellView({
  * reader page, one manage page, each linking the other). Nothing for anyone
  * else.
  */
-function ManageInDisplay({ cellKey }: { cellKey: string }) {
+function ManageInBlocks({ cellKey }: { cellKey: string }) {
   const t = openT();
   if (useConsoleRole() !== "admin") return null;
   return (
@@ -234,7 +234,7 @@ function ManageInDisplay({ cellKey }: { cellKey: string }) {
       href={consoleItemHref("cells", cellKey)}
       className="rounded-sm text-[12.5px] font-medium text-foreground/70 underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
     >
-      {t("cell.manageInDisplay")}
+      {t("cell.manageInBlocks")}
     </Link>
   );
 }

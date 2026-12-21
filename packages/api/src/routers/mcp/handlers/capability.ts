@@ -8,6 +8,7 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { TRPCError } from "@trpc/server";
 import { canRead, userPrincipal } from "../../../access/door.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
@@ -264,7 +265,7 @@ export const capabilityHandlers = {
       await import("../../../services/proposals/proposals-service.js");
     // An agent asking reads its OWN lens (its rules, flags, space, computer):
     // the answer to "will MY write propose?".
-    const policy = await getEffectiveGovernance(wsId, { agentUserId });
+    const policy = await getEffectiveGovernance(wsId, { agentUserId, userId });
     const pendingCount = await countPendingProposals(wsId);
 
     // THE CALLER'S OWN BUDGET. The workspace policy above answers "will my
@@ -701,6 +702,10 @@ export const capabilityHandlers = {
         error: outcome.message,
         ...(outcome.errorClass ? { errorClass: outcome.errorClass } : {}),
         ...(outcome.providerRef ? { providerRef: outcome.providerRef } : {}),
+        // A rate limit's time to try again, a provider setup's own link:
+        // what the agent acts on (Sources wave 9783abbc, defect 5).
+        ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}),
+        ...(outcome.setupUrl ? { setupUrl: outcome.setupUrl } : {}),
         // The verb's own refusal code (`PDF_ENGINE_OFF`, …): a field to
         // branch on, never parsed out of the sentence.
         ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
@@ -1084,6 +1089,97 @@ export const capabilityHandlers = {
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
     return ok(result);
+  },
+  /**
+   * The edit twin of `synap_create_automation`: no MCP tool could edit an
+   * automation's steps (knowledge 8685eecb / b4df2176), so an agent could
+   * create a flow and never propose a correction to it.
+   *
+   * ROUTING. Through `hubAutomationsRouter.updateAutomation` →
+   * `automationsRouter.update`, the SAME door the person's editor, Hub REST
+   * `PATCH /automations/{id}` and the CLI use. That door validates the new
+   * steps (node contract, verbs, playbooks, cycles) BEFORE governance (an
+   * activation proposal included), and an
+   * agent's edit goes through `gateAgentAutomationChange` (the structure
+   * floor proposes; "proposed" is success). Nothing here writes directly.
+   */
+  synap_update_automation: async (ctx) => {
+    const {
+      toolName,
+      args,
+      userId,
+      apiKeyScopes,
+      caller,
+      requestedWorkspaceId,
+    } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    // The input takes blanks: a blank id is refused here.
+    if (args.id.trim() === "") {
+      return ok({ error: "id (automation UUID) is required" });
+    }
+    if (args.name !== undefined && args.name.trim() === "") {
+      return ok({ error: "name cannot be blank: omit it to keep the name" });
+    }
+    const changes = [
+      "name",
+      "description",
+      "triggerType",
+      "triggerConfig",
+      "flowDefinition",
+      "status",
+      "metadata",
+    ] as const;
+    if (!changes.some((k) => args[k] !== undefined)) {
+      return ok({
+        error: `Nothing to change: send at least one of ${changes.join(", ")}.`,
+      });
+    }
+    try {
+      const result = await caller.automations.updateAutomation({
+        userId,
+        workspaceId: requestedWorkspaceId ?? null,
+        id: args.id,
+        name: args.name,
+        description: args.description,
+        triggerType: args.triggerType,
+        triggerConfig: args.triggerConfig,
+        flowDefinition: args.flowDefinition,
+        status: args.status,
+        metadata: args.metadata,
+        ...(args.expectedVersion !== undefined
+          ? { expectedVersion: args.expectedVersion }
+          : {}),
+        ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
+      });
+      return ok(result);
+    } catch (err) {
+      if (err instanceof TRPCError && err.code === "NOT_FOUND") {
+        return ok({
+          status: "not_found",
+          error: `No automation ${args.id}. Find ids with synap_list_automations.`,
+        });
+      }
+      // A refused definition names what to fix (BAD_REQUEST from the door's
+      // validator): hand it back, so the agent can correct and resend.
+      if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
+        return ok({ status: "invalid", error: err.message });
+      }
+      // The definition moved since the agent read it: hand back the version
+      // to re-read against.
+      const currentVersion =
+        err instanceof TRPCError && err.code === "CONFLICT"
+          ? (err.cause as { currentVersion?: unknown } | undefined)
+              ?.currentVersion
+          : undefined;
+      if (typeof currentVersion === "number") {
+        return ok({
+          status: "stale",
+          currentVersion,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      throw err;
+    }
   },
   /**
    * ONE discovery door across four catalogs (capabilities, intents,

@@ -2,7 +2,8 @@
  * `entity.update.completed` carries the PREVIOUS value of every changed key
  * (`previous.<k>`, flat, beside `changed.<k>` and the new value) — driven
  * through the real `entities.update` door on a real Postgres (PGlite), reading
- * the payload the door hands to `recordDomainMutation` (the ONE emit door).
+ * the fact the door OWES in its write's transaction (durable events E-gamma):
+ * the payload its delivery hands the reactors.
  *
  * Why: a rule could say "status changed" but not "status became X FROM Y"; the
  * matcher sees one payload, never the row. Process activators ("when a post
@@ -14,6 +15,11 @@ import { randomUUID } from "node:crypto";
 
 const holder = vi.hoisted(() => ({
   db: undefined as unknown,
+  facts: [] as Array<{
+    subjectType: string;
+    action: string;
+    data: Record<string, unknown>;
+  }>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -31,11 +37,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   });
   return mocked;
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-  getBoss: () => ({ send: async () => null }),
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => holder.facts.push(f)),
+    emitSideEffects: vi.fn(async () => undefined),
+    getBoss: () => ({ send: async () => null }),
+    dispatchOwed: async () => 0,
+  };
+});
 vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
@@ -55,10 +67,6 @@ vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
 vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => undefined),
-}));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
 }));
 vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -93,9 +101,9 @@ import {
   projectMembers,
   podMembers,
   users,
+  eventOutbox,
   type db as DatabaseHandle,
 } from "@synap/database";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
 
 const USER = "user-1";
 type Database = typeof DatabaseHandle;
@@ -138,6 +146,7 @@ async function freshDb() {
     projectMembers,
     podMembers,
     users,
+    eventOutbox,
   ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
@@ -174,24 +183,17 @@ describe("entity.update payload carries previous values", () => {
       userId: USER,
       workspaceId: null,
     } as never);
-    vi.mocked(recordDomainMutation).mockClear();
+    holder.facts = [];
     await caller.update({
       id,
       properties: { stage: "client", added: 1, owner: "ann" },
       deleteProperties: ["gone"],
     });
-    const call = vi
-      .mocked(recordDomainMutation)
-      .mock.calls.find(
-        (c) =>
-          (c[0] as { subjectType: string; action: string }).subjectType ===
-            "entity" && (c[0] as { action: string }).action === "update"
-      );
-    expect(
-      call,
-      "entities.update did not reach recordDomainMutation"
-    ).toBeDefined();
-    const data = (call![0] as { data: Record<string, unknown> }).data;
+    const fact = holder.facts.find(
+      (f) => f.subjectType === "entity" && f.action === "update"
+    );
+    expect(fact, "entities.update owed no entity.update fact").toBeDefined();
+    const data = fact!.data;
     // Unchanged `owner` is not a change: no flag, no previous.
     expect(data.changedKeys).toEqual(
       expect.arrayContaining(["stage", "added", "gone"])

@@ -91,6 +91,11 @@ import {
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { preApprovalEligibility } from "../services/playbooks/pre-approved-run.js";
 import {
+  planPlaybookNeedsApproval,
+  revokeNeedsRules,
+  writeNeedsRules,
+} from "../services/playbooks/needs-approval.js";
+import {
   mayCarryHostSeed,
   revokeHostSeeds,
   seedHostRules,
@@ -112,6 +117,12 @@ import { readAlwaysFor } from "../services/proposals/always-for.js";
 import { authoredByUser } from "../services/agent-identity-service.js";
 import { appAgentGovernanceDenial } from "../services/app-agent-floor.js";
 import { readAgentMatrix } from "../services/governance/agent-matrix.js";
+import { orchestratorProof } from "../services/agent-dispatch/orchestrator.js";
+import {
+  readOrchestratorHandOff,
+  setOrchestratorHandOff,
+} from "../services/governance/orchestrator-hand-off.js";
+import { resolveOrchestratorHandOffPersonOnlyLine } from "@synap-core/types/vocabulary";
 import {
   ACTION_ALWAYS_ASKS,
   ACTION_MODES_BATCH_MAX,
@@ -289,6 +300,26 @@ async function revokeReplacedSubjectRules(
 }
 
 /**
+ * "My orchestrator may hand work without asking" is the PERSON's switch
+ * (founder decision 3, plan 50e1ee8e W0): an agent credential and a scoped
+ * key (an app's sign-in) are refused before anything is read, as for a
+ * playbook's pre-approval. Only a person's full-access sign-in.
+ */
+function assertPersonSetsOrchestratorHandOff(ctx: {
+  agentUserId?: string | null;
+  keyType?: string | null;
+}): void {
+  const grant = isAgentCaller(ctx) ? null : getRequestGrant();
+  if (isAgentCaller(ctx) || (!!grant && !isFullAccessGrant(grant))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: resolveOrchestratorHandOffPersonOnlyLine(),
+      cause: { reasonCode: "PERSON_ONLY" },
+    });
+  }
+}
+
+/**
  * Letting agents run a playbook without asking is the PERSON's act (founder
  * decision, 10 Nov 2026): an agent credential may ask for it, never grant it.
  * The rule holds for the version the person saw, so a playbook edited since
@@ -410,6 +441,12 @@ const CreateInputSchema = z
      */
     targetSubjectId: z.string().uuid().optional(),
     targetSubjectVersion: z.number().int().positive().optional(),
+    /**
+     * An approval of a playbook (a rule naming it) also writes the verbs its
+     * runs need (`needs-approval.ts`). An OUTWARD verb is written only when
+     * named here; every other outward verb keeps asking each time.
+     */
+    tickedVerbIds: z.array(z.string().min(1)).max(100).optional(),
   })
   .refine((v) => !!v.targetSubjectId === (v.targetSubjectVersion != null), {
     message:
@@ -637,6 +674,8 @@ export const governanceRulesRouter = router({
         profileSlug: input.profileSlug,
         door: input.door ?? "chat",
         channelId: input.channelId,
+        // The preview reads the person's orchestrator switch as the gate does.
+        orchestratorOf: await orchestratorProof(ctx.userId, input.agentUserId),
       });
 
       // Enrich the rung-2.8 winner into a full chip the editor can open.
@@ -947,6 +986,45 @@ export const governanceRulesRouter = router({
     }),
 
   /**
+   * "My orchestrator may hand work without asking" in ONE space: is the
+   * person's switch on, who their orchestrator is right now, and the one
+   * sentence a surface shows (`services/governance/orchestrator-hand-off.ts`).
+   * The caller's own switch only; refused to an agent or a scoped key.
+   */
+  orchestratorHandOff: protectedProcedure
+    .input(z.object({ workspaceId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      assertPersonSetsOrchestratorHandOff(ctx);
+      await assertWorkspaceUsable(ctx.userId, input.workspaceId);
+      return readOrchestratorHandOff({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
+    }),
+
+  /**
+   * Switch it for one space: on, the person's CURRENT orchestrator hands a
+   * session to one of their agents there without a proposal; a reassign, a
+   * removal, another agent and another space still ask. A person only (an
+   * agent or a scoped key is refused before anything is written), a space
+   * they may write in, with the step-up of every rule-writing door.
+   */
+  setOrchestratorHandOff: credentialProcedure
+    .input(presenceInput)
+    .input(z.object({ workspaceId: z.string().uuid(), enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      assertPersonSetsOrchestratorHandOff(ctx);
+      await assertWorkspaceWrite(db, ctx.userId, {
+        workspaceId: input.workspaceId,
+      });
+      return setOrchestratorHandOff({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        enabled: input.enabled,
+      });
+    }),
+
+  /**
    * The floors a pod may switch (`FLOOR_CLASS_PATTERNS`): each family's class
    * row state, the writes it covers, and the pod's number settings the
    * governance reads (`POD_NUMBER_SETTINGS`): each its value, its range and
@@ -1190,6 +1268,31 @@ export const governanceRulesRouter = router({
         input.replacesRuleIds ?? []
       );
 
+      // A playbook's approval also writes what its runs need, from the one
+      // manifest (`needs-approval.ts`), read BEFORE anything is written. A
+      // tick must name a verb of that manifest.
+      const needsPlan =
+        input.targetSubjectId && input.targetSubjectVersion != null
+          ? await planPlaybookNeedsApproval({
+              playbookId: input.targetSubjectId,
+              userId: ctx.userId,
+              ticked: input.tickedVerbIds ?? [],
+            })
+          : null;
+      if (needsPlan) {
+        const named = new Set([
+          ...needsPlan.allowed,
+          ...needsPlan.asksEachTime.map((a) => a.verbId),
+        ]);
+        const stray = (input.tickedVerbIds ?? []).filter((v) => !named.has(v));
+        if (stray.length > 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Not something this playbook needs: ${stray.join(", ")}`,
+          });
+        }
+      }
+
       const insertRule = (handle: Pick<typeof db, "insert">) =>
         handle
           .insert(governanceRules)
@@ -1222,11 +1325,12 @@ export const governanceRulesRouter = router({
           })
           .returning();
       const [rule] =
-        replaced.length === 0
+        replaced.length === 0 && !needsPlan
           ? await insertRule(db)
           : await db.transaction(async (tx) => {
               const rows = await insertRule(tx);
               await revokeRulesIn(tx, replaced);
+              if (needsPlan) await writeNeedsRules(tx, needsPlan, ctx.userId);
               return rows;
             });
       // A newer approval of the same object by the same person, for the same
@@ -1241,7 +1345,19 @@ export const governanceRulesRouter = router({
       // (host-seed.ts). A seed that fails leaves the box asking: stricter.
       if (rule) await seedHostRules(db, [rule]);
 
-      return { rule };
+      return {
+        rule,
+        // What the approval covers: the verbs that run without asking and the
+        // ones that ask each time (and why); null for any other rule.
+        needs: needsPlan
+          ? {
+              allowed: needsPlan.allowed,
+              asksEachTime: needsPlan.asksEachTime,
+              changed: needsPlan.changed,
+              unresolved: needsPlan.unresolved,
+            }
+          : null,
+      };
     }),
 
   /**
@@ -1515,9 +1631,26 @@ export const governanceRulesRouter = router({
       // the box allowed, and a retry stops at `revokedAt` above. Several rules,
       // or one that carries a seed, go in one transaction; one that cannot
       // carry a seed is revoked alone.
+      // A playbook's approval ends with the rows it wrote from its needs.
+      const endsNeeds = rules.filter(
+        (r) =>
+          r.targetSubjectId &&
+          r.targetPattern === PLAYBOOK_RUN_ACTION &&
+          r.principalOwnerId
+      );
       const revoked =
-        rules.length > 1 || rules.some(mayCarryHostSeed)
-          ? await db.transaction((tx) => revokeRulesIn(tx, rules))
+        rules.length > 1 || endsNeeds.length > 0 || rules.some(mayCarryHostSeed)
+          ? await db.transaction(async (tx) => {
+              const done = await revokeRulesIn(tx, rules);
+              for (const r of endsNeeds) {
+                await revokeNeedsRules(
+                  tx,
+                  r.targetSubjectId!,
+                  r.principalOwnerId!
+                );
+              }
+              return done;
+            })
           : await revokeRulesIn(db, rules);
       // One rule: the row the update returned, as before; several: this id's.
       const rule =

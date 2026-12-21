@@ -52,6 +52,7 @@ import {
   focusSessions,
   projects,
   links,
+  liveLinkWhere,
   messages,
   users,
   and,
@@ -96,7 +97,10 @@ import {
   type PullRequestRef,
   type PullRequestStateFacts,
 } from "@synap-core/types";
-import type { OpenBlocker } from "@synap-core/types/connections";
+import {
+  releaseOnWords,
+  type OpenBlocker,
+} from "@synap-core/types/connections";
 import type { RecordedHold } from "@synap-core/types/lifecycle";
 import { readDependencyState } from "../links/dependency-links.js";
 import { holdNextMove } from "../status/next-move.js";
@@ -178,6 +182,7 @@ import {
 } from "./rerun-session.js";
 import { readSessionRunManifest } from "../intake/record-session-run-manifest.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
 import {
   SECTION_UPDATE_ACTION,
   SESSION_NARRATIVE_ACTION,
@@ -554,6 +559,17 @@ export interface PacketWorkUnitItem extends PacketKindIdentity {
   url: string | null;
   state: "met" | "claimed" | "open" | "retired";
   prState?: PacketPullRequestState;
+}
+
+/**
+ * A work unit's recorded change state, named generically for a reader that
+ * shows a unit's state without knowing what kind of change it is (the session
+ * room's result card, `changeState`). Absent when none was recorded. The one
+ * place a generic reader learns which field holds it: a new reader calls this,
+ * never the field (tripwire `agnostic-backend`).
+ */
+export function workUnitChangeState(unit: PacketWorkUnitItem) {
+  return unit.prState;
 }
 
 /** A capture clarification question still waiting for the user's answer. */
@@ -1430,6 +1446,31 @@ async function readStageRuns(
   };
 }
 
+/**
+ * A pending proposal's title: the ONE title reader's (`proposalHeading`) when
+ * a reading names it (an import says "Import 239 files", a capture what it
+ * saves), else the verb + noun of its type and name. The next move quotes it
+ * ("Review: …"), so it reads as the run page and the request do.
+ */
+function pendingProposalTitle(r: {
+  proposalType: string;
+  targetType: string;
+  data: unknown;
+}): string {
+  const read = proposalHeading(
+    { proposalType: r.proposalType, targetType: r.targetType, data: r.data },
+    r.data
+  );
+  return read.generic
+    ? buildObjectActionTitle({
+        action: r.proposalType,
+        objectKind: r.targetType,
+        objectName: extractProposalName(r.data) ?? null,
+        mood: "imperative",
+      })
+    : read.heading;
+}
+
 async function readPendingProposals(
   database: typeof db,
   sessionId: string
@@ -1459,12 +1500,7 @@ async function readPendingProposals(
     total: Number(totalRow?.n ?? 0),
     items: rows.map((r) => ({
       id: r.id,
-      title: buildObjectActionTitle({
-        action: r.proposalType,
-        objectKind: r.targetType,
-        objectName: extractProposalName(r.data) ?? null,
-        mood: "imperative",
-      }),
+      title: pendingProposalTitle(r),
       proposalType: r.proposalType,
       createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
     })),
@@ -1526,6 +1562,8 @@ async function readInboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.toId, sessionId),
     sessionReadableWhere(reader)
@@ -1610,6 +1648,8 @@ async function readOutboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.fromId, sessionId),
     sessionReadableWhere(reader)
@@ -2141,17 +2181,21 @@ export async function withPullRequestStatesFor(
       { err },
       "continuation packet: the pull request states could not be read"
     );
-    const prState: PacketPullRequestState = {
-      status: "unavailable",
-      reason:
-        "What the pod recorded about this pull request could not be read.",
-    };
     return sections.map((units, s) =>
       units.status === "ok"
         ? {
             ...units,
             items: units.items.map((item, i) =>
-              refsOf[s]!.has(i) ? { ...item, prState } : item
+              refsOf[s]!.has(i)
+                ? {
+                    ...item,
+                    prState: {
+                      status: "unavailable" as const,
+                      reason:
+                        "What the pod recorded about this pull request could not be read.",
+                    },
+                  }
+                : item
             ),
           }
         : units
@@ -2793,8 +2837,10 @@ function pullRequestMove(
  *  2. `blocker_dropped` while a blocker ENDED WITHOUT DELIVERING (a session
  *     cancelled or failed, a track archived, an entity lost) and nothing has
  *     replaced it — founder decision 2026-10-22: the work this session waited
- *     on never happened, so it must RE-PLAN (remove the dependency, or link the
- *     session that replaces it), never proceed as if it had been delivered.
+ *     on never happened, so it must RE-PLAN (let the dependency go: it is
+ *     released with its reason and kept as history, never deleted; or link
+ *     the session that replaces it), never proceed as if it had been
+ *     delivered.
  *     The AI's move: re-planning is the session's own work, and it has the
  *     doors (`synap_update_session` `removeBlockedBySessionIds` /
  *     `addBlockedBySessionIds`; a `replaces` link through the link doors).
@@ -2951,11 +2997,15 @@ export function deriveNextMove(input: {
         dropped.length > 1
           ? ` (and ${dropped.length - 1} more dropped blocker(s))`
           : "";
+      // Released by a PR's merge: the PR was closed without merging.
+      const ended = gone.releaseOn
+        ? `, and ${releaseOnWords(gone.releaseOn, true)}`
+        : `, which ended without delivering${how}`;
       return {
         kind: "blocker_dropped",
         actor: "ai",
         label: `Re-plan without ${name}`,
-        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: remove that dependency if the work no longer needs it, or wait on the session that retries it instead.`,
+        reason: `This session waited on ${name}${ended}${others}. Its work cannot go ahead as planned: let that dependency go if the work no longer needs it (it is released and kept as history, never deleted), or wait on the session that retries it instead.`,
         ...(gone.kind === "session" ? { sessionId: gone.id } : {}),
       };
     }
@@ -2968,11 +3018,15 @@ export function deriveNextMove(input: {
       const state = first.status
         ? `still ${resolveStatusLabel(first.status).toLowerCase()}`
         : "not finished";
+      // Released by a PR's merge, not by the session ending.
+      const why = first.releaseOn
+        ? `, and ${releaseOnWords(first.releaseOn)}`
+        : `, which is ${state}`;
       return {
         kind: "waiting_on_session",
         actor: "none",
         label: `Waiting on ${name}`,
-        reason: `This session is blocked by ${name}, which is ${state}${others}; its work waits until that settles.`,
+        reason: `This session is blocked by ${name}${why}${others}; its work waits until that settles.`,
         sessionId: first.id,
       };
     }
@@ -3952,7 +4006,7 @@ async function packetHolder(
         await withNobodyRunning(
           new Map([[row.id, derived]]),
           new Map([[row.id, row.userId]]),
-          { now: new Date(s.now) }
+          { now: new Date(s.now), runners: new Map([[row.id, s.runners]]) }
         )
       ).get(row.id) ?? derived;
     const agents = verdict.agentUserId

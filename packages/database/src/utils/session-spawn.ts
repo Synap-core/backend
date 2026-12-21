@@ -162,9 +162,11 @@ export async function recordSessionSpawn(
  * cross-user disclosure — add the floor here before adding such a producer.
  */
 export async function getParentSessionId(
-  sessionId: string
+  sessionId: string,
+  /** Read on this handle (a caller's transaction); default the pool. */
+  executor: Pick<typeof db, "select"> = db
 ): Promise<string | null> {
-  const [row] = await db
+  const [row] = await executor
     .select({ toId: links.toId })
     .from(links)
     .where(

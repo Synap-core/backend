@@ -1,0 +1,1368 @@
+{
+  "about": "The shapes of the founder pod live automations, 17 Dec 2026 (98 of 124; 26 archived left out): trigger type, event pattern, status and each step type with the keys classifyEngineFlow reads; no name, label, prompt or id. n = how many automations share the shape.",
+  "automations": [
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "type": "compute"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "type": "guard"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "report"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "manual",
+      "n": 13
+    },
+    {
+      "event": null,
+      "status": "paused",
+      "steps": [
+        {
+          "type": "compute"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "type": "guard"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "report"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "manual",
+      "n": 13
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 8
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "handToAgentId": "agent"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 4
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "mode": "propose"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 4
+    },
+    {
+      "event": null,
+      "status": "paused",
+      "steps": [
+        {
+          "type": "query"
+        },
+        {
+          "type": "loop"
+        },
+        {
+          "data": {
+            "handToAgentId": "agent"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 4
+    },
+    {
+      "event": "entity.transition.completed",
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "mode": "propose"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "event",
+      "n": 3
+    },
+    {
+      "event": "entity.create.completed",
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "mode": "propose"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "event",
+      "n": 2
+    },
+    {
+      "event": "playbook_run.transition.completed",
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "outputType": "notification"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 2
+    },
+    {
+      "event": null,
+      "status": "draft",
+      "steps": [
+        {
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 2
+    },
+    {
+      "event": null,
+      "status": "paused",
+      "steps": [
+        {
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 2
+    },
+    {
+      "event": "dev.*",
+      "status": "active",
+      "steps": [
+        {
+          "type": "condition"
+        },
+        {
+          "type": "delay"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "dev.pr_merged",
+      "status": "active",
+      "steps": [
+        {
+          "type": "condition"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "dev.pr_merged",
+      "status": "error",
+      "steps": [
+        {
+          "type": "guard"
+        },
+        {
+          "data": {
+            "outputType": "session_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.create.completed",
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "mode": "run"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.create.completed",
+      "status": "active",
+      "steps": [
+        {
+          "type": "entity_read"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.create.completed",
+      "status": "active",
+      "steps": [
+        {
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.create.completed",
+      "status": "draft",
+      "steps": [
+        {
+          "data": {
+            "outputType": "notification"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.create.completed",
+      "status": "paused",
+      "steps": [
+        {
+          "data": {
+            "mode": "propose"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.create.completed",
+      "status": "paused",
+      "steps": [
+        {
+          "type": "command"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.transition.completed",
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "mode": "run"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.transition.completed",
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "outputType": "notification"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.transition.completed",
+      "status": "active",
+      "steps": [
+        {
+          "type": "guard"
+        },
+        {
+          "type": "compute"
+        },
+        {
+          "data": {
+            "outputType": "facet_update"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "facet_attach"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.transition.completed",
+      "status": "active",
+      "steps": [
+        {
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.update.completed",
+      "status": "paused",
+      "steps": [
+        {
+          "data": {
+            "outputType": "notification"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity.update.completed",
+      "status": "paused",
+      "steps": [
+        {
+          "type": "query"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "entity_facet.attach.completed",
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "mode": "propose"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "external_message.sent.completed",
+      "status": "active",
+      "steps": [
+        {
+          "type": "guard"
+        },
+        {
+          "data": {
+            "outputType": "facet_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": "message.*",
+      "status": "draft",
+      "steps": [
+        {
+          "data": {
+            "verbId": "message.interpret"
+          },
+          "type": "capability"
+        }
+      ],
+      "triggerType": "event",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "config": {
+              "profileSlug": "person"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "facet_attach"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "notification"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "webhook",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "config": {
+              "profileSlug": "task"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "notification"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "webhook",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "mode": "run"
+          },
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "outputType": "channel_message"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "verbId": "apify_run_actor"
+          },
+          "type": "capability"
+        }
+      ],
+      "triggerType": "manual",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "verbId": "codeur_watch"
+          },
+          "type": "capability"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "verbId": "entity.query"
+          },
+          "type": "capability"
+        },
+        {
+          "type": "loop"
+        },
+        {
+          "data": {
+            "verbId": "entity_facet.list"
+          },
+          "type": "capability"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "compute"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "engagement"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "relation_create"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "contract"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "relation_create"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "verbId": "entity.query"
+          },
+          "type": "capability"
+        },
+        {
+          "type": "loop"
+        },
+        {
+          "type": "messages_query"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "client-briefing"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "relation_create"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "verbId": "channel.resolve"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "outputType": "channel_message"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "verbId": "http.get_json"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "growth-metric"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "data": {
+            "verbId": "wttj_watch"
+          },
+          "type": "capability"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "finding"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "webhook",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "type": "entity_read"
+        },
+        {
+          "type": "guard"
+        },
+        {
+          "type": "related_entities"
+        },
+        {
+          "type": "guard"
+        },
+        {
+          "type": "entity_read"
+        },
+        {
+          "type": "guard"
+        },
+        {
+          "type": "claim"
+        },
+        {
+          "type": "guard"
+        },
+        {
+          "type": "claim"
+        },
+        {
+          "type": "related_entities"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "compute"
+        },
+        {
+          "type": "compute"
+        },
+        {
+          "type": "select"
+        },
+        {
+          "type": "compute"
+        },
+        {
+          "type": "compute"
+        },
+        {
+          "type": "compute"
+        },
+        {
+          "type": "compute"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "crm-commission-entitlement"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "relation_create"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "facet_attach"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "facet_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "manual",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "type": "query"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "loop"
+        },
+        {
+          "type": "command"
+        },
+        {
+          "data": {
+            "outputType": "channel_message"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "type": "switch"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "switch"
+        },
+        {
+          "data": {
+            "outputType": "record_observation"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "record_observation"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "record_observation"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "record_observation"
+          },
+          "type": "output"
+        },
+        {
+          "type": "switch"
+        },
+        {
+          "type": "guard"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "select"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "select"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "select"
+        },
+        {
+          "data": {
+            "outputType": "record_observation"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "webhook",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "active",
+      "steps": [
+        {
+          "type": "switch"
+        },
+        {
+          "type": "switch"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "change"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "select"
+        },
+        {
+          "type": "select"
+        },
+        {
+          "type": "select"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        },
+        {
+          "type": "switch"
+        },
+        {
+          "type": "switch"
+        },
+        {
+          "type": "switch"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "guard"
+        },
+        {
+          "type": "switch"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "webhook",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "draft",
+      "steps": [],
+      "triggerType": "manual",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "error",
+      "steps": [
+        {
+          "data": {
+            "verbId": "lens.page"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "verbId": "ai.generate"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "verbId": "document.update"
+          },
+          "type": "capability"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "paused",
+      "steps": [
+        {
+          "data": {
+            "verbId": "gmail_search"
+          },
+          "type": "capability"
+        }
+      ],
+      "triggerType": "manual",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "paused",
+      "steps": [
+        {
+          "data": {
+            "verbId": "unipile_list_accounts"
+          },
+          "type": "capability"
+        },
+        {
+          "type": "transform"
+        },
+        {
+          "data": {
+            "verbId": "unipile_list_conversations"
+          },
+          "type": "capability"
+        },
+        {
+          "type": "loop"
+        },
+        {
+          "data": {
+            "verbId": "unipile_list_messages"
+          },
+          "type": "capability"
+        },
+        {
+          "data": {
+            "verbId": "channel.ingest"
+          },
+          "type": "capability"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "paused",
+      "steps": [
+        {
+          "type": "query"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "type": "loop"
+        },
+        {
+          "data": {
+            "outputType": "notification"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "paused",
+      "steps": [
+        {
+          "type": "query"
+        },
+        {
+          "type": "loop"
+        },
+        {
+          "type": "playbook_run"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "paused",
+      "steps": [
+        {
+          "type": "query"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "command"
+        },
+        {
+          "data": {
+            "config": {
+              "profileSlug": "post"
+            },
+            "outputType": "entity_create"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    },
+    {
+      "event": null,
+      "status": "paused",
+      "steps": [
+        {
+          "type": "transform"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "verbId": "unipile_publish_post"
+          },
+          "type": "capability"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        },
+        {
+          "type": "condition"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        },
+        {
+          "type": "query"
+        },
+        {
+          "type": "loop"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        },
+        {
+          "data": {
+            "outputType": "entity_update"
+          },
+          "type": "output"
+        }
+      ],
+      "triggerType": "cron",
+      "n": 1
+    }
+  ]
+}

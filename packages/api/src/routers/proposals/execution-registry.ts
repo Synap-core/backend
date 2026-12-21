@@ -323,6 +323,17 @@ export interface ProposalExecutor {
    * and enforced by tripwire `credential-doors-refuse-device-session`.
    */
   widensCredential?: true;
+  /**
+   * An ITEM PACK approval (`entity/update_pack`, `pod_hygiene/cleanup_pack`,
+   * `agent/held_writes`): it reads the reviewer's per-item dispositions and
+   * then applies the kept items. `dispatchProposalApproval` runs it under the
+   * proposal's apply lock (`withProposalApplyLock`), the one a per-item door
+   * (`rejectItem` / `restoreItem`) takes too, and hands it the dispositions of
+   * the row as they are THEN: an item left out meanwhile is not applied, and
+   * a door that comes while the approval runs waits, then finds the proposal
+   * decided. Board changes hold the same lock in `approveBoardChange`.
+   */
+  holdsItemDecisions?: true;
   execute(args: ProposalExecutorArgs): Promise<ProposalExecutorResult>;
 }
 
@@ -409,6 +420,34 @@ export function registerProposalExecutor(ref: ProposalExecutor): void {
 }
 
 /**
+ * Run an item-pack executor under the proposal's apply lock, on the
+ * dispositions the row holds once the lock is ours (the proposal the caller
+ * loaded may predate a `rejectItem`). `item-pack.js` is imported here, not at
+ * the top: this module stays free of the database for every other executor.
+ */
+async function executeUnderApplyLock(
+  executor: ProposalExecutor,
+  args: ProposalExecutorArgs
+): Promise<ProposalExecutorResult> {
+  const { withProposalApplyLock, readCurrentDispositions } =
+    await import("../../services/proposals/item-pack.js");
+  return withProposalApplyLock(args.input.proposalId, async (tx) => {
+    const dispositions = await readCurrentDispositions(
+      args.input.proposalId,
+      tx
+    );
+    const data = args.proposal.data;
+    const isObject =
+      data !== null && typeof data === "object" && !Array.isArray(data);
+    const proposal =
+      isObject && dispositions !== undefined
+        ? { ...args.proposal, data: { ...data, dispositions } }
+        : args.proposal;
+    return executor.execute({ ...args, proposal });
+  });
+}
+
+/**
  * Resolve + run the executor for ONE proposal — the shared dispatch tail that
  * BOTH approve doors (`proposals.approve` and `proposals.batchApprove`) go
  * through. It lives here rather than in proposals.ts because it is pure
@@ -458,7 +497,9 @@ export async function dispatchProposalApproval(
   if (executor.widensCredential) assertFreshAuthentication(args.ctx);
 
   try {
-    return await executor.execute(args);
+    return executor.holdsItemDecisions
+      ? await executeUnderApplyLock(executor, args)
+      : await executor.execute(args);
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     // CLASSIFY AT THROW-TIME. Every non-TRPCError used to collapse into one

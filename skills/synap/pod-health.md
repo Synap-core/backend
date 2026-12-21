@@ -4,7 +4,7 @@ The person asks "what is wrong with my pod", "clean it up", or presses **Analyze
 
 Not this skill: why ONE run, capture or automation did not do what it should → `diagnostics` (the runs door). What the review queue and the governance rules are → `governance`. A roll-up declared on a link → `work-model`. Why links matter → `linking-principle`.
 
-**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent or the pod's AI acting for one, with full access) file a pack. Anyone else is refused; say so and stop.
+**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent or the pod's AI acting for one, whose key holds `health.read`) file a pack. Anyone else is refused; say so and stop.
 
 ### 1. Read the marks
 
@@ -25,7 +25,7 @@ Read them honestly:
 - `value: null` means **not measured** (nothing to count yet, no owner yet), never 0. A metric with `error` **could not be read**: report it as that, never as healthy.
 - `exact: false` means the count is a floor ("100+").
 - A `neutral` number is context. It is never, on its own, a reason to file anything.
-- A refusal is an answer. `{ status: "withheld", section, reason, allowed }`: your access limit is narrower than full access, so the section is withheld (never read it as "all good"); `reason` tells the person how to give full access, `allowed` lists the sections you may read (none today). An error "only the pod's owner and admins can read it": the person is not one. Post it in the room and stop. **Never estimate a number you could not read.**
+- A refusal is an answer. `{ status: "withheld", section, reason, allowed, permission, request }`: your key does not hold `health.read`, so the section is withheld (never read it as "all good"); `request` is the access request the pod already filed for it: give the person its `url` in one line (one approval) and go on; with no `request`, ask for `health.read` with synap_request_access. Never tell the person to give full access or change settings. `allowed` lists the sections you may read. An error "only the pod's owner and admins can read it": the person is not one. Post it in the room and stop. **Never estimate a number you could not read.**
 
 ### 2. Take the worst first
 
@@ -40,7 +40,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.time_in_stage`           | hours work sits in one stage (`neutral`)                                             | context; its sample names what sits longest                                |
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
-| `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; hold-resume stays on until it is 0     |
+| `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; its `until` was bound to no Wait       |
 | `work.asks_per_day`            | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
@@ -48,6 +48,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `reactions.automation_success` | the share of automation runs in 7 days that completed                                | look at the failed runs (`diagnostics`); usually a "You do this"           |
 | `reactions.never_ran`          | automations switched on that never ran                                               | `archive_automation`                                                       |
 | `reactions.ai_caps`            | automations at their daily AI limit                                                  | a "You do this": raise the limit or narrow the trigger                     |
+| `reactions.unfiltered_hooks`   | webhook automations with no `webhookEvents` (every delivery runs)                    | a "You do this": set `webhookEvents`                                       |
 
 (A reaction is an automation the pod applies on its own; the metric labels call it a "rule".)
 

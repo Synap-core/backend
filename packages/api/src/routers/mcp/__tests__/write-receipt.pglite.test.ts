@@ -1,27 +1,29 @@
 /**
- * A retried MCP write returns the first call's reply (findings 6e63ad4a,
- * 71358e8e, 3cbfd0fa, d2f8e2bf, 7c00a6d3, 26aa479c).
+ * Every MCP write tool runs under the one write wrapper (plan 7684aee5 A,
+ * PR 3; findings 6e63ad4a, 71358e8e, 3cbfd0fa, d2f8e2bf, 7c00a6d3, 26aa479c).
  *
  * The defect: a tool call wrote on the pod while the agent saw a failure (a
  * client timeout shorter than a slow door, a 503 after the handler wrote); the
- * agent called again and a second row landed. Only seven tools deduped in their
- * own door.
+ * agent called again and a second row landed.
+ *
+ * The rule (decision A1 35237861): NO ANSWER DELIVERED MEANS NOT DONE YET. A
+ * twin of a call still running is told `in_progress` and never runs; a
+ * delivered call repeated is a new call (no 10-minute content window any
+ * more); an explicit `idempotencyKey` pins a call for a day.
  *
  * Driven through the REAL dispatcher (`executeMCPToolViaHubProtocol`), the
  * one seam every tool call goes through, over the REAL `write_receipts` table
- * (migration 0531) on PGlite. The handlers are stubs that count their runs and
- * mint a new id each run; the session resolver and the hub caller factory are
- * stubbed (no session is resolved, the stub handlers never call the hub).
+ * (migrations 0531 + 0543) on PGlite. The handlers are stubs that count their
+ * runs and mint a new id each run; the session resolver and the hub caller
+ * factory are stubbed (no session is resolved, the stub handlers never call
+ * the hub).
  *
  * Negative controls (each turns a test red):
  *  - in `adapter.ts`, call `executeToolCall` directly instead of through
- *    `runToolWithWriteReceipt`: the create-type retry runs twice;
- *  - drop a tool's `repeatable` in `tools/index.ts` (or post_message's `triggerAI`
- *    one): the repeatable calls run once;
- *  - in `write-receipt.ts`, make `createsByName` return true for every tool:
- *    the update without a key is deduped;
- *  - in `write-receipt.ts`, pass the explicit window for a derived key: the
- *    11-minute-old derived receipt still dedupes.
+ *    `runToolWithWriteReceipt`: the keyed retry and the twin run twice;
+ *  - in `define-tool.ts`, make `toolGuardedWrite` return null for a write
+ *    tool without a `guardedWrite`: every collapse below goes red;
+ *  - drop post_message's `repeatable`: the AI-triggering twin is held.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -70,15 +72,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const { readFileSync } = await import("node:fs");
   const client = new PGlite();
-  await client.exec(
-    readFileSync(
-      new URL(
-        "../../../../../database/migrations/0531_write_receipts.sql",
-        import.meta.url
-      ),
-      "utf8"
-    )
-  );
+  // 0531 makes the table; 0543 adds the operation columns the store reads.
+  for (const m of [
+    "0531_write_receipts.sql",
+    "0543_write_receipts_operations.sql",
+  ])
+    await client.exec(
+      readFileSync(
+        new URL(`../../../../../database/migrations/${m}`, import.meta.url),
+        "utf8"
+      )
+    );
   h.client = client as unknown as typeof h.client;
   return { ...actual, db: drizzle(client) };
 });
@@ -99,6 +103,7 @@ vi.mock("../handlers/build.js", async (importOriginal) => ({
 vi.mock("../handlers/entity.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   entityHandlers: {
+    synap_create_document: h.stub("synap_create_document"),
     synap_update_entity: h.stub("synap_update_entity"),
     synap_update_entities: h.stub("synap_update_entities"),
     synap_request_upload: h.stub("synap_request_upload"),
@@ -111,6 +116,9 @@ vi.mock("../handlers/read.js", async (importOriginal) => ({
 
 const { executeMCPToolViaHubProtocol } = await import("../adapter.js");
 const { runToolWithWriteReceipt } = await import("../write-receipt.js");
+const { toolGuardedWrite } = await import("../define-tool.js");
+const { resetWriteRequestsForTests } =
+  await import("../../../services/write-receipts/write-requests.js");
 
 const USER = "user-1";
 
@@ -137,61 +145,62 @@ beforeEach(async () => {
   await h.client!.exec(`DELETE FROM "write_receipts"`);
   h.runs = {};
   h.failNext = false;
+  resetWriteRequestsForTests();
 });
 
-describe("MCP write receipts through the dispatcher", () => {
-  it("a create-type tool called twice with identical args runs once; the retry carries the first id and writeAck duplicate-ignored", async () => {
-    const args = { text: "Met Alice about the Q3 plan" };
-    const first = await call("synap_capture", args);
-    const retry = await call("synap_capture", { ...args });
+describe("every MCP write tool, under the write wrapper", () => {
+  it("every write tool is guarded; a read, an unknown name and the dispatcher are not", () => {
+    expect(toolGuardedWrite("synap_create_document")).toBe("internal");
+    expect(toolGuardedWrite("synap_update_entity")).toBe("internal");
+    expect(toolGuardedWrite("synap_capture")).toBe("internal");
+    expect(toolGuardedWrite("synap_run_capability")).toBe("external");
+    expect(toolGuardedWrite("synap_get_entity")).toBeNull();
+    expect(toolGuardedWrite("synap_call_tool")).toBeNull();
+    expect(toolGuardedWrite("synap_no_such_tool")).toBeNull();
+  });
 
-    expect(h.runs.synap_capture).toBe(1);
-    expect(first.payload).toMatchObject({
-      id: "synap_capture-1",
+  it("a delivered call repeated is a new call, and the normal path keeps no row", async () => {
+    const args = { text: "Met Alice about the Q3 plan" };
+    const first = await call("synap_create_document", args);
+    const again = await call("synap_create_document", { ...args });
+    expect(h.runs.synap_create_document).toBe(2);
+    expect(first.payload).toMatchObject({ id: "synap_create_document-1" });
+    expect(again.payload).toMatchObject({
+      id: "synap_create_document-2",
       writeAck: "applied",
     });
-    expect(retry.payload).toMatchObject({
-      id: "synap_capture-1",
-      writeAck: "duplicate-ignored",
-    });
-    expect(retry.result.isError).toBeFalsy();
+    const { rows } = await q(`SELECT id FROM write_receipts`);
+    expect(rows).toHaveLength(0);
   });
 
-  it("different args are a different write", async () => {
-    await call("synap_capture", { text: "one" });
-    await call("synap_capture", { text: "two" });
-    expect(h.runs.synap_capture).toBe(2);
-  });
-
-  it("a post is deduped, but a post that triggers the AI is repeatable", async () => {
-    await call("synap_post_message", { channelId: "c1", content: "hi" });
-    await call("synap_post_message", { channelId: "c1", content: "hi" });
-    expect(h.runs.synap_post_message).toBe(1);
-
-    const ai = { channelId: "c1", content: "answer me", triggerAI: true };
-    await call("synap_post_message", ai);
-    await call("synap_post_message", ai);
-    expect(h.runs.synap_post_message).toBe(3);
-  });
-
-  it("a tool in the repeatable set runs twice", async () => {
-    const args = { filename: "a.pdf", mimeType: "application/pdf", size: 10 };
-    await call("synap_request_upload", args);
-    await call("synap_request_upload", args);
-    expect(h.runs.synap_request_upload).toBe(2);
-  });
-
-  it("an update with no key is not deduped; with an explicit key it is", async () => {
-    const args = { entityId: "e1", title: "Renamed" };
-    await call("synap_update_entity", args);
-    await call("synap_update_entity", args);
-    expect(h.runs.synap_update_entity).toBe(2);
-
+  it("an explicit key pins a call for a day; the same key with other arguments is refused", async () => {
     const keyed = { updates: [{ id: "e1" }], idempotencyKey: "agent-key-1" };
     await call("synap_update_entities", keyed);
+    await q(
+      `UPDATE write_receipts SET created_at = now() - interval '11 minutes'`
+    );
     const retry = await call("synap_update_entities", keyed);
     expect(h.runs.synap_update_entities).toBe(1);
     expect(retry.payload.writeAck).toBe("duplicate-ignored");
+    expect(retry.payload.id).toBe("synap_update_entities-1");
+
+    const reused = await call("synap_update_entities", {
+      updates: [{ id: "e2" }],
+      idempotencyKey: "agent-key-1",
+    });
+    expect(reused.result.isError).toBe(true);
+    expect(String(reused.payload.text)).toContain("NOTHING WAS CHANGED");
+    expect(h.runs.synap_update_entities).toBe(1);
+  });
+
+  it("a keyed call whose reply was an error is not kept: the retry runs again", async () => {
+    h.failNext = true;
+    const keyed = { text: "x", idempotencyKey: "agent-key-2" };
+    const failed = await call("synap_create_document", keyed);
+    expect(failed.result.isError).toBe(true);
+    const retry = await call("synap_create_document", keyed);
+    expect(retry.payload.writeAck).toBe("applied");
+    expect(h.runs.synap_create_document).toBe(2);
   });
 
   it("a read-only tool is never guarded", async () => {
@@ -201,79 +210,79 @@ describe("MCP write receipts through the dispatcher", () => {
     const { rows } = await q(`SELECT id FROM write_receipts`);
     expect(rows).toHaveLength(0);
   });
-
-  it("an error reply is not kept: the retry runs again", async () => {
-    h.failNext = true;
-    const failed = await call("synap_capture", { text: "x" });
-    expect(failed.result.isError).toBe(true);
-    const retry = await call("synap_capture", { text: "x" });
-    expect(retry.payload.writeAck).toBe("applied");
-    expect(h.runs.synap_capture).toBe(2);
-  });
-
-  it("a derived key dedupes for 10 minutes only; an explicit key for a day", async () => {
-    await call("synap_capture", { text: "standup notes" });
-    await call("synap_post_message", {
-      channelId: "c1",
-      content: "same",
-      idempotencyKey: "explicit-1",
-    });
-    await q(
-      `UPDATE write_receipts SET created_at = now() - interval '11 minutes'`
-    );
-
-    await call("synap_capture", { text: "standup notes" });
-    expect(h.runs.synap_capture).toBe(2);
-
-    const again = await call("synap_post_message", {
-      channelId: "c1",
-      content: "same",
-      idempotencyKey: "explicit-1",
-    });
-    expect(h.runs.synap_post_message).toBe(1);
-    expect(again.payload.writeAck).toBe("duplicate-ignored");
-  });
 });
 
+/** A run held until `finish()`, counting its runs. */
+function heldRun(id: string) {
+  let finish!: () => void;
+  const gate = new Promise<void>((r) => (finish = r));
+  let started!: () => void;
+  const startedP = new Promise<void>((r) => (started = r));
+  const state = { runs: 0 };
+  const run = async (): Promise<CallToolResult> => {
+    state.runs += 1;
+    started();
+    await gate;
+    return { content: [{ type: "text", text: JSON.stringify({ id }) }] };
+  };
+  return { run, state, finish, started: startedP };
+}
+
+function text(result: CallToolResult): Record<string, unknown> {
+  return JSON.parse(
+    (result.content as Array<{ type: string; text: string }>)[0]!.text
+  ) as Record<string, unknown>;
+}
+
 describe("a twin of a call still running", () => {
-  it("gets a non-error in_progress result and never runs the write", async () => {
-    let finish!: () => void;
-    const gate = new Promise<void>((r) => (finish = r));
-    let started!: () => void;
-    const startedP = new Promise<void>((r) => (started = r));
-    let runs = 0;
-    const run = async (): Promise<CallToolResult> => {
-      runs += 1;
-      started();
-      await gate;
-      return { content: [{ type: "text", text: '{"id":"x-1"}' }] };
-    };
+  it("gets a non-error in_progress result with its operation and never runs the write; once delivered, a repeat runs", async () => {
+    const held = heldRun("x-1");
     const c = {
       toolName: "synap_create_view",
       args: { name: "Board" },
       userId: USER,
       readOnly: false,
     };
-
-    const firstP = runToolWithWriteReceipt(c, run, { inFlightWaitMs: 50 });
-    await startedP;
-    const twin = await runToolWithWriteReceipt(c, run, { inFlightWaitMs: 50 });
+    const firstP = runToolWithWriteReceipt(c, held.run);
+    await held.started;
+    const twin = await runToolWithWriteReceipt(c, held.run);
     expect(twin.isError).toBeFalsy();
-    const body = JSON.parse(
-      (twin.content as Array<{ type: string; text: string }>)[0].text
-    );
-    expect(body.outcome).toBe("in_progress");
-    expect(typeof body.idempotencyKey).toBe("string");
-    expect(runs).toBe(1);
+    expect(text(twin)).toMatchObject({ outcome: "in_progress" });
+    expect(typeof text(twin).operationId).toBe("string");
+    expect(held.state.runs).toBe(1);
 
-    finish();
-    await firstP;
-    const retry = await runToolWithWriteReceipt(c, run, { inFlightWaitMs: 50 });
-    expect(
-      JSON.parse(
-        (retry.content as Array<{ type: string; text: string }>)[0].text
-      )
-    ).toEqual({ id: "x-1", writeAck: "duplicate-ignored" });
-    expect(runs).toBe(1);
+    held.finish();
+    expect(text(await firstP)).toEqual({ id: "x-1" });
+    await runToolWithWriteReceipt(c, held.run);
+    expect(held.state.runs).toBe(2);
+  });
+
+  it("a repeatable call (a post that triggers the AI) is never held by its twin; a plain post is", async () => {
+    const ai = heldRun("turn");
+    const aiCall = {
+      toolName: "synap_post_message",
+      args: { channelId: "c1", content: "answer me", triggerAI: true },
+      userId: USER,
+      readOnly: false,
+    };
+    const firstAi = runToolWithWriteReceipt(aiCall, ai.run);
+    await ai.started;
+    const secondAi = runToolWithWriteReceipt(aiCall, ai.run);
+    await sleep(20);
+    expect(ai.state.runs).toBe(2);
+    ai.finish();
+    await Promise.all([firstAi, secondAi]);
+
+    const plain = heldRun("post");
+    const postCall = { ...aiCall, args: { channelId: "c1", content: "hi" } };
+    const firstPost = runToolWithWriteReceipt(postCall, plain.run);
+    await plain.started;
+    const twin = await runToolWithWriteReceipt(postCall, plain.run);
+    expect(text(twin)).toMatchObject({ outcome: "in_progress" });
+    expect(plain.state.runs).toBe(1);
+    plain.finish();
+    await firstPost;
   });
 });
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

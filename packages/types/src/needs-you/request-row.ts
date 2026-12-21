@@ -5,7 +5,8 @@
  *   what        the state mark, the kind tile, what is asked, its age
  *   holds       what it holds: the thing and the status it cannot reach yet,
  *               else what the answer unblocks, else the reason
- *   who/where   who asked (or what raised it) and where it came from, as doors
+ *   who/where   who asked (or what raised it), where it came from and the
+ *               goal it serves, as doors
  *
  * Marks and doors, never a joined string: each app draws a part with its own
  * kit (a mark is colour and icon, a door opens its object). Replaces the
@@ -16,8 +17,12 @@
  */
 
 import type { Locale } from "../i18n/index.js";
-import type { LensDoor, LensRow, LensVerb } from "../lens/rows.js";
-import { visibleSource, type LensScope } from "../lens/scope.js";
+import type { LensDoor, LensRow, LensRowHero, LensVerb } from "../lens/rows.js";
+import {
+  visibleSource,
+  type LensScope,
+  type LensSource,
+} from "../lens/scope.js";
 import type { UnitStateInput } from "../units/state.js";
 import { resolveObjectNoun } from "../vocabulary/index.js";
 import { needsYouT } from "./copy.js";
@@ -34,7 +39,7 @@ export type RequestRowPart =
   /** A named object, opening its page. */
   | {
       kind: "door";
-      role: "thing" | "by" | "cause" | "source";
+      role: "thing" | "by" | "cause" | "source" | "goal";
       label: string;
       door: LensDoor | null;
     }
@@ -58,6 +63,12 @@ export interface RequestRowView {
   what: RequestRowPart[];
   holds: RequestRowPart[];
   who: RequestRowPart[];
+  /**
+   * The picture the row leads with (an ask's hand-back `show[0]`): drawn
+   * beside the three lines as a thumbnail when the host can preview it,
+   * never a control of its own (the row is the door). Absent = none.
+   */
+  hero?: LensRowHero | null;
 }
 
 export function requestRow(
@@ -127,6 +138,30 @@ export function requestRow(
       door: { kind: source.kind, id: source.id },
     });
   }
+  // The goal the work serves: what the question is for (plan 25a50ba4 L2).
+  // Said once: not when the source already is that goal, nor on the goal's
+  // own page (the scope's rule, `visibleSource`).
+  const name = row.goal?.name?.trim();
+  const goal: LensSource | null =
+    row.goal && name ? { kind: "track", id: row.goal.id, label: name } : null;
+  const shown =
+    goal && opts.scope ? visibleSource({ source: goal }, opts.scope) : goal;
+  if (shown && !(source?.kind === "track" && source.id === shown.id)) {
+    who.push({
+      kind: "door",
+      role: "goal",
+      label: shown.label,
+      door: { kind: "track", id: shown.id },
+    });
+  }
 
-  return { key: row.key, door: row.door, verb: row.verb, what, holds, who };
+  return {
+    key: row.key,
+    door: row.door,
+    verb: row.verb,
+    what,
+    holds,
+    who,
+    ...(row.hero ? { hero: row.hero } : {}),
+  };
 }

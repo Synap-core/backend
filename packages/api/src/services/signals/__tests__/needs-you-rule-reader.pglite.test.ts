@@ -74,6 +74,7 @@ import { countNeedsYou } from "../needs-you-union.js";
 import { attachPathSections } from "../../focus-sessions/session-path-sections.js";
 import { classifyPendingProposals } from "../../proposals/proposal-needs-you.js";
 import { resolveScope } from "../../../utils/scope-filter.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 const DAY = 24 * 3_600_000;
@@ -167,6 +168,9 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The needs-you clock reads the agent clock's projection (0550): its
+    // table and triggers, from the migrations, as on a pod.
+    await installEventProjections((s) => h.client!.exec(s));
     const hour = 3_600_000;
     ids.live = await session({ slots: [ask()], agentPostAt: ago(hour) });
     ids.human = await session({ slots: [ask()], humanPostAt: ago(hour) });
@@ -305,9 +309,12 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
       // `ny_page` CTE only, never again in the clocks or the page.
       expect(count(`@> '[{"owner": "human"}]'::jsonb`)).toBe(1);
       expect(count(`with "ny_page" as`)).toBe(1);
-      // The events pass, the rooms pass and the page rows each read the CTE,
-      // and the bounded clocks' no-start arms (events, rooms) read it once
-      // more each: 4 + 2. Still a read of the CTE, never its query.
+      // The events, rooms, proposals and turns passes and the page rows each
+      // read the CTE, and the caller's page once more: 6 reads (4 before the
+      // proposal and turn maxima moved into the page). The bounded clocks
+      // have no no-start arm any more (`started_at` is NOT NULL, so that arm
+      // read no row and planned every events chunk). Still a read of the CTE,
+      // never its query.
       expect(count("SELECT ny_page.id FROM ny_page")).toBe(6);
     } finally {
       spy.mockRestore();

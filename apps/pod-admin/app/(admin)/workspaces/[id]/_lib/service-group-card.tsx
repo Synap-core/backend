@@ -132,7 +132,7 @@ const TYPE_META: Record<
     color: "text-blue-400",
   },
   "hub-protocol": {
-    label: "Hub Protocol",
+    label: "AI agent",
     icon: <Bot className="h-3.5 w-3.5" />,
     color: "text-emerald-400",
   },

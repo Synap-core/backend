@@ -98,6 +98,7 @@ export const SENSITIVE_APPROVALS: Readonly<Record<string, SensitiveReason>> = {
   "focus_session/dev.deploy_approval": "deploy",
   // Deletions.
   "entity/delete": "deletion",
+  "entity/purge": "deletion",
   "entity/merge": "deletion",
   "relation/delete": "deletion",
   "link/delete": "deletion",
@@ -507,6 +508,13 @@ export const PRESENCE_REQUEST_KINDS = {
    * `podAppApprovalId` of the exact approval.
    */
   pod_app_approval: "setup",
+  /**
+   * apps.adminTrustApp: a pod admin marks ONE app trusted (founder, 20 Dec
+   * 2026): it may then open the pod's confirm sheet and hear the person's
+   * answer. It never holds approve; only a person's tap approves. The id is
+   * `podAppTrustId` of the app's exact client id.
+   */
+  pod_app_trust: "setup",
 } as const satisfies Record<string, SensitiveReason>;
 
 export type PresenceRequestKind = keyof typeof PRESENCE_REQUEST_KINDS;
@@ -573,6 +581,15 @@ export function podAppApprovalId(approval: {
         : null,
     })
   );
+}
+
+/**
+ * The id of one app's trust (`pod_app_trust`): its exact OAuth `client_id`,
+ * hashed. Pod admin asks for a challenge with the same client id, so the
+ * proof names THIS app only.
+ */
+export function podAppTrustId(clientId: string): Promise<string> {
+  return sha256Hex(canonicalJson({ trustClientId: clientId.trim() }));
 }
 
 /** The id of a device key being enrolled: hex SHA-256 of its SPKI DER (base64url) as sent. */
@@ -662,6 +679,9 @@ export const SENSITIVE_ACTIONS = {
   "governanceRules.setPodSetting": "governance",
   // How a tool action runs for every AI (on its own / asks first / never).
   "governanceRules.setActionMode": "governance",
+  // Whether the person's orchestrator hands sessions to their agents in a
+  // space without asking (one class rule per space).
+  "governanceRules.setOrchestratorHandOff": "governance",
   "govConfig.set": "governance",
   // A host the pod's AIs may read JSON from (`http.get_json`'s allow-list).
   "govConfig.allowHost": "governance",
@@ -758,6 +778,10 @@ export const SENSITIVE_ACTION_TOKENS = {
   "governanceRules.setPodMode": { action: "update", objectKind: "rule" },
   "governanceRules.setPodSetting": { action: "update", objectKind: "rule" },
   "governanceRules.setActionMode": { action: "update", objectKind: "rule" },
+  "governanceRules.setOrchestratorHandOff": {
+    action: "update",
+    objectKind: "rule",
+  },
   "govConfig.set": { action: "update", objectKind: "rule" },
   "govConfig.allowHost": { action: "add", objectKind: "website" },
 } as const satisfies Record<

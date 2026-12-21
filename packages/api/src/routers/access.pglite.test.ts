@@ -390,11 +390,14 @@ describe("access.change", () => {
     expect(await livePerms(w.agentKey)).not.toContain("project.read");
   });
 
-  it("kind by kind is a key's; an agent is set by area", async () => {
+  // An AI's key grant is set whole through this door too (one limit per AI,
+  // founder decision 5: the access chooser's preset); that case is in
+  // access-requests.pglite.test.ts. A computer is still set by area.
+  it("kind by kind is a key's or an AI's; a computer is set by area", async () => {
     const w = await world();
     await expect(
       as(OWNER).change({
-        holder: { kind: "agent", id: w.agent },
+        holder: { kind: "computer", id: w.mac },
         change: { kind: "grants", grants: [{ permissions: ["entity.read"] }] },
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });

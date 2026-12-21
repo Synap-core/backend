@@ -29,6 +29,9 @@
  *                     (`stage_history`, 0382), never the transition log;
  *                 `child_started` — a `spawned_from` link to it, the child
  *                     under the reader's session floor;
+ *                 `link_released` — a link of it let go (released or
+ *                     voided), either end: the row kept as history
+ *                     (decision 0180ee35), read as its `EdgeView`;
  *                 `runner_seen` — each runner row (0342) at its first sight,
  *                     with its state NOW (no state history is kept);
  *                 `room_post` — its room's posts (a person's message, an
@@ -61,7 +64,6 @@ import {
   drizzleSql,
   entities,
   eq,
-  events,
   focusSessions,
   gte,
   inArray,
@@ -77,8 +79,11 @@ import {
   or,
   proposals,
   readSessionStageHistory,
+  SUBJECT_EVENT_LEAD_MS,
   sessionRunners,
+  workspaceLensWhere,
   type SQL,
+  sessionStarterAgentIdSql,
 } from "@synap/database";
 import {
   DEV_LOOP_EVENT_TYPES,
@@ -92,14 +97,17 @@ import {
   type PullRequestRef,
 } from "@synap-core/types";
 import type { ActivityActor } from "@synap-core/types/activity";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   readSessionPost,
   SESSION_POST_META_KEY,
 } from "@synap-core/types/agents";
 import { readRoomPostMeta } from "@synap-core/types/ask";
+import { edgeViewOf } from "@synap-core/types/connections";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import type { TransitionBase } from "@synap-core/types/lifecycle";
 import {
+  linkReleasedLine,
   timelinePostLine,
   timelineRecordedAt,
   type DevTimelineEvent,
@@ -112,6 +120,7 @@ import {
   decisionEvents,
   decisionRowsWhere,
 } from "../activity/decision-events.js";
+import { readEvents, type EventsSource } from "@synap/database/read-events";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
@@ -121,6 +130,7 @@ import {
   sessionDevFactWhere,
   sessionPullRequestRefs,
   unstampedPullRequestFactWhere,
+  sessionFactsFirstReadSince,
 } from "../focus-sessions/session-changes.js";
 import {
   FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE,
@@ -479,6 +489,46 @@ async function readEntityTimeline(
   };
 }
 
+/** An entity fact's type → the action a record written in a session names. */
+const ENTITY_WRITTEN_ACTION: Readonly<
+  Record<string, "create" | "update" | "delete" | "restore">
+> = {
+  "entity.create.completed": "create",
+  "entity.update.completed": "update",
+  "entity.delete.completed": "delete",
+  "entity.restore.completed": "restore",
+};
+const ENTITY_WRITTEN_TYPES = Object.keys(ENTITY_WRITTEN_ACTION);
+
+/** A record written in a session (its entity fact's row), as a timeline event. */
+function entityWrittenEvent(
+  r: {
+    id: string;
+    type: string;
+    timestamp: Date | string;
+    entityId: string;
+    title: string | null;
+    userId: string;
+    agentUserId: string | null;
+  },
+  sessionId: string
+): Pending | null {
+  const action = ENTITY_WRITTEN_ACTION[r.type];
+  if (!action) return null;
+  return {
+    event: {
+      id: `event:${r.id}`,
+      kind: "entity_written",
+      at: iso(r.timestamp),
+      refs: { sessionId, entityId: r.entityId },
+      action,
+      entity: { id: r.entityId, title: str(r.title) },
+    },
+    actorId: r.agentUserId ?? r.userId,
+    isAgent: Boolean(r.agentUserId),
+  };
+}
+
 /** A slot history row's type → its timeline kind (`lifecycle-events.ts`). */
 const SLOT_EVENT_KIND: Readonly<
   Record<
@@ -712,9 +762,7 @@ export async function readSessionTimelines(
       goal: focusSessions.goal,
       userId: focusSessions.userId,
       origin: focusSessions.origin,
-      agentId: drizzleSql<
-        string | null
-      >`(${focusSessions.metadata}->>'agentUserId')`,
+      agentId: sessionStarterAgentIdSql(),
       startedAt: focusSessions.startedAt,
       createdAt: focusSessions.createdAt,
       expectedOutputs: focusSessions.expectedOutputs,
@@ -758,38 +806,47 @@ export async function readSessionTimelines(
     id: s.id,
     refs: sessionPullRequestRefs(s.expectedOutputs),
   }));
-  const stamped = drizzleSql`${events.data}->>'sessionId'`;
-  const factOwner = drizzleSql`case when ${inArray(stamped, readable)} then ${stamped}${drizzleSql.join(
-    refsOf.flatMap(({ id, refs }) =>
-      refs.map(
-        (r) =>
-          drizzleSql` when ${unstampedPullRequestFactWhere(r)} then ${id}::text`
-      )
-    ),
-    drizzleSql``
-  )} end`;
-  const factsRanked = db
-    .select({
-      id: events.id,
-      type: events.type,
-      timestamp: events.timestamp,
-      data: events.data,
-      owner: drizzleSql<string>`${factOwner}`.as("owner"),
-      rank: rankIn(factOwner, drizzleSql`${events.timestamp}`).as("rank"),
-    })
-    .from(events)
-    .where(
-      and(
-        inArray(events.type, DEV_FACT_TYPES),
-        or(...refsOf.map(({ id, refs }) => sessionDevFactWhere(id, refs))),
-        eventVisibleWhere({
-          userId: actor.userId,
-          roster: false,
-          lens: actor.lens,
+  // The first read's bound, the change feed's own: the earliest of these
+  // sessions' creation less `SESSION_FACT_LEAD_DAYS` (a PR's first fact can
+  // precede the session that declares it by up to 3 days).
+  const factsSince = new Date(sessionFactsFirstReadSince(sessions));
+  const factsRanked = readEvents(
+    { types: DEV_FACT_TYPES, since: factsSince },
+    (ev) => {
+      const stamped = drizzleSql`${ev.c.data}->>'sessionId'`;
+      const factOwner = drizzleSql`case when ${inArray(stamped, readable)} then ${stamped}${drizzleSql.join(
+        refsOf.flatMap(({ id, refs }) =>
+          refs.map(
+            (r) =>
+              drizzleSql` when ${unstampedPullRequestFactWhere(r)} then ${id}::text`
+          )
+        ),
+        drizzleSql``
+      )} end`;
+      return db
+        .select({
+          id: ev.c.id,
+          type: ev.c.type,
+          timestamp: ev.c.timestamp,
+          data: ev.c.data,
+          owner: drizzleSql<string>`${factOwner}`.as("owner"),
+          rank: rankIn(factOwner, drizzleSql`${ev.c.timestamp}`).as("rank"),
         })
-      )
-    )
-    .as("facts_ranked");
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            or(...refsOf.map(({ id, refs }) => sessionDevFactWhere(id, refs))),
+            eventVisibleWhere({
+              userId: actor.userId,
+              roster: false,
+              lens: actor.lens,
+            })
+          )
+        )
+        .as("facts_ranked");
+    }
+  );
 
   const decisionsRanked = db
     .select({
@@ -822,36 +879,90 @@ export async function readSessionTimelines(
     .as("decisions_ranked");
 
   // The slots' history: the rows the ask doors write on the session.
-  const slotsRanked = db
-    .select({
-      id: events.id,
-      type: events.type,
-      timestamp: events.timestamp,
-      data: events.data,
-      userId: events.userId,
-      owner: drizzleSql<string>`${events.subjectId}`.as("owner"),
-      rank: rankIn(
-        drizzleSql`${events.subjectId}`,
-        drizzleSql`${events.timestamp}`
-      ).as("rank"),
-    })
-    .from(events)
-    .where(
-      and(
-        inArray(events.type, SLOT_EVENT_TYPES),
-        eq(events.subjectType, FOCUS_SESSION_SUBJECT_TYPE),
-        inArray(events.subjectId, readable),
-        eventVisibleWhere({
-          userId: actor.userId,
-          roster: false,
-          lens: actor.lens,
+  // From the first of these sessions' creation, less the lead a session's own
+  // event may predate it (`SUBJECT_EVENT_LEAD_MS`).
+  const slotsSince = new Date(
+    Math.min(...sessions.map((s) => new Date(s.createdAt).getTime())) -
+      SUBJECT_EVENT_LEAD_MS
+  );
+  const slotsRanked = readEvents(
+    { types: SLOT_EVENT_TYPES, since: slotsSince },
+    (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          type: ev.c.type,
+          timestamp: ev.c.timestamp,
+          data: ev.c.data,
+          userId: ev.c.userId,
+          owner: drizzleSql<string>`${ev.c.subjectId}`.as("owner"),
+          rank: rankIn(
+            drizzleSql`${ev.c.subjectId}`,
+            drizzleSql`${ev.c.timestamp}`
+          ).as("rank"),
         })
-      )
-    )
-    .as("slots_ranked");
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, FOCUS_SESSION_SUBJECT_TYPE),
+            inArray(ev.c.subjectId, readable),
+            eventVisibleWhere({
+              userId: actor.userId,
+              roster: false,
+              lens: actor.lens,
+            })
+          )
+        )
+        .as("slots_ranked")
+  );
 
   // ── The session CHAIN (decision D3): spawns, runners, room posts ──────
   const floor = { userId: actor.userId, lens: actor.lens };
+
+  // Records written in the session: an entity fact whose ONE `events` row
+  // carries the session (`session_id`, stamped from the write's receipt).
+  // By that uuid column against the uuid ids (never a key cast to text, on
+  // its partial index), from the first of these sessions' creation (bounded
+  // in time: a fact recorded in a session is never older than it), under
+  // the events floor.
+  const recordsSince = new Date(
+    Math.min(...sessions.map((s) => new Date(s.createdAt).getTime()))
+  );
+  const recordsRanked = readEvents(
+    { types: ENTITY_WRITTEN_TYPES, since: recordsSince },
+    (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          type: ev.c.type,
+          timestamp: ev.c.timestamp,
+          entityId: ev.c.subjectId,
+          title: drizzleSql<string | null>`${ev.c.data}->>'title'`.as(
+            "record_title"
+          ),
+          userId: ev.c.userId,
+          agentUserId: ev.c.agentUserId,
+          owner: drizzleSql<string>`${ev.c.sessionId}::text`.as("owner"),
+          rank: rankIn(
+            drizzleSql`${ev.c.sessionId}`,
+            drizzleSql`${ev.c.timestamp}`
+          ).as("rank"),
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            inArray(ev.c.sessionId, readable),
+            eventVisibleWhere({
+              userId: actor.userId,
+              roster: false,
+              lens: actor.lens,
+            })
+          )
+        )
+        .as("records_ranked")
+  );
 
   // Spawned children: `child --spawned_from--> parent` (`session-spawn.ts`),
   // each child under the reader's own session floor.
@@ -868,6 +979,9 @@ export async function readSessionTimelines(
       childStatus: drizzleSql<string>`${focusSessions.status}`.as(
         "child_status"
       ),
+      // Who STARTED the child (THE starter read, its `startedByAgentId`
+      // stamp): the link's `createdBy` is the person an agent acts for.
+      childStartedBy: sessionStarterAgentIdSql().as("child_started_by"),
       owner: drizzleSql<string>`${links.toId}`.as("owner"),
       rank: rankIn(
         drizzleSql`${links.toId}`,
@@ -889,6 +1003,47 @@ export async function readSessionTimelines(
       )
     )
     .as("children_ranked");
+
+  // Links let go: a released or voided link of these sessions, at either
+  // end, kept as history (decision 0180ee35, the links plan). Each row is
+  // read as its `EdgeView` below, so state, who, when and why are THE
+  // derivation's; the link's own workspace floor applies.
+  const releasedRanked = (side: "out" | "in") => {
+    const ownType = side === "out" ? links.fromType : links.toType;
+    const ownId = side === "out" ? links.fromId : links.toId;
+    return db
+      .select({
+        id: links.id,
+        linkType: links.linkType,
+        fromType: links.fromType,
+        fromId: links.fromId,
+        toType: links.toType,
+        toId: links.toId,
+        createdAt: links.createdAt,
+        state: links.state,
+        releasedAt: links.releasedAt,
+        releasedBy: links.releasedBy,
+        releaseReason: links.releaseReason,
+        replacedByLinkId: links.replacedByLinkId,
+        owner: drizzleSql<string>`${ownId}`.as("owner"),
+        rank: rankIn(drizzleSql`${ownId}`, drizzleSql`${links.releasedAt}`).as(
+          "rank"
+        ),
+      })
+      .from(links)
+      .where(
+        and(
+          eq(ownType, "session"),
+          inArray(ownId, readable),
+          inArray(links.state, ["released", "voided"]),
+          isNotNull(links.releasedAt),
+          workspaceLensWhere(links.workspaceId, actor.userId, actor.lens)
+        )
+      )
+      .as(`released_${side}_ranked`);
+  };
+  const releasedOutRanked = releasedRanked("out");
+  const releasedInRanked = releasedRanked("in");
 
   // Runners: one row per process of a client conversation (0342), each an
   // event at its first sight. Their state is now, never a history (none kept).
@@ -1030,6 +1185,9 @@ export async function readSessionTimelines(
     runners,
     posts,
     sentPosts,
+    releasedOut,
+    releasedIn,
+    records,
   ] = await Promise.all([
     db.select().from(movesRanked).where(lte(movesRanked.rank, limit)),
     skip.has("dev_facts")
@@ -1052,6 +1210,14 @@ export async function readSessionTimelines(
     skip.has("room_posts")
       ? []
       : db.select().from(sentRanked).where(lte(sentRanked.rank, limit)),
+    db
+      .select()
+      .from(releasedOutRanked)
+      .where(lte(releasedOutRanked.rank, limit)),
+    db.select().from(releasedInRanked).where(lte(releasedInRanked.rank, limit)),
+    skip.has("records")
+      ? []
+      : db.select().from(recordsRanked).where(lte(recordsRanked.rank, limit)),
   ]);
 
   const pending = new Map<string, Pending[]>();
@@ -1108,6 +1274,9 @@ export async function readSessionTimelines(
   for (const r of slotRows) {
     if (keep(r)) push(r.owner, slotEvent(r, r.owner));
   }
+  for (const r of records) {
+    if (keep(r)) push(r.owner, entityWrittenEvent(r, r.owner));
+  }
   for (const s of sessions) {
     // The stage ledger rides on the row: its newest `perSource` entries.
     const stages = readSessionStageHistory(s.stageHistory);
@@ -1149,11 +1318,59 @@ export async function readSessionTimelines(
           status: r.childStatus,
         },
       },
-      actorId: r.createdBy,
-      isAgent: false,
+      // The agent that started the child, when one did (live 19 Dec 2026: an
+      // agent's child read as started by the founder, the link's writer).
+      actorId: r.childStartedBy ?? r.createdBy,
+      isAgent: Boolean(r.childStartedBy),
     });
   }
+  const released = [
+    ...releasedOut.map((r) => ({ r, direction: "out" as const })),
+    ...releasedIn.map((r) => ({ r, direction: "in" as const })),
+  ].filter(({ r }) => keep(r));
+  const otherTitles = await releasedOtherTitles(
+    released.map(({ r, direction }) =>
+      direction === "out"
+        ? { kind: r.toType, id: r.toId }
+        : { kind: r.fromType, id: r.fromId }
+    ),
+    floor
+  );
   const ownerOfSession = new Map(sessions.map((s) => [s.id, s.userId]));
+  for (const { r, direction } of released) {
+    const view = edgeViewOf(r);
+    if (view.live) continue;
+    const end = direction === "out" ? view.to : view.from;
+    const link = {
+      id: view.id,
+      type: view.type,
+      direction,
+      other: {
+        ...end,
+        title: otherTitles.get(`${end.kind}:${end.id}`) ?? null,
+      },
+      state:
+        view.outcome === "voided" ? ("voided" as const) : ("released" as const),
+      reason: view.reason,
+      replacedBy: view.replacedBy,
+    };
+    push(r.owner, {
+      event: {
+        id: `link:${view.id}:released`,
+        kind: "link_released",
+        at: view.releasedAt ?? view.created,
+        refs: { sessionId: r.owner },
+        link,
+        line: linkReleasedLine(link),
+      },
+      actorId: view.releasedBy,
+      // Released by someone other than the session's own person: an agent
+      // acting for them (the same reading as a stage move above).
+      isAgent:
+        view.releasedBy != null &&
+        view.releasedBy !== ownerOfSession.get(r.owner),
+    });
+  }
   for (const r of runners) {
     if (!keep(r)) continue;
     const runnerId = `${r.harness}:${r.conversationId}`;
@@ -1221,6 +1438,62 @@ export async function readSessionTimelines(
   return out;
 }
 
+/**
+ * The titles of the other ends of released links, as far as the reader may
+ * see them: a session under the session floor, a record under the entity
+ * floor. Any other kind (or one the reader cannot see) has none.
+ */
+async function releasedOtherTitles(
+  ends: ReadonlyArray<{ kind: string; id: string }>,
+  floor: { userId: string; lens?: string }
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const idsOf = (kind: string) => [
+    ...new Set(
+      ends.filter((e) => e.kind === kind && isUuid(e.id)).map((e) => e.id)
+    ),
+  ];
+  const sessionIds = idsOf("session");
+  const entityIds = idsOf("entity");
+  const [sessionRows, entityRows] = await Promise.all([
+    sessionIds.length === 0
+      ? []
+      : db
+          .select({
+            id: focusSessions.id,
+            title: focusSessions.title,
+            goal: focusSessions.goal,
+          })
+          .from(focusSessions)
+          .where(
+            and(
+              inArray(focusSessions.id, sessionIds),
+              sessionReadableWhere(floor)
+            )
+          ),
+    entityIds.length === 0
+      ? []
+      : db
+          .select({ id: entities.id, title: entities.title })
+          .from(entities)
+          .where(
+            and(
+              inArray(entities.id, entityIds),
+              isNull(entities.deletedAt),
+              entityReadVisibleWhere(floor.userId)
+            )
+          ),
+  ]);
+  for (const s of sessionRows) {
+    const title = resolveSessionTitle(s);
+    if (title) out.set(`session:${s.id}`, title);
+  }
+  for (const e of entityRows) {
+    if (e.title) out.set(`entity:${e.id}`, e.title);
+  }
+  return out;
+}
+
 async function readSessionTimeline(
   sessionId: string,
   actor: TimelineReader
@@ -1235,6 +1508,12 @@ async function readSessionTimeline(
   };
 }
 
+/**
+ * How far back a subject with no known first fact is read: a year. The result
+ * states it (`windowLimited`).
+ */
+const TIMELINE_UNANCHORED_LOOKBACK_MS = 365 * DAY_MS;
+
 async function readPullRequestTimeline(
   ref: PullRequestRef,
   actor: TimelineReader
@@ -1245,26 +1524,34 @@ async function readPullRequestTimeline(
     roster: false,
     lens: actor.lens,
   });
-  const repoIs = drizzleSql`lower(${events.data}->>'repo') = ${ref.repo.toLowerCase()}`;
-  const select = {
-    id: events.id,
-    type: events.type,
-    timestamp: events.timestamp,
-    data: events.data,
-  };
-  const prRows = await db
-    .select(select)
-    .from(events)
-    .where(
-      and(
-        inArray(events.type, Object.keys(PR_FACT_KIND)),
-        repoIs,
-        drizzleSql`${events.data}->>'number' = ${String(ref.number)}`,
-        visible
-      )
-    )
-    .orderBy(desc(events.timestamp))
-    .limit(cap + 1);
+  // Bounded to the lookback: older history is cut, and the result says so
+  // (`windowLimited`): an empty page is then not "no such subject".
+  const since = new Date(Date.now() - TIMELINE_UNANCHORED_LOOKBACK_MS);
+  const repoIsOf = (ev: EventsSource) =>
+    drizzleSql`lower(${ev.c.data}->>'repo') = ${ref.repo.toLowerCase()}`;
+  const selectOf = (ev: EventsSource) => ({
+    id: ev.c.id,
+    type: ev.c.type,
+    timestamp: ev.c.timestamp,
+    data: ev.c.data,
+  });
+  const prRows = await readEvents(
+    { types: Object.keys(PR_FACT_KIND), since },
+    (ev) =>
+      db
+        .select(selectOf(ev))
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            repoIsOf(ev),
+            drizzleSql`${ev.c.data}->>'number' = ${String(ref.number)}`,
+            visible
+          )
+        )
+        .orderBy(desc(ev.c.timestamp))
+        .limit(cap + 1)
+  );
   // A run is the PR's when it names it, or ran on a head a PR fact named.
   const heads = prRows.flatMap((r) => {
     const d = r.data as { sha?: unknown; headSha?: unknown } | null;
@@ -1272,28 +1559,32 @@ async function readPullRequestTimeline(
       (s): s is string => typeof s === "string" && s.length >= 7
     );
   });
-  const ciRows = await db
-    .select(select)
-    .from(events)
-    .where(
-      and(
-        eq(events.type, DEV_LOOP_EVENT_TYPES.ciFinished),
-        repoIs,
-        or(
-          drizzleSql`${events.data}->>'pr' = ${String(ref.number)}`,
-          ...(heads.length
-            ? [
-                inArray(drizzleSql`lower(left(${events.data}->>'sha', 7))`, [
-                  ...new Set(heads.map((s) => s.slice(0, 7).toLowerCase())),
-                ]),
-              ]
-            : [])
-        ),
-        visible
-      )
-    )
-    .orderBy(desc(events.timestamp))
-    .limit(cap + 1);
+  const ciRows = await readEvents(
+    { types: [DEV_LOOP_EVENT_TYPES.ciFinished], since },
+    (ev) =>
+      db
+        .select(selectOf(ev))
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            repoIsOf(ev),
+            or(
+              drizzleSql`${ev.c.data}->>'pr' = ${String(ref.number)}`,
+              ...(heads.length
+                ? [
+                    inArray(drizzleSql`lower(left(${ev.c.data}->>'sha', 7))`, [
+                      ...new Set(heads.map((s) => s.slice(0, 7).toLowerCase())),
+                    ]),
+                  ]
+                : [])
+            ),
+            visible
+          )
+        )
+        .orderBy(desc(ev.c.timestamp))
+        .limit(cap + 1)
+  );
   const prHeads = pullRequestByHead(prRows);
   const out: Pending[] = [];
   for (const r of prRows.slice(0, cap)) {
@@ -1323,5 +1614,6 @@ async function readPullRequestTimeline(
     },
     events: await finish(out, actor.userId),
     truncated: prRows.length > cap || ciRows.length > cap,
+    windowLimited: true,
   };
 }

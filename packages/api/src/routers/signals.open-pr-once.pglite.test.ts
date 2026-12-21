@@ -134,6 +134,7 @@ import {
   playbookRuns,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const USER = "user-1";
 const PROJECT = randomUUID();
@@ -177,6 +178,9 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
+  // The needs-you clock reads the agent clock's projection (0550): its
+  // table and triggers, from the migrations, as on a pod.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
     [USER]

@@ -19,6 +19,7 @@ import {
   hunkCounts,
   hunkReviewOf,
   planHunkDecisions,
+  keptOfHunks,
   revisedDocumentData,
   type DocumentHunk,
 } from "./document-hunks-model";
@@ -257,7 +258,7 @@ describe("revisedDocumentData: the request cut down to the accepted changes", ()
       targetType: "document",
       data: { ops: [], preview: [], baseRevision: 4, rename: null },
     };
-    expect(revisedDocumentData(envelope, ops)).toEqual({
+    expect(revisedDocumentData(envelope, ops, 3)).toEqual({
       data: {
         ops,
         preview: [
@@ -266,17 +267,27 @@ describe("revisedDocumentData: the request cut down to the accepted changes", ()
         baseRevision: 4,
         rename: null,
       },
+      hunkReview: { kept: 1, of: 3 },
     });
   });
 
   it("a flat payload sends only what changes", () => {
     expect(
-      revisedDocumentData({ ops: [], preview: [], baseRevision: 4 }, ops)
+      revisedDocumentData({ ops: [], preview: [], baseRevision: 4 }, ops, 3)
     ).toEqual({
       ops,
       preview: [
         { sectionId: null, title: null, before: "A one.", after: "A uno." },
       ],
+      hunkReview: { kept: 1, of: 3 },
     });
+  });
+
+  it("keptOfHunks reads what the revision recorded; whole or absent is null", () => {
+    const sent = revisedDocumentData({ data: { ops: [] } }, ops, 3);
+    expect(keptOfHunks(sent)).toEqual({ kept: 1, of: 3 });
+    expect(keptOfHunks({ ops: [] })).toBeNull();
+    expect(keptOfHunks({ hunkReview: { kept: 3, of: 3 } })).toBeNull();
+    expect(keptOfHunks(null)).toBeNull();
   });
 });

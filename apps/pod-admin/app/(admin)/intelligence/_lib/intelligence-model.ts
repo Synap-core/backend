@@ -152,6 +152,8 @@ export interface ProviderLike {
   hasApiKey: boolean;
   priority: number;
   models: ReadonlyArray<{ id: string }>;
+  /** Speech-to-text model (backend #2062); null: the AI service's default. */
+  transcriptionModel?: string | null;
 }
 
 export interface ProviderRowView {
@@ -223,6 +225,20 @@ export function withModels<M extends { id: string }>(
 ): Array<M | { id: string }> {
   const add = modelsToAdd(declared, ids).map((id) => ({ id }));
   return [...declared, ...add];
+}
+
+/**
+ * What an edit of the provider's transcription model sends: only a change.
+ * Blank stands for "the AI service's default for this provider id"
+ * (`push-providers-to-is.ts` omits a blank model), so clearing a stored
+ * model sends "" and an untouched field sends nothing.
+ */
+export function transcriptionPatch(
+  stored: string | null | undefined,
+  typed: string
+): { transcriptionModel?: string } {
+  const next = typed.trim();
+  return next === (stored?.trim() ?? "") ? {} : { transcriptionModel: next };
 }
 
 /** `aiProviders.selectable`, the fields a picker reads. */

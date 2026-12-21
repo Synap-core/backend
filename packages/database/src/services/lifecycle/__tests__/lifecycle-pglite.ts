@@ -58,6 +58,8 @@ export async function makeLifecyclePglite() {
     schema.entityFacets,
     schema.lifecycleTransitionOutbox,
     schema.proposals,
+    // A proposal's review owes its fact here (`transitionProposal`, E-β2).
+    schema.eventOutbox,
   ]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }

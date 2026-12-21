@@ -29,6 +29,13 @@ import {
 } from "@synap-core/types/vocabulary";
 import {
   dataKindsDrawn,
+  engineAttentionOf,
+  engineRiverCreatedKinds,
+  engineRiverFoldCopies,
+  engineRiverMembers,
+  engineRiverModel,
+  parseEngineRiverPick,
+  type EngineRiverPick,
   type DataKindsAnswer,
   type EngineMapAnswer,
   type EngineMapNode,
@@ -81,7 +88,8 @@ export function selectionFits(
     : selection.type === "event" ||
         selection.type === "playbook" ||
         selection.type === "automation" ||
-        selection.type === "tool";
+        selection.type === "tool" ||
+        selection.type === "river";
 }
 
 /** A kind's name, as the map says it (the vocabulary's plural, else its slug in words). */
@@ -266,6 +274,51 @@ export function engineDetail(
   };
 }
 
+// ── Engine: a box or a band of the river (frame contract 42) ───────────────
+
+/** Automations a river pick lists before "Show all". */
+export const RIVER_ROWS_CAP = 8;
+
+/**
+ * A box or a band of the Engine's river (founder, 17 Dec 2026, direction C;
+ * automations only, 18 Dec 2026): the automations it holds, copies of one
+ * read as one line (the in-error first, then the busiest), and how many need
+ * a look. Read from the same answer and the same model the frame draws
+ * (`engineRiverModel`).
+ */
+export interface RiverDetail {
+  type: "river";
+  pick: EngineRiverPick;
+  /** Automations in it (copies counted one by one). */
+  total: number;
+  rows: Array<{ lead: EngineMapNode; copies: number }>;
+  errors: number;
+  warnings: number;
+  /** The kinds its automations create, read from every one of them (copies too), as the frame reads them. */
+  created: string[];
+}
+
+/** A river pick of the `engine.map` answer, or null when its id names none. */
+export function riverDetail(
+  answer: EngineMapAnswer,
+  id: string
+): RiverDetail | null {
+  const pick = parseEngineRiverPick(id);
+  if (!pick) return null;
+  const model = engineRiverModel(answer);
+  const members = engineRiverMembers(model, pick);
+  if (members.length === 0) return null;
+  return {
+    type: "river",
+    pick,
+    total: members.length,
+    rows: engineRiverFoldCopies(members),
+    errors: members.filter((n) => engineAttentionOf(n) === "error").length,
+    warnings: members.filter((n) => engineAttentionOf(n) === "warning").length,
+    created: engineRiverCreatedKinds(members),
+  };
+}
+
 /** A daily schedule's time ("05:00"), from its cron; null for any other. */
 export function dailyTimeOf(schedule: string | null): string | null {
   if (!schedule) return null;
@@ -430,7 +483,7 @@ export type NodeDetailState =
   | { state: "failed" }
   /** The answer holds no such node (another section's, or no longer read). */
   | { state: "missing" }
-  | { state: "ready"; detail: KindDetail | EngineDetail };
+  | { state: "ready"; detail: KindDetail | EngineDetail | RiverDetail };
 
 /**
  * The map's answer as the panel reads it: `absent` when the pod has no map
@@ -481,7 +534,9 @@ export function panelStateOf(input: {
   const detail =
     answer.section === "data"
       ? kindDetail(answer.answer, selection.id)
-      : engineDetail(answer.answer, selection.id);
+      : selection.type === "river"
+        ? riverDetail(answer.answer, selection.id)
+        : engineDetail(answer.answer, selection.id);
   return {
     mode: "selected",
     selection,

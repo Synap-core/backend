@@ -98,6 +98,7 @@ import {
   playbooks,
   type db as DatabaseHandle,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import { createFocusSession } from "../create-session.js";
 import { registerFocusSessionExecutors } from "../../../routers/proposals/executors/focus-session.js";
@@ -202,6 +203,7 @@ describe("session dedup — one open session per goal + scope", () => {
   beforeAll(async () => {
     for (const t of [
       lifecycleTransitionOutbox,
+      eventOutbox,
       focusSessions,
       proposals,
       links,

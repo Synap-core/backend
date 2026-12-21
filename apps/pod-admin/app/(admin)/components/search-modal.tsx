@@ -349,7 +349,8 @@ export function usePodSearch({
   // they authored (`scope-conditions.ts`), which is every proposal they may
   // already review. `null` would have meant pod-wide only.
   const proposalsQuery = trpc.proposals.list.useQuery(
-    { status: "all", limit: 100 },
+    // A result is a title and a status, never a body.
+    { status: "all", limit: 100, detail: "summary" },
     { enabled: can("proposal"), staleTime: 15_000 }
   );
 

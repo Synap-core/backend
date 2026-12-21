@@ -66,7 +66,7 @@ function build(
       ...(n.date ? { date: n.date } : {}),
     },
   }));
-  // Records drawn out of the first WineSafe note (people), referenced by it.
+  // Records drawn out of the first WineSafe note (people), derived from it.
   for (let k = 0; k < people; k++) {
     operations.push({
       op: "create_entity",
@@ -76,9 +76,9 @@ function build(
     });
     operations.push({
       op: "create_relation",
-      type: "references",
-      sourceRef: "src1",
-      targetRef: `e${k}`,
+      type: "derived_from",
+      sourceRef: `e${k}`,
+      targetRef: "src1",
     });
   }
   const corpusMap = buildCorpusMap(
@@ -576,5 +576,164 @@ describe("planVaultStructure: an import's lists show its own records (finding 27
     expect(folderOp?.stableKey).toBe(
       vaultViewKey("folder", `Z_Ressources@${SOURCE}`)
     );
+  });
+});
+
+describe("planVaultStructure: a file titled like a project joins it", () => {
+  const OUTSIDE: Note = { path: ["Other"], title: "  WINESAFE " };
+  const projectRef = (plan: ReturnType<typeof planVaultStructure>) =>
+    plan.structure.projects.find((p) => p.name === "WineSafe")!.ref;
+
+  it("joins by title, wherever it sits (case, accents and spacing folded)", () => {
+    const plan = planVaultStructure(build([...VAULT, OUTSIDE]));
+    const outsideRef = `src${VAULT.length}`;
+    const op = plan.operations.find(
+      (o) => o.op === "create_entity" && o.ref === outsideRef
+    );
+    expect(op).toMatchObject({ projectRef: projectRef(plan) });
+    const wine = plan.structure.projects.find((p) => p.name === "WineSafe")!;
+    expect(wine.notes).toBe(5);
+  });
+
+  it("matches nothing fuzzier than that", () => {
+    const plan = planVaultStructure(
+      build([...VAULT, { path: ["Other"], title: "Wine Safe" }])
+    );
+    const op = plan.operations.find(
+      (o) => o.op === "create_entity" && o.ref === `src${VAULT.length}`
+    );
+    expect(op).not.toHaveProperty("projectRef");
+  });
+
+  it("keeps both records and links the same-title file to the hub note", () => {
+    const plan = planVaultStructure(build([...VAULT, OUTSIDE]));
+    const outsideRef = `src${VAULT.length}`;
+    const creates = plan.operations.filter(
+      (o) => o.op === "create_entity" && /winesafe/i.test(o.title ?? "")
+    );
+    expect(creates).toHaveLength(2);
+    expect(plan.operations).toContainEqual({
+      op: "create_relation",
+      type: "references",
+      sourceRef: outsideRef,
+      targetRef: "src0",
+    });
+  });
+
+  it("links nothing when the hub note has another title", () => {
+    const plan = planVaultStructure(
+      build([...VAULT, { path: ["Other"], title: "Empire" }])
+    );
+    const outsideRef = `src${VAULT.length}`;
+    const empire = plan.structure.projects.find((p) => p.name === "Empire")!;
+    expect(
+      plan.operations.find(
+        (o) => o.op === "create_entity" && o.ref === outsideRef
+      )
+    ).toMatchObject({ projectRef: empire.ref });
+    expect(
+      plan.operations.some(
+        (o) => o.op === "create_relation" && o.sourceRef === outsideRef
+      )
+    ).toBe(false);
+  });
+});
+
+describe("planVaultStructure: which views start ticked", () => {
+  it("project and kind lists start ticked; folder and calendar lists unticked", () => {
+    const plan = planVaultStructure(build(VAULT, {}, 5));
+    const ticked = (basis: string) =>
+      plan.structure.views
+        .filter((v) => v.basis === basis)
+        .map((v) => v.tickedByDefault);
+    expect(ticked("project").sort()).toEqual([false, true]); // Empire is unconfirmed
+    expect(ticked("kind")).toEqual([true, true]);
+    expect(ticked("folder")).toEqual([false]);
+    expect(ticked("calendar")).toEqual([false]);
+    for (const v of plan.structure.views.filter(
+      (x) => x.basis === "folder" || x.basis === "calendar"
+    ))
+      expect(plan.dispositions[v.ref]).toMatchObject({
+        status: "reject",
+        reasonCode: "not_confirmed",
+      });
+  });
+});
+
+describe("planVaultStructure: a view the space already holds is not twinned", () => {
+  const hand = (
+    over: Partial<NonNullable<VaultStructureInput["existingViews"]>[number]>
+  ) => ({
+    id: "v1",
+    name: "Mine",
+    viewType: "table",
+    scopeProfileSlugs: ["note"],
+    filters: [],
+    ...over,
+  });
+  const folderView = (plan: ReturnType<typeof planVaultStructure>) =>
+    plan.structure.views.find((v) => v.basis === "folder")!;
+
+  it("a hand-made view with the same name apart from its number is a twin", () => {
+    const plan = planVaultStructure(
+      build(VAULT, { existingViews: [hand({ name: "1. Z_Ressources" })] })
+    );
+    const v = folderView(plan);
+    expect(v.tickedByDefault).toBe(false);
+    expect(plan.dispositions[v.ref]).toMatchObject({
+      reasonCode: "not_confirmed",
+      reason: expect.stringContaining("1. Z_Ressources"),
+    });
+  });
+
+  it("a hand-made view on the same folder, under any name, is a twin", () => {
+    const plan = planVaultStructure(
+      build(VAULT, {
+        existingViews: [
+          hand({
+            filters: [
+              {
+                field: "properties.folder",
+                operator: "starts_with",
+                value: "Archive/Z_Ressources",
+              },
+            ],
+          }),
+        ],
+      })
+    );
+    expect(plan.dispositions[folderView(plan).ref]?.reason).toContain("Mine");
+  });
+
+  it("a kind list is a twin of an unfiltered view of the same kind, and starts unticked", () => {
+    const plan = planVaultStructure(
+      build(VAULT, { existingViews: [hand({ name: "All notes" })] })
+    );
+    const kind = plan.structure.views.find((v) => v.basis === "kind")!;
+    expect(kind.tickedByDefault).toBe(false);
+    expect(plan.dispositions[kind.ref]?.reason).toContain("All notes");
+  });
+
+  it("a view of other kinds or other filters is not a twin", () => {
+    const plan = planVaultStructure(
+      build(
+        VAULT,
+        {
+          existingViews: [
+            hand({ name: "Z_Ressources", scopeProfileSlugs: ["task"] }),
+            hand({
+              name: "Open",
+              filters: [
+                { field: "properties.status", operator: "equals", value: "x" },
+              ],
+            }),
+          ],
+        },
+        5
+      )
+    );
+    const kinds = plan.structure.views.filter((v) => v.basis === "kind");
+    expect(kinds.every((v) => v.tickedByDefault)).toBe(true);
+    expect(plan.dispositions[folderView(plan).ref]?.reason).toBeUndefined();
   });
 });
