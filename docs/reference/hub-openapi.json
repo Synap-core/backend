@@ -7281,6 +7281,95 @@
         },
         "required": ["statuses"]
       },
+      "ConnectorSources": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "store": {
+                  "type": "string",
+                  "enum": [
+                    "connection",
+                    "webhook_subscription",
+                    "tool_webhook",
+                    "source_config"
+                  ]
+                },
+                "provider": { "type": "string" },
+                "name": { "type": "string" },
+                "binding": { "type": ["string", "null"] },
+                "workspaceId": { "type": ["string", "null"] },
+                "ownerUserId": { "type": ["string", "null"] },
+                "intakes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": { "type": "string" },
+                      "mode": {
+                        "type": "string",
+                        "enum": ["pull", "push", "feed"]
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "live",
+                          "needs_you",
+                          "paused",
+                          "failing",
+                          "needs_moving"
+                        ]
+                      },
+                      "lastArrivalAt": { "type": ["string", "null"] }
+                    },
+                    "required": ["type", "mode", "state", "lastArrivalAt"]
+                  }
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "live",
+                    "needs_you",
+                    "paused",
+                    "failing",
+                    "needs_moving"
+                  ]
+                },
+                "href": { "type": ["string", "null"] }
+              },
+              "required": [
+                "id",
+                "store",
+                "provider",
+                "name",
+                "binding",
+                "workspaceId",
+                "ownerUserId",
+                "intakes",
+                "state",
+                "href"
+              ]
+            }
+          },
+          "unavailable": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "connection",
+                "webhook_subscription",
+                "tool_webhook",
+                "source_config"
+              ]
+            }
+          }
+        },
+        "required": ["sources", "unavailable"]
+      },
       "ConnectorConnectResult": {
         "type": "object",
         "properties": {
@@ -45970,6 +46059,84 @@
           },
           "500": {
             "description": "Failed to read sync status",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connectors/sources": {
+      "get": {
+        "tags": ["Connectors"],
+        "summary": "One list of the caller's sources (connections × intakes)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "enum": ["mine", "everyone"] },
+            "required": false,
+            "name": "whose",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "workspaceId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sources and the stores that could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ConnectorSources" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request — the wrapped door refused the input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to list sources",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
