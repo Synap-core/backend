@@ -53402,6 +53402,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | undefined;
 					entities?: {
 						entityId: string;
+						metadata?: Record<string, string> | undefined;
 						relation: string;
 					}[] | undefined;
 					metadata?: Record<string, string> | undefined;
