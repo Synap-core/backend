@@ -79,6 +79,22 @@ export const BoardPlacementOptionsSchema = z.object({
   h: z.number().finite().positive().max(100_000).optional(),
   /** A frame or artboard on the board to place INTO (a shape id from a read). */
   frameId: z.string().min(1).optional(),
+  /**
+   * A conversation's frame, made when the board has none: the frame
+   * `shape:conv-<key>` (title in its name, `meta.channelId` = key). The shapes
+   * go inside it; when it exists already it is reused and its
+   * `meta.lastActiveAt` is touched. `frameId` wins when both are given.
+   */
+  frame: z
+    .object({
+      key: z
+        .string()
+        .min(1)
+        .max(100)
+        .regex(/^[A-Za-z0-9_-]+$/, "Use letters, digits, - and _ only."),
+      title: z.string().max(200).optional(),
+    })
+    .optional(),
   layout: z.enum(BOARD_LAYOUTS).optional(),
 });
 export type BoardPlacementOptions = z.infer<typeof BoardPlacementOptionsSchema>;

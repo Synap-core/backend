@@ -5,11 +5,13 @@ import {
   PLACED_SHAPE_ID_PREFIX,
   PlaceOnBoardRequestSchema,
   boardPlacementContext,
+  boardFrameShapeId,
   boardRoomId,
   boardStoreMapName,
   buildPlacementRecords,
   indexAbove,
   isValidIndexKey,
+  planBoardApply,
   placedShapeId,
   shapeRemovalIds,
   type BoardRecord,
@@ -453,5 +455,127 @@ describe("PlaceOnBoardRequestSchema", () => {
       PlaceOnBoardRequestSchema.safeParse({ ...base, options: {} }).success
     ).toBe(true);
     expect(PlaceOnBoardRequestSchema.safeParse(base).success).toBe(true);
+  });
+});
+
+describe("options.frame: a conversation frame made by the place door", () => {
+  const ENTITY_ID = "7b1f0a8e-1d54-4c11-8f43-5f2d9d3a3b11";
+  const ctxOf = (recs: Record<string, unknown>) => boardPlacementContext(recs);
+  const place = (recs: Record<string, unknown>, at = AT) =>
+    buildPlacementRecords({
+      resources: [
+        { kind: "entity", entityId: "e-1", title: "A" },
+        { kind: "entity", entityId: "e-2", title: "B" },
+      ],
+      options: {
+        frame: { key: "chan-1", title: "Plan the launch" },
+        layout: "flow",
+      },
+      placementKey: "conv",
+      context: ctxOf(recs),
+      placedBy: PLACED_BY,
+      placedAt: at,
+      pending: true,
+    });
+
+  it("makes the frame when the board has none, and puts the shapes inside it", () => {
+    const built = place(board(shape("shape:a", { props: { w: 100, h: 50 } })));
+    const frame = built.records.find((r) => r.id === "shape:conv-chan-1");
+    expect(boardFrameShapeId("chan-1")).toBe("shape:conv-chan-1");
+    expect(frame).toMatchObject({
+      type: "frame",
+      parentId: "page:p1",
+      props: { name: "Plan the launch" },
+      meta: { channelId: "chan-1", lastActiveAt: AT, pending: true },
+    });
+    expectTldrawShapeEnvelope(frame!);
+    const kids = built.records.filter((r) => r.parentId === frame!.id);
+    expect(kids).toHaveLength(2);
+    // Relative to the frame: 24 from its corner, the second one 272 to the right.
+    expect([kids[0].x, kids[0].y]).toEqual([24, 24]);
+    expect([kids[1].x, kids[1].y]).toEqual([24 + 240 + 32, 24]);
+    // The frame holds both, with padding.
+    expect(frame!.props).toMatchObject({ w: 24 + 240 + 32 + 240 + 24, h: 24 + 160 + 24 });
+    expect(built.shapeIds).toEqual(kids.map((k) => k.id));
+    expect(built.touch).toEqual([]);
+    for (const k of kids) expectTldrawShapeEnvelope(k);
+  });
+
+  it("reuses a frame the board holds and moves its lastActiveAt, making nothing twice", () => {
+    const first = place(board());
+    const recs = board(...first.records.filter((r) => r.typeName === "shape"));
+    const again = place(recs, "2026-11-13T13:00:00.000Z");
+    expect(again.records.some((r) => r.id === "shape:conv-chan-1")).toBe(false);
+    expect(again.touch).toEqual([
+      {
+        shapeId: "shape:conv-chan-1",
+        meta: { lastActiveAt: "2026-11-13T13:00:00.000Z" },
+      },
+    ]);
+    // Same ids as the first call: a retry replaces, never duplicates.
+    expect(again.shapeIds).toEqual(first.shapeIds);
+    const plan = planBoardApply(recs, {
+      create: again.records,
+      patch: again.touch,
+    });
+    expect(plan.skipped).toEqual([]);
+    const frame = plan.put.find((r) => r.id === "shape:conv-chan-1");
+    expect(frame?.meta).toMatchObject({
+      channelId: "chan-1",
+      lastActiveAt: "2026-11-13T13:00:00.000Z",
+    });
+    const kids = plan.put.filter((r) => r.parentId === "shape:conv-chan-1");
+    expect(kids).toHaveLength(2);
+  });
+
+  it("touches a frame the person's client drew first, and places into it", () => {
+    const drawn = shape("shape:conv-chan-1", {
+      type: "frame",
+      x: 500,
+      y: 500,
+      props: { w: 800, h: 600, name: "x" },
+      meta: { channelId: "chan-1", lastActiveAt: "old" },
+    });
+    const built = place(board(drawn));
+    expect(built.records.every((r) => r.parentId === drawn.id)).toBe(true);
+    expect(built.touch).toHaveLength(1);
+    const plan = planBoardApply(board(drawn), {
+      create: built.records,
+      patch: built.touch,
+    });
+    // The person's frame is kept as it is (not reset) and only its meta moves.
+    expect(plan.skipped).toEqual([]);
+    expect(plan.put.find((r) => r.id === drawn.id)).toMatchObject({
+      x: 500,
+      props: { w: 800, h: 600, name: "x" },
+      meta: { channelId: "chan-1", lastActiveAt: AT },
+    });
+  });
+
+  it("lets frameId win when both are given, and refuses a missing frameId", () => {
+    expect(() =>
+      buildPlacementRecords({
+        resources: [{ kind: "entity", entityId: "e-1" }],
+        options: { frameId: "shape:nope", frame: { key: "k" } },
+        placementKey: "k",
+        context: ctxOf(board()),
+        placedBy: PLACED_BY,
+        placedAt: AT,
+        pending: true,
+      })
+    ).toThrow(/frame_not_found|names no shape/);
+  });
+
+  it("accepts the option in the request and refuses a key that is not an id", () => {
+    const ok = PlaceOnBoardRequestSchema.safeParse({
+      resources: [{ kind: "entity", entityId: ENTITY_ID }],
+      options: { frame: { key: "chan-1", title: "T" } },
+    });
+    expect(ok.success).toBe(true);
+    const bad = PlaceOnBoardRequestSchema.safeParse({
+      resources: [{ kind: "entity", entityId: ENTITY_ID }],
+      options: { frame: { key: "a b/c" } },
+    });
+    expect(bad.success).toBe(false);
   });
 });
