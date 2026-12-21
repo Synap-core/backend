@@ -368,13 +368,12 @@ describe.skipIf(!dbAvailable)("agentRuns.summary — SQL aggregate", () => {
       days: 7,
       now,
     });
-    // in: today 00:00 and the -6 day 00:00; out: the two 1 ms earlier
-    expect(seven.total.runCount).toBe(2);
-    expect(seven.days.map((d) => d.runCount).filter((n) => n > 0)).toEqual([
-      1, 1,
-    ]);
+    // in: the -6 day 00:00, yesterday 23:59:59.999 (1 ms before today's
+    // midnight is still inside a 7-day window) and today 00:00;
+    // out: only the 1 ms before the -6 day's midnight
+    expect(seven.total.runCount).toBe(3);
+    expect(seven.days.map((d) => d.runCount)).toEqual([1, 0, 0, 0, 0, 1, 1]);
     expect(seven.days[0]?.day).toBe("2026-08-12");
-    expect(seven.days[0]?.runCount).toBe(1);
-    expect(seven.days[6]?.runCount).toBe(1);
+    expect(seven.days[5]?.day).toBe("2026-08-17");
   });
 });
