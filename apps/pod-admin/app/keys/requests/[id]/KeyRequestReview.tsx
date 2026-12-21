@@ -45,6 +45,7 @@ import {
 } from "../../../(admin)/keys/_lib/key-sections";
 import { keyRequestOutcome } from "../../../(admin)/keys/_lib/key-form-model";
 import { personError } from "../../../_lib/person-error";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 export function KeyRequestReview({
   requestId,
@@ -195,25 +196,22 @@ export function KeyRequestReview({
     return (
       <ReceiverShell podHost={podHost} identity={identity} width="md">
         <CardBody className="gap-2 px-7 py-6">
-          <h1 className="font-heading text-[18px] font-medium">
-            {missing ? "No such request" : "Couldn't load this request"}
-          </h1>
-          <p className="text-[13px] text-foreground/70">
-            {missing
-              ? "It may be another person's, or the link is wrong. Run the command again to get a new link."
-              : personError(request.error)}
-          </p>
-          {!missing ? (
-            <div>
-              <Button
-                size="sm"
-                variant="flat"
-                onPress={() => void request.refetch()}
-              >
-                Retry
-              </Button>
-            </div>
-          ) : null}
+          {missing ? (
+            <>
+              <h1 className="font-heading text-[18px] font-medium">
+                No such request
+              </h1>
+              <p className="text-[13px] text-foreground/70">
+                It may be another person&apos;s, or the link is wrong. Run the
+                command again to get a new link.
+              </p>
+            </>
+          ) : (
+            <ResourceRowError
+              message={personError(request.error, "Couldn't load this request")}
+              onRetry={() => void request.refetch()}
+            />
+          )}
         </CardBody>
       </ReceiverShell>
     );

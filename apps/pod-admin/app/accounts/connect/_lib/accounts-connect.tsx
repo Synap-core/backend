@@ -262,7 +262,6 @@ function InstallReview({ proposalId }: { proposalId: string }) {
     return (
       <RequestUnreadable
         failure={failure}
-        retrying={query.isFetching}
         onRetry={() => void query.refetch()}
       />
     );

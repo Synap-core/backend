@@ -43,7 +43,6 @@ export const en = {
   "failed.noReturn":
     "This connection has no address to return to, so nothing was created. Ask your administrator.",
   "failed.reference": "Reference: {id}",
-  "failed.retry": "Try again",
   "failed.trace": "See the details",
   "copy.title": "Copy this key now",
   "copy.hint": "It is shown only once.",
@@ -94,7 +93,6 @@ export const fr: Catalog<typeof en> = {
   "failed.noReturn":
     "Cette connexion n’a pas d’adresse de retour : rien n’a été créé. Demandez à votre administrateur.",
   "failed.reference": "Référence : {id}",
-  "failed.retry": "Réessayer",
   "failed.trace": "Voir le détail",
   "copy.title": "Copiez cette clé maintenant",
   "copy.hint": "Elle ne s’affiche qu’une fois.",

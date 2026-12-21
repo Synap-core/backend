@@ -492,7 +492,7 @@ describe("a pending update: the entity, its change on it", () => {
     });
     const html = render();
     expect(html).toContain("data-layer-unread");
-    expect(presses.has("Try again")).toBe(true);
+    expect(presses.has("Retry")).toBe(true);
     expect(html).not.toContain("boom");
     expect(text(html)).toContain("WEBSITE-NEW");
   });

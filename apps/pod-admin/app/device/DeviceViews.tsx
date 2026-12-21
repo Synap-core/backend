@@ -75,6 +75,8 @@ import {
   type DeviceAgentChoice,
   type DeviceRequest,
 } from "./device-model";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
 
 const PAD = "px-5 sm:px-7";
 
@@ -414,16 +416,7 @@ export function PendingView(p: PendingViewProps) {
         </p>
 
         {p.error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-lg bg-danger/10 px-3.5 py-3 text-small text-foreground ring-1 ring-inset ring-danger/30"
-          >
-            <AlertTriangle
-              aria-hidden
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger"
-            />
-            <span>{p.error}</span>
-          </div>
+          <ResourceRowError message={p.error} />
         )}
 
         {p.firstWay ? <div data-device-first-way="">{p.firstWay}</div> : null}
@@ -910,15 +903,10 @@ export function FailedView({
   const t = deviceT();
   return (
     <CardBody className={`${PAD} py-7`}>
-      <div
-        role="alert"
-        className="flex items-center justify-between gap-3 rounded-lg bg-danger/10 px-3.5 py-3 text-small ring-1 ring-inset ring-danger/30"
-      >
-        <span className="text-foreground">{t("failed.read", { message })}</span>
-        <Button size="sm" variant="flat" onPress={onRetry}>
-          {t("failed.retry")}
-        </Button>
-      </div>
+      <ResourceRowError
+        message={t("failed.read", { message: personError({ message }) })}
+        onRetry={onRetry}
+      />
     </CardBody>
   );
 }

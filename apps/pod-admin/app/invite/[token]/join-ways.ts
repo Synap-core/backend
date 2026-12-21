@@ -27,6 +27,7 @@ import {
   type PasskeyPlacement,
 } from "../../../lib/passkey";
 import { presenceT } from "../../_lib/presence/copy";
+import { personError } from "../../_lib/person-error";
 
 export type JoinOutcome =
   /** The account exists and the invite is accepted. */
@@ -67,7 +68,7 @@ function refusedBy(flow: KratosFlow): JoinOutcome {
 function unexpected(result: SubmitFlowResult): JoinOutcome {
   if (result.kind === "flow") return refusedBy(result.flow);
   if (result.kind === "error") {
-    return { kind: "refused", message: result.error.message || JOIN_FAILED };
+    return { kind: "refused", message: personError(result.error, JOIN_FAILED) };
   }
   return { kind: "refused", message: JOIN_FAILED };
 }
@@ -135,7 +136,7 @@ export async function joinWithPasskey(
     }
     return {
       kind: "refused",
-      message: err instanceof Error && err.message ? err.message : JOIN_FAILED,
+      message: personError(err, JOIN_FAILED),
     };
   }
 

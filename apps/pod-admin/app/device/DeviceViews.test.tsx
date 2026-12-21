@@ -435,10 +435,10 @@ describe("terminal answers", () => {
 
   it("a FAILED read is an error with Retry — never calm empty copy", () => {
     const html = renderToStaticMarkup(
-      <FailedView message="Pod returned 502." onRetry={noop} />
+      <FailedView message="The pod did not answer." onRetry={noop} />
     );
     expect(html).toContain('role="alert"');
-    expect(text(html)).toContain("Pod returned 502.");
+    expect(text(html)).toContain("The pod did not answer.");
     expect(text(html)).toContain("Retry");
   });
 

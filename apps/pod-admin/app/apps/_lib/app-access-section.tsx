@@ -39,6 +39,7 @@ import { consentT } from "../../oauth/consent/copy";
 import { readableError } from "../../../lib/format";
 import { isReadPermission } from "@synap-core/types/grants";
 import type { PodAppInfo } from "./pod-app-view";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /**
  * Two accesses give the same, as the server stores them: under All spaces
@@ -206,23 +207,10 @@ export function AppAccessSection({
         {t("page.heading")}
       </h2>
       {offerQ.isError ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-danger/10 px-3.5 py-3 ring-1 ring-inset ring-danger/30"
-        >
-          <span className="text-sm text-foreground">
-            {t("page.offerFailed")}
-          </span>
-          <Button
-            size="sm"
-            variant="flat"
-            className="min-h-10"
-            isLoading={offerQ.isFetching}
-            onPress={() => void offerQ.refetch()}
-          >
-            {t("act.tryAgain")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("page.offerFailed")}
+          onRetry={() => void offerQ.refetch()}
+        />
       ) : null}
       {data?.reconsent ? (
         <div
