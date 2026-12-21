@@ -322,8 +322,11 @@ publish_big() { # <id> <bytes|none> — a release whose third-party image weighs
   mkdir -p "$TMP/rel/$1"
   manifest "$1" 3 | jq --arg r "$BIG" --arg b "$2" 'if $b == "none" then del(.imageSizes[$r]) else .imageSizes[$r] = ($b | tonumber) end' > "$TMP/rel/$1/release.json"
 }
+noprune() { # nothing left for the update's own prune to free: the free space is what the test sets
+  awk -F'|' '$1 ~ /^sha256:rel[12]-/ || $2 !~ /^(ghcr\.io\/synap-core|synap-)/' "$FAKE/images.tsv" | grep -v dangling-ours > "$FAKE/i" && mv "$FAKE/i" "$FAKE/images.tsv"
+}
 publish_big main-5555555 4000000000
-setup need1
+setup need1; noprune
 echo 8000000 > "$FAKE/free_kb"; echo 0 > "$FAKE/cache"   # 7.8 GB free
 SYNAP_RELEASE_VERIFY=off run_synap update --release main-5555555; rc=$?
 n="$(need_of)"
@@ -331,14 +334,14 @@ n="$(need_of)"
   && grep -q "${BIG%%@*} [0-9]* MB (manifest size)" "$S/out" && ! grep -q "^pull " "$FAKE/log" \
   && ok "need: an uncached 4 GB image makes the update need ~10.5 GB (4 GB x2.5 + margin), refused BEFORE the pull; the error names what it is for" \
   || { bad "need1: rc=$rc need=$n"; show; }
-setup need2
+setup need2; noprune
 echo "sha256:bigcached|${BIG%%@*}|<none>|${BIG#*@}|4000000000|0" >> "$FAKE/images.tsv"
 echo 8000000 > "$FAKE/free_kb"; echo 0 > "$FAKE/cache"
 SYNAP_RELEASE_VERIFY=off run_synap update --release main-5555555; rc=$?
 [ "$(jq -r .reason "$DEPLOY/state/last-update.json")" = "image pull failed" ] && ! grep -q "MB free on" "$S/out" \
   && ok "need: the same image already present (by digest) costs 0 — the disk check passes on the floor" || { bad "need2: rc=$rc"; show; }
 publish_big main-6666666 none
-setup need3
+setup need3; noprune
 echo 5000000 > "$FAKE/free_kb"; echo 0 > "$FAKE/cache"
 SYNAP_RELEASE_VERIFY=off run_synap update --release main-6666666; rc=$?
 n="$(need_of)"
