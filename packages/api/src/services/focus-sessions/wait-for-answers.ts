@@ -425,8 +425,9 @@ export async function waitForSessionChanges(
       }
       return page;
     },
-    // Only an event the wake rule rings on ends the wait: an unverified
-    // (asserted) fact is news the next page shows, never a doorbell.
+    // Any event ends the wait, as before (`wake` is a verdict for clients, not
+    // a filter: a read post or an own answer ends it too) EXCEPT an unverified
+    // (asserted) fact: news the next page shows, never a doorbell.
     (page) => page.events.some((e) => e.wake !== false),
     async (page) => {
       const answers = page.events.flatMap((e) =>
@@ -584,8 +585,9 @@ export async function waitForConversationChanges(
       }
       return page;
     },
-    // Only an event the wake rule rings on ends the wait: an unverified
-    // (asserted) fact is news the next page shows, never a doorbell.
+    // Any event ends the wait, as before (`wake` is a verdict for clients, not
+    // a filter: a read post or an own answer ends it too) EXCEPT an unverified
+    // (asserted) fact: news the next page shows, never a doorbell.
     (page) => page.events.some((e) => e.wake !== false),
     async () => {},
     []
