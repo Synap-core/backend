@@ -275,6 +275,12 @@ describe("runs feed window", () => {
       [E40]: "E40",
       [P50]: "P50",
     };
+    const flat = await listRuns({
+      userId: USER,
+      flowType: "capability",
+      limit: 10,
+    });
+    expect(flat.map((r) => label[r.id] ?? r.id)).toEqual(["DIAG"]);
     const walk = async (since?: Date) => {
       const seen: string[] = [];
       let cursor: string | undefined;
