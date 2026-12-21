@@ -111,6 +111,7 @@ import {
 } from "@synap-core/types/focus-sessions";
 import {
   holdWokenBy,
+  holdDevMovesRef,
   parseHoldDevRef,
   parseHoldMovesRef,
   parseHoldWaitRef,
@@ -603,14 +604,15 @@ export async function unverifiedFactSettlesHold(
   const moves = holdDevFactOf(fact.type, fact.data);
   const ref = moves ? parseHoldDevRef(moves) : null;
   if (!moves || !ref || ref.kind === "ai") return false;
-  const i = moves.indexOf(":");
+  // The subject a hold awaits is the ref's kind and the rest of its one
+  // spelling: no second reading of the ref by hand.
   const held = (
     await listHolds(
       db,
       {
         awaiting: {
-          subjectType: moves.slice(0, i),
-          subjectId: moves.slice(i + 1),
+          subjectType: ref.kind,
+          subjectId: holdDevMovesRef(ref).slice(ref.kind.length + 1),
         },
       },
       now

@@ -71,11 +71,22 @@ const SWEEP_SEND_BASE: PgBoss.SendOptions = {
 };
 
 /**
+ * The window of one fact's job (a bare singletonKey dedups nothing on a
+ * standard pg-boss queue). The sweep is idempotent (a settled slot is
+ * skipped), so a repeat after the window costs one read.
+ */
+export const DEV_LOOP_FACT_DEDUP_SECONDS = 3600;
+
+/**
  * The options of one fact's job: one queued job per fact (`singletonKey`), so
  * a fact delivered twice at once is swept (or asked about) once.
  */
 export function sweepSendOptions(eventId: string): PgBoss.SendOptions {
-  return { ...SWEEP_SEND_BASE, singletonKey: `sweep:${eventId}` };
+  return {
+    ...SWEEP_SEND_BASE,
+    singletonKey: `sweep:${eventId}`,
+    singletonSeconds: DEV_LOOP_FACT_DEDUP_SECONDS,
+  };
 }
 
 type DevLoopRunner = (input: DevLoopObservationJobData) => Promise<unknown>;
