@@ -1735,6 +1735,9 @@ export class ImportOrchestrator {
       workspaceId,
       userId,
       sessionId: this.ctx.sessionId ?? null,
+      // An import files only into the projects its ops name, never into the
+      // run session's (inherited) project (`Context.projectPlacementExplicitOnly`).
+      projectPlacementExplicitOnly: true as const,
       // LINEAGE: the analyze-time proposal authorizes every row this apply
       // writes — `entities.source_proposal_id` / `relations.source_proposal_id`
       // / `events.proposal_id` name it, which is what lets revert tell this
