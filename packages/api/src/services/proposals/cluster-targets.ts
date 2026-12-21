@@ -21,6 +21,8 @@ import {
   inArray,
   or,
   playbooks,
+  propertyDefs,
+  resolvePropertyLabel,
   skills,
 } from "@synap/database";
 import { skillObjectKind, skillTitleName } from "@synap-core/types/skill-rule";
@@ -88,7 +90,13 @@ export async function readClusterTargets(
   const skillIds = idsOf("skill");
   const access = scopedDb(AccessContext.operator({ userId }));
   const workspaceIds = [
-    ...new Set(rows.map((r) => r.workspaceId).filter(isLikelyUUID)),
+    ...new Set(
+      rows
+        .map((r) => r.workspaceId)
+        .filter(
+          (id): id is string => typeof id === "string" && isLikelyUUID(id)
+        )
+    ),
   ];
 
   const propertyKeys = [...new Set(rows.flatMap(updatedPropertyKeys))].slice(
