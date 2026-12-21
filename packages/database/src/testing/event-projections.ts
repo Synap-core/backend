@@ -33,10 +33,10 @@ export const SUBJECT_ENTERED_STATUS_SQL = readFileSync(
   "utf8"
 );
 
-/** The text of 0558: repo_state follows only snapshots a hold acts on (after 0556's back-stamp trigger). */
+/** The text of 0559: repo_state follows only snapshots a hold acts on (after 0556's back-stamp trigger). */
 export const REPO_STATE_ACTING_TRUST_SQL = readFileSync(
   new URL(
-    "../../migrations/0558_repo_state_acting_trust_only.sql",
+    "../../migrations/0559_repo_state_acting_trust_only.sql",
     import.meta.url
   ),
   "utf8"

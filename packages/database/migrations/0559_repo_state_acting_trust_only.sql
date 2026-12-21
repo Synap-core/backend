@@ -1,4 +1,4 @@
--- Migration: 0558_repo_state_acting_trust_only.sql
+-- Migration: 0559_repo_state_acting_trust_only.sql
 --
 -- `repo_state` (0548) projects the newest `dev.repo_snapshot` per repo. It
 -- must project only snapshots a hold may ACT on (connected sources, wave 1,

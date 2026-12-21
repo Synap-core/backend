@@ -25,7 +25,7 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, "../../migrations", f), "utf8");
 const M0548 = read("0548_event_projections.sql");
 const M0549 = read("0549_session_activity_on_back_stamp.sql");
-const M0558 = read("0558_repo_state_acting_trust_only.sql");
+const M0559 = read("0559_repo_state_acting_trust_only.sql");
 
 /** The playbook-run worker's back-stamp (`backStampEventSession`), verbatim. */
 const BACK_STAMP = `UPDATE events SET session_id = $1 WHERE id = $2 AND session_id IS NULL`;
@@ -116,7 +116,7 @@ beforeAll(async () => {
   ).length;
   await pg.exec(M0549);
 
-  // Before 0558: a keyed snapshot, then a newer one from a source with only a
+  // Before 0559: a keyed snapshot, then a newer one from a source with only a
   // shared secret. The pointer moved to the unverified one.
   const recent = (ms: number) => new Date(Date.now() - ms);
   await repo.append(trustedSnapshot("Synap-core/Unv", recent(2_000), "keyed"));
@@ -126,10 +126,10 @@ beforeAll(async () => {
   await repo.append(
     trustedSnapshot("Synap-core/Gone", recent(1_000), "asserted")
   );
-  await pg.exec(M0558);
+  await pg.exec(M0559);
 });
 
-describe("0558: repo_state follows only snapshots a hold acts on", () => {
+describe("0559: repo_state follows only snapshots a hold acts on", () => {
   it("repairs a pointer that stood on an unverified snapshot: back to the newest acting one, or gone", async () => {
     const rows = await q<{ trust: string | null }>(
       `SELECT e.data->>'trust' AS trust FROM repo_state rs
@@ -327,9 +327,9 @@ describe("0548: the event projections", () => {
     ];
     const was = await snap();
     await pg.exec(M0548);
-    // 0548's backfill re-adds the asserted snapshots; 0558's repair (which
+    // 0548's backfill re-adds the asserted snapshots; 0559's repair (which
     // runs after it in a real upgrade) removes them again.
-    await pg.exec(M0558);
+    await pg.exec(M0559);
     expect(await snap()).toEqual(was);
   });
 });
