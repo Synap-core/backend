@@ -97,6 +97,7 @@ import {
   type PullRequestRef,
 } from "@synap-core/types";
 import type { ActivityActor } from "@synap-core/types/activity";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   readSessionPost,
   SESSION_POST_META_KEY,
@@ -121,7 +122,6 @@ import {
 } from "../activity/decision-events.js";
 import { readEvents, type EventsSource } from "@synap/database/read-events";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
-import { subjectFactsSince } from "../../dev-readers/pr-fact-anchor.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
@@ -1508,6 +1508,12 @@ async function readSessionTimeline(
   };
 }
 
+/**
+ * How far back a subject with no known first fact is read: a year. The result
+ * states it (`windowLimited`).
+ */
+const TIMELINE_UNANCHORED_LOOKBACK_MS = 365 * DAY_MS;
+
 async function readPullRequestTimeline(
   ref: PullRequestRef,
   actor: TimelineReader
@@ -1518,14 +1524,9 @@ async function readPullRequestTimeline(
     roster: false,
     lens: actor.lens,
   });
-  // The window opens where the subject's first fact can be, from the dev-loop
-  // anchor (a stated limit says so: `windowLimited`); the CI half opens
-  // earlier still (`ciSince`).
-  const {
-    since: prSince,
-    ciSince,
-    windowLimited,
-  } = await subjectFactsSince(ref);
+  // Bounded to the lookback: older history is cut, and the result says so
+  // (`windowLimited`): an empty page is then not "no such subject".
+  const since = new Date(Date.now() - TIMELINE_UNANCHORED_LOOKBACK_MS);
   const repoIsOf = (ev: EventsSource) =>
     drizzleSql`lower(${ev.c.data}->>'repo') = ${ref.repo.toLowerCase()}`;
   const selectOf = (ev: EventsSource) => ({
@@ -1535,7 +1536,7 @@ async function readPullRequestTimeline(
     data: ev.c.data,
   });
   const prRows = await readEvents(
-    { types: Object.keys(PR_FACT_KIND), since: prSince },
+    { types: Object.keys(PR_FACT_KIND), since },
     (ev) =>
       db
         .select(selectOf(ev))
@@ -1559,7 +1560,7 @@ async function readPullRequestTimeline(
     );
   });
   const ciRows = await readEvents(
-    { types: [DEV_LOOP_EVENT_TYPES.ciFinished], since: ciSince },
+    { types: [DEV_LOOP_EVENT_TYPES.ciFinished], since },
     (ev) =>
       db
         .select(selectOf(ev))
@@ -1613,6 +1614,6 @@ async function readPullRequestTimeline(
     },
     events: await finish(out, actor.userId),
     truncated: prRows.length > cap || ciRows.length > cap,
-    ...(windowLimited ? { windowLimited: true } : {}),
+    windowLimited: true,
   };
 }

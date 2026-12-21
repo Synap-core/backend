@@ -670,7 +670,7 @@ describe("readTimeline on PGlite", () => {
   });
 });
 
-describe("a pull request's window opens where its first fact can be", () => {
+describe("a pull request's timeline reads a 365-day window", () => {
   const prFact = (number: number, daysAgo: number, title: string) =>
     devFact(USER, "dev.pr_opened", -((daysAgo * DAY_MS) / 60_000), {
       repo: BE,
@@ -679,15 +679,6 @@ describe("a pull request's window opens where its first fact can be", () => {
       sha: "a".repeat(40),
       title,
     });
-  const claimKey = (number: number, daysAgo: number, type = "dev.pr_merged") =>
-    q(
-      `insert into observation_keys (key, event_id, claimed_at) values ($1, $2, $3)`,
-      [
-        `${type}:${BE.toLowerCase()}#${number}`,
-        randomUUID(),
-        new Date(NOW - daysAgo * DAY_MS),
-      ]
-    );
   const read = (number: number) =>
     readTimeline(
       { kind: "pull_request", ref: { repo: BE, number } },
@@ -697,17 +688,7 @@ describe("a pull request's window opens where its first fact can be", () => {
       windowLimited?: boolean;
     } | null>;
 
-  it("a PR with an observation key 200 days old gets its full history, anchored by the key", async () => {
-    await claimKey(50, 200);
-    // 205 days: older than any 90-day fallback, inside the key's lead (7 days).
-    await prFact(50, 205, "opened before its key");
-    await prFact(50, 215, "before the lead");
-    const t = await read(50);
-    expect(t!.events.map((e) => e.kind)).toEqual(["pr_opened"]);
-    expect(t).not.toHaveProperty("windowLimited");
-  });
-
-  it("a PR no key names reads a 365-day window and says so", async () => {
+  it("a fact 300 days old is read, one 400 days old is not, and the cut is stated", async () => {
     await prFact(51, 300, "inside the year");
     await prFact(51, 400, "past the year");
     const t = await read(51);
@@ -715,8 +696,7 @@ describe("a pull request's window opens where its first fact can be", () => {
     expect(t!.windowLimited).toBe(true);
   });
 
-  it("the CI half opens FOLLOW_UP_LEAD_MS earlier than the PR half", async () => {
-    await claimKey(52, 200, "dev.pr_opened"); // the untimed (legacy) key anchors too
+  it("the CI half reads the same window", async () => {
     const ci = (daysAgo: number, workflow: string) =>
       devFact(USER, "ci.finished", -((daysAgo * DAY_MS) / 60_000), {
         repo: BE,
@@ -725,12 +705,11 @@ describe("a pull request's window opens where its first fact can be", () => {
         status: "success",
         workflow,
       });
-    // The PR half opens at 207 days; the CI half at 207 + 7.
-    await prFact(52, 210, "before the PR window");
-    await ci(210, "in the CI lead");
-    await ci(220, "before the CI lead");
+    await ci(300, "inside the year");
+    await ci(400, "past the year");
     const t = await read(52);
     expect(t!.events.map((e) => e.kind)).toEqual(["checks_finished"]);
+    expect(t!.windowLimited).toBe(true);
   });
 });
 
