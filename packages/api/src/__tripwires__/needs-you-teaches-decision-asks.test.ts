@@ -39,7 +39,7 @@ describe("tripwire: needs_you teaches where a proposed decision asks", () => {
   it("create_entity says a proposed decision is the person's, asked only with real alternatives", () => {
     const text = description("synap_create_entity");
     expect(text).toContain(
-      "`decisionStatus:'proposed'` is the person's to accept or reject, on the decision itself"
+      "is born `proposed`: the person's to accept or reject, on the decision itself"
     );
     expect(text).toContain("With real alternatives it ASKS them to choose");
     expect(text).not.toContain("ASKS the person automatically");

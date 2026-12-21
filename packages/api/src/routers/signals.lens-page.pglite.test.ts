@@ -37,7 +37,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client) };
+  return {
+    ...actual,
+    // The kind door of the derived decision rows reads `profiles` through the
+    // query builder (`profileSlugRows`).
+    db: drizzle(client, { schema: { profiles: actual.profiles as never } }),
+  };
 });
 
 // The access-request halves (pod admins): pinned by their own PGlite suite
@@ -117,6 +122,9 @@ import {
   podMembers,
   projectMembers,
   proposals,
+  entities,
+  profiles,
+  entityFacets,
   proposalSnoozes,
   projects,
   events,
@@ -287,6 +295,11 @@ beforeAll(async () => {
     podMembers,
     projectMembers,
     proposals,
+    // An agent's proposed decisions (derived needs-you rows, read
+    // through the kind door: `proposed-decisions.ts`).
+    entities,
+    profiles,
+    entityFacets,
     // "Later" (0381): the needs-you rule reads the reader's own snoozes.
     proposalSnoozes,
     projects,

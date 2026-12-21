@@ -29,11 +29,13 @@ import {
   isNull,
   isNotNull,
   or,
+  profileSlugScopeCondition,
 } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { rowsOf } from "../../utils/execute-rows.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import {
   DECISION_PROFILE_SLUG,
   isOpenDecisionAsk,
@@ -47,6 +49,17 @@ import {
 export async function listProposedDecisionsPerson(args: {
   userId: string;
 }): Promise<AccessRequestHalf<LandedNeedSignalInput>> {
+  // THE kind door (`profileSlugScopeCondition`, `decision-timeout.ts`'s
+  // reading): a decision is its kind or a role worn, never `entities.type`.
+  // Scope `workspaceId: null` (the owner floor, no space lens, no membership
+  // read): these are the person's own rows, and `decision` is a kind, so its
+  // role branch is the rare case. A role-worn decision in a space is not
+  // read here (stated, not hidden).
+  const isDecision = await profileSlugScopeCondition(
+    db,
+    DECISION_PROFILE_SLUG,
+    await resolveFacetVisibilityScope(args.userId, null)
+  );
   const rows = await db
     .select({
       id: entities.id,
@@ -58,7 +71,7 @@ export async function listProposedDecisionsPerson(args: {
       and(
         eq(entities.userId, args.userId),
         grantReadPredicate(entities),
-        eq(entities.type, DECISION_PROFILE_SLUG),
+        isDecision,
         drizzleSql`coalesce(${entities.status}, ${entities.properties} ->> 'decisionStatus') = 'proposed'`,
         isNull(entities.deletedAt),
         // An agent wrote it (`decisionHasAgentAuthor`): a person's own
