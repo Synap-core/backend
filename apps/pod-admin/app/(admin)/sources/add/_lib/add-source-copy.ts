@@ -30,14 +30,6 @@ export const en = {
   "webhook.rowWhy": "It posts to a web address Synap gives you.",
   "group.other": "Other services",
 
-  // What comes in (the closed intake list).
-  "intake.event": "Events",
-  "intake.contact": "Contacts",
-  "intake.mail": "Mail",
-  "intake.message": "Messages",
-  "intake.booking": "Bookings",
-  "intake.transcript": "Transcripts",
-
   // Step 2, a service.
   "connect.title": "Connect {service}",
 
@@ -53,6 +45,9 @@ export const en = {
   "webhook.noSpaces": "You have no space to receive it in yet.",
   "webhook.create": "Create the source",
   "webhook.failed": "The source wasn’t created. Try again.",
+  "webhook.failed.forbidden": "Only a pod admin can create a source.",
+  "webhook.failed.conflict":
+    "This space already has a source with that name. Choose another name.",
 
   // The minted address, shown once.
   "minted.title": "{name} is ready: copy the secret now",
@@ -61,6 +56,8 @@ export const en = {
   "minted.url": "Address to post to",
   "minted.secret": "Secret",
   "minted.copy": "Copy",
+  "minted.copied": "Copied",
+  "minted.copyFailed": "Couldn’t copy. Select the text and copy it by hand.",
   "minted.how":
     "Send JSON (content type application/json). Sign the raw body with HMAC-SHA256 and this secret, as sha256=<hex> in X-Hub-Signature-256 (GitHub does this) or X-Synap-Signature. The event name rides in X-GitHub-Event or X-Synap-Event.",
 
@@ -93,13 +90,6 @@ export const fr: Catalog<typeof en> = {
   "webhook.rowWhy": "Il envoie vers une adresse web que Synap vous donne.",
   "group.other": "Autres services",
 
-  "intake.event": "Événements",
-  "intake.contact": "Contacts",
-  "intake.mail": "Mails",
-  "intake.message": "Messages",
-  "intake.booking": "Réservations",
-  "intake.transcript": "Transcriptions",
-
   "connect.title": "Connecter {service}",
 
   "webhook.title": "Tout service qui envoie des webhooks",
@@ -113,6 +103,9 @@ export const fr: Catalog<typeof en> = {
   "webhook.noSpaces": "Vous n’avez pas encore d’espace où la recevoir.",
   "webhook.create": "Créer la source",
   "webhook.failed": "La source n’a pas été créée. Réessayez.",
+  "webhook.failed.forbidden": "Seul un admin du pod peut créer une source.",
+  "webhook.failed.conflict":
+    "Cet espace a déjà une source de ce nom. Choisissez un autre nom.",
 
   "minted.title": "{name} est prête : copiez le secret maintenant",
   "minted.once":
@@ -120,6 +113,9 @@ export const fr: Catalog<typeof en> = {
   "minted.url": "Adresse où envoyer",
   "minted.secret": "Secret",
   "minted.copy": "Copier",
+  "minted.copied": "Copié",
+  "minted.copyFailed":
+    "Copie impossible. Sélectionnez le texte et copiez-le à la main.",
   "minted.how":
     "Envoyez du JSON (content type application/json). Signez le corps brut avec HMAC-SHA256 et ce secret, sous la forme sha256=<hex> dans X-Hub-Signature-256 (GitHub le fait) ou X-Synap-Signature. Le nom de l’événement voyage dans X-GitHub-Event ou X-Synap-Event.",
 

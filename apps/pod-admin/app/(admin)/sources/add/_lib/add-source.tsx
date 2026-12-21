@@ -2,6 +2,8 @@
 
 /**
  * "Add a source": a step flow, one question per screen (page grammar, Island).
+ * The step lives in the address (`?step=&service=`), so Back works and a
+ * reload lands where the person was.
  *
  *   1. What do you want to bring in? (a service, or any webhook sender)
  *   2. Connect it: the one connect widget (`ProviderConnectSection`), or, for
@@ -10,17 +12,26 @@
  *
  * The sign-in opens in another tab and this page waits (the widget's own
  * return path: `onChange` runs when the account reads connected), so the
- * flow moves on by itself. Reads: `connectors.providers`, `workspaces.list`;
- * write: `integrations.adminCreateInboundSource` (pod admin only).
+ * flow moves on by itself; a reload during the wait re-opens step 2, which
+ * moves on as soon as the account reads connected. Reads:
+ * `connectors.providers`, `workspaces.list`; write:
+ * `integrations.adminCreateInboundSource` (pod admin only).
  */
 
 import { Button, Input, Select, SelectItem } from "@heroui/react";
 import { Plus, Webhook } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { INTAKE_TYPES } from "@synap-core/types/capability-intents";
+import { resolveServiceName } from "@synap-core/types/service-marks";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
-import { useT } from "../../../../../lib/i18n/locale-provider";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
+import { readableError } from "../../../../../lib/format";
 import { PageShell } from "../../../components/page-header";
 import { useConsoleRole } from "../../../components/side-nav-role";
 import { ServiceMark } from "../../../../_lib/object/service-mark";
@@ -31,9 +42,14 @@ import {
 } from "../../../../_lib/connect/provider-connect";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
 import {
+  createRefusalOf,
   doneHref,
+  flowHref,
   groupServices,
+  onlySpace,
   OTHER_GROUP,
+  pickTarget,
+  readFlow,
   serviceEntries,
   showWebhookRow,
   webhookFormReady,
@@ -41,65 +57,42 @@ import {
   type ServiceRowInput,
 } from "./add-source-model";
 
-const INTAKE_KEYS = [
-  "event",
-  "contact",
-  "mail",
-  "message",
-  "booking",
-  "transcript",
-] as const;
 /** Rows drawn before "Show all N" (the list is bounded). */
 const ROW_CAP = 8;
 const TOTAL_STEPS = 3;
 
-type Flow =
-  | { step: "pick" }
-  | { step: "service"; service: ServiceEntry }
-  | { step: "webhook" }
-  | { step: "minted"; name: string; url: string; secret: string }
-  | { step: "intakes"; service: ServiceEntry };
+interface Minted {
+  id: string;
+  name: string;
+  url: string;
+  secret: string;
+}
 
 export function AddSource() {
-  const [flow, setFlow] = useState<Flow>({ step: "pick" });
+  const params = useSearchParams();
+  const flow = readFlow(params);
+  // The secret is held here, never in the address.
+  const [minted, setMinted] = useState<Minted | null>(null);
+  const router = useRouter();
+  const step = minted ? "minted" : flow.step;
   return (
     <PageShell width="personal">
       <div
-        data-add-source={flow.step}
+        data-add-source={step}
         className="mx-auto flex max-w-xl flex-col gap-5"
       >
-        {flow.step === "pick" && (
-          <PickStep
-            onService={(service) =>
-              setFlow(
-                service.state === "connected"
-                  ? { step: "intakes", service }
-                  : { step: "service", service }
-              )
-            }
-            onWebhook={() => setFlow({ step: "webhook" })}
-          />
+        {step === "pick" && <PickStep />}
+        {step === "service" && flow.service && (
+          <ConnectStep service={flow.service} />
         )}
-        {flow.step === "service" && (
-          <ConnectStep
-            service={flow.service}
-            onBack={() => setFlow({ step: "pick" })}
-            onConnected={() =>
-              setFlow({
-                step: "intakes",
-                service: { ...flow.service, state: "connected" },
-              })
-            }
-          />
-        )}
-        {flow.step === "webhook" && (
+        {step === "webhook" && (
           <WebhookStep
-            onBack={() => setFlow({ step: "pick" })}
-            onMinted={(m) => setFlow({ step: "minted", ...m })}
+            onMinted={setMinted}
+            onBack={() => router.push(flowHref({ step: "pick" }))}
           />
         )}
-        {flow.step === "minted" && <MintedStep minted={flow} />}
-        {flow.step === "intakes" && <IntakesStep service={flow.service} />}
+        {step === "minted" && minted && <MintedStep minted={minted} />}
+        {step === "done" && flow.service && <DoneStep service={flow.service} />}
       </div>
     </PageShell>
   );
@@ -119,12 +112,35 @@ function StepHead({ n, title }: { n: number; title: string }) {
   );
 }
 
-function intakeNameMap(
-  t: (key: `intake.${(typeof INTAKE_KEYS)[number]}`) => string
-) {
-  return Object.fromEntries(
-    INTAKE_KEYS.map((k) => [k, t(`intake.${k}`)])
-  ) as Record<string, string>;
+/**
+ * What comes in, in the words the rest of the product uses for the same kind
+ * (the vocabulary door: an unknown key humanizes, never prints raw).
+ */
+function useIntakeNames(): Record<string, string> {
+  const locale = useConsoleLocale();
+  return useMemo(
+    () =>
+      Object.fromEntries(
+        INTAKE_TYPES.map((i) => [i.key, resolveObjectNounPlural(i.key, locale)])
+      ),
+    [locale]
+  );
+}
+
+/** The services this pod can connect (`connectors.providers`), one read. */
+function useServices() {
+  const q = trpc.connectors.providers.useQuery(undefined, {
+    retry: false,
+    staleTime: 30_000,
+  });
+  useEffect(() => {
+    if (q.error) redirectToLoginIfUnauthorized(q.error);
+  }, [q.error]);
+  const entries = useMemo(
+    () => serviceEntries((q.data?.providers ?? []) as ServiceRowInput[]),
+    [q.data]
+  );
+  return { q, entries };
 }
 
 function IntakeChips({
@@ -142,7 +158,7 @@ function IntakeChips({
           key={k}
           className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] text-foreground/75"
         >
-          {names[k] ?? k}
+          {names[k] ?? resolveObjectNounPlural(k)}
         </span>
       ))}
     </span>
@@ -151,34 +167,18 @@ function IntakeChips({
 
 // ─── Step 1 ─────────────────────────────────────────────────────────
 
-function PickStep({
-  onService,
-  onWebhook,
-}: {
-  onService: (s: ServiceEntry) => void;
-  onWebhook: () => void;
-}) {
+function PickStep() {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
   const isAdmin = useConsoleRole() === "admin";
-  const providers = trpc.connectors.providers.useQuery(undefined, {
-    retry: false,
-    staleTime: 30_000,
-  });
-  useEffect(() => {
-    if (providers.error) redirectToLoginIfUnauthorized(providers.error);
-  }, [providers.error]);
+  const { q: providers, entries } = useServices();
   const [query, setQuery] = useState("");
   const [all, setAll] = useState(false);
-  const names = useMemo(() => intakeNameMap(t), [t]);
+  const names = useIntakeNames();
 
   const answer = providers.data;
   const failed = providers.isError || answer?.nangoStatus === "error";
   const noBroker = !failed && answer?.configured === false;
-  const entries = useMemo(
-    () => serviceEntries((answer?.providers ?? []) as ServiceRowInput[]),
-    [answer]
-  );
   const groups = useMemo(
     () => groupServices(entries, query, names),
     [entries, query, names]
@@ -195,9 +195,9 @@ function PickStep({
   let left = capped ? ROW_CAP : Infinity;
   const shown = groups
     .map((g) => {
-      const entries = g.entries.slice(0, Math.max(left, 0));
-      left -= entries.length;
-      return { ...g, entries };
+      const rows = g.entries.slice(0, Math.max(left, 0));
+      left -= rows.length;
+      return { ...g, entries: rows };
     })
     .filter((g) => g.entries.length > 0);
 
@@ -250,7 +250,7 @@ function PickStep({
                   type="button"
                   data-add-service={e.id}
                   className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-foreground/[0.03]"
-                  onClick={() => onService(e)}
+                  onClick={() => router.push(pickTarget(e).href)}
                 >
                   <ServiceMark service={e.id} size={22} decorative />
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -294,7 +294,7 @@ function PickStep({
           type="button"
           data-add-webhook=""
           className="flex w-full items-center gap-3 border-t border-foreground/[0.06] py-3 text-left hover:bg-foreground/[0.03]"
-          onClick={onWebhook}
+          onClick={() => router.push(flowHref({ step: "webhook" }))}
         >
           <Webhook
             className="h-5 w-5 shrink-0 text-foreground/70"
@@ -326,26 +326,25 @@ function PickStep({
 
 // ─── Step 2: a service ──────────────────────────────────────────────
 
-function ConnectStep({
-  service,
-  onBack,
-  onConnected,
-}: {
-  service: ServiceEntry;
-  onBack: () => void;
-  onConnected: () => void;
-}) {
+function ConnectStep({ service }: { service: string }) {
   const t = useT(ADD_SOURCE_CATALOGS);
+  const router = useRouter();
   const isAdmin = useConsoleRole() === "admin";
-  const connect = useProviderConnect(service.id, { onChange: onConnected });
-  // A connect that is already done when the step opens moves on too.
+  const { entries } = useServices();
+  const name =
+    entries.find((e) => e.id === service)?.name ?? resolveServiceName(service);
+  // Replace, not push: Back from the next step must not land on a step that
+  // moves on again by itself.
+  const next = () => router.replace(flowHref({ step: "done", service }));
+  const connect = useProviderConnect(service, { onChange: next });
   const connected = connect?.view.kind === "connected";
   useEffect(() => {
-    if (connected) onConnected();
+    if (connected) next();
+    // `next` only reads the router and the service id.
   }, [connected]);
   return (
     <>
-      <StepHead n={2} title={t("connect.title", { service: service.name })} />
+      <StepHead n={2} title={t("connect.title", { service: name })} />
       {connect && (
         <ProviderConnectSection
           connect={connect}
@@ -356,7 +355,12 @@ function ConnectStep({
         />
       )}
       <div>
-        <Button size="sm" variant="light" radius="md" onPress={onBack}>
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          onPress={() => router.push(flowHref({ step: "pick" }))}
+        >
           {t("back")}
         </Button>
       </div>
@@ -371,22 +375,38 @@ function WebhookStep({
   onMinted,
 }: {
   onBack: () => void;
-  onMinted: (m: { name: string; url: string; secret: string }) => void;
+  onMinted: (m: Minted) => void;
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
+  const utils = trpc.useUtils();
   const spaces = trpc.workspaces.list.useQuery(undefined, { retry: false });
   const [name, setName] = useState("");
   const [workspaceId, setWorkspaceId] = useState("");
+  const list = useMemo(() => spaces.data ?? [], [spaces.data]);
+  const only = onlySpace(list);
+  useEffect(() => {
+    if (only && !workspaceId) setWorkspaceId(only);
+  }, [only, workspaceId]);
   const create = trpc.integrations.adminCreateInboundSource.useMutation({
-    onSuccess: (res) =>
+    onSuccess: (res, input) => {
+      // The space's webhook list (its own card) reads the same rows.
+      void utils.integrations.adminListInboundSources.invalidate({
+        workspaceId: input.workspaceId,
+      });
       onMinted({
+        id: res.source.id,
         name: res.source.name,
         url: res.source.inboundUrl ?? res.source.inboundPath,
         secret: res.secret,
-      }),
+      });
+    },
     onError: (err) => void redirectToLoginIfUnauthorized(err),
   });
-  const list = spaces.data ?? [];
+  const refusal = create.error
+    ? createRefusalOf(create.error.data?.code)
+    : null;
+  const detail =
+    refusal === "other" ? readableError(create.error?.message) : undefined;
   return (
     <>
       <StepHead n={2} title={t("webhook.title")} />
@@ -436,10 +456,17 @@ function WebhookStep({
           ))}
         </Select>
       )}
-      {create.isError && (
-        <p className="text-[12.5px] text-status-down" role="alert">
-          {t("webhook.failed")}
-        </p>
+      {refusal && (
+        <div className="flex flex-col gap-0.5" role="alert">
+          <p className="text-[12.5px] text-status-down">
+            {refusal === "forbidden"
+              ? t("webhook.failed.forbidden")
+              : refusal === "conflict"
+                ? t("webhook.failed.conflict")
+                : t("webhook.failed")}
+          </p>
+          {detail && <p className="text-[12px] text-foreground/65">{detail}</p>}
+        </div>
       )}
       <div className="flex items-center gap-2">
         <Button
@@ -461,58 +488,87 @@ function WebhookStep({
   );
 }
 
-function Minted({
+function MintedValue({
+  id,
   label,
   value,
   copy,
+  onResult,
 }: {
+  id: string;
   label: string;
   value: string;
   copy: string;
+  onResult: (ok: boolean) => void;
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-[12px] text-foreground/65">{label}</p>
+      <p id={id} className="text-[12px] text-foreground/65">
+        {label}
+      </p>
       <div className="flex items-center gap-2">
-        <code className="min-w-0 flex-1 break-all rounded-md bg-foreground/[0.05] px-2 py-1.5 font-mono text-[12px]">
+        <code
+          role="group"
+          aria-labelledby={id}
+          className="min-w-0 flex-1 break-all rounded-md bg-foreground/[0.05] px-2 py-1.5 font-mono text-[12px]"
+        >
           {value}
         </code>
-        <CopyButton text={value} label={copy} ariaLabel={`${copy}: ${label}`} />
+        <CopyButton
+          text={value}
+          label={copy}
+          copiedLabel={copy}
+          ariaLabel={`${copy}: ${label}`}
+          onResult={onResult}
+        />
       </div>
     </div>
   );
 }
 
-function MintedStep({
-  minted,
-}: {
-  minted: { name: string; url: string; secret: string };
-}) {
+function MintedStep({ minted }: { minted: Minted }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
+  const [copied, setCopied] = useState<boolean | null>(null);
   return (
     <>
       <StepHead n={3} title={t("minted.title", { name: minted.name })} />
-      <p className="text-[13px] text-foreground" role="status">
-        {t("minted.once")}
-      </p>
-      <Minted
+      <p className="text-[13px] text-foreground">{t("minted.once")}</p>
+      <MintedValue
+        id="minted-url"
         label={t("minted.url")}
         value={minted.url}
         copy={t("minted.copy")}
+        onResult={setCopied}
       />
-      <Minted
+      <MintedValue
+        id="minted-secret"
         label={t("minted.secret")}
         value={minted.secret}
         copy={t("minted.copy")}
+        onResult={setCopied}
       />
+      {/* Mounted before anything is said, so a screen reader hears it. */}
+      <p
+        role="status"
+        aria-live="polite"
+        className="min-h-4 text-[12px] text-foreground/70"
+      >
+        {copied === null
+          ? ""
+          : copied
+            ? t("minted.copied")
+            : t("minted.copyFailed")}
+      </p>
       <p className="text-[12px] text-foreground/65">{t("minted.how")}</p>
       <div>
         <Button
           color="primary"
           radius="md"
           className="min-h-11"
-          onPress={() => router.push(doneHref({ kind: "webhook" }))}
+          onPress={() =>
+            router.push(doneHref({ kind: "webhook", sourceId: minted.id }))
+          }
         >
           {t("done.button")}
         </Button>
@@ -523,27 +579,35 @@ function MintedStep({
 
 // ─── Step 3 ─────────────────────────────────────────────────────────
 
-function IntakesStep({ service }: { service: ServiceEntry }) {
+function DoneStep({ service }: { service: string }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const router = useRouter();
-  const connect = useProviderConnect(service.id);
-  const names = useMemo(() => intakeNameMap(t), [t]);
+  const { q, entries } = useServices();
+  const connect = useProviderConnect(service);
+  const names = useIntakeNames();
+  const entry: ServiceEntry | undefined = entries.find((e) => e.id === service);
   const connectionId =
-    connect?.disconnect.connectionId ?? service.connectionId ?? null;
+    connect?.disconnect.connectionId ?? entry?.connectionId ?? null;
   const href = doneHref({ kind: "service", connectionId });
   // What comes in is known only when the service declares it; with nothing
   // declared this step has nothing to say, so the flow lands on the page.
-  const declared = service.intakes.length > 0;
+  const read = Boolean(entry) && !q.isLoading;
+  const declared = (entry?.intakes.length ?? 0) > 0;
   useEffect(() => {
-    if (!declared && connectionId) router.replace(href);
-  }, [declared, connectionId, href, router]);
+    if (read && !declared && connectionId) router.replace(href);
+  }, [read, declared, connectionId, href, router]);
   return (
     <>
-      <StepHead n={3} title={t("done.title", { service: service.name })} />
-      {declared && (
+      <StepHead
+        n={3}
+        title={t("done.title", {
+          service: entry?.name ?? resolveServiceName(service),
+        })}
+      />
+      {declared && entry && (
         <div className="flex flex-col gap-2">
           <p className="text-[13px] text-foreground/70">{t("done.line")}</p>
-          <IntakeChips intakes={service.intakes} names={names} />
+          <IntakeChips intakes={entry.intakes} names={names} />
         </div>
       )}
       <div>

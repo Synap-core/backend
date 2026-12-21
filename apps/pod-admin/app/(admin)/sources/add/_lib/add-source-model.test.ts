@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  createRefusalOf,
   doneHref,
+  flowHref,
+  onlySpace,
+  pickTarget,
+  readFlow,
   groupServices,
   intakesOf,
   OTHER_GROUP,
@@ -110,11 +115,74 @@ describe("done and the webhook form", () => {
       "/sources/a%20b"
     );
     expect(doneHref({ kind: "service", connectionId: null })).toBe("/sources");
-    expect(doneHref({ kind: "webhook" })).toBe("/sources");
+    expect(doneHref({ kind: "webhook", sourceId: null })).toBe("/sources");
   });
   it("needs a name and a space", () => {
     expect(webhookFormReady("  ", "w")).toBe(false);
     expect(webhookFormReady("GitHub", "")).toBe(false);
     expect(webhookFormReady("GitHub", "w")).toBe(true);
+  });
+});
+
+describe("the flow in the address", () => {
+  const q = (s: string) => new URLSearchParams(s);
+  it("reads the step and its service", () => {
+    expect(readFlow(q("step=service&service=google"))).toEqual({
+      step: "service",
+      service: "google",
+    });
+    expect(readFlow(q("step=webhook"))).toEqual({
+      step: "webhook",
+      service: null,
+    });
+  });
+  it("falls back to step 1 on a missing service or an unknown step", () => {
+    expect(readFlow(q("step=service"))).toEqual({
+      step: "pick",
+      service: null,
+    });
+    expect(readFlow(q("step=done"))).toEqual({ step: "pick", service: null });
+    expect(readFlow(q("step=bogus&service=x"))).toEqual({
+      step: "pick",
+      service: null,
+    });
+    expect(readFlow(q(""))).toEqual({ step: "pick", service: null });
+  });
+  it("writes what it reads", () => {
+    expect(flowHref({ step: "pick" })).toBe("/sources/add");
+    expect(flowHref({ step: "service", service: "google" })).toBe(
+      "/sources/add?step=service&service=google"
+    );
+    expect(
+      readFlow(q(flowHref({ step: "done", service: "a" }).split("?")[1]!))
+    ).toEqual({
+      step: "done",
+      service: "a",
+    });
+  });
+  it("a connected service opens its connection, never a fake step", () => {
+    expect(
+      pickTarget({ id: "g", state: "connected", connectionId: "c 1" })
+    ).toEqual({ kind: "open", href: "/sources/c%201" });
+    expect(
+      pickTarget({ id: "g", state: "available", connectionId: null }).kind
+    ).toBe("connect");
+  });
+});
+
+describe("a webhook's landing and refusals", () => {
+  it("lands on the new source's page", () => {
+    expect(doneHref({ kind: "webhook", sourceId: "s-1" })).toBe("/sources/s-1");
+  });
+  it("names the refusal by code", () => {
+    expect(createRefusalOf("FORBIDDEN")).toBe("forbidden");
+    expect(createRefusalOf("CONFLICT")).toBe("conflict");
+    expect(createRefusalOf("INTERNAL_SERVER_ERROR")).toBe("other");
+    expect(createRefusalOf(undefined)).toBe("other");
+  });
+  it("pre-picks only a single space", () => {
+    expect(onlySpace([{ id: "a" }])).toBe("a");
+    expect(onlySpace([{ id: "a" }, { id: "b" }])).toBeNull();
+    expect(onlySpace([])).toBeNull();
   });
 });
