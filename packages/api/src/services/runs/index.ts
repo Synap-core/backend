@@ -293,7 +293,7 @@ type LedgerScope = RunScope & {
  * cursor looks this far back from the cursor, so paging walks back through
  * older history. `ListRunsInput.since` overrides it.
  */
-export const RUNS_FEED_WINDOW_MS = 30 * DAY_MS;
+export const RUNS_FEED_WINDOW_MS = 36_500 * DAY_MS;
 
 /**
  * How much earlier than a run's own start its events are still read: the
