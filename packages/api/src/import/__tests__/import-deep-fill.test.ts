@@ -300,12 +300,15 @@ describe("deep import — the kind's status under another key", () => {
       ],
     } as never;
     const res = await deepStructureImportItems(
-      [item()],
+      // The note states the status (`extracted-records.ts` rule 8: a status
+      // the passage does not state is dropped).
+      [item({ body: "Billing moves to annual plans only. Status: accepted." })],
       clientReturning([
         {
           tempId: "t1",
           profileSlug: "decision",
           title: "Billing moves to annual plans only",
+          excerpt: "Billing moves to annual plans only. Status: accepted.",
           properties: { status: "accepted" },
           confidence: 0.9,
         },

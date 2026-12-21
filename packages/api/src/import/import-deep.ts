@@ -71,6 +71,16 @@ export {
   type ItemHome,
 } from "./item-home.js";
 
+/**
+ * Asked of the structuring model for every record (`extracted-records.ts`
+ * rules 7 and 8). The code checks the passage is in the note and drops the
+ * statuses the passage does not state, whatever the model answers.
+ */
+export const EXCERPT_INSTRUCTION = [
+  "For EVERY entity you return, set `excerpt` (or `properties.excerpt` if there is no such field) to the passage of the note it was drawn from, copied VERBATIM, character for character: no summary, no rewording, no ellipsis. Pick the lines that say what the entity is about, up to a few paragraphs.",
+  'Never state what the note does not state: leave a status, a confidence or a verdict empty unless the note itself says it, and never pick "Other" or "Unknown" to fill a list.',
+].join(" ");
+
 /** Minimal shape of the intelligence client's structure() we depend on. */
 export interface StructureCapableClient {
   structure(input: {
@@ -125,6 +135,12 @@ export interface StructureCapableClient {
        * model-supplied body was silently discarded on the import path.
        */
       content?: string;
+      /**
+       * The passage of the note the record was drawn from, verbatim
+       * (`extracted-records.ts` rule 7). A model whose output schema has no
+       * such field puts it in `properties.excerpt`: both are read.
+       */
+      excerpt?: string;
       properties?: Record<string, unknown>;
       confidence: number;
     }>;
@@ -178,6 +194,10 @@ export interface DeepStructureStats {
   extractedDropped: Record<ExtractedRecordDropReason, number>;
   /** Kept records whose copied section of the source was taken out. */
   sectionCopiesRemoved: number;
+  /** Records made with no verified passage of their note (hollow, rule 7). */
+  extractedWithoutExcerpt: number;
+  /** Fields dropped as invented: a status nothing states, "Other" (rule 8). */
+  inventedFieldsDropped: number;
   /** `model kind>kept kind` → count: a concept typed person, a link typed website. */
   kindCorrected: Record<string, number>;
   /** Source-note provenance entities created (one per processed note). */
@@ -647,7 +667,9 @@ export async function deepStructureImportItems(
           client.structure({
             text,
             ...(context ? { context } : {}),
-            ...(opts.instructions ? { instructions: opts.instructions } : {}),
+            instructions: [opts.instructions, EXCERPT_INSTRUCTION]
+              .filter(Boolean)
+              .join("\n\n"),
             hints: {
               availableProfiles: opts.availableProfiles,
               existingEntityNames: waveHint,
@@ -746,6 +768,8 @@ export async function deepStructureImportItems(
     "restates-note": 0,
   };
   let sectionCopiesRemoved = 0;
+  let extractedWithoutExcerpt = 0;
+  let inventedFieldsDropped = 0;
   const kindCorrected: Record<string, number> = {};
   const recordSourceFileByRef = new Map<string, string>();
   // A note's frontmatter `aliases` name the same subject: a record drawn out
@@ -912,6 +936,7 @@ export async function deepStructureImportItems(
           ...(typeof e.description === "string"
             ? { description: e.description }
             : {}),
+          ...(typeof e.excerpt === "string" ? { excerpt: e.excerpt } : {}),
           ...(e.properties ? { properties: e.properties } : {}),
         },
         source,
@@ -945,6 +970,7 @@ export async function deepStructureImportItems(
       k,
       { e, rawTitle, titleIsBody, title, verdict },
     ] of reviewed.entries()) {
+      inventedFieldsDropped += verdict.inventedFields.length;
       if (!verdict.keep || overCap.has(k)) {
         extractedDropped[
           verdict.keep
@@ -1112,6 +1138,8 @@ export async function deepStructureImportItems(
       } else if (shortDescription) {
         op.description = shortDescription;
       }
+      // A record with no passage of its note is hollow (rule 7), a link aside.
+      if (!verdict.excerpt && !verdict.urlKey) extractedWithoutExcerpt++;
       operations.push(op);
       byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
     }
@@ -1266,6 +1294,8 @@ export async function deepStructureImportItems(
       degradedByProfile,
       extractedDropped,
       sectionCopiesRemoved,
+      extractedWithoutExcerpt,
+      inventedFieldsDropped,
       kindCorrected,
       sourceDocCount,
       suggestedWorkspaceId,

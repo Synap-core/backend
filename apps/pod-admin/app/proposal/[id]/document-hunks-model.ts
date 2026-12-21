@@ -401,7 +401,9 @@ function nested(envelope: Record<string, unknown>): boolean {
  */
 export function revisedDocumentData(
   envelope: unknown,
-  ops: readonly ReplaceTextOp[]
+  ops: readonly ReplaceTextOp[],
+  /** How many changes the request had: what "Kept N of M" says after. */
+  of: number
 ): Record<string, unknown> {
   const env = (envelope ?? {}) as Record<string, unknown>;
   const edit = {
@@ -413,9 +415,32 @@ export function revisedDocumentData(
       after: op.new,
     })),
   };
+  // The decision outlives the revision: the ops now hold only what was kept,
+  // so the total is recorded at the envelope's top level (`keptOfHunks`).
+  const hunkReview = { kept: ops.length, of };
   // Nested: `data` is replaced whole by the merge, so it carries the rest of
   // the payload too. Flat: only the two fields that change.
   return nested(env)
-    ? { data: { ...(env.data as Record<string, unknown>), ...edit } }
-    : edit;
+    ? {
+        data: { ...(env.data as Record<string, unknown>), ...edit },
+        hunkReview,
+      }
+    : { ...edit, hunkReview };
+}
+
+/**
+ * "Kept 2 of 3" for a document edit approved with some changes left out, read
+ * from what `revisedDocumentData` recorded. The same `{ kept, of }` a board
+ * change's `keptOfItems` gives, so the decided line says it with the one
+ * `decided.kept` line. Null when the request applied whole.
+ */
+export function keptOfHunks(
+  data: unknown
+): { kept: number; of: number } | null {
+  const r = (data as { hunkReview?: unknown } | null)?.hunkReview as
+    { kept?: unknown; of?: unknown } | undefined;
+  if (!r || typeof r.kept !== "number" || typeof r.of !== "number") return null;
+  return Number.isInteger(r.kept) && Number.isInteger(r.of) && r.kept < r.of
+    ? { kept: r.kept, of: r.of }
+    : null;
 }

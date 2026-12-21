@@ -299,12 +299,19 @@ function entitiesCountParams(op: string, p: Params) {
 export async function readProjectEntitiesCount(
   viewerCtx: Context,
   projectId: string,
-  p: Params
+  p: Params,
+  inSpaces?: readonly string[]
 ): Promise<unknown> {
-  const { entitiesRouter } = await import("../../routers/entities.js");
-  return entitiesRouter
-    .createCaller({ ...viewerCtx, workspaceId: null } as Context)
-    .count(defined({ ...entitiesCountParams("entities.count", p), projectId }));
+  const { countEntities, entityListCountInput } =
+    await import("../../routers/entities/read.js");
+  // Parsed as the procedure's input is, so its defaults are filled in.
+  return countEntities(
+    entityListCountInput.parse(
+      defined({ ...entitiesCountParams("entities.count", p), projectId })
+    ),
+    { userId: viewerOf(viewerCtx).userId, workspaceId: null },
+    inSpaces
+  );
 }
 
 /**
@@ -339,15 +346,17 @@ function entitiesWindowParams(op: string, p: Params) {
 export async function readProjectEntitiesWindow(
   viewerCtx: Context,
   projectId: string,
-  p: Params
+  p: Params,
+  inSpaces?: readonly string[]
 ): Promise<unknown> {
-  const { entitiesRouter } = await import("../../routers/entities.js");
+  const { readEntitiesWindow } =
+    await import("../../routers/entities/window.js");
   return entitiesWindowAnswer(
-    await entitiesRouter
-      .createCaller({ ...viewerCtx, workspaceId: null } as Context)
-      .window(
-        defined({ ...entitiesWindowParams("entities.window", p), projectId })
-      )
+    await readEntitiesWindow(
+      defined({ ...entitiesWindowParams("entities.window", p), projectId }),
+      { userId: viewerOf(viewerCtx).userId },
+      inSpaces
+    )
   );
 }
 
