@@ -242,6 +242,8 @@ export const ACT_TYPE_BY_DOOR = {
   "focus_session/playbook.stage_gate": "tidy", // resumes a paused run
   "track/playbook.stage_gate": "tidy",
   "focus_session/dev.plan_approval": "create_edit",
+  // Records the fact again as a verified one: a new record, nothing deleted.
+  "observation/observation.accept": "create_edit",
   "governance/automation.health_advisory": "create_edit",
   "entity/capture.graph": "create_edit",
   "entity/import.graph": "create_edit",
