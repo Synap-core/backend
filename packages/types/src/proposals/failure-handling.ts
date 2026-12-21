@@ -249,16 +249,15 @@ export function isFailureHeldOffPerson(
 }
 
 /**
- * Is there no AI left working in this session? It ended (closed, cancelled,
- * failed: `TERMINAL_SESSION_STATUSES`, the one definition). A `stale` session
- * can resume, so it is not ended: the row would flip back and forth. A status
- * never read (`null`/`undefined`) is NOT ended: a session nobody let us see
- * keeps the hand-back, as everywhere.
+ * Is there no AI left working in this session? Ended (closed, cancelled,
+ * failed) or reaped (`stale`). A status never read (`null`/`undefined`) is NOT
+ * "ended": a session nobody let us see keeps the hand-back, as everywhere.
  */
 export function sessionHoldsNoAi(status: string | null | undefined): boolean {
   return (
     status != null &&
-    (TERMINAL_SESSION_STATUSES as readonly string[]).includes(status)
+    (status === "stale" ||
+      (TERMINAL_SESSION_STATUSES as readonly string[]).includes(status))
   );
 }
 
