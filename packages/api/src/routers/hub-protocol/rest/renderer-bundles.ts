@@ -84,7 +84,7 @@ const PreviewResponseSchema = zOpenapi
   })
   .openapi("RendererBundleLabPreviewResponse");
 
-export function registerRendererBundleRoutes(app: HubHono): void {
+export function registerRendererBundlesRoutes(app: HubHono): void {
   registerOpenApi(app, {
     method: "post",
     path: "/renderer-bundles/lab-preview",

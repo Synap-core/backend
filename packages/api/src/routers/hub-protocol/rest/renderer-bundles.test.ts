@@ -25,7 +25,7 @@ vi.mock("./_shared.js", async (importOriginal) => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 
-const { registerRendererBundleRoutes } = await import("./renderer-bundles.js");
+const { registerRendererBundlesRoutes } = await import("./renderer-bundles.js");
 import type { HubHono, HubVariables } from "./_shared.js";
 
 function buildApp(scopes: string[] = ["hub-protocol.write"]): HubHono {
@@ -35,7 +35,7 @@ function buildApp(scopes: string[] = ["hub-protocol.write"]): HubHono {
     c.set("userId" as never, "user-1" as never);
     await next();
   });
-  registerRendererBundleRoutes(app);
+  registerRendererBundlesRoutes(app);
   return app;
 }
 
