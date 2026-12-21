@@ -129,8 +129,8 @@ export function buildCards(input: {
       store: r.store,
       service: r.provider,
       name: r.name,
-      kinds,
-      state: r.state,
+      kinds: [],
+      state: "live",
       tone: TONE[r.state],
       workspaceId: r.workspaceId,
       workspaceName: r.workspaceId
