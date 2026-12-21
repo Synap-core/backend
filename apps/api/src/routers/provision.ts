@@ -63,10 +63,15 @@ import {
 import { courierStatus } from "@synap/auth";
 import {
   buildPodUpdatesStatus,
+  isUpdateChannel,
   readHostAutoUpdate,
   readLastUpdate,
 } from "../pod-updates/index.js";
-import { readPodUpdateSettingsRaw } from "./pod-updates-deps.js";
+import {
+  podUpdatesDeps,
+  readPodUpdateSettingsRaw,
+} from "./pod-updates-deps.js";
+import { applyPodUpdateSettings } from "./pod-updates.js";
 import { findAccountByIdentity, isPodAdmin } from "./account-recovery-deps.js";
 import { isDirectLoopbackCall } from "../middleware/rate-limit-classes.js";
 
@@ -585,6 +590,67 @@ provisionRouter.post("/activate-member", (c) =>
 provisionRouter.post("/admin-recovery-link", (c) =>
   retiredProvisioningEndpoint(c, "/self-service/recovery/browser")
 );
+
+/**
+ * POST /api/provision/update-settings — the Control Plane sets this pod's
+ * update CHANNEL (its dashboard's channel control).
+ *
+ * Authenticated like every CP→pod door here: a CP-signed token (approved
+ * issuer pinned from this pod's own link, aud = this pod, purpose
+ * `update-settings`, single-use) naming THIS pod's registered id. It lands in
+ * `applyPodUpdateSettings`, the same writer as the owner's
+ * `PUT /api/pod-updates/settings` — one writer, not a second copy. The host's
+ * setting file is written from it; ordering the update itself is the CP's
+ * separate pod-agent order.
+ */
+provisionRouter.post("/update-settings", async (c) => {
+  const authHeader = c.req.header("Authorization") ?? "";
+  if (!authHeader.startsWith("Bearer ")) {
+    return c.json({ error: "Missing or invalid Authorization header" }, 401);
+  }
+  const linked = await linkOrFailure(c, "update-settings");
+  if ("response" in linked) return linked.response;
+  const registeredPodId = linked.link?.podId;
+
+  const podPublicUrl = podAudience();
+  if (!podPublicUrl) {
+    logger.error("update-settings refused: PUBLIC_URL not configured");
+    return c.json({ error: "PUBLIC_URL not configured; request refused" }, 500);
+  }
+  const payload = await verifyTrustedIssuerJwt<{
+    type: string;
+    podId?: string;
+    channel?: unknown;
+  }>(authHeader.slice(7), {
+    pinnedIssuer: linked.link?.issuer ?? undefined,
+    audience: podPublicUrl,
+    expectedType: "update-settings",
+  });
+  if (!payload) return c.json({ error: "Invalid or expired token" }, 401);
+  // A pod with no registered id has no CP link to be told anything by, and a
+  // token for another pod must never set this one's channel.
+  if (!registeredPodId || payload.podId !== registeredPodId) {
+    return c.json({ error: "Token was not issued for this pod" }, 403);
+  }
+  if (!isUpdateChannel(payload.channel)) {
+    return c.json({ error: "invalid_request" }, 400);
+  }
+  let applied;
+  try {
+    applied = await applyPodUpdateSettings(podUpdatesDeps, {
+      channel: payload.channel,
+    });
+  } catch (err) {
+    logger.error({ err }, "update-settings: could not store the setting");
+    return c.json({ error: "settings_unavailable" }, 503);
+  }
+  if (!applied) return c.json({ error: "settings_unavailable" }, 503);
+  logger.info(
+    { from: applied.previous.channel, to: applied.next.channel },
+    "Update channel set by the Control Plane"
+  );
+  return c.json({ ok: true, channel: applied.next.channel });
+});
 
 provisionRouter.post("/validate-credentials", async (c) => {
   const authHeader = c.req.header("Authorization") ?? "";
