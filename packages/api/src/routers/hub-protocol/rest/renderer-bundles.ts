@@ -36,6 +36,7 @@ import {
   type HubHono,
 } from "./_shared.js";
 import { assertPodAdmin } from "../../../trpc.js";
+import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { configuredPodAdminBase } from "../../../utils/pod-admin-url.js";
 import { toPodAdminOrigin } from "../../../utils/pod-admin-origin.js";
 import {
@@ -161,6 +162,19 @@ export function registerRendererBundlesRoutes(app: HubHono): void {
         return c.json(
           { error: "Could not check your access." },
           httpStatusForTrpcError(err)
+        );
+      }
+
+      // A scoped key must hold the install right (`package.install`) too:
+      // being the pod admin's agent is not enough on its own.
+      const denial = await grantWriteDenial({
+        subjectType: "package",
+        action: "install",
+      });
+      if (denial) {
+        return c.json(
+          { error: denial, code: "GRANT_DENIED", reasonCode: "GRANT_DENIED" },
+          403
         );
       }
 
