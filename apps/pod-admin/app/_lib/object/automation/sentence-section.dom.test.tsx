@@ -131,9 +131,12 @@ async function press(button: HTMLButtonElement | undefined) {
   });
 }
 
+// A process id the object-page door accepts (it refuses a non-uuid id).
+const PROCESS_ID = "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+
 describe("a start a process compiled", () => {
   it("reads the sentence with no change door, says whose start it is and opens the process", () => {
-    draw(DAILY_DIGEST, true, NAMES, { id: "pb-1", name: "Weekly review" });
+    draw(DAILY_DIGEST, true, NAMES, { id: PROCESS_ID, name: "Weekly review" });
     expect(
       buttons().filter((b) =>
         b.getAttribute("aria-label")?.startsWith("Change")
@@ -144,7 +147,7 @@ describe("a start a process compiled", () => {
       "This is how Weekly review starts. Change it on the process."
     );
     const door = line?.querySelector("a");
-    expect(door?.getAttribute("href")).toContain("pb-1");
+    expect(door?.getAttribute("href")).toContain(PROCESS_ID);
     expect(host.textContent).toContain("When");
   });
 
