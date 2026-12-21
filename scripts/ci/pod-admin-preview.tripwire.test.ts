@@ -100,7 +100,7 @@ describe("pod-admin-preview.yml", () => {
 
   it("the image goes to its own package, never the released pod-admin one", () => {
     const build = jobBlock("build");
-    expect(build).toContain("/pod-admin-preview\"");
+    expect(build).toContain('/pod-admin-preview"');
     expect(build).not.toMatch(/\/pod-admin"/);
     expect(build).toContain("pr-${PR}-${SHA7}");
   });
@@ -139,8 +139,12 @@ describe("pod-admin-preview.yml", () => {
     expect(c).toContain("if: always() && needs.resolve.result == 'success'");
     expect(c).toContain('echo "Preview: ${URL}"');
     expect(c).toContain("the last build wins");
-    expect(c).toContain("failed: ${REASON}. The UI lab still shows ${PREVIOUS}");
-    expect(c).toContain("No preview yet: this repo is not connected to the UI lab");
+    expect(c).toContain(
+      "failed: ${REASON}. The UI lab still shows ${PREVIOUS}"
+    );
+    expect(c).toContain(
+      "No preview yet: this repo is not connected to the UI lab"
+    );
     expect(c).toContain("Reset: ask the founder");
     expect(c).toContain("synap lab preview pod-admin --reset");
     expect(jobBlock("announce")).toContain("the UI lab still shows");
