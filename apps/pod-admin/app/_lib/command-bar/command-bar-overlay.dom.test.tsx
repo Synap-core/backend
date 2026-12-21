@@ -129,6 +129,20 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/open/entity/e-1",
   useRouter: () => ({ push() {}, replace() {} }),
 }));
+// The frame reads the pod's dictation door (a query, for the microphone it
+// lends the cell); this file is about the frame's protocol, so the door
+// answers "no microphone" without a query client.
+vi.mock("./voice-door", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./voice-door")>()),
+  useVoiceDoor: () => ({
+    shown: false,
+    setup: false,
+    records: false,
+    status: { state: "loading" as const },
+    fetching: false,
+    refetch() {},
+  }),
+}));
 // Pod admin's own bar, as a probe: whether it is open, and on which words.
 vi.mock("../../(admin)/components/search-modal", () => ({
   SearchModal: ({
