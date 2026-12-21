@@ -170,6 +170,17 @@ jobs:
             echo "tag=${IMAGE}:pr-${PR}-${SHA7}"
           } >> "$GITHUB_OUTPUT"
 
+      # After the render smoke: no registry credential exists while PR code runs
+      # (the smoke runs scripts/ci/pod-admin-smoke.mjs from the PR checkout).
+      # The push below only re-runs the Dockerfile as a cache hit; BuildKit RUN
+      # steps never see the runner's docker config.
+      - name: Log in to Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       # Same inputs as docker-publish.yml's pod-admin job: the render smoke runs
       # on the image about to be pushed (the push below is a cache hit).
       - name: Build pod-admin image (local, for the render smoke)
@@ -192,17 +203,6 @@ jobs:
       - name: Pod admin renders signed-in pages (render smoke on the image)
         timeout-minutes: 5
         run: node scripts/ci/pod-admin-smoke.mjs --image pod-admin:smoke-test
-
-      # After the render smoke: no registry credential exists while PR code runs
-      # (the smoke runs scripts/ci/pod-admin-smoke.mjs from the PR checkout).
-      # The push below only re-runs the Dockerfile as a cache hit; BuildKit RUN
-      # steps never see the runner's docker config.
-      - name: Log in to Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
 
       - name: Build and push pod-admin image
         id: push
