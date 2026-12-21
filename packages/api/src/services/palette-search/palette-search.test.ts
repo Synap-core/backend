@@ -14,7 +14,14 @@
  *    read takes the wider page;
  *  - the kind words are taken out of the search ("whiteboards road": the view
  *    filter and the word "road"), and a bare kind browses with `*`;
- *  - explicit kinds skip the finds.
+ *  - explicit kinds skip the finds;
+ *  - the grammar (lane C2): a `status:` / `tag:` filter narrows INSIDE the
+ *    index query (rules out "filtered after the floor, a short page") and
+ *    the finds, which cannot apply it, are `skipped` (rules out "unfiltered
+ *    rows"); a `-word` goes to the index and lifts no row (rules out "the
+ *    excluded word scored as wanted"); a quoted phrase is one phrase, never
+ *    kind words; an all-negative query searches nothing (rules out "the
+ *    whole index minus a word").
  */
 import { describe, expect, it } from "vitest";
 import type { Principal } from "../../access/door.js";
@@ -435,5 +442,173 @@ describe("an index hit's space", () => {
     });
     const a = await paletteSearch(P, { query: "acme", scope: space }, d);
     expect(a.rows[0]!.workspaceId).toBeNull();
+  });
+});
+
+describe("the grammar: filters, phrases, exclusions (lane C2)", () => {
+  it("a status filter narrows INSIDE the index query, to the collections that hold it; the finds are skipped", async () => {
+    const { d, calls } = deps({
+      index: async () => ({
+        results: [hit("a", "entities", "Acme launch")],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(
+      P,
+      { query: "acme status:open -tag:old", scope: space },
+      d
+    );
+    expect(calls.index[0]).toMatchObject({
+      query: "acme",
+      collections: ["entities"],
+      status: ["open"],
+      excludeTags: ["old"],
+    });
+    // The floor reads what the filtered index answered.
+    expect(calls.floor[0]!.map((h) => h.id)).toEqual(["a"]);
+    expect(a.rows.map((r) => r.id)).toEqual(["a"]);
+    expect(calls.find).toHaveLength(0);
+    expect(a.sources.find((s) => s.source === "find")?.state).toBe("skipped");
+    expect(a.understood).toMatchObject({
+      rest: "acme",
+      filters: { status: ["open"], tags: [] },
+      excludeFilters: { status: [], tags: ["old"] },
+    });
+  });
+
+  it("a kind and a filter with no words browse the filtered kind", async () => {
+    const { d, calls } = deps({
+      index: async () => ({
+        results: [hit("t1", "entities", "Anything at all")],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(
+      P,
+      { query: "tasks status:open", scope: space },
+      d
+    );
+    expect(calls.index[0]).toMatchObject({
+      query: "*",
+      collections: ["entities"],
+      entityTypes: ["task"],
+      status: ["open"],
+    });
+    expect(a.rows.map((r) => r.id)).toEqual(["t1"]);
+  });
+
+  it("a -word goes to the index as typed and lifts no row; the finds are skipped", async () => {
+    const { d, calls } = deps({
+      index: async () => ({
+        results: [
+          hit("p1", "entities", "Pricing", 20),
+          hit("p2", "entities", "Principles", 100),
+        ],
+        found: 2,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(
+      P,
+      { query: "pricing -principles", scope: space },
+      d
+    );
+    expect(calls.index[0]).toMatchObject({ query: "pricing -principles" });
+    // "Pricing" is scored on the wanted word only (it passes, however low the
+    // index ranked it); "Principles" matches only the excluded word.
+    expect(a.rows.map((r) => r.id)).toEqual(["p1"]);
+    expect(calls.find).toHaveLength(0);
+    expect(a.understood.exclude).toEqual(["principles"]);
+  });
+
+  it("a kind with an exclusion browses the kind without it", async () => {
+    const { d, calls } = deps({
+      index: async () => ({
+        results: [hit("t1", "entities", "Anything at all")],
+        found: 1,
+        searchTimeMs: 1,
+      }),
+    });
+    const a = await paletteSearch(
+      P,
+      { query: "tasks -draft", scope: space },
+      d
+    );
+    expect(calls.index[0]).toMatchObject({
+      query: "-draft",
+      entityTypes: ["task"],
+    });
+    expect(a.rows.map((r) => r.id)).toEqual(["t1"]);
+  });
+
+  it("a quoted phrase is one phrase: sent quoted, never read as kind words", async () => {
+    const { d, calls } = deps();
+    const a = await paletteSearch(
+      P,
+      { query: '"task force" acme', scope: space },
+      d
+    );
+    expect(calls.index[0]!.query).toBe('acme "task force"');
+    expect(calls.index[0]!.collections).toEqual([
+      "entities",
+      "documents",
+      "views",
+      "channels",
+    ]);
+    expect(calls.index[0]).not.toHaveProperty("entityTypes");
+    expect(a.understood).toMatchObject({
+      kinds: [],
+      phrases: ["task force"],
+    });
+    expect(calls.find).toHaveLength(0);
+  });
+
+  it("a scope prefix narrows the collections and leaves the words", async () => {
+    const { d, calls } = deps();
+    await paletteSearch(P, { query: "d: memo", scope: space }, d);
+    expect(calls.index[0]).toMatchObject({
+      query: "memo",
+      collections: ["documents"],
+    });
+  });
+
+  it.each([
+    "-principles",
+    '-"old plan"',
+    "-status:done",
+    "-principles -tag:old",
+  ])(
+    "an all-negative query (%s) searches nothing: no rows, the index and the finds skipped",
+    async (query) => {
+      const { d, calls } = deps({
+        index: async () => ({
+          results: [hit("x", "entities", "Everything else")],
+          found: 1,
+          searchTimeMs: 1,
+        }),
+      });
+      const a = await paletteSearch(P, { query, scope: space }, d);
+      expect(calls.index).toHaveLength(0);
+      expect(calls.find).toHaveLength(0);
+      expect(a.rows).toEqual([]);
+      expect(a.sources.find((s) => s.source === "index")?.state).toBe(
+        "skipped"
+      );
+      expect(a.sources.find((s) => s.source === "find")?.state).toBe("skipped");
+      expect(a.nothingMatched).toBe(true);
+    }
+  );
+
+  it("a filter no collection of the kinds holds reads nothing (views carry no status)", async () => {
+    const { d, calls } = deps();
+    const a = await paletteSearch(
+      P,
+      { query: "kanban status:open", scope: space },
+      d
+    );
+    expect(calls.index).toHaveLength(0);
+    expect(a.sources.find((s) => s.source === "index")?.state).toBe("skipped");
   });
 });

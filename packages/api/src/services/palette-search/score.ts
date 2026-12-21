@@ -11,15 +11,23 @@
  * the door must not throw away what it forgave). `signal` is the source's
  * own rank, 0..1, a tiebreaker only: a row whose words match nothing cannot
  * pass the floor on signal alone (0.2 < the 0.3 floor).
+ *
+ * The words scored are the WANTED ones the search grammar read
+ * (`wantedWords`): its plain words and the words of its quoted phrases, never
+ * an excluded `-word` (the index already left those hits out; scoring the
+ * excluded word as wanted dropped the very rows it kept, probe 789bf465).
  */
 import { PALETTE_SCORE_FLOOR } from "@synap-core/types/cell-bridge";
+import {
+  searchWords,
+  type ParsedSearchQuery,
+} from "@synap-core/types/vocabulary";
 
-/** Lowercase words of a text, letters and digits only. */
-export function wordsOf(text: string): string[] {
-  return text
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
+/** The words a row is scored on: the plain words, then each phrase's words. */
+export function wantedWords(
+  parsed: Pick<ParsedSearchQuery, "terms" | "phrases">
+): string[] {
+  return [...parsed.terms, ...parsed.phrases.flatMap(searchWords)];
 }
 
 /** True when `a` and `b` differ by at most one edit (insert, delete, swap, replace). */
@@ -54,7 +62,7 @@ function wordMatch(term: string, word: string): number {
 /** How well `terms` (the typed words) match `text`, 0..1. */
 export function lexicalScore(terms: readonly string[], text: string): number {
   if (terms.length === 0) return 0;
-  const textWords = wordsOf(text);
+  const textWords = searchWords(text);
   if (textWords.length === 0) return 0;
   if (terms.join(" ") === textWords.join(" ")) return 1;
   const best = terms.map((term) =>

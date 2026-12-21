@@ -3,8 +3,11 @@
  * read per keystroke for the command palette and Home.
  *
  * What it does, in order:
- *  1. reads the kind words out of the query (`parseKindWords`, the ONE
- *     parser) unless the caller already named `kinds` / `viewTypes`;
+ *  1. reads the query ONCE through the search grammar (`parseSearchQuery`,
+ *     plan "one input, next" 336c184e, lane C2): kind and view words (unless
+ *     the caller already named `kinds` / `viewTypes`, which then replace
+ *     them), a scope prefix, `status:` / `tag:` filters, quoted phrases and
+ *     `-` exclusions;
  *  2. runs three sources TOGETHER (`Promise.allSettled`): the kind catalog,
  *     the index (`searchService`: entities, documents, views, channels, in
  *     one multi-search), and the database finds that are not indexed yet
@@ -17,6 +20,21 @@
  *
  * A source that threw is `failed` in `sources[]`; it is never folded into
  * an empty answer, and `nothingMatched` is true only when every source read.
+ *
+ * The grammar on the sources:
+ *  - FILTERS (`status:`, `tag:` and their `-` form) narrow INSIDE the index
+ *    query (`buildFilter`), before the database floor, so a page stays full;
+ *    only the collections whose index holds the field are read (today
+ *    `entities`, derived from the collection schemas). The database finds
+ *    cannot apply them, nor phrases or exclusions: such a query does not ask
+ *    them and says so (`find` is `skipped`), never unfiltered rows;
+ *  - PHRASES and `-` EXCLUSIONS go to the index in `q` as typed (`"road
+ *    map"`, `-draft`, `-"old plan"`; Typesense 0.25.2 reads both, probe
+ *    789bf465); a row is scored on the WANTED words only (`wantedWords`);
+ *  - an ALL-NEGATIVE query (only `-word`s or `-key:value`s: nothing wanted,
+ *    nothing narrowing) searches nothing, as a query with no words does: no
+ *    rows, the index and the finds `skipped`. The engine reads `-word` alone
+ *    as "every row without it", so asking it would list the whole index.
  *
  * The collections the door reads are the ones the database can re-check
  * (`entities`, `documents`, `views`, `channels`). `agents` has no database
@@ -33,11 +51,21 @@ import {
   type PaletteSourceStatus,
 } from "@synap-core/types/cell-bridge";
 import {
-  parseKindWords,
+  parseSearchQuery,
+  SEARCH_SCOPES,
+  searchWords,
   type KindWordEntry,
+  type ParsedSearchQuery,
+  type SearchFilters,
 } from "@synap-core/types/vocabulary";
 import { isUuid } from "@synap-core/types/property-render";
-import { POD_WIDE_WORKSPACE_SCOPE } from "@synap/search";
+import {
+  channelsCollectionSchema,
+  documentsCollectionSchema,
+  entitiesCollectionSchema,
+  POD_WIDE_WORKSPACE_SCOPE,
+  viewsCollectionSchema,
+} from "@synap/search";
 import type { SearchResponse } from "@synap/search";
 import type { Principal } from "../../access/door.js";
 import type {
@@ -45,7 +73,7 @@ import type {
   FindForCallerResult,
 } from "../capabilities/find-intent.js";
 import type { ObjectScope } from "../retrieval/object-scope.js";
-import { passesFloor, rowScore, wordsOf } from "./score.js";
+import { passesFloor, rowScore, wantedWords } from "./score.js";
 
 /** The lens the door reads in. A pod-wide read is the viewer's whole floor. */
 export type PaletteScope =
@@ -87,6 +115,10 @@ export interface PaletteDeps {
     collections: string[];
     entityTypes?: string[];
     viewTypes?: string[];
+    status?: string[];
+    tags?: string[];
+    excludeStatus?: string[];
+    excludeTags?: string[];
     limit: number;
   }): Promise<SearchResponse>;
   find(args: FindByIntentInput): Promise<FindForCallerResult>;
@@ -108,6 +140,57 @@ export const PALETTE_FIND_CATALOGS = [
 ] as const;
 
 const INDEX_COLLECTIONS = ["entities", "documents", "views", "channels"];
+
+/**
+ * The collections whose index holds every field a query's filters name
+ * (`status`, `tags`): a filter on a collection without the field is an engine
+ * error, and a row without it can never match. Derived from the collection
+ * schemas, so a collection that gains the field is read by existing.
+ */
+function collectionsHolding(fields: readonly string[]): string[] {
+  if (fields.length === 0) return INDEX_COLLECTIONS;
+  // Read here, not at module load: a test that stands in `@synap/search`
+  // without the schemas still loads this module.
+  const schemas: Record<string, { fields?: Array<{ name: string }> }> = {
+    entities: entitiesCollectionSchema,
+    documents: documentsCollectionSchema,
+    views: viewsCollectionSchema,
+    channels: channelsCollectionSchema,
+  };
+  return INDEX_COLLECTIONS.filter((c) =>
+    fields.every((field) =>
+      (schemas[c]?.fields ?? []).some((f) => f.name === field)
+    )
+  );
+}
+
+/** The index fields a query's filters name (`status`, `tags`). */
+function filteredFields(parsed: ParsedSearchQuery): string[] {
+  return (Object.keys(parsed.filters) as Array<keyof SearchFilters>).filter(
+    (field) =>
+      parsed.filters[field].length > 0 ||
+      parsed.excludeFilters[field].length > 0
+  );
+}
+
+/**
+ * The index's `q`: the plain words, then each phrase and exclusion as typed
+ * (`"road map"`, `-draft`, `-"old plan"`; a quote left open is closed).
+ * A browse (no wanted word) asks `*`, or only its exclusions.
+ */
+function indexQueryOf(parsed: ParsedSearchQuery, browse: boolean): string {
+  const quoted = (s: string) => (/\s/u.test(s) ? `"${s}"` : s);
+  const parts = parsed.matched.flatMap((m) =>
+    m.type === "phrase"
+      ? [`${m.negated ? "-" : ""}"${m.phrase}"`]
+      : m.type === "exclude"
+        ? [`-${quoted(m.word)}`]
+        : []
+  );
+  // A browse has no wanted word, so its parts are exclusions only.
+  if (browse) return parts.length > 0 ? parts.join(" ") : "*";
+  return [parsed.rest, ...parts].filter(Boolean).join(" ");
+}
 const COLLECTION_KIND: Record<string, string> = {
   entities: "entity",
   documents: "document",
@@ -203,6 +286,10 @@ export const defaultPaletteDeps: PaletteDeps = {
       collections: args.collections,
       ...(args.entityTypes ? { entityTypes: args.entityTypes } : {}),
       ...(args.viewTypes ? { viewTypes: args.viewTypes } : {}),
+      ...(args.status ? { status: args.status } : {}),
+      ...(args.tags ? { tags: args.tags } : {}),
+      ...(args.excludeStatus ? { excludeStatus: args.excludeStatus } : {}),
+      ...(args.excludeTags ? { excludeTags: args.excludeTags } : {}),
       limit: args.limit,
     });
   },
@@ -310,19 +397,27 @@ export async function paletteSearch(
   }
   sources.push(kindsStatus);
 
+  // The query, read once. Kinds a caller names replace the ones the words name.
   const explicit = input.kinds !== undefined || input.viewTypes !== undefined;
-  const parsed = explicit
+  const read = parseSearchQuery(query, catalog);
+  const parsed: ParsedSearchQuery = explicit
     ? {
+        ...read,
         kinds: [...(input.kinds ?? [])],
         viewTypes: [...(input.viewTypes ?? [])],
-        rest: query === "*" ? "" : query,
-        matched: [] as Array<{ kind?: string }>,
       }
-    : parseKindWords(query, catalog);
-  const terms = wordsOf(parsed.rest);
-  const browse =
-    terms.length === 0 &&
-    (parsed.kinds.length > 0 || parsed.viewTypes.length > 0);
+    : read;
+  const terms = wantedWords(parsed);
+  const filtered = filteredFields(parsed);
+  // What narrows a search without words: a kind, a view type, a filter kept.
+  const narrows =
+    parsed.kinds.length > 0 ||
+    parsed.viewTypes.length > 0 ||
+    parsed.filters.status.length > 0 ||
+    parsed.filters.tags.length > 0;
+  const browse = terms.length === 0 && narrows;
+  // Nothing wanted and nothing narrowing (an all-negative query): no search.
+  const nothingToSearch = terms.length === 0 && !narrows;
 
   // The kind rows: the words named them, or the one typed word starts a name.
   const kindRows: PaletteKindRow[] = [];
@@ -332,7 +427,7 @@ export async function paletteSearch(
     const k = catalog.find((c) => c.slug === slug);
     if (k) kindRows.push({ slug, name: nameOf(k), score: 1 });
   }
-  const typed = wordsOf(query);
+  const typed = parsed.terms;
   if (
     !explicit &&
     parsed.kinds.length === 0 &&
@@ -340,27 +435,33 @@ export async function paletteSearch(
     typed[0]!.length >= 2
   ) {
     for (const k of catalog) {
-      const names = [k.slug, k.displayName, k.plural ?? ""].flatMap(wordsOf);
+      const names = [k.slug, k.displayName, k.plural ?? ""].flatMap(
+        searchWords
+      );
       if (names.some((w) => w.startsWith(typed[0]!))) {
         kindRows.push({ slug: k.slug, name: nameOf(k), score: 0.8 });
       }
     }
   }
 
-  // 2. The index and the finds, together.
-  const collections =
+  // 2. The index and the finds, together. The collections: what the kinds
+  // name, within the scope typed (`e:`, `d:`…), within what holds the filters.
+  const scoped = SEARCH_SCOPES.find((s) => s.id === parsed.scope)?.collections;
+  const holding = collectionsHolding(filtered);
+  const collections = (
     parsed.kinds.length > 0 || parsed.viewTypes.length > 0
       ? [
           ...(parsed.kinds.length > 0 ? ["entities"] : []),
           ...(parsed.viewTypes.length > 0 ? ["views"] : []),
         ]
-      : INDEX_COLLECTIONS;
+      : INDEX_COLLECTIONS
+  ).filter((c) => (!scoped || scoped.includes(c)) && holding.includes(c));
   const runIndex = async (): Promise<{
     rows: PaletteRow[];
     status: PaletteSourceStatus;
   }> => {
     const res = await deps.index({
-      query: browse ? "*" : parsed.rest,
+      query: indexQueryOf(parsed, browse),
       userId: principal.userId,
       ...(input.scope.kind === "space"
         ? { workspaceId: input.scope.workspaceId }
@@ -371,6 +472,17 @@ export async function paletteSearch(
       collections,
       ...(parsed.kinds.length > 0 ? { entityTypes: parsed.kinds } : {}),
       ...(parsed.viewTypes.length > 0 ? { viewTypes: parsed.viewTypes } : {}),
+      // The filters narrow INSIDE the index query, before the floor.
+      ...(parsed.filters.status.length > 0
+        ? { status: parsed.filters.status }
+        : {}),
+      ...(parsed.filters.tags.length > 0 ? { tags: parsed.filters.tags } : {}),
+      ...(parsed.excludeFilters.status.length > 0
+        ? { excludeStatus: parsed.excludeFilters.status }
+        : {}),
+      ...(parsed.excludeFilters.tags.length > 0
+        ? { excludeTags: parsed.excludeFilters.tags }
+        : {}),
       // Over-fetches (limit * 2) because the floor and the score floor drop
       // rows: a floored page can still come back shorter than `limit`.
       limit: input.scope.kind === "project" ? PROJECT_READ_MAX : limit * 2,
@@ -465,20 +577,26 @@ export async function paletteSearch(
     return { rows, status };
   };
 
+  // The finds read plain words only: a filter, a phrase, an exclusion or a
+  // scope they cannot apply skips them (said in `sources`), never unfiltered.
   const skipFind =
     browse ||
-    terms.length === 0 ||
+    nothingToSearch ||
     explicit ||
     parsed.kinds.length > 0 ||
-    parsed.viewTypes.length > 0;
+    parsed.viewTypes.length > 0 ||
+    parsed.scope !== null ||
+    filtered.length > 0 ||
+    parsed.phrases.length > 0 ||
+    parsed.exclude.length > 0;
+  const skipped = (source: "index" | "find") =>
+    Promise.resolve({
+      rows: [] as PaletteRow[],
+      status: { source, state: "skipped" } as PaletteSourceStatus,
+    });
   const [indexed, found] = await Promise.allSettled([
-    runIndex(),
-    skipFind
-      ? Promise.resolve({
-          rows: [] as PaletteRow[],
-          status: { source: "find", state: "skipped" } as PaletteSourceStatus,
-        })
-      : runFind(),
+    nothingToSearch || collections.length === 0 ? skipped("index") : runIndex(),
+    skipFind ? skipped("find") : runFind(),
   ]);
   const fail = (
     source: "index" | "find",
@@ -522,6 +640,10 @@ export async function paletteSearch(
       kinds: parsed.kinds,
       viewTypes: parsed.viewTypes,
       rest: parsed.rest,
+      filters: parsed.filters,
+      excludeFilters: parsed.excludeFilters,
+      phrases: parsed.phrases,
+      exclude: parsed.exclude,
     },
   };
 }

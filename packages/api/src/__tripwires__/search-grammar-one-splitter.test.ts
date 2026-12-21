@@ -21,9 +21,9 @@
  *      alias) outside its own module and the grammar, which is its one
  *      caller. `export *` names no identifier and is not counted.
  *
- * RATCHET: `KNOWN` lists the readers that are already there, each with the
- * lane that moves it onto the grammar. Each entry must still trip, so a fixed
- * one fails until it is taken off the list; the list only shrinks.
+ * NO EXCEPTION: the one reader that was there when the guard landed,
+ * `palette-search.ts`, moved onto the grammar in lane C2; the guard holds
+ * with no known-reader list. A new reader is a red, never an entry.
  *
  * WHAT IT DOES NOT SEE, stated:
  *   - a scope's ALIASES (`entity:`, `view:`, `thread:`, `doc:`): they are also
@@ -34,8 +34,9 @@
  *     without its colon (`key === "status"`), a kind matcher of its own
  *     (`services/retrieval/understand-query.ts` `understandQuery` is one, on
  *     the plan's delete list, and is NOT seen: it names neither signature);
- *     a query split into words (`wordsOf(query)` in `palette-search.ts`, the
- *     score's splitter) is not a grammar reading and is not hunted;
+ *     a query split into words (a `.split(/[^\p{L}\p{N}]+/u)` of its own) is
+ *     not a grammar reading and is not hunted (the palette's score reads the
+ *     grammar's `searchWords` since lane C2);
  *   - template literals (`\`status:${v}\``): building a filter string is not
  *     reading one;
  *   - test files, `.d.ts`, `__fixtures__`, and code outside the two roots
@@ -56,14 +57,6 @@ const ROOTS = ["packages/types/src", "packages/api/src"];
 const GRAMMAR = "packages/types/src/vocabulary/search-grammar.ts";
 const KIND_WORDS = "packages/types/src/vocabulary/kind-words.ts";
 const SKIP_DIRS = new Set(["node_modules", "dist", "__fixtures__"]);
-
-/** Readers already there (file → the lane that moves it onto the grammar). */
-const KNOWN: Record<string, { signature: Signature; lane: string }> = {
-  "packages/api/src/services/palette-search/palette-search.ts": {
-    signature: "kind matcher",
-    lane: "C2: palette.search reads parseSearchQuery",
-  },
-};
 
 type Signature = "grammar literal" | "kind matcher";
 
@@ -174,16 +167,9 @@ describe("search grammar: one splitter", () => {
     "no other file reads the grammar itself: %s",
     (signature) => {
       const others = hitsOf(signature).filter(
-        (p) =>
-          p !== GRAMMAR && p !== KIND_WORDS && KNOWN[p]?.signature !== signature
+        (p) => p !== GRAMMAR && p !== KIND_WORDS
       );
       expect(others).toEqual([]);
     }
   );
-
-  it("each known reader is still there (the ratchet only shrinks)", () => {
-    for (const [path, { signature }] of Object.entries(KNOWN)) {
-      expect(hitsOf(signature)).toContain(path);
-    }
-  });
 });
