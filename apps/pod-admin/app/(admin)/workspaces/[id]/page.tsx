@@ -28,8 +28,10 @@
  */
 
 import { Suspense, type ReactNode } from "react";
-import { useParams, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { redirect, useParams, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
+import { Button } from "@heroui/react";
 import { StatusPill } from "../../components/status-pill";
 import { UrlTabs, type UrlTab } from "../../components/url-tabs";
 import { formatRelative } from "@synap-core/types/value-format";
@@ -37,7 +39,6 @@ import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { OverviewTab } from "./_lib/overview-tab";
 import { MembersTab } from "./_lib/members-tab";
 import { ApiKeysTab } from "./_lib/api-keys-tab";
-import { ConnectionsTab } from "./_lib/connections-tab";
 import { GovernanceTab } from "./_lib/governance-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
@@ -134,6 +135,9 @@ function WorkspaceDetailInner() {
   const searchParams = useSearchParams();
   const layer = parseMapLayer(searchParams.get("layer"));
   const tab = searchParams.get("tab");
+  // The Connections tab moved: its sources are the Sources page's, filtered.
+  const moved = connectionsTabRedirect(tab, id);
+  if (moved) redirect(moved);
   const width = spacePageWidth(tab);
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
@@ -254,11 +258,6 @@ function WorkspaceDetailInner() {
       label: t("space.tab.apiKeys"),
       content: body(ws && <ApiKeysTab workspaceId={ws.id} />),
     },
-    connections: {
-      key: "connections",
-      label: t("space.tab.connections"),
-      content: body(ws && <ConnectionsTab workspaceId={ws.id} />),
-    },
     governance: {
       key: "governance",
       label: t("space.tab.governance"),
@@ -343,6 +342,24 @@ function WorkspaceDetailInner() {
                 onSelect={setProject}
               />
             )}
+            <Button
+              as={Link}
+              href={spaceSourcesHref(id)}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.sources")}
+            </Button>
+            <Button
+              as={Link}
+              href={KEYS_HREF}
+              size="sm"
+              variant="light"
+              radius="md"
+            >
+              {t("space.door.keys")}
+            </Button>
             {homeIsSet && (
               <ChangeHomeButton scope={homeScope} control={homeControl} />
             )}

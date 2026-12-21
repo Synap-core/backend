@@ -1,0 +1,84 @@
+/**
+ * The words of a webhook source's page (`/sources/<id>` for an inbound
+ * webhook), as catalogs (`@synap-core/types/i18n`): English is the source and
+ * the type. DRAFT French ("vous"), awaiting the founder's review.
+ */
+import type { Catalog } from "@synap-core/types/i18n";
+
+export const en = {
+  "state.live": "Live",
+  "state.paused": "Paused",
+  "summary.live": "It receives what an outside service posts to its address.",
+  "summary.paused": "It refuses what is posted to it while paused.",
+  "read.failed": "Couldn’t read this source.",
+  "notFound.title": "This source is not here",
+  "notFound.body": "It was deleted, or it belongs to another member.",
+  "notFound.back": "Back to Sources",
+  "more.label": "More actions",
+  "more.delete": "Delete",
+  "rail.url": "Address to post to",
+  "rail.howTo":
+    "Send JSON (content type application/json). Sign the raw body with HMAC-SHA256 and the secret, as sha256=<hex> in X-Hub-Signature-256 (GitHub does this) or X-Synap-Signature. The event name rides in X-GitHub-Event or X-Synap-Event.",
+  "rail.rotate": "Rotate secret",
+  "rail.pause": "Pause",
+  "rail.resume": "Resume",
+  "rail.adminOnly": "Only a pod admin can change this source.",
+  "fact.space": "Space",
+  "fact.lastDelivery": "Last delivery",
+  "fact.noDelivery": "Nothing received yet",
+  "fact.pod": "Whole pod",
+  "rotate.title": "Replace the secret of {name}?",
+  "rotate.consequence":
+    "The current secret stops working at once: events the service signs with it are refused until you paste the new one there. The new secret is shown once.",
+  "rotate.confirm": "Replace secret",
+  "rotate.failed": "Replace failed",
+  "reveal.title": "{name}: copy the secret now",
+  "reveal.secret": "Secret",
+  "reveal.done": "Done",
+  "toggle.failed": "Couldn’t change this source",
+  "delete.title": "Delete {name}?",
+  "delete.consequence":
+    "Its address stops answering and the automations that listen to it stop firing. Creating a source with the same name gives a new address and secret.",
+  "delete.confirm": "Delete source",
+  "delete.failed": "Delete failed",
+} as const;
+
+export const fr: Catalog<typeof en> = {
+  "state.live": "Active",
+  "state.paused": "En pause",
+  "summary.live": "Elle reçoit ce qu’un service extérieur envoie à son adresse.",
+  "summary.paused": "Elle refuse ce qu’on lui envoie tant qu’elle est en pause.",
+  "read.failed": "Impossible de lire cette source.",
+  "notFound.title": "Cette source n’est pas ici",
+  "notFound.body": "Elle a été supprimée, ou elle appartient à un autre membre.",
+  "notFound.back": "Retour aux sources",
+  "more.label": "Autres actions",
+  "more.delete": "Supprimer",
+  "rail.url": "Adresse où envoyer",
+  "rail.howTo":
+    "Envoyez du JSON (content type application/json). Signez le corps brut en HMAC-SHA256 avec le secret, sous la forme sha256=<hex> dans X-Hub-Signature-256 (GitHub le fait) ou X-Synap-Signature. Le nom de l’événement passe dans X-GitHub-Event ou X-Synap-Event.",
+  "rail.rotate": "Renouveler le secret",
+  "rail.pause": "Mettre en pause",
+  "rail.resume": "Reprendre",
+  "rail.adminOnly": "Seul un admin du serveur peut modifier cette source.",
+  "fact.space": "Espace",
+  "fact.lastDelivery": "Dernier envoi",
+  "fact.noDelivery": "Rien reçu pour l’instant",
+  "fact.pod": "Tout le serveur",
+  "rotate.title": "Remplacer le secret de {name} ?",
+  "rotate.consequence":
+    "Le secret actuel cesse de fonctionner tout de suite : les événements signés avec lui sont refusés jusqu’à ce que vous colliez le nouveau chez le service. Le nouveau secret n’est montré qu’une fois.",
+  "rotate.confirm": "Remplacer le secret",
+  "rotate.failed": "Remplacement impossible",
+  "reveal.title": "{name} : copiez le secret maintenant",
+  "reveal.secret": "Secret",
+  "reveal.done": "Terminé",
+  "toggle.failed": "Impossible de modifier cette source",
+  "delete.title": "Supprimer {name} ?",
+  "delete.consequence":
+    "Son adresse ne répond plus et les automatisations qui l’écoutent cessent de se déclencher. Créer une source du même nom donne une nouvelle adresse et un nouveau secret.",
+  "delete.confirm": "Supprimer la source",
+  "delete.failed": "Suppression impossible",
+};
+
+export const WEBHOOK_SOURCE_CATALOGS = { en, fr };

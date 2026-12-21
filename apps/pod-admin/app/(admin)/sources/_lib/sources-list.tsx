@@ -10,11 +10,10 @@
  *   filters  ONE row: search · what comes in · state · space · whose (admins)
  *   cards    needs-you first; each a door to the connection's page
  *
- * It reads what the page already read: `connectors.syncStatus` (the caller's
- * own sources, with their kinds), `connectors.allConnections` (an admin's
- * "Everyone"), `sourceConfigs.list` (older pod-level pollers, shown as cards
- * that need moving), `workspaces.list` (space names). A failed read says so
- * with Retry, never an empty list.
+ * It reads `connectors.sources` (one list over the four stores, both lenses;
+ * slice U2), `sourceConfigs.list` (only for the older pollers' drawer) and
+ * `workspaces.list` (space names). A failed read says so with Retry, never an
+ * empty list; a store that could not be read is named above the list.
  */
 
 import Link from "next/link";
@@ -23,7 +22,6 @@ import { Button } from "@heroui/react";
 import {
   AlertTriangle,
   CheckCircle2,
-  CircleDashed,
   Clock,
   PauseCircle,
   XCircle,
@@ -61,14 +59,15 @@ import type { SourceConfigRow } from "./source-config-model";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 import {
   CARD_STATES,
+  RAW_KIND,
   buildCards,
   filterCards,
   filterValues,
   needsYou,
   pickParam,
-  type AllConnectionInput,
   type CardState,
   type SourceCard,
+  type SourceRowInput,
   type Whose,
 } from "./source-list-model";
 
@@ -82,7 +81,6 @@ const STATE_MARK: Record<
   needs_you: { icon: AlertTriangle, tone: "stale" },
   failing: { icon: XCircle, tone: "down" },
   needs_moving: { icon: Clock, tone: "stale" },
-  waiting: { icon: CircleDashed, tone: "unknown" },
   live: { icon: CheckCircle2, tone: "healthy" },
   paused: { icon: PauseCircle, tone: "unknown" },
 };
@@ -96,15 +94,21 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   const whose: Whose =
     isAdmin && params.get("whose") === "everyone" ? "everyone" : "mine";
 
-  const mine = trpc.connectors.syncStatus.useQuery(undefined, {
-    staleTime: 30_000,
-    retry: false,
-  });
-  const all = trpc.connectors.allConnections.useQuery(undefined, {
-    staleTime: 60_000,
-    retry: false,
-    enabled: isAdmin && whose === "everyone",
-  });
+  // ONE read, two lenses: `mine` always (it also marks which of "Everyone"
+  // the caller owns), `everyone` for an admin who asked for it.
+  const mine = trpc.connectors.sources.useQuery(
+    { whose: "mine" },
+    { staleTime: 30_000, retry: false }
+  );
+  const all = trpc.connectors.sources.useQuery(
+    { whose: "everyone" },
+    {
+      staleTime: 60_000,
+      retry: false,
+      enabled: isAdmin && whose === "everyone",
+    }
+  );
+  const read = whose === "everyone" ? all : mine;
   const configs = trpc.sourceConfigs.list.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
@@ -126,17 +130,13 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   const cards = useMemo(
     () =>
       buildCards({
-        mine: mine.data ?? [],
-        all:
-          whose === "everyone"
-            ? ((all.data ?? null) as AllConnectionInput[] | null)
-            : null,
-        configs: (configs.data ?? []) as SourceConfigRow[],
-        whose,
+        sources: (read.data?.sources ?? []) as SourceRowInput[],
+        mineIds: new Set((mine.data?.sources ?? []).map((r) => r.id)),
         spaceNames,
       }),
-    [mine.data, all.data, configs.data, whose, spaceNames]
+    [read.data, mine.data, spaceNames]
   );
+  const unavailable = read.data?.unavailable ?? [];
 
   const values = useMemo(() => filterValues(cards), [cards]);
   const kind = pickParam(
@@ -154,8 +154,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   );
 
   const failed = mine.isError || (whose === "everyone" && all.isError);
-  const loading =
-    mine.isLoading || (whose === "everyone" && isAdmin && all.isLoading);
+  const loading = read.isLoading;
   const ready = !failed && !loading;
   // `?focus=<connectionId>` (from ⌘K or a rule that names a connection): its card is scrolled to and ringed.
   useFocusRow({ ready, attribute: "data-source-card" });
@@ -166,7 +165,11 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
     if (whose === "everyone" && all.isError) void all.refetch();
   };
 
-  const kindOptions = values.kinds.map(([k, n]) => kindOption(k, { count: n }));
+  const kindOptions = values.kinds.map(([k, n]) =>
+    k === RAW_KIND
+      ? ({ id: k, label: t("kind.raw"), count: n } as FilterOption)
+      : kindOption(k, { count: n })
+  );
   const stateOptions: FilterOption<CardState>[] = values.states.map(
     ([s, n]) => ({
       id: s,
@@ -277,6 +280,26 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
             </>
           }
         />
+      )}
+
+      {ready && unavailable.length > 0 && (
+        <p
+          role="alert"
+          data-sources-unavailable=""
+          className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
+        >
+          {t("unavailable", {
+            stores: unavailable.map((u) => t(`store.${u}`)).join(", "),
+          })}
+          <Button
+            size="sm"
+            variant="flat"
+            radius="md"
+            onPress={() => void read.refetch()}
+          >
+            {t("retry")}
+          </Button>
+        </p>
       )}
 
       {loading ? (
@@ -421,7 +444,11 @@ function SourceCardView({
 
 /** What comes in: the kind's name, one colour per kind from the tokens. */
 function IntakeChip({ kind }: { kind: string }) {
-  const identity = resolveObjectIdentity(kind);
+  const t = useT(SOURCE_LIST_CATALOGS);
+  const identity =
+    kind === RAW_KIND
+      ? { label: t("kind.raw"), color: "currentColor" }
+      : resolveObjectIdentity(kind);
   return (
     <span className="inline-flex items-center gap-1.5 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] text-foreground/85">
       <span

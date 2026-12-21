@@ -15,7 +15,6 @@ export const SPACE_TABS = [
   "overview",
   "members",
   "api-keys",
-  "connections",
   "governance",
 ] as const;
 export type SpaceTab = (typeof SPACE_TABS)[number];
@@ -71,4 +70,24 @@ export function spaceReadMissing(
   error: { data?: { code?: string | null } | null } | null | undefined
 ): boolean {
   return !error || error.data?.code === "NOT_FOUND";
+}
+
+/** The page that lists keys (a space's Keys door). */
+export const KEYS_HREF = "/keys";
+
+/** The Sources page, filtered to one space (a space's Sources door). */
+export function spaceSourcesHref(id: string): string {
+  return `/sources?space=${encodeURIComponent(id)}`;
+}
+
+/**
+ * Where an old `?tab=connections` link goes: the tab is gone, its sources are
+ * the Sources page's, filtered to this space. Any other tab value: null (the
+ * page stays).
+ */
+export function connectionsTabRedirect(
+  raw: string | null | undefined,
+  id: string
+): string | null {
+  return raw === "connections" ? spaceSourcesHref(id) : null;
 }
