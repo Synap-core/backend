@@ -31,12 +31,6 @@ import { isLikelyUUID } from "@synap-core/types/proposals";
 export interface ClusterTarget {
   name: string | null;
   kind: string | null;
-  /**
-   * The pod's own label per property key a property-only entity update sets
-   * (`propertyDefs`), only for keys with ONE explicit label: the title names a
-   * property by it, or not at all (never a humanized raw key, English-only).
-   */
-  propertyLabels?: Record<string, string>;
 }
 
 interface TargetRow {
@@ -45,24 +39,6 @@ interface TargetRow {
   targetType: string;
   targetId: string;
   workspaceId?: string | null;
-  data?: unknown;
-}
-
-/** The property keys an entity update's payload sets (`{properties}`), or []. */
-function updatedPropertyKeys(row: TargetRow): string[] {
-  if (row.targetType !== "entity") return [];
-  const last = row.proposalType.slice(row.proposalType.lastIndexOf(".") + 1);
-  if (last !== "update") return [];
-  const envelope = row.data as { data?: unknown } | null | undefined;
-  const payload =
-    envelope && typeof envelope === "object" && envelope.data
-      ? envelope.data
-      : envelope;
-  const props = (payload as { properties?: unknown } | null | undefined)
-    ?.properties;
-  return props && typeof props === "object" && !Array.isArray(props)
-    ? Object.keys(props)
-    : [];
 }
 
 /** A create has no target yet (its id is a minted placeholder). */
@@ -91,12 +67,7 @@ export async function readClusterTargets(
     ...new Set(rows.map((r) => r.workspaceId).filter(isLikelyUUID)),
   ];
 
-  const propertyKeys = [...new Set(rows.flatMap(updatedPropertyKeys))].slice(
-    0,
-    200
-  );
-
-  const [entityRows, playbookRows, skillRows, defRows] = await Promise.all([
+  const [entityRows, playbookRows, skillRows] = await Promise.all([
     entityIds.length
       ? db
           .select({
@@ -141,27 +112,7 @@ export async function readClusterTargets(
             )
           )
       : [],
-    propertyKeys.length
-      ? db
-          .select({ slug: propertyDefs.slug, uiHints: propertyDefs.uiHints })
-          .from(propertyDefs)
-          .where(inArray(propertyDefs.slug, propertyKeys))
-      : [],
   ]);
-
-  // One explicit label per slug; defs that disagree (or carry none) name nothing.
-  const labelsBySlug = new Map<string, Set<string>>();
-  for (const def of defRows) {
-    const label = resolvePropertyLabel(def);
-    const set = labelsBySlug.get(def.slug) ?? new Set<string>();
-    set.add(label === def.slug ? "" : label);
-    labelsBySlug.set(def.slug, set);
-  }
-  const propertyLabel = (slug: string): string | undefined => {
-    const set = labelsBySlug.get(slug);
-    const only = set && set.size === 1 ? [...set][0] : undefined;
-    return only || undefined;
-  };
 
   const byTargetId = new Map<string, ClusterTarget>();
   for (const e of entityRows) {
@@ -182,16 +133,7 @@ export async function readClusterTargets(
   const byProposalId = new Map<string, ClusterTarget>();
   for (const r of rows) {
     const found = byTargetId.get(r.targetId);
-    if (!found) continue;
-    const labels: Record<string, string> = {};
-    for (const key of updatedPropertyKeys(r)) {
-      const label = propertyLabel(key);
-      if (label) labels[key] = label;
-    }
-    byProposalId.set(
-      r.id,
-      Object.keys(labels).length ? { ...found, propertyLabels: labels } : found
-    );
+    if (found) byProposalId.set(r.id, found);
   }
   return byProposalId;
 }

@@ -43,6 +43,7 @@ import { describeMarketInstallProposal } from "./market-install.js";
 import { proposalsT } from "../copy.js";
 import {
   buildObjectActionTitle,
+  humanizeToken,
   resolveActionLabel,
 } from "../../vocabulary/index.js";
 import { captureTitle, captureView } from "./capture.js";
@@ -70,26 +71,15 @@ export interface ProposalHeading {
    * stored summary when it names the object) only when it is true.
    */
   generic: boolean;
-  /**
-   * The heading names the properties of ONE request's update (`Set session on
-   * "X"`). A card grouping several requests must not say it: it would name the
-   * first request's keys for all of them.
-   */
-  setsProperties: boolean;
 }
 
 /**
  * The property names an entity update sets, when that is ALL it does (a
- * payload of `{entityId, properties}`): at most three, each NAMED BY THE POD'S
- * OWN LABEL for the property (`propertyLabels`, the property def's label, in
- * the pod's language). A key with no label is not named (humanizing a raw key
- * would be English-only): the whole reading is then null and the title is the
- * generic update.
+ * payload of `{entityId, properties}`): at most three, humanized; else null.
  */
 function propertySetKeys(
   p: { targetType?: string | null; proposalType?: string | null },
-  payload: unknown,
-  labels: Readonly<Record<string, string>> | null | undefined
+  payload: unknown
 ): string[] | null {
   if (p.targetType !== "entity") return null;
   const type = String(p.proposalType ?? "");
@@ -101,10 +91,7 @@ function propertySetKeys(
     return null;
   const keys = Object.keys(properties);
   if (keys.length === 0 || keys.length > 3) return null;
-  const named = keys.map((k) => labels?.[k]?.trim());
-  return named.every((l): l is string => !!l)
-    ? named.map((l) => l.toLowerCase())
-    : null;
+  return keys.map((k) => humanizeToken(k).toLowerCase());
 }
 
 export function proposalHeading(
@@ -116,8 +103,6 @@ export function proposalHeading(
     objectRefs?: unknown;
     /** The target's own kind as the pod read it (an entity's profile slug, a skill's `skillObjectKind`). */
     targetProfileSlug?: string | null;
-    /** The pod's label per property key a property-only update sets (property defs). */
-    propertyLabels?: Record<string, string> | null;
     proposalType?: string | null;
     /** The agent that filed it, as the pod resolved its name. */
     agentActorName?: string | null;
@@ -218,8 +203,7 @@ export function proposalHeading(
       : null;
   // An update that only sets properties says which, on what: `Set session on
   // "<PR title>"`, never a bare "Update" over a name-less row.
-  const setProps =
-    !special && name ? propertySetKeys(p, payload, p.propertyLabels) : null;
+  const setProps = !special && name ? propertySetKeys(p, payload) : null;
   const setTitle = setProps
     ? proposalsT()("proposals.reading.setProperty.heading", {
         verb: resolveActionLabel("set", "imperative"),
@@ -248,7 +232,6 @@ export function proposalHeading(
     // (a payload `profileSlug`, else the `capability` target) cannot see; it
     // read "Install Tool" there (finding bc420849).
     generic: read === null && !isPackageInstall(p),
-    setsProperties: setTitle !== null && read === setTitle,
     heading,
     title:
       special ??
