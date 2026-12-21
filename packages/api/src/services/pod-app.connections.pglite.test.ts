@@ -145,7 +145,6 @@ import {
   podAppApprovalId,
   podAppTrustId,
 } from "@synap-core/types/presence";
-import { isTrustedPodApp } from "./pod-app-policy.js";
 import {
   appSignInReach,
   describePodAppActsAs,
@@ -1315,16 +1314,15 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
         lapsed: false,
       }),
     ]);
-    expect(await isTrustedPodApp(TRUSTED, TRUSTED_SHA)).toBe(true);
     expect(await podAppTrusted(TRUSTED)).toBe(true);
     // The exact client id, never a prefix, a sibling or a host.
-    expect(await isTrustedPodApp(`${TRUSTED}x`, TRUSTED_SHA)).toBe(false);
-    expect(await isTrustedPodApp("trusted.example.com", TRUSTED_SHA)).toBe(
+    expect(await podAppTrusted(`${TRUSTED}x`)).toBe(false);
+    expect(await podAppTrusted("trusted.example.com")).toBe(
       false
     );
     // A mode change rewrites the policy blob: trust is carried over.
     await caller(ADMIN).adminSetPolicy({ mode: "all" });
-    expect(await isTrustedPodApp(TRUSTED, TRUSTED_SHA)).toBe(true);
+    expect(await podAppTrusted(TRUSTED)).toBe(true);
 
     await q(
       `update oauth_clients set metadata_sha256 = 'changed' where client_id = $1`,
@@ -1332,7 +1330,6 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     );
     try {
       expect(await podAppTrusted(TRUSTED)).toBe(false);
-      expect(await isTrustedPodApp(TRUSTED, "changed")).toBe(false);
       const admin = await caller(ADMIN).adminPolicy();
       expect(admin.trusted[0]).toMatchObject({
         clientId: TRUSTED,
@@ -1455,7 +1452,7 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
     const trusted = describePodAppActsAs(TRUSTED, "Trusted App", [READ], true);
     expect(trusted.note).toContain(
-      "Trusted App acts as you. You approve its changes on Synap with a tap; the app itself can never approve."
+      "Trusted App acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap; the app itself can never approve."
     );
     const plain = describePodAppActsAs(TRUSTED, "Trusted App", [READ]);
     expect(plain.note).not.toContain("with a tap");
