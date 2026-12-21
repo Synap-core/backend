@@ -27356,20 +27356,17 @@ export interface ApprovalRunTwin {
  *
  * An app opens `<pod-admin>/proposal/<id>?sheet=1&client_id=<id>` in a popup;
  * the person decides on the pod. The sheet reports the decision back to the
- * app ONLY when the pod marks that client_id trusted
- * (`podSettings.settings.podApps.trusted[]`), and only to what the app
- * REGISTERED: its redirect URIs. Neither the origin nor the return address
- * ever comes from the URL (a link is attacker-writable).
+ * app ONLY when the pod marks that client_id trusted, and only to what the
+ * app REGISTERED: its redirect URIs. Neither the origin nor the return
+ * address ever comes from the URL (a link is attacker-writable).
  *
- * Fail closed: an unknown client, a revoked or removed app, an app with no
- * registered redirect URI, a client not marked trusted, or a trusted mark
- * given for a document the client no longer serves, all answer untrusted
- * and carry nothing (an untrusted app learns nothing about its registration
- * from this read).
+ * ONE trust rule: `podAppTrusted` (routers/oauth/app-client.ts: exact
+ * client_id, lapses with the document, never a Synap app). This file adds
+ * only the registered redirect URIs of a trusted client.
  *
- * The trusted[] read is local and minimal: the trust flag's writer and its
- * policy read live with the Apps routes. This file reads the same stored key
- * and names it here so the two stay one rule.
+ * Fail closed: untrusted, or trusted with no registered redirect URI, answers
+ * `{ trusted: false }` and carries nothing (an untrusted app learns nothing
+ * about its registration from this read).
  */
 export type SheetTarget = {
 	trusted: false;
