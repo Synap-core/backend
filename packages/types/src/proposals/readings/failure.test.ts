@@ -239,3 +239,34 @@ describe("failureHandlingView — a missing connection (A6)", () => {
     });
   });
 });
+
+describe("failureHandlingView: the AI's session ended", () => {
+  const data = {
+    failure: {
+      errorClass: "conflict",
+      handling: {
+        owner: "ai",
+        why: "returned",
+        at: "2026-12-18T10:00:00.000Z",
+        errorId: "e1",
+        errorClass: "conflict",
+        returns: { conflict: 1 },
+      },
+    },
+  };
+  it("shows needs_you with Try again once the session is closed", () => {
+    const v = failureHandlingView(
+      { status: "approval_failed", data, sessionStatus: "closed" },
+      { now: Date.parse("2026-12-21T10:00:00.000Z"), locale: "en" }
+    );
+    expect(v?.state).toBe("needs_you");
+    expect(v?.action).toBe("try_again");
+  });
+  it("stays sent back while the session is active", () => {
+    const v = failureHandlingView(
+      { status: "approval_failed", data, sessionStatus: "active" },
+      { now: Date.parse("2026-12-21T10:00:00.000Z"), locale: "en" }
+    );
+    expect(v?.state).toBe("sent_back");
+  });
+});

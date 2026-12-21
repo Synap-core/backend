@@ -43,6 +43,7 @@
  */
 
 import type { FailureErrorClass } from "../failures/index.js";
+import { TERMINAL_SESSION_STATUSES } from "../focus-sessions/statuses.js";
 
 /** Where the stamp lives: `data.failure[FAILURE_HANDLING_KEY]`. */
 export const FAILURE_HANDLING_KEY = "handling" as const;
@@ -233,6 +234,8 @@ export function isFailureHeldOffPerson(
   input: {
     status: string | null | undefined;
     data?: unknown;
+    /** The status of the session the request is filed in, when read. */
+    sessionStatus?: string | null;
   },
   now: number = Date.now()
 ): boolean {
@@ -241,8 +244,21 @@ export function isFailureHeldOffPerson(
   }
   const handling = readFailureHandling(input.data);
   if (!handling) return false;
-  const owner = effectiveFailureOwner(handling, now);
+  const owner = effectiveFailureOwner(handling, now, input.sessionStatus);
   return owner === "ai" || owner === "system";
+}
+
+/**
+ * Is there no AI left working in this session? Ended (closed, cancelled,
+ * failed) or reaped (`stale`). A status never read (`null`/`undefined`) is NOT
+ * "ended": a session nobody let us see keeps the hand-back, as everywhere.
+ */
+export function sessionHoldsNoAi(status: string | null | undefined): boolean {
+  return (
+    status != null &&
+    (status === "stale" ||
+      (TERMINAL_SESSION_STATUSES as readonly string[]).includes(status))
+  );
 }
 
 /**
@@ -252,11 +268,20 @@ export function isFailureHeldOffPerson(
  */
 export const FAILURE_RETRY_OVERDUE_MS = 6 * 3_600_000;
 
-/** Who holds it now: the stamp's owner, unless its retry is long overdue. */
+/**
+ * Who holds it now: the stamp's owner, unless its retry is long overdue, or
+ * it was handed back to an AI whose session has since ended (founder, 21 Dec
+ * 2026, decision D6): then it is the person's, with no data written. Pass the
+ * filing session's status (`sessionStatus`); absent, the stamp is read as is.
+ */
 export function effectiveFailureOwner(
   handling: Pick<FailureHandling, "owner" | "nextAt">,
-  now: number = Date.now()
+  now: number = Date.now(),
+  sessionStatus?: string | null
 ): FailureHandlingOwner {
+  if (handling.owner === "ai" && sessionHoldsNoAi(sessionStatus)) {
+    return "person";
+  }
   if (handling.owner !== "system" || !handling.nextAt) return handling.owner;
   const due = Date.parse(handling.nextAt);
   return Number.isFinite(due) && now - due > FAILURE_RETRY_OVERDUE_MS

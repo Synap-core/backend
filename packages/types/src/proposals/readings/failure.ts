@@ -29,6 +29,7 @@ import { proposalsT } from "../copy.js";
 import {
   FAILURE_RETRY_ATTEMPTS,
   effectiveFailureOwner,
+  isAiFixableFailureClass,
   readFailureHandling,
   type FailureHandling,
   type FailureHandlingOwner,
@@ -62,6 +63,11 @@ export function failureHandlingAction(
   const cls = handling.errorClass ?? "";
   if (CONNECT.has(cls)) return "connect";
   if (RETRYABLE.has(cls)) return "try_again";
+  // The AI that would have revised it is gone (founder D6, 21 Dec 2026): the
+  // person's one move is to try the same request again.
+  if (handling.why === "unreachable" && isAiFixableFailureClass(cls)) {
+    return "try_again";
+  }
   return "dismiss";
 }
 
@@ -86,6 +92,8 @@ export interface FailureHandlingRow {
   status?: string | null;
   /** The stored envelope (`proposals.data`). */
   data?: unknown;
+  /** The filing session's status, when read (see `effectiveFailureOwner`). */
+  sessionStatus?: string | null;
 }
 
 const named = (name: string | null | undefined): string | null =>
@@ -114,7 +122,18 @@ export function failureHandlingView(
   const since = formatRelative(handling.at, opts.now ?? Date.now(), {
     locale,
   });
-  if (handling.owner === "ai") {
+  const owner = effectiveFailureOwner(
+    handling,
+    opts.now ?? Date.now(),
+    row.sessionStatus
+  );
+  // Handed back to an AI whose session ended: it reads as the person's, said
+  // as "no longer working on this" (the stamp itself is not rewritten).
+  const why: FailureHandling["why"] =
+    handling.owner === "ai" && owner === "person"
+      ? "unreachable"
+      : handling.why;
+  if (owner === "ai") {
     return {
       state: "sent_back",
       owner: "ai",
@@ -128,7 +147,6 @@ export function failureHandlingView(
       actionLabel: null,
     };
   }
-  const owner = effectiveFailureOwner(handling, opts.now ?? Date.now());
   if (owner === "system") {
     const max = handling.maxAttempts ?? FAILURE_RETRY_ATTEMPTS;
     return {
@@ -151,21 +169,21 @@ export function failureHandlingView(
       actionLabel: null,
     };
   }
-  const action = failureHandlingAction(handling);
+  const action = failureHandlingAction({ ...handling, why });
   const note =
-    handling.why === "loop_cap"
+    why === "loop_cap"
       ? agent
         ? t("proposals.failure.why.loop_cap", { agent })
         : t("proposals.failure.why.loop_capUnnamed")
-      : handling.why === "unreachable"
+      : why === "unreachable"
         ? agent
           ? t("proposals.failure.why.unreachable", { agent })
           : t("proposals.failure.why.unreachableUnnamed")
-        : handling.why === "retries_done"
+        : why === "retries_done"
           ? t("proposals.failure.why.retries_done", {
               max: handling.maxAttempts ?? FAILURE_RETRY_ATTEMPTS,
             })
-          : handling.why === "awaiting_connection"
+          : why === "awaiting_connection"
             ? t("proposals.failure.why.awaiting_connection")
             : null;
   return {
