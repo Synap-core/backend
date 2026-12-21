@@ -1809,7 +1809,8 @@ export function compareRunsForPage(
  *      a microsecond column the millisecond cursor cannot name exactly;
  *   2. here: rows inside that millisecond that the previous page already
  *      returned are dropped by the total order (`compareRunsForPage`).
- * Each ledger over-fetches one row, so "more exists" is known without a count.
+ * Each ledger over-fetches two rows (the cursor's own row, and one to know
+ * "more exists") so no count is needed.
  *
  * Bound: if one ledger holds more than `limit` runs in the cursor's exact
  * millisecond, step 2 can eat a page's worth of them — the feed then ends
@@ -1829,7 +1830,10 @@ export async function listRunsPage(
       ? { startedBefore: new Date(new Date(cursor.at).getTime() + 1) }
       : {}),
   };
-  const collected = await collectRuns(input, scope, limit + 1);
+  // +2: the cursor's own row is read again (`< at + 1ms`) and occupies one
+  // slot of its ledger, and one more row says "more exists". With +1 a ledger
+  // that held the cursor row and the next page's rows ended the feed early.
+  const collected = await collectRuns(input, scope, limit + 2);
   const after = cursor
     ? collected.filter(
         (r) =>
