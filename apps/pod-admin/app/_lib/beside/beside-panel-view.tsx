@@ -19,7 +19,9 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 import Link from "next/link";
@@ -42,6 +44,24 @@ import {
 } from "./beside-model";
 import { besideKeyAction, isTextEntry } from "./beside-keys";
 import { CATALOGS } from "./copy";
+import {
+  BESIDE_WIDTH_DEFAULT,
+  BESIDE_WIDTH_MIN,
+  clampWidth,
+  maxWidth,
+  readWidth,
+  widthFromDrag,
+  widthFromKey,
+  writeWidth,
+} from "./beside-width-model";
+
+function store(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 const MENU_WORD = {
   "copy-link": "panel.copyLink",
@@ -120,6 +140,55 @@ export function BesidePanel({
       ? t("panel.time")
       : resolveObjectNoun(target.kind, locale);
   const about = besideObject(target);
+  // The width the person chose (kept per browser). Server and first paint use
+  // the default; the remembered one applies after mount.
+  const [width, setWidth] = useState(BESIDE_WIDTH_DEFAULT);
+  const [winWidth, setWinWidth] = useState(1440);
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  useEffect(() => {
+    setWinWidth(window.innerWidth);
+    setWidth(clampWidth(readWidth(store()), window.innerWidth));
+    const onResize = () => {
+      setWinWidth(window.innerWidth);
+      setWidth((w) => clampWidth(w, window.innerWidth));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const commit = (next: number) => {
+    setWidth(next);
+    writeWidth(store(), next);
+  };
+  const onHandleKey = (event: KeyboardEvent<HTMLElement>) => {
+    const next = widthFromKey(
+      width,
+      event.key,
+      window.innerWidth,
+      event.shiftKey
+    );
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    commit(next);
+  };
+  const onHandleDown = (event: PointerEvent<HTMLElement>) => {
+    drag.current = { x: event.clientX, width };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  };
+  const onHandleMove = (event: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (d) {
+      setWidth(widthFromDrag(d.width, d.x, event.clientX, window.innerWidth));
+    }
+  };
+  const onHandleUp = (event: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    commit(widthFromDrag(d.width, d.x, event.clientX, window.innerWidth));
+  };
   const page = openPath(about.kind, about.id);
 
   // Opened (or replaced) by the person: their focus follows the object.
@@ -152,16 +221,36 @@ export function BesidePanel({
       onKeyDown={onKeyDown}
       data-beside-kind={target.kind}
       className={[
-        "beside-panel flex w-[370px] shrink-0 flex-col border-l border-foreground/[0.06]",
+        "beside-panel relative flex shrink-0 flex-col border-l border-foreground/[0.06]",
         overlay
           ? `${OVERLAY_CLASS} ${pageBody ? "overflow-hidden" : "overflow-y-auto"}`
           : pageBody
             ? PAGE_BODY_CLASS[placement]
             : PLACEMENT_CLASS[placement],
       ].join(" ")}
+      style={overlay ? { width: BESIDE_WIDTH_DEFAULT } : { width }}
       data-page-body={pageBody ? "" : undefined}
       data-beside-overlay={overlay ? "" : undefined}
     >
+      {overlay ? null : (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("panel.resize")}
+          aria-valuenow={width}
+          aria-valuemin={BESIDE_WIDTH_MIN}
+          aria-valuemax={maxWidth(winWidth)}
+          tabIndex={0}
+          data-beside-resize=""
+          onKeyDown={onHandleKey}
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={onHandleUp}
+          onPointerCancel={onHandleUp}
+          onDoubleClick={() => commit(BESIDE_WIDTH_DEFAULT)}
+          className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-foreground/[0.12] focus-visible:bg-foreground/[0.12] focus-visible:outline-none"
+        />
+      )}
       {pageBody ? (
         <h2 id={headingId} ref={heading} tabIndex={-1} className="sr-only">
           {noun}
