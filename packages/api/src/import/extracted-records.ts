@@ -1247,13 +1247,11 @@ export function reviewExtractedRecord(
     !NAMED_KINDS.has(slug);
   // 6. The note itself restated: not made, its links and description go to
   // the note (`import-deep.ts`).
-  // 6, widened: a record whose passage covers most of a short note.
-  const passage =
-    excerpt ??
-    (hasText(record.content) &&
-    source.collapsed.includes(collapse(record.content))
-      ? record.content
-      : undefined);
+  // 6, widened: a record whose VERIFIED passage covers most of a short note.
+  // Only the excerpt counts: a body that copies the note is rule 2's (a
+  // section copy, dropped and counted as such, which stays the more specific
+  // verdict).
+  const passage = excerpt;
   if (
     (context.sourceTitle !== undefined &&
       restatesShortFileNote({
