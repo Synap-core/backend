@@ -2215,8 +2215,8 @@ export async function resolveAvailableActions(
 }
 
 /**
- * A start a playbook's activator compiled (join role `activator` / `link`) is
- * written on the PLAYBOOK: a second edit here would be a second place to write
+ * A start a playbook's activator compiled (join role `activator` / `link`) has
+ * its content written on the PLAYBOOK: a second edit here would be a second place to write
  * the same WHEN, overwritten by the next compile pass. Refused, naming the
  * process to edit instead. The compile pass itself writes through this router
  * as `governedByParentWrite: "rule.update"` and passes. Hand-written starters
@@ -3149,7 +3149,18 @@ export const automationsRouter = router({
         action: "update",
         workspaceId: existing.workspaceId,
       });
-      await assertNotCompiledStart(database, ctx, input.id);
+      // A compiled start's CONTENT is written on the process. A status move
+      // (`status`) stays here until the process page has its own toggle.
+      if (
+        input.name !== undefined ||
+        input.description !== undefined ||
+        input.triggerType !== undefined ||
+        input.triggerConfig !== undefined ||
+        input.flowDefinition !== undefined ||
+        input.metadata !== undefined
+      ) {
+        await assertNotCompiledStart(database, ctx, input.id);
+      }
 
       // An edit made against an older definition than the stored one is
       // refused: two writers editing one flow must not overwrite each other.
@@ -3693,7 +3704,6 @@ export const automationsRouter = router({
         action: "activate",
         workspaceId: existing.workspaceId,
       });
-      await assertNotCompiledStart(database, ctx, input.id);
       if (existing.status === "active") {
         return { status: "already_active" };
       }
@@ -3767,10 +3777,6 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
         stopsOnly: true,
       });
-      // A compiled start's on/off is the activator's (`enabled`), so its pause
-      // is made on the process too: a pause here would leave the rule live and
-      // the next pass would not resume it.
-      await assertNotCompiledStart(database, ctx, input.id);
 
       const paused = await setAutomationStatus(database, {
         id: input.id,

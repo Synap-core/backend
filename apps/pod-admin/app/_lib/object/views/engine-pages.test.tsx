@@ -421,7 +421,7 @@ describe("an automation's page", () => {
     expect(header).not.toContain("Open in app");
   });
 
-  it("a start a process compiled is read-only: its owner is named and linked, and there is no Pause", () => {
+  it("a start a process compiled is read-only: its owner is named and linked, and Pause stays", () => {
     h.rule = {
       ...(h.rule as object),
       compiledStartOf: { playbookId: PLAYBOOK, playbookName: "Weekly review" },
@@ -432,7 +432,7 @@ describe("an automation's page", () => {
       "This is how Weekly review starts. Change it on the process."
     );
     expect(html).toContain(`/${PLAYBOOK}`);
-    expect(text(headerOf(html))).not.toContain("Pause");
+    expect(text(headerOf(html))).toContain("Pause");
   });
 
   it('names it by the vocabulary\'s noun, never "Rule"', () => {

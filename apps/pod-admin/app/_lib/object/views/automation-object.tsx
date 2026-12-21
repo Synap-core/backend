@@ -158,7 +158,7 @@ export function AutomationObject({
     });
   }
 
-  // A start a process compiled is changed on the process: no Pause / Turn on.
+  // A start a process compiled: its sentence is read-only (changed on the process).
   const startOf = rule.compiledStartOf
     ? {
         id: rule.compiledStartOf.playbookId,
@@ -197,7 +197,7 @@ export function AutomationObject({
           summary: automationSummary(rule),
           status: machinePill("automation", rule.status),
           breadcrumb: frame.breadcrumb?.(rule.name),
-          primaryAction: startOf ? undefined : canPause ? (
+          primaryAction: canPause ? (
             <Button
               size="sm"
               radius="md"

@@ -1,7 +1,8 @@
 /**
  * A start a playbook's activator compiled is written on the PROCESS (process
  * owns its starts, step 1): the automation doors refuse to edit it and name
- * the playbook. tRPC `automations.update`/`activate`/`pause` are the ONE door
+ * the playbook; a status move (pause, activate) stays open. tRPC
+ * `automations.update` is the ONE door
  * under Hub REST PATCH, `synap_update_automation` and the CLI (each calls this
  * router), so one guard covers them. The compile pass writes through the same
  * router as `governedByParentWrite: "rule.update"` and must still pass.
@@ -140,14 +141,32 @@ const refused = (p: Promise<unknown>) =>
 
 describe("an automation a playbook activator compiled is edited on the process", () => {
   for (const role of ["activator", "link"]) {
-    it(`refuses update, activate and pause on a "${role}" start, naming the process`, async () => {
+    it(`refuses a content edit of a "${role}" start, naming the process`, async () => {
       await seed(role, "active");
-      await refused(caller(PERSON).update({ id: AUTOMATION, name: "Renamed" }));
-      await refused(caller(PERSON).pause({ id: AUTOMATION }));
-      await seed(role, "paused");
-      await refused(caller(PERSON).activate({ id: AUTOMATION }));
-      const row = await automationRow();
-      expect(row).toEqual({ status: "paused", name: "Start weekly" });
+      for (const change of [
+        { name: "Renamed" },
+        { description: "x" },
+        { triggerType: "manual" as const },
+        { triggerConfig: {} },
+        { flowDefinition: { nodes: [], edges: [] } },
+        { metadata: { a: 1 } },
+      ]) {
+        await refused(caller(PERSON).update({ id: AUTOMATION, ...change }));
+      }
+      expect(await automationRow()).toEqual({
+        status: "active",
+        name: "Start weekly",
+      });
+    });
+
+    it(`still lets "${role}" start be paused and turned on`, async () => {
+      await seed(role, "active");
+      await caller(PERSON).pause({ id: AUTOMATION });
+      expect((await automationRow()).status).toBe("paused");
+      await caller(PERSON).activate({ id: AUTOMATION });
+      expect((await automationRow()).status).toBe("active");
+      await caller(PERSON).update({ id: AUTOMATION, status: "paused" });
+      expect((await automationRow()).status).toBe("paused");
     });
   }
 
