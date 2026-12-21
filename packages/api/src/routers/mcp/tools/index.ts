@@ -8068,7 +8068,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit, and the steps you send with it are checked first: a refused definition is never proposed. Send expectedVersion (the automation's `version` as you read it) so an edit made on top of someone else's newer one is refused instead of overwriting it. A refused change returns status='invalid' naming what to fix; a stale expectedVersion returns status='stale' with currentVersion (read again and resend); an unknown id returns 'not_found'.",
+        "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit, a status change included, is checked by the same validator (every capability step's verb must exist) and only then returns status='proposed' for review. Read it first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back: a step you leave out is removed. Keep each step's id so its run history and map place stay. Replies: 'invalid' (names what to fix), 'stale' (read again), 'not_found'.",
       input: z.object({
         id: z.string().describe("UUID of the automation to edit."),
         name: z.string().optional().describe("New display name."),
@@ -8118,7 +8118,7 @@ export function toolDefinitions() {
           .positive()
           .optional()
           .describe(
-            "The automation's `version` as you read it (detail:'full'). If it changed since, the edit is refused with status='stale' and currentVersion."
+            "The `version` you read; if it moved, the edit is refused as 'stale' with currentVersion."
           ),
       }),
     }),
