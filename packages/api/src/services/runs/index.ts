@@ -313,7 +313,8 @@ function eventsFeedSince(scope: LedgerScope, exactRunId?: string): Date {
   // cursor: the cursor is only an upper bound (`startedBefore`). Anchoring the
   // floor to the cursor would skip the events between an older table-ledger
   // row that ends a page and `now - window`.
-  return new Date(Date.now() - RUNS_FEED_WINDOW_MS);
+  const anchor = scope.startedBefore?.getTime() ?? Date.now();
+  return new Date(anchor - RUNS_FEED_WINDOW_MS);
 }
 
 /** The lower bound of reading the events of ONE run whose start is known. */
