@@ -21,6 +21,7 @@ import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { podAdminRole } from "../../../lib/kratos";
 import { opensHome } from "../../../lib/route-policy";
 import { ProposalReview } from "./ProposalReview";
+import { readSheetParams } from "./sheet-model";
 import { ReceiverBeside } from "../../_lib/beside/beside-panel";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +38,10 @@ export default async function ProposalPage({
   const { id } = await params;
   // `?details=1` keeps the full request card: without it a request about one
   // existing object opens on that object (`proposalOpenPath`).
-  const { details } = await searchParams;
+  const sp = await searchParams;
+  const { details } = sp;
+  // `?sheet=1`: the compact confirm sheet an app opens in a popup.
+  const sheet = readSheetParams(sp);
   // Same header plumbing the (admin) layout uses. A decision surface reached
   // from an email has to say WHICH pod it speaks for and who the reader is
   // signed in as — without that, a legitimate approval request is
@@ -49,6 +53,22 @@ export default async function ProposalPage({
   const answer = await podAdminRole(h);
   const role = answer === "admin" ? "admin" : "member";
   const identity = h.get("x-pod-admin-email") ?? undefined;
+  if (sheet) {
+    // The sheet is the pod's own view and nothing else: no room beside it, no
+    // door into the console, and (proxy) never inside a frame.
+    return (
+      <ConsoleRoleProvider role={role}>
+        <ProposalReview
+          proposalId={id}
+          details
+          podHost={h.get("host") ?? undefined}
+          identity={identity}
+          canGoHome={false}
+          sheet={sheet}
+        />
+      </ConsoleRoleProvider>
+    );
+  }
   return (
     <ConsoleRoleProvider role={role}>
       {/* A room the request names (an outbound message's) opens beside the

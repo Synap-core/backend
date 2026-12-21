@@ -82,29 +82,34 @@ describe("scopeHref", () => {
     );
   });
 
-  it("opens Building blocks on its first part, filtered to a space (never the redirect that drops the query)", () => {
-    const href = scopeHref(ws, { kind: "section", section: "buildingBlocks" });
-    expect(href.split("?")[0]).toBe("/building-blocks/cells");
-    expect(q(href.split("?")[1]).get("space")).toBe(WS);
-    // A project: no space chip set, the scope rides along, sidebar kept.
-    const projectHref = scopeHref(pr, {
-      kind: "section",
-      section: "buildingBlocks",
-    });
-    expect(q(projectHref.split("?")[1]).get("space")).toBeNull();
-    expect(q(projectHref.split("?")[1]).get("scope")).toBe(`project:${PR}`);
-  });
-
-  it("opens Views with the scope, filtered to a space", () => {
-    const href = scopeHref(ws, { kind: "section", section: "views" });
+  it("opens Display on its first page, Views, filtered to a space", () => {
+    const href = scopeHref(ws, { kind: "section", section: "display" });
     expect(href.split("?")[0]).toBe("/views");
     expect(q(href.split("?")[1]).get("space")).toBe(WS);
+    expect(q(href.split("?")[1]).get("scope")).toBe(`workspace:${WS}`);
   });
 
-  it("opens Pages with the scope, filtered to a space", () => {
-    const href = scopeHref(ws, { kind: "section", section: "pages" });
-    expect(href.split("?")[0]).toBe("/pages");
-    expect(q(href.split("?")[1]).get("space")).toBe(WS);
+  it("opens each of its pages with the scope: Building blocks on its first part (never the redirect that drops the query), every one filtered to a space", () => {
+    const view = scopedSectionView(
+      ws,
+      sectionFor(navSection("display"), "admin")!
+    );
+    const by = Object.fromEntries(view.pages.map((p) => [p.id, p.href]));
+    expect(by.views.split("?")[0]).toBe("/views");
+    expect(by.pages.split("?")[0]).toBe("/pages");
+    expect(by.buildingBlocks.split("?")[0]).toBe("/building-blocks/cells");
+    for (const href of Object.values(by)) {
+      expect(q(href.split("?")[1]).get("space"), href).toBe(WS);
+    }
+    // A project: no space chip set, the scope rides along, sidebar kept.
+    const projectView = scopedSectionView(
+      pr,
+      sectionFor(navSection("display"), "admin")!
+    );
+    for (const p of projectView.pages) {
+      expect(q(p.href.split("?")[1]).get("space"), p.id).toBeNull();
+      expect(q(p.href.split("?")[1]).get("scope"), p.id).toBe(`project:${PR}`);
+    }
   });
 
   it("opens goals and chats at their /open pages, and a project's space as that space", () => {
@@ -145,11 +150,9 @@ describe("activeRowKey", () => {
     expect(activeRowKey(nav, "/entities", scoped)).toBe("section:data");
     expect(activeRowKey(nav, "/engine", scoped)).toBe("section:engine");
     expect(activeRowKey(nav, "/processes/p1", scoped)).toBe("section:engine");
-    expect(activeRowKey(nav, "/building-blocks/in-use", scoped)).toBe(
-      "section:buildingBlocks"
-    );
-    expect(activeRowKey(nav, "/views", scoped)).toBe("section:views");
-    expect(activeRowKey(nav, "/pages", scoped)).toBe("section:pages");
+    for (const path of ["/building-blocks/in-use", "/views", "/pages"]) {
+      expect(activeRowKey(nav, path, scoped), path).toBe("section:display");
+    }
     expect(sectionOfPath("/database")).toBeNull();
   });
 });
@@ -167,12 +170,7 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
       expect(view.pages.map((p) => p.id)).toEqual(
         pod(id).pages.map((p) => p.id)
       );
-      // Views, Pages and Building blocks are plain rows: a landing, no pages.
-      if (id === "views" || id === "pages" || id === "buildingBlocks") {
-        expect(view.pages, id).toEqual([]);
-      } else {
-        expect(view.pages.length, id).toBeGreaterThan(0);
-      }
+      expect(view.pages.length, id).toBeGreaterThan(0);
     }
     // What the founder named: Data › Kinds, Entities, Documents (17 Dec
     // 2026, plan v4); Engine › Processes,

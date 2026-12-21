@@ -82,6 +82,7 @@ vi.mock("../../../../lib/trpc", () => ({
 import { en as displayEn } from "../../display/_lib/copy";
 import { en, fr as frCatalog } from "./copy";
 import { en as hubEn } from "../../components/section-hub-copy";
+import { GALLERY_GRID } from "../../components/gallery-card";
 import { DocumentsPage } from "./documents-page";
 
 const ROWS = [
@@ -335,7 +336,7 @@ describe("DocumentsPage", () => {
 });
 
 describe("DocumentsPage as a grid or a list", () => {
-  const GRID = "grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
+  const GRID = GALLERY_GRID;
   const pressed = (html: string, label: string) =>
     new RegExp(
       `<button[^>]*aria-label="${label}"[^>]*aria-pressed="true"`

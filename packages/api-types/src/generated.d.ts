@@ -2424,6 +2424,12 @@ export type TimelineWire = {
 		url: string;
 	};
 	truncated: boolean;
+	/**
+	 * No fact key of the PR was found, so the read covered the last year
+	 * only: an empty list is then not "no such PR". Absent when the PR's own
+	 * first fact anchored the window.
+	 */
+	windowLimited?: boolean;
 };
 /** A part as read: the value, or that its read failed. */
 export type RequestContextPart<T> = {
@@ -27351,6 +27357,29 @@ export interface ApprovalRunTwin {
 	/** The record's kind (profile slug). */
 	kind: string;
 }
+/**
+ * Where the proposal confirm sheet may send its result (plan 2f9239a2).
+ *
+ * An app opens `<pod-admin>/proposal/<id>?sheet=1&client_id=<id>` in a popup;
+ * the person decides on the pod. The sheet reports the decision back to the
+ * app ONLY when the pod marks that client_id trusted, and only to what the
+ * app REGISTERED: its redirect URIs. Neither the origin nor the return
+ * address ever comes from the URL (a link is attacker-writable).
+ *
+ * ONE trust rule: `podAppTrusted` (routers/oauth/app-client.ts: exact
+ * client_id, lapses with the document, never a Synap app). This file adds
+ * only the registered redirect URIs of a trusted client.
+ *
+ * Fail closed: untrusted, or trusted with no registered redirect URI, answers
+ * `{ trusted: false }` and carries nothing (an untrusted app learns nothing
+ * about its registration from this read).
+ */
+export type SheetTarget = {
+	trusted: false;
+} | {
+	redirectUris: string[];
+	trusted: true;
+};
 /** The thing work would be about: an entity the viewer can read. */
 export interface StartWorkSubject {
 	kind: "entity";
@@ -36822,6 +36851,8 @@ export type ImportQualityReport = {
 		extractedEmpty?: number;
 		/** Of those: no body and no description. */
 		extractedWithoutBody?: number;
+		/** Of those: no passage of their note was quoted and found in it (hollow). */
+		extractedWithoutExcerpt?: number;
 		/** Empty files: nothing to import, skipped and named. */
 		filesEmpty?: number;
 		filesFailed?: number;
@@ -36829,6 +36860,8 @@ export type ImportQualityReport = {
 		filesNotStructured?: number;
 		filesProcessed?: number;
 		foldedFiles?: number;
+		/** Fields dropped as invented: a status the note never states, "Other". */
+		inventedFieldsDropped?: number;
 		linkedExisting: number;
 		/**
 		 * What the run would lose or blur, counted so a high score cannot hide
@@ -36839,6 +36872,8 @@ export type ImportQualityReport = {
 		pathTwins?: number;
 		/** Files whose text is proposed as an update of a name-matched record. */
 		proposedUpdates?: number;
+		/** Records folded into their file note because they restated it. */
+		restatementsFolded?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
@@ -72587,6 +72622,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				success: boolean;
 			};
+		}>;
+		sheetTarget: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				clientId: string;
+			};
+			meta: object;
+			output: SheetTarget;
 		}>;
 		source: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

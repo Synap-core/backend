@@ -67,7 +67,7 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * 55840672: enrichment-projector.ts, metadata-projector.ts). Lowered to 43
  * when status-groups.ts and interaction-evidence.ts moved off the log.
  */
-const CEILING = 43;
+const CEILING = 36;
 
 /** Whether a source file reads the `events` table directly. */
 function readsEventsDirectly(source: string): boolean {
