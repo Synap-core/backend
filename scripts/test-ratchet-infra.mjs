@@ -444,8 +444,65 @@ export function parseRerun(value) {
   return v;
 }
 
+/**
+ * `certain-red --report=<shard report dir> [--selection=<selection.json>]
+ * [--shard=k]`: the shard step's verdict. Returns the exit code: 1 only when
+ * certainRed says so (the file and reason are printed as errors), else 0. Any
+ * error reading the reports or the selection is 0: the checker never fails a
+ * shard itself (the judge still judges every report).
+ */
+export function certainRedCli(argv, env = process.env) {
+  const flag = (name) =>
+    argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  try {
+    const dir = flag("report");
+    if (!dir) throw new Error("--report=<shard report dir> is required");
+    const baseline = baselineSet(
+      readFileSync(
+        join(REPO_ROOT, "scripts", "test-ratchet-baseline.txt"),
+        "utf8"
+      )
+    );
+    let redAtBase = new Set();
+    const selection = flag("selection");
+    if (selection && existsSync(selection))
+      redAtBase = new Set(
+        JSON.parse(readFileSync(selection, "utf8")).redAtBase ?? []
+      );
+    const { reports, retries } = readShardDir(dir, Number(flag("shard")) || 0);
+    const r = certainRed({
+      reports,
+      retries,
+      baseline,
+      redAtBase,
+      root: flag("root") ?? REPO_ROOT,
+    });
+    if (!r.certain) {
+      console.log(`certain-red: no (${r.reasons.join("; ")})`);
+      return 0;
+    }
+    for (const reason of r.reasons)
+      console.log(`::error::certain red in this shard: ${reason}`);
+    const lines = [
+      "### Full suite: certain red (fail-fast)",
+      "This shard holds a new failure the judge will also fail (not a timeout, not in the baseline, not red at base, not passed on the retry). The other shards were cancelled by fail-fast; the judge names this one.",
+      ...r.reasons.map((x) => `- ${x}`),
+    ];
+    if (env.GITHUB_STEP_SUMMARY)
+      appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join("\n\n")}\n`);
+    return 1;
+  } catch (e) {
+    console.log(`certain-red: not checked (${e.message}); shard unchanged`);
+    return 0;
+  }
+}
+
 // ── CLI ──────────────────────────────────────────────────────────────────────
 export function main(argv = process.argv.slice(2), env = process.env) {
+  if (argv[0] === "certain-red") {
+    process.exitCode = certainRedCli(argv, env);
+    return;
+  }
   const flag = (name) =>
     argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
   const mode = argv[0];

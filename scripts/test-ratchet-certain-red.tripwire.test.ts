@@ -33,6 +33,7 @@ import {
   baselineSet,
   certainRed,
   classify,
+  main,
   readShards,
 } from "./test-ratchet-infra.mjs";
 
@@ -237,6 +238,68 @@ describe("certainRed agrees with the infra check on the real main runs", () => {
       );
       expect(verdicts(dir)).toEqual({ rerun: [], certain: [2] });
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("ci.yml wires certainRed into the Full suite shards (merge queue only)", () => {
+  const ci = readFileSync(join(REPO, ".github/workflows/ci.yml"), "utf8");
+  const shard = ci.split(/^ {2}full-suite-shard:\n/m)[1].split(/^ {2}\S/m)[0];
+  const SWITCH =
+    "github.event_name == 'merge_group' && vars.QUEUE_FAIL_FAST != 'off'";
+
+  it("fail-fast is on for the merge queue only, behind the kill switch", () => {
+    expect(shard).toContain(`fail-fast: \${{ ${SWITCH} }}`);
+    expect(shard).not.toMatch(/fail-fast: (true|false)\s*$/m);
+  });
+
+  it("the verdict step is last, after the report upload, behind the same switch", () => {
+    const steps = shard.split(/^ {6}- /m).slice(1);
+    const names = steps.map((s) => s.split("\n")[0]);
+    const up = names.indexOf("name: Upload this shard's reports");
+    const verdict = names.indexOf("name: Shard verdict (certain red only)");
+    expect(up).toBeGreaterThan(-1);
+    expect(verdict).toBe(up + 1);
+    expect(verdict).toBe(names.length - 1);
+    expect(steps[verdict]).toContain(SWITCH);
+    expect(steps[verdict]).toContain("test-ratchet-infra.mjs certain-red");
+  });
+
+  it("the judge and the infra check still run after a failed shard", () => {
+    for (const id of ["full-suite-infra", "full-suite"]) {
+      const job = ci.split(new RegExp(`^ {2}${id}:\\n`, "m"))[1];
+      expect(job.split(/^ {2}\S/m)[0]).toMatch(
+        /\n {4}if: \$\{\{ !cancelled\(\)/
+      );
+    }
+  });
+});
+
+describe("the certain-red CLI", () => {
+  const run = (args: string[]) =>
+    main(["certain-red", ...args], {} as NodeJS.ProcessEnv);
+  it("exits 1 on a certain red, 0 on a timeout-only shard, 0 on an unreadable dir", () => {
+    const dir = mkdtempSync(join(tmpdir(), "certain-red-cli-"));
+    try {
+      writeFileSync(
+        join(dir, "a.json"),
+        JSON.stringify(report([FILE, assertionFail]).json)
+      );
+      process.exitCode = 0;
+      run([`--report=${dir}`]);
+      expect(process.exitCode).toBe(1);
+      writeFileSync(
+        join(dir, "a.json"),
+        JSON.stringify(report([SLOW, testTimeout]).json)
+      );
+      process.exitCode = 0;
+      run([`--report=${dir}`]);
+      expect(process.exitCode).toBe(0);
+      run([`--report=${join(dir, "missing")}`]);
+      expect(process.exitCode).toBe(0);
+    } finally {
+      process.exitCode = 0;
       rmSync(dir, { recursive: true, force: true });
     }
   });
