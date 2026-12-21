@@ -2,6 +2,8 @@
  * THE RUNS FEED WINDOW — the events-backed feeds (direct capability runs,
  * refused agent writes) read the last `RUNS_FEED_WINDOW_MS` (30 days, founder
  * decision 3ecea0df) and no further, through `readEvents`; `since` widens it.
+ * The floor is `since ?? now - window` on EVERY page: a page cursor is only an
+ * upper bound, so paging neither skips nor adds events.
  *
  * Real SQL on PGlite (as the session-lens sibling): each assertion is about
  * which rows the engine returns. The `events` table is a plain table here, so
@@ -240,5 +242,79 @@ describe("runs feed window", () => {
     const kinds = detail?.activity.map((a) => a.kind) ?? [];
     expect(kinds).toContain("lead_inside");
     expect(kinds).not.toContain("lead_outside");
+  });
+
+  it("a page cursor is only an upper bound: paging shows an in-horizon event exactly once and none outside it", async () => {
+    await h.client!.exec(`delete from events; delete from proposals;`);
+    const E10 = randomUUID();
+    const E20 = randomUUID();
+    const E35 = randomUUID();
+    const E40 = randomUUID();
+    const P50 = randomUUID();
+    await insertEvent(E10, ago(10), capabilityRun);
+    await insertEvent(E20, ago(20), capabilityRun);
+    await insertEvent(E35, ago(35), capabilityRun);
+    await insertEvent(E40, ago(40), capabilityRun);
+    // A TABLE-ledger run older than every event: the page that ends on it is
+    // the one a cursor-anchored floor used to move the events window under.
+    await h.client!.query(
+      `insert into proposals (id, proposal_type, target_type, target_id, status,
+         correlation_id, session_id, workspace_id, project_id, created_at, reviewed_at, data)
+       values ($1,'capability.run','capability','t','approved',$2,null,null,null,$3,$3,$4::jsonb)`,
+      [
+        P50,
+        randomUUID(),
+        ago(50),
+        JSON.stringify({ verbId: "v", runResult: { ok: 1 } }),
+      ]
+    );
+    const walk = async (since?: Date) => {
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (let i = 0; i < 10; i++) {
+        const page = await listRunsPage({
+          userId: USER,
+          flowType: "capability",
+          limit: 1,
+          ...(since ? { since } : {}),
+          ...(cursor ? { cursor } : {}),
+        });
+        seen.push(...page.runs.map((r) => r.id));
+        if (!page.nextCursor) break;
+        cursor = page.nextCursor;
+      }
+      return seen;
+    };
+    // Default horizon: the 10d and 20d events, once each, then the table row.
+    // The 35d and 40d events are outside it on EVERY page.
+    expect(await walk()).toEqual([E10, E20, P50]);
+    // `since` = 60d widens the horizon on every page, same single pass.
+    expect(await walk(new Date(Date.now() - 60 * DAY_MS))).toEqual([
+      E10,
+      E20,
+      E35,
+      E40,
+      P50,
+    ]);
+  });
+
+  it("the start hint bounds the events read of one run's detail", async () => {
+    // The 40d-old run: a hint near its real start still finds it ...
+    const found = await getRun({
+      userId: USER,
+      flowType: "capability",
+      id: CORR_OUTSIDE,
+      startedAt: new Date(ago(40)),
+    });
+    expect(found?.run.id).toBe(CORR_OUTSIDE);
+    // ... and a hint that places the start 5 days ago reads from 6 days ago,
+    // which the 40d-old event is outside of: the hint, not the epoch, bounds it.
+    const bounded = await getRun({
+      userId: USER,
+      flowType: "capability",
+      id: CORR_OUTSIDE,
+      startedAt: new Date(ago(5)),
+    });
+    expect(bounded).toBeNull();
   });
 });

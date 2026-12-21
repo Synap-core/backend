@@ -309,8 +309,11 @@ function eventsFeedSince(scope: LedgerScope, exactRunId?: string): Date {
   if (scope.since) return scope.since;
   if (exactRunId)
     return EVENTS_EPOCH; /* read-guard: a run id carries no date, so no window can anchor */
-  const anchor = scope.startedBefore?.getTime() ?? Date.now();
-  return new Date(anchor - RUNS_FEED_WINDOW_MS);
+  // The floor is the feed's horizon, anchored to NOW and never to the page
+  // cursor: the cursor is only an upper bound (`startedBefore`). Anchoring the
+  // floor to the cursor would skip the events between an older table-ledger
+  // row that ends a page and `now - window`.
+  return new Date(Date.now() - RUNS_FEED_WINDOW_MS);
 }
 
 /** The lower bound of reading the events of ONE run whose start is known. */
@@ -358,7 +361,7 @@ export interface ListRunsInput {
   /**
    * The oldest instant the events-backed feeds (direct capability runs,
    * refused agent writes) read. Omit for the default window
-   * (`RUNS_FEED_WINDOW_MS` back from now, or from the page cursor). Pass an
+   * (`RUNS_FEED_WINDOW_MS` back from now, on every page). Pass an
    * older date to widen it. The other ledgers read their own tables and
    * ignore it.
    */
@@ -2544,6 +2547,12 @@ export interface GetRunInput {
   id: string;
   /** Honour the session roster branch — see {@link ListRunsInput.roster}. */
   roster?: boolean;
+  /**
+   * The run's start, when the caller knows it (the feed row it opened). The
+   * events-backed runs then read from `startedAt - RUN_DETAIL_LEAD_MS`
+   * instead of the whole history.
+   */
+  startedAt?: Date;
 }
 
 /**
@@ -2565,6 +2574,10 @@ async function getRunDetail(
   input: GetRunInput
 ): Promise<UnifiedRunDetail | null> {
   const { userId, flowType, id, roster = false } = input;
+  const hinted: LedgerScope =
+    input.startedAt && !Number.isNaN(input.startedAt.getTime())
+      ? { since: runDetailSince({ startedAt: input.startedAt }) }
+      : {};
 
   if (flowType === "automation") {
     const [run] = await listAutomationRuns(
@@ -2738,7 +2751,7 @@ async function getRunDetail(
   // permission-check now writes correlationId as a COLUMN on the auto-approve
   // receipt, which is what makes the receipt joinable to its spine events at all.
   if (flowType === "agent_write") {
-    const [run] = await listAgentWriteRuns(userId, {}, 1, undefined, id);
+    const [run] = await listAgentWriteRuns(userId, hinted, 1, undefined, id);
     if (!run) return null;
     const base = {
       trigger: null,
@@ -2846,7 +2859,7 @@ async function getRunDetail(
         pathTaken: null,
       };
     }
-    const [run] = await listCapabilityRuns(userId, {}, 1, undefined, id);
+    const [run] = await listCapabilityRuns(userId, hinted, 1, undefined, id);
     if (!run) return null;
     // A PROPOSAL-backed run stores its output in `data.runResult` on approval
     // (approve-executors.ts) — its `run.id` is the proposal row id. A DIRECT run

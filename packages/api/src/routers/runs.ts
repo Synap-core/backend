@@ -22,6 +22,7 @@ import {
 } from "../services/runs/index.js";
 import { listRecentRunsByFlows } from "../services/runs/recent-by-flows.js";
 import { RUN_STATUSES } from "../services/runs/types.js";
+import { runsSinceSchema } from "../services/runs/since.js";
 import { resolveToolSkillIds } from "../services/runs/tool-lens.js";
 import { stopBoxRun } from "../services/box-runs/box-runs.js";
 import { rosterReadFor } from "../access/session-visibility.js";
@@ -57,6 +58,13 @@ export const runsRouter = router({
    *  user floor) — the Activity telescope's altitude filters. Keyset-paginated:
    *  pass the previous page's `nextCursor` as `cursor` (no cursor = the first
    *  page, the feed callers read before paging existed). */
+  /**
+   * The unified run feed, newest first, keyset-paged. HORIZON: the
+   * events-backed runs (direct capability runs, refused agent writes) show the
+   * last 30 days unless `since` is given (at most 365 days back; a future
+   * value is allowed); the table ledgers (automation, playbook, capture,
+   * session, chat, box, hosted verbs) ignore `since`.
+   */
   list: protectedProcedure
     .input(
       z.object({
@@ -94,9 +102,11 @@ export const runsRouter = router({
         /**
          * The oldest instant the events-backed feeds (direct capability runs,
          * refused agent writes) read. Omit for the last 30 days
-         * (`RUNS_FEED_WINDOW_MS`); pass an older date to see further back.
+         * (`RUNS_FEED_WINDOW_MS`, counted from now on every page); pass an
+         * older date to see further back, at most 365 days (a refusal beyond).
+         * The table ledgers ignore it.
          */
-        since: z.string().datetime({ offset: true }).optional(),
+        since: runsSinceSchema.optional(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -195,15 +205,26 @@ export const runsRouter = router({
       return { histories };
     }),
 
-  /** One run + its flow-agnostic activity timeline. */
+  /**
+   * One run + its flow-agnostic activity timeline. Pass `startedAt` (the
+   * feed row's start) to bound the events read to a day before it; without it
+   * an events-backed run is found by id across all history.
+   */
   get: protectedProcedure
-    .input(z.object({ flowType, id: z.string() }))
+    .input(
+      z.object({
+        flowType,
+        id: z.string(),
+        startedAt: z.string().datetime({ offset: true }).optional(),
+      })
+    )
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       const detail = await getRun({
         userId,
         flowType: input.flowType,
         id: input.id,
+        ...(input.startedAt ? { startedAt: new Date(input.startedAt) } : {}),
         roster: rosterReadFor(ctx),
       });
       return detail;
