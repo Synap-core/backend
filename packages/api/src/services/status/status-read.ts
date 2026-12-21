@@ -40,7 +40,6 @@
  * reads exactly like one that does not exist: `type: "unknown"`.
  */
 import { z } from "zod";
-import { resumedSince } from "./hold-signal-run.js";
 import { createLogger } from "@synap-core/core";
 import {
   and,
@@ -54,7 +53,6 @@ import {
   isLifecycleCategory,
   links,
   listHolds,
-  listSubjectMoves,
   or,
   playbookRuns,
   projectTracks,
@@ -953,41 +951,18 @@ export async function readStatusOf(
         roleHeld,
       ]);
       const out: StatusOfSignal[] = [];
-      // A hold's review claim stays the news of its pause through a re-hold
-      // (`hold-signal-run.ts`, the watcher's rule): open while the subject
-      // stands in a hold and has not left its pause since the claim.
-      const reviewed = rows.filter((r) => r.signal === "hold_review_due");
-      const moves =
-        reviewed.length > 0
-          ? await listSubjectMoves(
-              db,
-              reviewed.map((r) => ({
-                subjectType: r.subjectType,
-                subjectId: r.subjectId,
-              }))
-            )
-          : [];
       for (const l of lines) {
         const hold = holds.get(l.key) ?? roleHolds.get(l.key);
-        // One review signal per pause: the newest claim of this run.
-        let review: (typeof rows)[number] | null = null;
         for (const r of rows) {
           if (r.subjectType !== l.subjectType || r.subjectId !== l.subjectId)
             continue;
           if (!isStatusSignal(r.signal)) continue;
-          if (r.signal === "hold_review_due") {
-            if (
-              !!hold &&
-              !resumedSince(moves, l, r.raisedAt) &&
-              (!review || r.raisedAt > review.raisedAt)
-            )
-              review = r;
-            continue;
-          }
           const open =
-            !!l.status &&
-            r.episodeKey.startsWith(`${l.status}:`) &&
-            (!l.since || r.raisedAt.getTime() >= Date.parse(l.since));
+            r.signal === "hold_review_due"
+              ? !!hold && r.episodeKey.startsWith(`${hold.transitionId}:`)
+              : !!l.status &&
+                r.episodeKey.startsWith(`${l.status}:`) &&
+                (!l.since || r.raisedAt.getTime() >= Date.parse(l.since));
           if (open) {
             out.push({
               signal: r.signal,
@@ -996,12 +971,6 @@ export async function readStatusOf(
             });
           }
         }
-        if (review && isStatusSignal(review.signal))
-          out.push({
-            signal: review.signal,
-            role: l.role,
-            raisedAt: review.raisedAt.toISOString(),
-          });
       }
       return out.sort((a, b) => b.raisedAt.localeCompare(a.raisedAt));
     };

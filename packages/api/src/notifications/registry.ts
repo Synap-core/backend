@@ -565,7 +565,6 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "track.blocker_ended",
     category: "data",
-    needsYou: "item",
     label: "Goal it waited on ended",
     icon: "unlink",
     priority: "normal",
@@ -1403,7 +1402,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     // its budget allows (3 per 30 min), it is still unhealthy, and heal has
     // stopped restarting it until it is healthy again. Only a person on the
     // host can act ("Run `synap doctor`"), like a failed rollback: the
-    // headline item (opt-in), no expiry. Once per service per 6 h.
+    // default needs-you role, no expiry. Once per service per 6 h.
     type: "pod.service_heal_exhausted",
     category: "system",
     needsYou: "item",
@@ -1969,7 +1968,6 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "session.blocker_goal_ended",
     category: "system",
-    needsYou: "item",
     label: "Goal it waited on ended",
     icon: "unlink",
     priority: "normal",
@@ -2125,6 +2123,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "handoff.to_phone",
     category: "system",
+    needsYou: "item",
     label: "Sent to your phone",
     icon: "smartphone",
     priority: "normal",
