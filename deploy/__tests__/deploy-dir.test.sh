@@ -22,7 +22,7 @@ ok()  { echo "ok   - $1"; }
 bad() { echo "FAIL - $1"; fail=1; }
 command -v jq >/dev/null 2>&1 || { echo "FAIL - jq is required"; exit 1; }
 
-mkdir -p "$TMP/bin" "$TMP/no-systemd"
+mkdir -p "$TMP/bin"   # no $TMP/no-systemd: a missing run dir = a host without systemd
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/docker"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/systemctl"
 chmod +x "$TMP/bin/docker" "$TMP/bin/systemctl"
