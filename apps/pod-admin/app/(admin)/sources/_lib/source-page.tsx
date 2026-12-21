@@ -99,6 +99,7 @@ import {
   useConnectionFacts,
   type SourceConnectionFacts,
 } from "./use-source-name";
+import { personError } from "../../../_lib/person-error";
 
 const FEED_PAGE = 30;
 const OUTCOMES = [
@@ -832,7 +833,9 @@ function IntakeSection({
             </span>
           ) : kindIntake.error ? (
             <p role="alert" className="text-status-down">
-              {t("in.rulesFailed", { error: kindIntake.error })}
+              {t("in.rulesFailed", {
+                error: personError({ message: kindIntake.error }),
+              })}
             </p>
           ) : exclude.length > 0 ? (
             <span className="flex flex-wrap gap-1.5">
@@ -964,7 +967,7 @@ function RereadModal({
       submitLabel={t("reread.submit")}
       isPending={reread.isPending}
       canSubmit={since !== null}
-      error={reread.error?.message ?? null}
+      error={reread.error ? personError(reread.error) : null}
       onClose={onClose}
       onSubmit={() => {
         if (!since) return;

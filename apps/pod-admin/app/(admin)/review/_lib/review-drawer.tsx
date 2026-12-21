@@ -81,6 +81,8 @@ import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import { DRAWER_CATALOGS, NAME_MARK, drawerT } from "./drawer-copy";
 import type { AskSlot } from "./ask-detail";
 import type { ReviewDetail } from "./review-rows";
+import { ResourceRowError } from "../../components/resource-row";
+import { personError } from "../../../_lib/person-error";
 
 /** Where the viewer is and who they are — the anti-phishing half of a decision. */
 export interface ReviewViewer {
@@ -502,9 +504,17 @@ function Loading({ label }: { label: string }) {
   );
 }
 
-function Unreadable({ message }: { message: string }) {
+function Unreadable({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
   return (
-    <p className="py-8 text-center text-[12.5px] text-status-down">{message}</p>
+    <div className="py-4">
+      <ResourceRowError message={message} onRetry={onRetry} />
+    </div>
   );
 }
 
@@ -767,9 +777,7 @@ function AgentConnectBody({
       />
       <WhyApproval>{t("agent.needsApproval")}</WhyApproval>
       {step.kind === "error" && (
-        <Alert color="danger" title={t("agent.failed")}>
-          {step.message}
-        </Alert>
+        <ResourceRowError message={personError(step, t("agent.failed"))} />
       )}
       <AgentConnectDecision agent={agent} agentType={facts.agentType} />
       <AdminAdvancedPanel
@@ -817,7 +825,7 @@ function IssuerBody({
       if (err.data?.code === "CONFLICT") {
         addToast({
           title: t("decide.alreadyDecided"),
-          description: err.message,
+          description: personError(err),
           color: "default",
         });
         void utils.trustedIssuers.list.invalidate();
@@ -825,7 +833,7 @@ function IssuerBody({
         onClose();
         return;
       }
-      addToast({ title, description: err.message, color: "danger" });
+      addToast({ title, description: personError(err), color: "danger" });
     };
   // With the proof of presence: an issuer's reach on the pod is governance (W3).
   const approve = useApproveIssuer(
@@ -852,7 +860,12 @@ function IssuerBody({
   if (list.isLoading) return <Loading label={t("issuer.loading")} />;
   const issuer = list.data?.find((i) => i.id === issuerId);
   if (list.error || !issuer)
-    return <Unreadable message={t("issuer.unreadable")} />;
+    return (
+      <Unreadable
+        message={t("issuer.unreadable")}
+        onRetry={() => void list.refetch()}
+      />
+    );
   const via = (issuer.initialRequestData as { requestedVia?: unknown } | null)
     ?.requestedVia;
 
@@ -964,7 +977,12 @@ function AppRequestBody({
   if (request.isLoading) return <Loading label={t("app.loading")} />;
   const data = request.data;
   if (request.error || !data)
-    return <Unreadable message={t("app.unreadable")} />;
+    return (
+      <Unreadable
+        message={t("app.unreadable")}
+        onRetry={() => void request.refetch()}
+      />
+    );
   const isPending = data.status === "pending";
 
   // An account link: the decision is about a person, not an origin.
@@ -986,9 +1004,10 @@ function AppRequestBody({
         ) : null}
         <ConnectionRequestDetails data={data} isPending={isPending} />
         {review.actionError && (
-          <Alert color="danger" title={t("decide.failed")}>
-            {review.actionError}
-          </Alert>
+          <ResourceRowError
+            message={t("decide.failed")}
+            hint={<p className="text-[12.5px]">{review.actionError}</p>}
+          />
         )}
         {isPending && data.canReview ? (
           <DecideButtons
@@ -1042,9 +1061,10 @@ function AppRequestBody({
         </Alert>
       )}
       {review.actionError && (
-        <Alert color="danger" title={t("decide.failed")}>
-          {review.actionError}
-        </Alert>
+        <ResourceRowError
+            message={t("decide.failed")}
+            hint={<p className="text-[12.5px]">{review.actionError}</p>}
+          />
       )}
       {isPending && data.canReview ? (
         <DecideButtons

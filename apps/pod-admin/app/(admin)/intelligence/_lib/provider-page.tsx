@@ -33,6 +33,7 @@ import {
   withModels,
   type ProviderLike,
 } from "./intelligence-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 const NOUN = "AI provider";
 const FRAME = consoleFrame({
@@ -234,12 +235,9 @@ export function ProbeResult({ probe }: { probe: Probe }) {
       {modelCount(probe.models.length).toLowerCase()}.
     </p>
   ) : (
-    <p
-      role="alert"
-      className="rounded-medium bg-status-down/[0.06] px-3 py-2.5 text-[12.5px] text-status-down ring-1 ring-inset ring-status-down/30"
-    >
-      It did not answer: {readableError(probe.error) ?? "no reason given"}.
-    </p>
+    <ResourceRowError
+      message={`It did not answer: ${readableError(probe.error) ?? "no reason given"}.`}
+    />
   );
 }
 

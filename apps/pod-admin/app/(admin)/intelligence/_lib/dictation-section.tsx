@@ -126,9 +126,15 @@ export function DictationSection() {
             {t(ready ? "card.readyLine" : "card.notSetUpLine")}
           </p>
           {!status.engines ? (
-            <p role="alert" className="text-[12.5px] text-status-down">
-              {t("engines.failed")}
-            </p>
+            <ResourceRowError
+              compact
+              message={t("engines.failed")}
+              onRetry={() =>
+                void queryClient.invalidateQueries({
+                  queryKey: VOICE_DOOR_QUERY_KEY,
+                })
+              }
+            />
           ) : status.engines.length > 0 ? (
             <>
               <ol

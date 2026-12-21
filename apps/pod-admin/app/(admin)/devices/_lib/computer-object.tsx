@@ -166,6 +166,7 @@ import {
   type StartAgentsCard,
   type StartAgentsMark,
 } from "./computer-model";
+import { personError } from "../../../_lib/person-error";
 
 const CATALOGS = { en, fr };
 
@@ -1180,7 +1181,9 @@ function UpdateCard({
         </div>
         {card.detail && (
           <p className="text-[12px] text-foreground/65">
-            {tc("update.said", { error: card.detail })}
+            {tc("update.said", {
+              error: personError({ message: card.detail }),
+            })}
           </p>
         )}
         {card.command && <CommandLine command={card.command} />}
@@ -1521,6 +1524,7 @@ function AgentRows({
                         {tc("add.details")}
                       </summary>
                       <span className="whitespace-normal">
+                        {/* raw-detail: the computer's own words, behind Details */}
                         {a.lastAdd.error}
                       </span>
                     </details>

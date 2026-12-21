@@ -286,21 +286,13 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
       )}
 
       {ready && unavailable.length > 0 && cards.length > 0 && (
-        <p
-          role="alert"
-          data-sources-unavailable=""
-          className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
-        >
-          {unavailableLine}
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void read.refetch()}
-          >
-            {t("retry")}
-          </Button>
-        </p>
+        <div data-sources-unavailable="" className="mb-3">
+          <ResourceRowError
+            compact
+            message={unavailableLine}
+            onRetry={() => void read.refetch()}
+          />
+        </div>
       )}
 
       {loading ? (

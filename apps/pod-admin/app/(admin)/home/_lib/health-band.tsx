@@ -326,13 +326,10 @@ function GlanceError({
     <ResourceRow
       Icon={Icon}
       primary={label}
-      secondary="Couldn't load."
-      status={{ kind: "unknown", label: "Unknown" }}
-      actions={
-        <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-          Retry
-        </Button>
+      secondary={
+        <ResourceRowError compact message="Couldn't load." onRetry={onRetry} />
       }
+      status={{ kind: "unknown", label: "Unknown" }}
     />
   );
 }

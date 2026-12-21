@@ -24,6 +24,7 @@ import {
   type LookPart,
   type LookScope,
 } from "./kind-looks-model";
+import { personError } from "../../../../_lib/person-error";
 
 export type LookWriteState =
   { kind: "proposed"; proposalId: string | null } | { kind: "applied" };
@@ -124,7 +125,7 @@ export function useLookWrite() {
         },
         onError: (err) => {
           addToast({
-            title: t("change.failed", { reason: err.message }),
+            title: t("change.failed", { reason: personError(err) }),
             color: "danger",
           });
         },

@@ -136,6 +136,7 @@ import {
 import { useDebounced } from "../../_lib/picker/picker";
 import { useConsoleRole } from "./side-nav-role";
 import type { ConsoleRole } from "../../../lib/route-policy";
+import { ResourceRowError } from "./resource-row";
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -985,22 +986,16 @@ export function SearchModal({
             <RouteSaid routes={routes} onDoor={onClose} />
 
             {findFailed && (
-              <div
-                role="status"
-                className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[11px] text-foreground/75"
-              >
-                <span>
-                  {findErrored
-                    ? "Couldn’t search your objects."
-                    : `Couldn’t search: ${failedFind.join(", ")}.`}
-                </span>
-                <button
-                  type="button"
-                  className="underline underline-offset-2"
-                  onClick={retryFind}
-                >
-                  Retry
-                </button>
+              <div className="border-t border-foreground/[0.06] px-4 py-2">
+                <ResourceRowError
+                  compact
+                  message={
+                    findErrored
+                      ? "Couldn’t search your objects."
+                      : `Couldn’t search: ${failedFind.join(", ")}.`
+                  }
+                  onRetry={retryFind}
+                />
               </div>
             )}
 

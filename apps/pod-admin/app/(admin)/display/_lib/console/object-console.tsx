@@ -58,6 +58,7 @@ import { CATALOGS } from "../copy";
 import type { ConsoleSectionKey } from "../display-tabs";
 import { FOCUS_OUTLINE } from "../focus";
 import { SiblingMenu } from "./section-tree";
+import { ResourceRowError } from "../../../components/resource-row";
 
 /**
  * From this window width the inspector is docked; below, a drawer. The
@@ -408,28 +409,24 @@ export function ConsoleItemMissing({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <ConsoleTrail back={back} />
+      {failed ? (
+        <ResourceRowError message={failedMessage} onRetry={onRetry} />
+      ) : (
       <div
         role="status"
         className="flex flex-col items-start gap-2 rounded-2xl bg-foreground/[0.03] p-6 ring-1 ring-inset ring-foreground/10"
       >
-        <p
-          className={`text-[13px] ${failed ? "text-status-down" : "text-foreground/80"}`}
-        >
-          {failed ? failedMessage : t("console.notFound")}
+        <p className="text-[13px] text-foreground/80">
+          {t("console.notFound")}
         </p>
-        {failed ? (
-          <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-            {t("console.tryAgain")}
-          </Button>
-        ) : (
-          <Link
+        <Link
             href={back.href}
             className={`rounded-sm text-[12.5px] underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
           >
             {t("console.backTo", { section: back.label })}
           </Link>
-        )}
       </div>
+      )}
     </div>
   );
 }

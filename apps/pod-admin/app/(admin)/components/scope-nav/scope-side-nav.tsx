@@ -28,13 +28,7 @@
  * loading (row skeletons), not found (no Retry), failed (Retry), a part
  * that failed says so with Retry.
  */
-import {
-  Button,
-  Drawer,
-  DrawerBody,
-  DrawerContent,
-  Tooltip,
-} from "@heroui/react";
+import { Drawer, DrawerBody, DrawerContent, Tooltip } from "@heroui/react";
 import type {
   SpaceNav,
   SpaceNavGroup,
@@ -86,6 +80,7 @@ import {
   scopedSectionView,
 } from "./scope";
 import { useScopeNav, type ScopeNavState } from "./use-scope-nav";
+import { ResourceRowError } from "../resource-row";
 
 /**
  * Where #1755 kept a hidden Chats group, per browser. Never read again:
@@ -286,17 +281,16 @@ export function ScopeNavView({
       )}
 
       {state.status === "failed" && (
-        <div className="mt-3 flex flex-col items-start gap-2 px-2.5">
-          <p className="text-[12.5px] text-foreground/65">
-            {t(
+        <div className="mt-3 px-2.5">
+          <ResourceRowError
+            compact
+            message={t(
               scope.kind === "workspace"
                 ? "scope.failed.workspace"
                 : "scope.failed.project"
             )}
-          </p>
-          <Button size="sm" variant="flat" onPress={state.retry}>
-            {t("scope.retry")}
-          </Button>
+            onRetry={state.retry}
+          />
         </div>
       )}
 
@@ -409,11 +403,12 @@ function ReadyNav({
       {nav.after.map(group)}
 
       {nav.unavailable.length > 0 && (
-        <div className="mt-3 flex flex-col items-start gap-2 px-2.5">
-          <p className="text-[12px] text-foreground/65">{t("scope.partial")}</p>
-          <Button size="sm" variant="flat" onPress={retry}>
-            {t("scope.retry")}
-          </Button>
+        <div className="mt-3 px-2.5">
+          <ResourceRowError
+            compact
+            message={t("scope.partial")}
+            onRetry={retry}
+          />
         </div>
       )}
 

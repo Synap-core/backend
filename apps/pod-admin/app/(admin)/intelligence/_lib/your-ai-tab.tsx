@@ -63,7 +63,7 @@ export function YourAiTab() {
     return (
       <SectionCard title="Synap AI">
         <ResourceRowError
-          message={`Couldn't read where your Synap AI stands. ${status.error?.message ?? ""}`.trim()}
+          message="Couldn't read where your Synap AI stands."
           onRetry={() => void status.refetch()}
         />
       </SectionCard>
@@ -103,17 +103,11 @@ export function YourAiTab() {
               {runsOn.isLoading ? (
                 <span className="text-foreground/65">Reading…</span>
               ) : runsOn.isError || !runsOn.data ? (
-                <span className="flex flex-wrap items-center gap-2 text-status-down">
-                  Couldn&apos;t read the provider it runs on.
-                  <Button
-                    size="sm"
-                    variant="light"
-                    radius="md"
-                    onPress={() => void runsOn.refetch()}
-                  >
-                    Retry
-                  </Button>
-                </span>
+                <ResourceRowError
+                  compact
+                  message="Couldn't read the provider it runs on."
+                  onRetry={() => void runsOn.refetch()}
+                />
               ) : (
                 runsOnLine(runsOn.data)
               )}

@@ -18,7 +18,6 @@ export const en = {
   "writes.whoMay":
     "Only the person who connected this computer, or a pod admin, can change this.",
   "writes.loadFailed": "Couldn’t load what agents on it may do.",
-  "writes.retry": "Retry",
   "writes.held":
     "{n, plural, one {# agent on it asks more because of this computer.} other {# agents on it ask more because of this computer.}}",
   "writes.confirm.title": "Set {computer} to {mode}?",
@@ -267,7 +266,6 @@ export const fr: Catalog<typeof en> = {
   "writes.whoMay":
     "Seule la personne qui a connecté cet ordinateur, ou un administrateur du pod, peut changer ceci.",
   "writes.loadFailed": "Impossible de charger ce que ses agents peuvent faire.",
-  "writes.retry": "Réessayer",
   "writes.held":
     "{n, plural, one {# agent dessus demande davantage à cause de cet ordinateur.} other {# agents dessus demandent davantage à cause de cet ordinateur.}}",
   "writes.confirm.title": "Passer {computer} en {mode} ?",
