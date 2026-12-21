@@ -39,7 +39,7 @@ import {
   type SweepInput,
 } from "./merge-sweeper.js";
 
-const logger = createLogger({ module: "dev-loop/propose-asserted-pr" });
+const logger = createLogger({ module: "propose-asserted-fact" });
 
 /** The pod's own author marker on a proposal it files for a person. */
 const UNVERIFIED_FACT_AUTHOR = "system:unverified-fact" as const;
