@@ -220,13 +220,14 @@ export function proposalHeading(
   // "<PR title>"`, never a bare "Update" over a name-less row.
   const setProps =
     !special && name ? propertySetKeys(p, payload, p.propertyLabels) : null;
-  const setTitle = setProps
-    ? proposalsT()("proposals.reading.setProperty.heading", {
-        verb: resolveActionLabel("set", "imperative"),
-        properties: setProps.join(", "),
-        name,
-      })
-    : null;
+  const setTitle =
+    setProps && name
+      ? proposalsT()("proposals.reading.setProperty.heading", {
+          verb: resolveActionLabel("set", "imperative"),
+          properties: setProps.join(", "),
+          name,
+        })
+      : null;
   const read =
     special ??
     saves?.heading ??
