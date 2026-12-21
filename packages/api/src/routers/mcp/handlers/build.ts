@@ -1650,7 +1650,9 @@ export const buildHandlers = {
         userId,
         ...(agentUserId ? { agentUserId } : {}),
         sessionPost: resolved.meta,
+        settleSessionPost: resolved.settle,
       });
+      // The wake was decided in the insert's transaction (`settle`).
       const { meta } = resolved;
       const note = sessionPostDeliveryNote(meta);
       return ok({

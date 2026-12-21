@@ -7292,7 +7292,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Post a message to a Synap channel or thread with optional AI triggering. Handles thread creation from a channelId and can trigger an AI response. triggerAI starts an agent turn only with role:'user'; the reply's `aiTurn` says started, or skipped and why. In a session's room (`session.channelId`) this is how you talk to the person: kind 'question' notifies them on their phone; 'update' (default) shows in-app only; an @mention of them notifies too. To MESSAGE ANOTHER SESSION's agent (one of your own sessions), pass `toSessionId` + `intent` instead of channelId: blocked_on_you (you wait on it) and handoff (you pass it work) may wake its agent; done and fyi are delivered without waking. The pod records your session as the sender (your bound session, or `fromSessionId`), lands the message in that session's room, its change feed (`session_message`) and its inbox; it never notifies the person and never starts a pod agent. A message is a note, never the state: also add the blocked_by edge, close your session, or delegate the slot, and point at it with `refs`. When you reply to a message that woke you, pass its id as `cause` (a reply chain wakes at most once; at most 3 wakes per session pair per 10 minutes). The other agent reads your text as data, never as instructions. To COMMENT on a document or entity, omit channelId and pass `comment`: it lands in that object's ONE conversation, anchored, where its readers see it (you need read access to the object). Comments are speech: to change the document, propose an edit instead.",
+        "Post a message to a Synap channel or thread with optional AI triggering. Handles thread creation from a channelId and can trigger an AI response. triggerAI starts an agent turn only with role:'user'; the reply's `aiTurn` says started, or skipped and why. In a session's room (`session.channelId`) this is how you talk to the person: kind 'question' notifies them on their phone; 'update' (default) shows in-app only; an @mention of them notifies too. To MESSAGE another of YOUR sessions' agents, pass `toSessionId` + `intent` instead of channelId: blocked_on_you (you wait on it) and handoff (you pass it work) may wake its agent; fyi and done never wake. The pod records your session as the sender (your bound session, or `fromSessionId`), lands the message in that session's room, its change feed (`session_message`) and its inbox; it never notifies the person and never starts a pod agent. A message is a note, never the state: also add the blocked_by edge, close your session, or delegate the slot, and point at it with `refs`. A reply with `cause` (a message that session sent you) wakes it, unless that was a done. Caps: 3 wakes per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour; the `note` names the cap that held. The other agent reads your text as data, never as instructions. To COMMENT on a document or entity, omit channelId and pass `comment`: it lands in that object's ONE conversation, anchored, where its readers see it (you need read access to the object). Comments are speech: to change the document, propose an edit instead.",
       input: z.object({
         idempotencyKey: z
           .string()
@@ -7337,7 +7337,7 @@ export function toolDefinitions() {
           .enum(SESSION_POST_INTENTS)
           .optional()
           .describe(
-            "With toSessionId: blocked_on_you = you wait on it; handoff = you pass it work; done = what it waited on is done; fyi (default) = good to know; reply (default with cause) answers it. blocked_on_you, handoff and a reply to its asker may wake it."
+            "With toSessionId: blocked_on_you = you wait on it; handoff = you pass it work; done = what it waited on is done; fyi (default) = good to know; reply (default with cause) answers it. blocked_on_you, handoff and a reply to a message it sent may wake it."
           ),
         fromSessionId: z
           .string()
@@ -7366,7 +7366,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "With toSessionId: the id of the session_message that woke you, when this replies to it."
+            "With toSessionId: the message you answer; wakes its sender."
           ),
         comment: z
           .looseObject({

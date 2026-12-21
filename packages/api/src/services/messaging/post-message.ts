@@ -15,6 +15,7 @@
  * is NOT re-triggered (at-most-once external effect).
  */
 
+import type { ResolvedSessionPost } from "./session-post.js";
 import {
   ROUTE_CHOICE_META_KEY,
   SESSION_POST_META_KEY,
@@ -139,6 +140,12 @@ export interface PostChannelMessageParams {
    * Such a post notifies no person (`notifyRoomPost`).
    */
   sessionPost?: SessionPostMeta;
+  /**
+   * Decides the stamp's wake and root INSIDE the insert's transaction
+   * (`ResolvedSessionPost.settle`): the cap reads and the insert share one
+   * transaction and the pair lock. When given, it replaces `sessionPost`.
+   */
+  settleSessionPost?: ResolvedSessionPost["settle"];
   /**
    * A HOLDER WAKE note's mark (`messages.metadata.holderWake`): `pending`
    * until the door reached the agent, then `woken`. SERVER-INTERNAL — written
@@ -450,6 +457,12 @@ export async function postChannelMessage(
   // lookup here (honest absence over a per-post query); the channel is the
   // subject.
   const { inserted, owed } = await db.transaction(async (tx) => {
+    const sessionPostStamp =
+      agentUserId && params.settleSessionPost
+        ? await params.settleSessionPost(tx, msgId)
+        : agentUserId
+          ? params.sessionPost
+          : undefined;
     const inserted = await tx
       .insert(messages)
       .values({
@@ -487,8 +500,8 @@ export async function postChannelMessage(
                 ...(params.routeChoice
                   ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
                   : {}),
-                ...(agentUserId && params.sessionPost
-                  ? { [SESSION_POST_META_KEY]: params.sessionPost }
+                ...(sessionPostStamp
+                  ? { [SESSION_POST_META_KEY]: sessionPostStamp }
                   : {}),
                 ...(agentUserId
                   ? {
