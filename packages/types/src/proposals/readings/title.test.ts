@@ -54,6 +54,20 @@ describe("the review page heading", () => {
     ).toBe("Create server");
   });
 
+  it("a board change names its shapes and its board, not 'Update shapes Whiteboard'", () => {
+    const row = {
+      targetType: "whiteboard",
+      targetName: "Roadmap",
+      proposalType: "update_shapes",
+    };
+    expect(proposalHeading(row, {}).heading).toBe(
+      'Update shapes in Whiteboard "Roadmap"'
+    );
+    expect(
+      proposalHeading({ ...row, proposalType: "delete_shapes" }, {}).heading
+    ).toBe('Delete shapes in Whiteboard "Roadmap"');
+  });
+
   it("an app/connect request reads '<app> asks for access', one line per space", () => {
     const h = proposalHeading(appConnectRow, payload);
     expect(h.heading).toBe("synap.live asks for access");

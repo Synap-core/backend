@@ -90,3 +90,40 @@ export function frameCspHeader(
       };
   }
 }
+
+/**
+ * The confirm sheet (`/proposal/<id>?sheet=1`, an app's popup): the page where
+ * a person's tap approves for an app. It must never be drawn inside a frame,
+ * or the app could put its own buttons over the pod's Approve (clickjacking).
+ * `frame-ancestors 'none'` is ENFORCED on it whatever `POD_ADMIN_FRAME_CSP`
+ * says (the switch rolls back the stored-page policy, not this one), and is
+ * folded into the one `Content-Security-Policy` header when that is enforced.
+ * `frame-ancestors` is ignored in a report-only policy, so it never rides there.
+ */
+export const SHEET_FRAME_ANCESTORS = "frame-ancestors 'none'";
+
+/** The frame headers for one response: the mode's policy, plus the sheet's. */
+export function frameCspHeaders(
+  mode: FrameCspMode,
+  sheet: boolean
+): { name: string; value: string }[] {
+  const base = frameCspHeader(mode);
+  if (!sheet) return base ? [base] : [];
+  if (base && base.name === "Content-Security-Policy") {
+    return [
+      { name: base.name, value: `${base.value}; ${SHEET_FRAME_ANCESTORS}` },
+    ];
+  }
+  return [
+    ...(base ? [base] : []),
+    { name: "Content-Security-Policy", value: SHEET_FRAME_ANCESTORS },
+  ];
+}
+
+/** Is this request the confirm sheet? (`/proposal/<id>` with `?sheet=1`.) */
+export function isSheetRequest(
+  pathname: string,
+  search: URLSearchParams
+): boolean {
+  return /^\/proposal\/[^/]+\/?$/.test(pathname) && search.get("sheet") === "1";
+}

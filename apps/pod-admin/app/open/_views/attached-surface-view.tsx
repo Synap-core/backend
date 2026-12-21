@@ -139,6 +139,17 @@ function useAnchorIdentity(anchor: HostedAnchor): AnchorIdentity {
   };
 }
 
+/**
+ * The relations a `?surface=` link may open: a surface attached to the object,
+ * or a document filed as a session's output (the link the pod returns on
+ * create points at it). The rest (`body`, `renders`, `exposed`...) are not
+ * pages of their own here.
+ */
+const OPENABLE_RELATIONS: ReadonlySet<string> = new Set([
+  "attached",
+  "session-output",
+]);
+
 export function AttachedSurfaceView({
   anchor,
   surfaceId,
@@ -167,7 +178,7 @@ export function AttachedSurfaceView({
   const back = `/open/${encodeURIComponent(anchor.kind)}/${encodeURIComponent(anchor.id)}`;
   const name = object.title ?? object.noun;
   const row = (query.data as SurfacesForObject).rows.find(
-    (r) => r.relation === "attached" && r.id === surfaceId
+    (r) => OPENABLE_RELATIONS.has(r.relation) && r.id === surfaceId
   );
   if (!row) {
     // The object is here; the surface is what is missing. No state mark on

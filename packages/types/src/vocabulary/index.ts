@@ -746,6 +746,12 @@ const ACTION_VERB_ROWS = {
   // The design door (`design.apply`, matched on its last segment): an
   // agent's ops applied to a design. Humanized, the receipt said "Apply".
   apply: { imperative: "Apply", past: "Applied" },
+  // A board change (`whiteboard/update_shapes`, `delete_shapes`): without rows
+  // the proposalType humanized to "Update shapes" in every language, composed
+  // `Update shapes Whiteboard "…"`. Like `section_update`, the verb names the
+  // PART it acts on, and `ACTION_OBJECT_PREPOSITIONS` joins it to its board.
+  update_shapes: { imperative: "Update shapes", past: "Updated shapes" },
+  delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =
@@ -777,6 +783,8 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   refresher_section_update: "in",
   widen_scopes: "for",
   wear_role: "for",
+  update_shapes: "in",
+  delete_shapes: "in",
 } satisfies Readonly<Record<string, TitlePreposition>>;
 
 /**

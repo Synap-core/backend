@@ -67,7 +67,6 @@ import {
   or,
   drizzleSql as sql,
   chatTurns,
-  events,
   focusSessions,
   messages,
   MessageAuthorType,
@@ -320,22 +319,24 @@ async function readWorkAfterEnd(
   ended: ReadonlyMap<string, RunEnd>
 ): Promise<Set<string>> {
   const floor = Math.min(...[...ended.values()].map((e) => e.at));
-  const rows = await db
-    .select({
-      sessionId: events.sessionId,
-      agentUserId: events.agentUserId,
-      at: max(events.timestamp),
-    })
-    .from(events)
-    .where(
-      and(
-        inArray(events.sessionId, [...ended.keys()]),
-        gte(events.timestamp, new Date(floor)),
-        isNotNull(events.agentUserId),
-        notInArray(events.type, [...NEEDS_YOU_ASKING_EVENT_TYPES])
+  const rows = await readEvents({ since: new Date(floor) }, (ev) =>
+    db
+      .select({
+        sessionId: ev.c.sessionId,
+        agentUserId: ev.c.agentUserId,
+        at: max(ev.c.timestamp),
+      })
+      .from(ev.from)
+      .where(
+        and(
+          ev.where,
+          inArray(ev.c.sessionId, [...ended.keys()]),
+          isNotNull(ev.c.agentUserId),
+          notInArray(ev.c.type, [...NEEDS_YOU_ASKING_EVENT_TYPES])
+        )
       )
-    )
-    .groupBy(events.sessionId, events.agentUserId);
+      .groupBy(ev.c.sessionId, ev.c.agentUserId)
+  );
   const back = new Set<string>();
   for (const r of rows) {
     const end = r.sessionId ? ended.get(r.sessionId) : undefined;

@@ -1148,7 +1148,13 @@ async function applyProposalApprovalInner(
       // `Context.agentUserId` already exists (types/context.ts:95) and
       // `entities.create` already reads it — this only stops dropping it.
       agentUserId: string | null;
+      // An import graph's records file only into the projects their ops name
+      // (see `Context.projectPlacementExplicitOnly`).
+      projectPlacementExplicitOnly?: true;
     };
+    const explicitOnlyCtx = proposalProjectExplicitOnly(proposal.data)
+      ? ({ projectPlacementExplicitOnly: true } as const)
+      : {};
     if (proposal.workspaceId) {
       const membership = await getWorkspaceMembership(
         db,
@@ -1170,6 +1176,7 @@ async function applyProposalApprovalInner(
         sessionId: proposal.sessionId ?? null,
         governanceProposalId: proposal.id,
         agentUserId: proposal.agentUserId ?? null,
+        ...explicitOnlyCtx,
       };
     } else {
       compositeCtx = {
@@ -1181,6 +1188,7 @@ async function applyProposalApprovalInner(
         sessionId: proposal.sessionId ?? null,
         governanceProposalId: proposal.id,
         agentUserId: proposal.agentUserId ?? null,
+        ...explicitOnlyCtx,
       };
     }
 

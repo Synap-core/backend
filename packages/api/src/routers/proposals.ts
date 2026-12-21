@@ -28,6 +28,7 @@ import {
 } from "../services/governance/verb-allow.js";
 import { reviewLaterProposalWhere } from "../services/proposals/proposal-fate.js";
 import { z } from "zod";
+import { resolveSheetTarget } from "../services/proposal-sheet-target.js";
 import { randomUUID } from "crypto";
 import { router, protectedProcedure, workspaceProcedure } from "../trpc.js";
 import type { Context } from "../context.js";
@@ -1984,6 +1985,18 @@ export const proposalsRouter = router({
       await assertProposalVisibleTo(input.proposalId, userId, { db });
       return readLatestApprovalRun(input.proposalId);
     }),
+
+  /**
+   * The confirm sheet's one question (`/proposal/<id>?sheet=1&client_id=`):
+   * may the result go back to the app that opened it, and where? Only a
+   * trusted app's registered redirect URIs come back; anyone else gets
+   * `{ trusted: false }` and nothing about the app's registration. A read for
+   * the signed-in person; it never decides anything (`approve`/`reject` are
+   * the only doors, and they run on the person's own session).
+   */
+  sheetTarget: protectedProcedure
+    .input(z.object({ clientId: z.string().min(1).max(2048) }))
+    .query(async ({ input }) => resolveSheetTarget(input.clientId)),
 
   /**
    * What work can start from what this request LANDED (plan 1fb5ec9a §3.3,

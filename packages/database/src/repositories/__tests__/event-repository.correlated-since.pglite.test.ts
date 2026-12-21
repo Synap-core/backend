@@ -97,6 +97,38 @@ describe("getCorrelatedEventsBatch — bounded below by `since`", () => {
       new Date("2026-12-10T09:00:00Z")
     );
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatch(/\btimestamp >= \$\d/);
+    expect(seen[0]).toMatch(/"?\btimestamp"? >= \$\d/);
+  });
+});
+
+describe("the other raw readers take their window from the read door", () => {
+  const since = new Date("2026-12-10T09:00:00Z");
+
+  it("searchEvents: an event before `fromDate` is not read; with none, all history is", async () => {
+    const bounded = await repo.searchEvents({ userId: USER, fromDate: since });
+    expect(bounded.map((e) => e.id).sort()).toEqual([
+      "completed",
+      "other-correlation",
+      "requested",
+    ]);
+    const all = await repo.searchEvents({ userId: USER });
+    expect(all.map((e) => e.id)).toContain("old");
+  });
+
+  it("countEvents: the same window, counted", async () => {
+    expect(await repo.countEvents({ userId: USER, fromDate: since })).toBe(3);
+    expect(await repo.countEvents({ userId: USER })).toBe(4);
+  });
+
+  it("countEventsPerPeriod: [fromDate, toDate) from the door", async () => {
+    const rows = await repo.countEventsPerPeriod({
+      userId: USER,
+      fromDate: since,
+      toDate: new Date("2026-12-12T10:00:00Z"),
+      period: "month",
+      timeZone: "UTC",
+    });
+    // `old` is before the window, `completed` sits ON the exclusive end.
+    expect(rows.map((r) => r.count)).toEqual([2]);
   });
 });

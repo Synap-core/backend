@@ -33,6 +33,7 @@ import {
   FAILURE_TAIL_BYTES,
   cleanLine,
   cleanName,
+  earlyObservation,
   failedSteps,
   isKeyRefusal,
   observationFromEvent,
@@ -1188,5 +1189,90 @@ describe("ci.finished says where a failed run broke", () => {
       step: failingStep.name,
     });
     expect(checkDevLoopPayload("ci.finished", r.posted!.data).ok).toBe(true);
+  });
+});
+
+describe("early: a red Early tripwires verdict of a draft", () => {
+  const SESSION = "baeeae5c-75a0-452f-9849-acadef6ff160";
+  const payload = (body: string | null) => ({
+    repository: { full_name: "Synap-core/backend" },
+    pull_request: {
+      number: 7,
+      body,
+      head: { sha: "bead001", ref: "lane/x" },
+    },
+  });
+  const red = {
+    verdict: "red",
+    files: [
+      {
+        file: "a.tripwire.test.ts",
+        kind: "test",
+        reason: "AssertionError: nope",
+        hint: "derive the DDL from the schema helper",
+      },
+    ],
+  };
+
+  it("posts a failed, draft ci.finished the contract accepts, to the body's session", () => {
+    const o = earlyObservation(payload(`x\nPod session: ${SESSION}`), red, {
+      runUrl: "https://github.com/Synap-core/backend/actions/runs/9",
+    })!;
+    expect(o.type).toBe("ci.finished");
+    expect(o.subjectId).toBe("Synap-core/backend@bead001");
+    expect(o.data).toMatchObject({
+      status: "failure",
+      draft: true,
+      workflow: "Draft tests",
+      pr: 7,
+      branch: "lane/x",
+      sessionId: SESSION,
+      source: "github-actions",
+    });
+    expect(o.data.failure).toEqual({
+      steps: [
+        {
+          job: "Early tripwires",
+          step: "a.tripwire.test.ts",
+          tail: "test: AssertionError: nope. Fix: derive the DDL from the schema helper",
+        },
+      ],
+    });
+    expect(checkDevLoopPayload("ci.finished", o.data).ok).toBe(true);
+  });
+
+  it("posts nothing: no session line, not red, only timeouts", () => {
+    expect(earlyObservation(payload("no line"), red)).toBeNull();
+    expect(earlyObservation(payload(null), red)).toBeNull();
+    expect(
+      earlyObservation(payload(`Pod session: ${SESSION}`), {
+        ...red,
+        verdict: "green",
+      })
+    ).toBeNull();
+    expect(
+      earlyObservation(payload(`Pod session: ${SESSION}`), {
+        verdict: "red",
+        files: [
+          { file: "a", kind: "test", reason: "Test timed out in 5000ms" },
+        ],
+      })
+    ).toBeNull();
+  });
+
+  it("keeps at most 5 steps and 600 characters per tail", () => {
+    const many = {
+      verdict: "red",
+      files: Array.from({ length: 8 }, (_, i) => ({
+        file: `f${i}.test.ts`,
+        kind: "test",
+        reason: "r".repeat(900),
+      })),
+    };
+    const o = earlyObservation(payload(`Pod session: ${SESSION}`), many)!;
+    const steps = (o.data.failure as { steps: { tail: string }[] }).steps;
+    expect(steps).toHaveLength(5);
+    expect(steps.every((s) => s.tail.length <= 600)).toBe(true);
+    expect(checkDevLoopPayload("ci.finished", o.data).ok).toBe(true);
   });
 });
