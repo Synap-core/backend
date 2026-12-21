@@ -11,7 +11,8 @@
  * / `kindVisibilityConditions` below), never a bare table scan.
  *
  * TIME IN COLUMN = the last `entity.transition.completed` of THAT lifecycle
- * (the kind's own — `role IS NULL` — or the role's), read from the event log.
+ * (the kind's own — `role IS NULL` — or the role's), read from the projection
+ * `subject_entered_status` (0558), which a trigger keeps from the event log.
  * A thing that has not moved since the door existed has no transition:
  * `enteredAt` is null and `since` falls back to when it took the role (facet)
  * or was created (kind) — reported, never passed off as a measured move.
@@ -28,7 +29,13 @@ import {
   listableEntityWhere,
   profileSlugRows,
 } from "@synap/database";
-import { entities, entityFacets, events } from "@synap/database/schema";
+import {
+  entities,
+  entityFacets,
+  events,
+  subjectEnteredStatus,
+} from "@synap/database/schema";
+import { readEvents } from "@synap/database/read-events";
 import type { SQL } from "drizzle-orm";
 import {
   isTerminalLifecycleCategory,
@@ -48,16 +55,6 @@ const TRANSITION_EVENT = "entity.transition.completed";
  * counts from when it really happened), else the log row's time.
  */
 const OCCURRED_AT = drizzleSql`coalesce((${events.data}->>'occurredAt')::timestamptz, ${events.timestamp})`;
-/** When a move was RECORDED (stamped at the move since W4), else the row's time. */
-const RECORDED_AT = drizzleSql`coalesce((${events.data}->>'recordedAt')::timestamptz, ${events.timestamp})`;
-/**
- * When the thing ENTERED its current step: the occurred time of its LATEST
- * move — latest by record order, so a backdated move that came last still
- * counts (a later `max(occurredAt)` would skip it). Default the founder may
- * override: a backdated move counts from when it happened (plan Q3.2, at
- * most 30 days back).
- */
-const ENTERED_AT = drizzleSql`(array_agg(${OCCURRED_AT} ORDER BY ${RECORDED_AT} DESC, ${events.timestamp} DESC, ${events.id} DESC))[1]`;
 
 export type StatusGroupSubject =
   | { kind: "kind"; profileIds: string[] }
@@ -438,24 +435,25 @@ function thingsInColumns(params: {
   const candidateIds = isRole
     ? drizzleSql`SELECT f2.entity_id::text FROM ${entityFacets} f2 WHERE f2.profile_id IN (${profileIdList}) AND f2.deleted_at IS NULL`
     : drizzleSql`SELECT e2.id::text FROM ${entities} e2 WHERE e2.profile_id IN (${profileIdList}) AND e2.deleted_at IS NULL`;
-  const roleMatch = isRole
-    ? drizzleSql`${events.data}->>'role' = ${subject.roleSlug}`
-    : drizzleSql`${events.data}->>'role' IS NULL`;
+  // One row per thing (0558): the "any status" row of its lifecycle, whose
+  // second pointer is the latest move by (recordedAt, timestamp, id); the
+  // role's own moves for a role, `role_key` '' for the kind.
   const lastMove = db
     .select({
-      subjectId: events.subjectId,
-      enteredAt: drizzleSql`${ENTERED_AT}`.as("last_entered_at"),
+      subjectId: subjectEnteredStatus.subjectId,
+      enteredAt: drizzleSql`${subjectEnteredStatus.moveOccurredAt}`.as(
+        "last_entered_at"
+      ),
     })
-    .from(events)
+    .from(subjectEnteredStatus)
     .where(
       and(
-        eq(events.subjectType, "entity"),
-        eq(events.type, TRANSITION_EVENT),
-        roleMatch,
-        drizzleSql`${events.subjectId} IN (${candidateIds})`
+        eq(subjectEnteredStatus.subjectType, "entity"),
+        eq(subjectEnteredStatus.roleKey, isRole ? subject.roleSlug : ""),
+        eq(subjectEnteredStatus.toStatus, ""),
+        drizzleSql`${subjectEnteredStatus.subjectId} IN (${candidateIds})`
       )
     )
-    .groupBy(events.subjectId)
     .as("last_move");
   const enteredAt = drizzleSql`${lastMove.enteredAt}`;
 
@@ -640,25 +638,29 @@ export async function countTerminalEntriesByBucket(params: {
   const unit = drizzleSql.raw(`'${params.bucket}'`);
   // Truncated in UTC, then read back as an instant (timestamptz).
   const bucketStart = drizzleSql`(date_trunc(${unit}, ${OCCURRED_AT} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`;
-  const rows = await db
-    .select({
-      bucketStart: drizzleSql<string>`${bucketStart}`.as("bucket_start"),
-      done: drizzleSql<number>`cast(count(DISTINCT ${events.subjectId}) FILTER (WHERE ${events.data}->>'category' = 'done') as integer)`,
-      lost: drizzleSql<number>`cast(count(DISTINCT ${events.subjectId}) FILTER (WHERE ${events.data}->>'category' = 'lost') as integer)`,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.subjectType, "entity"),
-        eq(events.type, TRANSITION_EVENT),
-        roleMatch,
-        drizzleSql`${events.data}->>'category' IN ('done', 'lost')`,
-        drizzleSql`${events.timestamp} >= ${params.since.toISOString()}::timestamptz`,
-        drizzleSql`${events.subjectId} IN (${visible})`
-      )
-    )
-    .groupBy(drizzleSql`1`)
-    .orderBy(drizzleSql`1`);
+  // The window is `params.since`: one door, bounded in time.
+  const rows = await readEvents(
+    { types: [TRANSITION_EVENT], since: params.since },
+    (ev) =>
+      db
+        .select({
+          bucketStart: drizzleSql<string>`${bucketStart}`.as("bucket_start"),
+          done: drizzleSql<number>`cast(count(DISTINCT ${events.subjectId}) FILTER (WHERE ${events.data}->>'category' = 'done') as integer)`,
+          lost: drizzleSql<number>`cast(count(DISTINCT ${events.subjectId}) FILTER (WHERE ${events.data}->>'category' = 'lost') as integer)`,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(events.subjectType, "entity"),
+            roleMatch,
+            drizzleSql`${events.data}->>'category' IN ('done', 'lost')`,
+            drizzleSql`${events.subjectId} IN (${visible})`
+          )
+        )
+        .groupBy(drizzleSql`1`)
+        .orderBy(drizzleSql`1`)
+  );
   return rows.map((r) => ({
     bucketStart: iso(r.bucketStart),
     done: Number(r.done),

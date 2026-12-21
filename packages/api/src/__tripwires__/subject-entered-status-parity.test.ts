@@ -71,3 +71,56 @@ describe("subject_entered_status: the SQL's transition types are TRANSITION_EVEN
     for (const list of lists) expect(list).toEqual(declared);
   });
 });
+
+/**
+ * The second pointer (0558): the latest move by (recordedAt, timestamp, id),
+ * which status-groups' `lastMove` reads (`move_occurred_at`). The trigger's
+ * function must write all four `move_*` columns, and move them by that very
+ * order: dropping one write leaves `lastMove` reading a stale or empty
+ * pointer, with no error. The PGlite test `subject-entered-status-ext.pglite
+ * .test.ts` holds the values against the log read.
+ */
+describe("subject_entered_status: the latest-move pointer is written by the trigger", () => {
+  const MOVE_COLUMNS = [
+    "move_event_id",
+    "move_recorded_at",
+    "move_event_at",
+    "move_occurred_at",
+  ];
+  const sql = sqlOf(newestAttaching()!);
+  const fn = sql.slice(
+    sql.search(
+      new RegExp(`CREATE\\s+OR\\s+REPLACE\\s+FUNCTION\\s+${FN}\\b`, "i")
+    ),
+    sql.search(
+      /DROP\s+TRIGGER\s+IF\s+EXISTS\s+trg_events_project_subject_entered_status/i
+    )
+  );
+
+  it("the function inserts every move column and updates every one", () => {
+    expect(fn.length).toBeGreaterThan(0);
+    const insertList =
+      /INSERT\s+INTO\s+subject_entered_status\s+AS\s+s\s*\(([^)]*)\)/i.exec(
+        fn
+      )![1]!;
+    for (const c of MOVE_COLUMNS) {
+      expect(insertList).toContain(c);
+      expect(fn).toMatch(new RegExp(String.raw`\b${c}\s*=\s*CASE`));
+    }
+  });
+
+  it("it moves them by (recordedAt, timestamp, id), the order of lastMove", () => {
+    expect(fn).toContain(
+      "(s.move_recorded_at, s.move_event_at, s.move_event_id)"
+    );
+    // A malformed date can never fail an insert into `events`.
+    expect(fn).toContain("synap_try_timestamptz(NEW.data->>'recordedAt')");
+    expect(fn).toContain("synap_try_timestamptz(NEW.data->>'occurredAt')");
+  });
+
+  it("the backfill fills the same pointer", () => {
+    const backfill = sql.slice(sql.search(/DO\s+\$backfill\$/i));
+    for (const c of MOVE_COLUMNS) expect(backfill).toContain(c);
+    expect(backfill).toMatch(/ORDER BY[^;]*rec DESC, ts DESC, id DESC/i);
+  });
+});

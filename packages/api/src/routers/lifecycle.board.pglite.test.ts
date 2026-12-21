@@ -83,6 +83,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { PGlite } from "@electric-sql/pglite";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { drizzle } from "drizzle-orm/pglite";
 import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -162,6 +163,8 @@ async function freshDb() {
   ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
+  // `subject_entered_status` (0556, 0558), kept by its trigger on `events`.
+  await installEventProjections((sql) => client.exec(sql));
   await client.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
   );

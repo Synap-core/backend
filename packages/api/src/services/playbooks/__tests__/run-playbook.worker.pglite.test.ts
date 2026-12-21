@@ -139,6 +139,7 @@ import {
   projects,
 } from "@synap/database";
 import { runPlaybook } from "../run-playbook.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const USER = "user-1";
 const WS = "44444444-4444-4444-8444-444444444444";
@@ -200,6 +201,7 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
   );
+  await installEventProjections((sql) => h.client!.exec(sql));
   await q(`insert into users (id, email) values ($1, 'u@example.test')`, [
     USER,
   ]);

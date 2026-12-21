@@ -64,9 +64,10 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * The most files the allowlist may hold: its length (rule 2 above). Raised
  * from 50 to 52 when the detector learned `query.events.find…` (finding
- * 55840672: enrichment-projector.ts, metadata-projector.ts).
+ * 55840672: enrichment-projector.ts, metadata-projector.ts). Lowered to 43
+ * when status-groups.ts and interaction-evidence.ts moved off the log.
  */
-const CEILING = 45;
+const CEILING = 43;
 
 /** Whether a source file reads the `events` table directly. */
 function readsEventsDirectly(source: string): boolean {
