@@ -513,7 +513,7 @@ async function oneNoticePerPause(
   cands: SignalCandidate[]
 ): Promise<SignalCandidate[]> {
   if (cands.length === 0) return cands;
-  const keyOf = (type: string, id: string) => `${type}\u0000${id}`;
+  const subjectKey = (type: string, id: string) => `${type}\u0000${id}`;
   const prior = new Map<string, { episodeKey: string; raisedAt: Date }>();
   for (const part of chunks(cands.map((c) => c.facetId ?? c.subjectId))) {
     for (const r of await db
