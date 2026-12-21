@@ -60,11 +60,12 @@ describe("the bar's pages come from the nav", () => {
         [...new Set(doors)].sort()
       );
       // Each with the nav's words: a section by its name, a page by its
-      // name with its section's beside it (a page its section's row already
-      // leads to is that row, each path once).
+      // name with its section's beside it. Display opens on its first page, so
+      // that page (Views) is the one entry for the path, found by its own
+      // name and by "Display".
       for (const g of navFor(role, opens))
         for (const v of g.sections)
-          for (const item of v.pages.filter((i) => i.href !== v.href))
+          for (const item of v.pages)
             expect(pages).toContainEqual({
               id: `page:${item.id}`,
               title: `P:${item.id}`,
@@ -222,7 +223,6 @@ describe("inside a space or a project, its pages first", () => {
     const scoped = pages.filter((p) => p.id.startsWith("scope:"));
     expect(scoped.map((p) => p.id)).toEqual(
       expect.arrayContaining([
-        "scope:section:display",
         "scope:page:views",
         "scope:page:pages",
         "scope:page:buildingBlocks",
@@ -235,8 +235,14 @@ describe("inside a space or a project, its pages first", () => {
     // Display and its three pages open inside the space too: Building blocks
     // on its first part (its bare address redirects and drops the query).
     const inSpace = `space=${SPACE}&scope=workspace%3A${SPACE}`;
-    expect(pages.find((p) => p.id === "scope:section:display")?.path).toBe(
-      `/views?${inSpace}`
+    // Display has no page of its own: Views stands for it, searchable as
+    // "Views" and as "Display" (its subtitle and keyword).
+    expect(pages.map((p) => p.id)).not.toContain("scope:section:display");
+    expect(pages.find((p) => p.id === "scope:page:views")).toEqual(
+      expect.objectContaining({
+        subtitle: "Space · S:display",
+        keywords: ["S:display", "Space"],
+      })
     );
     expect(pages.find((p) => p.id === "scope:page:views")?.path).toBe(
       `/views?${inSpace}`
@@ -284,7 +290,7 @@ describe("inside a space or a project, its pages first", () => {
     // Display opens on the one page of it they may open, Pages.
     for (const id of ["scope:page:views", "scope:page:buildingBlocks"])
       expect(pages.map((p) => p.id)).not.toContain(id);
-    expect(pages.find((p) => p.id === "scope:section:display")?.path).toBe(
+    expect(pages.find((p) => p.id === "scope:page:pages")?.path).toBe(
       `/pages?space=${SPACE}&scope=workspace%3A${SPACE}`
     );
   });
