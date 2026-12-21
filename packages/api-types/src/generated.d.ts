@@ -28310,13 +28310,6 @@ export interface RefusedLatelyRow {
 	/** The key's open request, the row's Allow and its door; null = none open. */
 	readonly requestId: string | null;
 }
-/** An open request as a needs-you row reads it (no per-row reading). */
-export interface OpenAccessRequestRow {
-	readonly id: string;
-	readonly keyName: string;
-	readonly holderName: string | null;
-	readonly updatedAt: Date;
-}
 /**
  * Who holds each role (pod-wide roles, founder decision 11 Dec 2026): per
  * role, the agents, computers, apps and people's keys whose LIVE grant came
@@ -42105,6 +42098,27 @@ export interface PendingKeyRequestSignalInput {
 	createdAt: Date;
 	/** Past it the request is expired, never decidable (24 h after filing). */
 	expiresAt: Date;
+}
+/**
+ * An open request to widen an EXISTING key (Access P3), as
+ * `listOpenAccessRequestRows` reads it: for the key's owner, or every one for
+ * a pod admin.
+ */
+export interface OpenAccessWidenSignalInput {
+	id: string;
+	/** The key it widens ("Mac worker"). */
+	keyName: string;
+	/** Who was refused: the key's holder (the computer, the agent). */
+	holderName: string | null;
+	/** When it last changed (filed, or merged with a new refusal). */
+	updatedAt: Date;
+	/** The grant-grammar permissions it asks (`capability.run`); absent = unread. */
+	permissions?: readonly string[];
+	/**
+	 * What the refusal blocked, in the person's words: the title of the work
+	 * (run) it was refused in, newest first; null = no session on file.
+	 */
+	blocked?: string | null;
 }
 /**
  * One of the person's tools whose connections ALL need a sign-in again, as
@@ -74686,7 +74700,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						issuers: PendingIssuerSignalInput[];
 						keys: PendingKeyRequestSignalInput[];
 						landed: LandedNeedSignalInput[];
-						widen: OpenAccessRequestRow[];
+						widen: OpenAccessWidenSignalInput[];
 					};
 					accessRequestsTruncated: boolean;
 					allNotifications: (NotificationSignalInput & {
