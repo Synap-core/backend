@@ -45,7 +45,13 @@ async function entity(
 
 async function file(
   patch: Record<string, unknown>,
-  opts: { target?: string; agent?: string | null; status?: string } = {}
+  opts: {
+    target?: string;
+    agent?: string | null;
+    status?: string;
+    /** `entities.update` files `id`; the automation path `entityId`. */
+    idKey?: "id" | "entityId";
+  } = {}
 ): Promise<string> {
   const target = opts.target ?? ENT;
   const { rows } = await h.pg.query<{ id: string }>(
@@ -58,7 +64,7 @@ async function file(
         targetType: "entity",
         targetId: target,
         changeType: "update",
-        data: { entityId: target, ...patch },
+        data: { [opts.idKey ?? "entityId"]: target, ...patch },
       }),
       opts.status ?? "pending",
       opts.agent === undefined ? "agent-1" : opts.agent,
@@ -102,6 +108,15 @@ describe("retireProposalsSatisfiedBy: entity_updated", () => {
       { properties: { session: "s-1" } },
       { target: OTHER }
     );
+    // The real `entities.update` shape (mutate.ts files `id`, not `entityId`).
+    const viaUpdateDoor = await file(
+      { properties: { session: "s-1" } },
+      { idKey: "id" }
+    );
+    const viaUpdateDoorDiffers = await file(
+      { properties: { session: "s-2" } },
+      { idKey: "id" }
+    );
     const del = await file({ deleteProperties: ["gone"] });
     const delHeld = await file({ deleteProperties: ["size"] });
 
@@ -110,13 +125,23 @@ describe("retireProposalsSatisfiedBy: entity_updated", () => {
       db
     );
 
-    expect(new Set(expired)).toEqual(new Set([same, failed, del]));
-    for (const id of [same, failed, del]) {
+    expect(new Set(expired)).toEqual(
+      new Set([same, failed, del, viaUpdateDoor])
+    );
+    for (const id of [same, failed, del, viaUpdateDoor]) {
       const r = await statusOf(id);
       expect(r.status).toBe("expired");
       expect(r.data.ended).toMatchObject({ reason: "lifecycle_move" });
     }
-    for (const id of [partly, unjudged, empty, landing, byPerson, delHeld]) {
+    for (const id of [
+      partly,
+      unjudged,
+      empty,
+      landing,
+      byPerson,
+      delHeld,
+      viaUpdateDoorDiffers,
+    ]) {
       expect((await statusOf(id)).status).toBe("pending");
     }
     expect((await statusOf(rejected)).status).toBe("rejected");

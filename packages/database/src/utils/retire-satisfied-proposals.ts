@@ -303,13 +303,14 @@ function stillHolds(
       )})`;
 }
 
+/**
+ * Identity keys of a stored patch: they name the target (the candidates are
+ * already read by it), they are not a field the patch changes. `entities.update`
+ * files `id`, the automation path `entityId`.
+ */
+const IDENTITY_PATCH_KEYS = new Set(["id", "entityId"]);
 /** The patch keys whose "already held" test is defined; any other key keeps the proposal. */
-const JUDGED_PATCH_KEYS = new Set([
-  "entityId",
-  "title",
-  "properties",
-  "deleteProperties",
-]);
+const JUDGED_PATCH_KEYS = new Set(["title", "properties", "deleteProperties"]);
 
 /**
  * The agent's undecided `entity/update` proposals on `entityId` whose every
@@ -322,18 +323,6 @@ async function updatesTheEntityAlreadyHolds(
   entityId: string,
   executor: Executor
 ): Promise<string[]> {
-  const [entity] = await executor
-    .select({ title: entities.title, properties: entities.properties })
-    .from(entities)
-    .where(and(eq(entities.id, entityId), isNull(entities.deletedAt)))
-    .limit(1);
-  if (!entity) return [];
-  const held =
-    entity.properties &&
-    typeof entity.properties === "object" &&
-    !Array.isArray(entity.properties)
-      ? (entity.properties as Record<string, unknown>)
-      : {};
   const candidates = await executor
     .select({
       id: proposals.id,
@@ -349,6 +338,21 @@ async function updatesTheEntityAlreadyHolds(
         isNotNull(proposals.agentUserId)
       )
     );
+  // The one indexed read (`idx_proposals_target`) a write with nothing
+  // pending pays; the entity is read only when a candidate exists.
+  if (candidates.length === 0) return [];
+  const [entity] = await executor
+    .select({ title: entities.title, properties: entities.properties })
+    .from(entities)
+    .where(and(eq(entities.id, entityId), isNull(entities.deletedAt)))
+    .limit(1);
+  if (!entity) return [];
+  const held =
+    entity.properties &&
+    typeof entity.properties === "object" &&
+    !Array.isArray(entity.properties)
+      ? (entity.properties as Record<string, unknown>)
+      : {};
   return candidates
     .filter((c) => {
       const patch = c.patch;
@@ -357,7 +361,13 @@ async function updatesTheEntityAlreadyHolds(
       }
       const p = patch as Record<string, unknown>;
       const keys = Object.keys(p).filter((k) => p[k] !== undefined);
-      if (keys.some((k) => !JUDGED_PATCH_KEYS.has(k))) return false;
+      if (
+        keys.some(
+          (k) => !JUDGED_PATCH_KEYS.has(k) && !IDENTITY_PATCH_KEYS.has(k)
+        )
+      ) {
+        return false;
+      }
       let judged = 0;
       if ("title" in p) {
         if (p.title !== entity.title) return false;

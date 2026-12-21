@@ -900,8 +900,11 @@ const NO_OP_UPDATE_ENTITIES_PER_RUN = 500;
  * later). Returns the expired ids; throws on a failed read or write.
  */
 export async function retireNoOpEntityUpdates(): Promise<string[]> {
+  // Oldest pending request first, so a run that stops at the cap resumes
+  // where the oldest waiting request is, never on an arbitrary 500.
+  const oldestFirst = drizzleSql`min(${proposals.createdAt})`;
   const targets = await db
-    .selectDistinct({ entityId: proposals.targetId })
+    .select({ entityId: proposals.targetId })
     .from(proposals)
     .where(
       and(
@@ -911,24 +914,37 @@ export async function retireNoOpEntityUpdates(): Promise<string[]> {
         isNotNull(proposals.agentUserId)
       )
     )
+    .groupBy(proposals.targetId)
+    .orderBy(oldestFirst)
     .limit(NO_OP_UPDATE_ENTITIES_PER_RUN);
   const expired: string[] = [];
+  let failure: unknown = null;
   for (const { entityId } of targets) {
     if (!entityId) continue;
-    expired.push(
-      ...(await retireProposalsSatisfiedBy({
+    // Marked per entity: a throw further on never loses ids already retired.
+    try {
+      const ids = await retireProposalsSatisfiedBy({
         kind: "entity_updated",
         entityId,
-      }))
-    );
+      });
+      if (ids.length > 0) {
+        expired.push(...ids);
+        markProposalNotificationsActioned(ids);
+      }
+    } catch (err) {
+      failure ??= err;
+      logger.warn({ err, entityId }, "expiry: no-op update check failed");
+    }
   }
   if (expired.length > 0) {
-    markProposalNotificationsActioned(expired);
     logger.info(
       { expired: expired.length, proposalIds: expired },
       "expired entity updates whose target already holds every proposed value"
     );
   }
+  // A failed read or write is not an empty answer: the run says so (the caller
+  // logs it and retries next run), after every entity was tried.
+  if (failure) throw failure;
   return expired;
 }
 

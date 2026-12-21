@@ -937,15 +937,22 @@ export const mutateProcs = {
       // approved. Retired by the ONE retire rule (fact `entity_updated`), never
       // the proposal whose approval made this very write. Best-effort: the
       // write is committed.
+      // Only a write of title / properties / deleteProperties can satisfy one.
       try {
-        const expired = await retireProposalsSatisfiedBy(
-          {
-            kind: "entity_updated",
-            entityId: input.id,
-            landedByProposalId: factProposalId ?? null,
-          },
-          database
-        );
+        const touched =
+          input.title !== undefined ||
+          input.properties !== undefined ||
+          (input.deleteProperties?.length ?? 0) > 0;
+        const expired = touched
+          ? await retireProposalsSatisfiedBy(
+              {
+                kind: "entity_updated",
+                entityId: input.id,
+                landedByProposalId: factProposalId ?? null,
+              },
+              database
+            )
+          : [];
         if (expired.length) markProposalNotificationsActioned(expired);
       } catch (err) {
         logger.warn(
