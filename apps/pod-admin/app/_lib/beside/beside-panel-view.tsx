@@ -17,6 +17,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -138,22 +139,28 @@ export function BesidePanel({
       ? t("panel.time")
       : resolveObjectNoun(target.kind, locale);
   const about = besideObject(target);
-  // The width the person chose (kept per browser). Server and first paint use
-  // the default; the remembered one applies after mount.
+  // The width the person chose (kept per browser). The server renders the
+  // default; the remembered one applies before the first paint (layout
+  // effect), so the panel never opens at 370 and then jumps.
   const [width, setWidth] = useState(BESIDE_WIDTH_DEFAULT);
-  const [winWidth, setWinWidth] = useState(1440);
-  const drag = useRef<{ x: number; width: number } | null>(null);
-  useEffect(() => {
-    setWinWidth(window.innerWidth);
-    setWidth(clampWidth(readWidth(store()), window.innerWidth));
-    const onResize = () => {
+  // Unknown on the server: the separator states no maximum until it is.
+  const [winWidth, setWinWidth] = useState<number | null>(null);
+  // What the person chose, unclamped by a narrow window: a window that
+  // widens again gives the panel back its chosen width.
+  const preferred = useRef(BESIDE_WIDTH_DEFAULT);
+  const drag = useRef<{ x: number; width: number; last: number } | null>(null);
+  useLayoutEffect(() => {
+    preferred.current = readWidth(store());
+    const fit = () => {
       setWinWidth(window.innerWidth);
-      setWidth((w) => clampWidth(w, window.innerWidth));
+      setWidth(clampWidth(preferred.current, window.innerWidth));
     };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
   }, []);
   const commit = (next: number) => {
+    preferred.current = next;
     setWidth(next);
     writeWidth(store(), next);
   };
@@ -169,16 +176,19 @@ export function BesidePanel({
     event.stopPropagation();
     commit(next);
   };
+  // Only the primary button drags: a right-click opens no drag the context
+  // menu could leave armed.
   const onHandleDown = (event: PointerEvent<HTMLElement>) => {
-    drag.current = { x: event.clientX, width };
+    if (event.button !== 0) return;
+    drag.current = { x: event.clientX, width, last: width };
     event.currentTarget.setPointerCapture?.(event.pointerId);
     event.preventDefault();
   };
   const onHandleMove = (event: PointerEvent<HTMLElement>) => {
     const d = drag.current;
-    if (d) {
-      setWidth(widthFromDrag(d.width, d.x, event.clientX, window.innerWidth));
-    }
+    if (!d) return;
+    d.last = widthFromDrag(d.width, d.x, event.clientX, window.innerWidth);
+    setWidth(d.last);
   };
   const onHandleUp = (event: PointerEvent<HTMLElement>) => {
     const d = drag.current;
@@ -186,6 +196,23 @@ export function BesidePanel({
     drag.current = null;
     event.currentTarget.releasePointerCapture?.(event.pointerId);
     commit(widthFromDrag(d.width, d.x, event.clientX, window.innerWidth));
+  };
+  // A drag the browser took over (a gesture, the OS) carries no position
+  // worth trusting (`clientX` is often 0): the width goes back to where the
+  // drag started, and nothing is remembered.
+  const onHandleCancel = () => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    setWidth(d.width);
+  };
+  // Capture lost mid-drag (refused, or the element went away): keep the last
+  // width the person saw, so no drag stays armed.
+  const onHandleLostCapture = () => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    commit(d.last);
   };
   const page = openPath(about.kind, about.id);
 
@@ -235,16 +262,17 @@ export function BesidePanel({
           aria-label={t("panel.resize")}
           aria-valuenow={width}
           aria-valuemin={BESIDE_WIDTH_MIN}
-          aria-valuemax={maxWidth(winWidth)}
+          aria-valuemax={winWidth === null ? undefined : maxWidth(winWidth)}
           tabIndex={0}
           data-beside-resize=""
           onKeyDown={onHandleKey}
           onPointerDown={onHandleDown}
           onPointerMove={onHandleMove}
           onPointerUp={onHandleUp}
-          onPointerCancel={onHandleUp}
+          onPointerCancel={onHandleCancel}
+          onLostPointerCapture={onHandleLostCapture}
           onDoubleClick={() => commit(BESIDE_WIDTH_DEFAULT)}
-          className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-foreground/[0.12] focus-visible:bg-foreground/[0.12] focus-visible:outline-none"
+          className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-foreground/[0.12] focus-visible:bg-foreground/[0.12] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
         />
       )}
       {/* The one scroller: the header and body scroll together, as before;

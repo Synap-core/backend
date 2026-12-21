@@ -114,6 +114,71 @@ describe("the beside panel's resize handle", () => {
     expect(scroller.className).toMatch(/overflow-y-auto/);
   });
 
+  // React's pointer props listen to the native event TYPE; a MouseEvent of
+  // that type carries clientX and button (jsdom has no PointerEvent).
+  const pointer = (type: string, clientX: number, button = 0) =>
+    act(() => {
+      sep().dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX,
+          button,
+        })
+      );
+    });
+
+  it("a drag to the left widens the panel and remembers the width", () => {
+    mount();
+    // Rules out handlers that read the wrong direction or never commit.
+    pointer("pointerdown", 1000);
+    pointer("pointermove", 900);
+    expect(aside().style.width).toBe("470px");
+    pointer("pointerup", 900);
+    expect(aside().style.width).toBe("470px");
+    expect(window.localStorage.getItem(BESIDE_WIDTH_KEY)).toBe("470");
+  });
+
+  it("a cancelled drag goes back to its start and remembers nothing", () => {
+    mount();
+    // Rules out committing a cancel's clientX (often 0: the widest width).
+    pointer("pointerdown", 1000);
+    pointer("pointermove", 900);
+    pointer("pointercancel", 0);
+    expect(aside().style.width).toBe("370px");
+    expect(window.localStorage.getItem(BESIDE_WIDTH_KEY)).toBeNull();
+    // And the drag is over: a later move changes nothing.
+    pointer("pointermove", 700);
+    expect(aside().style.width).toBe("370px");
+  });
+
+  it("a right-click starts no drag", () => {
+    mount();
+    // Rules out a drag the context menu leaves armed.
+    pointer("pointerdown", 1000, 2);
+    pointer("pointermove", 800);
+    expect(aside().style.width).toBe("370px");
+  });
+
+  it("a narrower window shrinks the panel; a wider one gives its width back", () => {
+    window.localStorage.setItem(BESIDE_WIDTH_KEY, "800");
+    mount();
+    expect(aside().style.width).toBe("800px");
+    // Rules out a clamp that permanently loses the person's choice.
+    const resize = (w: number) =>
+      act(() => {
+        Object.defineProperty(window, "innerWidth", {
+          value: w,
+          configurable: true,
+        });
+        window.dispatchEvent(new Event("resize"));
+      });
+    resize(1000);
+    expect(aside().style.width).toBe("600px");
+    resize(1500);
+    expect(aside().style.width).toBe("800px");
+  });
+
   it("an overlay panel keeps its fixed width and has no handle", () => {
     window.localStorage.setItem(BESIDE_WIDTH_KEY, "500");
     mount(true);
