@@ -1,7 +1,7 @@
 #cloud-config
 # Synap pod startup template (PODPROV-CONTRACT §5). Owned by the installer and
 # shipped in every release bundle; the Control Plane (managed pods) and the
-# Hetzner Cloud capability (BYO pods) render it by substituting the five
+# Hetzner Cloud capability (BYO pods) render it by substituting the six
 # placeholders — and nothing else — so both produce identical bytes.
 #
 # Placeholders (written here without their braces so a render leaves this
@@ -9,7 +9,9 @@
 # REGISTER_TOKEN = the single-use spr_… code (short-lived, the only secret
 # here); NAME = the pod name (pod.<name>.synap.live, pod-admin.<name>.synap.live);
 # CONTROL_PLANE_URL = the Control Plane to register with; EDGE = caddy (direct
-# TLS) | tunnel.
+# TLS) | tunnel; LAB = 1 on a UI lab pod, else 0 (the Control Plane's
+# lab provisioning; install writes SYNAP_LAB_POD=1 into deploy/.env, only at
+# install time).
 #
 # Progress and errors: /var/log/synap-install.log on the server.
 package_update: true
@@ -28,6 +30,7 @@ write_files:
       SYNAP_POD_NAME='lab1'
       SYNAP_CONTROL_PLANE='https://api.synap.live'
       SYNAP_EDGE_CHOICE='caddy'
+      SYNAP_LAB_POD='1'
 runcmd:
   - - bash
     - -c
@@ -44,6 +47,7 @@ runcmd:
         --edge "$SYNAP_EDGE_CHOICE" \
         --control-plane "$SYNAP_CONTROL_PLANE" \
         --register-token "$SYNAP_REGISTER_TOKEN" \
+        --lab "${SYNAP_LAB_POD:-0}" \
         >> /var/log/synap-install.log 2>&1 || rc=$?
       shred -u /etc/synap/install.env 2>/dev/null || rm -f /etc/synap/install.env
       exit $rc

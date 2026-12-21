@@ -408,6 +408,7 @@ show()    { echo "      --- tail of output ---"; tail -15 "$S/out" | sed 's/^/  
 # ── 1. happy path: adopted legacy pod → R2 with a deploy bundle ───────────────
 setup happy legacy; publish "$R2" 0012_new.sql bundle
 mkdir -p "$REPO/kratos"   # generate_kratos_config renders only into an existing dir
+echo "SYNAP_LAB_POD=1" >> "$DEPLOY/.env"   # the install-time lab marker must survive an update
 run_update --release "$R2"; rc=$?
 [ "$rc" = 0 ] && ok "happy: update to $R2 succeeded" || { bad "happy: rc=$rc"; show; }
 [ "$(cur_id)" = "$R2" ] && ok "happy: current-release is $R2" || bad "happy: current-release=$(cur_id)"
@@ -416,6 +417,7 @@ run_update --release "$R2"; rc=$?
 grep -q "^tag sha256:f* synap-adopted/backend:ffffffffffff" "$FAKE/log" && ok "happy: the running image is kept as synap-adopted/backend" || bad "happy: adopted image not tagged"
 [ "$(envpin SYNAP_IMAGE_BACKEND)" = "ghcr.io/synap-core/backend@sha256:$NEW_DIGEST" ] && [ "$(envpin BACKEND_VERSION)" = "$R2" ] \
   && ok "happy: .env pins the release's backend digest + id" || bad "happy: .env pins: $(grep -E 'SYNAP_IMAGE_BACKEND|BACKEND_VERSION' "$DEPLOY/.env")"
+[ "$(grep -c '^SYNAP_LAB_POD=1$' "$DEPLOY/.env")" = 1 ] && ok "happy: an update keeps the install-time SYNAP_LAB_POD=1 marker" || bad "happy: SYNAP_LAB_POD dropped by update"
 [ "$(grep -c '^BACKEND_VERSION=' "$DEPLOY/.env")" = 1 ] && ok "happy: one BACKEND_VERSION line (legacy line replaced)" || bad "happy: duplicate BACKEND_VERSION"
 grep -q "release-marker $R2" "$DEPLOY/docker-compose.yml" && [ -f "$DEPLOY/added-by-$R2.txt" ] && ok "happy: the release's deploy bundle was installed" || bad "happy: bundle not installed"
 grep -q "caddy-marker $R2" "$DEPLOY/Caddyfile" && [ "$(cat "$FAKE/caddy_loaded")" = "$(shasum -a 256 "$DEPLOY/Caddyfile" | cut -d' ' -f1)" ] \

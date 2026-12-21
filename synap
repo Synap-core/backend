@@ -2650,6 +2650,7 @@ cmd_install() {
     local CONTROL_PLANE=""
     local POD_NAME=""
     local INSTALL_EDGE=""
+    local INSTALL_LAB=""
     local WITH_POD_AGENT=""
     local POD_AGENT_ISSUER=""
     local POD_AGENT_AUDIENCE_ARG=""
@@ -2771,6 +2772,10 @@ cmd_install() {
                 INSTALL_EDGE="${2:-}"
                 shift 2
                 ;;
+            --lab)
+                INSTALL_LAB="${2:-}"
+                shift 2
+                ;;
             --with-pod-agent)
                 WITH_POD_AGENT=1
                 shift
@@ -2825,6 +2830,7 @@ ${YELLOW}Options:${NC}
                                 (--domain overrides it with your own domain)
   ${GREEN}--edge caddy|tunnel|traefik${NC}  Edge: caddy = direct TLS (default); tunnel = caddy behind a
                                 Cloudflare tunnel (needs --tunnel-token[-file]); traefik = an external edge (Eve)
+  ${GREEN}--lab 0|1${NC}                  1 = a UI lab pod (writes SYNAP_LAB_POD=1 into deploy/.env, install time only)
   ${GREEN}--register-token <spr_…>${NC}   Single-use code from the Synap Control Plane: once healthy, the pod
                                 registers (owner, sign-in, AI service, trust). Implies token admin bootstrap.
   ${GREEN}--control-plane <url>${NC}      Control Plane to register with (default ${SYNAP_CONTROL_PLANE_DEFAULT})
@@ -2988,6 +2994,13 @@ EOF
         echo -e "${RED}Error: --domain ${DOMAIN} is not a pod's address. Under Synap Cloud a pod is <name>.${SYNAP_POD_ZONE} (use --name <name>).${NC}"
         exit 1
     fi
+    case "$INSTALL_LAB" in
+        ""|0|1) ;;
+        *)
+            echo -e "${RED}Error: --lab must be 0 or 1 (got '${INSTALL_LAB}')${NC}"
+            exit 1
+            ;;
+    esac
     case "$INSTALL_EDGE" in
         ""|caddy|traefik) ;;
         tunnel)
@@ -3484,6 +3497,10 @@ EOF
         caddy|tunnel) update_env_value "SYNAP_EDGE" "caddy" ;;
         traefik)      update_env_value "SYNAP_EDGE" "traefik" ;;
     esac
+    # The UI-lab marker: written ONLY here, at install time, from the Control
+    # Plane's cloud-init (--lab 1). 0 or absent writes nothing; no later
+    # command sets it (a pod never becomes a lab, so real data never sits on one).
+    if [ "$INSTALL_LAB" = 1 ]; then update_env_value "SYNAP_LAB_POD" "1"; fi
     if [ -n "$WITH_POD_AGENT" ]; then
         update_env_value "SYNAP_WITH_POD_AGENT" "1"
         update_env_value "POD_AGENT_ISSUER_URL" "$POD_AGENT_ISSUER"
