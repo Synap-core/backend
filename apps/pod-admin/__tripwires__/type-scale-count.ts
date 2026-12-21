@@ -43,7 +43,6 @@ export function filesWithHandSetSizes(appRoot: string): SizedFile[] {
 
 export function countByFolder(files: SizedFile[]): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const f of files)
-    out[f.folder] = (out[f.folder] ?? 0) + f.sizes.length;
+  for (const f of files) out[f.folder] = (out[f.folder] ?? 0) + f.sizes.length;
   return out;
 }
