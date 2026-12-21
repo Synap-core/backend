@@ -478,6 +478,7 @@ function ApprovalsInner() {
             ),
             isError: catalog.isError,
             isLoading: catalog.isLoading,
+            refetch: () => catalog.refetch(),
           }}
           spaces={spaces.data ?? []}
           initial={fromAddress.draft}

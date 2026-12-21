@@ -657,9 +657,7 @@ function CreateWorkspaceModal({
             />
           </div>
           {error ? (
-            <div className="rounded-md bg-status-down/10 px-3 py-2 text-[12px] text-status-down ring-1 ring-inset ring-status-down/20">
-              {error}
-            </div>
+            <ResourceRowError message={error} />
           ) : null}
         </ModalBody>
         <ModalFooter className="border-t border-foreground/[0.06] px-6 py-3">

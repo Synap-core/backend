@@ -26,6 +26,7 @@ import { useState } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { automationsT } from "./copy";
+import { personError } from "../../../_lib/person-error";
 
 export interface MovingAutomation {
   id: string;
@@ -112,7 +113,7 @@ export function MoveToSpaceSheet({
       await onMoved();
     } catch (err) {
       // The pod's refusal names what would break: shown as it said it.
-      setError(err instanceof Error ? err.message : t("move.failed"));
+      setError(personError(err, t("move.failed")));
     }
   }
 

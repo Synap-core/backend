@@ -16,7 +16,6 @@ export const en = {
   showMore: "Show {n} more",
   podRulesFailed:
     "The pod’s own automations couldn’t be loaded, so they are missing from this list.",
-  tryAgain: "Try again",
   healthFailed:
     "Run health couldn’t be loaded, so “Failing” may be missing automations.",
   healthCapped: "Run health covers the 2,000 most recently run automations.",
@@ -74,7 +73,6 @@ export const fr: Catalog<typeof en> = {
   showMore: "Voir {n} de plus",
   podRulesFailed:
     "Les automatisations propres au pod n’ont pas pu être chargées : elles manquent dans cette liste.",
-  tryAgain: "Réessayer",
   healthFailed:
     "L’état des exécutions n’a pas pu être chargé : « En échec » peut manquer des automatisations.",
   healthCapped:

@@ -26,6 +26,7 @@ import {
   type ExceptionDraft,
 } from "./add-exception-model";
 import { en, fr } from "./copy";
+import { ResourceRowError } from "../../components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -49,8 +50,8 @@ export function AddExceptionModal({
   reason = null,
   onClose,
 }: {
-  agents: { data?: readonly Named[]; isError: boolean; isLoading: boolean };
-  tools: { data: readonly Named[]; isError: boolean; isLoading: boolean };
+  agents: { data?: readonly Named[]; isError: boolean; isLoading: boolean; refetch?: () => unknown };
+  tools: { data: readonly Named[]; isError: boolean; isLoading: boolean; refetch?: () => unknown };
   spaces: readonly Named[];
   /** The draft it opens on (an address may preset the space and the mode). */
   initial?: ExceptionDraft;
@@ -111,9 +112,13 @@ export function AddExceptionModal({
       </RadioGroup>
       {draft.who === "agent" &&
         (agents.isError ? (
-          <p role="alert" className="text-[12.5px] text-status-down">
-            {t("add.agentsFailed")}
-          </p>
+          <ResourceRowError
+            compact
+            message={t("add.agentsFailed")}
+            onRetry={
+              agents.refetch ? () => void agents.refetch?.() : undefined
+            }
+          />
         ) : (
           <Select
             size="sm"
@@ -133,9 +138,13 @@ export function AddExceptionModal({
         ))}
 
       {tools.isError ? (
-        <p role="alert" className="text-[12.5px] text-status-down">
-          {t("add.toolsFailed")}
-        </p>
+        <ResourceRowError
+            compact
+            message={t("add.toolsFailed")}
+            onRetry={
+              tools.refetch ? () => void tools.refetch?.() : undefined
+            }
+          />
       ) : (
         <Select
           size="sm"

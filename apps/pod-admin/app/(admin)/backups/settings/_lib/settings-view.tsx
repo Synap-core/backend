@@ -55,6 +55,7 @@ import {
   type Scope,
   type WeakeningMove,
 } from "./settings-model";
+import { ResourceRowError } from "../../../components/resource-row";
 
 export interface ConfirmState {
   moves: WeakeningMove[];
@@ -141,22 +142,17 @@ function ReadFailed({
 }) {
   const t = useT(BACKUP_SETTINGS_CATALOGS);
   return (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/40 p-4"
-    >
-      <div className="flex flex-col gap-0.5">
-        <strong className="text-[13px]">{t("read.failed")}</strong>
-        {reasonCode === "BASE_UNREADABLE" && (
-          <span className="text-[12.5px] text-foreground/65">
+    <ResourceRowError
+      message={t("read.failed")}
+      hint={
+        reasonCode === "BASE_UNREADABLE" ? (
+          <p className="text-[12.5px] text-foreground/65">
             {t("error.BASE_UNREADABLE")}
-          </span>
-        )}
-      </div>
-      <Button size="sm" variant="bordered" onPress={onRetry}>
-        {t("retry")}
-      </Button>
-    </div>
+          </p>
+        ) : undefined
+      }
+      onRetry={onRetry}
+    />
   );
 }
 
@@ -185,21 +181,16 @@ function Ready({
   return (
     <div className="flex flex-col gap-4" aria-busy={saving || undefined}>
       {state.saveError !== null && state.saveError !== undefined && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/40 p-4"
-        >
-          <div className="flex flex-col gap-0.5">
-            <strong className="text-[13px]">{t("save.failed.title")}</strong>
-            <span className="text-[12.5px] text-foreground/65">
+        <ResourceRowError
+          message={t("save.failed.title")}
+          hint={
+            <p className="text-[12.5px] text-foreground/65">
               {t("save.failed.body")}
               {errorKey ? ` ${t(errorKey)}` : ""}
-            </span>
-          </div>
-          <Button size="sm" variant="bordered" onPress={handlers.onRetrySave}>
-            {t("retry")}
-          </Button>
-        </div>
+            </p>
+          }
+          onRetry={handlers.onRetrySave}
+        />
       )}
       {saving && (
         <p role="status" className="text-[12.5px] text-foreground/65">

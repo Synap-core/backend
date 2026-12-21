@@ -58,6 +58,7 @@ import {
   knownIssuerScopes,
   type TrustedIssuerScope,
 } from "../../review/_lib/issuer-review";
+import { personError } from "../../../_lib/person-error";
 
 type IssuerStatus = "pending" | "approved" | "rejected" | "revoked";
 
@@ -160,7 +161,7 @@ export function IssuersSection() {
         }
         addToast({
           title: "Approval failed",
-          description: err.message,
+          description: personError(err),
           color: "danger",
         });
       },
@@ -176,7 +177,7 @@ export function IssuersSection() {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Revoke failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },

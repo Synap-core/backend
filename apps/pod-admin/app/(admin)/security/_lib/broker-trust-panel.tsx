@@ -27,6 +27,7 @@ import {
   fetchBrokerTrust,
   type BrokerTrustState,
 } from "./broker-trust";
+import { ResourceRowError } from "../../components/resource-row";
 
 /** Display name the pod seeds its built-in Control Plane issuer under. */
 const CP_ISSUER_DISPLAY_NAME = "Synap Control Plane";
@@ -62,16 +63,9 @@ export function BrokerTrustPanel({
 
   if (query.isError) {
     return (
-      <Shell
-        status={{ kind: "unknown", label: "Unknown" }}
-        title="Connection broker trust could not be read"
-        body={
-          query.error instanceof Error
-            ? query.error.message
-            : String(query.error)
-        }
-        onRecheck={() => void query.refetch()}
-        rechecking={query.isFetching}
+      <ResourceRowError
+        message="Connection broker trust could not be read"
+        onRetry={() => void query.refetch()}
       />
     );
   }

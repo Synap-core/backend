@@ -20,6 +20,8 @@ import { Check, Copy, Mail } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
+import { ResourceRowError } from "../../components/resource-row";
+import { personError } from "../../../_lib/person-error";
 
 const ROLE_OPTIONS: Array<{
   key: "admin" | "editor" | "viewer";
@@ -120,7 +122,7 @@ export function AddPeopleModal({
       }
       void utils.workspaces.listInvites.invalidate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create invite");
+      setError(personError(err, "Failed to create invite"));
     } finally {
       setSending(false);
     }
@@ -312,9 +314,7 @@ export function AddPeopleModal({
               )}
 
               {error ? (
-                <div className="rounded-md bg-status-down/10 px-3 py-2 text-[12px] text-status-down ring-1 ring-inset ring-status-down/20">
-                  {error}
-                </div>
+                <ResourceRowError message={error} />
               ) : null}
             </>
           )}

@@ -38,7 +38,7 @@ export function PodAdminsSection({
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
   const changeOwner = useDisclosure();
-  const { admins, isLoading, isError, viewerIsOwner, pendingOwnerChange } =
+  const { admins, isLoading, isError, retry, viewerIsOwner, pendingOwnerChange } =
     usePodRoles();
 
   return (
@@ -62,7 +62,10 @@ export function PodAdminsSection({
       {isLoading ? (
         <ResourceRowSkeleton count={2} />
       ) : isError ? (
-        <ResourceRowError message="Couldn't load pod admins." />
+        <ResourceRowError
+          message="Couldn't load pod admins."
+          onRetry={retry}
+        />
       ) : admins.length === 0 ? (
         <ResourceRowEmpty message="No pod admins yet — invite one above." />
       ) : (

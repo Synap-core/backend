@@ -27,6 +27,7 @@ import type { ConfigFieldSpec } from "../../../../../lib/config-form/types";
 import { useConfigForm } from "../../../../../lib/config-form/useConfigForm";
 import { ConfigForm } from "../../../components/config-form/ConfigForm";
 import { GovernanceRulesPanel } from "./governance-rules-panel";
+import { personError } from "../../../../_lib/person-error";
 
 // ─── Field specs ──────────────────────────────────────────────────────────────
 
@@ -75,7 +76,7 @@ export function GovernanceTab({ ws }: GovernanceTabProps) {
     onError: (err) => {
       addToast({
         title: "Save failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },

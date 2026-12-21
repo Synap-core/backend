@@ -37,6 +37,7 @@ import {
   syncSummary,
   type SyncPeerLike,
 } from "./_lib/backup-model";
+import { personError } from "../../_lib/person-error";
 
 const relative = (d: Date | string) => formatRelative(d);
 
@@ -159,7 +160,7 @@ function PeerRow({ peer }: { peer: SyncPeerLike }) {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Couldn't reset this peer",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -205,9 +206,13 @@ function PeerRow({ peer }: { peer: SyncPeerLike }) {
       <div className="flex flex-col gap-1.5 px-3 pb-3 sm:pl-10">
         <p className="text-[11.5px] text-foreground/65">{details}</p>
         {lastError && (
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-status-down/[0.06] px-2.5 py-2 font-mono text-[11px] text-foreground/85 ring-1 ring-inset ring-status-down/20">
-            {lastError}
-          </pre>
+          <details className="text-[11.5px] text-foreground/65">
+            <summary className="cursor-pointer">Details</summary>
+            {/* raw-detail: the sync worker's own error, behind Details */}
+            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] px-2.5 py-2 font-mono text-[11px] text-foreground/85">
+              {lastError}
+            </pre>
+          </details>
         )}
       </div>
     </div>
