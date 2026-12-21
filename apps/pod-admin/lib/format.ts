@@ -140,6 +140,10 @@ export function oneLine(text: string, max: number): string {
 /** True for a canonical uuid — the shape every pod object id has. */
 export { isUuid } from "@synap-core/types/property-render";
 
+/** An HTTP status or the runtime's own words: nothing a person can act on. */
+const TRANSPORT_WORDS =
+  /\b(HTTP|status(?: code)?|returned|responded(?: with)?)\s*:?\s*[1-5]\d\d\b|failed to fetch|fetch failed|load failed|networkerror|\bE(CONN|TIMEDOUT|NOTFOUND)[A-Z]*|unexpected token|is not valid json|cannot read propert|is not (a function|defined)/i;
+
 /**
  * A server error message worth showing a person, or `undefined`. tRPC surfaces
  * zod issue arrays, SQL and stack fragments as `message`; those belong in logs,
@@ -152,5 +156,6 @@ export function readableError(
   if (!text || text.length > 160) return undefined;
   if (/[{}[\]<>]|\bat \S+:\d+|\bERR_|\bTRPC|\bSELECT\b|\bINSERT\b/.test(text))
     return undefined;
+  if (TRANSPORT_WORDS.test(text)) return undefined;
   return /\s/.test(text) ? text : undefined;
 }

@@ -7,7 +7,11 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Gauge } from "lucide-react";
-import { ResourceRow, rowClickSelects } from "./resource-row";
+import {
+  ResourceRow,
+  ResourceRowError,
+  rowClickSelects,
+} from "./resource-row";
 
 const row = (wrap: boolean) =>
   renderToStaticMarkup(
@@ -94,5 +98,37 @@ describe("ResourceRow selection", () => {
 
   it("a row with nothing to open draws no button", () => {
     expect(row(false)).not.toContain('<button type="button" aria-describedby');
+  });
+});
+
+describe("the failed read", () => {
+  const draw = (compact = false) =>
+    renderToStaticMarkup(
+      <ResourceRowError
+        message="Couldn’t read the keys."
+        onRetry={() => undefined}
+        compact={compact}
+      />
+    );
+
+  it("is a banner: announced words first, Retry after them on the same line", () => {
+    const html = draw();
+    expect(html).toMatch(/role="alert"[^>]*>Couldn’t read the keys\.</);
+    expect(html).toContain("items-center gap-3");
+    expect(html).not.toMatch(/flex-col|py-8/);
+    expect(html.indexOf("Couldn’t read")).toBeLessThan(html.indexOf("<button"));
+  });
+
+  it("is one line with no box in a row", () => {
+    const html = draw(true);
+    expect(html.startsWith("<span")).toBe(true);
+    expect(html).not.toMatch(/ring-|<div|<p/);
+    expect(html).toContain("<button");
+  });
+
+  it("draws no button when there is nothing to press", () => {
+    expect(
+      renderToStaticMarkup(<ResourceRowError message="No." />)
+    ).not.toContain("<button");
   });
 });
