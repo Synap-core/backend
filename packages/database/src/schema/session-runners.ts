@@ -39,6 +39,7 @@
  * visibility floor like `session_evaluations.user_id`.
  */
 
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -194,6 +195,14 @@ export const sessionRunners = pgTable(
     ),
     /** A worker's processes, by key: its poll's heartbeat and fenced runs (0510). */
     processIdx: index("idx_session_runners_process").on(table.processKey),
+    /**
+     * A person's runs held by a cannot-run reason (0557): the grant door
+     * clears them in one bounded UPDATE (`setAgentGithubPush`). Partial: most
+     * rows hold none.
+     */
+    reasonCodeIdx: index("idx_session_runners_reason_code")
+      .on(table.userId)
+      .where(sql`${table.reasonCode} IS NOT NULL`),
   })
 );
 

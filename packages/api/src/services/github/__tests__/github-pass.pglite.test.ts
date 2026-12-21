@@ -651,6 +651,30 @@ describe("why the run cannot run is stored on it (0557)", () => {
     expect(await codeOf(s)).toEqual([null]);
   });
 
+  it("the person allowing it (the grant's door) clears every reason that door clears, at once; nothing else", async () => {
+    await grant(null);
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    await door()(s, { process: p, epoch });
+    expect(await codeOf(s)).toEqual(["GITHUB_PUSH_NOT_GRANTED"]);
+    // Another session of the person, held by a reason another door clears.
+    const other = await session();
+    await claim(other, proc("mac-c"));
+    await q(
+      `update session_runners set reason_code = 'CODE_HOST_NOT_CONNECTED' where session_id = $1`,
+      [other]
+    );
+    // Withdrawing is not the door being used: nothing moves.
+    await grant(null);
+    expect(await codeOf(s)).toEqual(["GITHUB_PUSH_NOT_GRANTED"]);
+    // Allowing it: the stored reason goes before any new pass is asked.
+    await grant(["Synap-core/backend"]);
+    expect(await codeOf(s)).toEqual([null]);
+    expect(cpCalls).toHaveLength(0);
+    expect(await codeOf(other)).toEqual(["CODE_HOST_NOT_CONNECTED"]);
+  });
+
   it("a Control Plane refusal is stored by its cpCode when that code is held", async () => {
     cpAnswer = {
       status: 503,

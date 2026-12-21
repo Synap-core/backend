@@ -99,6 +99,7 @@ describe("migration 0342 — session_runners", () => {
       "idx_session_runners_session_seen",
       "idx_session_runners_client",
       "idx_session_runners_process",
+      "idx_session_runners_reason_code",
     ]);
     const idx = await pg.query<{ indexname: string }>(
       `SELECT indexname FROM pg_indexes WHERE tablename = 'session_runners'`
@@ -141,6 +142,7 @@ describe("migration 0342 — session_runners", () => {
     expect(BASELINE).toContain('"idx_session_runners_session_seen"');
     expect(BASELINE).toContain('"idx_session_runners_client"');
     expect(BASELINE).toContain('"idx_session_runners_process"');
+    expect(BASELINE).toContain('"idx_session_runners_reason_code"');
     const shape = async (setup: string) => {
       const pg = new PGlite();
       await pg.exec(SESSIONS_STUB);

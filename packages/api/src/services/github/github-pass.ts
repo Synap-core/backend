@@ -44,6 +44,7 @@ import {
   type AgentGithubPushGrant,
 } from "@synap-core/types/preferences/model";
 import {
+  cannotRunCodesClearedBy,
   heldCannotRunCode,
   type PodCannotRunCode,
 } from "@synap-core/types/vocabulary";
@@ -53,11 +54,12 @@ import {
   db,
   drizzleSql,
   eq,
+  inArray,
   podCpAuthHeaders,
   readPodEnrollment,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
-import { userPreferences } from "@synap/database/schema";
+import { sessionRunners, userPreferences } from "@synap/database/schema";
 import { dispatchOwed, oweEvent } from "@synap/events";
 
 import { GITHUB_PASS_PERMISSIONS } from "../../connectors/github-app-permissions.js";
@@ -136,9 +138,15 @@ export async function readAgentGithubPush(
     : null;
 }
 
+/** The door the grant is (`CANNOT_RUN_DOORS`): the codes it clears come from the vocabulary. */
+export const GITHUB_GRANT_DOOR = "pod-admin:settings/review#github-push";
+
 /**
  * Set (or with `null`, withdraw) the person's grant. The CALLER must already
- * be the signed-in person: this writes, it does not ask.
+ * be the signed-in person: this writes, it does not ask. A grant written is
+ * the person using its door: every stored cannot-run reason of their runs
+ * that this door clears (`cannotRunCodesClearedBy`) stops holding, in one
+ * bounded UPDATE (the person's rows that hold a reason, a partial index).
  */
 export async function setAgentGithubPush(
   p: { userId: string; repositories: string[] | null; now?: Date },
@@ -183,6 +191,7 @@ export async function setAgentGithubPush(
       target: userPreferences.userId,
       set: { agentGithubPush: grant, updatedAt: new Date() },
     });
+  if (grant) await clearGrantReasons(p.userId, database);
   return grant;
 }
 
@@ -243,6 +252,35 @@ export function cpRefusalStatus(
   cpCode: string | null
 ): 403 | 424 | 429 | 502 {
   return status === 429 ? 429 : status >= 500 ? (cpCode ? 424 : 502) : 403;
+}
+
+/**
+ * The person used the grant's door: their runs' reasons it clears no longer
+ * hold (0557). The next pass decides again. Telemetry: never fails the grant.
+ */
+async function clearGrantReasons(
+  userId: string,
+  database: Database
+): Promise<void> {
+  try {
+    await database
+      .update(sessionRunners)
+      .set({ reasonCode: null })
+      .where(
+        and(
+          eq(sessionRunners.userId, userId),
+          inArray(
+            sessionRunners.reasonCode,
+            cannotRunCodesClearedBy(GITHUB_GRANT_DOOR)
+          )
+        )
+      );
+  } catch (err) {
+    logger.warn(
+      { err: err instanceof Error ? err.message : "unknown" },
+      "github grant: stored cannot-run reasons not cleared"
+    );
+  }
 }
 
 // ── The pass ────────────────────────────────────────────────────────────────

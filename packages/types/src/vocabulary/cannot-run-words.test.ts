@@ -3,6 +3,7 @@ import {
   CANNOT_RUN_CODES,
   CANNOT_RUN_REASONS,
   cannotRunDoor,
+  cannotRunCodesClearedBy,
   cannotRunKind,
   effectiveCannotRunCode,
   heldCannotRunCode,
@@ -52,6 +53,37 @@ describe("cannot-run vocabulary", () => {
       expect(isCannotRunCode(code), code).toBe(true);
     }
     expect(isCannotRunCode("NOPE")).toBe(false);
+  });
+
+  it("a door clears exactly the codes whose entry names it", () => {
+    expect(
+      cannotRunCodesClearedBy("pod-admin:settings/review#github-push").sort()
+    ).toEqual(
+      [
+        "GITHUB_PUSH_NOT_GRANTED",
+        "GITHUB_REPOS_NOT_GRANTED",
+        "GITHUB_REPOS_ONE_OWNER",
+      ].sort()
+    );
+    expect(
+      cannotRunCodesClearedBy("pod-admin:code-host/connect").sort()
+    ).toEqual(["CODE_HOST_NOT_CONNECTED", "CODE_HOST_NOT_VERIFIED"].sort());
+  });
+
+  it("reads the CLI's end reason (synap-cli#206): `<CODE>: <message>`, CODE the cpCode the pod relayed", () => {
+    expect(
+      heldCannotRunCodeOfReason(
+        "GITHUB_MINT_DISABLED: minting is off on the Control Plane"
+      )
+    ).toBe("GITHUB_MINT_DISABLED");
+    expect(
+      heldCannotRunCodeOfReason(
+        "CODE_HOST_NOT_VERIFIED: confirm the installation is yours"
+      )
+    ).toBe("CODE_HOST_NOT_VERIFIED");
+    expect(
+      heldCannotRunCodeOfReason("CODE_HOST_VERIFY_UNAVAILABLE: try later")
+    ).toBeNull();
   });
 
   it("carries the Control Plane's code-host codes (control-plane-api#104)", () => {

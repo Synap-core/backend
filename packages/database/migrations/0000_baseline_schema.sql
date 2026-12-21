@@ -6334,6 +6334,8 @@ CREATE INDEX IF NOT EXISTS "idx_session_runners_client"
   ON "session_runners" ("client_key", "process_key");
 CREATE INDEX IF NOT EXISTS "idx_session_runners_process"
   ON "session_runners" ("process_key");
+CREATE INDEX IF NOT EXISTS "idx_session_runners_reason_code"
+  ON "session_runners" ("user_id") WHERE "reason_code" IS NOT NULL;
 
 -- 0352: proposal apply runs — one row per background attempt at applying a
 -- LARGE approved proposal (progress, counts, outcome). Read through its

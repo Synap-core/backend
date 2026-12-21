@@ -204,6 +204,15 @@ export function cannotRunDoor(code: CannotRunCode): CannotRunDoor | null {
   return CANNOT_RUN_REASONS[code].door;
 }
 
+/**
+ * Every code a door clears: when the person uses that door, a stored reason
+ * with one of these codes no longer holds. Derived from the entries, never a
+ * second list.
+ */
+export function cannotRunCodesClearedBy(door: CannotRunDoor): CannotRunCode[] {
+  return CANNOT_RUN_CODES.filter((code) => cannotRunDoor(code) === door);
+}
+
 /** The sentence a person reads. An unknown code reads as nothing here: the caller humanizes it. */
 export function resolveCannotRunLine(params: {
   code: CannotRunCode;
