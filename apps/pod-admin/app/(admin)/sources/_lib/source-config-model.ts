@@ -63,9 +63,7 @@ export function testCouldNotRun(message: string, t: SourceT): TestOutcome {
   const why = readableError(message);
   return {
     kind: "error",
-    message: why
-      ? t("test.couldNotRun", { why })
-      : t("test.errorNoReason"),
+    message: why ? t("test.couldNotRun", { why }) : t("test.errorNoReason"),
   };
 }
 

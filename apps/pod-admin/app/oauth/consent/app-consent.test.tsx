@@ -300,11 +300,7 @@ describe("loading and read failed", () => {
 
   it("read failed: the retry inside the failure, saying nothing was given", () => {
     const out = html(
-      <OfferUnread
-        onRetry={() => {}}
-        onDecline={() => {}}
-        busy={false}
-      />
+      <OfferUnread onRetry={() => {}} onDecline={() => {}} busy={false} />
     );
     expect(out).toContain('role="alert"');
     expect(out).toContain("Couldn’t read what this app asks for");

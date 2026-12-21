@@ -656,9 +656,7 @@ function CreateWorkspaceModal({
               isDisabled={createMutation.isPending}
             />
           </div>
-          {error ? (
-            <ResourceRowError message={error} />
-          ) : null}
+          {error ? <ResourceRowError message={error} /> : null}
         </ModalBody>
         <ModalFooter className="border-t border-foreground/[0.06] px-6 py-3">
           <Button

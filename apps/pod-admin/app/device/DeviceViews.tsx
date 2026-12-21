@@ -415,9 +415,7 @@ export function PendingView(p: PendingViewProps) {
           <span>{accessLine(r, name)}</span>
         </p>
 
-        {p.error && (
-          <ResourceRowError message={p.error} />
-        )}
+        {p.error && <ResourceRowError message={p.error} />}
 
         {p.firstWay ? <div data-device-first-way="">{p.firstWay}</div> : null}
 

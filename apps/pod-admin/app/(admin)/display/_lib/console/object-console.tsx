@@ -412,20 +412,20 @@ export function ConsoleItemMissing({
       {failed ? (
         <ResourceRowError message={failedMessage} onRetry={onRetry} />
       ) : (
-      <div
-        role="status"
-        className="flex flex-col items-start gap-2 rounded-2xl bg-foreground/[0.03] p-6 ring-1 ring-inset ring-foreground/10"
-      >
-        <p className="text-[13px] text-foreground/80">
-          {t("console.notFound")}
-        </p>
-        <Link
+        <div
+          role="status"
+          className="flex flex-col items-start gap-2 rounded-2xl bg-foreground/[0.03] p-6 ring-1 ring-inset ring-foreground/10"
+        >
+          <p className="text-[13px] text-foreground/80">
+            {t("console.notFound")}
+          </p>
+          <Link
             href={back.href}
             className={`rounded-sm text-[12.5px] underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`}
           >
             {t("console.backTo", { section: back.label })}
           </Link>
-      </div>
+        </div>
       )}
     </div>
   );

@@ -91,7 +91,7 @@ describe("no raw error words on any screen", () => {
     "description: err.message,",
     "<p>{list.error.message || fallback}</p>",
     "setError(err instanceof Error ? err.message : fallback);",
-    "message={`Couldn't read. ${list.error?.message ?? \"\"}`}",
+    'message={`Couldn\'t read. ${list.error?.message ?? ""}`}',
   ])("can see a raw error: %s", (line) => {
     expect(rawSites(line, "x")).toHaveLength(1);
   });

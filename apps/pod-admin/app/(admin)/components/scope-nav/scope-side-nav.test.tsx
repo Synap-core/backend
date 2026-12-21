@@ -221,9 +221,7 @@ describe("the scope's sidebar, by state", () => {
     expect(draw({ status: "failed", retry })).toContain(
       en["scope.failed.workspace"]
     );
-    expect(draw({ status: "failed", retry })).toContain(
-      ">Retry<"
-    );
+    expect(draw({ status: "failed", retry })).toContain(">Retry<");
     expect(draw({ status: "notFound" })).toContain(
       en["scope.notFound.workspace"]
     );

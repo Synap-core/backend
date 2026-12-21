@@ -390,9 +390,7 @@ export function CleanupPackReview({
 
   if (review.readFailed) {
     return (
-      <section
-        data-pack-read-failed=""
-      >
+      <section data-pack-read-failed="">
         <ResourceRowError
           message={t("pack.readFailed")}
           hint={

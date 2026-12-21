@@ -470,9 +470,9 @@ function KeySectionsBody(props: KeySectionsProps) {
           </p>
         ) : placesFailed ? (
           <ResourceRowError
-              message="Your spaces and projects couldn't be loaded."
-              onRetry={placesFailed.retry}
-            />
+            message="Your spaces and projects couldn't be loaded."
+            onRetry={placesFailed.retry}
+          />
         ) : (
           <>
             <p className="text-[12.5px] text-foreground/80">

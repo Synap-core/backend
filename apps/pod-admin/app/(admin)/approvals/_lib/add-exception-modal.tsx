@@ -50,8 +50,18 @@ export function AddExceptionModal({
   reason = null,
   onClose,
 }: {
-  agents: { data?: readonly Named[]; isError: boolean; isLoading: boolean; refetch?: () => unknown };
-  tools: { data: readonly Named[]; isError: boolean; isLoading: boolean; refetch?: () => unknown };
+  agents: {
+    data?: readonly Named[];
+    isError: boolean;
+    isLoading: boolean;
+    refetch?: () => unknown;
+  };
+  tools: {
+    data: readonly Named[];
+    isError: boolean;
+    isLoading: boolean;
+    refetch?: () => unknown;
+  };
   spaces: readonly Named[];
   /** The draft it opens on (an address may preset the space and the mode). */
   initial?: ExceptionDraft;
@@ -115,9 +125,7 @@ export function AddExceptionModal({
           <ResourceRowError
             compact
             message={t("add.agentsFailed")}
-            onRetry={
-              agents.refetch ? () => void agents.refetch?.() : undefined
-            }
+            onRetry={agents.refetch ? () => void agents.refetch?.() : undefined}
           />
         ) : (
           <Select
@@ -139,12 +147,10 @@ export function AddExceptionModal({
 
       {tools.isError ? (
         <ResourceRowError
-            compact
-            message={t("add.toolsFailed")}
-            onRetry={
-              tools.refetch ? () => void tools.refetch?.() : undefined
-            }
-          />
+          compact
+          message={t("add.toolsFailed")}
+          onRetry={tools.refetch ? () => void tools.refetch?.() : undefined}
+        />
       ) : (
         <Select
           size="sm"

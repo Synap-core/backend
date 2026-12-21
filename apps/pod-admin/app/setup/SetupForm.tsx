@@ -169,9 +169,7 @@ export function SetupForm() {
           </div>
 
           <form className="flex flex-col gap-4" onSubmit={onSubmit}>
-            {error ? (
-              <ResourceRowError message={error} />
-            ) : null}
+            {error ? <ResourceRowError message={error} /> : null}
 
             {!hasMagicToken ? (
               <Input

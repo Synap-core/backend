@@ -51,7 +51,10 @@ import { navHref } from "../../../../lib/console-nav";
 import { openIn } from "../../../../lib/open-in";
 import { ExitLink } from "../../../../lib/exit-link";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { ResourceRow, ResourceRowError } from "../../../(admin)/components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowError,
+} from "../../../(admin)/components/resource-row";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { machinePill } from "../../../(admin)/components/status-tone";

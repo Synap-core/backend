@@ -33,9 +33,7 @@ const NEAR = 6;
 function handRolled(source: string, file: string): string[] {
   const lines = source.split("\n");
   return lines.flatMap((line, i) => {
-    const around = lines
-      .slice(Math.max(0, i - NEAR), i + NEAR + 1)
-      .join("\n");
+    const around = lines.slice(Math.max(0, i - NEAR), i + NEAR + 1).join("\n");
     if (/own-failure-layout:/.test(around)) return [];
     const redRetry =
       RED.test(line) && around.split("\n").some((l) => RETRY.test(l));

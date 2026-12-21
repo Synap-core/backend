@@ -92,7 +92,6 @@ export function KeyPermissionsModal({
               />
             </ModalBody>
             <ModalFooter>
-              
               <Button size="sm" variant="light" onPress={onClose}>
                 {t("edit.cancel")}
               </Button>

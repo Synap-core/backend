@@ -235,9 +235,9 @@ function ComputerRules({ computer }: { computer: ComputerLike }) {
   if (rules.isError || !rules.data)
     return (
       <ResourceRowError
-          message={t("rules.loadFailed")}
-          onRetry={() => void rules.refetch()}
-        />
+        message={t("rules.loadFailed")}
+        onRetry={() => void rules.refetch()}
+      />
     );
   const groups = computerRuleGroups(rules.data.rules, {
     computerId: computer.id,

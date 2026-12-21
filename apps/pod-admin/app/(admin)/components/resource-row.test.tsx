@@ -7,11 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Gauge } from "lucide-react";
-import {
-  ResourceRow,
-  ResourceRowError,
-  rowClickSelects,
-} from "./resource-row";
+import { ResourceRow, ResourceRowError, rowClickSelects } from "./resource-row";
 
 const row = (wrap: boolean) =>
   renderToStaticMarkup(

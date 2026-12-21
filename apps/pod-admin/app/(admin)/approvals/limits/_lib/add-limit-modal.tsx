@@ -135,9 +135,7 @@ export function AddLimitModal({
           <ResourceRowError
             compact
             message={t("form.agentsFailed")}
-            onRetry={
-              agents.refetch ? () => void agents.refetch?.() : undefined
-            }
+            onRetry={agents.refetch ? () => void agents.refetch?.() : undefined}
           />
         ) : (
           <Select

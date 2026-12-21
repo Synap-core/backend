@@ -155,9 +155,9 @@ function PanelBody({
             {t("panel.instruction", { number: state.number })}
           </p>
           {left(state.expiresAt)}
-          {state.kind === "status-failed" ? (
-            failure(t("panel.statusFailed"), state.detail, onReadAgain)
-          ) : null}
+          {state.kind === "status-failed"
+            ? failure(t("panel.statusFailed"), state.detail, onReadAgain)
+            : null}
         </div>
       );
     case "approved":

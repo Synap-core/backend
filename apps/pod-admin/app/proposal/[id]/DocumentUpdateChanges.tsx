@@ -150,9 +150,7 @@ export function DocumentUpdateChanges({
         {live.kind === "error" ? (
           <ResourceRowError
             compact
-            message={
-              candidate ? t("html.unreadable") : t("doc.unreadable")
-            }
+            message={candidate ? t("html.unreadable") : t("doc.unreadable")}
             onRetry={() => void query.refetch()}
           />
         ) : (

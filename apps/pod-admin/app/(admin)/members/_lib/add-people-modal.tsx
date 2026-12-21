@@ -313,9 +313,7 @@ export function AddPeopleModal({
                 </div>
               )}
 
-              {error ? (
-                <ResourceRowError message={error} />
-              ) : null}
+              {error ? <ResourceRowError message={error} /> : null}
             </>
           )}
         </ModalBody>

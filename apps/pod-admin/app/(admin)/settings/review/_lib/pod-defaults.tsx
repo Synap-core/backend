@@ -343,10 +343,10 @@ function SettingRow({
       </span>
       {state.kind === "failed" ? (
         <ResourceRowError
-            compact
-            message={t("podDefaults.failed")}
-            onRetry={onRetry}
-          />
+          compact
+          message={t("podDefaults.failed")}
+          onRetry={onRetry}
+        />
       ) : state.kind === "loading" ? (
         <div className="h-6 w-16 shrink-0 rounded bg-foreground/10 shimmer-pulse" />
       ) : (
@@ -487,10 +487,10 @@ function ChoiceRow({
       </span>
       {state.kind === "failed" ? (
         <ResourceRowError
-            compact
-            message={t("podDefaults.failed")}
-            onRetry={onRetry}
-          />
+          compact
+          message={t("podDefaults.failed")}
+          onRetry={onRetry}
+        />
       ) : state.kind === "loading" ? (
         <div className="h-6 w-16 shrink-0 rounded bg-foreground/10 shimmer-pulse" />
       ) : (

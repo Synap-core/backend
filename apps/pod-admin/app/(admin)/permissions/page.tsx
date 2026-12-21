@@ -359,9 +359,7 @@ function DoorRow({
       </span>
       <span className="flex-1">{label}</span>
       {value ? (
-        <span className="text-[12.5px] text-foreground/60">
-          {value}
-        </span>
+        <span className="text-[12.5px] text-foreground/60">{value}</span>
       ) : null}
       <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
     </Link>

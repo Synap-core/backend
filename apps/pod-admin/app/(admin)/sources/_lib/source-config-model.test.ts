@@ -75,7 +75,11 @@ describe("lastTestLine", () => {
     );
     expect(
       lastTestLine(
-        { ...base, lastTestStatus: "error", lastTestError: "The provider timed out" },
+        {
+          ...base,
+          lastTestStatus: "error",
+          lastTestError: "The provider timed out",
+        },
         "2 h ago",
         t
       )

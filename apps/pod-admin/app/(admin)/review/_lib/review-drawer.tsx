@@ -1062,9 +1062,9 @@ function AppRequestBody({
       )}
       {review.actionError && (
         <ResourceRowError
-            message={t("decide.failed")}
-            hint={<p className="text-[12.5px]">{review.actionError}</p>}
-          />
+          message={t("decide.failed")}
+          hint={<p className="text-[12.5px]">{review.actionError}</p>}
+        />
       )}
       {isPending && data.canReview ? (
         <DecideButtons

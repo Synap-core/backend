@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button, CardBody, CardHeader, Spinner, addToast } from "@heroui/react";
-import { AlertTriangle, Check, Copy, ExternalLink, KeyRound, Plug } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Plug,
+} from "lucide-react";
 import {
   buildConnectDeeplink,
   buildFlowTraceUrl,

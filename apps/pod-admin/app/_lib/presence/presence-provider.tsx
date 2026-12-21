@@ -366,7 +366,8 @@ function PresenceDialog({
       // A failed read is not "no passkey": it says so, and keeps Try again.
       setPhase(current, {
         kind: "read-failed",
-        detail: err instanceof Error ? (readableError(err.message) ?? null) : null,
+        detail:
+          err instanceof Error ? (readableError(err.message) ?? null) : null,
       });
     }
   };
