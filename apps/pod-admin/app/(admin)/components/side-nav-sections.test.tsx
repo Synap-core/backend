@@ -41,9 +41,8 @@ function draw(
   );
 }
 
-/** Hrefs no member-console viewer is offered: Sources, AI providers, Running the pod. */
+/** Hrefs no member-console viewer is offered: AI providers, Running the pod. */
 const OPERATIONS_ONLY = [
-  "/sources",
   "/intelligence",
   "/marketplace",
   "/status",
@@ -141,6 +140,7 @@ describe("the side nav's sections", () => {
       "/permissions",
       "/applications",
       "/devices",
+      "/sources",
     ]) {
       expect(link(html, href), href).not.toBeNull();
     }
@@ -177,6 +177,8 @@ describe("the side nav's sections", () => {
       // Their OWN apps and devices.
       "/my-connections",
       "/my-devices",
+      // Their own sources (founder, 21 Dec 2026: Sources opens to members).
+      "/sources",
     ]) {
       expect(link(html, href), href).not.toBeNull();
     }

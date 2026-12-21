@@ -92,7 +92,8 @@ export interface SourceCard {
 /** A row of `connectors.sources` (the fields the cards read). */
 export interface SourceRowInput {
   id: string;
-  store: "connection" | "webhook_subscription" | "tool_webhook" | "source_config";
+  store:
+    "connection" | "webhook_subscription" | "tool_webhook" | "source_config";
   provider: string;
   name: string;
   workspaceId: string | null;
@@ -186,7 +187,9 @@ export function filterCards(
       [
         c.name,
         c.workspaceName,
-        ...c.kinds.map((k) => (k === RAW_KIND ? "raw" : resolveObjectNounPlural(k))),
+        ...c.kinds.map((k) =>
+          k === RAW_KIND ? "raw" : resolveObjectNounPlural(k)
+        ),
       ]
         .filter(Boolean)
         .join(" ")

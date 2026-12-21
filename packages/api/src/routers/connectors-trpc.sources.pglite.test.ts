@@ -58,28 +58,15 @@ vi.mock("../middleware/audit-log.js", async () => {
   return { auditLogMiddleware: t.middleware(({ next }) => next()) };
 });
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
-import { listSources, SourcesForbiddenError } from "../services/sources/list-sources.js";
+import {
+  listSources,
+  SourcesForbiddenError,
+} from "../services/sources/list-sources.js";
 import { connectorsRouter } from "./connectors-trpc.js";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.js";
 import type { Context } from "../types/context.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    return `"${c.name}" ${type}${pk}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
 
 const MEMBER = randomUUID();
@@ -105,9 +92,7 @@ const caller = (userId: string) =>
 
 beforeAll(async () => {
   await h.init();
-  for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   for (const u of [MEMBER, ADMIN, OTHER]) {
     await q(`insert into users (id, email) values ($1, $1 || '@x.test')`, [u]);
   }
@@ -312,10 +297,7 @@ describe("connectors.sources — intakes and failures", () => {
       const conns = res.sources.filter((r) => r.store === "connection");
       // S1 + SY (both GitHub, hint acc-1) are ONE row; SX (Slack) is another.
       expect(conns).toHaveLength(2);
-      expect(conns.map((c) => c.provider).sort()).toEqual([
-        "github",
-        "slack",
-      ]);
+      expect(conns.map((c) => c.provider).sort()).toEqual(["github", "slack"]);
     } finally {
       await q(`delete from secrets where id in ($1, $2)`, [SX, SY]);
       await q(`delete from capabilities where id in ($1, $2)`, [CAP2, CAP3]);

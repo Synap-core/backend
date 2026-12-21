@@ -121,9 +121,7 @@ describe("webhook and tool webhook rows are cards like the others", () => {
   });
   it("a tool webhook opens its tool's own page, never a /sources page", () => {
     const id = "6f1c2a3b-0000-4000-8000-000000000001";
-    const [card] = cardsOf([
-      row({ id, store: "tool_webhook", href: null }),
-    ]);
+    const [card] = cardsOf([row({ id, store: "tool_webhook", href: null })]);
     expect(card!.href).toBe(`/open/tool/${id}`);
   });
 });
@@ -156,10 +154,10 @@ describe("a store that could not be read is said, never silent", () => {
     "utf8"
   );
   it("the list names the unavailable stores above the cards, with Retry", () => {
-    expect(src).toContain('read.data?.unavailable ?? []');
+    expect(src).toContain("read.data?.unavailable ?? []");
     expect(src).toContain("data-sources-unavailable");
-    expect(src).toContain('t(`store.${u}`)');
-    expect(src).toContain('void read.refetch()');
+    expect(src).toContain("t(`store.${u}`)");
+    expect(src).toContain("void read.refetch()");
   });
   it("the page reads connectors.sources for both lenses, not the old doors", () => {
     expect(src).toContain('{ whose: "mine" }');

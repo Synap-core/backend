@@ -280,7 +280,9 @@ export function WebhookSourcePage({
       <ConfirmModal
         isOpen={rotating}
         onClose={() => setRotating(false)}
-        onConfirm={() => rotate.mutate({ id: row.id, workspaceId: workspaceId! })}
+        onConfirm={() =>
+          rotate.mutate({ id: row.id, workspaceId: workspaceId! })
+        }
         title={t("rotate.title", { name: row.name })}
         consequence={t("rotate.consequence")}
         confirmLabel={t("rotate.confirm")}
@@ -290,7 +292,9 @@ export function WebhookSourcePage({
       <ConfirmModal
         isOpen={deleting}
         onClose={() => setDeleting(false)}
-        onConfirm={() => remove.mutate({ id: row.id, workspaceId: workspaceId! })}
+        onConfirm={() =>
+          remove.mutate({ id: row.id, workspaceId: workspaceId! })
+        }
         title={t("delete.title", { name: row.name })}
         consequence={t("delete.consequence")}
         confirmLabel={t("delete.confirm")}

@@ -33,7 +33,8 @@ export const en = {
   "reveal.title": "{name}: copy the secret now",
   "reveal.secret": "Secret",
   "reveal.done": "Done",
-  "reveal.once": "This secret will only be shown once. Copy it now before closing.",
+  "reveal.once":
+    "This secret will only be shown once. Copy it now before closing.",
   copy: "Copy",
   "copy.url": "Copy URL",
   "copy.done": "Address copied",
@@ -47,11 +48,14 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "summary.live": "Elle reçoit ce qu’un service extérieur envoie à son adresse.",
-  "summary.paused": "Elle refuse ce qu’on lui envoie tant qu’elle est en pause.",
+  "summary.live":
+    "Elle reçoit ce qu’un service extérieur envoie à son adresse.",
+  "summary.paused":
+    "Elle refuse ce qu’on lui envoie tant qu’elle est en pause.",
   "read.failed": "Impossible de lire cette source.",
   "notFound.title": "Cette source n’est pas ici",
-  "notFound.body": "Elle a été supprimée, ou elle appartient à un autre membre.",
+  "notFound.body":
+    "Elle a été supprimée, ou elle appartient à un autre membre.",
   "notFound.back": "Retour aux sources",
   "more.label": "Autres actions",
   "more.delete": "Supprimer",
@@ -74,7 +78,8 @@ export const fr: Catalog<typeof en> = {
   "reveal.title": "{name} : copiez le secret maintenant",
   "reveal.secret": "Secret",
   "reveal.done": "Terminé",
-  "reveal.once": "Ce secret ne sera montré qu’une fois. Copiez-le maintenant avant de fermer.",
+  "reveal.once":
+    "Ce secret ne sera montré qu’une fois. Copiez-le maintenant avant de fermer.",
   copy: "Copier",
   "copy.url": "Copier l’adresse",
   "copy.done": "Adresse copiée",

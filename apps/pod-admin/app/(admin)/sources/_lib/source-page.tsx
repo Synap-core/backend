@@ -321,25 +321,25 @@ function SourceBody({
     ) : (
       <div className="flex flex-col gap-5">
         {isAdmin && (
-        <section className="flex flex-col gap-1.5">
-          <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
-            {tReach("reach.fact")}
-          </h3>
-          {facts.query.isLoading ? (
-            <ResourceRowSkeleton count={1} />
-          ) : facts.query.isError ? (
-            <ResourceRowError
-              message={t("read.failed")}
-              onRetry={() => void facts.query.refetch()}
-            />
-          ) : connection ? (
-            <ReachDetail row={connection} />
-          ) : (
-            <span className="text-[12.5px] text-foreground/65">
-              {tReach("reach.notRead")}
-            </span>
-          )}
-        </section>
+          <section className="flex flex-col gap-1.5">
+            <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+              {tReach("reach.fact")}
+            </h3>
+            {facts.query.isLoading ? (
+              <ResourceRowSkeleton count={1} />
+            ) : facts.query.isError ? (
+              <ResourceRowError
+                message={t("read.failed")}
+                onRetry={() => void facts.query.refetch()}
+              />
+            ) : connection ? (
+              <ReachDetail row={connection} />
+            ) : (
+              <span className="text-[12.5px] text-foreground/65">
+                {tReach("reach.notRead")}
+              </span>
+            )}
+          </section>
         )}
         <FactsGrid
           columns={2}

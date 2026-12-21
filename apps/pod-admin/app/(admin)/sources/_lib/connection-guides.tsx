@@ -20,9 +20,7 @@ export function SaveOnceBanner() {
         className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500"
         aria-hidden
       />
-      <p className="text-[11.5px] text-foreground/70">
-        {t("reveal.once")}
-      </p>
+      <p className="text-[11.5px] text-foreground/70">{t("reveal.once")}</p>
     </div>
   );
 }

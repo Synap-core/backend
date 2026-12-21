@@ -313,7 +313,10 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
       ) : cards.length === 0 && unavailable.length > 0 ? (
         // A store that could not be read is not "no sources": say so, never
         // invite to add one.
-        <ResourceRowError message={unavailableLine} onRetry={() => void read.refetch()} />
+        <ResourceRowError
+          message={unavailableLine}
+          onRetry={() => void read.refetch()}
+        />
       ) : cards.length === 0 ? (
         <Invitation />
       ) : shown.length === 0 ? (
