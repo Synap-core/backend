@@ -1,8 +1,10 @@
 /**
  * Which flow step types write nothing: the ONE list. The dry run executes the
  * read-only ones and previews the rest; run narration stays quiet on a run whose
- * every executed step was one of them (it did nothing). A leaf module (no
- * imports) so both can read it without an import cycle.
+ * every executed step was one of them (it did nothing); ingest-only detection
+ * (`utils/ingest-only-run.ts`) lets a run with only read steps and stores skip
+ * its session. A leaf module (no imports) so all three read it without an
+ * import cycle.
  */
 
 /**
