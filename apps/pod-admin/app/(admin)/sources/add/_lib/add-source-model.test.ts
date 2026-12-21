@@ -126,27 +126,43 @@ describe("done and the webhook form", () => {
 
 describe("the flow in the address", () => {
   const q = (s: string) => new URLSearchParams(s);
+  const admin = { isPodAdmin: true };
   it("reads the step and its service", () => {
-    expect(readFlow(q("step=service&service=google"))).toEqual({
+    expect(readFlow(q("step=service&service=google"), admin)).toEqual({
       step: "service",
       service: "google",
     });
-    expect(readFlow(q("step=webhook"))).toEqual({
+    expect(readFlow(q("step=webhook"), admin)).toEqual({
       step: "webhook",
       service: null,
     });
   });
+  it("never opens the webhook step for a member (a pod admin's door)", () => {
+    const member = { isPodAdmin: false };
+    expect(readFlow(q("step=webhook"), member)).toEqual({
+      step: "pick",
+      service: null,
+    });
+    // A member's own service steps still read as written.
+    expect(readFlow(q("step=service&service=google"), member)).toEqual({
+      step: "service",
+      service: "google",
+    });
+  });
   it("falls back to step 1 on a missing service or an unknown step", () => {
-    expect(readFlow(q("step=service"))).toEqual({
+    expect(readFlow(q("step=service"), admin)).toEqual({
       step: "pick",
       service: null,
     });
-    expect(readFlow(q("step=done"))).toEqual({ step: "pick", service: null });
-    expect(readFlow(q("step=bogus&service=x"))).toEqual({
+    expect(readFlow(q("step=done"), admin)).toEqual({
       step: "pick",
       service: null,
     });
-    expect(readFlow(q(""))).toEqual({ step: "pick", service: null });
+    expect(readFlow(q("step=bogus&service=x"), admin)).toEqual({
+      step: "pick",
+      service: null,
+    });
+    expect(readFlow(q(""), admin)).toEqual({ step: "pick", service: null });
   });
   it("writes what it reads", () => {
     expect(flowHref({ step: "pick" })).toBe("/sources/add");
@@ -154,7 +170,10 @@ describe("the flow in the address", () => {
       "/sources/add?step=service&service=google"
     );
     expect(
-      readFlow(q(flowHref({ step: "done", service: "a" }).split("?")[1]!))
+      readFlow(
+        q(flowHref({ step: "done", service: "a" }).split("?")[1]!),
+        admin
+      )
     ).toEqual({
       step: "done",
       service: "a",

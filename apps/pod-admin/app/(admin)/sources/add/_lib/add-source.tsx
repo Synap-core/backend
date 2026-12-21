@@ -70,7 +70,9 @@ interface Minted {
 
 export function AddSource() {
   const params = useSearchParams();
-  const flow = readFlow(params);
+  const flow = readFlow(params, {
+    isPodAdmin: useConsoleRole() === "admin",
+  });
   // The secret is held here, never in the address.
   const [minted, setMinted] = useState<Minted | null>(null);
   const router = useRouter();

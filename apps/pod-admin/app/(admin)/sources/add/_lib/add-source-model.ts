@@ -191,14 +191,21 @@ const FLOW_STEPS: readonly FlowStep[] = ["pick", "service", "webhook", "done"];
  * The step the address names (`?step=&service=`), so Back works and a reload
  * lands where the person was. A step that needs a service and has none, or
  * an unknown step, reads as step 1. The webhook secret never rides in the
- * address: after a reload the webhook step is its form again.
+ * address: after a reload the webhook step is its form again. The webhook
+ * step is a pod admin's (`showWebhookRow`): a member's address naming it
+ * reads as step 1, the same answer as the list they pick from.
  */
-export function readFlow(params: {
-  get(key: string): string | null;
-}): FlowState {
+export function readFlow(
+  params: {
+    get(key: string): string | null;
+  },
+  viewer: { isPodAdmin: boolean }
+): FlowState {
   const step = params.get("step") as FlowStep | null;
   const service = params.get("service")?.trim() || null;
   if (!step || !FLOW_STEPS.includes(step))
+    return { step: "pick", service: null };
+  if (step === "webhook" && !viewer.isPodAdmin)
     return { step: "pick", service: null };
   if ((step === "service" || step === "done") && !service) {
     return { step: "pick", service: null };
