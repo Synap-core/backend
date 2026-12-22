@@ -21,13 +21,17 @@ import {
   sourceNameOf,
   sourcesOfIntake,
   stepPosition,
-  testOutcomeOf,
+  followOutcomeOf,
+  firstSyncView,
+  firstSyncPollMs,
+  FIRST_SYNC_LATE_MS,
   vaultKeyCall,
   vaultView,
   webhookFormReady,
   API_KEY_FIELD,
   type OfferInput,
   type ServiceRowInput,
+  type SubscriptionInput,
 } from "./add-source-model";
 
 const q = (s: string) => new URLSearchParams(s);
@@ -290,6 +294,8 @@ describe("the flow in the address", () => {
       { step: "feed", intent: null, service: null },
       { step: "api", intent: "contact", service: null },
       { step: "done", intent: "mail", service: "google" },
+      { step: "synced", intent: null, service: "cfg-1" },
+      { step: "synced", intent: "mail", service: "cfg-2" },
     ] as const;
     for (const flow of flows) {
       const href = flowHref(flow);
@@ -597,22 +603,33 @@ describe("from scratch: a feed, a JSON API", () => {
     ).toEqual([]);
   });
 
-  it("a passed test lands on the source; a failed one keeps the reason", () => {
-    expect(testOutcomeOf("cfg-1", { ok: true })).toEqual({
-      state: "ready",
-      href: "/sources/cfg-1",
+  it("a followed source lands on its first sync; an unreachable one keeps the reason", () => {
+    expect(
+      followOutcomeOf(null, { status: "followed", sourceConfigId: "cfg-1" })
+    ).toEqual({
+      state: "followed",
+      href: "/sources/add?step=synced&service=cfg-1",
     });
     expect(
-      testOutcomeOf("cfg-1", {
-        ok: false,
+      followOutcomeOf("mail", {
+        status: "followed",
+        sourceConfigId: "cfg-1",
+      })
+    ).toEqual({
+      state: "followed",
+      href: "/sources/add?intent=mail&step=synced&service=cfg-1",
+    });
+    expect(
+      followOutcomeOf(null, {
+        status: "unreachable",
         error: " This address is not an RSS or Atom feed ",
       })
     ).toEqual({
-      state: "failed",
+      state: "unreachable",
       detail: "This address is not an RSS or Atom feed",
     });
-    expect(testOutcomeOf("cfg-1", { ok: false })).toEqual({
-      state: "failed",
+    expect(followOutcomeOf(null, { status: "unreachable" })).toEqual({
+      state: "unreachable",
       detail: null,
     });
   });
@@ -625,5 +642,98 @@ describe("from scratch: a feed, a JSON API", () => {
     for (const step of ["feed", "api"]) {
       expect(readFlow(q(`step=${step}`), member).step).toBe("scratch");
     }
+  });
+});
+
+describe("the first sync, as the done step says it", () => {
+  const now = new Date("2026-12-22T12:00:00Z");
+  const sub = (o: Partial<SubscriptionInput> = {}): SubscriptionInput => ({
+    status: "active",
+    lastFetchedAt: null,
+    errorMessage: null,
+    createdAt: "2026-12-22T11:59:30Z",
+    ...o,
+  });
+  const read = (data?: SubscriptionInput[], isError = false) => ({
+    isLoading: false,
+    isError,
+    data,
+  });
+
+  it("a failed read is never an empty one", () => {
+    expect(firstSyncView(read(undefined, true), now)).toEqual({
+      state: "readFailed",
+    });
+    expect(firstSyncView({ isLoading: true, isError: false }, now)).toEqual({
+      state: "loading",
+    });
+  });
+
+  it("no subscription is said as such, not as running", () => {
+    expect(firstSyncView(read([]), now)).toEqual({ state: "notFollowed" });
+  });
+
+  it("running until a check is recorded, late after two minutes", () => {
+    expect(firstSyncView(read([sub()]), now)).toEqual({ state: "running" });
+    const old = sub({
+      createdAt: new Date(now.getTime() - FIRST_SYNC_LATE_MS - 1).toISOString(),
+    });
+    expect(firstSyncView(read([old]), now)).toEqual({ state: "late" });
+  });
+
+  it("ran: carries when", () => {
+    expect(
+      firstSyncView(read([sub({ lastFetchedAt: "2026-12-22T11:59:40Z" })]), now)
+    ).toEqual({ state: "synced", at: new Date("2026-12-22T11:59:40Z") });
+  });
+
+  it("failed: carries the pod's reason, trimmed, or null", () => {
+    expect(
+      firstSyncView(
+        read([sub({ status: "error", errorMessage: " Fetch: 404 " })]),
+        now
+      )
+    ).toEqual({ state: "failed", detail: "Fetch: 404" });
+    expect(firstSyncView(read([sub({ status: "error" })]), now)).toEqual({
+      state: "failed",
+      detail: null,
+    });
+  });
+
+  it("a failure outranks an earlier success; paused says no check will run", () => {
+    expect(
+      firstSyncView(
+        read([
+          sub({
+            status: "error",
+            errorMessage: "x",
+            lastFetchedAt: "2026-12-22T11:59:40Z",
+          }),
+        ]),
+        now
+      ).state
+    ).toBe("failed");
+    expect(firstSyncView(read([sub({ status: "paused" })]), now)).toEqual({
+      state: "paused",
+    });
+  });
+
+  it("only a running sync is asked about again", () => {
+    expect(firstSyncPollMs({ state: "running" })).toBe(2000);
+    for (const state of [
+      "late",
+      "paused",
+      "readFailed",
+      "notFollowed",
+    ] as const)
+      expect(firstSyncPollMs({ state })).toBe(false);
+  });
+
+  it("the step is the last, and Back never re-adds the source", () => {
+    expect(stepPosition("synced", null)).toEqual({ n: 4, total: 4 });
+    expect(stepPosition("synced", "mail")).toEqual({ n: 5, total: 5 });
+    expect(backHref(readFlow(q("step=synced&service=cfg-1"), admin))).toBe(
+      "/sources"
+    );
   });
 });
