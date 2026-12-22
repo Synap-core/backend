@@ -81,18 +81,16 @@ const draw = (
 ) => {
   const p = over.payload ?? payload;
   return renderToStaticMarkup(
-    createElement(
-      ProposedDocumentEditRendered,
-      {
-        edit,
-        payload: p,
-        status: over.status ?? "pending",
-        regions: documentChanges(p) ?? [],
-        hunks: over.hunks === undefined ? bar : over.hunks,
-        replaceDecisions: () => {},
-      },
-      createElement("p", { "data-diff-page": "" }, "THE DIFF PAGE")
-    )
+    <ProposedDocumentEditRendered
+      edit={edit}
+      payload={p}
+      status={over.status ?? "pending"}
+      regions={documentChanges(p) ?? []}
+      hunks={over.hunks === undefined ? bar : over.hunks}
+      replaceDecisions={() => {}}
+    >
+      <p data-diff-page="">THE DIFF PAGE</p>
+    </ProposedDocumentEditRendered>
   );
 };
 
