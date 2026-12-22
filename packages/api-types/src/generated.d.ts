@@ -8531,7 +8531,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"column",
 		"cursor",
 		"limit",
-		"workedBy"
+		"workedBy",
+		"search"
 	];
 	readonly "lifecycle.get": readonly [
 		"profileSlug"
@@ -8638,7 +8639,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "views.execute": readonly [
 		"id",
 		"limit",
-		"offset"
+		"offset",
+		"search",
+		"statuses"
 	];
 	readonly "views.get": readonly [
 		"id"
@@ -63276,6 +63279,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				limit?: number | undefined;
 				profileSlug: string;
 				projectId?: string | undefined;
+				search?: string | undefined;
 				trackId?: string | undefined;
 				window?: {
 					days: number;
@@ -79214,6 +79218,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				includeRelations?: boolean | undefined;
 				limit?: number | undefined;
+				narrow?: {
+					filters?: unknown[] | undefined;
+					search?: string | undefined;
+				} | undefined;
 				offset?: number | undefined;
 				projectId?: string | undefined;
 			};
