@@ -8,7 +8,7 @@
  *    (one set with the panel and the dialog);
  *  - the level words (None · See · Change · Full): the vocabulary's
  *    (`resolveAccessLevelLabel`), one set everywhere;
- *  - the People and Apps group words: the vocabulary's nouns (`kindWord`);
+ *  - the People and Connected apps group words: the vocabulary's nouns (`kindWord`);
  *  - holder, key, app and space names: content, shown as written.
  *
  * DRAFT French ("vous"), awaiting the founder's review.

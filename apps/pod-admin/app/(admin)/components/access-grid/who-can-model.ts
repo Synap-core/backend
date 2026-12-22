@@ -48,7 +48,7 @@ export const SPACE_PARAM = "space";
 export const FOLDED_AT_START: readonly HolderKind[] = ["key", "member"];
 
 /**
- * A holder's type, in the Type chip's words. People and Apps are the
+ * A holder's type, in the Type chip's words. People and Connected apps are the
  * vocabulary's nouns (founder, 22 Dec 2026), the rest the page's catalog.
  */
 export function kindWord(
@@ -57,7 +57,7 @@ export function kindWord(
   locale?: Locale
 ): string {
   if (kind === "member") return resolveObjectNounPlural("person", locale);
-  if (kind === "app") return resolveObjectNounPlural("app", locale);
+  if (kind === "app") return resolveObjectNounPlural("application", locale);
   return t(`kind.${kind}`);
 }
 

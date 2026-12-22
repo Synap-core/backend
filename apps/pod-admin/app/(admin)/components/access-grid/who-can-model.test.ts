@@ -262,7 +262,7 @@ describe("Who can … ?", () => {
 });
 
 describe("the group words (founder, 22 Dec 2026)", () => {
-  it("says People and Apps, the vocabulary's nouns, in both languages", () => {
+  it("says People and Connected apps, the vocabulary's nouns, in both languages", () => {
     const groups = (locale?: "fr") =>
       gridRows(t, shownHolders(POD, null), new Set(), locale)
         .filter((r) => r.isGroup)
@@ -270,7 +270,8 @@ describe("the group words (founder, 22 Dec 2026)", () => {
     expect(groups()).toContain("People");
     expect(groups()).not.toContain("Members");
     expect(groups("fr")).toContain("Personnes");
-    expect(kindWord(t, "app")).toBe("Apps");
+    expect(kindWord(t, "app")).toBe("Connected apps");
+    expect(kindWord(t, "app", "fr")).toBe("Apps connectées");
   });
 });
 
