@@ -78,6 +78,7 @@ function ctx(over: Partial<KindCtx> = {}, reads: Partial<KindReads> = {}) {
   } as unknown as KindReads;
   const c: KindCtx = {
     slug: "finding",
+    profileId: "00000000-0000-4000-8000-000000000001",
     name: "Finding",
     role: false,
     shape: "busy",

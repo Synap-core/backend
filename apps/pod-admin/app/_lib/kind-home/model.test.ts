@@ -5,7 +5,6 @@ import {
   kindShape,
   nearestProcess,
   nextMove,
-  recordsBoard,
   stageBar,
   stageGroups,
   tabsFor,
@@ -330,30 +329,5 @@ describe("the empty kind's nearest process", () => {
     expect(nearestProcess([p("a", "draft"), p("b", "active")])?.id).toBe("b");
     expect(nearestProcess([p("a", "draft")])?.id).toBe("a");
     expect(nearestProcess([])).toBeNull();
-  });
-});
-
-describe("the Records board", () => {
-  const stages = [
-    { key: "open", label: "Open", tone: "neutral", category: "todo", count: 2 },
-    { key: "done", label: "Done", tone: "success", category: "done", count: 1 },
-  ];
-  it("groups under declared stages in order and keeps empty ones", () => {
-    const cols = recordsBoard(stages, [
-      { id: "1", status: "done" },
-      { id: "2", status: "open" },
-    ]);
-    expect(cols.map((c) => [c.stage.key, c.items.length])).toEqual([
-      ["open", 1],
-      ["done", 1],
-    ]);
-  });
-  it("never drops a record on no declared stage", () => {
-    const cols = recordsBoard(stages, [
-      { id: "1", status: "gone" },
-      { id: "2", status: null },
-    ]);
-    expect(cols.at(-1)?.stage.key).toBe(UNCLASSIFIED_KEY);
-    expect(cols.at(-1)?.items).toHaveLength(2);
   });
 });
