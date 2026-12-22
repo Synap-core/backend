@@ -524,7 +524,7 @@ export const webhooksRouter = router({
    * What ONE inbound source received and what happened to it (pod admin):
    * newest first, keyset-paged, never the payload. Read-only.
    */
-  adminListInboundDeliveries: podAdminProcedure
+  adminListInboundDeliveries: protectedProcedure
     .input(
       z.object({
         id: z.string().uuid(),
