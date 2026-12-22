@@ -15,6 +15,11 @@
  * editing a kind, merging twins, removing a field — is the app's Data ›
  * Kinds. `diagnose.global` is read with Home's own key and options, so the
  * three share one cached answer. `?focus=<profileId>` highlights a kind.
+ *
+ * Opened inside a space (`?scope=workspace:<id>`, its sidebar's Data row),
+ * the space's own and used types come first and the rest is folded behind
+ * "All types" (`_lib/space-types`, founder, 22 Dec 2026). On the whole pod,
+ * or in a project, every kind shows.
  */
 
 import { Button, Input, addToast } from "@heroui/react";
@@ -26,6 +31,12 @@ import { useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { GraphMap } from "../../../_lib/graph-cell/graph-cell";
+import { AllTypesFold } from "../../../_lib/space-types/all-types-fold";
+import { SPACE_TYPES_CATALOGS } from "../../../_lib/space-types/copy";
+import { foldTypes } from "../../../_lib/space-types/model";
+import { useTypeRelevances } from "../../../_lib/space-types/use-type-relevances";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { scopeOf } from "../../components/scope-nav/scope";
 import { ViewSwitch } from "../../components/view-switch";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { navHref } from "../../../../lib/console-nav";
@@ -76,6 +87,7 @@ export function kindsViewOf(param: string | null): KindsView {
 
 export function KindsPage() {
   const t = kindsT();
+  const tTypes = useT(SPACE_TYPES_CATALOGS);
   const utils = trpc.useUtils();
   const profiles = trpc.profiles.list.useQuery(undefined, {
     staleTime: 60_000,
@@ -99,6 +111,9 @@ export function KindsPage() {
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
   const view = kindsViewOf(params.get("view"));
+  const inside = scopeOf("/kinds", params);
+  const spaceId = inside?.kind === "workspace" ? inside.id : null;
+  const inSpace = useTypeRelevances(spaceId);
   const setView = (next: KindsView) =>
     replaceParams((p) => {
       if (next === "map") p.set("view", "map");
@@ -108,7 +123,9 @@ export function KindsPage() {
   useEffect(() => {
     if (profiles.error) redirectToLoginIfUnauthorized(profiles.error);
   }, [profiles.error]);
-  useFocusRow({ ready: !profiles.isLoading });
+  const focusId = useFocusRow({
+    ready: !profiles.isLoading && !inSpace.isLoading,
+  });
 
   const findings = useMemo(
     () => schemaFindings(diagnose.data?.sections),
@@ -133,6 +150,27 @@ export function KindsPage() {
   const shown = useMemo(
     () => filterKindCards(cards, { query: search, scope }),
     [cards, search, scope]
+  );
+  const { shown: first, folded } = useMemo(
+    () =>
+      foldTypes(shown, {
+        relevances: inSpace.relevances,
+        searching: search.trim() !== "",
+        idOf: (card) => card.row.id,
+        selectedId: focusId,
+      }),
+    [shown, inSpace.relevances, search, focusId]
+  );
+  const grid = (list: readonly KindCard[]) => (
+    <div className={GALLERY_GRID}>
+      {list.map((card) => (
+        <KindCardView
+          key={card.row.id}
+          card={card}
+          overviewLoading={overview.isLoading}
+        />
+      ))}
+    </div>
   );
 
   // ── Retire (the one act) ───────────────────────────────────────────────────
@@ -239,7 +277,13 @@ export function KindsPage() {
                   onRetry={() => void overview.refetch()}
                 />
               )}
-              {profiles.isLoading ? (
+              {inSpace.isError && (
+                <ResourceRowError
+                  message={tTypes("fold.failed")}
+                  onRetry={inSpace.retry}
+                />
+              )}
+              {profiles.isLoading || inSpace.isLoading ? (
                 <ResourceRowSkeleton count={6} />
               ) : profiles.isError ? (
                 <ResourceRowError
@@ -251,15 +295,14 @@ export function KindsPage() {
               ) : shown.length === 0 ? (
                 <ResourceRowEmpty message={t("grid.noneHere")} />
               ) : (
-                <div className={GALLERY_GRID}>
-                  {shown.map((card) => (
-                    <KindCardView
-                      key={card.row.id}
-                      card={card}
-                      overviewLoading={overview.isLoading}
-                    />
-                  ))}
-                </div>
+                <>
+                  {grid(first)}
+                  {folded.length > 0 && (
+                    <AllTypesFold key={spaceId} total={shown.length}>
+                      {grid(folded)}
+                    </AllTypesFold>
+                  )}
+                </>
               )}
             </>
           )}
