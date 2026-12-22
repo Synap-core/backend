@@ -69,6 +69,7 @@ import { registerWebhookExecutors } from "./executors/webhook.js";
 import { registerAppExecutors } from "./executors/app.js";
 import { registerAgentExecutors } from "./executors/agent.js";
 import { registerAgentDutyExecutors } from "./executors/agent-duty.js";
+import { registerPersonalityExecutors } from "./executors/personality.js";
 import { registerTrustedIssuerExecutors } from "./executors/trusted-issuer.js";
 import { registerCatchAllExecutor } from "./executors/catch-all.js";
 
@@ -128,6 +129,7 @@ export function registerApproveExecutors(): void {
   registerAppExecutors();
   registerAgentExecutors();
   registerAgentDutyExecutors();
+  registerPersonalityExecutors();
   registerTrustedIssuerExecutors();
   // Wildcard catch-all — registered LAST (see module docstring).
   registerCatchAllExecutor();

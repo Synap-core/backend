@@ -68,6 +68,7 @@ const CREATABLE_VIEW_TYPE_KEYS = AGENT_CREATABLE_VIEW_DEFINITIONS.map(
   (d) => d.key
 );
 import {
+  PERSONALITY_MODEL_TIERS,
   PROJECT_TRACK_STATUSES,
   PROJECT_TRACK_UNCERTAINTY_LEVELS,
   PROJECT_TRACK_VERDICTS,
@@ -8295,6 +8296,162 @@ export function toolDefinitions() {
           .enum(RULE_STRENGTHS)
           .optional()
           .describe("guidance or must. Omit to keep it."),
+      }),
+    }),
+    defineTool({
+      name: "synap_create_personality",
+      group: "governance",
+      // Files `personality/create`: always a person's approval (a
+      // personality's instructions are prompt text agents wear).
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose a personality",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Propose a new PERSONALITY: a stored way of working an agent wears on a turn (its instructions, the skills it loads, the tools it prefers). It is never made by you: this files ONE proposal and a person approves or refuses it, always; until then nothing wears it. `proposed` is success, never retry. A personality never grants access. Read the existing ones first (GET /api/hub/personalities); to change one, use synap_update_personality. Refused (`status: refused`, `code`, `error`): a slug already taken (live or archived), a pod-wide one your person may not change, or a key with no agent.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          ),
+        scope: z
+          .enum(["person", "pod"])
+          .optional()
+          .describe(
+            "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin."
+          ),
+        name: z.string().max(200).describe("Its name, as the picker shows it."),
+        icon: z
+          .string()
+          .max(40)
+          .optional()
+          .describe("One short generic word for its icon."),
+        description: z
+          .string()
+          .max(300)
+          .optional()
+          .describe("One line shown under its name in the picker."),
+        instructions: z
+          .string()
+          .max(20000)
+          .optional()
+          .describe(
+            "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows."
+          ),
+        skills: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Skill slugs a turn wearing it loads."),
+        toolEmphasis: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Tools it prefers when they fit. Never a grant."),
+        modelTier: z
+          .enum(PERSONALITY_MODEL_TIERS)
+          .optional()
+          .describe("A model-tier hint, never a model."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the person who reviews it. One line."),
+      }),
+    }),
+    defineTool({
+      name: "synap_update_personality",
+      group: "governance",
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose a personality edit",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Propose an EDIT of a live personality (one you or your person can wear). Send only the fields that change; the rest is kept. It files ONE proposal: a person sees the text before and after and approves or refuses it, always. If the personality changes before they approve, the approval is refused and nothing is written: propose again on the current version. `proposed` is success, never retry. Refused (`status: refused`): no live personality of that slug, an edit that changes nothing, or a pod-wide one your person may not change.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          ),
+        scope: z
+          .enum(["person", "pod"])
+          .optional()
+          .describe(
+            "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin."
+          ),
+        name: z.string().max(200).optional().describe("Its new name."),
+        icon: z
+          .string()
+          .max(40)
+          .optional()
+          .describe("One short generic word for its icon."),
+        description: z
+          .string()
+          .max(300)
+          .optional()
+          .describe("One line shown under its name in the picker."),
+        instructions: z
+          .string()
+          .max(20000)
+          .optional()
+          .describe(
+            "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows."
+          ),
+        skills: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Skill slugs a turn wearing it loads."),
+        toolEmphasis: z
+          .array(z.string())
+          .max(20)
+          .optional()
+          .describe("Tools it prefers when they fit. Never a grant."),
+        modelTier: z
+          .enum(PERSONALITY_MODEL_TIERS)
+          .optional()
+          .describe("A model-tier hint, never a model."),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the person who reviews it. One line."),
+      }),
+    }),
+    defineTool({
+      name: "synap_archive_personality",
+      group: "governance",
+      access: fence.WRITE,
+      annotations: {
+        title: "Propose archiving a personality",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Propose ARCHIVING a live personality: once a person approves, no agent wears it and it leaves the picker (the row stays; a person can restore it). It files ONE proposal and always waits for a person. `proposed` is success, never retry. Refused (`status: refused`): no live personality of that slug, or a pod-wide one your person may not change.",
+      input: z.object({
+        slug: z
+          .string()
+          .describe(
+            "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          ),
+        scope: z
+          .enum(["person", "pod"])
+          .optional()
+          .describe(
+            "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin."
+          ),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the person who reviews it. One line."),
       }),
     }),
     defineTool({
