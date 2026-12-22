@@ -21,7 +21,7 @@ export function LookThumb({ row }: { row: KindLookRow }) {
       inert
       className={`relative ${GALLERY_TILE} w-full overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]`}
     >
-      {body}
+      <div className="absolute inset-0">{body}</div>
     </div>
   );
   if (row.look === null) {
