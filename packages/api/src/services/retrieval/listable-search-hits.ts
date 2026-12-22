@@ -5,8 +5,9 @@
  * is flagged, or a record filed into one, without any reindex. So every door
  * that hands raw `entities` hits to a person passes them through the SAME
  * predicate the database listing doors use (`listableEntityWhere`), as one
- * database intersect over the page's entity ids. Non-entity hits pass through
- * untouched.
+ * database intersect over the page's entity ids. View hits pass the rule of a
+ * list of views (`extensions/hidden.ts`): one an extension that is off hides
+ * is dropped. Every other hit passes through untouched.
  *
  * `found` is Typesense's total BEFORE this filter; it is reduced by the hits
  * dropped from this page, so it counts this page's drops and is approximate
@@ -18,6 +19,7 @@
 
 import { db, and, inArray, listableEntityWhere } from "@synap/database";
 import { entities } from "@synap/database/schema";
+import { hiddenViewIdsAmong } from "../extensions/hidden.js";
 import { isUuid } from "@synap-core/types/property-render";
 
 interface HitLike {
@@ -26,12 +28,12 @@ interface HitLike {
   document?: unknown;
 }
 
-function entityIdOf(hit: HitLike): string {
+function rowIdOf(hit: HitLike): string {
   const doc = hit.document as { id?: unknown } | null | undefined;
   return typeof doc?.id === "string" ? doc.id : hit.id;
 }
 
-/** Drop entity hits the listing rule leaves out (probe + demo rows). */
+/** Drop the hits no list shows: probe and demo rows, and hidden views. */
 export async function withoutUnlistableEntityHits<
   R extends { results: HitLike[]; found: number },
 >(
@@ -40,12 +42,16 @@ export async function withoutUnlistableEntityHits<
 ): Promise<R & { hiddenFromListing?: number }> {
   const entityIds = [
     ...new Set(
-      response.results
-        .filter((r) => r.collection === "entities")
-        .map(entityIdOf)
+      response.results.filter((r) => r.collection === "entities").map(rowIdOf)
     ),
   ];
-  if (entityIds.length === 0) return response;
+  const viewIds = [
+    ...new Set(
+      response.results.filter((r) => r.collection === "views").map(rowIdOf)
+    ),
+  ].filter((id) => isUuid(id));
+  if (entityIds.length === 0 && viewIds.length === 0) return response;
+  const hiddenViews = await hiddenViewIdsAmong(viewIds);
 
   // A hit whose id is not a uuid names no `entities` row: not listable (and
   // a non-uuid in the IN list would fail the whole read).
@@ -64,7 +70,9 @@ export async function withoutUnlistableEntityHits<
           );
   const keep = new Set(listable.map((r) => r.id));
   const results = response.results.filter(
-    (r) => r.collection !== "entities" || keep.has(entityIdOf(r))
+    (r) =>
+      (r.collection !== "entities" || keep.has(rowIdOf(r))) &&
+      (r.collection !== "views" || !hiddenViews.has(rowIdOf(r)))
   );
   const hidden = response.results.length - results.length;
   if (hidden === 0) return response;

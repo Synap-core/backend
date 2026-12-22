@@ -9,6 +9,7 @@
  */
 
 import { withProposalTargetPlace } from "../../../access/proposal-target-place.js";
+import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
 import { TRPCError } from "@trpc/server";
 import { AskSchema } from "@synap-core/types/ask";
@@ -1392,18 +1393,23 @@ export const buildHandlers = {
       ...(projectId ? { projectId } : {}),
       type: args.type,
       profileId: args.profileId,
+      withHidden: true,
     });
-    if (!Array.isArray(result)) return ok(result);
+    const listed = Array.isArray(result) ? result : result.views;
+    if (!Array.isArray(listed)) return ok(result);
+    const hidden = Array.isArray(result) ? 0 : result.hiddenByExtensions;
+    const left = hidden > 0 ? { hiddenViews: hiddenViewsNote(hidden) } : {};
     const { page, paging } = pageSlice(
-      result as Array<Record<string, unknown>>,
+      listed as Array<Record<string, unknown>>,
       args,
       VIEWS_PAGE_DEFAULT,
       LIST_PAGE_MAX
     );
-    if (args.detail === "full") return ok({ views: page, ...paging });
+    if (args.detail === "full") return ok({ views: page, ...paging, ...left });
     return ok({
       views: page.map(toViewDigest),
       ...paging,
+      ...left,
       note: VIEWS_DIGEST_NOTE,
     });
   },

@@ -3791,6 +3791,17 @@ export function buildProposalSummary(
   if (subjectType === "profile" && data.updateExistingProfile === true) {
     return buildDescriptiveProfileUpdateSummary(data);
   }
+  // An extension's switch (`workspaces.setExtension`): it names the extension
+  // AND the space, never `Update Space "grants"` (the slug read as the space).
+  if (
+    subjectType === "workspace" &&
+    action === "update" &&
+    data.operation === "set_extension"
+  ) {
+    const name = payloadName(data.extensionName) ?? payloadName(data.slug);
+    const space = payloadName(data.spaceName);
+    return `Switch ${name ? `"${name}"` : "an extension"} ${data.on === true ? "on" : "off"}${space ? ` in ${space}` : ""}`;
+  }
   // A template apply onto the space that already holds the template (Hub
   // `/packages/apply`, `operation: "template_update"`) — "Update Space
   // "Builder" to the latest template", naming the REAL space, never the

@@ -6539,11 +6539,12 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Rename or re-describe an existing Space (the user's word for a workspace; settings are not editable here). Governed: always a proposal for an agent — `proposed` is success.",
+        "Rename or re-describe a Space (the user's word for a workspace), or switch one of its extensions off or on (sent alone; deletes nothing). Governed: a proposal for an agent; `proposed` is success.",
       input: z.object({
         workspaceId: z.string().describe("Workspace UUID"),
         name: z.string().optional().describe("New name (1-100 chars)."),
         description: z.string().optional(),
+        extension: z.object({ slug: z.string(), on: z.boolean() }).optional(),
       }),
     }),
     defineTool({
