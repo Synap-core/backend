@@ -52295,6 +52295,7 @@
                     "maxItems": 100
                   },
                   "forceCreate": { "type": "boolean" },
+                  "draft": { "type": "boolean" },
                   "agentUserId": { "type": "string", "format": "uuid" }
                 },
                 "required": ["userId", "goal"]
