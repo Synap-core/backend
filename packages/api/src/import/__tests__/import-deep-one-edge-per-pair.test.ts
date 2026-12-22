@@ -22,7 +22,7 @@ const task = (tempId: string, title: string) => ({
   tempId,
   profileSlug: "task",
   title,
-  description: title,
+  description: "Agreed at the kickoff, the founder owns it.",
   confidence: 1,
 });
 
@@ -39,6 +39,7 @@ const client: StructureCapableClient = {
         { sourceTempId: "t1", targetTempId: "t2", relationType: "relates_to" },
         { sourceTempId: "t2", targetTempId: "t1", relationType: "depends_on" },
         { sourceTempId: "t1", targetTempId: "t3", relationType: "references" },
+        { sourceTempId: "t2", targetTempId: "t3", relationType: "relates_to" },
       ],
     };
   },
