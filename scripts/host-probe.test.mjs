@@ -11,7 +11,13 @@ import {
   statusExtras,
 } from "./host-probe.mjs";
 
-const cfg = { host: "devbox", periodS: 120, graceS: 240, diskMinGb: 15 };
+const cfg = {
+  host: "devbox",
+  periodS: 120,
+  heartbeatS: 300,
+  graceS: 240,
+  diskMinGb: 15,
+};
 const ok = {
   rootWritable: true,
   diskFreeGb: 80,
@@ -26,7 +32,7 @@ test("healthy host", () => {
   assert.equal(subjectId, "devbox");
   assert.equal(data.healthy, true);
   assert.equal("reason" in data, false);
-  assert.equal(data.periodS, 120);
+  assert.equal(data.periodS, 300); // the max gap between posts, not the tick
   assert.equal(data.graceS, 240);
 });
 
@@ -133,4 +139,26 @@ test("heartbeat due posts, first run posts", () => {
   const prev = { healthy: true, reason: null, postedAt: 1_000_000 };
   assert.equal(shouldPost(prev, obs, 1_000_000 + HB, HB), true);
   assert.equal(shouldPost(null, obs, 1, HB), true);
+});
+
+test("a steady host never goes longer than the heartbeat between posts", () => {
+  const obs = healthObservation(ok, cfg);
+  const HB = 300_000;
+  const TICK = 120_000;
+  let prev = { healthy: true, reason: null, postedAt: 0 };
+  let worstGap = 0;
+  for (let now = TICK; now <= 3_600_000; now += TICK) {
+    if (shouldPost(prev, obs, now, HB, TICK)) {
+      worstGap = Math.max(worstGap, now - prev.postedAt);
+      prev = { ...prev, postedAt: now };
+    }
+  }
+  assert.ok(worstGap <= HB, `gap ${worstGap} exceeds the heartbeat ${HB}`);
+  assert.ok(worstGap >= TICK, "it posts on a heartbeat, not on every tick");
+});
+
+test("a clock that went backwards posts at once", () => {
+  const obs = healthObservation(ok, cfg);
+  const prev = { healthy: true, reason: null, postedAt: 5_000_000 };
+  assert.equal(shouldPost(prev, obs, 1_000_000, 300_000, 120_000), true);
 });

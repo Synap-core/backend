@@ -21022,6 +21022,51 @@ declare const OperationalEventTypes: {
 		readonly type: "github.pass_minted";
 		readonly waitable: false;
 	};
+	readonly HOST_RECOVERED: {
+		readonly class: "fact";
+		readonly description: "A host that had gone silent was heard again.";
+		readonly domain: "Observations";
+		readonly filterKeys: [
+			"host"
+		];
+		readonly label: "Host recovered";
+		readonly payload: import("zod").ZodObject<{
+			downForS: import("zod").ZodNumber;
+			host: import("zod").ZodString;
+			silentSince: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the host's name";
+			readonly type: "host";
+		};
+		readonly type: "host.recovered.completed";
+		readonly waitable: true;
+	};
+	readonly HOST_SILENT: {
+		readonly class: "fact";
+		readonly description: "The pod heard nothing from a host for its period plus grace. One per incident.";
+		readonly domain: "Observations";
+		readonly filterKeys: [
+			"host"
+		];
+		readonly label: "Host went silent";
+		readonly payload: import("zod").ZodObject<{
+			graceS: import("zod").ZodNumber;
+			host: import("zod").ZodString;
+			lastSeenAt: import("zod").ZodNullable<import("zod").ZodString>;
+			periodS: import("zod").ZodNumber;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the host's name";
+			readonly type: "host";
+		};
+		readonly type: "host.silent.completed";
+		readonly waitable: true;
+	};
 	readonly HUB_ACCESS_LOGGED: {
 		readonly class: "fact";
 		readonly description: "A satellite read or wrote through the Hub Protocol.";
@@ -21559,6 +21604,44 @@ declare const OperationalEventTypes: {
 			readonly type: "observation";
 		};
 		readonly type: "dev.*";
+		readonly waitable: true;
+	};
+	readonly OBSERVATION_HOST: {
+		readonly class: "fact";
+		readonly description: "A computer or server reported its own state: host.health (a host sends it on change and on a slow heartbeat).";
+		readonly domain: "Observations";
+		readonly filterKeys: [
+			"host",
+			"healthy",
+			"maintenance",
+			"workspaceId"
+		];
+		readonly label: "Host fact";
+		readonly payload: import("zod").ZodObject<{
+			diskFreeGb: import("zod").ZodNumber;
+			graceS: import("zod").ZodNumber;
+			healthy: import("zod").ZodBoolean;
+			host: import("zod").ZodString;
+			ingestedAt: import("zod").ZodOptional<import("zod").ZodString>;
+			load1: import("zod").ZodOptional<import("zod").ZodNumber>;
+			maintenance: import("zod").ZodBoolean;
+			periodS: import("zod").ZodNumber;
+			queued: import("zod").ZodOptional<import("zod").ZodNumber>;
+			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			rootWritable: import("zod").ZodBoolean;
+			running: import("zod").ZodOptional<import("zod").ZodNumber>;
+			sessionId: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionIds: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			subjectRef: import("zod").ZodOptional<import("zod").ZodString>;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "observation:host";
+		readonly subject: {
+			readonly id: "what the producer named (`data.subjectRef`), hashed to a uuid";
+			readonly type: "observation";
+		};
+		readonly type: "host.*";
 		readonly waitable: true;
 	};
 	readonly PACKAGE_UPDATED: {
@@ -53842,6 +53925,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				meta: object;
 				output: {
+					canRelease: boolean;
 					currentReleaseId: string | null;
 					currentVersion: number;
 					nextCursor: string | null;
@@ -77450,7 +77534,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				events: ServedEventDefinition[];
-				observationNamespaces: ("ci" | "dev")[];
+				observationNamespaces: ("ci" | "dev" | "host")[];
 				reservedPhases: (".completed" | ".failed" | ".validated")[];
 			};
 		}>;
