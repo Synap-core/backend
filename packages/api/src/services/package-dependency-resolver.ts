@@ -275,6 +275,8 @@ export interface ResolvePackageDependenciesResult {
  *   - `false` (require): ANY visible membership — presence is all that's needed
  *     (nothing is written), so an existing base is REUSED rather than a
  *     duplicate being installed for a user who can only view it.
+ * An ARCHIVED space never matches: it holds no identity (0308), so a dependency
+ * on it installs a live space beside it, as every other install lookup does.
  * Deterministic when several match: prefer a workspace the user owns, then the
  * most recently created. Ambiguity is logged.
  */
@@ -298,7 +300,8 @@ export async function findWorkspaceBySubtype(
     .where(
       and(
         eq(workspaceMembers.userId, userId),
-        drizzleSql`${workspaces.settings}->>'workspaceSubtype' = ${slug}`
+        drizzleSql`${workspaces.settings}->>'workspaceSubtype' = ${slug}`,
+        isNull(workspaces.archivedAt)
       )
     );
 
