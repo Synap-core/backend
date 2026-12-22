@@ -414,8 +414,9 @@ describe("GET /workers?playbookId= — a pod app reads a playbook's workers", ()
   it("without playbook.read the door is refused (403), never an empty list", async () => {
     const res = await get("noPlaybook", `/workers?playbookId=${PB_CS}`);
     expect(res.status).toBe(403);
+    // `playbook.read` would open it: a permission to ask for.
     expect(((await res.json()) as { code?: string }).code).toBe(
-      "GRANT_DOOR_UNSUPPORTED"
+      "GRANT_PERMISSION_MISSING"
     );
   });
 

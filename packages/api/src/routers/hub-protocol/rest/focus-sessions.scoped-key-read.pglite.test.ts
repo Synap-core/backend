@@ -304,7 +304,8 @@ describe("GET /focus-sessions/:id (+ evaluations, answers) — a scoped agent ke
       const res = await get("docOnly", path);
       const body = (await res.json()) as Body;
       expect(res.status, `${path} ${JSON.stringify(body)}`).toBe(403);
-      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+      // The declared subject it lacks would open it: a permission to ask for.
+      expect(body.code).toBe("GRANT_PERMISSION_MISSING");
     }
     expect(h.packet).not.toHaveBeenCalled();
   });
