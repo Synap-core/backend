@@ -419,6 +419,7 @@ function Answer({ last, t }: { last: Last; t: T }) {
           {answer.status === "proposed" && (
             <p>{t("act.proposed", { name: last.name })}</p>
           )}
+          <p>{answer.message}</p>
           {notes.length > 0 && (
             <ul className="flex flex-col gap-0.5 text-warning">
               {notes.map((note) => (
