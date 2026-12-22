@@ -1,12 +1,15 @@
 /**
- * synap_get_session: identical reads running at once share ONE build
- * (`session-read-flight.ts`), and only identical ones. 22 Dec 2026: 595 calls
- * in 30 min at 2.06 s mean, the bridge asking the same session several times
- * at once while Postgres was saturated.
+ * synap_get_session: identical reads collapse to at most two builds per key
+ * (`session-read-flight.ts`), every answer built after its request, and only
+ * identical reads share. 22 Dec 2026: 595 calls in 30 min at 2.06 s mean, the
+ * bridge asking the same session several times at once while Postgres was
+ * saturated.
  *
  * The build is held open by hand (the session-read service is mocked and
- * resolves when the test says), so "running at once" is exact. Each row that
- * must NOT share changes one input of the key and asserts a second build.
+ * resolves when the test says), so "running at once" is exact. Each build
+ * records `h.data` when it STARTS (`seen`), so an answer built before a write
+ * is told apart from one built after it. Each row that must NOT share changes
+ * one input of the key and asserts two builds open at once.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -17,21 +20,28 @@ const h = vi.hoisted(() => {
   };
   const brief: Pending[] = [];
   const deploys: Pending[] = [];
-  return { brief, deploys };
+  /** What the pod holds now: a "write" changes it between two reads. */
+  const state = { data: 1 };
+  return { brief, deploys, state };
 });
 
 vi.mock("../../../services/focus-sessions/session-brief.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  readSessionBrief: vi.fn(
-    (row: { id: string }) =>
-      new Promise((resolve, reject) =>
-        h.brief.push({
-          resolve: () =>
-            resolve({ version: 1, detail: "brief", session: { id: row.id } }),
-          reject,
-        })
-      )
-  ),
+  readSessionBrief: vi.fn((row: { id: string }) => {
+    const seen = h.state.data;
+    return new Promise((resolve, reject) =>
+      h.brief.push({
+        resolve: () =>
+          resolve({
+            version: 1,
+            detail: "brief",
+            session: { id: row.id },
+            seen,
+          }),
+        reject,
+      })
+    );
+  }),
 }));
 vi.mock("../../../services/focus-sessions/session-lean.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
@@ -53,12 +63,23 @@ vi.mock("../../../services/focus-sessions/session-lean.js", async (orig) => ({
   ),
 }));
 
-import { db, runWithCallingKey, runWithGrant } from "@synap/database";
+import {
+  db,
+  runWithActingAgent,
+  runWithCallingKey,
+  runWithGrant,
+  runWithProbeWrites,
+  runWithTurnCallerAgent,
+  runWithTurnChannel,
+} from "@synap/database";
 import { sessionHandlers } from "./session.js";
 import type { McpToolContext } from "./shared.js";
 import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
 import { readSessionDeploys } from "../../../services/focus-sessions/session-lean.js";
-import { sessionReadsInFlight } from "../../../services/focus-sessions/session-read-flight.js";
+import {
+  SESSION_READ_JOIN_MAX_MS,
+  sessionReadsInFlight,
+} from "../../../services/focus-sessions/session-read-flight.js";
 
 const SID = "5012235e-13bc-4b76-b1fc-70fd6ef736da";
 
@@ -99,6 +120,7 @@ let selectSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   h.brief.length = 0;
   h.deploys.length = 0;
+  h.state.data = 1;
   vi.mocked(readSessionBrief).mockClear();
   vi.mocked(readSessionDeploys).mockClear();
   // The session row, read inside the build (the floor is the WHERE clause).
@@ -116,19 +138,50 @@ beforeEach(() => {
 
 afterEach(() => {
   selectSpy.mockRestore();
+  vi.useRealTimers();
 });
 
 describe("synap_get_session shares a build only between identical reads", () => {
-  it("two identical reads at once build once, and each gets its own copy", async () => {
-    const a = read(ctx());
-    const b = read(ctx());
+  it("a read issued after a build started gets an answer built after its request", async () => {
+    const before = read(ctx());
+    await vi.waitFor(() => expect(h.brief.length).toBe(1));
+    // The caller's own write lands while the first build runs.
+    h.state.data = 2;
+    const after = read(ctx());
+    // It does not join the running build: it waits for the next one.
     await settle(h.brief, 1);
-    const [ra, rb] = await Promise.all([a, b]);
-    expect(readSessionBrief).toHaveBeenCalledTimes(1);
-    expect(selectSpy).toHaveBeenCalledTimes(1);
-    expect(payload(ra)).toEqual(payload(rb));
-    expect(ra).not.toBe(rb);
+    await settle(h.brief, 1);
+    const [rb, ra] = await Promise.all([before, after]);
+    expect(payload(rb).seen).toBe(1);
+    expect(payload(ra).seen).toBe(2);
+    expect(readSessionBrief).toHaveBeenCalledTimes(2);
+  });
+
+  it("N reads during one running build cost exactly one more build, each its own copy", async () => {
+    const first = read(ctx());
+    await vi.waitFor(() => expect(h.brief.length).toBe(1));
+    const burst = Array.from({ length: 5 }, () => read(ctx()));
+    await settle(h.brief, 1);
+    await settle(h.brief, 1);
+    const [r0, ...rs] = await Promise.all([first, ...burst]);
+    expect(readSessionBrief).toHaveBeenCalledTimes(2);
+    expect(selectSpy).toHaveBeenCalledTimes(2);
+    for (const r of rs) expect(payload(r)).toEqual(payload(rs[0]!));
+    expect(rs[0]).not.toBe(rs[1]);
+    expect(payload(r0).session).toEqual(payload(rs[0]!).session);
     expect(sessionReadsInFlight()).toBe(0);
+  });
+
+  it("a build running past the join cap is not waited on: a new read builds alone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date() });
+    const hung = read(ctx());
+    await vi.waitFor(() => expect(h.brief.length).toBe(1));
+    vi.setSystemTime(Date.now() + SESSION_READ_JOIN_MAX_MS + 1);
+    const fresh = read(ctx());
+    // Two builds open at once: the new read did not queue behind the old one.
+    await settle(h.brief, 2);
+    await Promise.all([hung, fresh]);
+    expect(readSessionBrief).toHaveBeenCalledTimes(2);
   });
 
   it("another person builds its own", async () => {
@@ -200,17 +253,42 @@ describe("synap_get_session shares a build only between identical reads", () => 
     expect(readSessionBrief).toHaveBeenCalledTimes(2);
   });
 
-  it("a rejected build reaches its joiners only and is not kept", async () => {
+  it("a rejected build reaches its own reads only; the queued build still runs; nothing is kept", async () => {
     const a = read(ctx());
-    const b = read(ctx());
     await vi.waitFor(() => expect(h.brief.length).toBe(1));
+    const b = read(ctx());
     h.brief.splice(0)[0]!.reject(new Error("db down"));
     await expect(a).rejects.toThrow("db down");
-    await expect(b).rejects.toThrow("db down");
+    await settle(h.brief, 1);
+    expect(payload(await b).detail).toBe("brief");
     expect(sessionReadsInFlight()).toBe(0);
     const next = read(ctx());
     await settle(h.brief, 1);
     expect(payload(await next).detail).toBe("brief");
-    expect(readSessionBrief).toHaveBeenCalledTimes(2);
+    expect(readSessionBrief).toHaveBeenCalledTimes(3);
   });
+
+  for (const [name, wrap] of [
+    ["a probe request", (f: () => unknown) => runWithProbeWrites(true, f)],
+    [
+      "another acting agent (request context)",
+      (f: () => unknown) => runWithActingAgent("agent-9", f),
+    ],
+    [
+      "another AI-service turn channel",
+      (f: () => unknown) => runWithTurnChannel("channel-9", f),
+    ],
+    [
+      "another turn caller agent",
+      (f: () => unknown) => runWithTurnCallerAgent("agent-8", f),
+    ],
+  ] as const) {
+    it(`${name} builds its own`, async () => {
+      const a = read(ctx());
+      const b = wrap(() => read(ctx())) as ReturnType<typeof read>;
+      await settle(h.brief, 2);
+      await Promise.all([a, b]);
+      expect(readSessionBrief).toHaveBeenCalledTimes(2);
+    });
+  }
 });
