@@ -1010,16 +1010,7 @@ async function endIfRefused(p: {
   /** The run's turn ledger, this turn's record last. */
   turns: RunTurnRecord[] | undefined;
 }): Promise<CompleteRunStatus | null> {
-  const since = p.unattended
-    ? p.run.startedAt
-    : previousTurnEnd(p.run, p.turns);
-  const refused = await runRefusedPermissions(p.run, since).catch((err) => {
-    logger.warn(
-      { err, runId: p.run.id },
-      "run-turn-end: the run's refusals could not be read; its turn's verdict stands"
-    );
-    return [];
-  });
+  const refused = await refusalsThatCount(p);
   if (refused.length === 0) return null;
   return endFailedRun({
     run: p.run,
@@ -1027,6 +1018,24 @@ async function endIfRefused(p: {
     reason: "access_refused",
     turnRef: p.turnRef,
     refused,
+  });
+}
+
+/** The refusals {@link endIfRefused} counts; [] when the read fails (logged). */
+function refusalsThatCount(p: {
+  run: RunRow;
+  unattended: boolean;
+  turns: RunTurnRecord[] | undefined;
+}): Promise<string[]> {
+  const since = p.unattended
+    ? p.run.startedAt
+    : previousTurnEnd(p.run, p.turns);
+  return runRefusedPermissions(p.run, since).catch((err) => {
+    logger.warn(
+      { err, runId: p.run.id },
+      "run-turn-end: the run's refusals could not be read; its turn's verdict stands"
+    );
+    return [];
   });
 }
 
@@ -1597,18 +1606,33 @@ export async function endRefusedRunOnKeepGoing(p: {
       where: eq(focusSessions.id, p.sessionId),
     });
     if (!session) return false;
-    const ended = await endIfRefused({
+    const refused = await refusalsThatCount({
       run,
-      session,
-      turnRef: "keep-going",
       unattended: false,
       turns: readRunTurns(session.metadata, run.id).turns,
     });
-    return ended !== null;
+    if (refused.length === 0) return false;
+    // Refused: the answer wakes nobody, even when the run cannot be ended
+    // here (a turn would only hit the same refusal); the reaper settles it.
+    try {
+      await endFailedRun({
+        run,
+        session,
+        reason: "access_refused",
+        turnRef: "keep-going",
+        refused,
+      });
+    } catch (err) {
+      logger.error(
+        { err, runId: run.id, sessionId: p.sessionId },
+        "run-turn-end: a refused run could not be ended on a YES to keep it going; the answer wakes nobody"
+      );
+    }
+    return true;
   } catch (err) {
     logger.error(
       { err, sessionId: p.sessionId },
-      "run-turn-end: a YES to keep the run going could not read the run's refusals; the answer wakes the agent"
+      "run-turn-end: a YES to keep the run going could not read the live run; the answer wakes the agent"
     );
     return false;
   }

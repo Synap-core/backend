@@ -159,6 +159,7 @@ import {
   links,
   tools,
   playbookRuns,
+  sessionStageRuns,
   createWait,
   db,
 } from "@synap/database";
@@ -394,6 +395,8 @@ describe("the answer loop", () => {
       playbookRuns,
       // What a gate refused, and in which session (0484).
       accessRefusals,
+      // A run's end fences its stage runs (`setRunStatus`).
+      sessionStageRuns,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
