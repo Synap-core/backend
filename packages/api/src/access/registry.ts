@@ -51,6 +51,7 @@ import {
   userPreferences,
   userResourceState,
   libraryGroups,
+  codeHostLandings,
   agentConfigs,
   personalities,
   focusSessions,
@@ -923,6 +924,20 @@ registerVisibility({
         roster: access.actor === "operator",
         lens: access.workspaceLens,
       }),
+    nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+// Code-host landings (0560): where one person's GitHub installation brings
+// its facts. The person's own (`userId`), and only while they can still see
+// the space: a landing in a space they left reads as none, so the GitHub
+// account page asks again. Written only by `setCodeHostLanding`.
+registerVisibility({
+  table: codeHostLandings,
+  query: () => db.query.codeHostLandings,
+  rule: {
+    kind: "workspaceOwned",
+    workspaceColumn: codeHostLandings.workspaceId,
+    userColumn: codeHostLandings.userId,
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
