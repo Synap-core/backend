@@ -121,6 +121,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "command/execute": FIELD_DIFF,
   "context/link": FIELD_DIFF,
   "document/create": DOCUMENT,
+  "document/delete": REMOVAL,
   "document/refresher_section_update": FIELD_DIFF,
   "document/section_update": FIELD_DIFF,
   "document/session_narrative_update": FIELD_DIFF,
@@ -247,8 +248,11 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
  * removal, read exactly like its sibling `entity/delete` (`review.removal`),
  * which is generic for the same reason; no reading kind fits a removal yet.
  * Lower it back when removals get their shared reading (plan 3.6, delete).
+ * A second named exception: 160 (was 159) for `document/delete`, the governed
+ * document delete (founder decisions D1-D9, 20 Dec 2026), a removal read like
+ * `entity/delete`, generic for the same reason.
  */
-const GENERIC_CEILING = 159;
+const GENERIC_CEILING = 160;
 
 const LEFT: string[] = [
   ...Object.keys(GOVERNED_WRITE_DOORS),

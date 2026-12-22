@@ -2807,6 +2807,9 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "installation/request": "disruptive", // effect: install steps run on a person's computer
   "context/link": "reversible",
   "document/create": "reversible",
+  // A document's delete (soft: `deleted_at`, recoverable for 30 days): an
+  // agent only ever PROPOSES it, as it does `entity/delete`.
+  "document/delete": "disruptive", // destroy
   "document/section_update": "reversible", // version history restores it
   "document/session_narrative_update": "reversible",
   "document/refresher_section_update": "reversible", // version history restores it
@@ -3029,6 +3032,7 @@ export const GATE_DOOR_REACH = {
   "installation/request": "outward", // install steps run on a person's computer
   "context/link": "internal",
   "document/create": "internal",
+  "document/delete": "destroy-soft", // soft delete (`deleted_at`), restorable for 30 days
   "document/section_update": "internal",
   "document/session_narrative_update": "internal",
   "document/refresher_section_update": "internal",
@@ -3491,6 +3495,13 @@ export const GATE_WRITE_DOORS = {
   "installation/request": "gate",
   "context/link": "gate",
   "document/create": "gate",
+  // A document's delete: soft (`documents.deleted_at`, recoverable for 30
+  // days). An agent's is always a proposal (`requestDocumentDelete`, MCP
+  // `synap_delete_document`); approving it runs the same soft delete as the
+  // approver (an owner or space admin). Refused up front for another
+  // object's body and for a document with a live publication. Executor:
+  // `document/delete`.
+  "document/delete": "gate",
   // The session-document section write door (services/session-document). Two
   // keys for one door, chosen server-side: `session_narrative_update` is an
   // agent writing its OWN session's document (the D10 auto rule names it);

@@ -132,6 +132,7 @@ export const ACT_TYPE_BY_DOOR = {
   "installation/request": "send_outside", // steps run on a person's computer
   "context/link": "tidy",
   "document/create": "create_edit",
+  "document/delete": "tidy", // soft delete: recoverable for 30 days
   "document/section_update": "create_edit",
   "document/session_narrative_update": "create_edit",
   "document/refresher_section_update": "create_edit",
