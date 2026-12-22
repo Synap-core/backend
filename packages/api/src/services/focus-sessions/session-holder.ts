@@ -49,7 +49,7 @@
  * answer `unavailable`, never "nobody".
  */
 
-import { db, inArray, users } from "@synap/database";
+import { db, desc, inArray, playbookRuns, users } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
   agentDisplayName,
@@ -572,6 +572,64 @@ export function nameHolder(
 }
 
 /**
+ * A playbook run's own ending, as the runner it stands for (a run under its
+ * own executor leaves no `session_runners` row: its turns are the run's).
+ * `null` while it is still going (queued or running), which is no ending.
+ * Pure.
+ */
+export function playbookRunAsRunner(run: {
+  status: string;
+  startedAt: Date | string;
+  completedAt?: Date | string | null;
+  error?: string | null;
+  summary?: string | null;
+}): HolderRunner | null {
+  if (run.status === "queued" || run.status === "running") return null;
+  const verdict =
+    run.status === "completed" || run.status === "proposed"
+      ? "done"
+      : run.status === "failed"
+        ? "failed"
+        : run.status === "cancelled"
+          ? null
+          : "blocked";
+  const at = iso(run.completedAt ?? run.startedAt);
+  const reason = (run.status === "failed" ? run.error : run.summary)?.trim();
+  return {
+    harness: null,
+    model: null,
+    provider: null,
+    machineUserId: null,
+    processHost: null,
+    state: "ended",
+    stateSince: at,
+    lastSeenAt: at,
+    live: false,
+    exitCode: null,
+    verdict,
+    verdictReason: reason || null,
+    reasonCode: null,
+  };
+}
+
+/**
+ * The newer of the agent's runner and the session's newest playbook run, as
+ * the one "last run" a page tells: a run's turns under its own executor count
+ * as much as a worker's (a run last seen 5 days ago must not hide a run that
+ * ended an hour ago). The runner wins a tie and when the run has not ended.
+ */
+export function newestRun(
+  runner: HolderRunner | null,
+  run: HolderRunner | null
+): HolderRunner | null {
+  if (!run) return runner;
+  if (!runner) return run;
+  const when = (r: HolderRunner) =>
+    Date.parse(r.stateSince ?? r.lastSeenAt ?? "") || 0;
+  return when(run) > when(runner) ? run : runner;
+}
+
+/**
  * THE holder's word for a handed session NOBODY RUNS (0497): a verdict whose
  * agent is not at work (`agent_stopped`) moves to `agent_not_running` (ball:
  * the person) when THE rule (`listSessionsNobodyRuns`) says so, and names
@@ -618,16 +676,40 @@ export async function withNobodyRunning(
       })
     )
   );
+  // The newest playbook run of each session that is about to read "not
+  // running": its own turns under its executor are a run too.
+  const moving = reads.flatMap((r) => r.sessions.map((s) => s.id));
+  const newestRunBySession = new Map<string, HolderRunner | null>();
+  if (moving.length > 0) {
+    const rows = await (ctx.database ?? db)
+      .select({
+        sessionId: playbookRuns.sessionId,
+        status: playbookRuns.status,
+        startedAt: playbookRuns.startedAt,
+        completedAt: playbookRuns.completedAt,
+        error: playbookRuns.error,
+        summary: playbookRuns.summary,
+      })
+      .from(playbookRuns)
+      .where(inArray(playbookRuns.sessionId, moving))
+      .orderBy(desc(playbookRuns.startedAt));
+    for (const r of rows) {
+      if (r.sessionId && !newestRunBySession.has(r.sessionId)) {
+        newestRunBySession.set(r.sessionId, playbookRunAsRunner(r));
+      }
+    }
+  }
   for (const { sessions } of reads) {
     for (const s of sessions) {
       const v = out.get(s.id);
       if (!v) continue;
+      const own =
+        v.agentUserId === s.agentUserId
+          ? v.runner
+          : agentRunnerOf(ctx.runners.get(s.id) ?? [], s.agentUserId);
       out.set(s.id, {
         ...v,
-        runner:
-          v.agentUserId === s.agentUserId
-            ? v.runner
-            : agentRunnerOf(ctx.runners.get(s.id) ?? [], s.agentUserId),
+        runner: newestRun(own, newestRunBySession.get(s.id) ?? null),
         kind: "person",
         waitKind: "agent_not_running",
         agentUserId: s.agentUserId,

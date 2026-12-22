@@ -17,6 +17,7 @@ import {
   Circle,
   CircleCheck,
   CircleDot,
+  CirclePause,
   CircleSlash,
   CircleX,
   Lock,
@@ -45,6 +46,8 @@ const GLYPH: Record<ReadinessMark["glyph"], LucideIcon> = {
   done: CircleCheck,
   skipped: CircleSlash,
   dropped: CircleX,
+  paused: CirclePause,
+  cancelled: CircleSlash,
 };
 
 export function PlanStepsSection({

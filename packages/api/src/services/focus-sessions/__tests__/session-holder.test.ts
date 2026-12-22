@@ -17,6 +17,8 @@ import { describe, it, expect } from "vitest";
 import type { RunnerState, WaitingOnMark } from "@synap-core/types/units";
 import {
   deriveSessionHolder,
+  newestRun,
+  playbookRunAsRunner,
   type SessionHolderFacts,
 } from "../session-holder.js";
 import type { SessionExternalAgent } from "../../agent-dispatch/session-external-agent.js";
@@ -510,5 +512,62 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
       state: "busy",
       live: true,
     });
+  });
+});
+
+describe("a playbook run's own turns count as a run", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const started = new Date(NOW - 2 * DAY);
+
+  it("an ended run reads as an ended runner with its verdict and reason", () => {
+    const r = playbookRunAsRunner({
+      status: "failed",
+      startedAt: started,
+      completedAt: new Date(NOW - 1000),
+      error: "key cannot read pod health",
+    });
+    expect(r).toMatchObject({
+      state: "ended",
+      live: false,
+      verdict: "failed",
+      verdictReason: "key cannot read pod health",
+      stateSince: new Date(NOW - 1000).toISOString(),
+    });
+  });
+
+  it("a blocked or waiting run reads blocked; a completed one done", () => {
+    const at = { startedAt: started, completedAt: started };
+    expect(playbookRunAsRunner({ status: "blocked", ...at })?.verdict).toBe(
+      "blocked"
+    );
+    expect(
+      playbookRunAsRunner({ status: "waiting_on_you", ...at })?.verdict
+    ).toBe("blocked");
+    expect(playbookRunAsRunner({ status: "completed", ...at })?.verdict).toBe(
+      "done"
+    );
+  });
+
+  it("a run still going is no ending", () => {
+    expect(
+      playbookRunAsRunner({ status: "running", startedAt: started })
+    ).toBeNull();
+  });
+
+  it("the last run is the newer of the roster runner and the run", () => {
+    const old = playbookRunAsRunner({
+      status: "blocked",
+      startedAt: new Date(NOW - 5 * DAY),
+      completedAt: new Date(NOW - 5 * DAY),
+    });
+    const fresh = playbookRunAsRunner({
+      status: "completed",
+      startedAt: new Date(NOW - 1000),
+      completedAt: new Date(NOW - 1000),
+    });
+    expect(newestRun(old, fresh)).toBe(fresh);
+    expect(newestRun(fresh, old)).toBe(fresh);
+    expect(newestRun(null, old)).toBe(old);
+    expect(newestRun(old, null)).toBe(old);
   });
 });
