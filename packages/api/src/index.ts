@@ -598,6 +598,12 @@ export { recordAppliedApprovalFailure } from "./services/proposals/record-applie
 // Session recall runner — apps/api fills the @synap/jobs `registerSessionRecallRunner`
 // slot with it at boot.
 export { runSessionRecall } from "./services/focus-sessions/session-recall.js";
+// An ended playbook run is graded once: the reactor on its close, and the
+// runner for @synap/jobs' `registerEndedRunGrader` slot.
+export {
+  gradeEndedRun,
+  registerEndedRunGradeReactor,
+} from "./services/focus-sessions/grade-ended-run.js";
 // Same close event, different news: the session ENDED with required criteria
 // still unmet: the words of the built-in rule's notice (R5d).
 export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
