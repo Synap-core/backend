@@ -855,6 +855,44 @@ export const relationsRouter = router({
           sessionId: ctx.sessionId,
           origin: ctx.origin,
         },
+        afterCreate: (created) => {
+          // Log + side-effects — ONE door (recordDomainMutation). The log and the
+          // automation fan-out use different key names for the same edge, so both
+          // payloads are passed explicitly (logData vs data).
+          void recordDomainMutation({
+            subjectType: "relation",
+            action: "create",
+            subjectId: created.id,
+            userId: ctx.userId,
+            // Actor attribution on the event spine — the sibling of the row-level
+            // provenance stamped above, and the same field `entities.create`'s
+            // `recordDomainMutation` already passes. Omitting it here made the two
+            // doors disagree about who created a graph the agent wrote in one pass.
+            agentUserId: ctx.agentUserId ?? undefined,
+            workspaceId: created.workspaceId,
+            // Temporal spine (0241) — which session produced this edge. The value
+            // is the SAME verified handle this door already passes to the graph
+            // link above; it now also reaches `events.session_id`.
+            sessionId: ctx.sessionId ?? undefined,
+            // Sync-origin fan-out — see entities.create.
+            origin: ctx.origin,
+            // The proposal that authorized this edge (composite approval). Stamps
+            // `events.proposal_id`, and lets `recordDomainMutation` derive
+            // origin "sync" for an approved connection-sync import — the same
+            // linkage `entities.create` already passes.
+            proposalId: ctx.governanceProposalId,
+            logData: {
+              sourceEntityId: input.sourceEntityId,
+              targetEntityId: input.targetEntityId,
+              type: input.type,
+            },
+            data: {
+              relationType: input.type,
+              fromEntityId: input.sourceEntityId,
+              toEntityId: input.targetEntityId,
+            },
+          });
+        },
       })
     ),
 

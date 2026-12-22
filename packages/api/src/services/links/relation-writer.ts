@@ -19,7 +19,7 @@
  * | row write            | `RelationRepository.create` (event + provenance) | a silent insert, no event (as before)               |
  * | undo receipt         | stamped on the auto-approve receipt              | none                                                |
  * | relation → property  | reverse sync, fire-and-forget                    | none (it IS the property → relation direction)      |
- * | domain mutation      | `recordDomainMutation`                           | none                                                |
+ * | domain mutation      | the caller's `afterCreate` (see its doc)         | none                                                |
  *
  * Wave 1 moves code, it changes no result: the "property" column is exactly
  * what `syncPropertyToRelations` did with its own insert. Its differences from
@@ -58,7 +58,6 @@ import { entities, proposals, relations } from "@synap/database/schema";
 import { normaliseDependencyRelation } from "@synap-core/types/connections";
 import type { Context } from "../../types/context.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
 import { syncRelationToPropertyOnCreate } from "../../utils/property-relation-sync.js";
 import {
   accessScopeWhere,
@@ -300,6 +299,15 @@ export interface RelationDoorWrite {
   via: "relations.create";
   input: RelationDoorInput;
   caller: RelationDoorCaller;
+  /**
+   * Called once, with the edge just created, after the undo receipt and the
+   * reverse sync. The door's caller emits the domain mutation here: the
+   * old-style-emit ratchet (`old-emit-ratchet.test.ts`) pins each emit to the
+   * file that has it today until it is owed in its write's transaction
+   * (`oweEvent`), so this file holds none. NOT called when the edge already
+   * existed.
+   */
+  afterCreate?: (created: { id: string; workspaceId: string | null }) => void;
 }
 
 /**
@@ -341,7 +349,11 @@ export function writeRelation(
 ) {
   return request.via === "property"
     ? writePropertyProjection(request)
-    : writeRelationThroughDoor(request.input, request.caller);
+    : writeRelationThroughDoor(
+        request.input,
+        request.caller,
+        request.afterCreate
+      );
 }
 
 /**
@@ -351,7 +363,8 @@ export function writeRelation(
  */
 export async function writeRelationThroughDoor(
   input: RelationDoorInput,
-  caller: RelationDoorCaller
+  caller: RelationDoorCaller,
+  afterCreate?: RelationDoorWrite["afterCreate"]
 ) {
   // Framed-view trust, resolved SERVER-SIDE (never from the request body),
   // before either branch below so neither can skip it.
@@ -651,42 +664,8 @@ export async function writeRelationThroughDoor(
     );
   });
 
-  // 3. Log + side-effects — ONE door (recordDomainMutation). The log and the
-  // automation fan-out use different key names for the same edge, so both
-  // payloads are passed explicitly (logData vs data).
-  void recordDomainMutation({
-    subjectType: "relation",
-    action: "create",
-    subjectId: relation.id,
-    userId: caller.userId,
-    // Actor attribution on the event spine — the sibling of the row-level
-    // provenance stamped above, and the same field `entities.create`'s
-    // `recordDomainMutation` already passes. Omitting it here made the two
-    // doors disagree about who created a graph the agent wrote in one pass.
-    agentUserId: caller.agentUserId ?? undefined,
-    workspaceId: effectiveWorkspaceId,
-    // Temporal spine (0241) — which session produced this edge. The value
-    // is the SAME verified handle this door already passes to the graph
-    // link above; it now also reaches `events.session_id`.
-    sessionId: caller.sessionId ?? undefined,
-    // Sync-origin fan-out — see entities.create.
-    origin: caller.origin,
-    // The proposal that authorized this edge (composite approval). Stamps
-    // `events.proposal_id`, and lets `recordDomainMutation` derive
-    // origin "sync" for an approved connection-sync import — the same
-    // linkage `entities.create` already passes.
-    proposalId: caller.governanceProposalId,
-    logData: {
-      sourceEntityId: input.sourceEntityId,
-      targetEntityId: input.targetEntityId,
-      type: input.type,
-    },
-    data: {
-      relationType: input.type,
-      fromEntityId: input.sourceEntityId,
-      toEntityId: input.targetEntityId,
-    },
-  });
+  // 3. Log + side-effects: the caller's (`afterCreate`), see its doc.
+  afterCreate?.({ id: relation.id, workspaceId: effectiveWorkspaceId });
 
   return {
     id: relation.id,

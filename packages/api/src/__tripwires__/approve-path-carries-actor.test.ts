@@ -139,8 +139,9 @@ describe("TRIPWIRE: the approve path carries the agent actor", () => {
     ).toBeGreaterThanOrEqual(1);
 
     // The moved `relations.create` writer: the single link writer must still
-    // carry the acting agent into the row AND the event spine. It sees a
-    // `caller` (the router's ctx), not a `ctx`.
+    // carry the acting agent into the row. It sees a `caller` (the router's
+    // ctx), not a `ctx`. The event spine stays in this file (the `afterCreate`
+    // hook the router hands the writer), pinned by the loop below.
     const writer = read("services/links/relation-writer.ts");
     const writerAt = writer.indexOf("relationRepo.create(");
     expect(
@@ -150,15 +151,6 @@ describe("TRIPWIRE: the approve path carries the agent actor", () => {
     expect(
       writer.slice(writerAt, writerAt + 2500),
       "the link writer's relationRepo.create must receive the acting agent"
-    ).toMatch(/agentUserId:\s*caller\.agentUserId/);
-    const writerEv = writer.indexOf("recordDomainMutation({");
-    expect(
-      writerEv,
-      "the link writer's recordDomainMutation( was not found"
-    ).toBeGreaterThan(-1);
-    expect(
-      writer.slice(writerEv, writer.indexOf("});", writerEv)),
-      "the link writer's recordDomainMutation must receive the acting agent"
     ).toMatch(/agentUserId:\s*caller\.agentUserId/);
 
     // The moved `visible_to` writer: the share core forwards the actor too.
