@@ -156,9 +156,9 @@ export const relations = pgTable(
  *
  * `table`: an aliased `relations` (a self-join) — default the table itself.
  */
-export function liveRelationWhere(table: typeof relations = relations): SQL {
-  return and(eq(table.state, "active"), isNull(table.replacedByLinkId)) as SQL;
-}
+export const liveRelationWhere = undefined as unknown as (
+  t?: typeof relations
+) => SQL;
 
 export type Relation = typeof relations.$inferSelect;
 export type NewRelation = typeof relations.$inferInsert;
