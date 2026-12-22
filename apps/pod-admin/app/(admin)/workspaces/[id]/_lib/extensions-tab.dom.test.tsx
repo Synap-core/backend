@@ -212,7 +212,7 @@ describe("what the read answers", () => {
     expect(text()).not.toContain(en["ext.none"]);
   });
 
-  it("a failed read is an error with Retry, never an empty list", async () => {
+  it("a failed read is an error with a way to try again, never an empty list", async () => {
     h.read = {
       isError: true,
       error: { data: { code: "INTERNAL_SERVER_ERROR" } },
@@ -220,15 +220,15 @@ describe("what the read answers", () => {
     mount();
     expect(text()).toContain(en["ext.failed"]);
     expect(text()).not.toContain(en["ext.none"]);
-    await press(button("Retry"));
+    await press(button("Try again"));
     expect(h.refetched).toBe(1);
   });
 
-  it("no access says so, with no Retry that cannot help", () => {
+  it("no access says so, with no button that cannot help", () => {
     h.read = { isError: true, error: { data: { code: "NOT_FOUND" } } };
     mount();
     expect(text()).toContain(en["ext.noAccess"]);
-    expect(button("Retry")).toBeUndefined();
+    expect(button("Try again")).toBeUndefined();
   });
 
   it("none: what an extension is, and the door to add one", () => {
