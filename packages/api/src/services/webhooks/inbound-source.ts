@@ -22,6 +22,13 @@
  * connect approval shows it to no one: it hands it to the host in the same
  * function and keeps it in memory only.
  *
+ * The secret is KEPT in the source owner's vault (0562, design 2168f4cf §3):
+ * `secret_ref` holds its `vault://<id>` reference, `secret` stays NULL, and
+ * the inbound door redeems it as the owner (`webhook-secret-vault.ts`, the
+ * same doors `provisionInboundWebhook` keeps a provider's secret with). A pod
+ * whose vault has no server key cannot make or rotate a source. A source made
+ * before 0562 keeps its plain `secret` until it is rotated.
+ *
  * An automation (an agent's, a package install's, a template's) only
  * DECLARES the source it listens to, by name (`triggerConfig.webhookSource.name`):
  * its insert and update doors and the template install BIND to the space's
@@ -36,7 +43,7 @@
  * other members' automations to a secret its creator holds).
  */
 
-import { randomBytes } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -53,6 +60,11 @@ import {
   WebhookSourceDeclarationError,
   type InboundWebhookSourceRow,
 } from "@synap/database";
+import {
+  assertWebhookSecretVault,
+  storeWebhookSecret,
+  type WebhookSecretTx,
+} from "./webhook-secret-vault.js";
 
 /** The generic inbound door (apps/api mounts `webhooksInboundRouter` at `/api/webhooks`). */
 export const INBOUND_WEBHOOK_PATH_PREFIX = "/api/webhooks/inbound/";
@@ -101,6 +113,15 @@ function toSource(row: InboundWebhookSourceRow): InboundWebhookSource {
 
 const newSecret = () => randomBytes(32).toString("hex");
 
+/** The vault row of a source's secret: named for the source, bound to its id. */
+function sourceSecretLabel(id: string, name: string) {
+  return {
+    name: `Webhook source "${name}" signing secret`,
+    description: `Verifies the signature of deliveries to this pod's inbound webhook source ${id}.`,
+    serviceId: `webhook:inbound:${id}`,
+  };
+}
+
 const isInboundIn = (workspaceId: string) =>
   and(
     eq(webhookSubscriptions.workspaceId, workspaceId),
@@ -131,8 +152,10 @@ export async function findInboundWebhookSourceByName(
 /**
  * Create a source in a space (a PERSON's door: the routers guard it with fresh
  * authentication). Returns the secret — the ONLY time it is read back; the
- * caller shows it to the person once. A name the space already uses is a 409
- * naming the holder. Binds the space's automations that declared this name
+ * caller shows it to the person once. The secret goes into the creator's
+ * vault and the row keeps only its reference, in ONE transaction with the
+ * row and the binding below. A name the space already uses is a 409 naming
+ * the holder. Binds the space's automations that declared this name
  * (`boundAutomations`).
  */
 export async function createInboundWebhookSource(input: {
@@ -151,24 +174,37 @@ export async function createInboundWebhookSource(input: {
       message: "A webhook source needs a name.",
     });
   }
+  assertWebhookSecretVault();
   const secret = newSecret();
+  const id = randomUUID();
   try {
-    const [row] = await db
-      .insert(webhookSubscriptions)
-      .values({
+    return await db.transaction(async (tx) => {
+      const secretRef = await storeWebhookSecret(tx, {
         userId: input.userId,
         workspaceId: input.workspaceId,
-        direction: "inbound",
-        name,
-        url: null,
-        eventTypes: [],
-        secret,
-        active: true,
-      })
-      .returning(INBOUND_WEBHOOK_SOURCE_COLUMNS);
-    const source = toSource(row!);
-    const boundAutomations = await bindDeclaringAutomations(source);
-    return { source, secret, boundAutomations };
+        currentRef: null,
+        ...sourceSecretLabel(id, name),
+        plaintext: secret,
+      });
+      const [row] = await tx
+        .insert(webhookSubscriptions)
+        .values({
+          id,
+          userId: input.userId,
+          workspaceId: input.workspaceId,
+          direction: "inbound",
+          name,
+          url: null,
+          eventTypes: [],
+          secret: null,
+          secretRef,
+          active: true,
+        })
+        .returning(INBOUND_WEBHOOK_SOURCE_COLUMNS);
+      const source = toSource(row!);
+      const boundAutomations = await bindDeclaringAutomations(tx, source);
+      return { source, secret, boundAutomations };
+    });
   } catch (err) {
     if (!isUniqueViolation(err)) throw err;
     const holder = await findInboundWebhookSourceByName(
@@ -184,20 +220,48 @@ export async function createInboundWebhookSource(input: {
 
 /**
  * Replace a source's secret and return the new one, ONCE. The old secret
- * stops verifying at once (the door reads the row on every request).
+ * stops verifying at once (the door reads the row on every request). The new
+ * one is kept in the source OWNER's vault (the door redeems it as the owner),
+ * rewriting the vault row the source already points at; a source made before
+ * 0562 moves its secret into the vault here and loses its plain one.
  */
 export async function rotateInboundWebhookSecret(input: {
   id: string;
   workspaceId: string;
 }): Promise<{ source: InboundWebhookSource; secret: string }> {
+  assertWebhookSecretVault();
   const secret = newSecret();
-  const [row] = await db
-    .update(webhookSubscriptions)
-    .set({ secret })
-    .where(
-      and(eq(webhookSubscriptions.id, input.id), isInboundIn(input.workspaceId))
-    )
-    .returning(INBOUND_WEBHOOK_SOURCE_COLUMNS);
+  const row = await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        userId: webhookSubscriptions.userId,
+        name: webhookSubscriptions.name,
+        secretRef: webhookSubscriptions.secretRef,
+      })
+      .from(webhookSubscriptions)
+      .where(
+        and(
+          eq(webhookSubscriptions.id, input.id),
+          isInboundIn(input.workspaceId)
+        )
+      )
+      .for("update")
+      .limit(1);
+    if (!current) return null;
+    const secretRef = await storeWebhookSecret(tx, {
+      userId: current.userId,
+      workspaceId: input.workspaceId,
+      currentRef: current.secretRef,
+      ...sourceSecretLabel(input.id, current.name),
+      plaintext: secret,
+    });
+    const [updated] = await tx
+      .update(webhookSubscriptions)
+      .set({ secret: null, secretRef })
+      .where(eq(webhookSubscriptions.id, input.id))
+      .returning(INBOUND_WEBHOOK_SOURCE_COLUMNS);
+    return updated ?? null;
+  });
   if (!row) {
     throw new TRPCError({
       code: "NOT_FOUND",
@@ -263,9 +327,10 @@ export async function bindDeclaredWebhookSource(input: {
  * definition-affecting change. Returns how many automations it bound.
  */
 async function bindDeclaringAutomations(
+  tx: WebhookSecretTx,
   source: InboundWebhookSource
 ): Promise<number> {
-  const bound = await db
+  const bound = await tx
     .update(automations)
     .set({
       triggerConfig: drizzleSql`${automations.triggerConfig} || jsonb_build_object('webhookSubscriptionId', ${source.id}::text)`,

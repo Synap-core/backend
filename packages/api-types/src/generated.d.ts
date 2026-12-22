@@ -36980,7 +36980,7 @@ export interface ImportIdentityDecision {
 	matchedBy?: "name" | "signal";
 	/** Created as a distinct subject despite a same-name entity. */
 	separate?: true;
-	/** Why it was kept separate (the conflicting signal types). */
+	/** Why it was kept separate, or where a linked file moved from. */
 	reason?: string;
 }
 /** What the reviewer is shown: counts, and the rows themselves (capped). */
@@ -61622,7 +61622,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				secret: string;
-				subscription: {
+				subscription: Omit<{
 					active: boolean;
 					apiKeyId: string | null;
 					createdAt: Date;
@@ -61632,11 +61632,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					lastTriggeredAt: Date | null;
 					name: string;
 					retryConfig: unknown;
-					secret: string;
+					secret: string | null;
+					secretRef: string | null;
 					url: string | null;
 					userId: string;
 					workspaceId: string | null;
-				};
+				}, "secret" | "secretRef">;
 			};
 		}>;
 		adminCreateInboundSource: import("@trpc/server").TRPCMutationProcedure<{
@@ -61666,7 +61667,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId: string;
 			};
 			meta: object;
-			output: {
+			output: Omit<{
 				active: boolean;
 				apiKeyId: string | null;
 				createdAt: Date;
@@ -61676,11 +61677,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastTriggeredAt: Date | null;
 				name: string;
 				retryConfig: unknown;
-				secret: string;
+				secret: string | null;
+				secretRef: string | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
-			}[];
+			}, "secret" | "secretRef">[];
 		}>;
 		adminListInboundSources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -61707,7 +61709,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId: string;
 			};
 			meta: object;
-			output: {
+			output: Omit<{
 				active: boolean;
 				apiKeyId: string | null;
 				createdAt: Date;
@@ -61717,10 +61719,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastTriggeredAt: Date | null;
 				name: string;
 				retryConfig: unknown;
+				secret: string | null;
+				secretRef: string | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
-			};
+			}, "secret" | "secretRef">;
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -61732,7 +61736,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				secret: string;
-				subscription: {
+				subscription: Omit<{
 					active: boolean;
 					apiKeyId: string | null;
 					createdAt: Date;
@@ -61742,11 +61746,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					lastTriggeredAt: Date | null;
 					name: string;
 					retryConfig: unknown;
-					secret: string;
+					secret: string | null;
+					secretRef: string | null;
 					url: string | null;
 					userId: string;
 					workspaceId: string | null;
-				};
+				}, "secret" | "secretRef">;
 			};
 		}>;
 		createForWorkspace: import("@trpc/server").TRPCMutationProcedure<{
@@ -61758,7 +61763,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				secret: string;
-				subscription: {
+				subscription: Omit<{
 					active: boolean;
 					apiKeyId: string | null;
 					createdAt: Date;
@@ -61768,11 +61773,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					lastTriggeredAt: Date | null;
 					name: string;
 					retryConfig: unknown;
-					secret: string;
+					secret: string | null;
+					secretRef: string | null;
 					url: string | null;
 					userId: string;
 					workspaceId: string | null;
-				};
+				}, "secret" | "secretRef">;
 			};
 		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
@@ -61838,7 +61844,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastTriggeredAt: Date | null;
 				name: string;
 				retryConfig: unknown;
-				secret: string;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
@@ -61847,7 +61852,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		listForWorkspace: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
-			output: {
+			output: Omit<{
 				active: boolean;
 				apiKeyId: string | null;
 				createdAt: Date;
@@ -61857,11 +61862,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastTriggeredAt: Date | null;
 				name: string;
 				retryConfig: unknown;
-				secret: string;
+				secret: string | null;
+				secretRef: string | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
-			}[];
+			}, "secret" | "secretRef">[];
 		}>;
 		toggleForWorkspace: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -61869,7 +61875,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 			};
 			meta: object;
-			output: {
+			output: Omit<{
 				active: boolean;
 				apiKeyId: string | null;
 				createdAt: Date;
@@ -61879,10 +61885,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastTriggeredAt: Date | null;
 				name: string;
 				retryConfig: unknown;
+				secret: string | null;
+				secretRef: string | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
-			};
+			}, "secret" | "secretRef">;
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -61893,7 +61901,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				url?: string | undefined;
 			};
 			meta: object;
-			output: {
+			output: Omit<{
 				active: boolean;
 				apiKeyId: string | null;
 				createdAt: Date;
@@ -61903,10 +61911,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lastTriggeredAt: Date | null;
 				name: string;
 				retryConfig: unknown;
+				secret: string | null;
+				secretRef: string | null;
 				url: string | null;
 				userId: string;
 				workspaceId: string | null;
-			};
+			}, "secret" | "secretRef">;
 		}>;
 	}>>;
 	intelligence: import("@trpc/server").TRPCBuiltRouter<{

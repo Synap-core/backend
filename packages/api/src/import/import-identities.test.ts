@@ -461,6 +461,97 @@ describe("planImportIdentities", () => {
   });
 });
 
+describe("a file moved to another source links to its record by content", () => {
+  const TWIN = "88888888-8888-4888-8888-888888888888";
+  const TWIN_2 = "99999999-9999-4999-8999-999999999999";
+  const note = (
+    ref: string,
+    content: string | undefined
+  ): CompositeProposalOperation => ({
+    op: "create_entity",
+    profileSlug: "note",
+    ref,
+    title: "Plan",
+    ...(content === undefined ? {} : { content }),
+  });
+  const record = (
+    id: string,
+    properties: Record<string, unknown>
+  ): PodIdentityCandidate => ({ id, type: "note", title: "Plan", properties });
+  const OLD = { sourcePath: "old/Plan.md", contentHash: "h1" };
+  const plan = (args: {
+    records?: PodIdentityCandidate[];
+    content?: string;
+    files?: Array<[string, string]>;
+  }) =>
+    planImportIdentities({
+      operations: [note("t1", args.content ?? "The plan.")],
+      podCandidates: new Map([
+        ["note|plan", args.records ?? [record(TWIN, OLD)]],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "new/Plan.md"]]),
+      fileHashByPath: new Map(args.files ?? [["new/Plan.md", "h1"]]),
+    });
+  const linkOf = (p: ReturnType<typeof plan>) =>
+    entityOp(p.operations, "t1").existingEntityId;
+
+  it("links it, writes its new path and says where it moved from", () => {
+    // A hand-made note of the same name, older: the file's own record wins.
+    const p = plan({ records: [record(TWIN_2, {}), record(TWIN, OLD)] });
+    expect(linkOf(p)).toBe(TWIN);
+    expect(p.matchedByName[0]?.reason).toBe("moved from old/Plan.md");
+    expect(p.separate).toEqual([]);
+    expect(p.operations.filter((o) => o.op === "update_entity")).toEqual([
+      expect.objectContaining({
+        entityId: TWIN,
+        patch: {
+          properties: expect.objectContaining({ sourcePath: "new/Plan.md" }),
+        },
+      }),
+    ]);
+  });
+
+  it.each([
+    ["another text", { files: [["new/Plan.md", "h2"]] }],
+    ["an empty note", { content: "  " }],
+    [
+      "two records holding that text",
+      {
+        records: [
+          record(TWIN, OLD),
+          record(TWIN_2, { ...OLD, sourcePath: "older/Plan.md" }),
+        ],
+      },
+    ],
+    [
+      "two files holding that text",
+      {
+        files: [
+          ["new/Plan.md", "h1"],
+          ["new/Copy.md", "h1"],
+        ],
+      },
+    ],
+    [
+      "a copy: the record's file is still in the run",
+      {
+        files: [
+          ["new/Plan.md", "h1"],
+          ["old/Plan.md", "h2"],
+        ],
+      },
+    ],
+  ] as Array<[string, Parameters<typeof plan>[0]]>)(
+    "keeps a note of its own for %s",
+    (_why, args) => {
+      const p = plan(args);
+      expect(linkOf(p)).toBeUndefined();
+      expect(p.identityResolutionByRef).toEqual({ t1: { verb: "separate" } });
+    }
+  );
+});
+
 describe("a pod record is paired by name with at most one file (finding 16497771)", () => {
   // Live verification, 18 Dec 2026: two `Hashguard.md` files (a project's
   // folder note and another folder's note) both matched one older pod note
