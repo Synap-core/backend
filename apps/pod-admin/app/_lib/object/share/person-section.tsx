@@ -121,7 +121,8 @@ export function usePersonShare(
 
   const onOpen = useCallback(() => {
     setOpened(true);
-    setSend({ state: "idle" });
+    // Functional, so a re-open from idle is no state change (no render loop).
+    setSend((s) => (s.state === "idle" ? s : { state: "idle" }));
   }, []);
 
   const onInvite = () => {
@@ -166,7 +167,7 @@ export function usePersonShare(
     email,
     onEmail: (value) => {
       setEmail(value);
-      if (send.state === "invalid") setSend({ state: "idle" });
+      setSend((s) => (s.state === "invalid" ? { state: "idle" } : s));
     },
     onOpen,
     onInvite,

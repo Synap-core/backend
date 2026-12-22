@@ -99,7 +99,8 @@ vi.mock("@heroui/react", async (importOriginal) => {
   const real = await importOriginal<typeof import("@heroui/react")>();
   const Popover = (props: Record<string, unknown>) => {
     const onOpenChange = props.onOpenChange as (open: boolean) => void;
-    useEffect(() => onOpenChange(true), [onOpenChange]);
+    // Once, on mount: the real popover tells the host when it opens, not on every render.
+    useEffect(() => onOpenChange(true), []);
     return createElement("div", null, props.children as ReactNode);
   };
   const Pass = ({ children }: { children?: ReactNode }) =>

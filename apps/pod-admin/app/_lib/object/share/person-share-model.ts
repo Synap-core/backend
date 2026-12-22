@@ -20,7 +20,9 @@ export function validEmail(raw: string): boolean {
 }
 
 export type PersonViewRead =
-  | { state: "idle" | "loading" | "failed" }
+  | { state: "idle" }
+  | { state: "loading" }
+  | { state: "failed" }
   | { state: "read"; projectId: string | null };
 
 export interface PersonRow {
@@ -30,7 +32,9 @@ export interface PersonRow {
 }
 
 export type PersonListRead =
-  | { state: "idle" | "loading" | "failed" }
+  | { state: "idle" }
+  | { state: "loading" }
+  | { state: "failed" }
   | { state: "read"; people: PersonRow[]; truncated: boolean };
 
 export type PersonRefusal =
