@@ -153,6 +153,9 @@ export const WAIT_KIND_FROM = {
     pr: "ci",
     main: "red_main",
     job: "devbox_job",
+    // A server's health is not ours to move: read as an outside party, until
+    // a kind of its own is warranted.
+    host: "vendor",
     ai: "vendor",
   },
   ai: {
