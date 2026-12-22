@@ -66,7 +66,7 @@ export interface PodAppPolicy {
   /** Members may connect an app that is not a Synap app without an approval (`mode === "all"`). */
   allowUnverified: boolean;
   approved: PodAppApproval[];
-  /** Apps a pod admin marked trusted, as stored (see `isTrustedPodApp` for whether one holds now). */
+  /** Apps a pod admin marked trusted, as stored (see `podAppTrusted` for whether one holds now). */
   trusted: PodAppTrust[];
   /** Who last changed it, and when; null while it is the default. */
   changedBy: string | null;
@@ -314,17 +314,6 @@ export function trustHolds(
   if (!clientId || !currentDocumentSha256 || isSynapApp(clientId)) return false;
   return trusted.some(
     (t) => t.clientId === clientId && t.documentSha256 === currentDocumentSha256
-  );
-}
-
-export async function isTrustedPodApp(
-  clientId: string,
-  currentDocumentSha256: string | null | undefined
-): Promise<boolean> {
-  return trustHolds(
-    trustedOf(await readStored()),
-    clientId,
-    currentDocumentSha256
   );
 }
 
