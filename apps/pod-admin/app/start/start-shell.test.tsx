@@ -484,9 +484,9 @@ describe("/start/access opens only on a real answer", () => {
     expect(await landing(() => StartAccessPage())).toBe("/start");
   });
 
-  it("a finished journey goes Home; a FAILED read goes Home with the failure", async () => {
+  it("a finished journey still opens it, as a revisit (the quiet pointers lead here); a FAILED read goes Home with the failure", async () => {
     answer("onboarding.startState", state({ next: null, due: false }));
-    expect(await landing(() => StartAccessPage())).toBe("/home");
+    expect(await landing(() => StartAccessPage())).toBe("(rendered)");
     fail("onboarding.startState");
     expect(await landing(() => StartAccessPage())).toBe(
       "/home?start=unavailable"
