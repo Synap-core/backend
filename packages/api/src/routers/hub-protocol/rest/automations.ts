@@ -31,6 +31,31 @@ import {
 import type { Context } from "hono";
 import { jsonGoverned } from "../proposal-response.js";
 import { AUTOMATION_SCHEMA } from "./automation-schema-doc.js";
+import { convertStartersToActivators } from "../../../services/playbooks/convert-starters.js";
+import { starterConversionDeps } from "../convert-starters-door.js";
+
+const ConvertStartersRequestSchema = z.object({
+  /** Default true: report only. */
+  dryRun: z.boolean().optional(),
+  workspaceId: z.string().uuid().nullable().optional(),
+});
+
+const ConvertStartersResponseSchema = z.object({
+  dryRun: z.boolean(),
+  outcomes: z.array(
+    z.object({
+      automationId: z.string(),
+      automationName: z.string(),
+      playbookId: z.string(),
+      status: z.enum(["converted", "would_convert", "skipped", "failed"]),
+      activatorKey: z.string().optional(),
+      reason: z.string().optional(),
+      activatorWrite: z.enum(["proposed", "applied"]).optional(),
+      retireWrite: z.enum(["proposed", "applied"]).optional(),
+      proposalIds: z.array(z.string()).optional(),
+    })
+  ),
+});
 
 export function registerAutomationsRoutes(app: HubHono): void {
   // ── OpenAPI metadata for /automations* routes ────────────────────────────
@@ -46,6 +71,28 @@ export function registerAutomationsRoutes(app: HubHono): void {
     },
     responses: {
       200: { description: "Created automation", schema: WireAutomationSchema },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/automations/convert-starters",
+    tags: ["Automations"],
+    summary: "Move one-step starts onto their processes",
+    description:
+      "Turns each live automation whose whole flow is `trigger → run one playbook` into an activator declared on that playbook (with its params), and archives the automation. Both writes go through the governed doors: an agent's call files proposals, a person's applies. `dryRun` (default true) reports what would move and writes nothing. A flow with steps of its own, and a start an activator cannot say exactly, are skipped with the reason.",
+    request: {
+      body: ConvertStartersRequestSchema,
+    },
+    responses: {
+      200: {
+        description:
+          "One outcome per starter: converted (with the proposals filed), would_convert, skipped (with the reason) or failed",
+        schema: ConvertStartersResponseSchema,
+      },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },
@@ -330,6 +377,55 @@ export function registerAutomationsRoutes(app: HubHono): void {
       return c.json(result);
     } catch (err) {
       logger.error({ err }, "automations.list failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  /**
+   * POST /automations/convert-starters
+   *
+   * Static: declared BEFORE every `/automations/:automationId/...` route.
+   * Writes only through the governed doors, as the caller (an agent's call
+   * files proposals). `dryRun` defaults to true.
+   */
+  app.post("/automations/convert-starters", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    const read = await readJsonBody(c);
+    if (!read.ok) return read.res;
+    const parsed = ConvertStartersRequestSchema.safeParse(read.body ?? {});
+    if (!parsed.success) {
+      return c.json(
+        { error: parsed.error.issues[0]?.message ?? "Bad body" },
+        400
+      );
+    }
+    const confined = confineWorkspaceOrForbidden(
+      c,
+      parsed.data.workspaceId ?? null
+    );
+    if (!confined.ok) return c.json({ error: confined.error }, 403);
+    const dryRun = parsed.data.dryRun ?? true;
+    try {
+      const outcomes = await convertStartersToActivators({
+        deps: starterConversionDeps({
+          userId: c.get("userId"),
+          scopes: c.get("scopes"),
+          agentUserId: c.get("agentUserId"),
+          sessionId: c.get("sessionId"),
+          keyType: c.get("keyType"),
+          keyWorkspaceId: c.get("keyWorkspaceId"),
+        }),
+        workspaceId: confined.workspaceId,
+        dryRun,
+      });
+      return c.json({ dryRun, outcomes });
+    } catch (err) {
+      logger.error({ err }, "automations.convert-starters failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err)
