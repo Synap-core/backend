@@ -144,6 +144,10 @@ export const AI_INSIDE_VERBS: readonly string[] = [
   // permanent delete is a pod admin's (`adminDelete`), never a key's.
   "entity.*.delete",
   "entity.*.restore",
+  // A document's soft delete (`document/delete`, `deleted_at`, recoverable 30
+  // days): the same destroy-soft reach as `entity.*.delete`, so the key holds
+  // it and governance decides (an agent's is always a proposal).
+  "document.delete",
   "automation.activate",
   "automation.archive",
   "playbook.archive",
