@@ -16,9 +16,10 @@
  *                   the same place (spaces, projects, objects). A role that
  *                   names no space is given with a `where` by the role door,
  *                   so its holder's spaces are its own, never compared;
- *      `narrowed`   it differs only because its computer clipped it: its
- *                   grants are exactly the role cut down to the computer's
- *                   live grants (`scopesWithinLive`, the clip's own rule);
+ *      `narrowed`   it differs because its computer clipped it: every grant
+ *                   is within the role and within the computer's live
+ *                   grants, and the computer does not hold the whole role
+ *                   (the clip is cumulative: see `driftState`);
  *      `customised` anything else (a level changed, a grant added, the
  *                   place moved). It keeps the role's name: "Normal ·
  *                   customised", never "Custom" for a known origin.
@@ -50,13 +51,12 @@ import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   GRANT_PRESETS,
   matchGrantRole,
-  normalizeGrantPermissions,
   type GrantRole,
 } from "@synap-core/types/grants";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import {
+  grantWithinLive,
   liveGrantsOfPrincipal,
-  scopesWithinLive,
   type LiveGrantScope,
 } from "./key-grant.js";
 
@@ -131,35 +131,49 @@ function equalsRole(g: Shape, role: GrantRole): boolean {
   );
 }
 
-/** A scope written so two equal reaches compare equal (spaces only when they count). */
-function shapeKey(s: Shape, spaces: boolean): string {
-  return JSON.stringify([
-    [...new Set(normalizeGrantPermissions(s.permissions))].sort(),
-    spaces ? pinned(s.workspaceIds) : null,
-    pinned(s.projectIds),
-    pinned(s.entityIds),
-  ]);
-}
-
 /**
- * A lineage holder that no longer equals its role: `narrowed` when its grants
- * are exactly the role clipped under its computer's live grants, else
- * `customised`.
+ * A lineage holder that no longer equals its role: `narrowed` when its
+ * computer cut it, else `customised`.
+ *
+ * The clip is cumulative: each grant write on the computer cuts what the
+ * agent ALREADY holds (`clipHostedAgentGrants`) and never gives back, so a
+ * part the computer lacked once stays gone after the computer regains it
+ * (role given under a computer without `facet.read`, computer later set to
+ * see records: the agent still has no `facet.read`). One clip of the role
+ * under today's computer is therefore not what the agent holds. The holder is
+ * read against the two bounds instead: every grant within the role (in its
+ * own spaces when the role names none) and within the computer, and the
+ * computer does not hold the whole role there (so the clip did cut it).
+ * Limit: no clip history is stored, so a person's lowering of a hosted agent
+ * whose computer also cuts its role reads as narrowed.
  */
 function driftState(
   role: GrantRole,
   held: readonly Shape[],
   computerGrants: readonly LiveGrantScope[] | null
 ): "customised" | "narrowed" {
-  if (computerGrants) {
-    const spaces = !!pinned(role.grant.workspaceIds);
-    const clipped = scopesWithinLive([role.grant], computerGrants, null);
-    const want = new Set(clipped.map((s) => shapeKey(s, spaces)));
-    const have = new Set(held.map((s) => shapeKey(s, spaces)));
-    if (want.size === have.size && [...have].every((k) => want.has(k)))
-      return "narrowed";
-  }
-  return "customised";
+  if (!computerGrants) return "customised";
+  const bound = (s: Shape): LiveGrantScope => ({
+    permissions: [...s.permissions],
+    workspaceIds: pinned(s.workspaceIds),
+    projectIds: pinned(s.projectIds),
+    entityIds: pinned(s.entityIds),
+    expiresAt: null,
+  });
+  // The role as this grant was given it: its own spaces, or the grant's.
+  const roleAt = (g: Shape) =>
+    bound({
+      ...role.grant,
+      workspaceIds: pinned(role.grant.workspaceIds) ?? g.workspaceIds,
+    });
+  const within = (g: Shape, live: readonly LiveGrantScope[]) =>
+    g.permissions.length === 0 || grantWithinLive(g, live) !== null;
+  const cut = held.filter((g) => g.permissions.length > 0);
+  return cut.length > 0 &&
+    cut.every((g) => within(g, [roleAt(g)]) && within(g, computerGrants)) &&
+    cut.some((g) => !within(roleAt(g), computerGrants))
+    ? "narrowed"
+    : "customised";
 }
 
 /** A stored role in the shared `GrantRole` shape (its permissions and place). */

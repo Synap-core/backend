@@ -886,36 +886,36 @@ export async function listHolderAccess(
     roles,
     heldRoles,
   ] = await Promise.all([
-      db.select().from(users),
-      db.select().from(apiKeys),
-      db
-        .select({
-          publicId: apps.publicId,
-          name: apps.name,
-          agentUserId: apps.agentUserId,
-          revokedAt: apps.revokedAt,
-        })
-        .from(apps)
-        .where(isNull(apps.removedAt)),
-      db
-        .select({
-          id: devices.id,
-          name: devices.name,
-          principalUserId: devices.principalUserId,
-        })
-        .from(devices)
-        .where(isNull(devices.retiredAt)),
-      db.select({ id: workspaces.id, name: workspaces.name }).from(workspaces),
-      db
-        .select({
-          userId: workspaceMembers.userId,
-          workspaceId: workspaceMembers.workspaceId,
-          role: workspaceMembers.role,
-        })
-        .from(workspaceMembers),
-      podAdminRolesOf(),
-      heldGrantRolesOf(opts.viewerId, new Date(now)),
-    ]);
+    db.select().from(users),
+    db.select().from(apiKeys),
+    db
+      .select({
+        publicId: apps.publicId,
+        name: apps.name,
+        agentUserId: apps.agentUserId,
+        revokedAt: apps.revokedAt,
+      })
+      .from(apps)
+      .where(isNull(apps.removedAt)),
+    db
+      .select({
+        id: devices.id,
+        name: devices.name,
+        principalUserId: devices.principalUserId,
+      })
+      .from(devices)
+      .where(isNull(devices.retiredAt)),
+    db.select({ id: workspaces.id, name: workspaces.name }).from(workspaces),
+    db
+      .select({
+        userId: workspaceMembers.userId,
+        workspaceId: workspaceMembers.workspaceId,
+        role: workspaceMembers.role,
+      })
+      .from(workspaceMembers),
+    podAdminRolesOf(),
+    heldGrantRolesOf(opts.viewerId, new Date(now)),
+  ]);
   const people = await db
     .select({ userId: podMembers.userId })
     .from(podMembers)

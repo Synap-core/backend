@@ -713,8 +713,12 @@ describe("Agents: each row's role is the pod's answer, as a door", () => {
         state: "customised",
       },
     ]);
-    expect(text(html)).toContain("Normal · customised");
-    expect(text(html)).not.toMatch(/\bCustom\b/);
+    // Build worker's row (the last one). Synap AI's row above reads "Custom"
+    // on purpose: this answer lists it in no role ("in no role: Custom").
+    const page = text(html);
+    const row = page.slice(page.indexOf("Build worker"));
+    expect(row).toContain("Normal · customised");
+    expect(row).not.toMatch(/\bCustom\b/);
     expect(html).toContain(
       `href="/permissions/roles/${AI_READ_PROPOSE_ROLE_ID}"`
     );
