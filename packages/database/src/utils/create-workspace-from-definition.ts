@@ -1260,7 +1260,7 @@ export async function createWorkspaceFromDefinition(
             // promotion impossible in the first place.
             scope: resolution!.createScope as ProfileScope,
             // Template-declared entity visibility. `undefined` ⇒ repo default
-            // `"workspace"` (unchanged for templates that don't declare it).
+            // (`resolveEntityScope`): `"pod"` for a kind, `"workspace"` for a role.
             entityScope: profile.entityScope,
             workspaceId,
             userId,

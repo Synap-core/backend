@@ -1,7 +1,7 @@
 /**
  * THE rule for which declared output kinds name RECORDS (entities) at all.
  * Home's "made" read (`services/lifecycle/homes.ts`) and the space-relevance
- * rule (`services/automations/space-relevance.ts`) both fold a space's
+ * rules (`services/profiles/space-relevance.ts`) both fold a space's
  * declared kinds through it, so they never disagree on an artifact word.
  */
 import { OBJECT_KINDS } from "@synap-core/types/vocabulary";
