@@ -90,6 +90,9 @@ const DOORS = [
   // to the kind that asked it (`routeAnswer`), whose own doors act on it.
   "askQuestion",
   "routeAnswer",
+  // S4's act: the asks merged into one that ended, through the answer doors
+  // (`answerSessionSlot`, `attestSessionSlot`) and the slot door.
+  "settleMergedAsks",
 ];
 
 const RAW_WRITE = [

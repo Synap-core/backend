@@ -1002,6 +1002,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // pod-care card runs the fix the pod owner picked.
         registerReactionEffect(api.askReactionEffect);
         registerReactionEffect(api.routeAnswerReactionEffect);
+        // One card per cause (`builtin:ended-ask-settles-merged`,
+        // `builtin:ended-session-frees-merged`): the asks merged into one
+        // that ended are settled by it, or the next one becomes the card.
+        registerReactionEffect(api.settleMergedAsksReactionEffect);
         // The words of the notices built-in rules send (R5d): a session that
         // ENDED with required criteria still unmet is news its owner is told
         // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
