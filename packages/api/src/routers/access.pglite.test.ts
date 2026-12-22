@@ -16,7 +16,13 @@
  *   - the computer's limit: widening a hosted agent's key past it WITHOUT
  *     saying so is refused; saying so raises the computer first, in the same
  *     save, and the sentence says so; widening a computer offers its held
- *     agents once (never widens them).
+ *     agents once (never widens them);
+ *   - a role given to an AI (`kind: 'role'`): a saved role keeps its spaces
+ *     (a `where` is refused); a built-in one stamps `preset_id`; every key
+ *     it holds that is not revoked is written; an AI held by its
+ *     capabilities goes through the governance check (`proposed` passes
+ *     through); Full access is refused; the lineage survives an area change
+ *     and its computer's clip.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -85,6 +91,11 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { GrantRepository } from "@synap/database";
+import {
+  AI_READ_PROPOSE_ROLE_ID,
+  AI_READ_SUGGEST_ROLE_ID,
+  GRANT_PRESETS,
+} from "@synap-core/types/grants";
 import { accessRouter } from "./access.js";
 
 const OWNER = "owner-access";
@@ -401,6 +412,251 @@ describe("access.change", () => {
         change: { kind: "grants", grants: [{ permissions: ["entity.read"] }] },
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
+
+/** A non-hosted AI owned by OWNER, with a live key, a switched-off key and a revoked key. */
+async function soloAgent() {
+  const agent = `solo-${randomUUID()}`;
+  await addUser(agent, {
+    userType: "agent",
+    agentType: "claude-code",
+    createdBy: OWNER,
+    capabilities: ["entity.create"],
+    name: "Solo",
+  });
+  const live = await addKey(agent, "solo@laptop");
+  const off = await addKey(agent, "solo@pending");
+  const revoked = await addKey(agent, "solo@old");
+  for (const k of [live, off, revoked])
+    await grant(k, agent, ["entity.read", "entity.create"]);
+  await h.client!.query(`update api_keys set is_active = false where id = $1`, [
+    off,
+  ]);
+  await h.client!.query(
+    `update api_keys set revoked_at = now(), is_active = false where id = $1`,
+    [revoked]
+  );
+  return { agent, live, off, revoked };
+}
+
+/** A key's current grant rows, lineage included. */
+async function liveRows(keyId: string) {
+  return (
+    await h.client!.query<{
+      permissions: string[];
+      workspace_ids: string[] | null;
+      role_id: string | null;
+      preset_id: string | null;
+    }>(
+      `select permissions, workspace_ids, role_id, preset_id from grants
+        where api_key_id = $1 and revoked_at is null`,
+      [keyId]
+    )
+  ).rows;
+}
+
+/** A saved pod role (`grant_roles`), as `grantRoles.create` stores one. */
+async function savedRole(permissions: string[], workspaceIds: string[] | null) {
+  const id = randomUUID();
+  await (h.db as ConstructorParameters<typeof GrantRepository>[0])
+    .insert(schema.grantRoles)
+    .values({
+      id,
+      scope: "pod",
+      name: `Role ${id.slice(0, 8)}`,
+      description: "",
+      permissions,
+      workspaceIds,
+      neverExpires: false,
+      updatedAt: new Date(),
+    });
+  return id;
+}
+
+const presetPerms = (id: string) =>
+  [...GRANT_PRESETS.find((p) => p.id === id)!.grant.permissions].sort();
+
+describe("access.change {kind:'role'}: give an AI a role", () => {
+  // Rules out: the chooser's own "Where" replacing a saved role's spaces
+  // (founder caution: "a custom role must keep its spaces"). Reverting the
+  // refusal in `roleGrant` turns the first call `applied`.
+  it("a saved role with spaces keeps them: a `where` is refused, nothing is written", async () => {
+    const a = await soloAgent();
+    const sales = randomUUID();
+    const brand = randomUUID();
+    const role = await savedRole(["entity.*.read", "document.read"], [sales]);
+    await expect(
+      as(OWNER).change({
+        holder: { kind: "agent", id: a.agent },
+        change: { kind: "role", roleId: role, where: [brand] },
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "This role works only in its spaces.",
+    });
+    expect((await liveRows(a.live))[0]!.role_id).toBeNull();
+
+    const res = await as(OWNER).change({
+      holder: { kind: "agent", id: a.agent },
+      change: { kind: "role", roleId: role },
+    });
+    expect(res.status).toBe("applied");
+    const [row] = await liveRows(a.live);
+    expect(row!.workspace_ids).toEqual([sales]);
+    expect(row!.role_id).toBe(role);
+    expect(row!.preset_id).toBeNull();
+    expect([...row!.permissions].sort()).toEqual(
+      ["document.read", "entity.*.read"].sort()
+    );
+  });
+
+  // Rules out: a built-in role leaving no trace ("Normal, then customised"
+  // read as hand-made, decision D1), and a write that skips the AI's keys
+  // that are not live (one limit per AI: a key switched off comes alive
+  // holding the role, never more). Reverting `presetId` in `roleGrant`
+  // leaves `preset_id` null; writing live keys only leaves `off` on its old
+  // grant.
+  it("a built-in role stamps preset_id on every key it holds that is not revoked", async () => {
+    const a = await soloAgent();
+    const ops = randomUUID();
+    const res = await as(OWNER).change({
+      holder: { kind: "agent", id: a.agent },
+      change: { kind: "role", presetId: AI_READ_SUGGEST_ROLE_ID, where: [ops] },
+    });
+    expect(res.status).toBe("applied");
+    for (const key of [a.live, a.off]) {
+      const rows = await liveRows(key);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.preset_id).toBe(AI_READ_SUGGEST_ROLE_ID);
+      expect(rows[0]!.role_id).toBeNull();
+      expect(rows[0]!.workspace_ids).toEqual([ops]);
+      expect([...rows[0]!.permissions].sort()).toEqual(
+        presetPerms(AI_READ_SUGGEST_ROLE_ID)
+      );
+    }
+    // A revoked key is never written.
+    expect(await liveRows(a.revoked)).toEqual([
+      expect.objectContaining({ preset_id: null }),
+    ]);
+    // Still held by its stored capabilities (this pod was never folded):
+    // they became the role's, through the governance check.
+    expect(h.applied).toHaveLength(1);
+    expect([...h.applied[0]!.capabilities].sort()).toEqual(
+      presetPerms(AI_READ_SUGGEST_ROLE_ID)
+    );
+  });
+
+  // Rules out: a role door that writes past the governance check of an AI
+  // still held by its capabilities. Reverting the gate in the role branch
+  // returns `applied` and writes the keys.
+  it("an AI held by its capabilities: a proposed change passes through, nothing is written", async () => {
+    const a = await soloAgent();
+    h.perm = { granted: false, proposalId: "prop-role" };
+    const res = await as(OWNER).change({
+      holder: { kind: "agent", id: a.agent },
+      change: { kind: "role", presetId: AI_READ_PROPOSE_ROLE_ID },
+    });
+    expect(res).toMatchObject({ status: "proposed", proposalId: "prop-role" });
+    expect(res.described.length).toBeGreaterThan(0);
+    expect(h.applied).toEqual([]);
+    const [row] = await liveRows(a.live);
+    expect(row!.preset_id).toBeNull();
+    expect([...row!.permissions].sort()).toEqual(
+      ["entity.create", "entity.read"].sort()
+    );
+  });
+
+  // Rules out: Full access reaching an AI through a role (decision 1 of
+  // 19 Dec 2026), built-in or saved. Reverting the `*` refusal applies both.
+  it("Full access is never given to an AI, built-in or saved", async () => {
+    const a = await soloAgent();
+    const everything = await savedRole(["*"], null);
+    for (const change of [
+      { kind: "role" as const, presetId: "full-access" },
+      { kind: "role" as const, roleId: everything },
+    ])
+      await expect(
+        as(OWNER).change({ holder: { kind: "agent", id: a.agent }, change })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await livePerms(a.live)).not.toContain("*");
+    expect(h.applied).toEqual([]);
+  });
+
+  it("one role, named once; given to an AI only", async () => {
+    const a = await soloAgent();
+    const role = await savedRole(["entity.*.read"], null);
+    for (const change of [
+      { kind: "role" as const },
+      {
+        kind: "role" as const,
+        roleId: role,
+        presetId: AI_READ_PROPOSE_ROLE_ID,
+      },
+    ])
+      await expect(
+        as(OWNER).change({ holder: { kind: "agent", id: a.agent }, change })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const w = await world();
+    await expect(
+      as(OWNER).change({
+        holder: { kind: "computer", id: w.mac },
+        change: { kind: "role", presetId: AI_READ_PROPOSE_ROLE_ID },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      as(OWNER).change({
+        holder: { kind: "key", id: w.agentKey },
+        change: { kind: "role", presetId: AI_READ_PROPOSE_ROLE_ID },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  // Lineage must not lie after drift, and must not be lost either: the state
+  // ("Read & suggest · customised" / "· narrowed") is derived later by
+  // comparing the grant with its role, so the role it came from must
+  // survive every rewrite. Reverting the `presetId` carry in `toGrantInput`
+  // nulls it after the area change; spelling the clip's copy
+  // `roleId: row.roleId` again nulls it after the computer narrows.
+  it("lineage survives an area change and its computer's clip", async () => {
+    const w = await world();
+    await as(OWNER).change({
+      holder: { kind: "agent", id: w.agent },
+      change: {
+        kind: "role",
+        presetId: AI_READ_SUGGEST_ROLE_ID,
+        raiseComputer: true,
+      },
+    });
+    const given = (await liveRows(w.agentKey))[0]!;
+    expect(given.preset_id).toBe(AI_READ_SUGGEST_ROLE_ID);
+
+    await as(OWNER).change({
+      holder: { kind: "agent", id: w.agent },
+      change: { kind: "areas", levels: { content: "none" } },
+    });
+    const customised = await liveRows(w.agentKey);
+    expect(customised.map((r) => r.preset_id)).toEqual(
+      customised.map(() => AI_READ_SUGGEST_ROLE_ID)
+    );
+    expect([...customised[0]!.permissions].sort()).not.toEqual(
+      [...given.permissions].sort()
+    );
+
+    // The computer narrows: its hosted agent is clipped under it.
+    const beforeClip = [...customised[0]!.permissions].sort();
+    await as(OWNER).change({
+      holder: { kind: "computer", id: w.mac },
+      change: { kind: "areas", levels: { records: "see" } },
+    });
+    const narrowed = await liveRows(w.agentKey);
+    expect(narrowed.length).toBeGreaterThan(0);
+    expect(narrowed.flatMap((r) => r.permissions).sort()).not.toEqual(
+      beforeClip
+    );
+    expect(narrowed.map((r) => r.preset_id)).toEqual(
+      narrowed.map(() => AI_READ_SUGGEST_ROLE_ID)
+    );
   });
 });
 

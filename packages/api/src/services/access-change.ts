@@ -8,7 +8,9 @@
  *   agent    → each live key it holds (`replaceKeyGrants`): its key grant is
  *              its one limit (decision 5, `readAgentLimit`). `grants` sets
  *              it whole (the access chooser's preset) and releases the
- *              fold's hold on the agent. Only an agent
+ *              fold's hold on the agent; `role` sets it whole FROM A ROLE
+ *              (built-in or saved), built here, with its lineage stamped
+ *              (`roleGrant`, below). Only an agent
  *              still held by its stored capabilities has them written first
  *              (the `agent/updateCapabilities` governance check, then
  *              `applyAgentCapabilities`, as `agentUsers.update` does);
@@ -35,7 +37,13 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, drizzleSql, eq, GrantRepository } from "@synap/database";
+import {
+  db,
+  drizzleSql,
+  eq,
+  GrantRepository,
+  GrantRoleRepository,
+} from "@synap/database";
 import { apiKeys, users } from "@synap/database/schema";
 import {
   readAgentLimit,
@@ -44,6 +52,7 @@ import {
 import {
   agentCapabilitiesToDraft,
   areaLevelsOfPermissions,
+  GRANT_PRESETS,
   ceilingRaiseFor,
   describeAccessChange,
   draftToAgentCapabilities,
@@ -88,6 +97,24 @@ export type AccessChangeInput =
       readonly kind: "grants";
       readonly grants: readonly GrantInput[];
       readonly raiseComputer?: boolean;
+    }
+  | {
+      /**
+       * Give an AI a role (founder decision b, 22 Dec 2026): a built-in one
+       * (`presetId`, a `GRANT_PRESETS` id) or a saved one (`roleId`), exactly
+       * one. The server builds the grant (`roleGrant`); a client never
+       * rebuilds it.
+       */
+      readonly kind: "role";
+      readonly roleId?: string;
+      readonly presetId?: string;
+      /**
+       * Where it acts, for a role that names no space (omitted = wherever
+       * its person can). Refused for a role that names its spaces: they are
+       * kept (founder caution: "a custom role must keep its spaces").
+       */
+      readonly where?: readonly string[];
+      readonly raiseComputer?: boolean;
     };
 
 export interface AccessChangeResult {
@@ -107,6 +134,85 @@ export interface AccessChangeResult {
   } | null;
   /** The reading after the change (before it, when proposed). */
   readonly access: AccessReading;
+}
+
+/**
+ * The grant a role gives an AI, built HERE so no client rebuilds it: the
+ * role's permissions, its spaces (or `where` when it names none), its
+ * projects and records, and its lineage (`presetId` for a built-in role,
+ * `roleId` for a saved one). The role's lifetime is not applied: the grant
+ * lives as long as the AI's key does.
+ *
+ * Refused (BAD_REQUEST): no role or both; a saved role the actor may not use
+ * (another person's private one, archived); Full access, or any role that
+ * holds `*` (never given to an AI, founder decision 1 of 19 Dec 2026); a
+ * `where` for a role that names its spaces.
+ */
+export async function roleGrant(
+  change: Extract<AccessChangeInput, { kind: "role" }>,
+  actorId: string
+): Promise<GrantInput> {
+  if (!change.roleId === !change.presetId)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Name one role: a built-in one or a saved one.",
+    });
+  let role: {
+    permissions: readonly string[];
+    workspaceIds?: readonly string[] | null;
+    projectIds?: readonly string[] | null;
+    entityIds?: readonly string[] | null;
+  };
+  if (change.presetId) {
+    const preset = GRANT_PRESETS.find((p) => p.id === change.presetId);
+    if (!preset)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "There is no such built-in role.",
+      });
+    role = preset.grant;
+  } else {
+    const row = await new GrantRoleRepository(db).findUsable(
+      actorId,
+      change.roleId!
+    );
+    if (!row)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "That role is not available to you.",
+      });
+    role = row;
+  }
+  if (role.permissions.some((p) => p.trim() === "*"))
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Full access is never given to an AI. Pick another role.",
+    });
+  if (role.permissions.length === 0)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "This role gives nothing to do. Pick another role.",
+    });
+  const list = (v: readonly string[] | null | undefined) =>
+    v && v.length > 0 ? [...v] : undefined;
+  const roleSpaces = list(role.workspaceIds);
+  if (roleSpaces && change.where)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "This role works only in its spaces.",
+    });
+  const spaces = roleSpaces ?? list(change.where);
+  const projects = list(role.projectIds);
+  const objects = list(role.entityIds);
+  return {
+    permissions: [...role.permissions],
+    ...(spaces ? { workspaceIds: spaces } : {}),
+    ...(projects ? { projectIds: projects } : {}),
+    ...(objects ? { entityIds: objects } : {}),
+    ...(change.presetId
+      ? { presetId: change.presetId }
+      : { roleId: change.roleId! }),
+  };
 }
 
 /** A stored grant as the writer's input (no empty or null narrowing). */
@@ -408,6 +514,11 @@ export async function changeHolderAccess(args: {
       message:
         "Kind by kind is set on a key or an AI; set this holder by area.",
     });
+  if (change.kind === "role" && target.kind !== "agent")
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "A role is given to an AI; set this holder by area.",
+    });
 
   const before = levelsOfReading(reading);
   // Set inside `raiseFirst` (a closure: a holder, so the type stays wide).
@@ -428,6 +539,7 @@ export async function changeHolderAccess(args: {
   switch (target.kind) {
     case "key": {
       const grants = await liveGrantsOf(target.key.id);
+      if (change.kind === "role") break; // refused above: a role is an AI's
       const next =
         change.kind === "grants"
           ? [...change.grants]
@@ -448,13 +560,30 @@ export async function changeHolderAccess(args: {
 
     case "agent": {
       // THE write door of an AI's one limit (decision 5): its key grant, set
-      // whole (a preset from the access chooser, or "By kind…"). Every live
-      // key it holds gets exactly these grants (the hosted-agent clip and
-      // `raiseComputer` as for one key), its stored capabilities are left
-      // alone, and the hold the fold put on it, if any, is released: the
+      // whole (a preset from the access chooser, "By kind…", or a role).
+      // Every key it holds gets exactly these grants (the hosted-agent clip
+      // and `raiseComputer` as for one key), its stored capabilities are left
+      // alone (except a role given to an AI still held by them, below), and
+      // the hold the fold put on it, if any, is released: the
       // person has set its access, so its key grant is its limit from now on.
       // A legacy key's `*` is never read as that consent; only this write is.
-      if (change.kind === "grants") {
+      const caps = (
+        (target.agent.agentMetadata ?? {}) as { capabilities?: string[] }
+      ).capabilities;
+      // One limit per AI (decision 5): an agent whose limit is its key grant
+      // is changed by writing its keys, nothing else. Only an agent still
+      // held by its stored capabilities has that list written too, through
+      // the governance check (`areas` and `role`).
+      const heldByCapabilities = async () =>
+        (
+          await readAgentLimit(db, target.agent.id, {
+            capabilities: caps ?? undefined,
+          })
+        ).source === "capabilities";
+      const sameCaps = (next: readonly string[]) =>
+        JSON.stringify([...(caps ?? [])].sort()) ===
+        JSON.stringify([...next].sort());
+      if (change.kind === "grants" || change.kind === "role") {
         const live = target.keys.filter((k) => keyIsLive(k, now));
         if (live.length === 0)
           throw new TRPCError({
@@ -462,43 +591,69 @@ export async function changeHolderAccess(args: {
             message:
               "This AI holds no working key, so there is no access to set. Connect it first.",
           });
-        await raiseFirst(
-          areaLevelsOfPermissions(change.grants.flatMap((g) => g.permissions)),
-          target.hostId
+        const whole =
+          change.kind === "grants"
+            ? [...change.grants]
+            : [await roleGrant(change, actorId)];
+        const wanted = areaLevelsOfPermissions(
+          whole.flatMap((g) => g.permissions)
         );
+        // A role given to an AI still held by its capabilities: that list
+        // becomes the role's, through the same check as an area change, so
+        // the pod may file it as a proposal (nothing written until then).
+        const roleCaps =
+          change.kind === "role"
+            ? draftToAgentCapabilities({ permissions: whole[0]!.permissions })
+            : null;
+        const capsToWrite =
+          roleCaps && (await heldByCapabilities()) && !sameCaps(roleCaps)
+            ? roleCaps
+            : null;
+        if (capsToWrite) {
+          const proposed = await agentLimitGate(
+            actorId,
+            target.agent.id,
+            capsToWrite
+          );
+          if (proposed)
+            return {
+              status: "proposed",
+              proposalId: proposed.proposalId,
+              described: describeAccessChange(before, wanted, {
+                sameKey: true,
+              }),
+              ceilingRaised: null,
+              rewiden: null,
+              access: reading,
+            };
+        }
+        await raiseFirst(wanted, target.hostId);
+        if (capsToWrite)
+          await applyAgentCapabilities({
+            agentUserId: target.agent.id,
+            capabilities: capsToWrite,
+            actorId,
+            // Its keys are written below, with the role's grant and lineage.
+            regrantKeys: false,
+          });
         // EVERY key it holds that is not revoked, a pending or ended one
         // too: the release below stamps it judged, so a key that comes alive
         // later is never judged again and must not hold more than this.
         for (const k of target.keys.filter((k) => !k.revokedAt))
           await replaceKeyGrants({
             keyId: k.id,
-            grants: [...change.grants],
+            grants: whole,
             actorId,
             notLiveToo: true,
           });
         await releaseAgentLimitHold(db, target.agent.id);
         break;
       }
-      const caps = (
-        (target.agent.agentMetadata ?? {}) as { capabilities?: string[] }
-      ).capabilities;
-      // One limit per AI (decision 5): an agent whose limit is its key grant
-      // is changed by writing its keys below, nothing else. Only an agent
-      // still held by its stored capabilities has that list written too.
-      const heldByCapabilities =
-        (
-          await readAgentLimit(db, target.agent.id, {
-            capabilities: caps ?? undefined,
-          })
-        ).source === "capabilities";
       const draft = agentCapabilitiesToDraft(caps ?? null);
       const nextCaps = draftToAgentCapabilities({
         permissions: setAreaLevels(draft.permissions, change.levels),
       });
-      const capsChanged =
-        heldByCapabilities &&
-        JSON.stringify([...(caps ?? [])].sort()) !==
-          JSON.stringify([...nextCaps].sort());
+      const capsChanged = (await heldByCapabilities()) && !sameCaps(nextCaps);
       if (capsChanged) {
         const proposed = await agentLimitGate(
           actorId,
