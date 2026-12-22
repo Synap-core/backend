@@ -988,11 +988,16 @@ export async function loadTrackGoalFacts(
 }
 
 /**
- * WHO WORKS EACH CRITERION: the OPEN sessions with a `serves` edge to the goal
- * naming that criterion (`links.metadata.criterionKey`, written by THE
- * dependency door), under THE session read rule (`sessionReadableWhere`): a
- * session the reader may not read is left out, never named. Keyed
- * `<trackId>:<criterionKey>`, oldest first. One query for every goal.
+ * WHO WORKS EACH CRITERION: the OPEN sessions filed in the goal that carry its
+ * key in their OWN criteria, the ONE record of which criterion a session works
+ * on (`goal-run-criteria.ts`) and the same one a mark is derived from. Under
+ * THE session read rule (`sessionReadableWhere`): a session the reader may not
+ * read is left out, never named. Keyed `<trackId>:<criterionKey>`, oldest
+ * first. Two queries for any number of goals.
+ *
+ * READ ONLY, for sessions from before: a `serves` edge that names a criterion
+ * (`links.metadata.criterionKey`) still counts while its session is open. No
+ * door writes one any more (`validateServesEdge`).
  */
 async function readCriterionServers(
   db: Awaited<ReturnType<typeof getDb>>,
@@ -1002,16 +1007,32 @@ async function readCriterionServers(
 ): Promise<Map<string, GoalCriterionServer[]>> {
   const out = new Map<string, GoalCriterionServer[]>();
   if (trackIds.length === 0) return out;
-  const rows = await db
+  const named = {
+    sessionId: focusSessions.id,
+    title: focusSessions.title,
+    goal: focusSessions.goal,
+    status: focusSessions.status,
+    createdAt: focusSessions.createdAt,
+  };
+  const readable = and(
+    inArray(focusSessions.status, [...OPEN_SESSION_STATUSES]),
+    sessionReadableWhere({ userId, roster: reader.roster })
+  );
+  const carrying = db
     .select({
+      ...named,
+      trackId: focusSessions.trackId,
+      criteria: focusSessions.criteria,
+    })
+    .from(focusSessions)
+    .where(and(inArray(focusSessions.trackId, [...trackIds]), readable));
+  const linked = db
+    .select({
+      ...named,
       trackId: links.toId,
       criterionKey: drizzleSql<
         string | null
       >`${links.metadata}->>'criterionKey'`,
-      sessionId: focusSessions.id,
-      title: focusSessions.title,
-      goal: focusSessions.goal,
-      status: focusSessions.status,
     })
     .from(links)
     // `links.from_id` is text, a session id a uuid: probe the key with the
@@ -1026,15 +1047,23 @@ async function readCriterionServers(
         eq(links.fromType, "session"),
         eq(links.toType, "track"),
         inArray(links.toId, [...trackIds]),
-        inArray(focusSessions.status, [...OPEN_SESSION_STATUSES]),
-        sessionReadableWhere({ userId, roster: reader.roster })
+        readable
       )
-    )
-    .orderBy(focusSessions.createdAt);
+    );
+  const [carryingRows, linkedRows] = await Promise.all([carrying, linked]);
+  const rows = [
+    ...carryingRows.flatMap((r) =>
+      readCriteria(r.criteria).map((c) => ({ ...r, criterionKey: c.key }))
+    ),
+    ...linkedRows,
+  ].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
   for (const r of rows) {
-    if (!r.criterionKey) continue;
+    if (!r.trackId || !r.criterionKey) continue;
     const key = `${r.trackId}:${r.criterionKey}`;
     const list = out.get(key) ?? [];
+    if (list.some((s) => s.sessionId === r.sessionId)) continue;
     list.push({
       sessionId: r.sessionId,
       title: resolveSessionTitle({ title: r.title, goal: r.goal }),

@@ -495,9 +495,9 @@ export interface GoalCriterionView {
    */
   evidenceWithheld?: boolean;
   /**
-   * WHO WORKS IT: the open sessions that serve this criterion
-   * (`session --serves--> goal` with `metadata.criterionKey`), only those the
-   * reader may read, oldest first. Empty = nobody on it. Absent on a write's
+   * WHO WORKS IT: the open sessions filed in the goal that carry this
+   * criterion's key in their own criteria, only those the reader may read,
+   * oldest first. Empty = nobody on it. Absent on a write's
    * fallback view, which read no goal facts.
    */
   servedBy?: GoalCriterionServer[];
