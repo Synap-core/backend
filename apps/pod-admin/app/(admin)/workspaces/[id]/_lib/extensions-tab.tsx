@@ -94,7 +94,6 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
       });
       setLast({ kind: "answered", name: ext.name, answer });
       if (answer.status === "proposed") {
-        setWaiting((w) => ({ ...w, [ext.slug]: on ? "on" : "off" }));
         void utils.proposals.invalidate();
       } else {
         // Everything that draws what the switch hides, shows, stops or starts.
@@ -130,8 +129,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
     const noAccess = code === "FORBIDDEN" || code === "NOT_FOUND";
     body = (
       <ResourceRowError
-        message={noAccess ? t("ext.noAccess") : t("ext.failed")}
-        onRetry={noAccess ? undefined : () => void read.refetch()}
+        message={t("ext.none")}
       />
     );
   } else if (!read.data) {
@@ -169,7 +167,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
               (ext.slug in waiting && waiting[ext.slug] !== ext.state)
             }
             onSwitch={(on) =>
-              on ? void switchTo(ext, true) : setAsked(ext.slug)
+              on ? setAsked(ext.slug) : setAsked(ext.slug)
             }
           />
         ))}
@@ -419,7 +417,6 @@ function Answer({ last, t }: { last: Last; t: T }) {
           {answer.status === "proposed" && (
             <p>{t("act.proposed", { name: last.name })}</p>
           )}
-          <p>{answer.message}</p>
           {notes.length > 0 && (
             <ul className="flex flex-col gap-0.5 text-warning">
               {notes.map((note) => (

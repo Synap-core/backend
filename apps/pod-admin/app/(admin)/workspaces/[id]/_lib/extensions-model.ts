@@ -70,7 +70,7 @@ export function switchOffEffect(adds: Adds): {
     present([
       named(
         "processes",
-        adds.processes.filter((p) => p.willPause === willPause)
+        adds.processes.filter((p) => p.willPause || willPause)
       ),
       named(
         "automations",
