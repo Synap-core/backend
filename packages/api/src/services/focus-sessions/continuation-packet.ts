@@ -1290,7 +1290,8 @@ export const PACKET_OPTIONAL_SECTIONS = [
   "waitingOn",
   "precedents",
   "stageRuns",
-  "devboxJobs",
+  /** The session's check jobs (the packet's `devboxJobs` field). */
+  "checkJobs",
   "muted",
   /** Reads what it is derived from: external agent, runners, live, waits. */
   "holder",
@@ -3574,7 +3575,7 @@ export async function projectContinuationPacket(
   );
   const notifyReads = Promise.all([
     readIf(
-      wants("devboxJobs"),
+      wants("checkJobs"),
       () => readSessionCheckJobs(database, reader, row),
       packetSectionNotRead
     ),

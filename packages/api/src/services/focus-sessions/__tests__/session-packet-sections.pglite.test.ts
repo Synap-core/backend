@@ -90,9 +90,7 @@ vi.mock("../room-messages.js", async (o) =>
   spy(await o<Record<string, unknown>>(), "readSessionRoom")
 );
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { db, focusSessions, eq } from "@synap/database";
 import {
   PACKET_SECTION_NOT_READ,
@@ -109,19 +107,6 @@ import { readSessionRoom } from "../room-messages.js";
 const OWNER = "user-owner";
 const MINE = randomUUID();
 const CH = randomUUID();
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -174,9 +159,8 @@ const calls = () =>
   );
 
 beforeAll(async () => {
-  for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
-  }
+  // Every schema table, derived (the pglite-ddl ratchet: no hand-built DDL).
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(`insert into users (id, user_type) values ($1, 'human')`, [OWNER]);
   await q(
     `insert into channels (id, user_id, workspace_id, channel_type, created_at, updated_at)
