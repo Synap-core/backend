@@ -49,6 +49,7 @@
  * keeps the lens rule above (what the space runs). MCP `synap_find` and tRPC
  * `knowledge.find` pass no scope.
  */
+import { countHiddenViews, viewsShownWhere } from "../extensions/hidden.js";
 import {
   and,
   db,
@@ -139,7 +140,13 @@ export interface FoundObject {
 }
 
 /** `matches` and `error` are mutually exclusive: a failed read is `error`. */
-export type FindObjects = { matches: FoundObject[] } | { error: string };
+export type FindObjects =
+  | {
+      matches: FoundObject[];
+      /** Views that match but are not listed: their extension is off. */
+      hiddenByExtensions?: number;
+    }
+  | { error: string };
 
 /** How many candidates one catalog reads before ranking. */
 export const CANDIDATE_CAP = 25;
@@ -184,7 +191,7 @@ type Reader = (
   terms: string[],
   userId: string,
   scope?: ObjectScope
-) => Promise<Candidate[]>;
+) => Promise<Candidate[] | { candidates: Candidate[]; hidden: number }>;
 
 /** The scope on a row's space column, or no condition with no scope. */
 const inScope = (scope: ObjectScope | undefined, column: AnyPgColumn) =>
@@ -352,6 +359,12 @@ const readViews: Reader = async (terms, userId, scope) => {
     secondary: drizzleSql`ARRAY[${views.type}]::text[]`,
     tertiary: drizzleSql`${views.description}`,
   });
+  // The canonical views floor (the `view` probe's): owner or member.
+  const matching = and(
+    ownerPrivateVisibleWhere(views.workspaceId, views.userId, userId),
+    inScope(scope, views.workspaceId),
+    m.where
+  );
   const rows = await db
     .select({
       id: views.id,
@@ -361,24 +374,20 @@ const readViews: Reader = async (terms, userId, scope) => {
       workspaceId: views.workspaceId,
     })
     .from(views)
-    // The canonical views floor (the `view` probe's): owner or member.
-    .where(
-      and(
-        ownerPrivateVisibleWhere(views.workspaceId, views.userId, userId),
-        inScope(scope, views.workspaceId),
-        m.where
-      )
-    )
+    .where(and(matching, await viewsShownWhere()))
     .orderBy(desc(m.order), desc(views.updatedAt))
     .limit(CANDIDATE_CAP);
-  return rows.map((r) => ({
-    kind: "view",
-    id: r.id,
-    title: r.name,
-    why: oneLine(r.description) ?? `${r.type ?? "Saved"} view`,
-    labels: r.type ? [r.type] : [],
-    workspaceId: r.workspaceId ?? null,
-  }));
+  return {
+    hidden: await countHiddenViews(matching),
+    candidates: rows.map((r) => ({
+      kind: "view" as const,
+      id: r.id,
+      title: r.name,
+      why: oneLine(r.description) ?? `${r.type ?? "Saved"} view`,
+      labels: r.type ? [r.type] : [],
+      workspaceId: r.workspaceId ?? null,
+    })),
+  };
 };
 
 const readDocuments: Reader = async (terms, userId, scope) => {
@@ -568,14 +577,20 @@ export async function searchObjectCatalogs(
       async (catalog): Promise<[ObjectCatalog, FindObjects]> => {
         if (terms.length === 0) return [catalog, { matches: [] }];
         try {
-          const candidates = await readerFor(
-            catalog,
-            input.query,
-            input.workspaceId
-          )(terms, input.userId, input.scope);
+          const read = await readerFor(catalog, input.query, input.workspaceId)(
+            terms,
+            input.userId,
+            input.scope
+          );
+          const { candidates, hidden } = Array.isArray(read)
+            ? { candidates: read, hidden: 0 }
+            : read;
           return [
             catalog,
-            { matches: rank(input.query, candidates, terms, input.limit) },
+            {
+              matches: rank(input.query, candidates, terms, input.limit),
+              ...(hidden > 0 ? { hiddenByExtensions: hidden } : {}),
+            },
           ];
         } catch (err) {
           return [catalog, { error: errorText(err) }];

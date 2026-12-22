@@ -8,6 +8,7 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
 import { ask } from "../../../services/knowledge/ask.js";
 import {
   echoRecallWindow,
@@ -1016,6 +1017,9 @@ export const readHandlers = {
           title: untrusted(r.title, fence),
         })),
         unavailable: found.unavailable,
+        ...(found.hiddenByExtensions
+          ? { hiddenViews: hiddenViewsNote(found.hiddenByExtensions) }
+          : {}),
       });
     } catch (err) {
       const code = (err as { code?: string }).code;

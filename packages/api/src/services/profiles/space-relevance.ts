@@ -20,6 +20,8 @@
  *   withheld  a playbook shared with the space that the reader may not read: a
  *             key pinned to this space reads the playbooks homed in it, not the
  *             ones another space lent it.
+ * One more, read beside it: `hiddenByExtensions`, the kinds an extension that
+ * is switched off here hides.
  * Playbooks, records and views read on the reader's floor AND its key's grant
  * (`scopedDb`). What the grant withholds is said in `toldKinds`, so a kind is
  * never called "other" for want of a fact.
@@ -66,6 +68,7 @@ import {
   spacesWithinRequestGrant,
 } from "../../utils/grant-spaces.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
+import { hiddenByExtensions } from "../extensions/hidden.js";
 import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
 import { subjectProfileSlug } from "../playbooks/pinned-subject.js";
 import { isMadeRecordKind } from "../space-contract/made-record-kind.js";
@@ -217,12 +220,15 @@ export async function readSpaceKindFacts(
   const visible = spacesWithinRequestGrant(
     await getUserWorkspaceIds(reader.userId)
   ).includes(workspaceId);
-  const rows = visible
-    ? await readFacts([
-        ...kindDeclarationBranches(reader, workspaceId),
-        ...kindEvidenceBranches(reader, workspaceId),
+  const [rows, hidden] = visible
+    ? await Promise.all([
+        readFacts([
+          ...kindDeclarationBranches(reader, workspaceId),
+          ...kindEvidenceBranches(reader, workspaceId),
+        ]),
+        hiddenByExtensions([workspaceId]),
       ])
-    : [];
+    : [[], null];
   const values = (fact: string) =>
     new Set(rows.flatMap((r) => (r.fact === fact && r.value ? [r.value] : [])));
   return {
@@ -232,6 +238,7 @@ export async function readSpaceKindFacts(
     overlaidKindIds: values("overlaid"),
     recordKinds: values("record"),
     viewKindIds: values("view"),
+    hiddenKinds: hidden?.get(workspaceId)?.kinds ?? new Set(),
     toldKinds: visible ? toldKindsIn(workspaceId, rows) : new Set(),
   };
 }

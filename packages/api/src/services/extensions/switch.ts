@@ -35,6 +35,7 @@ import {
   inArray,
   isNull,
   isPackOff,
+  listableEntityWhere,
   or,
   playbooks,
   profiles,
@@ -60,11 +61,11 @@ import {
 } from "@synap-core/types/vocabulary";
 import type { WorkspaceSettings } from "@synap-core/types/workspaces/settings";
 import { AccessContext, scopedDb } from "../../access/index.js";
-import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import {
   resolveWorkspaceTemplate,
   type ResolvedWorkspaceTemplate,
 } from "../capabilities/resolve-workspace-template.js";
+import { spacesWithinRequestGrant } from "../../utils/grant-spaces.js";
 import { convergePlaybookActivatorsSafely } from "../playbooks/playbook-activators.js";
 import { baseOperationalDefinition } from "../template-apply/base-defaults.js";
 import {
@@ -318,7 +319,35 @@ export const EXTENSION_LEFT_ALONE =
 
 // ── What a switch-off leaves in place, and who needs it ─────────────────────
 
-/** Records the person can see in the space, of these kinds. */
+const readerDb = (userId: string) =>
+  scopedDb(AccessContext.operator({ userId }));
+
+/**
+ * Which of these rows the reader may see. A person who sees the space sees
+ * every view, playbook and automation homed in it (one floor,
+ * `userVisibleWhere`). Their KEY may see less: a grant that reads the space
+ * need not read its automations. So a row is named only through here, and
+ * counted otherwise. The switch itself acts on every row.
+ */
+async function visibleIds(
+  userId: string,
+  table: typeof views | typeof playbooks | typeof automations,
+  ids: string[]
+): Promise<ReadonlySet<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await readerDb(userId).findMany<{ id: string }>(table, {
+    where: inArray(table.id, ids),
+    columns: { id: true },
+  });
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * The space's own records of these kinds that the reader can see: homed here,
+ * or shared and filed for it (`home_workspace_id`), the rule a kind is "used"
+ * by. A shared record filed for no space is not counted: nothing says it is
+ * this one's.
+ */
 async function countRecords(
   workspaceId: string,
   userId: string,
@@ -330,11 +359,18 @@ async function countRecords(
     .from(entities)
     .where(
       and(
-        // A pod-wide kind's record may sit in no space at all.
-        or(eq(entities.workspaceId, workspaceId), isNull(entities.workspaceId)),
+        or(
+          eq(entities.workspaceId, workspaceId),
+          and(
+            isNull(entities.workspaceId),
+            eq(entities.homeWorkspaceId, workspaceId)
+          )
+        ),
         inArray(entities.profileId, kindIds),
         isNull(entities.deletedAt),
-        entityReadVisibleWhere(userId)
+        listableEntityWhere(),
+        // The person's floor and their key's grant.
+        readerDb(userId).predicate(entities)
       )
     );
   return Number(row?.n ?? 0);
@@ -353,7 +389,7 @@ async function countOpenSessions(
       and(
         inArray(focusSessions.playbookId, playbookIds),
         inArray(focusSessions.status, [...OPEN_SESSION_STATUSES]),
-        scopedDb(AccessContext.operator({ userId })).predicate(focusSessions)
+        readerDb(userId).predicate(focusSessions)
       )
     );
   return Number(row?.n ?? 0);
@@ -394,7 +430,10 @@ async function requiredBy(
         userVisibleWhere(workspaces.id, userId)
       )
     );
+  // A key bound to some spaces is told of those only.
+  const reachable = new Set(spacesWithinRequestGrant(rows.map((w) => w.id)));
   const installed = rows.flatMap((row) => {
+    if (!reachable.has(row.id)) return [];
     const { identity, packs } = extensionsOf(row);
     return [
       ...(identity ? [identity] : []),
@@ -444,6 +483,8 @@ export interface SpaceExtension {
     homeBlocks: number;
     sidebarItems: number;
     actionButtons: number;
+    /** More of them that the reader's key may not name. */
+    unseen: { views: number; processes: number; automations: number };
   } | null;
   /** What stays whatever the switch says. */
   stays: { records: number; note: string } | null;
@@ -471,6 +512,39 @@ async function homeViewOf(
     .from(views)
     .where(eq(views.workspaceId, workspaceId));
   return rows.find((v) => bag(v.metadata).homeScope === "workspace") ?? null;
+}
+
+/** The rows the reader may name, and how many more there are. */
+async function named<
+  V extends { id: string },
+  P extends { id: string },
+  A extends P,
+>(
+  userId: string,
+  r: {
+    views: V[];
+    playbooks: P[];
+    automations: A[];
+    item: (row: V) => ExtensionItem;
+    process: (row: P) => ExtensionItem & { willPause: boolean };
+  }
+) {
+  const ids = (rows: Array<{ id: string }>) => rows.map((row) => row.id);
+  const [v, p, a] = await Promise.all([
+    visibleIds(userId, views, ids(r.views)),
+    visibleIds(userId, playbooks, ids(r.playbooks)),
+    visibleIds(userId, automations, ids(r.automations)),
+  ]);
+  return {
+    views: r.views.filter((row) => v.has(row.id)).map(r.item),
+    processes: r.playbooks.filter((row) => p.has(row.id)).map(r.process),
+    automations: r.automations.filter((row) => a.has(row.id)).map(r.process),
+    unseen: {
+      views: r.views.length - v.size,
+      processes: r.playbooks.length - p.size,
+      automations: r.automations.length - a.size,
+    },
+  };
 }
 
 export async function readSpaceExtensions(
@@ -528,15 +602,13 @@ export async function readSpaceExtensions(
             slug,
             name: rows.kinds.find((k) => k.slug === slug)?.name ?? slug,
           })),
-          views: rows.views.map(({ id, name }) => ({ id, name })),
-          processes: rows.playbooks.map(({ id, name }) => ({
-            id,
-            name,
-            willPause: false,
+          ...(await named(userId, {
+            views: rows.views,
+            playbooks: rows.playbooks,
+            automations: rows.automations.filter((a) => !triggers.has(a.id)),
+            item: ({ id, name }) => ({ id, name }),
+            process: ({ id, name }) => ({ id, name, willPause: false }),
           })),
-          automations: rows.automations
-            .filter((a) => !triggers.has(a.id))
-            .map(({ id, name }) => ({ id, name, willPause: false })),
           homeBlocks: removed.homeBlocks.length,
           sidebarItems: removed.sidebarItems.length,
           actionButtons: removed.actionButtons.length,
@@ -571,15 +643,14 @@ export async function readSpaceExtensions(
       offAt: null,
       adds: {
         types: c.kinds.map(({ slug, name }) => ({ slug, name })),
-        views: c.views.map(item),
-        processes: c.playbooks.map((p) => ({
-          ...item(p),
-          willPause: p.status === "active",
+        ...(await named(userId, {
+          views: c.views,
+          playbooks: c.playbooks,
+          // A playbook's own triggers are part of that process.
+          automations: c.automations.filter((a) => !a.ofPlaybook),
+          item,
+          process: (p) => ({ ...item(p), willPause: p.status === "active" }),
         })),
-        // A playbook's own triggers are part of that process.
-        automations: c.automations
-          .filter((a) => !a.ofPlaybook)
-          .map((a) => ({ ...item(a), willPause: a.status === "active" })),
         homeBlocks: list(bag(home?.config).blocks).filter(c.owns.homeBlock)
           .length,
         sidebarItems: list(settings.layout?.sidebarItems).filter(
@@ -645,7 +716,13 @@ async function rowsOf(
           status: playbooks.status,
         })
         .from(playbooks)
-        .where(inArray(playbooks.id, paused.playbooks))
+        .where(
+          and(
+            // One moved to another space since is that space's now.
+            eq(playbooks.workspaceId, workspaceId),
+            inArray(playbooks.id, paused.playbooks)
+          )
+        )
     : [];
   const automationRows = paused.automations.length
     ? await database
@@ -657,7 +734,12 @@ async function rowsOf(
           triggerConfig: automations.triggerConfig,
         })
         .from(automations)
-        .where(inArray(automations.id, paused.automations))
+        .where(
+          and(
+            eq(automations.workspaceId, workspaceId),
+            inArray(automations.id, paused.automations)
+          )
+        )
     : [];
   return {
     kinds,
@@ -945,6 +1027,10 @@ export async function applyExtensionSwitch(
   for (const playbookId of done.resumedPlaybooks)
     await convergePlaybookActivatorsSafely({ playbookId, userId });
 
+  const skipped = [
+    ...done.skipped,
+    ...(await leftAsTheyAre(userId, done.changed)),
+  ];
   return {
     status: "updated",
     message: extensionReceipt({
@@ -953,10 +1039,39 @@ export async function applyExtensionSwitch(
       on,
       touched: done.touched,
       ...stays,
-      skipped: done.skipped,
+      skipped,
     }),
-    skipped: done.skipped,
+    skipped,
   };
+}
+
+/** What was changed while it was off, by name where the reader may see it. */
+async function leftAsTheyAre(
+  userId: string,
+  changed: Change["changed"]
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const [rows, table, noun] of [
+    [changed.playbooks, playbooks, "playbook"],
+    [changed.automations, automations, "automation"],
+  ] as const) {
+    const seen = await visibleIds(
+      userId,
+      table,
+      rows.map((row) => row.id)
+    );
+    for (const row of rows)
+      if (seen.has(row.id))
+        out.push(
+          `"${row.name}" was changed while it was off, so it was left as it is`
+        );
+    const unseen = rows.length - seen.size;
+    if (unseen > 0)
+      out.push(
+        `${countedKind(unseen, noun)} changed while it was off, left alone`
+      );
+  }
+  return out;
 }
 
 interface Change {
@@ -964,6 +1079,8 @@ interface Change {
   packs: TemplatePackEntry[];
   touched: Touched;
   skipped: string[];
+  /** Not paused any more, so left alone: named only to who may see them. */
+  changed: Record<"playbooks" | "automations", { id: string; name: string }[]>;
   resumedPlaybooks: string[];
 }
 type EditLists = (
@@ -1054,6 +1171,7 @@ async function switchOff(
       automations: pausedAutomations.filter((a) => !triggers.has(a.id)).length,
     },
     skipped: [],
+    changed: { playbooks: [], automations: [] },
     resumedPlaybooks: [],
   };
 }
@@ -1165,10 +1283,10 @@ async function switchOn(
   // ── Kinds and views: nothing to write, the record going is what shows them
   const kindSlugs = new Set(live.kinds.map((k) => k.slug));
   const gone = (n: number, one: string, many: string) => {
-    if (n > 0) skipped.push(`${counted(n, one, many)} deleted since`);
+    if (n > 0) skipped.push(`${counted(n, one, many)} deleted or moved since`);
   };
   const goneKind = (n: number, kind: string) => {
-    if (n > 0) skipped.push(`${countedKind(n, kind)} deleted since`);
+    if (n > 0) skipped.push(`${countedKind(n, kind)} deleted or moved since`);
   };
   gone(
     want.hidden.kinds.filter((s) => !kindSlugs.has(s)).length,
@@ -1217,13 +1335,12 @@ async function switchOn(
     });
     if (moved.length > 0) resumedAutomations.push(a.id);
   }
-  for (const r of [
-    ...live.playbooks.filter((p) => !resumedPlaybooks.has(p.id)),
-    ...live.automations.filter((a) => !resumedAutomations.includes(a.id)),
-  ])
-    skipped.push(
-      `"${r.name}" was changed while it was off, so it was left as it is`
-    );
+  const changed = {
+    playbooks: live.playbooks.filter((p) => !resumedPlaybooks.has(p.id)),
+    automations: live.automations.filter(
+      (a) => !resumedAutomations.includes(a.id)
+    ),
+  };
 
   // ── The space's lists ────────────────────────────────────────────────────
   const values = (removed: unknown[]) =>
@@ -1305,6 +1422,7 @@ async function switchOn(
         .length,
     },
     skipped,
+    changed,
     resumedPlaybooks: [...resumedPlaybooks],
   };
 }
