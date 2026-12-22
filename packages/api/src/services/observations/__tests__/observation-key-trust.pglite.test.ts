@@ -22,6 +22,9 @@
  *  (h) an UNTIMED merge post cannot pre-claim the real timed merge;
  *  (i) a second principal of another person, or of a displaced holder, is a
  *      duplicate for that person, never a second event.
+ *  (j) a key older than 0555 names no principal: its EVENT says whose fact it
+ *      is, so the owner's copy is recorded and their pause, set after the
+ *      merge, resumes through its Wait.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -113,7 +116,7 @@ vi.mock("../../dev-loop/pr-session-resolver.js", () => ({
 }));
 
 import { dispatchDueOwedEvents } from "@synap/events";
-import { createWait, runWithGrant } from "@synap/database";
+import { createWait, runWithGrant, setSessionStatus } from "@synap/database";
 import { registerHoldResumeReactor } from "@synap/jobs/workers/hold-resume.js";
 import {
   WAITS_QUEUE,
@@ -756,5 +759,84 @@ describe("(i) a second principal of another person, or of a displaced holder", (
     const again = await keyed(merged(942), { occurredAt: AT });
     expect(again).toEqual({ id: p1.id, duplicate: true });
     expect(await eventsOfKey(942)).toHaveLength(2);
+  });
+});
+
+describe("(j) a key older than 0555, whose row names no principal", () => {
+  /** What a pre-0555 key row is: number-only, no principal, `legacy_key`. */
+  const makeLegacy = (n: number) =>
+    q(
+      `update observation_keys set key = $2, legacy_key = true, principal_user_id = null, principal_agent_user_id = null where key = $1`,
+      [timed(n), KEY(n)]
+    );
+  const drain = async () => {
+    const outcomes: unknown[] = [];
+    for (let i = 0; i < 20; i++) {
+      const next = h.sent.findIndex((s) => s.name === WAITS_QUEUE);
+      if (next < 0) break;
+      const [job] = h.sent.splice(next, 1);
+      outcomes.push(await handleWaits(job!.data as WaitsJobData));
+    }
+    return outcomes;
+  };
+
+  it("another account recorded the merge first: the owner's pause, set after it, resumes once their own copy is posted, and only once", async () => {
+    await keyed(merged(960), { occurredAt: AT });
+    await makeLegacy(960);
+
+    // The owner pauses AFTER the merge: the hold reads only their facts.
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status, expected_outputs, agent_ids, metadata, created_at, updated_at, started_at)
+       values ($1, $2, 'g', 'active', '[]'::jsonb, '{}', '{}'::jsonb, now(), now(), now())`,
+      [id, OTHER]
+    );
+    await setSessionStatus(h.db as never, {
+      sessionId: id,
+      from: "active",
+      to: "paused",
+      actor: { kind: "system" },
+      hold: { on: "external", until: { moves: `pr:${REPO}#960` } },
+    });
+    const status = async () =>
+      (
+        await q<{ status: string }>(
+          `select status from focus_sessions where id = $1`,
+          [id]
+        )
+      )[0]!.status;
+    const [wait] = await q<{ id: string }>(
+      `select id from waits where subject_id = $1 and then->>'kind' = 'resume'`,
+      [id]
+    );
+    const sweep = () =>
+      handleWaits({ waitId: wait!.id, eventId: null, why: "sweep" });
+    h.sent.length = 0;
+    expect(await sweep()).toBe("waiting");
+    expect(await status()).toBe("paused");
+
+    const copy = await keyed(merged(960), { userId: OTHER, occurredAt: AT });
+    expect(copy.duplicate).toBeUndefined();
+    expect(await drain()).toContain("fired");
+    expect(await status()).toBe("active");
+    expect((await eventsOfKey(960)).map((r) => r.user_id).sort()).toEqual(
+      [USER, OTHER].sort()
+    );
+
+    // Posted again: a duplicate of their own copy, never a third event.
+    expect(await keyed(merged(960), { userId: OTHER, occurredAt: AT })).toEqual(
+      { id: copy.id, duplicate: true }
+    );
+    expect(await eventsOfKey(960)).toHaveLength(2);
+  });
+
+  it("the person who recorded it posts it again: still a duplicate", async () => {
+    const first = await keyed(merged(961), { occurredAt: AT });
+    await makeLegacy(961);
+    expect(await keyed(merged(961), { occurredAt: AT })).toEqual({
+      id: first.id,
+      duplicate: true,
+    });
+    expect(await eventsOfKey(961)).toHaveLength(1);
   });
 });
