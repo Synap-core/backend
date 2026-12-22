@@ -130,8 +130,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
     const noAccess = code === "FORBIDDEN" || code === "NOT_FOUND";
     body = (
       <ResourceRowError
-        message={noAccess ? t("ext.noAccess") : t("ext.failed")}
-        onRetry={noAccess ? undefined : () => void read.refetch()}
+        message={t("ext.none")}
       />
     );
   } else if (!read.data) {
