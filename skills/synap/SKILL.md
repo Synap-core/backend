@@ -573,7 +573,7 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 - Grading yourself. "85% complete" against no criteria and no declared outputs is an opinion, not a status — propose criteria (§0.4) and expected outputs (§2) so the person can check the claim.
 - Onboard or fill an empty workspace "because it is empty."
 - Invent a workspace that fails the four-test.
-- Nested or twin projects, or a workspace, to represent a **goal or method** of an existing project. A lasting goal is a goal (`synap_start_track`); a repeatable method is a playbook a session or worker follows; one bounded piece of work is a session (`trackId`).
+- A twin project, a sub-project or a workspace to represent a **goal or method** of an existing project. What can be finished is a goal (`synap_start_track`); only what keeps receiving new goals is a sub-project (`parentProjectId`); a repeatable method is a playbook a session or worker follows; one bounded piece of work is a session (`trackId`).
 - Invent CLI flags or tools this door does not list.
 - A second entity for a hat (`kind_mismatch` → **widen** the role’s `applicableKinds`, then `attach_facet`).
 - Company/person-only facets. If the hat belongs on `item` (or any kind), the role’s `applicableKinds` must include that kind.
@@ -949,7 +949,8 @@ What each word means (workspace, project, goal, step, work): `concepts` — the 
 
 - A **project spans workspaces** and a **workspace spans projects**.
 - **Membership is per-entity, filed on write.** An entity belongs to a project because it was written **under that project lens** (`belongs_to_project`) — that is the data ACL/filing edge. Separately, provisioning with a `projectId` also stamps **`project --uses--> workspace`**: an INDEX of domains the engagement runs through. That index is **not** an ACL and does **not** replace entity filing — set the project lens before writing work so entities compose into the project from any workspace.
-- A lasting goal inside a project is a **goal** (a _track_ in every tool and field name — say "goal" to the person), never a child project or a workspace; a bounded piece of work is a **session** (`trackId` when it belongs to a goal). There are no nested projects.
+- A lasting goal inside a project is a **goal** (a _track_ in every tool and field name — say "goal" to the person), never a workspace; a bounded piece of work is a **session** (`trackId` when it belongs to a goal).
+- **Goal or sub-project?** If it can be finished, it is a goal. If it keeps receiving new goals, it is a **sub-project**: a project with a parent (`parentProjectId` on `create_project` / `update_project`; at most 4 levels; the link gives nobody access). Give it a full name ("Synap: landing page"). A workspace never stands for a project.
 
 - **The connection is pod-wide by design.** Your MCP/CLI link is _not_ welded to a workspace — reads default pod-wide, writes default to a sensible workspace. Pass a lens to narrow a single call; the lens is a focus, not a fence.
 - **These are per-Claude-session.** Two concurrent Claude sessions can sit on different projects/workspaces/sessions without colliding. `synap use` here rebinds **this** session only.
@@ -3134,7 +3135,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
 | `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; its `until` was bound to no Wait       |
-| `work.open_without_wait` | open requests that should have a Wait and have none (`neutral`) | context; a number to drive down |
+| `work.open_without_wait`       | open requests that should have a Wait and have none (`neutral`)                      | context; a number to drive down                                            |
 | `work.asks_per_day`            | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |

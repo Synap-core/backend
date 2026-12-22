@@ -47,7 +47,8 @@ Marketing…) for the user to accept or decline.
 A **project** is an optional cross-cutting lens / commitment with gravity —
 reuse one if it exists; create only when the user wants a real initiative and
 gravity rules allow. Never invent a company project on a team pod (the pod IS
-the company). Never invent nested projects.
+the company). A project may sit inside another (a sub-project); the test is in
+"Goals and sub-projects" below.
 
 The CLI equivalent is `synap launch` (bare — guided one-per-company setup,
 defaults to pod-wide; `synap launch --list` shows what is launchable). As the
@@ -182,9 +183,9 @@ Humans creating via UI/CLI as themselves skip the evidence floor.
 For each domain slug, apply the template's `PackageDefinition`. If you have a
 `projectId`, include it. **After `packages/apply` with `projectId`, the pod
 stamps `project --uses--> workspace` as an INDEX** of domains this engagement
-runs through — not an ACL, and not a nested project. Seed entities still file
-via `belongs_to_project`. **Do not invent a child/nested project** for "the
-Marketing half" — that index edge is enough; a lasting goal is a goal (a track), a unit of
+runs through — not an ACL, and not a sub-project. Seed entities still file
+via `belongs_to_project`. **Do not make a sub-project** for "the
+Marketing half" of the same project — that index edge is enough; a lasting goal is a goal (a track), a unit of
 work is a session (below).
 
 Templates come from `@synap-core/workspace-templates` (shared by CLI, CP
@@ -267,9 +268,17 @@ skill for the exact sequence.)
 the **<project>** project when one exists, otherwise pod-wide. Then: "I've
 onboarded CRM (pipeline + 4 accounts). Want to onboard the others now, or later?"
 
-## Goals (tracks); "sub-project", blockers → sessions (never nested projects)
+## Goals and sub-projects; blockers → sessions
 
-There are **no nested projects**, and a workspace never stands for a goal or a method.
+**The test: if it can be finished, it is a goal. If it keeps receiving new
+goals, it is a sub-project.** A workspace never stands for a project, a goal or
+a method.
+
+- **A sub-project** is a project with a parent: `synap_create_project` with
+  `parentProjectId` (or `synap_update_project`; null clears it). It has its own
+  goals and spaces, and the same gravity rule as any project. At most 4 levels.
+  The link gives nobody access. Give it a full name ("Synap: landing page"): a
+  project's name is unique among yours.
 
 - **A lasting goal the project pursues** ("grow the newsletter", "the
   build") is a **goal** (a _track_ in tool names; say "goal" to the person): `synap_list_tracks` → none? `synap_start_track`
@@ -277,7 +286,7 @@ There are **no nested projects**, and a workspace never stands for a goal or a m
   with `trackId`. A repeatable way to do that work is a playbook a session or
   worker follows (`work-model`). Installing a pack does not start its goals —
   start each one.
-- **"Sub-project", "blocked on X", one bounded piece of work** is a
+- **"Blocked on X", one bounded piece of work** is a
   **session**: `synap_start_session` with `projectId` and a clear `goal`, plus
   `trackId` when it belongs to a goal. Decompose with `parentSessionId` and/or
   `blockedBySessionIds` (edges `spawned_from` / `blocked_by`).
@@ -321,8 +330,8 @@ lens; give them that one, linked and onboarded.
   or when the user doesn't want one. Agents never blind-POST `/projects`
   without `evidenceEntityIds` (5 by default). Never invent a company project on a team
   pod. When a project _is_ in play, apply with `projectId` so the uses-index
-  stamps; do not invent nested projects.
-- **Sub-work = sessions.** Phases/blockers/sub-projects → `synap_start_session`.
+  stamps; make a sub-project only when it passes the test above.
+- **Sub-work = sessions.** Phases/blockers → `synap_start_session`.
 - **Idempotent.** `packages/apply` / `market.install` is safe to re-run (keyed
   by template slug).
 
