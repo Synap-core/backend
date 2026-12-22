@@ -69,14 +69,16 @@ vi.mock("@synap/api", () => ({
     return h.jwtOk ? { iss: "https://api.synap.live", ...h.claims } : null;
   }),
 }));
-vi.mock("@synap/database", () => ({
-  getDb: async () => ({}),
-  readControlPlaneLink: async () => h.link,
-  readControlPlaneEntitlement: async () => null,
-  readControlPlaneEntitlementSync: async () => null,
-  eq: vi.fn(),
-  TrustedIssuerService: vi.fn(),
-}));
+vi.mock("@synap/database", async (importOriginal) => {
+  const { databaseMock } = await import("@synap/database/testing");
+  return databaseMock(importOriginal, {
+    getDb: async () => ({}),
+    readControlPlaneLink: async () => h.link,
+    readControlPlaneEntitlement: async () => null,
+    readControlPlaneEntitlementSync: async () => null,
+    TrustedIssuerService: vi.fn(),
+  });
+});
 vi.mock("@synap/database/api-key-revocation", () => ({
   revokeApiKeys: vi.fn(),
 }));
