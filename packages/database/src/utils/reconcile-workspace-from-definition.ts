@@ -1248,7 +1248,6 @@ export async function reconcileWorkspaceFromDefinition(
             ? scopeProfileIds
             : undefined,
           config: mergedConfig,
-          metadata: installedBy,
           workspaceId,
           userId,
         },
@@ -1764,7 +1763,6 @@ export async function reconcileWorkspaceFromDefinition(
             metadata: {
               createdVia: "template",
               seedVersion: defHash,
-              ...installedBy,
             },
           },
           requested: auto.status,

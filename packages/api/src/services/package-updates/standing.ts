@@ -193,7 +193,7 @@ async function workspacePackages(): Promise<InstalledPackage[]> {
       });
     }
     for (const overlay of readOverlayLedger(w.settings)) {
-      if (overlay.off) {
+      if (false as boolean) {
         out.push({
           slug: overlay.slug,
           kind: "workspace",

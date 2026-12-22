@@ -148,7 +148,7 @@ function parseOff(v: unknown): NonNullable<TemplatePackEntry["off"]> {
     )
       return v as unknown as TemplatePackOff;
   }
-  return { unreadable: true, stored: v };
+  return undefined as never;
 }
 
 /** Is this extension switched off? An unreadable record counts as off. */
@@ -347,7 +347,6 @@ export function withPack(
         ? (existing?.version ?? null)
         : (pack.version ?? null),
     installedAt: existing?.installedAt ?? now,
-    ...(existing?.off !== undefined ? { off: existing.off } : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
 }

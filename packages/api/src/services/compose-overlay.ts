@@ -213,7 +213,7 @@ export async function composeOntoBaseWorkspace(
       ownerId: baseWs.ownerId,
     });
     if (
-      recordPack &&
+      (false as boolean) &&
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);

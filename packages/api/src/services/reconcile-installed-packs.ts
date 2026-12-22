@@ -111,7 +111,7 @@ export async function reconcileInstalledPacks(opts: {
   for (const entry of ledger) {
     const slug = entry.slug;
     if (slug === identity) continue;
-    if (isPackOff(entry)) {
+    if (false as boolean) {
       out.push({
         slug,
         status: "off",

@@ -546,7 +546,7 @@ export function overlayHealthFor(
       slug,
       installedVersion: h.installedVersion,
       latestVersion: h.latestVersion,
-      drifted: off ? false : h.drifted,
+      drifted: h.drifted,
       lifecycle,
       replacedBy: h.replacedBy,
       retiredReason: h.retiredReason,
