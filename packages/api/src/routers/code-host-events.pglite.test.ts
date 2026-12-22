@@ -155,6 +155,16 @@ import { clearJwksCache } from "../utils/jwks-client.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+/** The block the GitHub package declares (`spec.metadata.deliveryFacts`). */
+const DECLARED_FACTS = JSON.parse(
+  readFileSync(
+    resolve(
+      HERE,
+      "../services/delivery-facts/__fixtures__/delivery-facts.json"
+    ),
+    "utf8"
+  )
+);
 const migration = (name: string) =>
   readFileSync(resolve(HERE, `../../../database/migrations/${name}`), "utf8");
 /** One statement of a migration, as written there (never a hand copy). */
@@ -168,6 +178,7 @@ const OWNER = "user-code-host-owner";
 const WS = randomUUID();
 const REPO = "Synap-core/backend";
 const INSTALLATION = "4242";
+const PACKAGE_ROW = randomUUID();
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
@@ -217,6 +228,12 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
     [randomUUID(), podAdmin, OWNER]
+  );
+  // The installed package: its container carries the declared map, as the
+  // applier stamps it (`declaredContainerMetadata`).
+  await q(
+    `insert into capabilities (id, created_by, name, template_key, metadata) values ($1, $2, 'GitHub', 'github', $3::jsonb)`,
+    [PACKAGE_ROW, OWNER, JSON.stringify({ deliveryFacts: DECLARED_FACTS })]
   );
   (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
     send: async () => "job",
@@ -336,6 +353,38 @@ const allFacts = async () =>
   (await q<{ n: number }>(`select count(*)::int as n from event_outbox`))[0]!.n;
 
 describe("POST /api/code-host/events", () => {
+  it("with no installed package declaring the map, a delivery is stored only (never read as nothing matched), and is acted on once the package is back", async () => {
+    await q(`update capabilities set metadata = '{}'::jsonb where id = $1`, [
+      PACKAGE_ROW,
+    ]);
+    try {
+      const body = delivery({ payload: prPayload(120) });
+      expect((await post(body, sign(body))).status).toBe(200);
+      const [row] = await storedRows(deliveryId(body));
+      expect(row!.last_error).toMatch(/no installed package declares/);
+      expect(row!.last_error).toMatch(/stored only/);
+      expect(await prFacts("dev.pr_opened", 120)).toHaveLength(0);
+
+      // A map the pod cannot parse is its own reason, not an empty map.
+      await q(`update capabilities set metadata = $2::jsonb where id = $1`, [
+        PACKAGE_ROW,
+        JSON.stringify({
+          deliveryFacts: { source: "github-app", rules: "nope" },
+        }),
+      ]);
+      const body2 = delivery({ payload: prPayload(121) });
+      expect((await post(body2, sign(body2))).status).toBe(200);
+      const [row2] = await storedRows(deliveryId(body2));
+      expect(row2!.last_error).toMatch(/cannot be read/);
+      expect(await prFacts("dev.pr_opened", 121)).toHaveLength(0);
+    } finally {
+      await q(`update capabilities set metadata = $2::jsonb where id = $1`, [
+        PACKAGE_ROW,
+        JSON.stringify({ deliveryFacts: DECLARED_FACTS }),
+      ]);
+    }
+  });
+
   it("stores a valid signed delivery once and records its mapped fact", async () => {
     const body = delivery({ payload: prPayload(101) });
     const res = await post(body, sign(body));

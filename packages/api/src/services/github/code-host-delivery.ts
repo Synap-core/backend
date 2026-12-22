@@ -6,11 +6,11 @@
  * row by the inbound dispatcher (`dispatchInboundDelivery`: the door's inline
  * attempt, then the sweeper's retries).
  *
- * The act: map the delivery through THE table (`code-host-event-map.ts`) and
- * record the fact through the ONE observation writer (`recordObservation`),
- * after the same checks the automation step's door runs
- * (`recordObservationFromAutomation`: `ObservationSchema`, then the dev-loop
- * contract). The fact key dedupes it against the same fact from the org
+ * The act: map the delivery through the map the installed package DECLARES
+ * (`readDeclaredDeliveryFacts`, read by the generic evaluator; the pod holds
+ * no table) and record the fact through the ONE observation writer
+ * (`recordObservation`), after the same checks the automation step's door runs
+ * (`checkObservationDoor`). With no declared map the delivery is stored only. The fact key dedupes it against the same fact from the org
  * webhook's automation, the backend workflow, or this door again.
  *
  * Trust `asserted`, as the `github-pr-events` automation of a person records
@@ -24,16 +24,16 @@
 
 import { z } from "zod";
 
-import { checkDevLoopPayload } from "@synap-core/types";
 import {
   CODE_HOST_EVENTS_SOURCE,
   registerInboundSourceHandler,
   type StoredInboundDelivery,
 } from "@synap/events";
 
-import { ObservationSchema } from "../../routers/hub-protocol/observations.js";
+import { mapDeliveryToFact } from "../delivery-facts/evaluate-delivery-facts.js";
+import { readDeclaredDeliveryFacts } from "../delivery-facts/read-declared-delivery-facts.js";
 import { recordObservation } from "../observations/record-observation.js";
-import { mapCodeHostEvent } from "./code-host-event-map.js";
+import { checkObservationDoor } from "../observations/record-observation-from-automation.js";
 
 /** The body the Control Plane posts (and the row stores), its contract. */
 export const CodeHostDeliveryBodySchema = z.object({
@@ -51,27 +51,26 @@ export async function actOnCodeHostDelivery(
   const body = CodeHostDeliveryBodySchema.safeParse(row.payload);
   if (!body.success) return "the stored delivery is not the code-host contract";
   const { event, action, payload } = body.data;
-  const mapped = mapCodeHostEvent(event, action, payload);
+  const declared = await readDeclaredDeliveryFacts(CODE_HOST_EVENTS_SOURCE);
+  // No declared map is NOT "nothing matched": the delivery stays in
+  // `inbound_deliveries`, to be replayed once the package that owns the source
+  // is installed (or repaired).
+  if (declared.status !== "declared") {
+    return `${declared.message}: stored only`;
+  }
+  const mapped = mapDeliveryToFact(declared.map, event, action, payload);
   if (!mapped) {
     return `${event}${action ? ` ${action}` : ""} maps to no fact: stored only`;
   }
-  const parsed = ObservationSchema.safeParse({
+  const checked = checkObservationDoor({
     type: mapped.type,
     subjectId: mapped.subjectRef,
     subjectType: mapped.subjectType,
     data: mapped.data,
     occurredAt: mapped.occurredAt,
   });
-  if (!parsed.success) {
-    return `${mapped.type} refused: ${parsed.error.issues
-      .map((i) => `${i.path.join(".") || "observation"}: ${i.message}`)
-      .join("; ")}`;
-  }
-  const obs = parsed.data;
-  const contract = checkDevLoopPayload(obs.type, obs.data);
-  if (contract.contract && !contract.ok) {
-    return `${obs.type} refused: ${contract.error}`;
-  }
+  if (!checked.ok) return `${mapped.type} refused: ${checked.reason}`;
+  const obs = checked.obs;
   await recordObservation({
     type: obs.type,
     subjectRef: obs.subjectId,

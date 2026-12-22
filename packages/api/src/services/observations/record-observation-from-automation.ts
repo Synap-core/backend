@@ -20,15 +20,27 @@
  * person's own leaves it unset.
  */
 
+import { z } from "zod";
 import { checkDevLoopPayload } from "@synap-core/types";
 import type { AutomationObservation } from "@synap/jobs/utils/observation-door.js";
 
 import { ObservationSchema } from "../../routers/hub-protocol/observations.js";
 import { recordObservation } from "./record-observation.js";
 
-export async function recordObservationFromAutomation(
-  input: AutomationObservation
-): Promise<{ id: string; duplicate?: true }> {
+/**
+ * The observation door's own checks, shared by every door that records a fact
+ * it was told of (the automation step here, the delivery door): the schema,
+ * then the contract of a type the pod acts on. The reason, never a throw.
+ */
+export function checkObservationDoor(input: {
+  type: string;
+  subjectId: string;
+  subjectType: string;
+  data: unknown;
+  occurredAt?: unknown;
+}):
+  | { ok: true; obs: z.infer<typeof ObservationSchema> }
+  | { ok: false; reason: string } {
   const parsed = ObservationSchema.safeParse({
     type: input.type,
     subjectId: input.subjectId,
@@ -37,17 +49,29 @@ export async function recordObservationFromAutomation(
     occurredAt: input.occurredAt,
   });
   if (!parsed.success) {
-    throw new Error(
-      `record_observation refused: ${parsed.error.issues
+    return {
+      ok: false,
+      reason: parsed.error.issues
         .map((i) => `${i.path.join(".") || "observation"}: ${i.message}`)
-        .join("; ")}`
-    );
+        .join("; "),
+    };
   }
   const obs = parsed.data;
   const contract = checkDevLoopPayload(obs.type, obs.data);
   if (contract.contract && !contract.ok) {
-    throw new Error(`record_observation refused: ${contract.error}`);
+    return { ok: false, reason: contract.error };
   }
+  return { ok: true, obs };
+}
+
+export async function recordObservationFromAutomation(
+  input: AutomationObservation
+): Promise<{ id: string; duplicate?: true }> {
+  const checked = checkObservationDoor(input);
+  if (!checked.ok) {
+    throw new Error(`record_observation refused: ${checked.reason}`);
+  }
+  const obs = checked.obs;
   const actorAgentUserId = input.automationContext.actorAgentUserId ?? null;
   return recordObservation({
     type: obs.type,
