@@ -1013,6 +1013,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.actionRunMode.auto": "Agit sans demander",
   "vocabulary.actionRunMode.ask": "Demande d’abord",
   "vocabulary.actionRunMode.never": "Jamais",
+  "vocabulary.matrixMark.mixed": "Mixte",
   "vocabulary.memberRole.owner": "Propriétaire",
   "vocabulary.memberRole.admin": "Admin",
   "vocabulary.memberRole.editor": "Éditeur",

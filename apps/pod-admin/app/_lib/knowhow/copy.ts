@@ -3,7 +3,7 @@
  * skill's and a rule's page add, and the New picker), as catalogs
  * (`@synap-core/types/i18n`): English is the source and the type. The Rules
  * list keeps its own catalog (`rules/_lib/copy.ts`). One word per idea
- * (founder, 10 Dec 2026): "Everywhere", "Always" / "When it fits", "On" /
+ * (founder, 10 Dec 2026): "Everywhere", "Every turn" / "When it fits", "On" /
  * "Off". DRAFT French ("vous"), awaiting the founder's review.
  */
 import {
@@ -23,6 +23,8 @@ export const en = {
   "new.skill.hint": "Know-how loaded when the work calls for it.",
   "new.rule": "Rule",
   "new.rule.hint": "Always or never, every time.",
+  "new.personality": "Personality",
+  "new.personality.hint": "A way of working any agent can take on.",
   "section.skills": "Skills",
   "section.rules": "Rules",
   "section.personalities": "Personalities",
@@ -41,8 +43,7 @@ export const en = {
     "Only the first {count} skills were read, so some may be missing.",
   "skills.list": "Every skill",
   "skills.offOne": "is off.",
-  "skills.offMany":
-    "{name} and {n, plural, one {# other skill} other {# other skills}} are off.",
+  "skills.offMany": "{n} skills are off.",
   "skills.offWhy":
     "No agent gets a skill that is off until its space’s owner or a pod admin turns it on.",
   readAndTurnOn: "Read and turn on",
@@ -61,10 +62,15 @@ export const en = {
   "where.everywhere": "Everywhere",
   "where.onlyYou": "Only me",
   "where.space": "A space",
-  "reach.always": "Always",
+  "reach.always": "Every turn",
   "reach.fits": "When it fits",
+  "reach.always.line": "In front of the agent every time. It takes room.",
+  "reach.fits.line": "Loaded when the work calls for it.",
+  "reach.tooLong.line": "Too long to send every time.",
+  "reach.bySpace": "Its space sends it every turn.",
   "mark.off": "Off",
   "mark.draft": "Draft",
+  "mark.ended": "Ended",
   "mark.must": "Must",
   "mark.notPushed": "Not sent to this agent",
   "mark.tooLong": "Too long to send",
@@ -72,11 +78,12 @@ export const en = {
   "fact.strength": "Strength",
   "strength.guidance": "Guidance",
   "strength.must": "Must",
-  "strength.failed": "The pod didn’t change its strength.",
-  "strength.proposed": "Filed for approval.",
+  "strength.guidance.line": "Followed unless there is a good reason not to.",
+  "strength.must.line":
+    "Never to be broken. Still only words: the pod does not stop it.",
   "rule.mustWhy":
     "A Must is still only read by the agent: the pod does not stop it.",
-  "rule.turnIntoException": "Turn into an exception",
+  "rule.enforce": "Have the pod enforce it",
   "reaches.title": "Reaches now",
   "reaches.count": "{n, plural, one {# agent} other {# agents}}",
   "reaches.none": "No agent gets it now.",
@@ -85,11 +92,17 @@ export const en = {
   "reaches.capped": "More agents than shown here.",
   "reaches.unread":
     "{n, plural, one {# agent couldn’t be read} other {# agents couldn’t be read}}",
-  "reaches.always": "Always",
+  "reaches.always": "Every turn",
   "reaches.fits": "When it fits",
-  "mark.reviewBy": "Review by {date}",
+  "mark.until": "Until {date}",
   "mark.skillOff": "Its skill is off",
-  retry: "Try again",
+  retry: "Retry",
+  "renew.action": "Renew",
+  "renew.title": "Renew the rule",
+  "renew.untilDate": "Until a date",
+  "renew.noEnd": "No end date",
+  "renew.failed": "The pod didn’t renew it.",
+  "rule.ended": "Ended on {date}. No agent gets it.",
   // A skill's page (the parts Know-how adds to `SkillObject`)
   "object.words": "Its words",
   "loading.skill": "Loading skill…",
@@ -107,8 +120,8 @@ export const en = {
   "skill.rulesFailed": "Couldn’t read which rules use it.",
   "skill.personalitiesFailed": "Couldn’t read which personalities load it.",
   // A rule's page
-  "fact.reviewBy": "Review by",
-  "rule.joins": "Agents know",
+  "fact.until": "Until",
+  "rule.joins": "What agents should know",
   "rule.runs": "Runs",
   "rule.automationGone": "An automation that was removed",
   "rule.automationFailed": "Couldn’t read this automation.",
@@ -137,6 +150,19 @@ export const en = {
   "personality.notFound": "No such personality",
   "personality.notFound.hint": "It was archived, or it is someone else’s own.",
   "personality.loading": "Loading personality…",
+  "personality.new": "New personality",
+  "personality.edit.title": "Edit personality",
+  "personality.purpose": "What it is for",
+  "personality.instructions.hint": "How an agent works when it takes this on.",
+  "personality.pickSkills": "Skills it loads",
+  "personality.pickRules": "Rules it brings",
+  "personality.who": "Who can use it",
+  "personality.everyone": "Everyone",
+  "personality.saveFailed": "The pod didn’t save it.",
+  "personality.archive": "Archive",
+  "personality.archiveTitle": "Archive {name}?",
+  "personality.archiveWhy": "No agent can take it on any more.",
+  "personality.archiveFailed": "The pod didn’t archive it.",
   "personality.context.document": "A document",
   "personality.context.entity": "A record",
   "personality.context.space": "A space",
@@ -178,6 +204,12 @@ export const en = {
   "edit.save": "Save",
   "edit.failed": "The pod didn’t save it.",
   "edit.proposed": "Filed for approval. The page shows it once it is approved.",
+  "edit.strengthProposed":
+    "The strength is filed for approval. Your other changes are saved.",
+  "edit.strengthNotFiled":
+    "Your other changes are filed for approval. The strength was not changed: set it once they are approved.",
+  "edit.strengthRefused":
+    "Your other changes are saved. The strength was not: {reason}",
   "edit.whereFixed":
     "It stays in its space: a space’s own know-how moves only with the space.",
   "edit.turnOff": "Turn off",
@@ -202,6 +234,9 @@ export const fr: Catalog<typeof en> = {
   "new.skill.hint": "Un savoir-faire chargé quand le travail le demande.",
   "new.rule": "Règle",
   "new.rule.hint": "Toujours ou jamais, à chaque fois.",
+  "new.personality": "Personnalité",
+  "new.personality.hint":
+    "Une façon de travailler que tout agent peut adopter.",
   "section.skills": "Compétences",
   "section.rules": "Règles",
   "section.personalities": "Personnalités",
@@ -221,8 +256,7 @@ export const fr: Catalog<typeof en> = {
     "Seules les {count} premières compétences ont été lues : certaines peuvent manquer.",
   "skills.list": "Toutes les compétences",
   "skills.offOne": "est désactivée.",
-  "skills.offMany":
-    "{name} et {n, plural, one {# autre compétence sont désactivées} other {# autres compétences sont désactivées}}.",
+  "skills.offMany": "{n} compétences sont désactivées.",
   "skills.offWhy":
     "Aucun agent ne reçoit une compétence désactivée tant que le propriétaire de son espace ou un admin du pod ne l’active pas.",
   readAndTurnOn: "Lire et activer",
@@ -241,10 +275,15 @@ export const fr: Catalog<typeof en> = {
   "where.everywhere": "Partout",
   "where.onlyYou": "Moi seul",
   "where.space": "Un espace",
-  "reach.always": "Toujours",
+  "reach.always": "À chaque tour",
   "reach.fits": "Quand c’est utile",
+  "reach.always.line": "Devant l’agent à chaque fois. Cela prend de la place.",
+  "reach.fits.line": "Chargée quand le travail le demande.",
+  "reach.tooLong.line": "Trop longue pour être envoyée à chaque fois.",
+  "reach.bySpace": "Son espace l’envoie à chaque tour.",
   "mark.off": "Désactivée",
   "mark.draft": "Brouillon",
+  "mark.ended": "Terminée",
   "mark.must": "Impérative",
   "mark.notPushed": "Pas envoyée à cet agent",
   "mark.tooLong": "Trop longue pour être envoyée",
@@ -252,11 +291,12 @@ export const fr: Catalog<typeof en> = {
   "fact.strength": "Force",
   "strength.guidance": "Conseil",
   "strength.must": "Impérative",
-  "strength.failed": "Le pod n’a pas changé sa force.",
-  "strength.proposed": "Envoyée pour validation.",
+  "strength.guidance.line": "Suivie sauf bonne raison de ne pas le faire.",
+  "strength.must.line":
+    "À ne jamais enfreindre. Ce ne sont que des mots : le pod ne l’arrête pas.",
   "rule.mustWhy":
     "Une règle impérative n’est que lue par l’agent : le pod ne l’arrête pas.",
-  "rule.turnIntoException": "En faire une exception",
+  "rule.enforce": "Faire appliquer par le pod",
   "reaches.title": "Atteint maintenant",
   "reaches.count": "{n, plural, one {# agent} other {# agents}}",
   "reaches.none": "Aucun agent ne la reçoit maintenant.",
@@ -265,11 +305,17 @@ export const fr: Catalog<typeof en> = {
   "reaches.capped": "Plus d’agents que ceux affichés ici.",
   "reaches.unread":
     "{n, plural, one {# agent n’a pas pu être lu} other {# agents n’ont pas pu être lus}}",
-  "reaches.always": "Toujours",
+  "reaches.always": "À chaque tour",
   "reaches.fits": "Quand c’est utile",
-  "mark.reviewBy": "À revoir le {date}",
+  "mark.until": "Jusqu’au {date}",
   "mark.skillOff": "Sa compétence est désactivée",
   retry: "Réessayer",
+  "renew.action": "Renouveler",
+  "renew.title": "Renouveler la règle",
+  "renew.untilDate": "Jusqu’à une date",
+  "renew.noEnd": "Sans date de fin",
+  "renew.failed": "Le pod ne l’a pas renouvelée.",
+  "rule.ended": "Terminée le {date}. Aucun agent ne la reçoit.",
   "object.words": "Ses mots",
   "loading.skill": "Chargement de la compétence…",
   "loading.rule": "Chargement de la règle…",
@@ -286,8 +332,8 @@ export const fr: Catalog<typeof en> = {
   "skill.rulesFailed": "Impossible de lire quelles règles l’utilisent.",
   "skill.personalitiesFailed":
     "Impossible de lire quelles personnalités la chargent.",
-  "fact.reviewBy": "À revoir le",
-  "rule.joins": "Les agents savent",
+  "fact.until": "Jusqu’au",
+  "rule.joins": "Ce que les agents doivent savoir",
   "rule.runs": "Lance",
   "rule.automationGone": "Une automatisation supprimée",
   "rule.automationFailed": "Impossible de lire cette automatisation.",
@@ -317,6 +363,20 @@ export const fr: Catalog<typeof en> = {
   "personality.notFound.hint":
     "Elle a été archivée, ou elle appartient à quelqu’un d’autre.",
   "personality.loading": "Chargement de la personnalité…",
+  "personality.new": "Nouvelle personnalité",
+  "personality.edit.title": "Modifier la personnalité",
+  "personality.purpose": "À quoi elle sert",
+  "personality.instructions.hint":
+    "Comment un agent travaille quand il l’adopte.",
+  "personality.pickSkills": "Compétences qu’elle charge",
+  "personality.pickRules": "Règles qu’elle apporte",
+  "personality.who": "Qui peut l’utiliser",
+  "personality.everyone": "Tout le monde",
+  "personality.saveFailed": "Le pod ne l’a pas enregistrée.",
+  "personality.archive": "Archiver",
+  "personality.archiveTitle": "Archiver {name} ?",
+  "personality.archiveWhy": "Plus aucun agent ne peut l’adopter.",
+  "personality.archiveFailed": "Le pod ne l’a pas archivée.",
   "personality.context.document": "Un document",
   "personality.context.entity": "Une fiche",
   "personality.context.space": "Un espace",
@@ -359,6 +419,12 @@ export const fr: Catalog<typeof en> = {
   "edit.failed": "Le pod ne l’a pas enregistrée.",
   "edit.proposed":
     "Envoyée pour validation. La page l’affiche une fois validée.",
+  "edit.strengthProposed":
+    "La force est envoyée pour validation. Vos autres changements sont enregistrés.",
+  "edit.strengthNotFiled":
+    "Vos autres changements sont envoyés pour validation. La force n’a pas changé : réglez-la une fois ceux-ci validés.",
+  "edit.strengthRefused":
+    "Vos autres changements sont enregistrés. La force ne l’est pas : {reason}",
   "edit.whereFixed":
     "Elle reste dans son espace : le savoir-faire d’un espace ne bouge qu’avec l’espace.",
   "edit.turnOff": "Désactiver",

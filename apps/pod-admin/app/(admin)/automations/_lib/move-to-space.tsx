@@ -33,6 +33,17 @@ export interface MovingAutomation {
   workspaceId: string;
 }
 
+/**
+ * The pod's own message, only when it is plain text: a JSON-looking one
+ * ("{" or "[") is dropped. Joined to the catalog's "failed" line.
+ */
+export function failureText(err: unknown, failed: string): string {
+  const m = err instanceof Error ? err.message.trim() : "";
+  return m && !m.startsWith("{") && !m.startsWith("[")
+    ? `${failed} ${m}`
+    : failed;
+}
+
 /** The row's ⋯ menu: one verb, "Move to a space…". */
 export function AutomationRowMenu({
   name,
@@ -70,12 +81,17 @@ export function AutomationRowMenu({
 export function MoveToSpaceSheet({
   moving,
   spaces,
+  spacesFailed = false,
+  onRetrySpaces,
   onClose,
   onMoved,
 }: {
   moving: MovingAutomation | null;
   /** The spaces the viewer can name (their own, or every space for an admin). */
   spaces: ReadonlyArray<{ id: string; name: string }>;
+  /** The spaces read failed: not the same fact as "no other space". */
+  spacesFailed?: boolean;
+  onRetrySpaces?: () => void;
   onClose: () => void;
   onMoved: () => Promise<void>;
 }) {
@@ -108,11 +124,17 @@ export function MoveToSpaceSheet({
               : t("move.done", { name: moving.name, space }),
         color: "default",
       });
-      close();
-      await onMoved();
     } catch (err) {
-      // The pod's refusal names what would break: shown as it said it.
-      setError(err instanceof Error ? err.message : t("move.failed"));
+      // The pod's refusal names what would break: shown when it is plain text.
+      setError(failureText(err, t("move.failed")));
+      return;
+    }
+    close();
+    // The write is done: a failed refresh is a notice, never a "failed".
+    try {
+      await onMoved();
+    } catch {
+      addToast({ title: t("move.staleList"), color: "default" });
     }
   }
 
@@ -128,7 +150,16 @@ export function MoveToSpaceSheet({
       isPending={move.isPending}
       isConfirmDisabled={!to}
     >
-      {options.length === 0 ? (
+      {spacesFailed ? (
+        <div className="flex items-center gap-2 text-[12.5px] text-status-down">
+          <span>{t("move.spacesFailed")}</span>
+          {onRetrySpaces && (
+            <Button size="sm" variant="light" onPress={onRetrySpaces}>
+              {t("move.retry")}
+            </Button>
+          )}
+        </div>
+      ) : options.length === 0 ? (
         <p className="text-[12.5px] text-foreground/65">{t("move.none")}</p>
       ) : (
         <Select
@@ -147,6 +178,16 @@ export function MoveToSpaceSheet({
             <SelectItem key={s.id}>{s.name}</SelectItem>
           ))}
         </Select>
+      )}
+      {to && moving && (
+        <p className="mt-2 text-[12.5px] text-foreground/65">
+          {t("move.fromTo", {
+            from:
+              spaces.find((s) => s.id === moving.workspaceId)?.name ??
+              t("move.fromUnknown"),
+            to: options.find((s) => s.id === to)?.name ?? "",
+          })}
+        </p>
       )}
       {error && <p className="mt-2 text-[12.5px] text-status-down">{error}</p>}
     </ConfirmModal>

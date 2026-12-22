@@ -92,4 +92,36 @@ describe("goalWork", () => {
     const w = goalWork(rows, "no wait");
     expect(w.moving[0].rows).toHaveLength(GOAL_WORK_GROUP_CAP + 3);
   });
+
+  it("names why each ask needs the person, in read order, for the page's one verb", () => {
+    const w = goalWork(
+      [
+        row("a", { unitFacts: { owedFromYou: 0, pendingDecisions: 2 } }),
+        row("b", { unitFacts: { owedFromYou: 1, pendingDecisions: 0 } }),
+        row("c", { wait: "ci" }),
+      ],
+      "no wait"
+    );
+    expect(w.asks).toEqual([
+      { sessionId: "a", reason: "decision" },
+      { sessionId: "b", reason: "owed" },
+    ]);
+  });
+
+  it("lists Moving as ONE flat run in read order, each row with its wait", () => {
+    const w = goalWork(
+      [
+        row("a", { wait: "ci" }),
+        row("b", { wait: "answer" }),
+        row("c"),
+        row("d", { status: "done" }),
+      ],
+      "no wait"
+    );
+    expect(w.movingRows.map((r) => [r.id, r.wait])).toEqual([
+      ["a", "ci"],
+      ["b", "answer"],
+      ["c", NO_WAIT],
+    ]);
+  });
 });

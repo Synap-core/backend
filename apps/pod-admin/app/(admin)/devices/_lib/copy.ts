@@ -71,7 +71,6 @@ export const en = {
   "obj.lifetime": "Change key lifetime",
   "obj.revokingWaiting":
     "Revoking {name} is waiting for review. Nothing has been revoked yet.",
-  "obj.openReview": "Open in Review",
   "obj.belongsUnset": "Not set yet. Choose one.",
   "obj.agentsTitle": "Agents on this computer",
   "obj.showAllAgents": "Show all {n} agents",
@@ -322,7 +321,6 @@ export const fr: Catalog<typeof en> = {
   "obj.lifetime": "Changer la durée de la clé",
   "obj.revokingWaiting":
     "La révocation de {name} attend une revue. Rien n’a encore été révoqué.",
-  "obj.openReview": "Ouvrir dans Demandes",
   "obj.belongsUnset": "Pas encore défini. Choisissez-en un.",
   "obj.agentsTitle": "Agents sur cet ordinateur",
   "obj.showAllAgents": "Voir les {n} agents",

@@ -37,11 +37,23 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: {
-      selectDistinct: () => chain(() => []),
       select: () => chain(() => []),
     },
   };
 });
+vi.mock("../profiles/space-relevance.js", () => ({
+  // Every fixture kind is homed in the space: no other fact is needed.
+  readSpaceKindFacts: async (_reader: unknown, workspaceId: string) => ({
+    workspaceId,
+    grantedKindIds: new Set(),
+    overlaidKindIds: new Set(),
+    producedKinds: new Set(),
+    playbookKinds: new Set(),
+    recordKinds: new Set(),
+    viewKindIds: new Set(),
+    toldKinds: "all",
+  }),
+}));
 vi.mock("./start-here.js", () => ({
   readRankedLensProfiles: async () => h.ranked,
 }));

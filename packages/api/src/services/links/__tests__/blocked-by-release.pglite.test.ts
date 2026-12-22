@@ -419,7 +419,12 @@ describe("a blocked_by link released by its PR's merge (releaseOn, D6a)", () => 
       actor: { kind: "human", userId: USER },
     });
   /** A dev fact the link's owner recorded (what the bridge posts). */
-  const devFact = (type: string, number: number, laterMs = 1_000) =>
+  const devFact = (
+    type: string,
+    number: number,
+    laterMs = 1_000,
+    trust?: string
+  ) =>
     q(
       `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp)
          values ($1, $2, $3, $4, 'observation', $5::jsonb, $6)`,
@@ -433,6 +438,7 @@ describe("a blocked_by link released by its PR's merge (releaseOn, D6a)", () => 
           number,
           url: `https://github.com/${REPO}/pull/${number}`,
           intoDefault: true,
+          ...(trust ? { trust } : {}),
         }),
         new Date(Date.now() + laterMs),
       ]
@@ -513,6 +519,23 @@ describe("a blocked_by link released by its PR's merge (releaseOn, D6a)", () => 
       { state: "fired", outcome_code: "met" },
     ]);
     expect(await blocked(a)).toBe(false);
+  });
+
+  it("a merge fact from a source with only a shared secret (trust asserted) releases nothing; the keyed copy releases it", async () => {
+    const { a, b, linkId, pr } = await linkedOnPr();
+    const [wait] = await waitsOf(linkId);
+    await devFact("dev.pr_merged", pr, 1_000, "asserted");
+    expect(await evaluate(wait!.id)).toBe("waiting");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({ id: linkId, state: "active" }),
+    ]);
+    expect(await blocked(a)).toBe(true);
+
+    await devFact("dev.pr_merged", pr, 2_000, "keyed");
+    expect(await evaluate(wait!.id)).toBe("fired");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({ id: linkId, state: "released" }),
+    ]);
   });
 
   it("merged while the blocker session is still open: released all the same", async () => {

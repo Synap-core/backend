@@ -13,12 +13,14 @@ import {
   echoRecallWindow,
   parseRecallWindow,
 } from "../../../services/retrieval/recall-window.js";
+import { orderProfilesForSpace } from "../../../services/profiles/order-for-space.js";
 import { resolveProfileDescription } from "../../../utils/profile-presentation.js";
 import { leanProposal } from "./proposal-lean.js";
 import {
   toProfileDigest,
   compactRelationTypes,
   PROFILES_DIGEST_NOTE,
+  PROFILES_RELEVANCE_NOTE,
 } from "./read-lean.js";
 import {
   ENTITIES_LEAN_NOTE,
@@ -1436,7 +1438,7 @@ export const readHandlers = {
      */
     const toDigest = (
       p: Record<string, unknown>,
-      workspaceId?: string
+      workspaceId?: string | null
     ): Record<string, unknown> =>
       toProfileDigest(p, resolveProfileDescription(p), workspaceId);
 
@@ -1501,11 +1503,17 @@ export const readHandlers = {
       // group claimed all 24 globals as its own — live on Brand Library,
       // 2026-09-28, against this tool's own note that null = valid everywhere.
       const relationTypes = await relationTypesFor([null, wsId]);
-      const profiles = (
-        Array.isArray(result)
+      // The space's own kinds, then the ones it uses, then every other:
+      // ordered BEFORE the page is cut.
+      const { profiles, relevanceError } = await orderProfilesForSpace(
+        { userId },
+        wsId,
+        (Array.isArray(result)
           ? result
-          : ((result as unknown as { profiles?: unknown[] }).profiles ?? [])
-      ) as Array<Record<string, unknown>>;
+          : ((result as unknown as { profiles?: unknown[] }).profiles ??
+            [])) as Array<Record<string, unknown>>
+      );
+      const unread = relevanceError ? { relevanceError } : {};
       const { page, paging } = pageSlice(
         profiles,
         args,
@@ -1514,13 +1522,15 @@ export const readHandlers = {
       );
       // The vocabulary rides the first page only: it does not change per page.
       const rel = paging.offset === 0 ? relationTypes : {};
-      if (wantFull) return ok({ ...result, profiles: page, ...paging, ...rel });
+      if (wantFull)
+        return ok({ ...result, profiles: page, ...paging, ...unread, ...rel });
       return ok({
         profiles: page.map((p) => toDigest(p)),
         ...paging,
+        ...unread,
         ...(paging.offset === 0 ? toDigestRelations(relationTypes) : {}),
         detail: "digest",
-        note: PROFILES_DIGEST_NOTE,
+        note: `${PROFILES_DIGEST_NOTE} ${PROFILES_RELEVANCE_NOTE}`,
       });
     }
     // Sorted by id: a STABILITY floor so the first-wins dedupe below picks the
@@ -1547,15 +1557,10 @@ export const readHandlers = {
       wsIds.map((id) =>
         caller.profiles
           .listProfiles({ userId, workspaceId: id, ...slugFilter })
-          .then((res) =>
-            res.profiles.map(
-              (p) =>
-                ({
-                  ...(p as Record<string, unknown>),
-                  workspaceId: id,
-                }) as Record<string, unknown>
-            )
-          )
+          // `workspaceId` stays the row's OWN home (null = no home space). A
+          // pod-wide kind is listed by every space, so stamping the space it
+          // was read through labelled it with an unrelated one.
+          .then((res) => res.profiles as Array<Record<string, unknown>>)
           // A failed workspace read is RECORDED, never folded into "this
           // workspace has no profiles": the answer names it in
           // `workspacesFailed`, and the other workspaces' profiles still return.
@@ -1579,7 +1584,9 @@ export const readHandlers = {
         const slug = p.slug as string;
         if (!seen.has(slug)) {
           seen.add(slug);
-          merged.push(wantFull ? p : toDigest(p, p.workspaceId as string));
+          merged.push(
+            wantFull ? p : toDigest(p, (p.workspaceId as string | null) ?? null)
+          );
         }
       }
     }

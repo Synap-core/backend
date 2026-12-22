@@ -17,31 +17,19 @@
 
 import Link from "next/link";
 import { humanizePrincipal } from "@synap-core/types/governance-rules";
-import {
-  resolveActionRunModeLabel,
-  resolveMatrixMarkLabel,
-} from "@synap-core/types/vocabulary";
 import { agentHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import {
   gridCellKey,
-  type GridMark,
   type GridPrincipal,
   type ToolsGrid,
 } from "../../../../lib/governance-rules/tool-approvals-model";
 import { approvalToolName } from "../../../../lib/governance-rules/approvals-model";
-import { StatusPill } from "../../components/status-pill";
+import { VerdictMark, verdictWords } from "../../components/verdict-mark";
 import { capabilityPageHref } from "../../tools/_lib/tools-model";
-import { MODE_ICON, MODE_TONE } from "./approval-line";
 import { en, fr } from "./copy";
 
 const CATALOGS = { en, fr };
-
-function markWords(mark: GridMark): string {
-  return mark === "mixed"
-    ? resolveMatrixMarkLabel("mixed")
-    : resolveActionRunModeLabel(mark);
-}
 
 function PrincipalName({
   p,
@@ -136,17 +124,9 @@ export function ToolsGridView({
                 </th>
                 {grid.tools.map((tool) => {
                   const cell = grid.cells.get(gridCellKey(p.key, tool.key));
-                  const label = cell?.mark ? markWords(cell.mark) : null;
+                  const label = cell?.mark ? verdictWords(cell.mark) : null;
                   const pill = cell?.mark ? (
-                    <StatusPill
-                      kind={
-                        cell.mark === "mixed" ? "unknown" : MODE_TONE[cell.mark]
-                      }
-                      icon={
-                        cell.mark === "mixed" ? undefined : MODE_ICON[cell.mark]
-                      }
-                      label={label ?? ""}
-                    />
+                    <VerdictMark mode={cell.mark} />
                   ) : (
                     <span
                       className="text-[12px] text-foreground/45"

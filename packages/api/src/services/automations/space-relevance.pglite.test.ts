@@ -314,6 +314,26 @@ describe("automations.list in a space: what the space USES", () => {
     expect(answer.hiddenPodLevel).toBeUndefined();
   });
 
+  it("a pod-wide playbook declares no kind here; shared with the space, it does", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into playbooks (id, created_by, workspace_id, name, goal_template, status, subject_profile) values
+         ($1,$2,null,'Everywhere','g','active','{"profileSlug":"person"}'::jsonb)`,
+      [id, ALICE]
+    );
+    const before = await mapRead();
+    expect(names(before)).toEqual(SHOWN);
+    expect(before.hiddenPodLevel).toBe(HIDDEN.length);
+
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id) values ('playbook',$1,$2)`,
+      [id, BORDEAUX]
+    );
+    expect(names(await mapRead())).toEqual([...SHOWN, "watches person"].sort());
+    await q(`delete from space_access where object_id = $1`, [id]);
+    await q(`delete from playbooks where id = $1`, [id]);
+  });
+
   it("an artifact word a playbook declares (document) is never a declared kind", async () => {
     await q(
       `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, scope, expected_outputs, stages) values ($1,$2,$3,'Writes docs','g','active','session',$4::jsonb,'[]'::jsonb)`,

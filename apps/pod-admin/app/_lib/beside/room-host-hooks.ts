@@ -27,6 +27,7 @@ export function useRoomLinksOpenBeside(door: BesideDoor): void {
             href: a.getAttribute("href"),
             target: a.getAttribute("target"),
             download: a.hasAttribute("download"),
+            asPage: a.hasAttribute("data-open-as-page"),
           }
         : null;
       const id = roomOfClick(event, link, window.location.origin);

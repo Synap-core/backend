@@ -26,6 +26,11 @@
  * the proposed capabilities and re-grants the agent's live keys
  * (`applyAgentCapabilities`). Only the agent's person or a pod admin may
  * approve; patterns that do not parse, or a list past one grant, are refused.
+ * A ROLE given to an AI still held by its capabilities (`access.change`
+ * {kind:'role'}) carries its built `grant`: approval sets exactly that grant
+ * on every key it holds, its spaces and lineage included, through the door's
+ * own writer (`setAgentWholeAccess`), never the old keys' places. A grant
+ * that no longer matches the capabilities, or holds Full access, is refused.
  *
  * `agent/wear_role` — a computer asked for an agent already working on it to
  * wear a role too (0530, `services/agent-role-request.ts`). Approval wears
@@ -46,6 +51,7 @@ import {
   InvalidPermissionError,
   MAX_GRANT_PERMISSIONS,
   agentKeyGrantPermissions,
+  draftToAgentCapabilities,
   parsePermission,
 } from "@synap-core/types/grants";
 import { registerProposalExecutor } from "../execution-registry.js";
@@ -64,6 +70,15 @@ import {
 import { readAskedAgentRole } from "../../../services/agent-role-request.js";
 import { approveAgentAccessAsk } from "../../../services/agent-access-ask.js";
 import {
+  setAgentWholeAccess,
+  type AreaLevelInput,
+} from "../../../services/access-change.js";
+import {
+  GrantInputSchema,
+  type GrantInput,
+} from "../../../services/key-grant.js";
+import { AreaLevelsSchema } from "../../access-shared.js";
+import {
   APP_CONNECT_ADD_MODE,
   isAddMode,
 } from "../../../services/app-access-ask.js";
@@ -72,10 +87,17 @@ import {
   markItemPackApproved,
 } from "../../../services/proposals/item-pack.js";
 
-/** `{ agentUserId, capabilities }`, flat or under `data`; null if unreadable. */
-function readCapabilitiesPayload(
-  raw: unknown
-): { agentUserId: string; capabilities: string[] } | null {
+/**
+ * `{ agentUserId, capabilities, grant?, raiseComputer? }`, flat or under
+ * `data`; null if unreadable. `grant` (and the computer's raise it needs)
+ * is a role given to an AI (`access.change` {kind:'role'}).
+ */
+function readCapabilitiesPayload(raw: unknown): {
+  agentUserId: string;
+  capabilities: string[];
+  grant: GrantInput | null;
+  raiseComputer: AreaLevelInput | null;
+} | null {
   const outer = (raw ?? {}) as Record<string, unknown>;
   const d = (
     outer.agentUserId === undefined && outer.data ? outer.data : outer
@@ -84,7 +106,20 @@ function readCapabilitiesPayload(
     return null;
   if (!d.capabilities.every((c): c is string => typeof c === "string"))
     return null;
-  return { agentUserId: d.agentUserId, capabilities: d.capabilities };
+  const grant =
+    d.grant === undefined ? null : GrantInputSchema.safeParse(d.grant);
+  if (grant && !grant.success) return null;
+  const raise =
+    d.raiseComputer === undefined
+      ? null
+      : AreaLevelsSchema.safeParse(d.raiseComputer);
+  if (raise && !raise.success) return null;
+  return {
+    agentUserId: d.agentUserId,
+    capabilities: d.capabilities,
+    grant: grant?.data ?? null,
+    raiseComputer: raise?.data ?? null,
+  };
 }
 
 export function registerAgentExecutors(): void {
@@ -301,7 +336,10 @@ export function registerAgentExecutors(): void {
       }
 
       const [agent] = await db
-        .select({ createdByUserId: users.createdByUserId })
+        .select({
+          createdByUserId: users.createdByUserId,
+          hostUserId: users.hostUserId,
+        })
         .from(users)
         .where(
           and(eq(users.id, payload.agentUserId), eq(users.userType, "agent"))
@@ -319,11 +357,40 @@ export function registerAgentExecutors(): void {
             "Only the person this agent belongs to, or a pod admin, can change its limits.",
         });
 
-      const keys = await applyAgentCapabilities({
-        agentUserId: payload.agentUserId,
-        capabilities: payload.capabilities,
-        actorId: userId,
-      });
+      // A role: the grant must still be the one these capabilities were
+      // judged for (a revision of one without the other is refused).
+      const sorted = (v: readonly string[]) => JSON.stringify([...v].sort());
+      if (
+        payload.grant &&
+        sorted(
+          draftToAgentCapabilities({ permissions: payload.grant.permissions })
+        ) !== sorted(payload.capabilities)
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This role no longer matches the limits asked for. Give the role again.",
+        });
+      const keys = payload.grant
+        ? await setAgentWholeAccess({
+            agentUserId: payload.agentUserId,
+            grants: [payload.grant],
+            capabilities: payload.capabilities,
+            raise:
+              payload.raiseComputer && agent.hostUserId
+                ? {
+                    machineId: agent.hostUserId,
+                    levels: payload.raiseComputer,
+                  }
+                : null,
+            actorId: userId,
+            now: Date.now(),
+          })
+        : await applyAgentCapabilities({
+            agentUserId: payload.agentUserId,
+            capabilities: payload.capabilities,
+            actorId: userId,
+          });
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,

@@ -60,6 +60,8 @@ import {
   resolveProfileIcon,
 } from "../../../utils/profile-presentation.js";
 import { rankProfilesByUsage } from "../../../services/discover/profile-ranking.js";
+import { withKindRelevance } from "../../../services/profiles/space-relevance.js";
+import { KindRelevanceSchema } from "./_codecs/profile.js";
 import {
   loadKindLinks,
   type DiscoverKindLink,
@@ -462,6 +464,7 @@ export const DiscoverProfileSummarySchema = z.object({
   icon: z.string().nullable().optional(),
   profileKind: ProfileKindSchema.optional(),
   applicableKinds: ApplicableKindsSchema,
+  relevance: KindRelevanceSchema,
 });
 
 /**
@@ -516,6 +519,7 @@ const DiscoverProfileSchema = z.object({
   icon: z.string().nullable().optional(),
   profileKind: ProfileKindSchema.optional(),
   applicableKinds: ApplicableKindsSchema,
+  relevance: KindRelevanceSchema,
   properties: z.array(DiscoverPropertySchema),
   links: z
     .array(DiscoverKindLinkSchema)
@@ -593,6 +597,8 @@ const DiscoverResponseSchema = z
     profiles: z.array(DiscoverProfileSchema),
     /** Present INSTEAD of every profile's `links` when their read failed. */
     linksError: z.string().optional(),
+    /** Present when `relevance` could not be read: no row carries it. */
+    relevanceError: z.string().optional(),
     commands: z.record(z.string(), z.string()),
     hint: z.string(),
   })
@@ -610,6 +616,8 @@ export const DiscoverSummaryResponseSchema = z
      * failed. Rows are then in `name` order — never ranked on zero counts.
      */
     usageError: z.string().optional(),
+    /** Present when `relevance` could not be read: no row carries it. */
+    relevanceError: z.string().optional(),
     commands: z.record(z.string(), z.string()),
     hint: z.string(),
   })
@@ -806,11 +814,20 @@ export function registerDiscoverRoutes(app: HubHono): void {
 
       // Under a grant, only the kinds it reads: everything below (schemas,
       // counts, fill, links) is computed over this list, never the full one.
-      const selectedProfiles = (
+      const readableProfiles = (
         selectedSlugs
           ? profiles.filter((profile) => selectedSlugs.includes(profile.slug))
           : profiles
       ).filter(kindReadable);
+
+      // How each kind matters to the named space: labelled over what the grant
+      // left, in the read's own order (`sort` says what order the rows are in).
+      const { profiles: selectedProfiles, relevanceError } =
+        await withKindRelevance(
+          { userId: c.get("userId") as string },
+          workspaceId ?? null,
+          readableProfiles
+        );
 
       // Relation vocabulary for this lens. A failed read is surfaced as
       // `relationTypesError`, never folded into an empty list.
@@ -854,6 +871,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
           icon: resolveProfileIcon(p),
           profileKind: p.profileKind ?? "kind",
           applicableKinds: readableKinds(p.applicableKinds),
+          ...(p.relevance ? { relevance: p.relevance } : {}),
         });
         const byName = (
           a: { displayName: string },
@@ -934,6 +952,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
                     : ranking.groups,
                 }
               : {}),
+          ...(relevanceError ? { relevanceError } : {}),
           ...relationTypes,
           commands: {
             discover: "synap discover --json",
@@ -1063,6 +1082,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
           icon: resolveProfileIcon(p),
           profileKind: p.profileKind ?? "kind",
           applicableKinds: readableKinds(p.applicableKinds),
+          ...(p.relevance ? { relevance: p.relevance } : {}),
           properties,
           ...(linksByProfileId
             ? { links: linksByProfileId.get(p.id) ?? [] }
@@ -1099,6 +1119,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
       return c.json({
         profiles: discoveredProfiles,
         ...(linksError ? { linksError } : {}),
+        ...(relevanceError ? { relevanceError } : {}),
         ...relationTypes,
         commands: {
           discover: "synap discover --json",

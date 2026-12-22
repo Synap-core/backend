@@ -133,6 +133,7 @@ export async function replaceKeyGrants(args: {
         expiresAt: key.expiresAt ?? null,
         label: grant.label ?? null,
         roleId: grant.roleId ?? null,
+        presetId: grant.presetId ?? null,
         createdBy: actorId,
       }))
     );

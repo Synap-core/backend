@@ -157,6 +157,26 @@ describe("capReply", () => {
     expect(out.paging.total).toBe(150);
   });
 
+  it("a `pagination` reply (list_projects) that lost rows says hasMore and where to read on", () => {
+    // Seen live: 17 projects, 15 shown, `hasMore: false`: the handler saw its
+    // whole page, the cap dropped the tail.
+    const out = JSON.parse(
+      text(
+        capReply(
+          "synap_list_projects",
+          reply(
+            rowsReply(100, {
+              pagination: { hasMore: false, limit: 50, offset: 0 },
+            })
+          )
+        )
+      )
+    );
+    expect(out.fit.omitted.items).toBeGreaterThan(0);
+    expect(out.pagination.hasMore).toBe(true);
+    expect(out.pagination.nextOffset).toBe(out.items.length);
+  });
+
   it("a cut side list is never taken for the page", () => {
     const out = JSON.parse(
       text(

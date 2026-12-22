@@ -12,7 +12,20 @@ export const en = {
   "lens.spaceLoadFailed": "This space couldn’t be loaded.",
   "lens.unfiltered":
     "This Home isn’t narrowed to {project}: it shows all of {space}.",
-  "lens.wholeSpace": "Whole space",
+  "lens.pod": "Your pod",
+  "lens.pod.aria": "Your pod",
+  "lens.menu": "About {place} and more",
+  "lens.about": "About {project}",
+  "lens.changeHome": "Change Home",
+  "lens.wholeSpaceNamed": "{space}, whole space",
+  "lens.leave": "Leave {place}",
+  "lens.about.title": "About {project}",
+  "lens.about.none": "This project has no description yet.",
+  "lens.about.close": "Close",
+  "lens.about.readAll": "Read all",
+  "lens.about.spaces": "{n, plural, one {# space} other {# spaces}}",
+  "lens.about.created": "Created {date}",
+  "lens.signedIn": "Signed in to {host}",
 };
 
 export const fr: Catalog<typeof en> = {
@@ -24,7 +37,20 @@ export const fr: Catalog<typeof en> = {
   "lens.spaceLoadFailed": "Cet espace n’a pas pu être chargé.",
   "lens.unfiltered":
     "Cet accueil n’est pas limité à {project} : il montre tout {space}.",
-  "lens.wholeSpace": "Tout l’espace",
+  "lens.pod": "Votre pod",
+  "lens.pod.aria": "Votre pod",
+  "lens.menu": "À propos de {place} et plus",
+  "lens.about": "À propos de {project}",
+  "lens.changeHome": "Changer d’accueil",
+  "lens.wholeSpaceNamed": "{space}, tout l’espace",
+  "lens.leave": "Quitter {place}",
+  "lens.about.title": "À propos de {project}",
+  "lens.about.none": "Ce projet n’a pas encore de description.",
+  "lens.about.close": "Fermer",
+  "lens.about.readAll": "Tout lire",
+  "lens.about.spaces": "{n, plural, one {# espace} other {# espaces}}",
+  "lens.about.created": "Créé le {date}",
+  "lens.signedIn": "Connecté à {host}",
 };
 
 export const LENS_CATALOGS = { en, fr };

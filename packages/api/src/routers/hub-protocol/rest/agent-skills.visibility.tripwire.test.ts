@@ -44,7 +44,9 @@ describe("tripwire: external agent-skill reads keep canonical visibility gates",
   );
 
   it("shares the three-tier visibility predicate with the canonical skills router", () => {
-    expect(router).toContain("visibleSkillsWhere(userId, input?.workspaceId)");
+    expect(router).toContain(
+      "visibleSkillsWhere(userId, input?.workspaceId, { includeExpired })"
+    );
     // Both slug/id load conditions.
     expect(
       rest.match(/visibleSkillsWhere\(c\.get\("userId"\)/g)?.length

@@ -59,8 +59,8 @@ export interface SpaceFacts {
   workspaceId: string;
   /**
    * The kinds the space declares: its `intent.produces`, the kinds homed in
-   * it, and the subject and output kinds of its playbooks (the space
-   * contract's set). Never "every kind usable here".
+   * it, and the subject and output kinds of the playbooks homed in or shared
+   * with it (never a pod-wide one's). Never "every kind usable here".
    */
   declaredKinds: ReadonlySet<string>;
   /** Of the scope ids the reactions name, those homed in this space. */

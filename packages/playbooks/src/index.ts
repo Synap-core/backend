@@ -1001,6 +1001,12 @@ export interface PlaybookActivator {
    * (`@synap-core/types/workers`).
    */
   only?: { property: string; in: string[] };
+  /**
+   * Answers to the playbook's declared params that this start fixes (and
+   * `subjectId`: one fixed thing to work on). Passed to every run it starts.
+   * Mirror of `WorkerActivator.params` (`@synap-core/types/workers`).
+   */
+  params?: Record<string, string>;
 }
 
 /** Where a failed stage gate sends the run — see {@link PlaybookStage.onFail}. */

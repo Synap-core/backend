@@ -113,6 +113,22 @@ export const playbookActivatorSchema = z
         in: z.array(statusValueSchema).min(1).max(50),
       })
       .optional(),
+    // Answers this start fixes, passed to every run it starts: a declared
+    // param's name (checked against the playbook when the start compiles,
+    // `checkActivatorParams`) or `subjectId`. A value is a string: the
+    // compiled step resolves it as a template.
+    params: z
+      .record(
+        z
+          .string()
+          .regex(
+            /^[A-Za-z][A-Za-z0-9_-]{0,63}$/,
+            "a param name (no __ prefix)"
+          ),
+        z.string().max(2000)
+      )
+      .refine((p) => Object.keys(p).length <= 20, "at most 20 params")
+      .optional(),
   })
   .refine(
     (a) =>
@@ -187,6 +203,11 @@ export const playbookActivatorSchema = z
     message:
       "a count worker runs once for the whole set (per_moment) — per_thing has no single thing to run on",
     path: ["size"],
+  })
+  .refine((a) => a.params === undefined || a.on !== "manual", {
+    message:
+      "a manual start is a button over the enablement's filter: it compiles no rule and takes no params",
+    path: ["params"],
   })
   .refine((a) => a.unless === undefined || perThingFilterable(a), {
     message:

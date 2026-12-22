@@ -13,8 +13,15 @@
  * message on its own.
  *
  * Rules the relay keeps (stated here so every relay keeps the same ones):
- *   - the channel is THE channel the host page shows, by the host's own
- *     route: no frame message carries a channel id, and none is read;
+ *   - the channel is one the HOST gave the frame, never the frame's own
+ *     pick: THE channel the host page shows (by the host's own route), or,
+ *     where the host lets the frame start one (contract 53, the command bar:
+ *     `newConversation`), a NEW conversation the pod makes, in the space and
+ *     project of the host's page (pod-wide on a page with no space); its id
+ *     comes back in the turn's first event (`start`, `channelId`), and only
+ *     then may the frame name it (`channelId`) to keep talking there. A send
+ *     that names a channel the host did not give is answered
+ *     `failed: no-access`, never sent;
  *   - the author is the signed-in person: the host sends through the
  *     governed door every person's client uses (`POST /api/chat/turns`, the
  *     `channels.sendMessage` procedure), with the person's session; the pod
@@ -49,6 +56,8 @@ export const FRAME_TURN_PROTOCOL_VERSION = 1 as const;
 export const FRAME_TURN_MAX_TEXT_CHARS = 4000;
 /** The longest `clientRequestId` (the send's retry key). */
 export const FRAME_TURN_MAX_REQUEST_ID_CHARS = 128;
+/** The longest channel id a send may name (a UUID is 36). */
+const FRAME_TURN_MAX_CHANNEL_ID_CHARS = 64;
 /** The largest turn event the host relays, as JSON (a step can be long). */
 export const FRAME_TURN_MAX_EVENT_CHARS = 256 * 1024;
 
@@ -69,9 +78,24 @@ export const FRAME_TURN_MESSAGE_TYPES = [
 ] as const;
 
 /**
+ * The fields a `send` may carry (contract 53 added `channelId` and
+ * `newConversation`): its retry key, its text, and where it goes, either a
+ * channel the host gave the frame or a new conversation, never both. Neither:
+ * the channel the host page shows.
+ */
+export const FRAME_TURN_SEND_FIELDS = [
+  "clientRequestId",
+  "text",
+  "channelId",
+  "newConversation",
+] as const;
+
+/**
  * Why a send did not run to its end:
  *   - `refused`: the pod refused the message (its shape, its size);
- *   - `no-access`: the person may not write here (or is signed out);
+ *   - `no-access`: the person may not write here (or is signed out), or
+ *     the frame named a channel its host did not give it, or asked for a new
+ *     conversation where its host starts none;
  *   - `busy`: a turn of this frame is still running;
  *   - `network`: the pod could not be reached, or answered an error;
  *   - `interrupted`: the stream stopped before the turn ended (the message
@@ -116,6 +140,14 @@ export type FrameTurnFrameMessage =
       /** The send's retry key: the same key never runs twice. */
       clientRequestId: string;
       text: string;
+      /**
+       * Keep talking in a channel the host GAVE this frame: the page's, or a
+       * new conversation's (its `start` event's `channelId`). Absent: the
+       * page's channel.
+       */
+      channelId?: string;
+      /** Start a NEW conversation (never with `channelId`). */
+      newConversation?: true;
     }
   | { type: typeof FRAME_TURN_CANCEL_TYPE; v: 1; clientRequestId: string };
 
@@ -195,6 +227,31 @@ export function parseFrameTurnMessage(
           violation: `${type} is too long (${msg.text.length} characters; at most ${FRAME_TURN_MAX_TEXT_CHARS}).`,
         };
       }
+      const names = msg.channelId !== undefined;
+      const starts = msg.newConversation !== undefined;
+      if (
+        names &&
+        (typeof msg.channelId !== "string" ||
+          msg.channelId.trim().length === 0 ||
+          msg.channelId.length > FRAME_TURN_MAX_CHANNEL_ID_CHARS)
+      ) {
+        return {
+          ok: false,
+          violation: `${type}: channelId must be the id of a channel the host gave this frame.`,
+        };
+      }
+      if (starts && msg.newConversation !== true) {
+        return {
+          ok: false,
+          violation: `${type}: newConversation is true, or absent.`,
+        };
+      }
+      if (names && starts) {
+        return {
+          ok: false,
+          violation: `${type} names a channel or starts a new conversation, never both.`,
+        };
+      }
       return {
         ok: true,
         message: {
@@ -202,6 +259,8 @@ export function parseFrameTurnMessage(
           v: 1,
           clientRequestId: msg.clientRequestId as string,
           text: msg.text,
+          ...(names ? { channelId: msg.channelId as string } : {}),
+          ...(starts ? { newConversation: true as const } : {}),
         },
       };
     }

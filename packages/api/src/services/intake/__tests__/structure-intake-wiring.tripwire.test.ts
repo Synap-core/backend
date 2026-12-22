@@ -170,10 +170,13 @@ describe("capture.structure records its run on every exit", () => {
     // (pglite suite). This pins that the procedure ASKS for both.
     const flat = slice.replace(/\s+/g, " ");
     expect(flat).toMatch(
-      /await findKnownSourceHashes\(\{ database, userId, hashes: [^}]*, workspaceId: workspaceId \?\? null, \}\)/
+      // An import run also prefers the run still in effect (`preferInEffect`).
+      /await findKnownSourceHashes\(\{ database, userId, hashes: [^}]*, workspaceId: workspaceId \?\? null,( \.\.\.\(importRunSessionId \? \{ preferInEffect: true \} : \{\}\),)? \}\)/
     );
     expect(flat).toContain(
-      'known.find( (k) => k.status === "analyzed" && k.inEffect )'
+      // In effect first; into an import run, a file a live run kept unread
+      // counts as already imported too (#2156).
+      'known.find( (k) => k.inEffect && (k.status === "analyzed" ||'
     );
   });
 
