@@ -1134,7 +1134,7 @@ async function switchOff(
   const pausedAutomations = automationIds.length
     ? await setAutomationStatus(tx, {
         where: inArray(automations.id, automationIds),
-        from: "active",
+        from: ["active", "paused"],
         to: "paused",
         // A due slot left on the row would be a missed run to catch up.
         set: { nextRunAt: null },
