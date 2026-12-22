@@ -1892,6 +1892,13 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // turn's workspace (`chatStreamPermitted`, rest/chat.ts), and the person's own
   // AI conversations only.
   [/^\/chat\/turns(?:\/[^/]+\/cancel)?\/?$/, NARROWED("chat", [], "stream")],
+  // POST /commands/:id/run (an AI command run, founder 22 Dec 2026: "Like a
+  // chat turn: runs at once"). The chat turn's gate: `chat.stream` in the
+  // space the run's thread is made in (`chatStreamPermitted`,
+  // rest/commands.ts), and the AI reads under the person's Synap AI ceiling.
+  // It writes (its thread and run): guarded by the write wrapper
+  // (`GUARDED_FENCE_READ_ROUTES`).
+  [route("/commands/:id/run"), NARROWED("chat", [], "stream")],
   [
     /^\/knowledge\/(search|ask|answer)\/?$/,
     READS(
