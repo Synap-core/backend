@@ -337,7 +337,7 @@ async function resolveOfficialTemplate(
           ? fetched
           : null;
       if (admitted) {
-        const packageDefinition = withCatalogTags(admitted, row.tags);
+        const packageDefinition = withCatalogTags(admitted, null);
         return {
           source: "cache",
           version: row.version ?? undefined,
