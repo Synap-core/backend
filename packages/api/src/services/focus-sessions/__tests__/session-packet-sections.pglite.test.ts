@@ -201,7 +201,7 @@ beforeAll(async () => {
   }
   await q(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, session_id, created_by, reviewed_by, reviewed_at, created_at, updated_at)
-     values ($1, 'focus_session', $2, 'dev.deploy_approval', $3::jsonb, 'approved', $2, $4, $4, now(), now(), now())`,
+     values ($1, 'focus_session', $2, 'dev.deploy_approval', $3::jsonb, 'approved', $5, $4, $4, now(), now(), now())`,
     [
       randomUUID(),
       MINE,
@@ -216,6 +216,9 @@ beforeAll(async () => {
         step: "push",
       }),
       OWNER,
+      // The session as its own parameter: target_id is text and session_id
+      // a uuid, and one parameter cannot be deduced as both.
+      MINE,
     ]
   );
 });
