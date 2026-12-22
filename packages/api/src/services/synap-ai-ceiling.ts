@@ -339,7 +339,9 @@ async function synapAiEverHeldGrant(agentUserId: string): Promise<boolean> {
 export async function grantOwnerSynapAiDefaultReach(
   ownerUserId: string
 ): Promise<
-  { result: "granted" | "kept" } | { skipped: "had-a-grant" } | { error: string }
+  | { result: "granted" | "kept" }
+  | { skipped: "had-a-grant" }
+  | { error: string }
 > {
   try {
     const { agentUserId } = await ensureSynapAiKey(ownerUserId);
