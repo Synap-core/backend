@@ -182,12 +182,13 @@ beforeAll(async () => {
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
   await h.client!.exec(migration("0502_event_outbox.sql"));
   await h.client!.exec(`DROP TABLE IF EXISTS "federated_assertion_receipts"`);
-  // The statement that opens the table's column list, picked by that list
-  // (the migration's own text, so its composite primary key comes with it).
+  // The statement that opens the table's column list: from the start of the
+  // line that opens it to its closing `);` (the migration's own text, so its
+  // composite primary key comes with it; a comment above it holds a `;`).
   await h.client!.exec(
     statement(
       "0193_federated_assertion_receipts.sql",
-      /[^;]*"federated_assertion_receipts" \([\s\S]*?\);/
+      /^\S[^\n]*"federated_assertion_receipts" \([\s\S]*?\n\);/m
     )
   );
   await h.client!.exec(
