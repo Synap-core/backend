@@ -13,17 +13,25 @@
  *     session's room, one not seated, the seated member through an agent door,
  *     a project-only member, a project guest, an outsider) the rule admits
  *     exactly the documents the previous NOT IN form admitted, kept below as
- *     the reference.
+ *     the reference, each under its key's grant when it has one. A
+ *     session-document artifact with a NULL `ref_id` and an unreadable session
+ *     is in the fixture: in the old `NOT IN` form it would have hidden every
+ *     document had the set not excluded NULL.
  *  2. SAME ROWS THROUGH THE DOOR. `scopedDb(access).findMany(documents)` read
  *     by a few ids (visible, invisible, mixed, empty) returns exactly the
  *     reader's full read narrowed to those ids, and the expected sets are
  *     spelled out so the two cannot agree on nothing; a key limited to one
  *     space included. The relational query is where an outer reference inside
  *     a subquery could break (`rosterSessionIds`), so it runs here for real.
+ *     The compiled-SQL assertion (`"artifacts"."ref_id" = "documents"."id"::text`)
+ *     is what catches a rename of the `documents` schema export: the relational
+ *     root alias is that export's name, and the correlation needs it to equal
+ *     the table name.
  *  3. ONE PROBE PER CANDIDATE. With 2,000 session documents, a read of two
- *     documents touches at most their own artifacts and sessions (EXPLAIN
- *     ANALYZE row counts), through the 0567 index. The NOT IN form reads every
- *     session (the negative control).
+ *     documents reads at most their own sessions (EXPLAIN ANALYZE output rows
+ *     of the focus_sessions nodes, loops included) and looks their artifacts
+ *     up through the 0567 index (the plan names `idx_artifacts_session_ref_id`).
+ *     The NOT IN form reads every session (the negative control).
  *
  * Cannot see: the production planner on production statistics (measured on
  * the live pod instead, PR body), or constraints the Drizzle-derived tables
@@ -261,7 +269,11 @@ beforeAll(async () => {
   ])
     await doc(id, WS);
 
-  const artifact = (ref: string, session: string | null, label: string) =>
+  const artifact = (
+    ref: string | null,
+    session: string | null,
+    label: string
+  ) =>
     q(
       `insert into artifacts (id, user_id, workspace_id, kind, ref_id, title, origin_kind, session_id, state, props, created_at, updated_at)
        values ($1,$2,$3,'document',$4,'a','agent',$5,'kept',$6::jsonb,now(),now())`,
@@ -279,6 +291,9 @@ beforeAll(async () => {
   await artifact(D.ORPHAN, randomUUID(), "session-document");
   await artifact(D.LABEL_NO_SESSION, null, "session-document");
   await artifact(D.OTHER_LABEL, T_SOLO, "Term sheet");
+  // No ref, unreadable (missing) session: the row that, unfiltered, would put
+  // a NULL in the old NOT IN set and hide every document.
+  await artifact(null, randomUUID(), "session-document");
 
   // The 0567 index, from the migration itself.
   await h.client!.exec(
@@ -355,7 +370,9 @@ const READERS: Array<{
     access: () => AccessContext.operator({ userId: OWNER }),
     reader: { userId: OWNER, roster: true },
     grant: { permissions: ["document.read"], workspaceIds: [WS] },
-    expected: [...IN_WS_OPEN, "SESSION", "SESSION_SOLO"].sort(),
+    // No `session.read`: the key reads no session (grant-read.ts returns
+    // NONE for focus_sessions), so no session's document either.
+    expected: IN_WS_OPEN,
   },
 ];
 
@@ -372,13 +389,17 @@ describe("1. the correlated rule admits exactly what the NOT IN form admitted", 
       )
     );
 
-  for (const { name, reader } of READERS) {
+  for (const { name, reader, grant } of READERS) {
     for (const roster of [true, false]) {
       it(`${name}, roster ${roster}`, async () => {
         const r = { ...reader, roster };
         expect(
-          await admitted(sessionDocumentReadableWhere(documents.id, r))
-        ).toEqual(await admitted(previousSessionDocumentRule(r)));
+          await withGrant(grant, () =>
+            admitted(sessionDocumentReadableWhere(documents.id, r))
+          )
+        ).toEqual(
+          await withGrant(grant, () => admitted(previousSessionDocumentRule(r)))
+        );
       });
     }
   }
@@ -478,7 +499,7 @@ describe("2. a read by a few ids returns the reader's full read narrowed to them
   });
 });
 
-/** Rows read from `relation` by every plan node, loops included. */
+/** Output rows of every plan node on `relation`, loops included. */
 function rowsReadFrom(node: Record<string, unknown>, relation: string): number {
   const here =
     node["Relation Name"] === relation
@@ -486,6 +507,16 @@ function rowsReadFrom(node: Record<string, unknown>, relation: string): number {
       : 0;
   const kids = (node["Plans"] as Array<Record<string, unknown>>) ?? [];
   return kids.reduce((sum, k) => sum + rowsReadFrom(k, relation), here);
+}
+
+/**
+ * Every index name in the plan. Not filtered by relation: a Bitmap Index Scan
+ * node names its index but carries no "Relation Name".
+ */
+function indexesUsed(node: Record<string, unknown>): string[] {
+  const here = node["Index Name"] ? [String(node["Index Name"])] : [];
+  const kids = (node["Plans"] as Array<Record<string, unknown>>) ?? [];
+  return kids.reduce((all, k) => [...all, ...indexesUsed(k)], here);
 }
 
 describe("3. a read of a few documents probes their own artifacts, not every session", () => {
@@ -534,7 +565,7 @@ describe("3. a read of a few documents probes their own artifacts, not every ses
     )[0]!.Plan;
     return {
       sessions: rowsReadFrom(root, "focus_sessions"),
-      artifacts: rowsReadFrom(root, "artifacts"),
+      artifactIndexes: indexesUsed(root),
     };
   };
 
@@ -549,7 +580,8 @@ describe("3. a read of a few documents probes their own artifacts, not every ses
       ids
     );
     expect(after.sessions).toBeLessThanOrEqual(2);
-    expect(after.artifacts).toBeLessThanOrEqual(2);
+    // Output rows cannot tell a probe from a per-loop scan: the index can.
+    expect(after.artifactIndexes).toContain("idx_artifacts_session_ref_id");
     // The NOT IN form builds the whole set: every session document's session.
     const before = await rowsReadFor(previousSessionDocumentRule(reader), ids);
     expect(before.sessions).toBeGreaterThan(BULK);
