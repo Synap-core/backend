@@ -252,7 +252,7 @@ export function scopeGoalsHref(scope: SpaceNavScope): string | null {
 
 /** Every row the nav draws. */
 export function navRows(nav: SpaceNav): SpaceNavRow[] {
-  const rows: SpaceNavRow[] = [nav.home];
+  const rows: SpaceNavRow[] = [nav.home, ...(nav.underHome ?? [])];
   for (const g of nav.before) rows.push(...g.rows);
   rows.push(...nav.sections);
   for (const g of nav.after) rows.push(...g.rows);
