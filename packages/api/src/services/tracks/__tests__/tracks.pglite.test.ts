@@ -1639,6 +1639,45 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
     expect(again.track.id).toBe(reopened.track.id);
   });
 
+  it("opens on what the closed version opened on: its Home is carried over, and the old goal keeps it", async () => {
+    const started = await startTrack({
+      projectId: REOPEN,
+      name: "Make the landing page",
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unreachable");
+    const oldId = started.track.id;
+    const home = randomUUID();
+    const pinned = randomUUID();
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_at) values
+         (gen_random_uuid(), 'track', $1, 'view', $2, 'attaches', '{"slot":"detail","label":"The page"}'::jsonb, now()),
+         (gen_random_uuid(), 'track', $1, 'view', $3, 'attaches', '{"position":1}'::jsonb, now())`,
+      [oldId, home, pinned]
+    );
+    await setTrackStatus({
+      trackId: oldId,
+      status: "completed",
+      verdict: "met",
+      actor: human,
+    });
+    const reopened = await reopenTrack({ trackId: oldId, actor: human });
+    if (reopened.status === "proposed") throw new Error("unreachable");
+    const attached = async (goalId: string) =>
+      (
+        await q<{ to_id: string; slot: string | null; label: string | null }>(
+          `select to_id, metadata->>'slot' as slot, metadata->>'label' as label
+             from links where from_type = 'track' and from_id = $1 and link_type = 'attaches'
+             order by to_id`,
+          [goalId]
+        )
+      ).rows;
+    expect(await attached(reopened.track.id)).toEqual([
+      { to_id: home, slot: "detail", label: "The page" },
+    ]);
+    expect(await attached(oldId)).toHaveLength(2);
+  });
+
   it("refuses a live goal (nothing to reopen) and an old version already replaced", async () => {
     const live = await startTrack({
       projectId: REOPEN,

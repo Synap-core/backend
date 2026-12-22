@@ -39,7 +39,7 @@ import {
   type RenderersStatus,
 } from "../object/content/use-object-renderer";
 
-/** The Home subject of a space or a project. */
+/** The Home subject of a space, a project, a goal or a kind. */
 export function homeSubject(of: HomeOwnerKind, id: string): RendererSubject {
   return { kind: "home", of, id };
 }
@@ -161,7 +161,7 @@ export type HomeChoice =
   | { kind: "document"; documentId: string; title?: string }
   | { kind: "cell"; cellKey: string };
 
-/** The anchor a Home is attached to: the space or the project. */
+/** The anchor a Home is attached to: the space, the project or the goal. */
 /** The owners a surface can be attached to: a kind's Home is a binding, not an attachment. */
 export type SurfaceHomeOwner = Exclude<HomeOwnerKind, "profile">;
 type HomeAnchor = { kind: SurfaceHomeOwner; id: string };

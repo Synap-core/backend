@@ -574,8 +574,8 @@ async function gate(
 /**
  * Whether an attachment goes in a slot that holds ONE look, so a write there
  * always replaces the one it had (`replaceSlot`):
- *   - the HOME of a space or a project, its `detail` slot (lane H3, design
- *     "Home: one door"): a scope never carries two concurrent Homes;
+ *   - the HOME of a space, a project or a goal, its `detail` slot (lane H3,
+ *     design "Home: one door"): a scope never carries two concurrent Homes;
  *   - a DOCUMENT's look, its `detail` slot (Look picker slice 3): a document
  *     is drawn by one look at a time.
  */
@@ -586,6 +586,7 @@ export function isOneLookSlot(
   return (
     (anchor.kind === "workspace" ||
       anchor.kind === "project" ||
+      anchor.kind === "track" ||
       anchor.kind === "document") &&
     slot === "detail"
   );
@@ -1099,8 +1100,8 @@ export async function readEntityLooks(
 }
 
 /**
- * ONE non-entity anchor's own look (a playbook, a workspace's or a project's
- * Home, a document's look): the first surface attached to it in its `detail` slot, read under
+ * ONE non-entity anchor's own look (a playbook, a workspace's, a project's or
+ * a goal's Home, a document's look): the first surface attached to it in its `detail` slot, read under
  * the READER's floors. What `profiles.getEffectiveRenderers` answers as
  * `attached` when the caller names a playbook, a workspace, a project or a
  * document, and what the one resolution reads first for an engine object, a

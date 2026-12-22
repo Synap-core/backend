@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   FRAME_OPEN_KINDS,
   FRAME_OPEN_SLUG_KINDS,
@@ -507,5 +507,61 @@ describe("a frame's link to a room opens it beside first (founder, 19 Dec 2026)"
       e
     );
     expect(calls).toEqual([`here ${POD}/open/channel/${ROOM}`]);
+  });
+});
+
+describe("a goal's Home that links to its own goal goes to Progress, never to itself again", () => {
+  const GOAL = "8ee85334-618c-4b5f-b918-7478337ee227";
+  const OTHER_GOAL = "1e03ca98-861c-476c-90fd-a021ee751499";
+  const own = () => {
+    const toProgress = vi.fn();
+    const beside = vi.fn(() => true);
+    const { e, calls } = env({
+      ownGoal: { goalId: GOAL, toProgress },
+      beside,
+      project: "p1",
+    });
+    return { e, calls, toProgress, beside };
+  };
+  const open = (objectId: string) => ({
+    type: "synap:surface:open",
+    surface: { kind: "object", objectKind: "track", objectId },
+  });
+
+  it("an open intent and a plain link both show Progress in place", () => {
+    const { e, calls, toProgress, beside } = own();
+    handleFrameOpen({ source: FRAME, data: open(GOAL) }, FRAME, e);
+    for (const path of [
+      `/open/track/${GOAL}`,
+      `/open/${GOAL}`,
+      `/projects/p1/goals/${GOAL}`,
+    ]) {
+      handleFrameLink({ source: FRAME, data: link(CONSOLE + path) }, FRAME, e);
+    }
+    expect(toProgress).toHaveBeenCalledTimes(4);
+    expect(calls).toEqual([]);
+    expect(beside).not.toHaveBeenCalled();
+  });
+
+  it("a new tab opens on Progress", () => {
+    const { e, calls, toProgress } = own();
+    handleFrameLink(
+      { source: FRAME, data: link(`${CONSOLE}/open/track/${GOAL}`, true) },
+      FRAME,
+      e
+    );
+    expect(calls).toEqual([`tab ${CONSOLE}/open/track/${GOAL}?tab=progress`]);
+    expect(toProgress).not.toHaveBeenCalled();
+  });
+
+  it("another goal opens as before; nothing runs while the reader did not act", () => {
+    const { e, toProgress, beside } = own();
+    handleFrameOpen({ source: FRAME, data: open(OTHER_GOAL) }, FRAME, e);
+    expect(beside).toHaveBeenCalledWith("track", OTHER_GOAL);
+    handleFrameOpen({ source: FRAME, data: open(GOAL) }, FRAME, {
+      ...e,
+      activated: () => false,
+    });
+    expect(toProgress).not.toHaveBeenCalled();
   });
 });
