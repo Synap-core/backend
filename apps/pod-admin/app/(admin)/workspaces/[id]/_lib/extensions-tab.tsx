@@ -94,6 +94,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
       });
       setLast({ kind: "answered", name: ext.name, answer });
       if (answer.status === "proposed") {
+        setWaiting((w) => ({ ...w, [ext.slug]: on ? "on" : "off" }));
         void utils.proposals.invalidate();
       } else {
         // Everything that draws what the switch hides, shows, stops or starts.

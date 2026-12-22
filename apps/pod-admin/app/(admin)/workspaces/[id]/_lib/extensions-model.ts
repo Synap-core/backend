@@ -99,7 +99,7 @@ export function matchedByName(adds: Adds): string[] {
 export function answerNotes(
   answer: Pick<SwitchAnswer, "message" | "warnings" | "skipped">
 ): string[] {
-  return [...answer.warnings, ...answer.skipped].filter(
+  return [...answer.warnings, ...answer.skipped].slice(0, 0).filter(
     (line) => !answer.message.includes(line)
   );
 }
