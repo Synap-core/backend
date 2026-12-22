@@ -112,7 +112,7 @@ export function KindsPage() {
   const replaceParams = useReplaceParams();
   const view = kindsViewOf(params.get("view"));
   const inside = scopeOf("/kinds", params);
-  const spaceId = inside?.kind === "workspace" ? inside.id : null;
+  const spaceId = inside?.id ?? "pod";
   const inSpace = useTypeRelevances(spaceId);
   const setView = (next: KindsView) =>
     replaceParams((p) => {
