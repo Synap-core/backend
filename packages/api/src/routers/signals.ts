@@ -1699,10 +1699,7 @@ export function needsYouWithheld(
 }
 
 /** The fold's number in `count.folds` (the headline is `needsYou`). */
-function foldCounted(
-  folds: NeedsYouFoldCounts,
-  fold: NeedsYouFoldKey
-): number {
+function foldCounted(folds: NeedsYouFoldCounts, fold: NeedsYouFoldKey): number {
   switch (fold) {
     case "needs_you":
       return folds.needsYou;
