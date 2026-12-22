@@ -36917,7 +36917,7 @@ export interface ImportIdentityDecision {
 	matchedBy?: "name" | "signal";
 	/** Created as a distinct subject despite a same-name entity. */
 	separate?: true;
-	/** Why it was kept separate (the conflicting signal types). */
+	/** Why it was kept separate, or where a linked file moved from. */
 	reason?: string;
 }
 /** What the reviewer is shown: counts, and the rows themselves (capped). */
