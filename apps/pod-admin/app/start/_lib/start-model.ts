@@ -12,7 +12,6 @@
  */
 
 import {
-  START_STEP_IDS,
   type StartStepId,
   type StartValues,
 } from "@synap-core/types/onboarding/start";
@@ -39,6 +38,34 @@ export type CloudState =
   | { status: "not-linked" }
   | { status: "failed"; reason: string };
 
+// ── Step ids (one-flow onboarding) ─────────────────────────────────────────
+
+/**
+ * The one-flow order (plan 07f25702): the work question, the tools, the first
+ * projects, the apps now approved, secure access, done. The pod's start model
+ * (`START_STEP_IDS`, lane MODEL) carries the same ids; until it is in this
+ * tree they are named here by their literal strings. SWAP POINT: when
+ * `@synap-core/types/onboarding/start` exports them, `OneFlowStepId` becomes
+ * `StartStepId`, and `ONE_FLOW_STEP_IDS` is `START_STEP_IDS`; nothing else in
+ * pod admin changes.
+ */
+export const ONE_FLOW_STEP_IDS = [
+  "start:intent",
+  "start:tools",
+  "start:projects",
+  "start:apps",
+  "start:access",
+  "start:done",
+] as const;
+export type OneFlowStepId = (typeof ONE_FLOW_STEP_IDS)[number];
+
+/**
+ * Every step id this pod admin can be told about: the one-flow ids, plus the
+ * ids a pod older than the one-flow still answers (`defaults`, whose page
+ * stays reachable but which is no longer on the trail).
+ */
+export type StepId = StartStepId | OneFlowStepId;
+
 /** `onboarding.startState`, the fields pod-admin reads. */
 export interface StartState {
   due: boolean;
@@ -46,7 +73,11 @@ export interface StartState {
     status: string;
     progress?: { values?: { start?: StartValues } };
   } | null;
-  next: StartStepId | null;
+  next: StepId | null;
+  /** Tools on the pod (a fact the pod derives); null = it could not count. */
+  toolsInstalled?: number | null;
+  /** Projects on the pod (a fact the pod derives); null = it could not count. */
+  projectsCount?: number | null;
   cloud: CloudState | null;
   starts?: StartCard[];
 }
@@ -54,23 +85,30 @@ export interface StartState {
 // ── Pages ───────────────────────────────────────────────────────────────────
 
 /**
- * Each step's page. Pod admin's journey is the work question (`/start`), the
- * secure-access step (`/start/access`) and the defaults (`/start/defaults`),
- * then done (founder, 7 Nov 2026, session 539e519b): the pod finishes the
- * journey when the defaults are passed. `start:done` is never a page: an
- * open journey whose next step is `done` goes Home. Add a step to
- * `STEPS_WITH_PAGE` only together with its page: the guard in
- * `start-shell.test.tsx` derives the existing pages from `app/`.
+ * Each step's page, in the order the trail shows them: the work question
+ * (`/start`), the tools, the first projects, the apps now approved, then
+ * secure access (`/start/access`), then done (plan 07f25702, one flow).
+ * `start:done` is never a page: an open journey whose next step is `done`
+ * goes Home. The defaults page (`/start/defaults`) stays reachable but is no
+ * longer a step on the trail. Add a step to `STEPS_WITH_PAGE` only together
+ * with its page: the guard in `start-shell.test.tsx` derives the existing
+ * pages from `app/`.
  */
-export const STEPS_WITH_PAGE: readonly StartStepId[] = [
+export const STEPS_WITH_PAGE: readonly StepId[] = [
   "start:intent",
+  "start:tools",
+  "start:projects",
+  "start:apps",
   "start:access",
-  "start:defaults",
 ];
 
-export function startStepHref(step: StartStepId): string {
+/** The page the defaults step lives on: reachable, off the trail. */
+const DEFAULTS_HREF = "/start/defaults";
+
+export function startStepHref(step: StepId): string {
   if (step === "start:intent") return "/start";
   if (step === "start:done") return navHref("home");
+  if (step === "start:defaults") return DEFAULTS_HREF;
   if (STEPS_WITH_PAGE.includes(step)) {
     return `/start/${step.slice("start:".length)}`;
   }
@@ -78,18 +116,21 @@ export function startStepHref(step: StartStepId): string {
 }
 
 /** Home's band reads `?start=<step>`: the step id, or null for anything else. */
-export function startBandStep(param: string | null): StartStepId | null {
+export function startBandStep(param: string | null): StepId | null {
   if (!param) return null;
-  return START_STEP_IDS.find((id) => id === `start:${param}`) ?? null;
+  return ONE_FLOW_STEP_IDS.find((id) => id === `start:${param}`) ?? null;
 }
 
 /** "Step N of M" — the trail every `/start` page shows. */
-export function startStepNumber(step: StartStepId): {
+export function startStepNumber(step: StepId): {
   n: number;
   of: number;
 } {
-  // `done` is not a step the person takes: the trail counts the pages.
-  return { n: START_STEP_IDS.indexOf(step) + 1, of: STEPS_WITH_PAGE.length };
+  // `done` is not a step the person takes: the trail counts the pages. The
+  // defaults page is off the trail: it reads as the last step.
+  const of = STEPS_WITH_PAGE.length;
+  const at = STEPS_WITH_PAGE.indexOf(step);
+  return { n: at === -1 ? of : at + 1, of };
 }
 
 /**
@@ -167,7 +208,7 @@ const NO_SETUP_LINE_PATHS = ["/start", "/login"] as const;
 
 /** The console's "Continue setup" line: the step it names and where it leads. */
 export interface ContinueSetupLine {
-  step: StartStepId;
+  step: StepId;
   /** "Step n of of", the same count the `/start` trail shows. */
   n: number;
   of: number;

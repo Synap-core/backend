@@ -2,17 +2,16 @@
 
 /**
  * The frame of every `/start` step: the receiver frame (pod + who is signed
- * in) at Island width, the 7-segment step trail, and the "where your data
+ * in) at Island width, the step trail, and the "where your data
  * lives" line (page-grammar Island; canvas S1-S7).
  */
 
 import { CardBody } from "@heroui/react";
 import { Lock } from "lucide-react";
 import type { ReactNode } from "react";
-import type { StartStepId } from "@synap-core/types/onboarding/start";
 import { HostName } from "../../_lib/host-name";
 import { ReceiverShell } from "../../_lib/receiver-shell";
-import { startStepNumber } from "./start-model";
+import { startStepNumber, type StepId } from "./start-model";
 import { StartStepTrail } from "./step-trail";
 
 export function StartIsland({
@@ -21,7 +20,7 @@ export function StartIsland({
   identity,
   children,
 }: {
-  step: StartStepId;
+  step: StepId;
   podHost?: string;
   identity?: string;
   children: ReactNode;
@@ -52,7 +51,7 @@ export function StartIsland({
 }
 
 /** Three skeleton cards in the step's frame (S1 "Loading"). */
-export function StartIslandSkeleton({ step }: { step: StartStepId }) {
+export function StartIslandSkeleton({ step }: { step: StepId }) {
   return (
     <StartIsland step={step}>
       <div className="flex flex-col gap-2" aria-busy="true">
