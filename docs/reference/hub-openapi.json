@@ -9357,6 +9357,44 @@
         },
         "required": ["profiles", "commands", "hint"]
       },
+      "RendererBundleLabPreviewResponse": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean", "enum": [true] },
+          "slug": { "type": "string" },
+          "version": { "type": "string" },
+          "source": { "type": "string", "enum": ["lab-preview"] },
+          "contentHash": { "type": "string" },
+          "adminUrl": { "type": ["string", "null"] },
+          "previousVersion": { "type": ["string", "null"] },
+          "setSha256": { "type": "string" },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "typeKey": { "type": "string" },
+                "changeType": {
+                  "type": "string",
+                  "enum": ["created", "updated"]
+                }
+              },
+              "required": ["typeKey", "changeType"]
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "slug",
+          "version",
+          "source",
+          "contentHash",
+          "adminUrl",
+          "previousVersion",
+          "setSha256",
+          "cells"
+        ]
+      },
       "RotateCliKeyResult": {
         "type": "object",
         "properties": {
@@ -47264,6 +47302,58 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/renderer-bundles/lab-preview": {
+      "post": {
+        "tags": ["Packages"],
+        "summary": "Preview a renderer bundle on a lab pod (unsigned)",
+        "description": "Body: the bundle definition JSON that app-bases `scripts/build-renderer-bundle.mjs` emits. Lab pods only (403 otherwise). Same validation and per-source sha256 checks as the official install; no control-plane signature, no soak. The stored row is marked `source: lab-preview`, and the next official sync replaces it. Pod admin or that person's agent. Requires hub-protocol.write scope.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Installed as a preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RendererBundleLabPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bundle or hash mismatch",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a lab pod, or not a pod admin",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "This pod cannot run the bundle yet",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }

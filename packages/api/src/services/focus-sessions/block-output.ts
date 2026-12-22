@@ -87,6 +87,8 @@ import {
   parkedMessage,
   foldedBeforeFiling,
   foldedMessage,
+  mergedIntoAccessRequestBeforeFiling,
+  mergedIntoAccessRequestMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
@@ -569,11 +571,20 @@ export async function blockExpectedOutput(
   const foldedAdvice = foldedBeforeFiling(lockedBefore, lockedAfter).map(
     foldedMessage
   );
+  // Folded into the key's open access request (check 0): its card, not this.
+  const mergedAdvice = mergedIntoAccessRequestBeforeFiling(
+    lockedBefore,
+    lockedAfter
+  ).map(mergedIntoAccessRequestMessage);
 
   // AFTER the stamp: tell the person (once per session window) that an agent
   // handed them this. Diffed on the slot as loaded vs as stamped, so re-blocking
   // a slot that was already theirs is not a second hand-off.
-  if (parkedAdvice.length === 0 && foldedAdvice.length === 0)
+  if (
+    parkedAdvice.length === 0 &&
+    foldedAdvice.length === 0 &&
+    mergedAdvice.length === 0
+  )
     await notifySessionNeedsYou({
       sessionId: params.sessionId,
       byAgent: !!params.agentUserId,
@@ -640,11 +651,13 @@ export async function blockExpectedOutput(
     envelopeAdvice.length > 0 ||
     parkedAdvice.length > 0 ||
     foldedAdvice.length > 0 ||
+    mergedAdvice.length > 0 ||
     costLine
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
             ...(lifeWarning ? [lifeWarning] : []),
+            ...mergedAdvice,
             ...parkedAdvice,
             ...foldedAdvice,
             ...envelopeAdvice,
