@@ -2217,7 +2217,7 @@ const captureBaseRouter = router({
       // 6e48cee9). Whether it was kept is said from the intake's own report.
       if (importRunSessionId && input.file) {
         const said = importAttachmentKeptSaid(input.file.filename);
-        const unread = await finishIntake({
+        const keptUnread = await finishIntake({
           ...(await degradedWithIdentity(IMPORT_ATTACHMENT_KEPT, {
             cause: "unknown",
             attempts: 0,
@@ -2231,11 +2231,11 @@ const captureBaseRouter = router({
             warnings: [said],
           },
         });
-        const kept = unreadImageKeptSentence(unread.intake);
+        const kept = unreadImageKeptSentence(keptUnread.intake);
         return {
-          ...unread,
+          ...keptUnread,
           extraction: {
-            ...unread.extraction,
+            ...keptUnread.extraction,
             warnings: [kept ? `${said} ${kept}` : said],
           },
         };
