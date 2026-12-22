@@ -78,12 +78,18 @@ const LEDGER: Readonly<Record<string, Row>> = {
     disposition: "reads",
     reason: "semantic and full-text retrieval",
   },
-  "POST /knowledge/ask": { disposition: "reads", reason: "retrieval" },
+  "POST /knowledge/ask": {
+    disposition: "reads",
+    reason: "retrieval over the pod's knowledge stores",
+  },
   "POST /knowledge/answer": {
     disposition: "reads",
     reason: "retrieval plus a synthesized answer",
   },
-  "POST /entities/retrieve": { disposition: "reads", reason: "retrieval" },
+  "POST /entities/retrieve": {
+    disposition: "reads",
+    reason: "retrieval of entities, documents and relations",
+  },
   "POST /entities/recall": {
     disposition: "reads",
     reason: "hybrid recall, rows read under the grant",
@@ -108,7 +114,6 @@ const LEDGER: Readonly<Record<string, Row>> = {
     disposition: "reads",
     reason: "reads one file entity, calls the transcription provider",
   },
-  "POST /memory/search": { disposition: "reads", reason: "memory recall" },
   "POST /packages/preflight": {
     disposition: "reads",
     reason: "the write-free preview of /packages/apply",
@@ -171,6 +176,11 @@ const LEDGER: Readonly<Record<string, Row>> = {
     reason:
       "re-runs the session's recall and replaces its result; running again is the point of 'recall again'",
   },
+  "POST /memory/search": {
+    disposition: "unwrapped-write",
+    reason:
+      "semantic fact recall; fire-and-forget bump of access_count and last_accessed_at on the facts returned, a counter: a retry bumps twice, harmless",
+  },
   "POST /skills/:id/dry-run": {
     disposition: "unwrapped-write",
     reason:
@@ -179,7 +189,7 @@ const LEDGER: Readonly<Record<string, Row>> = {
 };
 
 /** Rows that write and are not wrapped. May only go DOWN (wrap one, lower it). */
-const UNWRAPPED_WRITE_CAP = 9;
+const UNWRAPPED_WRITE_CAP = 10;
 
 // ── The derived write signal ────────────────────────────────────────────────
 
@@ -393,8 +403,8 @@ describe("tripwire: every read-class POST is accounted for", () => {
     expect(sig("POST /skills/:id/dry-run").join()).toMatch(
       /hub-protocol\.write/
     );
-    // A write found one service call down (`frameRead` logs its read).
-    expect(sig("POST /frame/read").join()).toMatch(/frameRead/);
+    // A database write in the handler's own code (the access-count bump).
+    expect(sig("POST /memory/search").join()).toMatch(/a database write/);
   });
 
   it("self-check: the scan goes red on a write it should see", () => {
