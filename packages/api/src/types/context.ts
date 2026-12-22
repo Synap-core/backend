@@ -248,4 +248,12 @@ export interface Context {
    * INTERNAL composite-caller channel — createContext never sets it from HTTP.
    */
   openPrRead?: import("../services/dev-loop/open-pr-blocking.js").OpenPrBlockingRead;
+  /**
+   * INTERNAL CHANNEL — never from a request. Set by a read that must see the
+   * writes made just before it (a KPI graded on `attention.count` right after
+   * its run's own writes: `measure-check-read.ts`): the needs-you read then
+   * computes afresh instead of answering from a kept one
+   * (`services/signals/attention-share.ts`).
+   */
+  freshAttention?: true;
 }
