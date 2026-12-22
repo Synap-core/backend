@@ -587,8 +587,12 @@ export class SearchService {
           : "workspaceId:=`__no_space__`"
       );
     }
+    // Typesense's "any of these values" is `field:=[a,b]` (the same list as
+    // `noneOf` below). The old `field:=(a|b)` is not filter syntax: the engine
+    // refused it ("unbalanced parentheses"), so every search narrowed by a kind
+    // or a status failed (seen live on palette.search, 22 Dec 2026).
     const anyOf = (values: string[], field: string) =>
-      `(${values.map((v) => filterLiteral(v, field)).join("|")})`;
+      `[${values.map((v) => filterLiteral(v, field)).join(",")}]`;
 
     if (collection === "entities" && options.entityTypes?.length) {
       filters.push(`entityType:=${anyOf(options.entityTypes, "entityTypes")}`);

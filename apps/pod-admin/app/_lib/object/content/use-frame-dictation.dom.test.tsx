@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * A module frame's dictation (frame contract 55, `use-frame-dictation`), in a
+ * A module frame's dictation (frame contract 57, `use-frame-dictation`), in a
  * real DOM. Rows, each ruling out a wrong outcome:
  *  - a frame whose cell did not declare `dictate` is posted nothing, its
  *    dictate is not answered and the microphone is never asked (rules out

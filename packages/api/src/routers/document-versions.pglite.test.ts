@@ -522,6 +522,13 @@ describe("documents.versions.list — every row, releases never dropped", () => 
     expect(out.nextCursor).toBeNull();
   });
 
+  it("canRelease follows the promote door's own rule: an owner yes, an editor no", async () => {
+    const owner = await caller(OWNER).versions.list({ documentId: DOC });
+    const editor = await caller(EDITOR).versions.list({ documentId: DOC });
+    expect(owner.canRelease).toBe(true);
+    expect(editor.canRelease).toBe(false);
+  });
+
   it("a cursor of another document matches nothing", async () => {
     const out = await caller(OWNER).versions.list({
       documentId: DOC,

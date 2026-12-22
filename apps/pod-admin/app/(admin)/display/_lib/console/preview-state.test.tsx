@@ -33,7 +33,6 @@ vi.mock("../../../../../lib/use-media-query", () => ({
   LG_UP: "(min-width: 1024px)",
   useMediaQuery: () => true,
 }));
-vi.mock("./section-tree", () => ({ SiblingMenu: () => null }));
 
 import { Box } from "lucide-react";
 import { en } from "../copy";
@@ -147,5 +146,15 @@ describe("the console's own-page door", () => {
 
   it("is absent when the item has no page of its own", () => {
     expect(render(null)).not.toContain(en["console.openPage"]);
+  });
+
+  it("draws no desktop trail or sibling menu: ONE phone-only Back link naming the section", () => {
+    const out = render(null);
+    // The nav is hidden from 768 px up; its one link is the section, with its filters.
+    expect(out).toMatch(
+      /<nav aria-label="Breadcrumb" class="md:hidden"><a [^>]*href="\/building-blocks\/cells"[^>]*>.*Cells<\/span><\/a><\/nav>/
+    );
+    // The old trail drew a sibling menu: "Other items in Cells".
+    expect(out).not.toContain("Other items");
   });
 });

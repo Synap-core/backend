@@ -33,7 +33,9 @@
  *   - the TimescaleDB extension behind what the postgres image ships
  *     (`extension:timescaledb`): a warning;
  *   - each scheduled pg-boss queue (`job:queue:<name>`, from the run ledger
- *     0532) on the same evidence rule as a TimescaleDB job: a warning.
+ *     0532) on the same evidence rule as a TimescaleDB job: a warning;
+ *   - inbound webhook secrets still in plain text on a pod with no vault key
+ *     (`vaultKey:webhookSecrets`): a warning, one for the pod, not per row.
  */
 
 import type { BackupHealth } from "@synap/database";
@@ -488,6 +490,13 @@ export interface PodOwnReadings {
    * has not failed since its last success.
    */
   scheduledQueues?: ScheduledQueueReading[] | null;
+  /**
+   * Inbound webhook sources that still keep a plain signing secret because the
+   * pod's vault has no server key (with a key, the boot move takes them, so
+   * `plain` is 0). Absent = not read; null = the read failed (both keep the
+   * alert as it is).
+   */
+  webhookSecrets?: { vaultKey: boolean; plain: number } | null;
 }
 
 /** One scheduled pg-boss queue that failed since its last success. */
@@ -576,6 +585,7 @@ export function compareVersions(a: string, b: string): number {
 export const TIMESCALE_JOB_METRIC_PREFIX = "job:timescaledb:";
 export const TIMESCALE_EXTENSION_METRIC = "extension:timescaledb";
 export const SCHEDULED_QUEUE_METRIC_PREFIX = "job:queue:";
+export const VAULT_KEY_METRIC = "vaultKey:webhookSecrets";
 
 export type ReadingKind =
   | "readings"
@@ -593,7 +603,8 @@ export type ReadingKind =
   | "search"
   | "console"
   | "scheduledJob"
-  | "extension";
+  | "extension"
+  | "vaultKey";
 
 export type ReadingUnit = "percent" | "bytes" | "ratio" | "ms" | "none";
 
@@ -991,6 +1002,25 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
     }
   }
 
+  const vault = pod.webhookSecrets;
+  if (vault !== undefined) {
+    const level: AlertLevel | null =
+      vault === null
+        ? null
+        : !vault.vaultKey && vault.plain > 0
+          ? "warning"
+          : "ok";
+    // Only an episode keeps state, as for the extension.
+    if (level === "warning" || metrics[VAULT_KEY_METRIC]) {
+      metrics[VAULT_KEY_METRIC] = judgedMetric(
+        metrics[VAULT_KEY_METRIC],
+        level,
+        vault?.plain ?? null,
+        nowIso
+      );
+    }
+  }
+
   // ── The readings, each with its mark. ──
   const fresh = hostState === "fresh" ? res : null;
   const readings: ResourceReading[] = [];
@@ -1202,6 +1232,20 @@ export function evaluateResources(input: EvaluationInput): Evaluation {
         installed: ext.installed,
         available: ext.available,
       },
+    });
+  }
+
+  const vaultState = metrics[VAULT_KEY_METRIC];
+  if (vaultState && vaultState.level !== "ok") {
+    readings.push({
+      key: VAULT_KEY_METRIC,
+      kind: "vaultKey",
+      value: null,
+      unit: "none",
+      mark: vaultState.level,
+      since: vaultState.since,
+      alerting: true,
+      detail: { plain: vault?.plain ?? null },
     });
   }
 

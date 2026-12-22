@@ -11,10 +11,21 @@
  *               row is "From scratch".
  *      scratch  How will it reach the pod? Three answers, a pod admin's only
  *               ({@link scratchAnswers}): a member sees them refused.
- *   3. service  Connect a broker service (the one connect widget); `vault`,
- *               `feed` and `api` are placeholder steps S5 fills; `webhook` is
- *               the webhook form, then its secret shown once.
+ *   3. service  Connect a broker service (the one connect widget).
+ *      vault    Connect an installed package with a key: its own steps for
+ *               getting one, ONE masked field, saved by
+ *               `capabilities.credentials.add` ({@link vaultKeyCall}).
+ *      feed     A feed to follow: its address and a space
+ *               (`sourceConfigs.create`, type `rss-direct`).
+ *      api      A JSON API: its address, a key if it needs one, a space
+ *               (`http-api`; the key goes in `secrets`, to the vault).
+ *               Both are tested, then followed and their first fetch queued,
+ *               in ONE call (`sourceConfigs.createAndFollow`, {@link
+ *               followOutcomeOf}); a failed test keeps the form.
+ *      webhook  The webhook form, then its secret shown once.
  *      done     What comes in, and Done (the connection's page).
+      synced   A feed or API, followed: whether its first sync ran, is
+               running, or failed and why ({@link firstSyncView}).
  *
  * The page only draws: ordering, the door of each row, who may take which
  * answer and the address are decided here. Words are `add-source-copy.ts`;
@@ -27,6 +38,8 @@ import {
   resolveIntakeType,
   type IntakeTypeKey,
 } from "@synap-core/types/capability-intents";
+import { humanizeToken } from "@synap-core/types/vocabulary";
+import { obtainOf, type Obtain } from "../../../../_lib/secret/obtain";
 
 // ─── Step 1: the intent ─────────────────────────────────────────────
 
@@ -297,9 +310,9 @@ export function serviceEntries(
 export function doneHref(
   target:
     | { kind: "service"; connectionId: string | null }
-    | { kind: "webhook"; sourceId: string | null }
+    | { kind: "webhook" | "source"; sourceId: string | null }
 ): string {
-  if (target.kind === "webhook" && target.sourceId) {
+  if (target.kind !== "service" && target.sourceId) {
     return `/sources/${encodeURIComponent(target.sourceId)}`;
   }
   if (target.kind === "service" && target.connectionId) {
@@ -324,7 +337,8 @@ export type FlowStep =
   | "webhook"
   | "feed"
   | "api"
-  | "done";
+  | "done"
+  | "synced";
 
 export interface FlowState {
   step: FlowStep;
@@ -343,8 +357,15 @@ const WRITTEN_STEPS: readonly FlowStep[] = [
   "feed",
   "api",
   "done",
+  "synced",
 ];
-const NEEDS_SERVICE: readonly FlowStep[] = ["service", "vault", "done"];
+// `synced` carries the followed source's id in `service`.
+const NEEDS_SERVICE: readonly FlowStep[] = [
+  "service",
+  "vault",
+  "done",
+  "synced",
+];
 const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "feed", "api"];
 
 /**
@@ -353,7 +374,8 @@ const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "feed", "api"];
  * unknown intake key is dropped. A step that needs a service and has none, or
  * an unknown step, reads as the step before it. The from-scratch answers are
  * a pod admin's: a member's address naming one reads as "How will it reach
- * the pod?", where they see why. The webhook secret never rides in the
+ * the pod?", where they see why. The vault step needs its intake (it reads
+ * the offer from that intake's list). The webhook secret never rides in the
  * address: after a reload the webhook step is its form again.
  */
 export function readFlow(
@@ -371,6 +393,9 @@ export function readFlow(
     return { step: "scratch", intent, service: null };
   }
   if (NEEDS_SERVICE.includes(raw)) {
+    // The vault step reads the offer again from its intake's list: without
+    // an intake there is no list to read it from.
+    if (raw === "vault" && !intent) return before;
     return service ? { step: raw, intent, service } : before;
   }
   return { step: raw, intent, service: null };
@@ -417,6 +442,9 @@ export function backHref(flow: FlowState): string {
         step: flow.intent ? "offers" : "intent",
         intent: flow.intent,
       });
+    // The source is made: Back would add it twice, so it goes to the list.
+    case "synced":
+      return "/sources";
   }
 }
 
@@ -448,18 +476,24 @@ export function stepPosition(
     case "api":
       return { n: viaOffers ? 4 : 3, total: viaOffers ? 5 : 4 };
     case "minted":
+    case "synced":
       return { n: viaOffers ? 5 : 4, total: viaOffers ? 5 : 4 };
   }
 }
 
 /** Why a create was refused, from the pod's error code (never its English). */
-export type CreateRefusal = "forbidden" | "conflict" | "other";
+export type CreateRefusal = "forbidden" | "conflict" | "noVault" | "other";
 
+/**
+ * `noVault`: the pod's vault has no server key, so it cannot keep a key
+ * (`PRECONDITION_FAILED`, `utils/vault-refusal.ts`); the words name the fix.
+ */
 export function createRefusalOf(
   code: string | null | undefined
 ): CreateRefusal {
   if (code === "FORBIDDEN") return "forbidden";
   if (code === "CONFLICT") return "conflict";
+  if (code === "PRECONDITION_FAILED") return "noVault";
   return "other";
 }
 
@@ -468,4 +502,285 @@ export function onlySpace(
   spaces: ReadonlyArray<{ id: string }>
 ): string | null {
   return spaces.length === 1 ? (spaces[0]?.id ?? null) : null;
+}
+
+// ─── Step 3: a package that connects with a key ─────────────────────
+
+/** The offer the vault step connects, read again from its intake's list. */
+export interface VaultOffer {
+  capabilityId: string;
+  name: string;
+}
+
+/** What the vault step draws for the read of `connectors.intakeOffers`. */
+export type VaultView =
+  | { state: "loading" }
+  | { state: "failed" }
+  /** Connected since (a key saved elsewhere, another tab): nothing to ask. */
+  | { state: "connected" }
+  /** The list no longer offers it as a key to give: back to step 2. */
+  | { state: "gone" }
+  | { state: "ready"; offer: VaultOffer };
+
+/**
+ * The offer named in the address (`service` = its key). Only an installed
+ * package that connects with a key is asked for one; a failed read (or the
+ * installed tools that could not be read) is never "gone".
+ */
+export function vaultView(
+  read: {
+    isLoading: boolean;
+    isError: boolean;
+    data?: {
+      offers: readonly OfferInput[];
+      unavailable: readonly OfferSource[];
+    };
+  },
+  key: string
+): VaultView {
+  if (read.isError) return { state: "failed" };
+  if (read.isLoading || !read.data) return { state: "loading" };
+  const offer = read.data.offers.find((o) => o.key === key);
+  if (offer?.state === "connected") return { state: "connected" };
+  if (offer?.state === "installed" && offer.connect === "vault") {
+    return offer.capabilityId
+      ? {
+          state: "ready",
+          offer: { capabilityId: offer.capabilityId, name: offer.name },
+        }
+      : { state: "gone" };
+  }
+  if (!offer && read.data.unavailable.includes("installed")) {
+    return { state: "failed" };
+  }
+  return { state: "gone" };
+}
+
+/** A package's install param, as `capabilities.catalog` serves it. */
+export interface InstallParamInput {
+  name: string;
+  label?: string;
+  description?: string;
+  secret?: boolean;
+  obtain?: { url?: string; steps: string[] };
+}
+
+/** The key the package asks for: its declared words and how to get one. */
+export interface KeyParam {
+  label: string;
+  description: string | null;
+  obtain: Obtain | null;
+}
+
+/**
+ * The key a package declares (its first secret install param, from the
+ * catalog card of that capability), or null when it declares none: the
+ * step then names the field with its own word.
+ */
+export function keyParamOf(
+  cards: ReadonlyArray<{
+    id: string | null;
+    installParams?: InstallParamInput[];
+  }>,
+  capabilityId: string
+): KeyParam | null {
+  const card = cards.find((c) => c.id === capabilityId);
+  const param = card?.installParams?.find((p) => p.secret);
+  if (!param) return null;
+  return {
+    label: param.label?.trim() || humanizeToken(param.name),
+    description: param.description?.trim() || null,
+    obtain: obtainOf(param.obtain),
+  };
+}
+
+/**
+ * What `capabilities.credentials.add` is sent, or null with no key. The key
+ * is the value and nothing else: no account hint (never derived from it);
+ * the label the door requires is the service's own name.
+ */
+export function vaultKeyCall(
+  offer: VaultOffer,
+  key: string
+): { capabilityId: string; label: string; value: string } | null {
+  const value = key.trim();
+  if (!value) return null;
+  return {
+    capabilityId: offer.capabilityId,
+    label: (offer.name.trim() || offer.capabilityId).slice(0, 255),
+    value,
+  };
+}
+
+// ─── From scratch: a feed, a JSON API ───────────────────────────────
+
+/** An http(s) address as typed, normalised; null when it is not one. */
+export function httpUrlOf(raw: string): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  try {
+    const url = new URL(text);
+    return url.protocol === "https:" || url.protocol === "http:"
+      ? url.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The source's name: its address without the scheme (what a person reads). */
+export function sourceNameOf(url: string): string {
+  const u = new URL(url);
+  const path = u.pathname.replace(/\/+$/, "");
+  return `${u.host}${path}`.slice(0, 255);
+}
+
+/** What `sourceConfigs.create` is sent. */
+export interface ScratchCreateCall {
+  providerType: "rss-direct" | "http-api";
+  name: string;
+  config: Record<string, string>;
+  workspaceId: string;
+  /** The key, to the vault: the stored config holds only its reference. */
+  secrets?: Array<{ field: string; value: string }>;
+}
+
+/** Where an API key goes: the bearer header the API is called with. */
+export const API_KEY_FIELD = "headers.Authorization";
+
+/** What is missing from a from-scratch form, in field order. */
+export function scratchProblems(form: {
+  url: string;
+  workspaceId: string;
+}): Array<"url" | "space"> {
+  const out: Array<"url" | "space"> = [];
+  if (!httpUrlOf(form.url)) out.push("url");
+  if (!form.workspaceId) out.push("space");
+  return out;
+}
+
+/**
+ * The create call for a from-scratch answer, or null while the form is not
+ * complete. A feed is `rss-direct` (its address); a JSON API is `http-api`
+ * (its address, read with no mapping), with its key, when given, sent as
+ * `secrets` so it goes to the vault and never into the stored config.
+ */
+export function scratchCall(
+  way: "feed" | "api",
+  form: { url: string; key?: string; workspaceId: string }
+): ScratchCreateCall | null {
+  const url = httpUrlOf(form.url);
+  if (!url || !form.workspaceId) return null;
+  const name = sourceNameOf(url);
+  if (way === "feed") {
+    return {
+      providerType: "rss-direct",
+      name,
+      config: { url },
+      workspaceId: form.workspaceId,
+    };
+  }
+  const key = form.key?.trim() ?? "";
+  return {
+    providerType: "http-api",
+    name,
+    config: { endpoint: url },
+    workspaceId: form.workspaceId,
+    ...(key
+      ? { secrets: [{ field: API_KEY_FIELD, value: `Bearer ${key}` }] }
+      : {}),
+  };
+}
+
+/**
+ * What `sourceConfigs.createAndFollow` answered: followed lands on the
+ * "first sync" step of the new source; unreachable keeps the form with the
+ * pod's reason as the detail (the page shows it only when it reads as a
+ * sentence, `readableError`). The pod removed the source in that case.
+ */
+export type FollowOutcome =
+  | { state: "followed"; href: string }
+  | { state: "unreachable"; detail: string | null };
+
+export function followOutcomeOf(
+  intent: string | null,
+  result:
+    | { status: "followed"; sourceConfigId: string }
+    | { status: "unreachable"; error?: string | null }
+): FollowOutcome {
+  return result.status === "followed"
+    ? {
+        state: "followed",
+        href: flowHref({
+          step: "synced",
+          intent,
+          service: result.sourceConfigId,
+        }),
+      }
+    : { state: "unreachable", detail: result.error?.trim() || null };
+}
+
+// ─── The first sync, as the done step says it ───────────────────────
+
+/** One subscription, as `sourceSubscriptions.listBySourceConfig` serves it. */
+export interface SubscriptionInput {
+  status: string;
+  lastFetchedAt: string | Date | null;
+  errorMessage: string | null;
+  createdAt: string | Date;
+}
+
+/** A first sync with no answer after this long is "late", not "running". */
+export const FIRST_SYNC_LATE_MS = 2 * 60 * 1000;
+
+/**
+ * What the "first sync" step draws. A failed read is `readFailed`, never
+ * "nothing yet"; a sync that failed carries the pod's reason.
+ *   running     followed, no check recorded yet (the page keeps asking)
+ *   late        still no check after {@link FIRST_SYNC_LATE_MS}: the first
+ *               fetch did not start; the scheduled one will run it
+ *   synced      a check ran; `at` is when
+ *   failed      the check failed (`detail` is the pod's reason, or null)
+ *   paused      followed but paused: no check will run
+ *   notFollowed the source has no subscription (removed since, or never made)
+ */
+export type FirstSyncView =
+  | { state: "loading" }
+  | { state: "readFailed" }
+  | { state: "running" }
+  | { state: "late" }
+  | { state: "synced"; at: Date }
+  | { state: "failed"; detail: string | null }
+  | { state: "paused" }
+  | { state: "notFollowed" };
+
+export function firstSyncView(
+  read: {
+    isLoading: boolean;
+    isError: boolean;
+    data?: readonly SubscriptionInput[];
+  },
+  now: Date
+): FirstSyncView {
+  if (read.isError) return { state: "readFailed" };
+  if (read.isLoading || !read.data) return { state: "loading" };
+  const sub = read.data[0];
+  if (!sub) return { state: "notFollowed" };
+  if (sub.status === "error") {
+    return { state: "failed", detail: sub.errorMessage?.trim() || null };
+  }
+  if (sub.status === "paused") return { state: "paused" };
+  if (sub.lastFetchedAt) {
+    return { state: "synced", at: new Date(sub.lastFetchedAt) };
+  }
+  const age = now.getTime() - new Date(sub.createdAt).getTime();
+  return { state: age > FIRST_SYNC_LATE_MS ? "late" : "running" };
+}
+
+/** How often the step asks again while the first sync has not answered. */
+export const FIRST_SYNC_POLL_MS = 2000;
+
+/** The refetch interval for a read: only while the first sync is running. */
+export function firstSyncPollMs(view: FirstSyncView): number | false {
+  return view.state === "running" ? FIRST_SYNC_POLL_MS : false;
 }

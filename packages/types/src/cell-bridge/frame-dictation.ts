@@ -1,5 +1,5 @@
 /**
- * A module frame's DICTATION (frame contract 55; founder, Dec 2026: a
+ * A module frame's DICTATION (frame contract 57; founder, Dec 2026: a
  * microphone in the room). A frame runs in a sandboxed iframe that cannot
  * record audio, so the HOST owns the microphone and the pod's one
  * transcription door, and only the transcript crosses to the frame. The

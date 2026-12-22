@@ -54,6 +54,7 @@ import {
   safeTimestamptzSql,
   supersedeWait,
   waits,
+  uuidFromTextSql,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { isUuid } from "@synap-core/types/property-render";
@@ -784,7 +785,7 @@ async function countWaitingSteps(decisionId: string): Promise<number> {
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.fromId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
     )
     .where(
       and(

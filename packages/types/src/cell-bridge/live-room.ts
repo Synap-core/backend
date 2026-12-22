@@ -75,7 +75,7 @@ export const FRAME_CHAT_MARK_READ_OP = "chat.markRead" as const;
 
 /**
  * The op a cell declares (in its `writes`) to have the HOST record the
- * microphone and hand it the transcript (frame contract 55,
+ * microphone and hand it the transcript (frame contract 57,
  * `frame-dictation.ts`: the messages and the rules). Audio never crosses.
  */
 export const FRAME_DICTATE_OP = "dictate" as const;

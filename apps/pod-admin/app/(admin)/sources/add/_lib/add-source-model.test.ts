@@ -12,13 +12,26 @@ import {
   onlySpace,
   packageRefOf,
   readFlow,
+  httpUrlOf,
+  keyParamOf,
   scratchAnswers,
+  scratchCall,
+  scratchProblems,
   serviceEntries,
+  sourceNameOf,
   sourcesOfIntake,
   stepPosition,
+  followOutcomeOf,
+  firstSyncView,
+  firstSyncPollMs,
+  FIRST_SYNC_LATE_MS,
+  vaultKeyCall,
+  vaultView,
   webhookFormReady,
+  API_KEY_FIELD,
   type OfferInput,
   type ServiceRowInput,
+  type SubscriptionInput,
 } from "./add-source-model";
 
 const q = (s: string) => new URLSearchParams(s);
@@ -193,7 +206,7 @@ describe("the door of each offer", () => {
     });
   });
 
-  it("an installed vault offer opens the vault step (S5's placeholder)", () => {
+  it("an installed vault offer opens the vault step", () => {
     expect(
       offerDoor(
         offer({ key: "stripe", state: "installed", connect: "vault" }),
@@ -281,6 +294,8 @@ describe("the flow in the address", () => {
       { step: "feed", intent: null, service: null },
       { step: "api", intent: "contact", service: null },
       { step: "done", intent: "mail", service: "google" },
+      { step: "synced", intent: null, service: "cfg-1" },
+      { step: "synced", intent: "mail", service: "cfg-2" },
     ] as const;
     for (const flow of flows) {
       const href = flowHref(flow);
@@ -388,5 +403,337 @@ describe("the landing and the webhook form", () => {
     expect(onlySpace([{ id: "a" }])).toBe("a");
     expect(onlySpace([{ id: "a" }, { id: "b" }])).toBeNull();
     expect(onlySpace([])).toBeNull();
+  });
+});
+
+describe("step 3: a package that connects with a key", () => {
+  const KEY = "re_live_PLAIN-KEY-0001";
+  const read = (offers: OfferInput[], unavailable: any[] = []) => ({
+    isLoading: false,
+    isError: false,
+    data: { offers, unavailable },
+  });
+  const resend = offer({
+    key: "resend",
+    name: "Resend",
+    state: "installed",
+    connect: "vault",
+    capabilityId: "cap-1",
+  });
+
+  it("the vault step needs its intake: without one it is step 1", () => {
+    expect(readFlow(q("step=vault&service=resend"), admin).step).toBe("intent");
+    expect(
+      readFlow(q("intent=mail&step=vault&service=resend"), member)
+    ).toEqual({ step: "vault", intent: "mail", service: "resend" });
+  });
+
+  it("asks for a key only for an installed package that connects with one", () => {
+    expect(vaultView(read([resend]), "resend")).toEqual({
+      state: "ready",
+      offer: { capabilityId: "cap-1", name: "Resend" },
+    });
+    expect(
+      vaultView(read([{ ...resend, state: "connected" }]), "resend")
+    ).toEqual({ state: "connected" });
+    expect(
+      vaultView(read([{ ...resend, connect: "broker" }]), "resend").state
+    ).toBe("gone");
+    expect(
+      vaultView(read([{ ...resend, capabilityId: undefined }]), "resend").state
+    ).toBe("gone");
+    expect(vaultView(read([]), "resend").state).toBe("gone");
+  });
+
+  it("a failed read is failed, never gone", () => {
+    expect(vaultView({ isLoading: false, isError: true }, "resend").state).toBe(
+      "failed"
+    );
+    expect(vaultView(read([], ["installed"]), "resend").state).toBe("failed");
+    expect(vaultView({ isLoading: true, isError: false }, "resend").state).toBe(
+      "loading"
+    );
+  });
+
+  it("names the key with the package's own declared param and its steps", () => {
+    const cards = [
+      { id: "other", installParams: [{ name: "token", secret: true }] },
+      {
+        id: "cap-1",
+        installParams: [
+          { name: "region", label: "Region" },
+          {
+            name: "api_key",
+            label: "Resend API key",
+            secret: true,
+            obtain: {
+              url: "https://resend.com/api-keys",
+              steps: ["Open API keys", "  ", "Create a key"],
+            },
+          },
+        ],
+      },
+    ];
+    expect(keyParamOf(cards, "cap-1")).toEqual({
+      label: "Resend API key",
+      description: null,
+      obtain: {
+        url: "https://resend.com/api-keys",
+        steps: ["Open API keys", "Create a key"],
+      },
+    });
+    // No label: the param's name, humanized; an http page is not offered.
+    expect(
+      keyParamOf(
+        [
+          {
+            id: "cap-1",
+            installParams: [
+              {
+                name: "api_key",
+                secret: true,
+                obtain: { url: "http://x.test", steps: [] },
+              },
+            ],
+          },
+        ],
+        "cap-1"
+      )
+    ).toEqual({ label: "API key", description: null, obtain: null });
+    expect(keyParamOf(cards, "cap-404")).toBeNull();
+  });
+
+  it("sends credentials.add the package and the key, and nothing derived from it", () => {
+    const call = vaultKeyCall(
+      { capabilityId: "cap-1", name: "Resend" },
+      ` ${KEY}\n`
+    );
+    expect(call).toEqual({
+      capabilityId: "cap-1",
+      label: "Resend",
+      value: KEY,
+    });
+    expect(Object.keys(call!).sort()).toEqual([
+      "capabilityId",
+      "label",
+      "value",
+    ]);
+    // The key rides only in `value`.
+    const { value, ...rest } = call!;
+    expect(JSON.stringify(rest)).not.toContain(KEY);
+    expect(
+      vaultKeyCall({ capabilityId: "cap-1", name: "Resend" }, "  ")
+    ).toBeNull();
+  });
+
+  it("lands on the new source's page, never with the key in the address", () => {
+    const href = doneHref({ kind: "source", sourceId: "sec-1" });
+    expect(href).toBe("/sources/sec-1");
+    expect(href).not.toContain(KEY);
+  });
+});
+
+describe("from scratch: a feed, a JSON API", () => {
+  const KEY = "sk-PLAIN-0002";
+  it("reads an http(s) address, nothing else", () => {
+    expect(httpUrlOf(" https://blog.test/feed ")).toBe(
+      "https://blog.test/feed"
+    );
+    expect(httpUrlOf("ftp://x.test")).toBeNull();
+    expect(httpUrlOf("blog.test")).toBeNull();
+    expect(httpUrlOf("")).toBeNull();
+  });
+
+  it("names the source by its address without the scheme", () => {
+    expect(
+      sourceNameOf("https://api.github.com/repos/OWASP/ASVS/releases/")
+    ).toBe("api.github.com/repos/OWASP/ASVS/releases");
+  });
+
+  it("a feed is rss-direct with its address and the space", () => {
+    expect(
+      scratchCall("feed", { url: "https://blog.test/feed", workspaceId: "w1" })
+    ).toEqual({
+      providerType: "rss-direct",
+      name: "blog.test/feed",
+      config: { url: "https://blog.test/feed" },
+      workspaceId: "w1",
+    });
+  });
+
+  it("a keyless JSON API is http-api with only its address (no mapping, no secret)", () => {
+    expect(
+      scratchCall("api", {
+        url: "https://www.cisa.gov/kev.json",
+        key: "  ",
+        workspaceId: "w1",
+      })
+    ).toEqual({
+      providerType: "http-api",
+      name: "www.cisa.gov/kev.json",
+      config: { endpoint: "https://www.cisa.gov/kev.json" },
+      workspaceId: "w1",
+    });
+  });
+
+  it("an API key goes in secrets (to the vault), never in the config", () => {
+    const call = scratchCall("api", {
+      url: "https://api.test/items",
+      key: KEY,
+      workspaceId: "w1",
+    })!;
+    expect(call.secrets).toEqual([
+      { field: API_KEY_FIELD, value: `Bearer ${KEY}` },
+    ]);
+    expect(JSON.stringify(call.config)).not.toContain(KEY);
+    expect(call.name).not.toContain(KEY);
+  });
+
+  it("is not sent until the address and the space are given; says which", () => {
+    expect(scratchCall("feed", { url: "nope", workspaceId: "w1" })).toBeNull();
+    expect(
+      scratchCall("api", { url: "https://a.test", workspaceId: "" })
+    ).toBeNull();
+    expect(scratchProblems({ url: "nope", workspaceId: "" })).toEqual([
+      "url",
+      "space",
+    ]);
+    expect(
+      scratchProblems({ url: "https://a.test", workspaceId: "w1" })
+    ).toEqual([]);
+  });
+
+  it("a followed source lands on its first sync; an unreachable one keeps the reason", () => {
+    expect(
+      followOutcomeOf(null, { status: "followed", sourceConfigId: "cfg-1" })
+    ).toEqual({
+      state: "followed",
+      href: "/sources/add?step=synced&service=cfg-1",
+    });
+    expect(
+      followOutcomeOf("mail", {
+        status: "followed",
+        sourceConfigId: "cfg-1",
+      })
+    ).toEqual({
+      state: "followed",
+      href: "/sources/add?intent=mail&step=synced&service=cfg-1",
+    });
+    expect(
+      followOutcomeOf(null, {
+        status: "unreachable",
+        error: " This address is not an RSS or Atom feed ",
+      })
+    ).toEqual({
+      state: "unreachable",
+      detail: "This address is not an RSS or Atom feed",
+    });
+    expect(followOutcomeOf(null, { status: "unreachable" })).toEqual({
+      state: "unreachable",
+      detail: null,
+    });
+  });
+
+  it("a pod with no vault key is its own refusal (the words name the fix)", () => {
+    expect(createRefusalOf("PRECONDITION_FAILED")).toBe("noVault");
+  });
+
+  it("a member never reaches the feed or API form", () => {
+    for (const step of ["feed", "api"]) {
+      expect(readFlow(q(`step=${step}`), member).step).toBe("scratch");
+    }
+  });
+});
+
+describe("the first sync, as the done step says it", () => {
+  const now = new Date("2026-12-22T12:00:00Z");
+  const sub = (o: Partial<SubscriptionInput> = {}): SubscriptionInput => ({
+    status: "active",
+    lastFetchedAt: null,
+    errorMessage: null,
+    createdAt: "2026-12-22T11:59:30Z",
+    ...o,
+  });
+  const read = (data?: SubscriptionInput[], isError = false) => ({
+    isLoading: false,
+    isError,
+    data,
+  });
+
+  it("a failed read is never an empty one", () => {
+    expect(firstSyncView(read(undefined, true), now)).toEqual({
+      state: "readFailed",
+    });
+    expect(firstSyncView({ isLoading: true, isError: false }, now)).toEqual({
+      state: "loading",
+    });
+  });
+
+  it("no subscription is said as such, not as running", () => {
+    expect(firstSyncView(read([]), now)).toEqual({ state: "notFollowed" });
+  });
+
+  it("running until a check is recorded, late after two minutes", () => {
+    expect(firstSyncView(read([sub()]), now)).toEqual({ state: "running" });
+    const old = sub({
+      createdAt: new Date(now.getTime() - FIRST_SYNC_LATE_MS - 1).toISOString(),
+    });
+    expect(firstSyncView(read([old]), now)).toEqual({ state: "late" });
+  });
+
+  it("ran: carries when", () => {
+    expect(
+      firstSyncView(read([sub({ lastFetchedAt: "2026-12-22T11:59:40Z" })]), now)
+    ).toEqual({ state: "synced", at: new Date("2026-12-22T11:59:40Z") });
+  });
+
+  it("failed: carries the pod's reason, trimmed, or null", () => {
+    expect(
+      firstSyncView(
+        read([sub({ status: "error", errorMessage: " Fetch: 404 " })]),
+        now
+      )
+    ).toEqual({ state: "failed", detail: "Fetch: 404" });
+    expect(firstSyncView(read([sub({ status: "error" })]), now)).toEqual({
+      state: "failed",
+      detail: null,
+    });
+  });
+
+  it("a failure outranks an earlier success; paused says no check will run", () => {
+    expect(
+      firstSyncView(
+        read([
+          sub({
+            status: "error",
+            errorMessage: "x",
+            lastFetchedAt: "2026-12-22T11:59:40Z",
+          }),
+        ]),
+        now
+      ).state
+    ).toBe("failed");
+    expect(firstSyncView(read([sub({ status: "paused" })]), now)).toEqual({
+      state: "paused",
+    });
+  });
+
+  it("only a running sync is asked about again", () => {
+    expect(firstSyncPollMs({ state: "running" })).toBe(2000);
+    for (const state of [
+      "late",
+      "paused",
+      "readFailed",
+      "notFollowed",
+    ] as const)
+      expect(firstSyncPollMs({ state })).toBe(false);
+  });
+
+  it("the step is the last, and Back never re-adds the source", () => {
+    expect(stepPosition("synced", null)).toEqual({ n: 4, total: 4 });
+    expect(stepPosition("synced", "mail")).toEqual({ n: 5, total: 5 });
+    expect(backHref(readFlow(q("step=synced&service=cfg-1"), admin))).toBe(
+      "/sources"
+    );
   });
 });

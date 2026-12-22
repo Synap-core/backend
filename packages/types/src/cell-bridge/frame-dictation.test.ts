@@ -1,5 +1,5 @@
 /**
- * A module frame's dictation (frame contract 55, `frame-dictation.ts`): the
+ * A module frame's dictation (frame contract 57, `frame-dictation.ts`): the
  * live op a cell declares, the three messages and what each side refuses, and
  * the command bar's names that re-export the same vocabulary.
  */

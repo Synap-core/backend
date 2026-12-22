@@ -502,12 +502,18 @@ export async function agentLimitVerdict(args: {
  * (`*`) is left as it is. Through the same check and writer as the agent
  * editor (`agentLimitGate`, `applyAgentCapabilities`). `regrantKeys: false`
  * stores the limit only (a computer's, whose keys bound the agents it hosts).
+ * `byApproval: true` = the actor is the person deciding an access request
+ * (`allowAccessRequest`): that decision IS the admin step, so the limit is
+ * written in the same act instead of filing a second approval (Allow is
+ * all-or-nothing). A limit change the actor may not make is still FORBIDDEN.
+ * Every other caller keeps the governed path and may get "proposed".
  */
 export async function widenAgentLimit(args: {
   agentUserId: string;
   permissions: readonly string[];
   actorId: string;
   regrantKeys?: boolean;
+  byApproval?: boolean;
 }): Promise<{
   status: "applied" | "unchanged" | "proposed";
   proposalId: string | null;
@@ -521,11 +527,26 @@ export async function widenAgentLimit(args: {
     return { status: "unchanged", proposalId: null };
   const widened = widenedCapabilities(agent.agentMetadata, args.permissions);
   if (!widened) return { status: "unchanged", proposalId: null };
-  const proposed = await agentLimitGate(
-    args.actorId,
-    args.agentUserId,
-    widened.next
-  );
+  let proposed: { proposalId: string | null } | null = null;
+  if (args.byApproval) {
+    // Decision only (no proposal is filed): the approval is the decision.
+    assertAgentCapabilities(widened.next);
+    const verdict = await previewPermissionDecision({
+      userId: args.actorId,
+      workspaceId: null,
+      subjectType: "agent",
+      action: "updateCapabilities",
+      data: { agentUserId: args.agentUserId, capabilities: widened.next },
+    });
+    if (verdict.decision === "deny")
+      throw new TRPCError({ code: "FORBIDDEN", message: verdict.reason });
+  } else {
+    proposed = await agentLimitGate(
+      args.actorId,
+      args.agentUserId,
+      widened.next
+    );
+  }
   if (proposed) return { status: "proposed", proposalId: proposed.proposalId };
   // Atomic: the limit is re-read under a row lock and widened from what it
   // holds NOW, so two Allows at once both land (an unlocked read-modify-write

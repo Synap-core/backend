@@ -799,6 +799,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
     "services/surfaces/frame-room-reads.ts":
       "intelligenceRouter.listCommands only (the frame read `chat.slashables`, frame contract 50: the commands of the room's `/` menu, a read on the viewer's own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
+    "routers/hub-protocol/rest/commands.ts":
+      "intelligenceRouter.runCommand only (Hub POST /commands/:id/run, an AI command run bounded like a chat turn: chat.stream in the run's space, the Synap AI gate, the command and its entities read under the caller's grant; runCommand is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
   };
 
   it("a server-side caller of a sensitive router names the check it rests on (presenceChecked)", () => {

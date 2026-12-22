@@ -19,10 +19,10 @@
  * ("Couldn't read this cell"), the cell drawn small, and, when there is
  * nothing to draw (a cell made for a subject it is not given here,
  * `cellSubjectOf`; a cell with no small preview, an HTML page or an app's
- * cell; no cell at all, a built-in or Synap's default look), the quiet
- * tile (the mark, no text), the same box as a drawn one (founder, 20 and 21 Dec
- * 2026: one empty-preview treatment, not three phrasings in 128px boxes). A
- * failed read is never folded into that.
+ * cell; no cell at all, a built-in or Synap's default look), NO tile: the
+ * card is the compact one and its header carries the type's mark (founder,
+ * 20 and 21 Dec 2026: never a big empty placeholder). A failed read is never
+ * folded into that.
  *
  * The preview is a picture, never a control: the box is `inert` and hidden
  * from assistive tech (the tile's name is the door), so nothing in it can be
@@ -178,21 +178,19 @@ export function CellThumb({
   const draws = isModule && !needsSubject;
   // Outside a gallery's budget a tile never runs a frame.
   const framed = near && !!budget?.framed.has(id);
-  // Nothing to draw: the quiet tile (the mark, no text), same box as a
-  // drawn one.
+  // Nothing to draw: NO tile. The card is the compact one and its header
+  // carries the type's mark (never a big empty placeholder).
   const compact =
     cellKey === null ||
     (!query.isError && (needsSubject || (query.data !== undefined && !draws)));
   let body: ReactNode;
-  if (compact) {
-    body = <IdentityMark Icon={Icon} color={color} />;
-  } else if (query.isError) {
+  if (query.isError) {
     body = (
       <IdentityMark Icon={Icon} color={color} label={t("preview.failed")} />
     );
   } else if (seen && query.isLoading) {
     body = (
-      <div className="h-full w-full rounded-xl bg-foreground/[0.05] shimmer-pulse" />
+      <div className="absolute inset-0 rounded-xl bg-foreground/[0.05] shimmer-pulse" />
     );
   } else if (cellKey !== null && draws && framed) {
     body = (
@@ -204,14 +202,19 @@ export function CellThumb({
     // Not read yet, or waiting for a frame: the mark alone.
     body = <IdentityMark Icon={Icon} color={color} />;
   }
+  if (compact) return null;
   return (
     <div
       ref={box}
       aria-hidden
       inert
+      data-gallery-tile="thumb"
       className={`relative ${GALLERY_TILE} w-full overflow-hidden rounded-xl bg-foreground/[0.03] ring-1 ring-inset ring-foreground/[0.06]`}
     >
-      {body}
+      {/* Every state fills the tile by its own box (absolute), never by a
+          percentage of an aspect-ratio box, which collapsed to a blank grey
+          tile. */}
+      <div className="absolute inset-0">{body}</div>
     </div>
   );
 }

@@ -36,7 +36,11 @@ vi.mock("../../../../lib/trpc", () => ({
 
 import { TIME_CATALOGS, en, fr } from "./copy";
 import { releaseFailure } from "./make-release";
-import { VersionsSection, type VersionsSectionProps } from "./versions-section";
+import {
+  VersionsSection,
+  openRowName,
+  type VersionsSectionProps,
+} from "./versions-section";
 import type { VersionsModel } from "./versions-model";
 import { WORKING_COPY } from "./version-address";
 
@@ -127,10 +131,13 @@ describe("the Versions section", () => {
 
   it("every version is a door that names what it opens; the one read is marked", () => {
     const html = draw({ reading: { at: "r-2", compare: null } });
-    expect(html).toContain('aria-label="Read release 2 (Pricing agreed)"');
-    expect(html).toContain('aria-label="Read the working copy"');
+    // The accessible name starts with the visible text, then says what it opens.
     expect(html).toMatch(
-      /aria-label="Read release 2 \(Pricing agreed\)" aria-current="page"/
+      /aria-label="[^"]+\. Read release 2 \(Pricing agreed\)"/
+    );
+    expect(html).toMatch(/aria-label="[^"]+\. Read the working copy"/);
+    expect(html).toMatch(
+      /aria-label="[^"]+\. Read release 2 \(Pricing agreed\)" aria-current="page"/
     );
     expect(html).toContain("data-release-compare");
   });
@@ -236,6 +243,7 @@ describe("a refused release", () => {
       detail:
         "Only an owner or admin of this document's space can make a release.",
     });
+    expect(fr["release.refused"]).not.toBe(en["release.refused"]);
     expect(
       releaseFailure(
         { message: "boom", data: { code: "INTERNAL_SERVER_ERROR" } },
@@ -243,5 +251,14 @@ describe("a refused release", () => {
       )
     ).toEqual({ headline: en["release.failed"], detail: null });
     expect(releaseFailure(null, t)).toBeNull();
+  });
+});
+
+describe("a version row's accessible name", () => {
+  it("starts with the visible text and then says what it opens", () => {
+    const visible = "Release 2 · Pricing agreed";
+    const name = openRowName(visible, "release 2 (Pricing agreed)", t);
+    expect(name.startsWith(visible)).toBe(true);
+    expect(name).toContain("Read release 2 (Pricing agreed)");
   });
 });

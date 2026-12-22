@@ -40,22 +40,27 @@ const RUN_NOUN = nounInSentence(resolveObjectNoun("run"));
 export const RUN_REFUSALS_MAX = 5;
 
 /**
- * The permissions refused in this run's session since the run started, []
- * for none. Throws when the read fails: the caller keeps its own verdict
- * then, never "nothing was refused".
+ * The permissions refused in this run's session since the run started (or
+ * since `since`: a person's run reads only its last turn's, so a refusal
+ * they allowed since never stops it again), [] for none. Throws when the
+ * read fails: the caller keeps its own verdict then, never "nothing was
+ * refused".
  */
-export async function runRefusedPermissions(run: {
-  sessionId: string | null;
-  startedAt: Date | null;
-}): Promise<string[]> {
-  if (!run.sessionId || !run.startedAt) return [];
+export async function runRefusedPermissions(
+  run: {
+    sessionId: string | null;
+    startedAt: Date | null;
+  },
+  since: Date | null = run.startedAt
+): Promise<string[]> {
+  if (!run.sessionId || !since) return [];
   const rows = await db
     .select({ permissions: accessRefusals.permissions })
     .from(accessRefusals)
     .where(
       and(
         eq(accessRefusals.lastSessionId, run.sessionId),
-        gte(accessRefusals.lastSeenAt, run.startedAt)
+        gte(accessRefusals.lastSeenAt, since)
       )
     )
     .limit(50);

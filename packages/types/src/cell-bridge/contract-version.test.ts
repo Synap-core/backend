@@ -149,7 +149,8 @@ import {
  * a frame's new conversation).
  * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
- * 55 adds a microphone for any module frame (`dictation`: the three
+ * 55 is the view narrow (its params live in the read ops already hashed).
+ * 57 adds a microphone for any module frame (`dictation`: the three
  * messages, the actions, states, reasons and the text's limit, and the live
  * op `dictate`, which `live` already carries).
  */
@@ -205,7 +206,10 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 54: recorded from CI's first run (the Mac runs no tests): replace with the
   // hash the shape test prints.
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
-  55: "507ff94805dd39fc13d7a6ee476e4a3c051f81cd40f908776b9a62a3f25bc86c",
+  // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
+  55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
+  // 57: recorded from the devbox run of this test (the Mac runs no tests).
+  57: "0000000000000000000000000000000000000000000000000000000000000000",
 };
 
 describe("the frame contract's version", () => {
@@ -529,8 +533,23 @@ describe("the frame contract at 51", () => {
 });
 
 describe("the frame contract at 55", () => {
-  it("is at least 55 from the frame dictation on (the live op dictate, three messages)", () => {
+  it("is at least 55 from the view narrow on (views.execute takes search and statuses, lifecycle.board takes search)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
+    expect(CELL_BRIDGE_READ_OPS["views.execute"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+      "search",
+      "statuses",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["lifecycle.board"]).toContain("search");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("statuses")).toBe(true);
+  });
+});
+
+describe("the frame contract at 57", () => {
+  it("is at least 57 from the frame dictation on (the live op dictate, three messages)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(57);
     expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("dictate");
     expect(FRAME_DICTATION_MESSAGE_TYPES).toEqual([
       "synap:dictation",
