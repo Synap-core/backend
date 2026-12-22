@@ -1485,7 +1485,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Get all relations for an entity — inbound and outbound. Returns typed edges with sourceEntityId, targetEntityId, and relation type. Dependencies ('blocks' / 'depends_on') are included: they are stored as one dependency link, so their row carries storedAs:'link' and a link id. Check before synap_link_entities to avoid duplicates. Use to understand an entity's connections.",
+        "Get all relations for an entity — inbound and outbound. `relations` = typed edges (type, sourceEntityId, targetEntityId); `entities` = the neighbours. Dependencies ('blocks' / 'depends_on') are included: they are stored as one dependency link, so their row carries storedAs:'link' and a link id. Check before synap_link_entities to avoid duplicates.",
       input: z.object({
         entityId: z.string().describe("Entity UUID to get relations for"),
         workspaceId: z.string().optional().describe("Workspace ID (optional)"),
