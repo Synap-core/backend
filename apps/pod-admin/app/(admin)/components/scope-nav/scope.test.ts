@@ -10,6 +10,7 @@ import { SPACE_NAV_SECTIONS, spaceNav } from "@synap-core/types/space-nav";
 import { navSection, sectionFor } from "../../../../lib/console-nav";
 import {
   activeRowKey,
+  navRows,
   scopeBesideObject,
   scopeGoalsHref,
   scopeHref,
@@ -112,10 +113,18 @@ describe("scopeHref", () => {
     }
   });
 
-  it("opens goals and chats at their /open pages, and a project's space as that space", () => {
-    expect(scopeHref(ws, { kind: "goal", id: "g1" })).toBe("/open/track/g1");
+  it("opens chats at their /open pages, a project's goal and space inside the project", () => {
     expect(scopeHref(ws, { kind: "chat", id: "c1" })).toBe("/open/channel/c1");
-    expect(scopeHref(pr, { kind: "space", id: WS })).toBe(`/workspaces/${WS}`);
+    // Inside a project, a space and a goal keep the project (21 Dec 2026).
+    expect(scopeHref(pr, { kind: "space", id: WS })).toBe(
+      `/projects/${PR}/spaces/${WS}`
+    );
+    expect(scopeHref(pr, { kind: "goal", id: "g1" })).toBe(
+      `/projects/${PR}/goals/g1`
+    );
+    // Outside one they are as they were: the whole space, the outside page.
+    expect(scopeHref(ws, { kind: "goal", id: "g1" })).toBe("/open/track/g1");
+    expect(scopeHref(ws, { kind: "space", id: WS })).toBe(`/workspaces/${WS}`);
   });
 
   it("puts a space's settings on its page's settings tab", () => {
@@ -123,6 +132,41 @@ describe("scopeHref", () => {
     expect(scopeHref(ws, { kind: "settings" })).toBe(
       `/workspaces/${WS}?tab=overview`
     );
+  });
+});
+
+describe("activeRowKey inside a project", () => {
+  const nav = spaceNav({
+    scope: { kind: "project", id: PR },
+    goals: [{ id: "g1", name: "First three clients" }],
+    spaces: [
+      { id: WS, name: "Sales" },
+      { id: "9f93c23b-4774-48ec-83b0-aaa570f5441d", name: "Content" },
+    ],
+  });
+  const rowOf = (target: Parameters<typeof scopeHref>[1]) =>
+    navRows(nav).find(
+      (r) => JSON.stringify(r.target) === JSON.stringify(target)
+    )?.key ?? null;
+
+  it("keeps the project's sidebar on a space seen through it, with that space row marked", () => {
+    const path = `/projects/${PR}/spaces/${WS}`;
+    expect(scopeOf(path, q(""))).toEqual({ kind: "project", id: PR });
+    const key = rowOf({ kind: "space", id: WS });
+    expect(key).not.toBeNull();
+    expect(activeRowKey(nav, path, q(""))).toBe(key);
+    // The other space is not marked.
+    expect(activeRowKey(nav, path, q(""))).not.toBe(
+      rowOf({ kind: "space", id: "9f93c23b-4774-48ec-83b0-aaa570f5441d" })
+    );
+  });
+
+  it("keeps the project's sidebar on a goal inside it, with that goal row marked", () => {
+    const path = `/projects/${PR}/goals/g1`;
+    expect(scopeOf(path, q(""))).toEqual({ kind: "project", id: PR });
+    const key = rowOf({ kind: "goal", id: "g1" });
+    expect(key).not.toBeNull();
+    expect(activeRowKey(nav, path, q(""))).toBe(key);
   });
 });
 

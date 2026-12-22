@@ -27,6 +27,9 @@ const h = vi.hoisted(() => ({
   /** `projects.outputs({ trackId })`: the goal's sessions' outputs. */
   outputs: [] as unknown[],
   outputsAsked: [] as unknown[],
+  /** `focusSessions.list({ trackId, nextMove })`: the goal's sessions. */
+  sessions: [] as unknown[],
+  sessionsAsked: [] as unknown[],
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -116,14 +119,19 @@ vi.mock("../../../../lib/trpc", () => {
         },
       },
       focusSessions: {
-        list: query(() => [
-          {
-            id: "s-1",
-            status: "active",
-            title: "Resolver learns goals",
-            goal: null,
+        list: {
+          useQuery: (input: unknown) => {
+            h.sessionsAsked.push(input);
+            return {
+              data: h.sessions,
+              isLoading: false,
+              isSuccess: true,
+              isError: false,
+              error: null,
+              refetch: () => undefined,
+            };
           },
-        ]),
+        },
       },
     },
   };
@@ -274,6 +282,15 @@ beforeEach(() => {
   h.installed = [];
   h.cellAsked = [];
   h.outputs = [];
+  h.sessionsAsked = [];
+  h.sessions = [
+    {
+      id: "s-1",
+      status: "active",
+      title: "Resolver learns goals",
+      goal: null,
+    },
+  ];
 });
 
 describe("GoalObject — what a goal link lands on", () => {
@@ -319,26 +336,72 @@ describe("GoalObject — what a goal link lands on", () => {
   });
 });
 
-describe("GoalObject — where the goal sits, and its work as a map", () => {
-  it("an older bundle (no work-map cell): the session list, the page as it was", () => {
+describe("GoalObject — a promise and its progress, in order", () => {
+  it("reads the goal's sessions with the needs-you facts, and draws no work map", () => {
+    h.installed = [{ key: WORK_MAP, runtime: "frame" }];
     h.goal = goalWith(OPEN_CRITERIA);
     const out = render();
-    expect(out).toContain("Resolver learns goals");
+    expect(h.sessionsAsked).toEqual([
+      expect.objectContaining({ trackId: GOAL, nextMove: true }),
+    ]);
+    // The cell is the project's Goals page's, never this page's.
     expect(h.cellAsked).toEqual([]);
     expect(out).not.toContain('data-testid="work-map-frame"');
+    expect(out).toContain("Resolver learns goals");
     // A quiet root goal says nothing more: no empty fact, no empty line.
     expect(out).not.toContain(WORK_MAP_EN["goal.parent"]);
     expect(out).not.toContain(WORK_MAP_EN["goal.pillars"]);
     expect(out).not.toContain('data-testid="goal-rollup"');
+    // No wait-type chip row at rest.
+    expect(out).not.toContain("Your answer");
   });
 
-  it("with the cell: this goal's sessions are the map, and the list is not drawn", () => {
-    h.installed = [{ key: WORK_MAP, runtime: "frame" }];
+  it("orders Done when, Needs you, Moving; only this goal's asks, never twice", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.sessions = [
+      {
+        id: "s-ask",
+        status: "active",
+        title: "Pick the pricing",
+        unitFacts: { owedFromYou: 1, pendingDecisions: 0 },
+        holder: { status: "ok", holder: { waitKind: "answer" } },
+      },
+      {
+        id: "s-ci",
+        status: "active",
+        title: "Land the resolver",
+        unitFacts: { owedFromYou: 0, pendingDecisions: 0 },
+        holder: { status: "ok", holder: { waitKind: "ci" } },
+      },
+      {
+        id: "s-done",
+        status: "done",
+        title: "Old closed work",
+        unitFacts: { owedFromYou: 0, pendingDecisions: 0 },
+      },
+    ];
+    const out = render();
+    const done = out.indexOf("Done when");
+    const needs = out.indexOf('data-testid="goal-needs-you"');
+    const moving = out.indexOf('data-testid="goal-moving"');
+    expect(done).toBeGreaterThan(-1);
+    expect(needs).toBeGreaterThan(done);
+    expect(moving).toBeGreaterThan(needs);
+    // The ask is under Needs you only; the CI one is Moving, under its wait.
+    expect(out.indexOf("Pick the pricing")).toBeGreaterThan(needs);
+    expect(out.indexOf("Pick the pricing")).toBeLessThan(moving);
+    expect(out.split("Pick the pricing").length - 1).toBe(1);
+    expect(out.indexOf("Land the resolver")).toBeGreaterThan(moving);
+    expect(out).toContain(resolveWaitKindLabel("ci"));
+    // A closed session is neither.
+    expect(out).not.toContain("Old closed work");
+  });
+
+  it("omits Needs you when nothing waits on the person", () => {
     h.goal = goalWith(OPEN_CRITERIA);
     const out = render();
-    expect(h.cellAsked).toEqual([{ typeKey: WORK_MAP }]);
-    expect(out).toContain('data-testid="work-map-frame"');
-    expect(out).not.toContain("Resolver learns goals");
+    expect(out).not.toContain('data-testid="goal-needs-you"');
+    expect(out).toContain('data-testid="goal-moving"');
   });
 
   it("shows its KPI as stated, the goal it is part of and its pillars as doors, and the rollup line", () => {

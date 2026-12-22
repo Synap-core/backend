@@ -131,6 +131,10 @@ const READERS: Record<string, Handling> = {
     why: "an agent's run of a rule's automation checks the rule's expiry; a prose rule owns no automation",
     evidence: [LOOP_GATE],
   },
+  "packages/api/src/services/access-requests/rerun-blocked.ts": {
+    why: "a re-run after an allowed access request skips an automation whose rule has lapsed, read from the loop blob's expiry; a prose rule owns no automation, so it never gates a re-run",
+    evidence: [LOOP_GATE],
+  },
   "packages/api/src/services/workspace-to-package-definition.ts": {
     why: "a package's rules[] carries rule-loop rules (intent + sentence); a prose rule is a skill, and workspace skills are not exported, so it is skipped, never converted into a loop rule",
     evidence: [/readRuleMetadata\([^)]*\);\s*if \(!meta\) continue/],

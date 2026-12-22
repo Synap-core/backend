@@ -31,7 +31,8 @@ export const en = {
   "space.tab.overview": "Overview",
   "space.tab.members": "Members",
   "space.tab.apiKeys": "API keys",
-  "space.tab.connections": "Connections",
+  "space.door.sources": "Sources in this space",
+  "space.door.keys": "Keys",
   "space.tab.governance": "Governance",
   // The page's own mark (archived, or updated in the last 7 days, or not):
   // not the pod's space status, so not the status vocabulary's words.
@@ -68,7 +69,8 @@ export const fr: Catalog<typeof en> = {
   "space.tab.overview": "Vue d’ensemble",
   "space.tab.members": "Membres",
   "space.tab.apiKeys": "Clés d’API",
-  "space.tab.connections": "Connexions",
+  "space.door.sources": "Sources de cet espace",
+  "space.door.keys": "Clés",
   "space.tab.governance": "Gouvernance",
   "space.mark.archived": "Archivé",
   "space.mark.active": "Actif",

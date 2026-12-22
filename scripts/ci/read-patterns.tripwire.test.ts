@@ -323,6 +323,169 @@ await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);`,
     });
   });
 
+  describe("events-unbounded: the clock in every form (backend#2251 review)", () => {
+    const tpl = (bound: string) =>
+      `${IMPORTS}const p = drizzleSql\`EXISTS (SELECT 1 FROM events e WHERE e.subject_id = \${id} AND ${bound})\`;`;
+    const chain = (bound: string) =>
+      `${IMPORTS}await db.select({ s: events.id }).from(events).where(and(eq(events.subjectId, id), ${bound}));`;
+    const at = (src: string) => sitesIn(src, "events-unbounded");
+
+    // Each of these read the clock, so TimescaleDB plans every chunk. Under
+    // the detector of main 2a68a20b every one of them was counted as bounded.
+    const CLOCK_FORMS = [
+      // 1. the reversed form
+      "now() - interval '1 day' < e.timestamp",
+      "(now() - interval '1 day') <= e.timestamp",
+      "date_trunc('day', now()) <= e.timestamp",
+      // 2. nested parentheses
+      "e.timestamp >= ((now() - interval '1 day'))",
+      "e.timestamp >= (((now()) - interval '1 day'))",
+      // 3. a clock inside a function, or the quoted spelling
+      "e.timestamp >= date_trunc('day', now())",
+      "e.timestamp >= date_trunc('day', now() AT TIME ZONE 'UTC') - interval '2 day'",
+      "e.timestamp >= greatest(now() - interval '1 day', ${floor})",
+      "e.timestamp >= greatest(${floor}, now() - interval '1 day')",
+      "e.timestamp >= coalesce(${since}, now())",
+      "e.timestamp >= 'now'::timestamptz - interval '1 day'",
+      "e.timestamp >= ('now'::timestamptz - interval '1 day')",
+    ];
+    it.each(CLOCK_FORMS)("flags a clock bound: %s", (bound) => {
+      expect(at(tpl(bound)), bound).toHaveLength(1);
+    });
+
+    it("flags every clock spelling, bare or wrapped", () => {
+      for (const clock of [
+        "now()",
+        "current_timestamp",
+        "CURRENT_TIMESTAMP(3)",
+        "localtimestamp",
+        "clock_timestamp()",
+        "statement_timestamp()",
+        "transaction_timestamp()",
+        "current_date",
+      ]) {
+        expect(at(tpl(`e.timestamp >= ${clock}`)), clock).toHaveLength(1);
+        expect(
+          at(tpl(`e.timestamp >= date_trunc('day', ${clock})`)),
+          clock
+        ).toHaveLength(1);
+        expect(at(tpl(`${clock} <= e.timestamp`)), clock).toHaveLength(1);
+      }
+    });
+
+    it("flags a quoted 'now' bound written in a drizzle chain", () => {
+      expect(
+        at(
+          chain(
+            "drizzleSql`timestamp >= 'now'::timestamptz - interval '1 day'`"
+          )
+        )
+      ).toHaveLength(1);
+    });
+
+    it("does NOT flag a constant bound, in any of those shapes", () => {
+      for (const bound of [
+        "e.timestamp >= ${since}",
+        "${since} <= e.timestamp",
+        "${since} < e.timestamp",
+        "(${since}) <= e.timestamp",
+        "e.timestamp >= ((${since}))",
+        "e.timestamp >= date_trunc('day', ${since}::timestamptz)",
+        "e.timestamp >= date_trunc('day', '2026-01-01'::timestamptz)",
+        "e.timestamp >= greatest(${a}, ${b})",
+        "date_trunc('day', ${since}) <= e.timestamp",
+        // the clock on ANOTHER clause is not the bound's operand
+        "e.timestamp >= ${since} AND e.created_at < now()",
+        "now() > e.created_at AND e.timestamp >= ${since}",
+      ])
+        expect(at(tpl(bound)), bound).toHaveLength(0);
+      expect(at(chain("gte(events.timestamp, since)"))).toHaveLength(0);
+      expect(
+        at(chain("drizzleSql`timestamp >= '2026-01-01'::timestamptz`"))
+      ).toHaveLength(0);
+    });
+
+    it("does NOT flag now() on a column that is not the events hypertable", () => {
+      const other = (where: string) =>
+        `${IMPORTS}const p = drizzleSql\`SELECT 1 FROM focus_sessions fs WHERE ${where}\`;`;
+      for (const where of [
+        "fs.created_at >= now() - interval '1 day'",
+        "now() - interval '1 day' < fs.created_at",
+        "fs.created_at >= date_trunc('day', now())",
+        "fs.timestamp >= ((now() - interval '1 day'))",
+      ])
+        expect(at(other(where)), where).toHaveLength(0);
+    });
+
+    it("flags a clock hidden in a CASE branch, in both directions", () => {
+      for (const bound of [
+        "e.timestamp >= CASE WHEN ${x} THEN ${a} ELSE now() END",
+        "e.timestamp >= CASE WHEN ${x} THEN now() ELSE ${a} END",
+        "e.timestamp >= CASE WHEN ${x} THEN ${a} ELSE (CASE WHEN ${y} THEN ${b} ELSE now() END) END",
+        "CASE WHEN ${x} THEN ${a} ELSE now() END <= e.timestamp",
+        "CASE WHEN ${x} THEN now() ELSE ${a} END < e.timestamp",
+      ])
+        expect(at(tpl(bound)), bound).toHaveLength(1);
+      // a CASE of constants, with a clock on ANOTHER clause, is a bound
+      for (const bound of [
+        "e.timestamp >= CASE WHEN ${x} THEN ${a} ELSE ${b} END AND e.created_at < now()",
+        "CASE WHEN ${x} THEN ${a} ELSE ${b} END <= e.timestamp",
+      ])
+        expect(at(tpl(bound)), bound).toHaveLength(0);
+    });
+
+    it("an apostrophe or a now() inside a SQL comment changes nothing", () => {
+      const sql = (body: string) =>
+        `${IMPORTS}const p = drizzleSql\`SELECT 1 FROM events e WHERE e.subject_id = \${id}\n AND ${body}\`;`;
+      for (const body of [
+        // quote parity: the apostrophe must not swallow the later now()
+        "e.timestamp >= ${since} -- don't widen\n AND e.created_at < now()",
+        "e.timestamp >= ${since} /* don't */ AND e.created_at < now()",
+        // a comment that names the old clock bound
+        "e.timestamp >= ${since} -- was now() - interval '1 day'",
+        "e.timestamp >= ${since} /* was now() */",
+        "e.timestamp >= /* was now() */ ${since}",
+        // the reverse direction
+        "e.created_at < now() AND -- don't\n ${since} <= e.timestamp",
+        "e.created_at < now() AND /* don't */ ${since} <= e.timestamp",
+        "-- now() was here\n ${since} <= e.timestamp",
+      ])
+        expect(at(sql(body)), body).toHaveLength(0);
+      // a comment does not hide a real clock bound
+      for (const body of [
+        "e.timestamp >= now() -- ok\n - interval '1 day'",
+        "e.timestamp >= /* c */ now() - interval '1 day'",
+        "now() /* don't */ - interval '1 day' < e.timestamp",
+      ])
+        expect(at(sql(body)), body).toHaveLength(1);
+    });
+
+    it("a constant bound ends at GROUP / ORDER / LIMIT / HAVING", () => {
+      for (const tail of [
+        "GROUP BY date_trunc('day', now())",
+        "ORDER BY now()",
+        "LIMIT greatest(1, extract(epoch from now())::int)",
+        "GROUP BY 1 HAVING max(e.created_at) < now()",
+      ])
+        expect(
+          at(
+            `${IMPORTS}const p = drizzleSql\`SELECT 1 FROM events e WHERE e.subject_id = \${id} AND e.timestamp >= \${since} ${tail}\`;`
+          ),
+          tail
+        ).toHaveLength(0);
+    });
+
+    it("sees the genuine site the old detector missed (summarizeAgentRuns' nested date_trunc bound)", () => {
+      const src = `${IMPORTS}const q = \`
+        SELECT 1 FROM events
+        WHERE type = 'x' AND user_id = $1
+          AND timestamp >= ((date_trunc('day', now() AT TIME ZONE 'UTC')
+                             - make_interval(days => $2::int - 1)) AT TIME ZONE 'UTC')\${wsClause}
+        GROUP BY 1\`;`;
+      expect(at(src)).toHaveLength(1);
+    });
+  });
+
   describe("key-cast-to-text", () => {
     it("flags backend#1341's ended-run probe (the code it replaced)", () => {
       const before = `${IMPORTS}

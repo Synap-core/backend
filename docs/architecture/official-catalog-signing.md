@@ -19,7 +19,7 @@ The owner's decisions (2026-10-19):
 
 **What the pod does today.** It ships with `SYNAP_CATALOG_ROOT_KEYS = []`
 (`packages/jobs/src/workers/official-catalog-signature.ts`): it fetches nothing, blocks nothing, and Marketplace ›
-Sources says "Synap's catalog isn't signed yet". Once a release carries the roots (or an operator sets keys), every
+Catalogs says "Synap's catalog isn't signed yet". Once a release carries the roots (or an operator sets keys), every
 official catalog sync checks root → keys statement → index, stores the verified digests in
 `official_catalog_digests`, and checks every official definition against them before it installs or converges
 (`packages/api/src/services/capabilities/official-catalog-trust.ts`). Until `SYNAP_CATALOG_ENFORCE_SIGNATURE=1` a

@@ -211,6 +211,8 @@ import {
   parkedBeforeFiling,
   parkedMessage,
   foldedBeforeFiling,
+  mergedIntoAccessRequestBeforeFiling,
+  mergedIntoAccessRequestMessage,
   foldedMessage,
   fieldsOnFileMessage,
   formFieldsOnFile,
@@ -4663,6 +4665,9 @@ export async function updateFocusSession(
         ...onFile.map((f) => fieldsOnFileMessage(f.label, f.fields, f.skipped)),
         ...parkedBeforeFiling(outputsBefore, outputsAfter).map(parkedMessage),
         ...foldedBeforeFiling(outputsBefore, outputsAfter).map(foldedMessage),
+        ...mergedIntoAccessRequestBeforeFiling(outputsBefore, outputsAfter).map(
+          mergedIntoAccessRequestMessage
+        ),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>

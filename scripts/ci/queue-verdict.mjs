@@ -27,6 +27,9 @@
  *     today); every FULL_EVERY+1-th run re-measures main whole, so drift the
  *     queue cannot see (siblings, load, the runner) still surfaces, and the
  *     shard plan (shard-plan.mjs) keeps its source of full-run reports.
+ *   - that queue run's own Full suite was the FULL tier (or docs only): an
+ *     entry that touched only apps/pod-admin/ ran the selected tier
+ *     (ci-changes.mjs "THE EXCEPTION"), and its push runs everything;
  *   - only `refs/heads/main`, with the kill switch on (ci.yml QUEUE_VERDICT);
  *     an admin or direct push has no queue run; a failed read is "no".
  * Everything else the push run runs as today: the Release gate, API e2e (a
@@ -39,6 +42,23 @@
 
 /** The "What changed" step that names the queue run a push run's Full suite was taken from. */
 export const QUEUE_VERDICT_STEP = /^Queue verdict (\d+)$/;
+
+/** The tier a run's Full suite ran ("What changed" › `Tested scope <scope>`), as ci-changes.mjs TESTED_SCOPE_STEP. */
+export const TESTED_SCOPE_STEP = /^Tested scope (full|selected|none)$/;
+
+/** Tiers whose queue run stands in for a push's Full suite: the whole suite, or docs only. A pod-admin-only entry runs "selected" and never does. */
+export const VOUCHING_SCOPES = ["full", "none"];
+
+/** The tier a queue run's Full suite ran (its jobs, from the jobs API), or null when it names none. Pure. */
+export function testedScopeOf(jobs) {
+  const steps =
+    (jobs ?? []).find((j) => j?.name === "What changed")?.steps ?? [];
+  for (const st of steps) {
+    const m = TESTED_SCOPE_STEP.exec(st?.name ?? "");
+    if (m) return m[1];
+  }
+  return null;
+}
 
 /** At most this many push runs in a row take the queue's Full suite; the next runs it. */
 export const FULL_EVERY = 10;
@@ -138,6 +158,17 @@ export async function queueVerdict(
       ).check_runs ?? [];
     const problem = queueRunProblem({ ...green, checks }, sha, required);
     if (problem) return { why: `${problem}: the Full suite runs` };
+    // A queue entry made only of apps/pod-admin/ files runs the selected tier
+    // (ci-changes.mjs "THE EXCEPTION"): its green says nothing about the rest
+    // of the suite, so a push to main runs the Full suite itself.
+    const scope = testedScopeOf(
+      (await get(`/actions/runs/${green.id}/jobs?filter=latest&per_page=100`))
+        .jobs
+    );
+    if (!VOUCHING_SCOPES.includes(scope))
+      return {
+        why: `queue run ${green.id} ran ${scope ? `the ${scope} tier` : "a tier it does not name"}, not the full suite: the Full suite runs`,
+      };
 
     const earlier = (
       (

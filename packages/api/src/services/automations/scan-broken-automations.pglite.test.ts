@@ -87,11 +87,13 @@ const AGENT = "55555555-5555-4555-8555-555555555555";
 async function brokenRule(opts: {
   workspaceId: string | null;
   owner: string;
+  /** When it moved to `error` (the writer stamps `updated_at`). Default 2 days ago. */
+  brokeAt?: string;
 }): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into automations (id, workspace_id, created_by, name, status, error_message)
-     values ($1, $2, $3, $4, 'error', 'Turned off automatically after 10 failed runs and no successes.')`,
+    `insert into automations (id, workspace_id, created_by, name, status, error_message, updated_at)
+     values ($1, $2, $3, $4, 'error', 'Turned off automatically after 10 failed runs and no successes.', ${opts.brokeAt ?? "now() - interval '2 days'"})`,
     [id, opts.workspaceId, opts.owner, `rule-${id}`]
   );
   return id;
@@ -140,6 +142,36 @@ describe("scanBrokenAutomations: rules for all spaces", () => {
     await brokenRule({ workspaceId: null, owner: AGENT });
     await scanBrokenAutomations();
     expect(h.toUser.map((n) => n.userId)).toEqual([PERSON]);
+  });
+
+  it("is told once per breakage: not again days later while it stays broken", async () => {
+    const a = await brokenRule({
+      workspaceId: null,
+      owner: PERSON,
+      brokeAt: "now() - interval '10 days'",
+    });
+    await q(
+      `insert into notifications (id, type, source_id, user_id, created_at) values ($1, 'automation.broken', $2, $3, now() - interval '9 days')`,
+      [randomUUID(), a, PERSON]
+    );
+    const out = await scanBrokenAutomations();
+    expect(out).toEqual({ scanned: 1, notified: 0 });
+    expect(h.toUser).toEqual([]);
+  });
+
+  it("is told again when it recovered and broke again (a newer breakage)", async () => {
+    const a = await brokenRule({
+      workspaceId: null,
+      owner: PERSON,
+      brokeAt: "now() - interval '1 hour'",
+    });
+    await q(
+      `insert into notifications (id, type, source_id, user_id, created_at) values ($1, 'automation.broken', $2, $3, now() - interval '9 days')`,
+      [randomUUID(), a, PERSON]
+    );
+    const out = await scanBrokenAutomations();
+    expect(out).toEqual({ scanned: 1, notified: 1 });
+    expect(h.toUser[0]).toMatchObject({ sourceId: a });
   });
 
   it("is not told twice inside the cooldown", async () => {

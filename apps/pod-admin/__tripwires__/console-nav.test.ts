@@ -182,6 +182,9 @@ describe("console nav", () => {
         "review",
         "rules",
         "settings",
+        // Your network › Sources: `connectors.sources` with `whose: "mine"`,
+        // floored on the caller; the pod-wide lens is the admin's (route-policy).
+        "sources",
         // Know-how › Skills: Tools' own floored `skills.list` read (route-policy).
         "skills",
         "spaces",
