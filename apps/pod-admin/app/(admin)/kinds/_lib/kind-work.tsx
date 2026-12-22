@@ -47,6 +47,8 @@ export function useKindWork(ctx: KindCtx): {
   map: WorkMap | null;
   refs: readonly ProcessRefLike[];
   more: number;
+  /** Read again the processes whose read failed. */
+  retryUnread: () => void;
 } {
   const all = ctx.processes ?? [];
   const refs = all.slice(0, KIND_WORK_PROCESSES_READ);
@@ -68,6 +70,10 @@ export function useKindWork(ctx: KindCtx): {
     map: stages ? workMap(stages, processes) : null,
     refs,
     more: all.length - refs.length,
+    retryUnread: () =>
+      results.forEach((r) => {
+        if (r.isError) void r.refetch();
+      }),
   };
 }
 
@@ -80,7 +86,7 @@ export function KindWorkTab({
 }) {
   const t = kindsT();
   const { lifecycle, none, stages } = ctx.reads;
-  const { map, refs, more } = useKindWork(ctx);
+  const { map, refs, more, retryUnread } = useKindWork(ctx);
 
   let stageBody: ReactNode;
   if (lifecycle.isLoading || ctx.processesRead === "loading") {
@@ -164,9 +170,11 @@ export function KindWorkTab({
             </>
           )}
           {map && map.unread.length > 0 && (
-            <p role="alert" className="text-[12px] text-status-down">
-              {t("work.unread")}: {map.unread.map((p) => p.name).join(", ")}
-            </p>
+            <ResourceRowError
+              compact
+              message={`${t("work.unread")}: ${map.unread.map((p) => p.name).join(", ")}`}
+              onRetry={retryUnread}
+            />
           )}
           {map && map.orphaned.length > 0 && (
             <p className="text-[12px] text-foreground/60">

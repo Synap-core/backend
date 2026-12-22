@@ -5,7 +5,7 @@
  * Rows, each ruling out a wrong outcome:
  *  - at most ONE filled button in every state (the page's budget);
  *  - live: "Analyzing… · Open run", nothing filled, nothing that starts a run;
- *  - failed: said with Retry, never the button;
+ *  - failed: said with Try again, never the button;
  *  - omit: nothing drawn;
  *  - a pack: filled "Review the pack" opens it; "Analyze again" in ⋯;
  *  - the run door's answers: a started run opens; blocked, proposed and
@@ -89,10 +89,10 @@ describe("the header's states", () => {
   });
 
   // Catches: a failed read drawn as a working button.
-  it("failed: said, with Retry, never filled", () => {
+  it("failed: said, with Try again, never filled", () => {
     const out = render({ kind: "failed" });
     expect(out).toContain("Couldn’t check the analysis");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).not.toContain("Analyze with AI");
     expect(filled(out)).toBe(0);
   });

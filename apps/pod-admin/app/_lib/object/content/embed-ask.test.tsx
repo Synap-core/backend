@@ -368,7 +368,7 @@ describe("every other state says what it is", () => {
     expect(text(html)).toContain(PROSE);
   });
 
-  it("a FAILED read says so, offers Retry, and is not drawn as 'no question'", () => {
+  it("a FAILED read says so, offers Try again, and is not drawn as 'no question'", () => {
     const { html } = draw({
       state: "failed",
       retry: () => {},
@@ -377,7 +377,7 @@ describe("every other state says what it is", () => {
     expect(html).toContain('data-ask-state="failed"');
     expect(html).toMatch(/role="status"[^>]*data-ask-state="failed"/);
     expect(text(html)).toContain("This question couldn’t be loaded.");
-    expect(html).toContain(">Retry<");
+    expect(html).toContain(">Try again<");
     expect(text(html)).not.toMatch(/closed|available/);
     expect(text(html)).toContain(PROSE);
   });
@@ -385,7 +385,7 @@ describe("every other state says what it is", () => {
   it("a failed read being retried says 'Retrying…' instead of offering the button again", () => {
     const { html } = draw({ state: "failed", retry: () => {}, retrying: true });
     expect(text(html)).toContain("Retrying…");
-    expect(html).not.toContain(">Retry<");
+    expect(html).not.toContain(">Try again<");
   });
 
   it("answered shows the recorded answer, no controls, and keeps the prose", () => {

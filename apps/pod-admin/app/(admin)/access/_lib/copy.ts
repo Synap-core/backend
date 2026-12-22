@@ -50,7 +50,7 @@ export const en = {
   // States.
   "state.loading": "Reading who can do what",
   "state.failed": "Couldn’t read who can do what.",
-  "state.retry": "Retry",
+  "state.retry": "Try again",
   "state.noMatch": "No one matches this filter.",
   "state.clear": "Show everyone",
 

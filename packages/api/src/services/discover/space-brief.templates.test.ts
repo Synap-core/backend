@@ -51,6 +51,7 @@ vi.mock("../profiles/space-relevance.js", () => ({
     playbookKinds: new Set(),
     recordKinds: new Set(),
     viewKindIds: new Set(),
+    hiddenKinds: new Set(),
     toldKinds: "all",
   }),
 }));

@@ -157,7 +157,7 @@ export const COMMAND_BAR_PAGE_LIMITS = {
   keywords: 12,
 } as const;
 
-// The dictation's vocabulary is `frame-dictation.ts`'s (frame contract 54);
+// The dictation's vocabulary is `frame-dictation.ts`'s (frame contract 55);
 // these are the same lists under the command bar's names.
 
 /** Most characters of dictated words one `dictated` carries. */

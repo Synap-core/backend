@@ -1,7 +1,7 @@
 /**
  * Every state of an object drawn by a renderer, each its own drawing:
  * loading (a skeleton for a view; a record's OWN content, never a skeleton),
- * failed (an error with Retry, never the empty card), not installed (the
+ * failed (an error with Try again, never the empty card), not installed (the
  * page's own card, told so), refused (a cell that needs what the bundle
  * lacks), a partial read (`readFailed`: one quiet line), and the cell itself
  * running in the frame. A pod with no frame cell that could draw the object
@@ -191,11 +191,11 @@ describe("RenderedObject — each state", () => {
     expect(iframes(out)).toHaveLength(0);
   });
 
-  it("a failed status read is an error with Retry (and the page's door), never empty", () => {
+  it("a failed status read is an error with Try again (and the page's door), never empty", () => {
     reads.status = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
     const out = draw();
     expect(out).toContain("Couldn’t draw this view");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).toContain("IDENTITY-CARD");
     expect(iframes(out)).toHaveLength(0);
   });
@@ -238,17 +238,17 @@ describe("RenderedObject — each state", () => {
     reads.cell = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
     const out = draw();
     expect(out).toContain("Couldn’t draw this view");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out.indexOf("Couldn’t draw this view")).toBeLessThan(
       out.indexOf("IDENTITY-CARD")
     );
   });
 
-  it("the bundle's modules failing to read is an error with Retry", () => {
+  it("the bundle's modules failing to read is an error with Try again", () => {
     reads.modules = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
     const out = draw();
     expect(out).toContain("Couldn’t draw this view");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(iframes(out)).toHaveLength(0);
   });
 
@@ -259,7 +259,7 @@ describe("RenderedObject — each state", () => {
       "Showing the default: couldn’t read this kind’s choice."
     );
     expect(out).not.toContain("Couldn’t draw");
-    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Try again");
     expect(out).toContain("IDENTITY-CARD");
   });
 });
@@ -303,7 +303,7 @@ describe("a failed draw names its step and its cause (finding 43a76bdd)", () => 
     expect(out).toContain("Couldn’t load the renderer’s shared parts.");
     expect(details(out)).toContain("SERVICE_UNAVAILABLE");
     expect(details(out)).toContain(">503<");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out.indexOf("Couldn’t draw this view")).toBeLessThan(
       out.indexOf("IDENTITY-CARD")
     );

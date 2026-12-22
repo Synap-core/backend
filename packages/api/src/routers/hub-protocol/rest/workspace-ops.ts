@@ -3,7 +3,7 @@
  *
  *   POST  /workspaces/:workspaceId/archive   { restore?, reasoning? }
  *   POST  /workspaces/:workspaceId/restore   { reasoning? }
- *   PATCH /workspaces/:workspaceId           { name?, description? }
+ *   PATCH /workspaces/:workspaceId           { name?, description? } or { extension: { slug, on }, reasoning? }
  *   POST  /entities/move                     { entityIds[], workspaceId, reason? }
  *   POST  /automations/:automationId/move    { workspaceId, reasoning? }
  *   POST  /profiles/grant-access             { profileId, targetWorkspaceId, workspaceId?, reasoning? }
@@ -26,6 +26,7 @@ import {
   moveEntitiesDoor,
   moveObjectDoor,
   renameWorkspaceDoor,
+  setExtensionDoor,
   type WorkspaceOpsActor,
 } from "../../../services/workspace-ops-doors.js";
 import { retireIntoGoverned } from "../../../services/workspace-retire-into.js";
@@ -179,7 +180,17 @@ export function registerWorkspaceOpsRoutes(app: HubHono): void {
       .object({
         name: z.string().trim().min(1).max(100).optional(),
         description: z.string().max(2000).optional(),
+        /** Switch an extension of the space off or on: a change of its own. */
+        extension: z
+          .object({ slug: z.string().min(1).max(200), on: z.boolean() })
+          .optional(),
+        reasoning,
       })
+      .refine(
+        (b) =>
+          !b.extension || (b.name === undefined && b.description === undefined),
+        { message: "Send extension alone, not with name or description" }
+      )
       .safeParse(read.body);
     if (!parsed.success) {
       return c.json(
@@ -188,13 +199,17 @@ export function registerWorkspaceOpsRoutes(app: HubHono): void {
       );
     }
     try {
-      const result = await renameWorkspaceDoor(a.actor, {
-        workspaceId,
-        ...parsed.data,
-      });
+      const { extension, reasoning: why, ...rename } = parsed.data;
+      const result = extension
+        ? await setExtensionDoor(a.actor, {
+            workspaceId,
+            ...extension,
+            reasoning: why,
+          })
+        : await renameWorkspaceDoor(a.actor, { workspaceId, ...rename });
       return jsonGoverned(c, result);
     } catch (err) {
-      return failure(c, err, "workspace rename");
+      return failure(c, err, "workspace update");
     }
   });
 

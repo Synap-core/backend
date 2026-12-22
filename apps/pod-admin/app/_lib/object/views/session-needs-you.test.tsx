@@ -653,7 +653,7 @@ describe("Needs you — the session's own asks, answered in place", () => {
     seen.failed.signals = "first-read";
     const seenText = text(render(<NeedsYouSection sessionId={SESSION_ID} />));
     expect(seenText).toContain("couldn’t be read");
-    expect(seenText).toContain("Retry");
+    expect(seenText).toContain("Try again");
   });
 
   it("a poll that fails after a good read keeps the ask (and its answer) on screen", () => {

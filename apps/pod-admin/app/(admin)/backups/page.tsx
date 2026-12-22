@@ -198,7 +198,7 @@ function PeerRow({ peer }: { peer: SyncPeerLike }) {
               isLoading={reset.isPending}
               onPress={() => reset.mutate({ id: peer.id })}
             >
-              Retry
+              Try again
             </Button>
           ) : undefined
         }

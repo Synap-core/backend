@@ -310,7 +310,7 @@ describe("loading and read failed", () => {
     expect(out).toContain('role="alert"');
     expect(out).toContain("Couldn’t read what this app asks for");
     expect(out).toContain("Nothing was given.");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).toContain("Decline and go back");
   });
 });

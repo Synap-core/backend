@@ -51,7 +51,10 @@ export interface TemplatePackOff {
   hidden: { kinds: string[]; views: string[] };
   /** Playbook and automation ids. */
   paused: { playbooks: string[]; automations: string[] };
-  /** The values taken out of the space's settings, as they were stored. */
+  /**
+   * What was taken out, each as `{at, value}`: the value as it was stored and
+   * its place in the list, so switching on puts the list back in its order.
+   */
   removed: {
     homeBlocks: unknown[];
     sidebarItems: unknown[];

@@ -2,7 +2,7 @@
  * The scope's sidebar as drawn (plan c3968cb8 S2): the shell swaps the
  * pod's nav for it on a space's or a project's page and gives it back
  * everywhere else; each state says what it is (loading, not found, failed
- * with Retry, a part failed, an empty space invites).
+ * with Try again, a part failed, an empty space invites).
  *
  * Data, Display and Engine are the pod sidebar's own sections (its row,
  * its arrow, its pages, its words), each door carrying the scope; Chats
@@ -200,14 +200,14 @@ describe("the scope's sidebar, by state", () => {
     ).not.toThrow();
   });
 
-  it("a part that failed says so, with Retry, and the rest still draws", () => {
+  it("a part that failed says so, with Try again, and the rest still draws", () => {
     const html = draw(ready({ scope, chats: null }));
     expect(html).toContain(en["scope.partial"]);
-    expect(html).toContain(">Retry<");
+    expect(html).toContain(">Try again<");
     expect(html).toContain(`>${shell["nav.section.data"]}<`);
   });
 
-  it("loading, failed and not found keep the way back, and only failed offers Retry", () => {
+  it("loading, failed and not found keep the way back, and only failed offers Try again", () => {
     for (const s of [
       { status: "loading" },
       { status: "failed", retry },
@@ -221,11 +221,11 @@ describe("the scope's sidebar, by state", () => {
     expect(draw({ status: "failed", retry })).toContain(
       en["scope.failed.workspace"]
     );
-    expect(draw({ status: "failed", retry })).toContain(">Retry<");
+    expect(draw({ status: "failed", retry })).toContain(">Try again<");
     expect(draw({ status: "notFound" })).toContain(
       en["scope.notFound.workspace"]
     );
-    expect(draw({ status: "notFound" })).not.toContain(">Retry<");
+    expect(draw({ status: "notFound" })).not.toContain(">Try again<");
   });
 
   it("caps a long group, with Show more in place", () => {

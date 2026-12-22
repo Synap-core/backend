@@ -187,7 +187,7 @@ describe("a stored HTML page on its document page", () => {
       />
     );
     expect(out).toContain("The content couldn’t be loaded.");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(iframes(out)).toEqual([]);
   });
 });

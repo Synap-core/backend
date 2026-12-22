@@ -17,6 +17,7 @@ import {
   COMMAND_BAR_PAGES_MAX,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
+  CELL_FRAME_PROPOSED_DECISIONS,
   CELL_FRAME_PAGE_INIT_FIELDS,
   CHAT_MENTIONABLE_KINDS,
   FRAME_CHAT_MESSAGE_TYPES,
@@ -146,7 +147,9 @@ import {
  * show's `dictation`, `commandBarMessage`).
  * 53 adds a send's fields (`turnSend`: `channelId` and `newConversation`,
  * a frame's new conversation).
- * 54 adds a microphone for any module frame (`dictation`: the three
+ * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
+ * words an edit's frame posts (`proposedDecisions`).
+ * 55 adds a microphone for any module frame (`dictation`: the three
  * messages, the actions, states, reasons and the text's limit, and the live
  * op `dictate`, which `live` already carries).
  */
@@ -199,7 +202,10 @@ const RECORDED_SHAPES: Record<number, string> = {
   51: "202c857f930a0e591c7b29a097fd68531456620cbf75461aa1ee9b7b369738a8",
   52: "10044fa41d0def44ae5e2d0fb33f968c03cfa1271e0b678975638f89ec30e0be",
   53: "d7b62916e0e03ef121f3b4ec34bbbbf6489d79bf19829b7187d59d432b28a81a",
-  54: "3306668e8d7bd0c8d88323153b5a1c37e0088fd3f2d32be68d8843dc2ae4ef64",
+  // 54: recorded from CI's first run (the Mac runs no tests): replace with the
+  // hash the shape test prints.
+  54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
+  55: "pending",
 };
 
 describe("the frame contract's version", () => {
@@ -220,6 +226,7 @@ describe("the frame contract's version", () => {
           openKinds: FRAME_OPEN_KINDS,
           inputs: CELL_FRAME_INPUTS,
           proposedOps: CELL_FRAME_PROPOSED_OPS,
+          proposedDecisions: CELL_FRAME_PROPOSED_DECISIONS,
           kitLayerEmbedding: FRAME_KIT_LAYER_EMBEDDING,
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
@@ -294,13 +301,19 @@ describe("the frame contract's version", () => {
 
   it("is at least 9 from the proposed input on (a cell declares it, only then its init carries it)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(9);
-    expect(CELL_FRAME_INPUTS).toEqual(["proposed"]);
+    expect(CELL_FRAME_INPUTS).toEqual(["proposed", "proposed-edit"]);
     expect(CELL_FRAME_PROPOSED_OPS).toEqual([
       "create",
       "update",
       "delete",
       "move",
     ]);
+  });
+
+  it("is at least 54 from the proposed edit on (a document change drawn in its own editor, decided at the hunk)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(54);
+    expect(CELL_FRAME_INPUTS).toContain("proposed-edit");
+    expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
   });
 
   it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {
@@ -515,9 +528,9 @@ describe("the frame contract at 51", () => {
   });
 });
 
-describe("the frame contract at 54", () => {
-  it("is at least 54 from the frame dictation on (the live op dictate, three messages)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(54);
+describe("the frame contract at 55", () => {
+  it("is at least 55 from the frame dictation on (the live op dictate, three messages)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
     expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("dictate");
     expect(FRAME_DICTATION_MESSAGE_TYPES).toEqual([
       "synap:dictation",

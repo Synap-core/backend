@@ -1179,7 +1179,7 @@ describe("kit layers and the live room (frame contract v6)", () => {
     ).toEqual([{ op: "chat.send" }, { op: "chat.markRead" }]);
   });
 
-  it("a frame's dictation (dictate, frame contract 54) is stored from Synap and refused from any other source, nothing written", async () => {
+  it("a frame's dictation (dictate, frame contract 55) is stored from Synap and refused from any other source, nothing written", async () => {
     const err = await installRendererBundle(layered([{ op: "dictate" }]), {
       userId: "user-1",
       source: "acme",

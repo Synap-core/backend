@@ -1618,7 +1618,9 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       // No intent fits a pod-internal health read: reached by name, from a
       // playbook stage's tools (INTENTIONALLY_UNROUTABLE in the
-      // intent-reachability tripwire).
+      // intent-reachability tripwire). A limited key names it at
+      // /capabilities/execute, gated on `health.read`
+      // (FENCED_RAW_VERB_PERMISSIONS, access/grant-door-fence.ts).
       description:
         "Read one pod health section exactly as synap_diagnose type:<section> reads it: its mark, each metric's newest reading (KPI) and its 14-day trend. section: 'work' (sessions, goals, playbooks, what is owed to the person) or 'reactions' (automations and rules). Only the pod owner or an admin, or an agent or the pod's AI acting for one. A key whose access is limited reads it once it holds the permission 'health.read'; without it, it gets { status: 'withheld', section, reason, allowed, permission: 'health.read', request } (request = the access request already filed: give the person its url, one approval, then go on), never an empty answer; a plain member is refused. Answer: { status: 'ok', section, report: { mode: 'class', type, summary, detail } }. Read-only.",
       parameters: {

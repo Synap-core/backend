@@ -38,7 +38,7 @@ describe("the live op", () => {
       "document.room",
       "chat.send",
       "chat.markRead",
-      // Frame contract 54 adds the host's microphone (`frame-dictation.ts`).
+      // Frame contract 55 adds the host's microphone (`frame-dictation.ts`).
       "dictate",
     ]);
     expect(isCellBridgeLiveOp("document.room")).toBe(true);

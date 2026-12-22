@@ -19,6 +19,7 @@ const facts = (over: Partial<SpaceKindFacts> = {}): SpaceKindFacts => ({
   playbookKinds: none,
   recordKinds: none,
   viewKindIds: none,
+  hiddenKinds: none,
   toldKinds: "all",
   ...over,
 });
@@ -56,6 +57,24 @@ describe("kindRelevanceIn", () => {
       "own",
     ],
     ["a row with no id or home", { slug: "gig" }, facts(), "other"],
+    [
+      "hidden by an extension that is off, though homed and used here",
+      kind({ workspaceId: HERE }),
+      facts({ hiddenKinds: SLUG, recordKinds: K }),
+      "other",
+    ],
+    [
+      "another kind is hidden",
+      kind({ workspaceId: HERE }),
+      facts({ hiddenKinds: new Set(["grant"]) }),
+      "own",
+    ],
+    [
+      "a hidden role is told, not unknown",
+      kind({ profileKind: "role" }),
+      facts({ hiddenKinds: SLUG }),
+      "other",
+    ],
     // Cannot tell is never "other".
     ["withheld, nothing seen", kind(), facts({ toldKinds: none }), null],
     ["told for this kind", kind(), facts({ toldKinds: SLUG }), "other"],

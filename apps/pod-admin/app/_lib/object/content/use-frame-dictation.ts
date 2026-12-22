@@ -2,7 +2,7 @@
 
 /**
  * A running module frame's dictation, for React (`module-frame.tsx`; frame
- * contract 54, `frame-dictation.ts`): the frame's sandbox cannot record, so
+ * contract 55, `frame-dictation.ts`): the frame's sandbox cannot record, so
  * the HOST owns the microphone and the pod's one transcription door, and only
  * the transcript crosses to the frame. The command bar's host does the same
  * for its cell (`command-bar-frame.tsx`); this is that logic for any frame

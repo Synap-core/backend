@@ -65,6 +65,8 @@ export const WAIT_EFFECT_KINDS = [
   "settle_arms",
   "regrade_gate",
   "meet_outcome",
+  "close_proposal",
+  "stale_session",
   "notify",
 ] as const;
 export type WaitEffectKind = (typeof WAIT_EFFECT_KINDS)[number];

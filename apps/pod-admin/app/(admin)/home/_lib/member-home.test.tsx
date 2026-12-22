@@ -255,10 +255,10 @@ describe("the cards draw every state apart", () => {
     expect(access({ kind: "loading" }, true)).toContain("shimmer-pulse");
   });
 
-  it("says a failed read failed, with Retry, never the empty words", () => {
+  it("says a failed read failed, with Try again, never the empty words", () => {
     const out = access({ kind: "failed" });
     expect(out).toContain(en["access.spaces.failed"]);
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).not.toContain(en["access.spaces.empty"]);
   });
 
@@ -356,7 +356,7 @@ describe("the cards draw every state apart", () => {
 });
 
 describe("the cards speak French to a French reader", () => {
-  it("says Retry and the card's words in French", () => {
+  it("says Try again and the card's words in French", () => {
     locale.current = "fr";
     const noop = () => {};
     const failed = renderToStaticMarkup(
@@ -370,7 +370,7 @@ describe("the cards speak French to a French reader", () => {
     expect(failed).toContain("Réessayer");
     expect(failed).toContain(fr["access.spaces.failed"]);
     expect(failed).toContain(fr["access.title"]);
-    expect(failed).not.toContain("Retry");
+    expect(failed).not.toContain("Try again");
   });
 });
 

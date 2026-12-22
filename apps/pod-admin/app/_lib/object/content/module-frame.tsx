@@ -1317,7 +1317,7 @@ export function ModuleFrame({
   });
   const turnGateRef = useRef(liveTurn.gate);
   turnGateRef.current = liveTurn.gate;
-  // The microphone the host lends it (frame contract 54): only a cell that
+  // The microphone the host lends it (frame contract 55): only a cell that
   // declares `dictate`, and only once the frame has started.
   useFrameDictation({
     enabled: dictate && !readOnly && !review,
