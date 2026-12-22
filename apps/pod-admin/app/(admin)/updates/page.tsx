@@ -10,12 +10,9 @@
  *                      both stored on the POD
  *                      (`/api/pod-updates`). Editable only by a pod admin
  *                      (`canEdit`); the pod re-checks on every write.
- *   • Update now     — a button (pod admins): the host action door
- *                      (`podHealth.requestAction` "update-now"); the HOST
- *                      picks the release (its channel's latest), refuses a
- *                      pinned pod, and runs it like any update request. The
- *                      console never shows a command to type on the server
- *                      (founder, 21 Dec 2026).
+ *   • Update now     — the exact host command. The console cannot run host
+ *                      commands (the engine runs on the machine hosting the
+ *                      pod), so it says so and offers the command to copy.
  *   • Renderers      — a door to Building blocks › Renderers, where Synap's
  *                      renderers and their updates are handled (one door:
  *                      this page never draws a second copy). That card
@@ -32,8 +29,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "@synap-core/types/i18n";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import { trpc } from "../../../lib/trpc";
-import { useHostActions } from "../health/_lib/use-host-actions";
+import { CommandLine } from "../../_lib/command-line";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import { navLabel } from "../../../lib/console-nav";
 import { displayTabHref } from "../display/_lib/display-tabs";
@@ -49,7 +45,6 @@ import {
   AUTO_UPDATE_ANCHOR,
   autoSubline,
   currentRelease,
-  diskCleanFor,
   hostLine,
   type HostLine,
   type HostMark,
@@ -59,10 +54,7 @@ import {
   shownChannel,
   UPDATE_CHANNELS,
   UPDATE_NOW_ANCHOR,
-  UPDATE_NOW_ACTION,
-  updateNowState,
-  type HostActionsView,
-  type UpdateNowState,
+  updateCommand,
   type PodUpdatesView,
   type UpdateChannel,
   type UpdateSettings,
@@ -117,10 +109,7 @@ export default function UpdatesPage() {
             <AutoUpdateCard view={q.data} />
           </div>
           <div id={UPDATE_NOW_ANCHOR} className="scroll-mt-4">
-            <UpdateNowCard
-              channel={shownChannel(q.data)}
-              canEdit={q.data.canEdit}
-            />
+            <UpdateNowCard channel={shownChannel(q.data)} />
           </div>
         </div>
       )}
@@ -177,9 +166,6 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
   const outcome =
     lastUpdate.kind === "recorded" ? outcomeView(lastUpdate.outcome) : null;
   const when = lastUpdate.kind === "recorded" ? lastUpdate.outcome.at : null;
-  // No room to update: the same clean action Pod health offers (one door).
-  const cleanAction = view.canEdit ? diskCleanFor(lastUpdate) : null;
-  const { onHostAction, sendingAction } = useHostActions();
 
   return (
     <SectionCard title={t("release.title")} hint={t("release.hint")}>
@@ -212,22 +198,6 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
                 <p className="text-[12.5px] text-foreground/65">
                   {t("release.why", { reason: outcome.reason })}
                 </p>
-              )}
-              {cleanAction && (
-                <div className="flex flex-col items-start gap-1 pt-1">
-                  <p className="text-[12.5px] text-foreground/65">
-                    {t("release.disk.hint")}
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    isLoading={sendingAction === cleanAction}
-                    isDisabled={sendingAction !== null}
-                    onPress={() => onHostAction(cleanAction)}
-                  >
-                    {t("release.disk.run")}
-                  </Button>
-                </div>
               )}
             </div>
           </div>
@@ -273,8 +243,6 @@ function hostSentence(t: T, line: HostLine): string {
         : t("auto.host.overrideOnNoWindow", { channel });
     case "overrideOff":
       return t("auto.host.overrideOff");
-    case "timerOffLinked":
-      return t("auto.host.timerOffLinked");
     case "timerOff":
       return t("auto.host.timerOff");
     case "timerInactive":
@@ -440,69 +408,14 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
 
 // ─── Update now ─────────────────────────────────────────────────────
 
-function updateNowLine(t: T, s: UpdateNowState): string | null {
-  const when = "at" in s && s.at ? formatRelative(s.at) : "";
-  switch (s.kind) {
-    case "idle":
-      return null;
-    case "waiting":
-      return t("now.waiting");
-    case "busy":
-      return t("now.busy");
-    case "started":
-      return t("now.started", { when });
-    case "refused":
-      return t(`now.refused.${s.reason}`, { when });
-    case "failed":
-      return t("now.failed", { when });
-  }
-}
-
-function UpdateNowCard({
-  channel,
-  canEdit,
-}: {
-  channel: UpdateChannel;
-  canEdit: boolean;
-}) {
+function UpdateNowCard({ channel }: { channel: UpdateChannel }) {
   const t = useT(CATALOGS);
-  const label =
-    UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel;
-  // The host action door's state: pod admins only, like the door itself.
-  const health = trpc.podHealth.get.useQuery(undefined, {
-    enabled: canEdit,
-    refetchInterval: 30_000,
-    retry: false,
-  });
-  const { onHostAction, sendingAction } = useHostActions();
-  const state = updateNowState(
-    (health.data?.actions as HostActionsView | undefined) ?? null
-  );
-  const line = updateNowLine(t, state);
-  const blocked = state.kind === "waiting" || state.kind === "busy";
+  const command = updateCommand(channel);
   return (
     <SectionCard title={t("now.title")} hint={t("now.hint")}>
       <div className="flex flex-col gap-3">
-        <p className="text-[12.5px] text-foreground/65">
-          {t("now.body", { channel: label })}
-        </p>
-        {canEdit ? (
-          <Button
-            size="sm"
-            variant="flat"
-            className="w-fit"
-            isDisabled={blocked}
-            isLoading={sendingAction === UPDATE_NOW_ACTION}
-            onPress={() => onHostAction(UPDATE_NOW_ACTION)}
-          >
-            {t("now.run")}
-          </Button>
-        ) : (
-          <p className="text-[12.5px] text-foreground/65">
-            {t("now.adminOnly")}
-          </p>
-        )}
-        {line && <p className="text-[12.5px] text-foreground">{line}</p>}
+        <p className="text-[12.5px] text-foreground/65">{t("now.body")}</p>
+        <CommandLine command={command} />
       </div>
     </SectionCard>
   );

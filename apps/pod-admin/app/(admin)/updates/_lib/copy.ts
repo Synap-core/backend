@@ -16,20 +16,17 @@ export const en = {
   "release.notRecorded": "Not recorded",
   "release.last": "Last update",
   "release.why": "Why: {reason}",
-  "release.disk.hint":
-    "Removing old release images frees room. Then choose Update now.",
-  "release.disk.run": "Remove old images",
   "release.unreadable": "The record of the last update couldn’t be read.",
   "release.none": "No update has run on this pod yet.",
   "release.older":
-    "This pod’s server runs an older release that can’t show its updates here. They show once it has updated.",
+    "This pod manages updates in a newer version. Update it once from the machine hosting it, then come back.",
   "release.failed": "Couldn’t read this pod’s update status.",
 
   "auto.title": "Auto-update",
   "auto.hint": "Whether the pod installs new releases by itself",
   "auto.switch": "Install updates automatically",
   "auto.on": "New releases on your channel are installed as they come.",
-  "auto.off": "Nothing is installed until you choose Update now.",
+  "auto.off": "Nothing is installed until you update by hand.",
   "auto.intentOn": "Automatic updates are switched on here.",
   "auto.intentOff": "Automatic updates are switched off here.",
   "auto.host.mark.scheduled": "Scheduled",
@@ -44,57 +41,37 @@ export const en = {
   "auto.host.onNoWindow":
     "This server updates nightly on the {channel} channel.",
   "auto.host.overrideOn":
-    "This server’s operator set its update policy, and it decides instead of this switch: it updates nightly {window} (server time) on the {channel} channel.",
+    "This server’s own settings decide, not this switch: it updates nightly {window} (server time) on the {channel} channel. To change that, edit the policy on the server.",
   "auto.host.overrideOnNoWindow":
-    "This server’s operator set its update policy, and it decides instead of this switch: it updates nightly on the {channel} channel.",
+    "This server’s own settings decide, not this switch: it updates nightly on the {channel} channel. To change that, edit the policy on the server.",
   "auto.host.overrideOff":
-    "This server’s operator turned automatic updates off in its own policy, and this switch can’t change that. Update now still works.",
+    "This server’s own settings turn automatic updates off, and this switch can’t change that. To change it, edit the policy on the server.",
   "auto.host.timerOff":
-    "Your setting is on, but this server’s update timer is off and the server couldn’t turn it on by itself, so nothing installs by itself. Choose Update now to install updates yourself.",
-  "auto.host.timerOffLinked":
-    "Your setting is on, but this server’s update timer is off and the server couldn’t turn it on by itself, so nothing installs by itself. Your Synap operator is notified automatically.",
+    "Your setting is on, but this server’s update timer is off and the server couldn’t turn it on by itself, so nothing installs by itself. Tell the person who runs the server.",
   "auto.host.timerInactive":
     "Your setting is on, but this server’s update timer can’t run here (it is masked, or systemd isn’t available), and installing it again wouldn’t help.",
   "auto.host.hostOff":
-    "This server isn’t set to update by itself yet, so nothing installs until you choose Update now.",
+    "This server isn’t set to update by itself yet, so nothing installs until you update it by hand.",
   "auto.host.pending":
     "Not applied yet: this server hasn’t picked up this setting. It checks regularly.",
-  "auto.host.pendingStuck":
-    "This is taking longer than usual: the server picks it up within about 15 minutes.",
+  "auto.host.pendingStuck": "If this stays, check the server.",
   "auto.host.absent":
     "This server hasn’t reported its update status yet. This is normal just after an update; check again in a few minutes.",
   "auto.host.unreadable":
-    "This server’s update status couldn’t be read. Pod health shows the state of the server.",
+    "This server’s update status couldn’t be read. Tell the person who runs the server.",
   "auto.host.unknown":
-    "This pod’s server runs an older release that can’t show its update schedule. It shows once it has updated.",
-  "auto.door.updateNow": "Update now",
+    "This pod is too old to show its server’s update schedule. Update it once by hand to see it here.",
+  "auto.door.updateNow": "Update by hand",
   "auto.channel": "Channel",
   "auto.adminOnly": "Only a pod admin can change these.",
   "auto.save.failed": "Couldn’t save",
   "auto.save.forbidden": "Only a pod admin can change this.",
   "auto.save.retry": "The setting wasn’t changed. Try again.",
 
-  "now.title": "Update now",
-  "now.hint": "Install the latest release of your channel",
+  "now.title": "How to update now",
+  "now.hint": "Run this on the machine that hosts your pod",
   "now.body":
-    "The server installs the latest {channel} release now, checks it, and goes back to this one by itself if it fails. The pod is away for a few minutes.",
-  "now.run": "Update now",
-  "now.adminOnly": "Only a pod admin can update the pod.",
-  "now.waiting": "Asked: the server starts it within a minute.",
-  "now.busy":
-    "The server is doing another task first; try again in a minute.",
-  "now.started":
-    "Update started {when}. Its outcome shows under Release when it ends.",
-  "now.refused.pinned":
-    "The server didn’t start it {when}: its operator has pinned this pod’s release.",
-  "now.refused.waiting":
-    "The server didn’t start it {when}: an update is already waiting to start.",
-  "now.refused.channel":
-    "The server didn’t start it {when}: its channel isn’t updated from here.",
-  "now.refused.policy":
-    "The server didn’t start it {when}: its update policy isn’t valid.",
-  "now.refused.other": "The server didn’t start it {when}.",
-  "now.failed": "The server couldn’t start it {when}. Try again.",
+    "This console can’t run commands on the host, so updating by hand happens in a terminal there.",
 
   "renderers.title": "Renderers",
   "renderers.door":
@@ -112,14 +89,11 @@ export const fr: Catalog<typeof en> = {
   "release.notRecorded": "Non enregistrée",
   "release.last": "Dernière mise à jour",
   "release.why": "Pourquoi : {reason}",
-  "release.disk.hint":
-    "Supprimer les anciennes images de version libère de la place. Choisissez ensuite Mettre à jour maintenant.",
-  "release.disk.run": "Supprimer les anciennes images",
   "release.unreadable":
     "Impossible de lire l’enregistrement de la dernière mise à jour.",
   "release.none": "Aucune mise à jour n’a encore eu lieu sur ce pod.",
   "release.older":
-    "Le serveur de ce pod fait tourner une version plus ancienne qui ne peut pas afficher ses mises à jour ici. Elles s’affichent une fois qu’il s’est mis à jour.",
+    "Ce pod gère ses mises à jour dans une version plus récente. Mettez-le à jour une fois depuis la machine qui l’héberge, puis revenez.",
   "release.failed": "Impossible de lire l’état des mises à jour de ce pod.",
 
   "auto.title": "Mise à jour automatique",
@@ -128,7 +102,7 @@ export const fr: Catalog<typeof en> = {
   "auto.on":
     "Les nouvelles versions de votre canal sont installées dès qu’elles sortent.",
   "auto.off":
-    "Rien n’est installé tant que vous ne choisissez pas Mettre à jour maintenant.",
+    "Rien n’est installé tant que vous ne mettez pas à jour vous-même.",
   "auto.intentOn": "Les mises à jour automatiques sont activées ici.",
   "auto.intentOff": "Les mises à jour automatiques sont désactivées ici.",
   "auto.host.mark.scheduled": "Planifiée",
@@ -143,30 +117,27 @@ export const fr: Catalog<typeof en> = {
   "auto.host.onNoWindow":
     "Ce serveur se met à jour chaque nuit, sur le canal {channel}.",
   "auto.host.overrideOn":
-    "L’administrateur de ce serveur a défini sa politique de mise à jour, et elle prime sur ce bouton : il se met à jour chaque nuit {window} (heure du serveur), sur le canal {channel}.",
+    "Les réglages propres à ce serveur priment sur ce bouton : il se met à jour chaque nuit {window} (heure du serveur), sur le canal {channel}. Pour changer cela, modifiez la politique sur le serveur.",
   "auto.host.overrideOnNoWindow":
-    "L’administrateur de ce serveur a défini sa politique de mise à jour, et elle prime sur ce bouton : il se met à jour chaque nuit, sur le canal {channel}.",
+    "Les réglages propres à ce serveur priment sur ce bouton : il se met à jour chaque nuit, sur le canal {channel}. Pour changer cela, modifiez la politique sur le serveur.",
   "auto.host.overrideOff":
-    "L’administrateur de ce serveur a désactivé les mises à jour automatiques dans sa propre politique, et ce bouton n’y change rien. Mettre à jour maintenant fonctionne toujours.",
+    "Les réglages propres à ce serveur désactivent les mises à jour automatiques, et ce bouton n’y change rien. Pour changer cela, modifiez la politique sur le serveur.",
   "auto.host.timerOff":
-    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé et le serveur n’a pas pu le réactiver de lui-même : rien ne s’installera seul. Choisissez Mettre à jour maintenant pour installer les mises à jour.",
-  "auto.host.timerOffLinked":
-    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé et le serveur n’a pas pu le réactiver de lui-même : rien ne s’installera seul. Votre opérateur Synap est prévenu automatiquement.",
+    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé et le serveur n’a pas pu le réactiver de lui-même : rien ne s’installera seul. Prévenez la personne qui administre le serveur.",
   "auto.host.timerInactive":
     "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur ne peut pas fonctionner ici (il est masqué, ou systemd n’est pas disponible), et le réinstaller n’y changerait rien.",
   "auto.host.hostOff":
-    "Ce serveur n’est pas encore configuré pour se mettre à jour seul : rien ne s’installe tant que vous ne choisissez pas Mettre à jour maintenant.",
+    "Ce serveur n’est pas encore configuré pour se mettre à jour seul : rien ne s’installe tant que vous ne le mettez pas à jour vous-même.",
   "auto.host.pending":
     "Pas encore appliqué : ce serveur n’a pas encore relevé ce réglage. Il vérifie régulièrement.",
-  "auto.host.pendingStuck":
-    "Cela prend plus de temps que d’habitude : le serveur le relève en 15 minutes environ.",
+  "auto.host.pendingStuck": "Si cela dure, vérifiez le serveur.",
   "auto.host.absent":
     "Ce serveur n’a pas encore communiqué son état de mise à jour. C’est normal juste après une mise à jour ; revenez dans quelques minutes.",
   "auto.host.unreadable":
-    "Impossible de lire l’état de mise à jour de ce serveur. Santé du pod montre l’état du serveur.",
+    "Impossible de lire l’état de mise à jour de ce serveur. Prévenez la personne qui l’administre.",
   "auto.host.unknown":
-    "Le serveur de ce pod fait tourner une version plus ancienne qui ne peut pas afficher son calendrier de mise à jour. Il s’affiche une fois qu’il s’est mis à jour.",
-  "auto.door.updateNow": "Mettre à jour maintenant",
+    "Ce pod est trop ancien pour afficher le calendrier de mise à jour de son serveur. Mettez-le à jour une fois vous-même pour le voir ici.",
+  "auto.door.updateNow": "Mettre à jour vous-même",
   "auto.channel": "Canal",
   "auto.adminOnly": "Seul un administrateur du pod peut les modifier.",
   "auto.save.failed": "Enregistrement impossible",
@@ -174,26 +145,9 @@ export const fr: Catalog<typeof en> = {
   "auto.save.retry": "Le réglage n’a pas changé. Réessayez.",
 
   "now.title": "Mettre à jour maintenant",
-  "now.hint": "Installer la dernière version de votre canal",
+  "now.hint": "À lancer sur la machine qui héberge votre pod",
   "now.body":
-    "Le serveur installe maintenant la dernière version du canal {channel}, la vérifie, et revient de lui-même à celle-ci en cas d’échec. Le pod est indisponible quelques minutes.",
-  "now.run": "Mettre à jour maintenant",
-  "now.adminOnly": "Seul un administrateur du pod peut le mettre à jour.",
-  "now.waiting": "Demandé : le serveur la lance dans la minute.",
-  "now.busy":
-    "Le serveur termine d’abord une autre tâche ; réessayez dans une minute.",
-  "now.started":
-    "Mise à jour lancée {when}. Son résultat s’affiche sous Version une fois terminée.",
-  "now.refused.pinned":
-    "Le serveur ne l’a pas lancée {when} : son administrateur a figé la version de ce pod.",
-  "now.refused.waiting":
-    "Le serveur ne l’a pas lancée {when} : une mise à jour attend déjà de démarrer.",
-  "now.refused.channel":
-    "Le serveur ne l’a pas lancée {when} : son canal ne se met pas à jour d’ici.",
-  "now.refused.policy":
-    "Le serveur ne l’a pas lancée {when} : sa politique de mise à jour n’est pas valide.",
-  "now.refused.other": "Le serveur ne l’a pas lancée {when}.",
-  "now.failed": "Le serveur n’a pas pu la lancer {when}. Réessayez.",
+    "Cette console ne peut pas lancer de commandes sur la machine hôte : mettre à jour vous-même se fait dans un terminal sur celle-ci.",
 
   "renderers.title": "Affichages",
   "renderers.door":

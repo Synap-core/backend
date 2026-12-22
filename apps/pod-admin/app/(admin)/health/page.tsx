@@ -28,7 +28,6 @@ import { addToast } from "@heroui/react";
 import { useEffect } from "react";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useT } from "../../../lib/i18n/locale-provider";
-import { usePodUpdates } from "../updates/_lib/use-pod-updates";
 import { trpc } from "../../../lib/trpc";
 import { bundleCellPlacement } from "../../_lib/bundle-cell/placement";
 import { PageHeader, PageShell } from "../components/page-header";
@@ -59,8 +58,6 @@ export default function PodHealthPage() {
   }, [machine.isError, machine.error]);
 
   const hostActions = useHostActions();
-  // Whether the pod has a Control Plane link (its operator is told by the CP).
-  const updates = usePodUpdates();
   const save = trpc.podHealth.setThresholds.useMutation({
     onSuccess: () => {
       addToast({ title: t("thresholds.saved"), color: "success" });
@@ -87,7 +84,6 @@ export default function PodHealthPage() {
           state={machineState(machine, () => void machine.refetch())}
           handlers={{
             ...hostActions,
-            cpLinked: updates.data?.cpLinked === true,
             savingThresholds: save.isPending,
             onSaveThresholds: (patch) => save.mutate(patch),
           }}

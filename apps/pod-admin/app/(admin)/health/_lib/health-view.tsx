@@ -34,6 +34,7 @@ import { formatBytes } from "@synap-core/types/value-format";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import { CommandLine } from "../../../_lib/command-line";
 import { navHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../components/confirm-modal";
@@ -86,8 +87,6 @@ export interface HealthHandlers {
   onHostAction: (action: HostAction, service?: string) => void;
   /** The action whose request is being sent right now, if any. */
   sendingAction: HostAction | null;
-  /** The pod has a Control Plane link: its operator is told of a stopped host by the CP's poll. */
-  cpLinked?: boolean;
   onSaveThresholds: (patch: Thresholds) => void;
   savingThresholds: boolean;
 }
@@ -286,10 +285,7 @@ export function ActionCardView({
 }: {
   card: ActionCard;
   view: PodHealthView;
-  handlers: Pick<
-    HealthHandlers,
-    "onHostAction" | "sendingAction" | "cpLinked"
-  >;
+  handlers: Pick<HealthHandlers, "onHostAction" | "sendingAction">;
   now: number;
 }) {
   const t = useT(HEALTH_CATALOGS);
@@ -328,14 +324,11 @@ export function ActionCardView({
 
   if (card.kind === "readings") {
     return (
-      // Never a command to type on the server (founder, 21 Dec 2026).
       <ActionBlock
         title={t("action.readings.title")}
-        body={t(
-          handlers.cpLinked ? "action.readings.linked" : "action.readings.body"
-        )}
+        body={t("action.readings.body")}
       >
-        {null}
+        <CommandLine command="synap doctor" />
       </ActionBlock>
     );
   }

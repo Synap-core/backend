@@ -35,15 +35,6 @@ export const HOST_ACTIONS = [
   "prune-build-cache",
   "prune-old-images",
   "restart-service",
-  /**
-   * Pod admin's "Update now" (founder, 21 Dec 2026: nobody types a command
-   * on the server). The request names no release: the HOST writes the update
-   * request for the channel its own policy resolves (`synap` cmd_clean_request,
-   * update-now), and refuses on a pinned pod or with an update waiting. The
-   * update itself runs through synap-update.path (signature enforced,
-   * rollback) and reports in `state/last-update.json`.
-   */
-  "update-now",
 ] as const;
 export type HostAction = (typeof HOST_ACTIONS)[number];
 

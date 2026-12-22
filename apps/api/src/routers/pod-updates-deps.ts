@@ -7,12 +7,7 @@
 
 import { authMiddleware } from "@synap/auth";
 import { refuseGuestSession } from "@synap/api";
-import {
-  drizzleSql,
-  eq,
-  getDb,
-  readControlPlaneLink,
-} from "@synap/database";
+import { drizzleSql, eq, getDb } from "@synap/database";
 import { podSettings } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import {
@@ -77,7 +72,6 @@ export const podUpdatesDeps: PodUpdatesDeps = {
   readLastUpdate: () => readLastUpdate(),
   readHostAutoUpdate: () => readHostAutoUpdate(),
   writeHostSetting: (setting) => writeHostUpdateSetting(setting),
-  readCpLinked: async () => (await readControlPlaneLink()) !== null,
   warn: (obj, msg) => logger.warn(obj, msg),
   audit,
 };
