@@ -72,6 +72,7 @@ export function WebhookSourcePage({
   const isAdmin = useConsoleRole() === "admin";
   const workspaceId = row.workspaceId;
   const canAct = isAdmin && !!workspaceId;
+  const spaceHref = workspaceId ? objectPage("workspace", workspaceId) : null;
   const [revealed, setRevealed] = useState<string | null>(null);
   const [rotating, setRotating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -177,9 +178,9 @@ export function WebhookSourcePage({
           {
             label: t("fact.space"),
             value:
-              spaceName && workspaceId ? (
+              spaceName && spaceHref ? (
                 <Link
-                  href={objectPage("workspace", workspaceId)}
+                  href={spaceHref}
                   className="underline-offset-2 hover:underline"
                 >
                   {spaceName}

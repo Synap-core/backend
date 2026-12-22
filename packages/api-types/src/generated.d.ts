@@ -52315,6 +52315,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				sources: {
 					binding: string | null;
+					connectionIds?: string[] | undefined;
 					href: string | null;
 					id: string;
 					intakes: {
