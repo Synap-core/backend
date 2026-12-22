@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { headers } from "next/headers";
 import { AcceptForm } from "./AcceptForm";
 import { readCloudSignIn } from "../../../lib/cloud-sign-in";
+import { cloudNotice } from "./join-ways";
 
 export const dynamic = "force-dynamic";
 
@@ -15,9 +16,11 @@ export default async function InvitePage({ params }: Props) {
   // Which pod is inviting. This route is unauthenticated by design, so the pod
   // host is the only anchor an invitee has that the email was genuine.
   const podHost = incoming.get("host") ?? undefined;
-  // "Continue with Synap Cloud" is offered only when the pod offers it (off
-  // when the owner turned Synap Cloud sign-in off). A failed read hides the
-  // door too: it is one of three ways, and the pod's gate decides anyway.
+  // "Continue with Synap Cloud" is offered only when the pod offers it: its
+  // settings allow it AND its Kratos runs it (discovery asks Kratos). When the
+  // admin turned it off, or it is broken, the page says so and what to use
+  // instead (`cloudNotice`). A failed read hides the door quietly: it is one
+  // of three ways, and the pod's gate decides anyway.
   const cloud = await readCloudSignIn(incoming);
   return (
     <Suspense
@@ -31,6 +34,7 @@ export default async function InvitePage({ params }: Props) {
         token={token}
         podHost={podHost}
         cloudSignIn={cloud?.available === true}
+        cloudNotice={cloudNotice(cloud)}
       />
     </Suspense>
   );

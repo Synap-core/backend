@@ -15,8 +15,10 @@
  * that already shows the passkey data (one-step config) skips the first.
  */
 import type { SignInWay } from "@synap-core/types/vocabulary";
+import type { CloudSignInDiscovery } from "../../../lib/cloud-sign-in";
 import {
   collectErrorMessages,
+  flowOffersCloud,
   nodeValue,
   type CreateFlowResult,
   type KratosFlow,
@@ -39,8 +41,32 @@ export type JoinOutcome =
   | { kind: "cancelled" }
   /** This browser is already signed in: the page re-reads who. */
   | { kind: "signed-in" }
+  /**
+   * This pod's Kratos does not run Synap Cloud sign-in (the method is off or
+   * the provider is not configured), whatever discovery said: the page drops
+   * the Cloud way and says why. Not a failure of the person's try.
+   */
+  | { kind: "cloud-off" }
   /** Refused or failed, in words the person can act on. */
   | { kind: "refused"; message: string };
+
+/**
+ * Why Cloud is not offered, when the person should be told. Discovery says why
+ * (`reason`); two reasons are the admin's doing and the invitee is told
+ * ("turned off", "not working"). A pod that never set Cloud up
+ * (`not_configured`, `issuer_not_approved`) just does not show the way: there
+ * is nothing to explain to someone who never expected it. A failed discovery
+ * read (`null`) hides the way quietly too.
+ */
+export type CloudNotice = "turned_off" | "sign_in_unavailable";
+export function cloudNotice(
+  cloud: CloudSignInDiscovery | null
+): CloudNotice | null {
+  if (!cloud || cloud.available) return null;
+  return cloud.reason === "turned_off" || cloud.reason === "sign_in_unavailable"
+    ? cloud.reason
+    : null;
+}
 
 export interface JoinDeps {
   createFlow(returnTo: string): Promise<CreateFlowResult>;
@@ -152,12 +178,27 @@ export async function joinWithPasskey(
   return unexpected(done);
 }
 
+/**
+ * Kratos answers a submit to a method it has switched off with a 404 whose
+ * reason says it was disabled by the system administrator.
+ */
+function methodDisabled(result: SubmitFlowResult): boolean {
+  return (
+    result.kind === "error" &&
+    result.error.code === 404 &&
+    /disabled/i.test(result.error.reason ?? "")
+  );
+}
+
 export async function joinWithSynapCloud(
   input: { token: string; returnTo: string },
   deps: JoinDeps
 ): Promise<JoinOutcome> {
   const started = await startFlow(input.returnTo, deps);
   if ("kind" in started) return started;
+  // Kratos lists a provider button only when it can run the provider: a flow
+  // without one means a submit would 404, so do not send the person there.
+  if (!flowOffersCloud(started)) return { kind: "cloud-off" };
   const sent = await deps.submit(started, {
     method: "oidc",
     provider: "cp",
@@ -165,6 +206,7 @@ export async function joinWithSynapCloud(
     transient_payload: { invite_token: input.token },
   });
   if (sent.kind === "redirect") return { kind: "redirect", to: sent.to };
+  if (methodDisabled(sent)) return { kind: "cloud-off" };
   return unexpected(sent);
 }
 

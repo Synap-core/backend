@@ -41,6 +41,7 @@ import {
   joinWithPasskey,
   joinWithSynapCloud,
   orderJoinWays,
+  type CloudNotice,
   type JoinDeps,
   type JoinOutcome,
 } from "./join-ways";
@@ -174,11 +175,14 @@ export function AcceptForm({
   token,
   podHost,
   cloudSignIn,
+  cloudNotice = null,
 }: {
   token: string;
   podHost?: string;
   /** The pod offers "Continue with Synap Cloud" (discovery, read server-side). */
   cloudSignIn: boolean;
+  /** Why it does not, when the admin turned it off or it is broken. */
+  cloudNotice?: CloudNotice | null;
 }) {
   const [state, setState] = useState<PageState>({ status: "loading" });
   const [mode, setMode] = useState<AcceptMode>("join");
@@ -400,6 +404,7 @@ export function AcceptForm({
           token={token}
           preview={preview}
           cloudSignIn={cloudSignIn}
+          cloudNotice={cloudNotice}
           onJoined={(signedIn, way) => done(preview, signedIn, way)}
           onRefused={(refusal) => void refuse(refusal, preview)}
           onSignedIn={async () =>
@@ -475,6 +480,7 @@ function JoinWays({
   token,
   preview,
   cloudSignIn,
+  cloudNotice,
   onJoined,
   onRefused,
   onSignedIn,
@@ -482,6 +488,7 @@ function JoinWays({
   token: string;
   preview: OpenInvite;
   cloudSignIn: boolean;
+  cloudNotice: CloudNotice | null;
   onJoined: (signedIn: boolean, way: SignInWay) => void;
   onRefused: (refusal: AcceptRefusal) => void;
   onSignedIn: () => Promise<void>;
@@ -489,12 +496,18 @@ function JoinWays({
   // Known only in the browser; null until then (no flash of a wrong default).
   const [passkeyOk, setPasskeyOk] = useState<boolean | null>(null);
   const [chosen, setChosen] = useState<SignInWay | null>(null);
+  // Set when the person's own try found Kratos has Cloud off, whatever
+  // discovery said: the way goes away and the notice says why.
+  const [cloudRefused, setCloudRefused] = useState(false);
   useEffect(() => setPasskeyOk(isPasskeySupported()), []);
 
   const { ways, defaultWay } = orderJoinWays({
     passkeyOk: passkeyOk === true,
-    cloudSignIn,
+    cloudSignIn: cloudSignIn && !cloudRefused,
   });
+  const notice: CloudNotice | null = cloudRefused
+    ? "sign_in_unavailable"
+    : cloudNotice;
   const way: SignInWay = chosen && ways.includes(chosen) ? chosen : defaultWay;
 
   const panel = (w: SignInWay) =>
@@ -506,7 +519,12 @@ function JoinWays({
         onSignedIn={onSignedIn}
       />
     ) : w === "synap_cloud" ? (
-      <CloudPanel token={token} preview={preview} onSignedIn={onSignedIn} />
+      <CloudPanel
+        token={token}
+        preview={preview}
+        onSignedIn={onSignedIn}
+        onCloudOff={() => setCloudRefused(true)}
+      />
     ) : (
       <RegisterPanel
         token={token}
@@ -523,6 +541,16 @@ function JoinWays({
   }
   return (
     <div className="flex flex-col">
+      {notice ? (
+        <p
+          role="status"
+          className="mb-3 text-[13px] leading-relaxed text-foreground/70"
+        >
+          {inviteT()(`cloud.off.${notice}`, {
+            passkey: passkeyOk ? "yes" : "no",
+          })}
+        </p>
+      ) : null}
       {ways.length > 1 ? (
         <Tabs
           aria-label="How to join"
@@ -563,6 +591,8 @@ async function settle(
     joined: () => void;
     signedIn: () => Promise<void>;
     error: (message: string) => void;
+    /** Only a Cloud try can find Kratos has the method off. */
+    cloudOff?: () => void;
   }
 ): Promise<void> {
   switch (outcome.kind) {
@@ -574,6 +604,9 @@ async function settle(
       return;
     case "signed-in":
       await on.signedIn();
+      return;
+    case "cloud-off":
+      on.cloudOff?.();
       return;
     case "refused":
       on.error(outcome.message);
@@ -668,10 +701,13 @@ function CloudPanel({
   token,
   preview,
   onSignedIn,
+  onCloudOff,
 }: {
   token: string;
   preview: OpenInvite;
   onSignedIn: () => Promise<void>;
+  /** Kratos does not run Synap Cloud here: the way is withdrawn. */
+  onCloudOff: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -689,6 +725,7 @@ function CloudPanel({
         joined: () => undefined,
         signedIn: onSignedIn,
         error: setError,
+        cloudOff: onCloudOff,
       });
       // The browser is leaving for Synap Cloud: keep the button busy.
       if (outcome.kind !== "redirect") setLeaving(false);

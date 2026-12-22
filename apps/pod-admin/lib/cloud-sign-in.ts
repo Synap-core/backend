@@ -13,9 +13,17 @@ import { podCallerHeaders } from "./pod-caller-headers";
 
 const INTERNAL_POD_URL = process.env.POD_URL ?? "http://localhost:4000";
 
+/** Why the pod does not offer Cloud sign-in (set only when `available` is false). */
+export type CloudOffReason =
+  | "not_configured"
+  | "issuer_not_approved"
+  | "turned_off"
+  | "sign_in_unavailable";
+
 export interface CloudSignInDiscovery {
   available: boolean;
   issuerUrl: string | null;
+  reason?: CloudOffReason | null;
 }
 
 export async function readCloudSignIn(
@@ -29,12 +37,17 @@ export async function readCloudSignIn(
     });
     if (!res.ok) return null;
     const body = (await res.json()) as {
-      cloudSignIn?: { available?: boolean; issuerUrl?: string | null };
+      cloudSignIn?: {
+        available?: boolean;
+        issuerUrl?: string | null;
+        reason?: CloudOffReason;
+      };
     };
     if (!body.cloudSignIn) return null;
     return {
       available: body.cloudSignIn.available === true,
       issuerUrl: body.cloudSignIn.issuerUrl ?? null,
+      reason: body.cloudSignIn.reason ?? null,
     };
   } catch {
     return null;
