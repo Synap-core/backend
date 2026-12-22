@@ -1478,6 +1478,14 @@ export interface TransitionCause {
 	 * named here never fires again in the same chain. Automation hops only.
 	 */
 	seenAutomationIds?: string[];
+	/**
+	 * The chain began at, or passed through, a source that proved only a
+	 * shared secret (an inbound delivery, an `asserted` fact). Set once and
+	 * carried on every later hop, so a fact an automation records further down
+	 * the chain is `asserted` too, whoever owns that automation: a hop that is
+	 * not itself an observation cannot launder it.
+	 */
+	unverified?: true;
 }
 /**
  * ONE TRANSITION SHAPE (status-flow plan W1): what every status move carries,
@@ -5623,14 +5631,17 @@ export interface TemplatePackOff {
 	};
 	/** Playbook and automation ids. */
 	paused: {
-		playbooks: string[];
 		automations: string[];
+		playbooks: string[];
 	};
-	/** The values taken out of the space's settings, as they were stored. */
+	/**
+	 * What was taken out, each as `{at, value}`: the value as it was stored and
+	 * its place in the list, so switching on puts the list back in its order.
+	 */
 	removed: {
+		actionButtons: unknown[];
 		homeBlocks: unknown[];
 		sidebarItems: unknown[];
-		actionButtons: unknown[];
 	};
 }
 /**
@@ -18831,6 +18842,12 @@ export interface PlaybookActivator {
 		in: string[];
 		property: string;
 	};
+	/**
+	 * Answers to the playbook's declared params that this start fixes (and
+	 * `subjectId`: one fixed thing to work on). Passed to every run it starts.
+	 * Mirror of `WorkerActivator.params` (`@synap-core/types/workers`).
+	 */
+	params?: Record<string, string>;
 }
 /**
  * The ASK on a human-owned slot — HOW to answer it: the zod-inferred `Ask` of
@@ -33753,7 +33770,8 @@ export interface DependencySeedOutcome {
 }
 /**
  * What happened to a single dependency during resolution.
- *   - `found`          — a matching artifact already existed on the pod.
+ *   - `found`          — a matching artifact already existed on the pod
+ *                        (`message` says so when it is a switched-off extension).
  *   - `installed`      — a built-in `workspace` template was materialized now.
  *   - `composed`       — the dependency is itself an OVERLAY (its template
  *                        declares `compose`), so it was layered ADDITIVELY onto
@@ -34922,6 +34940,56 @@ export interface SpaceStatsRow {
 	 * predicate). `null` on a live space.
 	 */
 	pausedRuleCount: number | null;
+}
+export interface RequiringTemplate {
+	slug: string;
+	name: string;
+	space: {
+		id: string;
+		name: string;
+	};
+}
+export interface ExtensionItem {
+	id: string;
+	name: string;
+	/** Present = an older row matched by its name, not by who installed it. */
+	matchedByName?: true;
+}
+export interface SpaceExtension {
+	slug: string;
+	name: string;
+	state: "off" | "on";
+	offAt: string | null;
+	/**
+	 * What it adds. On: what switching off would hide and pause (`willPause` =
+	 * running now). Off: what is hidden and paused.
+	 */
+	adds: {
+		actionButtons: number;
+		automations: Array<ExtensionItem & {
+			willPause: boolean;
+		}>;
+		homeBlocks: number;
+		processes: Array<ExtensionItem & {
+			willPause: boolean;
+		}>;
+		sidebarItems: number;
+		types: Array<{
+			name: string;
+			slug: string;
+		}>;
+		views: ExtensionItem[];
+	} | null;
+	/** What stays whatever the switch says. */
+	stays: {
+		note: string;
+		records: number;
+	} | null;
+	openSessions: number | null;
+	/** Installed templates that require it: a warning, never a block. */
+	requiredBy: RequiringTemplate[];
+	/** Why the switch cannot be used now, or null. `adds` is then null. */
+	refusal: string | null;
 }
 export type UpdateSpaceBriefResult = {
 	changes: SpaceBriefFieldChange[];
@@ -52393,6 +52461,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				sources: {
 					binding: string | null;
+					connectionIds?: string[] | undefined;
 					href: string | null;
 					id: string;
 					intakes: {
@@ -53559,6 +53628,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					chainAutomationIds?: string[] | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				contextEntityId?: string | null | undefined;
 				entityId: string;
@@ -54026,6 +54096,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					chainAutomationIds?: string[] | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				facetId: string;
 				reasoning?: string | undefined;
@@ -54574,6 +54645,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					chainAutomationIds?: string[] | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				expectedStatus?: string | null | undefined;
 				facetId: string;
@@ -66223,6 +66295,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						property: string;
 					} | undefined;
 					outcome?: "done" | "not_done" | undefined;
+					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
@@ -66939,6 +67012,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							property: string;
 						} | undefined;
 						outcome?: "done" | "not_done" | undefined;
+						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
@@ -67750,6 +67824,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						property: string;
 					} | undefined;
 					outcome?: "done" | "not_done" | undefined;
+					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
@@ -68463,6 +68538,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							property: string;
 						} | undefined;
 						outcome?: "done" | "not_done" | undefined;
+						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
@@ -80349,6 +80425,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								property: string;
 							} | undefined;
 							outcome?: "done" | "not_done" | undefined;
+							params?: Record<string, string> | undefined;
 							playbook?: string | undefined;
 							size?: "per_moment" | "per_thing" | undefined;
 							startsPaused?: true | undefined;
@@ -81061,6 +81138,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									property: string;
 								} | undefined;
 								outcome?: "done" | "not_done" | undefined;
+								params?: Record<string, string> | undefined;
 								playbook?: string | undefined;
 								size?: "per_moment" | "per_thing" | undefined;
 								startsPaused?: true | undefined;
@@ -81198,6 +81276,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				message: string;
 				proposalId?: undefined;
 				status: "deleted";
+			};
+		}>;
+		extensions: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				extensions: SpaceExtension[];
 			};
 		}>;
 		get: import("@trpc/server").TRPCQueryProcedure<{
@@ -81674,6 +81761,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				success: boolean;
+			};
+		}>;
+		setExtension: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				on: boolean;
+				reasoning?: string | undefined;
+				slug: string;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				skipped: string[];
+				status: "proposed";
+				warnings: string[];
+			} | {
+				message: string;
+				skipped: string[];
+				status: "unchanged" | "updated";
+				warnings: string[];
 			};
 		}>;
 		setHealthIgnore: import("@trpc/server").TRPCMutationProcedure<{
