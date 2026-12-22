@@ -22,6 +22,7 @@ import {
   buildObjectActionTitle,
   humanizeToken,
   resolveActionLabel,
+  resolveGovernanceRungLabel,
   resolveObjectNoun,
   resolveObjectNounPlural,
 } from "../vocabulary/index.js";
@@ -698,6 +699,17 @@ export function provenanceLabel(
   return ruleProvenance(rule) === "proposal"
     ? "From a proposal"
     : "Standing override";
+}
+
+/**
+ * A rule's verdict, or a dry run's outcome, in words: a `deny` reads the
+ * ladder's word for never. Only the browser still calls this (the pod console
+ * draws `VerdictMark`, and its tripwire refuses this import); it goes when the
+ * browser says the run mode's words.
+ */
+export function verdictLabel(verdict: string): string {
+  if (verdict === "deny") return resolveGovernanceRungLabel("denied-by-rule");
+  return verdict === "auto" ? "Auto-approve" : "Require proposal";
 }
 
 // ─── Letting agents run one playbook without asking (0420) ──────────────

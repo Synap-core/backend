@@ -23,8 +23,12 @@ const SECOND_LOOKS: ReadonlyArray<[string, RegExp]> = [
     /["'`>](Auto-approve|Require proposal|Ask first)["'`<]/,
   ],
   [
+    "the browser's older rule words (`verdictLabel`)",
+    /[{,]\s*verdictLabel\s*[,}]/,
+  ],
+  [
     "a hand-made pill saying a verdict",
-    /<(StatusPill|Chip)\b[^>]*?resolve(ActionRunMode|MatrixMark)Label/s,
+    /<(StatusPill|Chip)\b[^>]*?resolve(ActionRunMode|MatrixMark)Label/,
   ],
   [
     "a hand-styled verdict",
@@ -60,8 +64,10 @@ describe("one approval verdict mark", () => {
   it("would catch the pills it replaced", () => {
     const [, table] = SECOND_LOOKS[0]!;
     const [, words] = SECOND_LOOKS[1]!;
-    const [, pill] = SECOND_LOOKS[2]!;
-    const [, styled] = SECOND_LOOKS[3]!;
+    const [, older] = SECOND_LOOKS[2]!;
+    const [, pill] = SECOND_LOOKS[3]!;
+    const [, styled] = SECOND_LOOKS[4]!;
+    expect(older.test("import { ruleTitle, verdictLabel } from")).toBe(true);
     expect(table.test('kind={MODE_TONE["never"]}')).toBe(true);
     expect(words.test('return "Require proposal";')).toBe(true);
     expect(

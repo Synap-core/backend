@@ -4,6 +4,7 @@
  * helpers knew no `class` principal; these tests hold the words a person reads.
  */
 import { describe, expect, it } from "vitest";
+import { resolveGovernanceRungLabel } from "../vocabulary/index.js";
 import { catalogProblems } from "../i18n/translator.js";
 import {
   AGENT_BUILDS_STRUCTURE_CLASS_PATTERN,
@@ -25,6 +26,7 @@ import {
   provenanceLabel,
   rulePattern,
   ruleTitle,
+  verdictLabel,
   writePatternTitle,
   POD_SWITCH_WORDS,
   podChoiceWords,
@@ -140,6 +142,14 @@ describe("where it holds, what it covers, where it came from", () => {
     );
     expect(title).toMatch(/ · Notes$/);
     expect(writePatternTitle("*")).toBe("Every action");
+  });
+
+  it("a deny reads the ladder's word for never", () => {
+    expect(verdictLabel("deny")).toBe(
+      resolveGovernanceRungLabel("denied-by-rule")
+    );
+    expect(verdictLabel("auto")).toBe("Auto-approve");
+    expect(verdictLabel("propose")).toBe("Require proposal");
   });
 });
 
