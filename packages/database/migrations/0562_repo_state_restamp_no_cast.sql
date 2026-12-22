@@ -5,8 +5,9 @@
 -- `COALESCE(e.session_id::text, '') = old_key`: a uuid cast to text on every
 -- row of `events`, which no index can serve (the read-performance rule bans
 -- it). It now compares the uuid itself, NULL-safe (`IS NOT DISTINCT FROM`
--- OLD.session_id: the old key '' is a NULL session), and bounds the scan to
--- the 30 days a hold reads (as 0559's repair does).
+-- OLD.session_id: the old key '' is a NULL session). No time bound is added:
+-- this runs only when a snapshot's session changes, the `type` index leads
+-- the scan, and a bound would drop an older fallback snapshot's pointer.
 --
 -- Only the function changes; every other line is 0559's. The trigger (0559)
 -- is untouched, and `old_key` stays: it is the repo_state key, text.
@@ -54,7 +55,6 @@ BEGIN
        AND e.user_id = NEW.user_id
        AND COALESCE(e.workspace_id, '') || '|' || COALESCE(e.data->>'workspaceId', '') = ws
        AND e.session_id IS NOT DISTINCT FROM OLD.session_id
-       AND e."timestamp" > NEW."timestamp" - interval '30 days'
        AND e.id <> NEW.id
        AND COALESCE(e.data->>'trust', 'keyed') IN ('keyed', 'system')
      ORDER BY e."timestamp" DESC, e.id DESC
