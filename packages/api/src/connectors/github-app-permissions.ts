@@ -53,7 +53,7 @@ export function githubWritePermissions(
   if (rest === null) return null;
   if (/^\/pulls\/[^/]+\/merge$/.test(rest)) return { contents: "write" };
   if (/^\/pulls(\/|$)/.test(rest)) return { pull_requests: "write" };
-  if (/^\/issues(\/|$)/.test(rest)) return { issues: "write" };
+  if (/^\/issues(\/|$)/.test(rest)) return { pull_requests: "write" };
   if (/^\/(contents|git)(\/|$)/.test(rest)) return { contents: "write" };
   return null;
 }
