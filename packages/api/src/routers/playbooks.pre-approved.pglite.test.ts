@@ -9,11 +9,16 @@
  * Asserted (each row rules out a rule that would pass the others):
  *   - with the person's rule, their agent's run starts at once, born accepted
  *     under that rule (rules out "the rule never reaches the hold");
- *   - without it, the same run waits as the person's draft (control);
- *   - another member's agent in the same space is not covered: its run waits
- *     as that member's draft (rules out "any agent in the scope", S5/D2);
+ *   - without it, the same run is SAFE (pod data, the pod's AI, nothing
+ *     nested: founder decision 6207d8da, 22 Dec 2026) and starts at once too,
+ *     born accepted as a safe run, under no rule (control);
+ *   - `draft: true` keeps it the person's draft, rule or not;
+ *   - another member's agent in the same space is not covered: its run
+ *     starts only as a safe run, under no rule of the person's (rules out
+ *     "any agent in the scope", S5/D2);
  *   - `forSubject` says a playbook declaring a capability is not eligible,
- *     and its run is held with that reason on the draft (C4, C8).
+ *     and its run is held with that reason on the draft (C4, C8); with no
+ *     rule it is held too: declaring a tool is never safe.
  *
  * Stubbed: the executor (records the dispatch), notifications, realtime, the
  * capability registry read, the read-only and audit middleware.
@@ -171,7 +176,12 @@ const asPerson = (userId = PERSON) =>
     workspaceId: WS,
   } as unknown as Context);
 /** An agent's launch as its doors make it: the person's call naming the agent. */
-const agentRun = (userId: string, agentUserId: string, playbookId: string) =>
+const agentRun = (
+  userId: string,
+  agentUserId: string,
+  playbookId: string,
+  extra: { draft?: boolean } = {}
+) =>
   playbooksRouter
     .createCaller({
       authenticated: true,
@@ -179,7 +189,7 @@ const agentRun = (userId: string, agentUserId: string, playbookId: string) =>
       agentUserId,
       workspaceId: WS,
     } as unknown as Context)
-    .run({ playbookId, agentUserId });
+    .run({ playbookId, agentUserId, ...extra });
 
 const triageOf = async (sessionId: string) =>
   (
@@ -269,19 +279,36 @@ describe("a person lets their agents run one playbook without asking", () => {
     });
   });
 
-  it("CONTROL: without the rule, the same run waits as the person's draft", async () => {
+  it("CONTROL: without the rule, the same SAFE run starts at once too, born accepted as a safe run", async () => {
     const res = await agentRun(PERSON, AGENT, PB);
     expect(JSON.stringify(h.perm)).toContain('"granted":true');
     expect(h.perm).not.toHaveProperty("preApprovedByRuleId");
-    expect(res.status).toBe("draft");
+    expect(res.status).toBe("running");
+    expect(h.dispatched.map((d) => d.ref)).toEqual(["is-agent"]);
+    const triage = await triageOf(res.session!.id);
+    expect(triage).toMatchObject({ acceptedBy: PERSON, via: "safe_run" });
+    expect(triage).not.toHaveProperty("preApprovedByRuleId");
+  });
+
+  it("draft: true keeps the run the person's draft, with the rule or without", async () => {
+    const plain = await agentRun(PERSON, AGENT, PB, { draft: true });
+    expect(plain.status).toBe("draft");
+    await allow(PB);
+    const ruled = await agentRun(PERSON, AGENT, PB, { draft: true });
+    expect(ruled.status).toBe("draft");
     expect(h.dispatched).toEqual([]);
+    expect(await triageOf(ruled.session!.id)).toBeUndefined();
   });
 
   it("another member's agent in the same space is not covered by the person's rule", async () => {
     await allow(PB);
     const res = await agentRun(OTHER, OTHER_AGENT, PB);
-    expect(res.status).toBe("draft");
-    expect(h.dispatched).toEqual([]);
+    // It starts only because the run is safe, never under the person's rule.
+    expect(h.perm).not.toHaveProperty("preApprovedByRuleId");
+    expect(res.status).toBe("running");
+    const triage = await triageOf(res.session!.id);
+    expect(triage).toMatchObject({ acceptedBy: OTHER, via: "safe_run" });
+    expect(triage).not.toHaveProperty("preApprovedByRuleId");
     // Nor does the other member read it as their own approval.
     expect((await asPerson(OTHER).forSubject({ subjectId: PB })).rules).toEqual(
       []
@@ -299,6 +326,14 @@ describe("a person lets their agents run one playbook without asking", () => {
     expect(await triageOf(res.session!.id)).toEqual({
       heldBecause: "declares_tools",
     });
+  });
+
+  it("with no rule, a playbook declaring a capability is held too: a tool is never safe", async () => {
+    const res = await agentRun(PERSON, AGENT, PB_TOOLS);
+    expect(res.status).toBe("draft");
+    expect(h.dispatched).toEqual([]);
+    // No rule of the person's was broken, so no reason is named.
+    expect(await triageOf(res.session!.id)).toBeUndefined();
   });
 });
 

@@ -1830,6 +1830,9 @@ export interface AgentPolicyInput {
    * (`runPlaybook`, `metadata.heldRun`) and only the person's accept starts it.
    * That accept IS the ask, so the plain default (rung 9) yields to it instead
    * of filing a second one; every floor and rule above still decides first.
+   * An agent's SAFE run carries it too (the run door's `safeRun`): the default
+   * yields, and the run starts at once instead of waiting (founder decision
+   * 6207d8da, 22 Dec 2026).
    * Honoured only for {@link HELD_DRAFT_EVENT_KEYS}; set server-side by the
    * door that holds the draft, never from a request.
    */
@@ -1840,7 +1843,10 @@ export interface AgentPolicyInput {
    * agent's "writes need approval" switch (rung 5) yield to the held draft
    * too: the accept is the ask it wants. A one-shot run (`executor:
    * "generate"`) is NOT held — `runPlaybook` makes its model call at once —
-   * so the door leaves this unset and rung 5 still proposes it. Every floor
+   * so the door leaves this unset and rung 5 still proposes it. Nor is a SAFE
+   * run (founder decision 6207d8da, 22 Dec 2026: the pod's own data and AI,
+   * no outside tool, hand-off or nested playbook), which starts at once:
+   * under the plain default it executes, and rung 5 still proposes it. Every floor
    * and rule above 5 still decides first, and the channel (7) still tightens.
    * Server-set by the door, never from a request; absent = not held whole.
    */

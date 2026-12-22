@@ -42,6 +42,7 @@ import {
   drizzleSql,
 } from "@synap/database";
 import type { SessionWorkspaceRung } from "@synap/database";
+import { bornOpenReceipt } from "../focus-sessions/born-open.js";
 import { resolveVerifiedSessionId } from "../../routers/hub-protocol/_middleware/session.js";
 import {
   ensureImportPlaybook,
@@ -394,6 +395,12 @@ export async function ensureIntakeSession(
         : {}),
       source: `intake:${input.door}`,
       extraMetadata: {
+        // An agent's capture run is born open, like every agent start
+        // (`born-open.ts`): the person sees it at once.
+        ...bornOpenReceipt({
+          acceptedBy: input.userId,
+          agentStarted: !!input.agentUserId,
+        }),
         [INTAKE_SESSION_METADATA_KEY]: {
           door: input.door,
           mintedAt: new Date().toISOString(),
