@@ -14,15 +14,16 @@ const read = (rel: string) =>
   readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
 const space = read("../../(admin)/workspaces/[id]/page.tsx");
-const project = read("../../(admin)/projects/[id]/page.tsx");
+// The project's mark moved from its page to the lens header's About panel
+// (design note 39964291): that is where it is changed now.
+const project = read("../../(admin)/components/lens-header.tsx");
 const mark = read("./editable-identity-mark.tsx");
 
 describe("the editable mark", () => {
-  it("the space page and the project page open the picker from their mark", () => {
+  it("the space page and the project's About panel open the picker from their mark", () => {
     expect(space).toMatch(/<EditableIdentityMark\s+kind="workspace"/);
     expect(space).not.toContain("<IdentityMark");
     expect(project).toMatch(/<EditableIdentityMark\s+kind="project"/);
-    expect(project).toContain("leading={");
   });
 
   it("is a named button over the mark and draws the bundle's icon-picker cell, never a picker of its own", () => {

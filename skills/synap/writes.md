@@ -274,8 +274,6 @@ POST /api/hub/entities
   "profileSlug": "decision",
   "title": "Use LangGraph orchestrator over OpenClaude native",
   "properties": {
-    "decisionStatus": "accepted",
-    "decidedAt": "2026-04-20",
     "summary": "Dedicated orchestrator service; OpenClaude CLI as UX",
     "rationale": "Separates the Orchestration Brain (LangGraph) from the UX (OpenClaude CLI).",
     "alternatives": "Standardize entirely on OpenClaude's multi-agent logic.",
@@ -284,9 +282,9 @@ POST /api/hub/entities
 }
 ```
 
-This creates a first-class decision entity linked to Project Eve. It shows up in traversals, can be superseded later (`supersededBy: newDecisionId`), and survives governance. Memory can't do any of that.
+This creates a first-class decision entity linked to Project Eve, born `proposed`: recording it accepted is the person's answer (on the decision itself, or their words relayed to your ask), never an agent's `"accepted"`, which only files a proposal. It shows up in traversals, can be superseded later (`supersededBy: newDecisionId`), and survives governance. Memory can't do any of that.
 
-**A decision the PERSON must make** — create it with `decisionStatus: "proposed"` and the pod asks them for you: pass `decisionOptions` (≤8 of `{label, value?, description?}`) and `recommendedOption` (an option's `value`, else its `label`); set `sourceSessionId` to keep the question in your session. With no options the person sees its `title` with Accept / Reject, each saying what it does. So give it a short `title` (the decision itself, never "Decide: …") and a `summary` that says what the title does not. Only a decision YOU propose asks: a person's own proposed decision is their note, and the pod never asks them about it. Their answer UPDATES that decision — never create a second one. Every answered `confirm`/`choose` ask already files its decision (`slot.decisionId`): don't create one for it. A person-owned slot blocked on a decision is ANSWERED by them (Yes/No or a choice) — it is never closed by marking it done. **Before you recommend**, recall the user's past decisions (`synap_ask`, or find `decision` entities) so your pick follows their past choices.
+**A decision the PERSON must make** — create it as a `decision`: an agent's decision is born `decisionStatus: "proposed"` (unless you name a status), and accepting or rejecting it is the person's alone, on the decision itself: it shows in their needs-you, its page offers Accept (and Reject), and you cannot accept it. **With real alternatives** it also ASKS them to choose: pass `decisionOptions` (2 to 8 of `{label, value?, description?}`) and `recommendedOption` (an option's `value`, else its `label`), or list the alternatives in `alternatives` (one `- Label — what it does` line each); set `sourceSessionId` to keep that question in your session. With no alternatives no card is filed. So give it a short `title` (the decision itself, never "Decide: …") and a `summary` that says what the title does not. Only a decision YOU propose asks: a person's own proposed decision is their note, and the pod never asks them about it. Their answer UPDATES that decision — never create a second one. Every answered `confirm`/`choose` ask already files its decision (`slot.decisionId`): don't create one for it. A person-owned slot blocked on a decision is ANSWERED by them (Yes/No or a choice) — it is never closed by marking it done. **Before you recommend**, recall the user's past decisions (`synap_ask`, or find `decision` entities) so your pick follows their past choices.
 
 ### Post to the user's personal channel
 

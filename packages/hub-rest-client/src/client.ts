@@ -584,7 +584,11 @@ export class HubRestClient {
         }
         // 503 WRITE_LOOKUP_FAILED: the pod sent nothing, so a re-send is safe.
         const notSent = isWrite && (await isWriteLookupFailed(res));
-        if (notSent) lastNotSent = res;
+        if (notSent) {
+          // Only the last refusal is kept for the final error: free the rest.
+          void lastNotSent?.body?.cancel().catch(() => undefined);
+          lastNotSent = res;
+        }
         if (isWrite && res.status !== 429 && !notSent) {
           // The write reached the pod: never re-send it from here.
           if (OUTCOME_UNKNOWN_STATUSES.has(res.status)) {
@@ -604,6 +608,7 @@ export class HubRestClient {
           }
           retryAfterMs = honored;
         }
+        if (!notSent) void res.body?.cancel().catch(() => undefined);
         lastError = new Error(`HTTP ${res.status}`); // 5xx/408/429 — retry until exhausted
       } catch (err) {
         if (signal?.aborted) throw err; // caller asked to abort — honor it
@@ -651,6 +656,8 @@ export class HubRestClient {
         ? peek?.outcome === "pending"
         : peek?.code === "IN_PROGRESS";
     if (!pending || !operationId) return res;
+    // The 202/409 body was read through a clone: release the original.
+    void res.body?.cancel().catch(() => undefined);
 
     const give = (code: "pending" | "unknown", cause?: unknown): never => {
       throw code === "pending"
@@ -673,7 +680,18 @@ export class HubRestClient {
       if (left <= 0) return give("pending");
       await new Promise((r) => setTimeout(r, Math.min(delay, left)));
       if (signal?.aborted) throw signal.reason ?? new Error("aborted");
-      const op = await this.getOperation(operationId, signal);
+      // The operation id is known: a failed poll (404, 5xx, network) never
+      // hides it. The write is running or done, so end as pending with the id.
+      // The poll never waits past the deadline: its budget is what is left.
+      let op: HubOperation;
+      try {
+        const budget = until - Date.now();
+        if (budget <= 0) return give("pending");
+        op = await this.pollOperation(operationId, budget, signal);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        return give("pending");
+      }
       if (op.status === "lost") {
         return give("unknown", new Error(`operation ${operationId} was lost`));
       }
@@ -693,6 +711,27 @@ export class HubRestClient {
       }
       delay = Math.min(Math.round(delay * 1.5), PENDING_POLL_MAX_MS);
     }
+  }
+
+  /** One poll of `getOperation`, bounded by `budgetMs` (retries included). */
+  private async pollOperation(
+    operationId: string,
+    budgetMs: number,
+    signal?: AbortSignal
+  ): Promise<HubOperation> {
+    const bounded = combineAbortSignals(signal, AbortSignal.timeout(budgetMs));
+    const res = await this.fetchWithRetry(
+      "GET",
+      `/api/hub/operations/${encodeURIComponent(operationId)}`,
+      undefined,
+      bounded,
+      budgetMs
+    );
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new HubApiError(`HTTP ${res.status}`, res.status);
+    }
+    return this.parseBody<HubOperation>(res);
   }
 
   /**

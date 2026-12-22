@@ -105,6 +105,8 @@ export interface TurnTiers {
   otherAgentTypes: Set<string>;
   /** Rows the turn's personality names, and which personality slug. */
   personality: Map<string, string>;
+  /** The share of the standing-rules tier the turn's rules fill, 0 to 1. */
+  rulesRoomUsed: number;
 }
 
 /** IS `isInstruction`: the `kind` column, else the legacy `metadata.skillType`. */
@@ -336,5 +338,10 @@ export function placeTurnSkills(input: {
     }
   }
 
-  return { placed, otherAgentTypes, personality };
+  return {
+    placed,
+    otherAgentTypes,
+    personality,
+    rulesRoomUsed: rulesSpent / T.RULES,
+  };
 }

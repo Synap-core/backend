@@ -50,6 +50,7 @@ import {
   webhookSubscriptions,
 } from "@synap/database/schema";
 import { resolveIntakeType } from "@synap-core/types/capability-intents";
+import { remedyWaits } from "@synap-core/types/failures";
 import {
   normalizeServiceId,
   resolveServiceIdFor,
@@ -99,6 +100,8 @@ export const SourceIntakeSchema = z.object({
 
 export const SourceRowSchema = z.object({
   id: z.string(),
+  /** A connection row only: every registry id merged into it (`id` is one). */
+  connectionIds: z.array(z.string()).optional(),
   store: z.enum(SOURCE_STORES),
   provider: z.string(),
   name: z.string(),
@@ -172,7 +175,13 @@ function worstState(states: readonly SourceState[]): SourceState {
 type SyncRun = Awaited<ReturnType<typeof getConnectionSyncStatus>>[number];
 
 function runState(run: SyncRun): SourceState {
-  if (run.error || run.phase === "failed") return "failing";
+  // A failure that clears by itself (a rate limit, a temporary problem) is a
+  // wait, not a failing source: the same rule as the source's page.
+  if (
+    (run.error || run.phase === "failed") &&
+    !remedyWaits(run.failure?.remedy ?? "our_bug")
+  )
+    return "failing";
   if (run.phase === "not_connected" || run.phase === "review_ready")
     return "needs_you";
   if (!run.enabled) return "paused";
@@ -269,6 +278,7 @@ export const readConnections: SourceReader = async (scope) => {
     ]);
     return {
       id: head.id,
+      connectionIds: [...ids],
       store: "connection",
       provider,
       name: sourceDisplayName({
@@ -521,10 +531,6 @@ export const DEFAULT_SOURCE_READERS: SourceReaders = {
   source_config: readSourceConfigs,
 };
 
-/**
- * The one list. Each store is read independently; a store that throws is named
- * in `unavailable` (its rows are missing, not zero) and the others still answer.
- */
 /** `whose: "everyone"` asked by someone who is not a pod admin. */
 export class SourcesForbiddenError extends Error {
   constructor() {
@@ -533,6 +539,10 @@ export class SourcesForbiddenError extends Error {
   }
 }
 
+/**
+ * The one list. Each store is read independently; a store that throws is named
+ * in `unavailable` (its rows are missing, not zero) and the others still answer.
+ */
 export async function listSources(
   scope: SourcesScope,
   readers: SourceReaders = DEFAULT_SOURCE_READERS

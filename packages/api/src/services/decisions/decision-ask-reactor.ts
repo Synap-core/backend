@@ -17,13 +17,17 @@
  * ON ENTERING `decisionStatus: 'proposed'` (created so, or moved into it —
  * {@link entersProposed}; any other edit of a proposed decision asks nothing)
  * AND ONLY WHEN AN AGENT WROTE IT ({@link decisionHasAgentAuthor}: a person's
- * own proposed decision is their note, not a question) — ensure ONE owed
- * human slot asks it:
+ * own proposed decision is their note, not a question) AND ONLY WHEN IT OFFERS
+ * REAL ALTERNATIVES ({@link askForDecision}) — ensure ONE owed human slot
+ * asks it:
  *   `{kind:'decision', owner:'human', blockedReason:'decision', ask, decisionId,
  *   ref → the decision}`. The ask is a `choose` over the decision's
- *   `decisionOptions` (recommended marked, or via `recommendedOption`), else a
- *   `confirm` (Accept / Reject, each saying what it does; no prompt — the
- *   title heads the card). Stamped with the
+ *   `decisionOptions` (recommended marked, or via `recommendedOption`), else
+ *   over the decision itself and the alternatives its `alternatives` field
+ *   lists. A decision with nothing to choose between files NO card (founder
+ *   D1, 21 Dec 2026): accepting or rejecting it is a person-only status move
+ *   taken on the decision itself, and its needs-you row is derived from its
+ *   status (`signals/proposed-decisions.ts`). Stamped with the
  *   agent that wrote it and the decision as its cause (`stampAskProvenance`).
  *   HOME: the session it was created in (its `sourceSessionId`, else the
  *   writing request's session) when that session is the owner's and open;
@@ -119,13 +123,52 @@ export type DecisionRow = {
 // ─── Pure ───────────────────────────────────────────────────────────────────
 
 /**
- * The ask for a proposed decision. `decisionOptions` (≥ 2 valid options) ⇒ a
- * `choose`, with the recommendation taken from an option's own flag or from
- * `recommendedOption` (at most one kept); anything less ⇒ a `confirm`:
- * accept or reject it. Parsed with the ONE ask schema — an option that does
- * not parse is dropped, never stored.
+ * The alternatives a decision's prose `alternatives` field lists, as ask
+ * options: one per bullet or numbered line ("- Label — what it does", the
+ * shape `decisionFromAnswer` writes), its " (recommended)" mark dropped. A
+ * paragraph of prose lists nothing: only list lines are options. Pure.
  */
-export function askForDecision(properties: Record<string, unknown>): SlotAsk {
+export function alternativesAsOptions(text: unknown): AskOption[] {
+  if (typeof text !== "string") return [];
+  const out: AskOption[] = [];
+  for (const line of text.split("\n")) {
+    const m = /^\s*(?:[-*\u2022]|\d+[.)])\s+(.+)$/.exec(line);
+    if (!m) continue;
+    const item = m[1]!.replace(/\s*\(recommended\)\s*$/i, "").trim();
+    const [head, ...rest] = item.split(" \u2014 ");
+    const label = clip(head!.trim(), ASK_LIMITS.optionLabelMaxChars);
+    if (!label) continue;
+    const description = rest.join(" \u2014 ").trim();
+    out.push({
+      label,
+      ...(description
+        ? {
+            description: clip(
+              description,
+              ASK_LIMITS.optionDescriptionMaxChars
+            ),
+          }
+        : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * The ask for a proposed decision, ONLY when it offers real alternatives
+ * (founder D1, 21 Dec 2026, plan aad5dabc S5): `decisionOptions` (≥ 2 valid
+ * options) ⇒ a `choose`, with the recommendation taken from an option's own
+ * flag or from `recommendedOption` (at most one kept); else the decision
+ * itself (recommended) against the alternatives its `alternatives` field
+ * lists. Nothing to choose between ⇒ `null`: no card is filed, the person
+ * accepts or rejects it on the decision itself, and its needs-you row is
+ * derived from its status (`proposed-decisions.ts`). Parsed with the ONE ask
+ * schema — an option that does not parse is dropped, never stored.
+ */
+export function askForDecision(
+  properties: Record<string, unknown>,
+  title: string
+): SlotAsk | null {
   const raw = Array.isArray(properties.decisionOptions)
     ? properties.decisionOptions
     : [];
@@ -154,15 +197,16 @@ export function askForDecision(properties: Record<string, unknown>): SlotAsk {
     const ask = AskSchema.safeParse({ mode: "choose", options: marked });
     if (ask.success) return ask.data as SlotAsk;
   }
-  // Each answer says what it does (founder, 2026-10-26). No
-  // prompt: a confirm's prompt becomes the card's heading (`askCardView`), and
-  // the decision's own title — the slot's label — is what the person must see
-  // there; "Accept: <title>?" was the same words twice.
-  return {
-    mode: "confirm",
-    yes: { label: "Accept", description: "Marks it accepted" },
-    no: { label: "Reject", description: "Marks it rejected" },
-  };
+  const proposal = clip(title, ASK_LIMITS.optionLabelMaxChars);
+  const alternatives = alternativesAsOptions(properties.alternatives)
+    .filter((o) => o.label !== proposal)
+    .slice(0, ASK_LIMITS.optionsMax - 1);
+  if (alternatives.length === 0) return null;
+  const ask = AskSchema.safeParse({
+    mode: "choose",
+    options: [{ label: proposal, recommended: true }, ...alternatives],
+  });
+  return ask.success ? (ask.data as SlotAsk) : null;
 }
 
 /**
@@ -196,6 +240,7 @@ function decisionTitle(decision: Pick<DecisionRow, "title">): string {
 export function decisionSlot(
   decision: Pick<DecisionRow, "id" | "title" | "properties">,
   takenLabels: ReadonlySet<string>,
+  ask: SlotAsk,
   now: Date = new Date()
 ): ExpectedOutput {
   const title = decisionTitle(decision);
@@ -216,7 +261,7 @@ export function decisionSlot(
       blockedReason: "decision",
       ...(why ? { why: clip(why, 500) } : {}),
       ref: { kind: "entity", id: decision.id },
-      ask: askForDecision(decision.properties),
+      ask,
       decisionId: decision.id,
     },
     now
@@ -393,11 +438,17 @@ async function openHome(
   return null;
 }
 
-/** Ensure ONE owed slot asks this proposed decision. Returns the session id. */
+/**
+ * Ensure ONE owed slot asks this proposed decision. Returns the session id,
+ * or null when nothing is asked: a decision with no real alternatives
+ * ({@link askForDecision}) is accepted or rejected on itself.
+ */
 export async function ensureDecisionAsk(
   decision: DecisionRow,
   writingSessionId: string | null | undefined
 ): Promise<{ sessionId: string; created: boolean } | null> {
+  const ask = askForDecision(decision.properties, decisionTitle(decision));
+  if (!ask) return null;
   const carrying = await sessionsCarrying(decision);
   for (const s of carrying) {
     const outs = Array.isArray(s.expectedOutputs)
@@ -479,7 +530,7 @@ export async function ensureDecisionAsk(
       // A slot that already carries this decision (answered, retired) is
       // re-asked IN PLACE rather than duplicated.
       const prior = current.findIndex((o) => o?.decisionId === decision.id);
-      const fresh = decisionSlot(decision, taken);
+      const fresh = decisionSlot(decision, taken, ask);
       const asked =
         prior >= 0
           ? current.map((o, i) => {

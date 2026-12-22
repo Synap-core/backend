@@ -14,6 +14,7 @@
  * default: the traits first (`method: "profile"`), then the credential; a flow
  * that already shows the passkey data (one-step config) skips the first.
  */
+import type { SignInWay } from "@synap-core/types/vocabulary";
 import {
   collectErrorMessages,
   nodeValue,
@@ -165,4 +166,24 @@ export async function joinWithSynapCloud(
   });
   if (sent.kind === "redirect") return { kind: "redirect", to: sent.to };
   return unexpected(sent);
+}
+
+/**
+ * The join ways an invitee is shown, in order, and the one chosen at first
+ * (founder, 21 Dec 2026): Synap Cloud leads whenever the pod offers it, so a
+ * partner makes ONE account that reaches every pod they are invited to. A
+ * passkey (on a device that can make one) and the pod's own password stay,
+ * behind it, for a person who would rather keep the pod separate or whose pod
+ * has Cloud sign-in off. `passkeyOk` is whether this browser can make a passkey.
+ */
+export function orderJoinWays(opts: {
+  passkeyOk: boolean;
+  cloudSignIn: boolean;
+}): { ways: SignInWay[]; defaultWay: SignInWay } {
+  const ways: SignInWay[] = [
+    ...(opts.cloudSignIn ? (["synap_cloud"] as const) : []),
+    ...(opts.passkeyOk ? (["passkey"] as const) : []),
+    "password",
+  ];
+  return { ways, defaultWay: ways[0] };
 }

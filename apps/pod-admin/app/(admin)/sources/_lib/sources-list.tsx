@@ -371,7 +371,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   );
 }
 
-/** The empty list: an invitation with the page's one button. */
+/** The empty list: an invitation; the filled button is the header's. */
 function Invitation() {
   const t = useT(SOURCE_LIST_CATALOGS);
   return (
@@ -388,7 +388,7 @@ function Invitation() {
       <Button
         as={Link}
         href={ADD_A_SOURCE_HREF}
-        color="primary"
+        variant="flat"
         radius="md"
         className="mt-2"
       >

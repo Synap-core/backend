@@ -39,13 +39,16 @@ import {
   resolveObjectNounPlural,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
-import { resolveServiceName } from "@synap-core/types/service-marks";
 import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { SourceRemedy } from "@synap-core/types/failures";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navLabel } from "../../../../lib/console-nav";
-import { formatDate, formatRelative } from "../../../../lib/format";
+import {
+  formatDate,
+  formatRelative,
+  readableError,
+} from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { useConsoleRole } from "../../components/side-nav-role";
@@ -723,13 +726,13 @@ function RemedyAction({
     case "sync": {
       // A rate limit: the provider named when; the button waits until then.
       const waits = !!a.notBefore && Date.parse(a.notBefore) > Date.now();
-      return (
+      // While it waits the move cannot apply: absent, not disabled.
+      return waits ? null : (
         <Button
           size="sm"
           radius="md"
           color="primary"
           isLoading={syncing}
-          isDisabled={waits}
           onPress={onSync}
         >
           {t("primary.syncAgain")}
@@ -834,9 +837,14 @@ function IntakeSection({
           ) : kindIntake.error ? (
             <ResourceRowError
               compact
-              message={t("in.rulesFailed", {
-                error: personError({ message: kindIntake.error }),
-              })}
+              message={t("in.rulesFailed")}
+              hint={
+                readableError(kindIntake.error) && (
+                  <span className="text-foreground/65">
+                    {readableError(kindIntake.error)}
+                  </span>
+                )
+              }
               retrying={intake.isFetching}
               onRetry={() => void intake.refetch()}
             />
@@ -970,7 +978,9 @@ function RereadModal({
       submitLabel={t("reread.submit")}
       isPending={reread.isPending}
       canSubmit={since !== null}
-      error={reread.error ? personError(reread.error) : null}
+      error={
+        reread.error ? personError(reread.error, t("reread.failed")) : null
+      }
       onClose={onClose}
       onSubmit={() => {
         if (!since) return;
@@ -1188,20 +1198,6 @@ function FeedRowLine({
       <span>
         {row.reason ? `${skipWhyWords(skipReason(row.reason), t)} · ` : ""}
         {label.from && `${t("feed.from", { sender: label.from })} · `}
-        {label.id && (
-          <>
-            <code
-              title={t("feed.itemId", {
-                service: resolveServiceName(row.item.provider),
-                id: label.id,
-              })}
-              className="rounded bg-foreground/[0.06] px-1 font-mono text-[11px]"
-            >
-              {label.id.slice(0, 10)}
-            </code>
-            {" · "}
-          </>
-        )}
         {when}
       </span>
     );

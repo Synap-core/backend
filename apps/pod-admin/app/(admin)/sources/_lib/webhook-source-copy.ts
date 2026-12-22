@@ -22,14 +22,14 @@ export const en = {
   "rail.resume": "Resume",
   "rail.adminOnly": "Only a pod admin can change this source.",
   "fact.space": "Space",
-  "fact.lastDelivery": "Last delivery",
-  "fact.noDelivery": "Nothing received yet",
+  "fact.lastArrival": "Last arrival",
+  "fact.noArrival": "Nothing has arrived yet",
   "fact.pod": "Whole pod",
   "rotate.title": "Replace the secret of {name}?",
   "rotate.consequence":
     "The current secret stops working at once: events the service signs with it are refused until you paste the new one there. The new secret is shown once.",
   "rotate.confirm": "Replace secret",
-  "rotate.failed": "Replace failed",
+  "rotate.failed": "Couldn’t replace the secret",
   "reveal.title": "{name}: copy the secret now",
   "reveal.secret": "Secret",
   "reveal.done": "Done",
@@ -38,13 +38,14 @@ export const en = {
   copy: "Copy",
   "copy.url": "Copy URL",
   "copy.done": "Address copied",
+  "copy.failed": "Couldn’t copy the address",
   "rail.howToTitle": "How to send",
   "toggle.failed": "Couldn’t change this source",
   "delete.title": "Delete {name}?",
   "delete.consequence":
     "Its address stops answering and the automations that listen to it stop firing. Creating a source with the same name gives a new address and secret.",
   "delete.confirm": "Delete source",
-  "delete.failed": "Delete failed",
+  "delete.failed": "Couldn’t delete the source",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -65,16 +66,16 @@ export const fr: Catalog<typeof en> = {
   "rail.rotate": "Renouveler le secret",
   "rail.pause": "Mettre en pause",
   "rail.resume": "Reprendre",
-  "rail.adminOnly": "Seul un admin du serveur peut modifier cette source.",
+  "rail.adminOnly": "Seul un admin du pod peut modifier cette source.",
   "fact.space": "Espace",
-  "fact.lastDelivery": "Dernier envoi",
-  "fact.noDelivery": "Rien reçu pour l’instant",
-  "fact.pod": "Tout le serveur",
+  "fact.lastArrival": "Dernière arrivée",
+  "fact.noArrival": "Rien n’est encore arrivé",
+  "fact.pod": "Tout le pod",
   "rotate.title": "Remplacer le secret de {name} ?",
   "rotate.consequence":
     "Le secret actuel cesse de fonctionner tout de suite : les événements signés avec lui sont refusés jusqu’à ce que vous colliez le nouveau chez le service. Le nouveau secret n’est montré qu’une fois.",
   "rotate.confirm": "Remplacer le secret",
-  "rotate.failed": "Remplacement impossible",
+  "rotate.failed": "Impossible de remplacer le secret",
   "reveal.title": "{name} : copiez le secret maintenant",
   "reveal.secret": "Secret",
   "reveal.done": "Terminé",
@@ -83,13 +84,14 @@ export const fr: Catalog<typeof en> = {
   copy: "Copier",
   "copy.url": "Copier l’adresse",
   "copy.done": "Adresse copiée",
+  "copy.failed": "Impossible de copier l’adresse",
   "rail.howToTitle": "Comment envoyer",
   "toggle.failed": "Impossible de modifier cette source",
   "delete.title": "Supprimer {name} ?",
   "delete.consequence":
     "Son adresse ne répond plus et les automatisations qui l’écoutent cessent de se déclencher. Créer une source du même nom donne une nouvelle adresse et un nouveau secret.",
   "delete.confirm": "Supprimer la source",
-  "delete.failed": "Suppression impossible",
+  "delete.failed": "Impossible de supprimer la source",
 };
 
 export const WEBHOOK_SOURCE_CATALOGS = { en, fr };

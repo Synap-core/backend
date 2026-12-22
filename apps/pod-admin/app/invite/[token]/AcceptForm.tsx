@@ -40,6 +40,7 @@ import { PasskeyPlacementMenu } from "../../_lib/passkey-placement/passkey-place
 import {
   joinWithPasskey,
   joinWithSynapCloud,
+  orderJoinWays,
   type JoinDeps,
   type JoinOutcome,
 } from "./join-ways";
@@ -467,8 +468,8 @@ function QuietSwitch({
 
 /**
  * The three ways to make the account (decision B2), as chips with a default:
- * a passkey on a device that can make one, else a password. Synap Cloud only
- * when the pod offers it. Labels come from the vocabulary door.
+ * Synap Cloud when the pod offers it, else a passkey on a device that can make
+ * one, else a password (`orderJoinWays`). Labels come from the vocabulary door.
  */
 function JoinWays({
   token,
@@ -490,17 +491,11 @@ function JoinWays({
   const [chosen, setChosen] = useState<SignInWay | null>(null);
   useEffect(() => setPasskeyOk(isPasskeySupported()), []);
 
-  const ways: SignInWay[] = [
-    ...(passkeyOk ? (["passkey"] as const) : []),
-    "password",
-    ...(cloudSignIn ? (["synap_cloud"] as const) : []),
-  ];
-  const way: SignInWay =
-    chosen && ways.includes(chosen)
-      ? chosen
-      : passkeyOk
-        ? "passkey"
-        : "password";
+  const { ways, defaultWay } = orderJoinWays({
+    passkeyOk: passkeyOk === true,
+    cloudSignIn,
+  });
+  const way: SignInWay = chosen && ways.includes(chosen) ? chosen : defaultWay;
 
   const panel = (w: SignInWay) =>
     w === "passkey" ? (

@@ -2596,8 +2596,10 @@ export interface NeedsYouAccessRequest {
 	 * `agent`: an AI whose key reaches more than its old limit allowed, held on
 	 * that old limit until its owner or an admin sets its access (one limit per
 	 * AI, founder decision 5): "Review" its access, never widened silently.
+	 * `decision`: an agent's decision still `proposed`, which only the person
+	 * accepts or rejects, on the decision itself (founder D1, 21 Dec 2026).
 	 */
-	subject: "agent" | "api_key" | "application" | "automation" | "capability" | "issuer" | "playbook";
+	subject: "agent" | "api_key" | "application" | "automation" | "capability" | "decision" | "issuer" | "playbook";
 	/** The asker's display name (the issuer's host, the app's name; a key's requested name; the broken tool's name; the landed object's name). */
 	name: string;
 	/** Where it asks from: the issuer URL, the app's requested origin, the computer asking for a key; "" for a broken connection or a landed object. */
@@ -25518,9 +25520,6 @@ export interface AskCost {
  * (2) the `WriteAckState` contract a door stamps on its receipt, and (3) the
  * deterministic id an explicit key derives. The key is NEVER derived from a
  * random id or a timestamp (a retry would mint a new one).
- *
- * NEVER bind a JS Date into a DB predicate on the pod: postgres.js 3.4.8 crashes
- * on it on the pod image; compute a cutoff in-DB (`now() - interval`).
  */
 /**
  * The client-vs-server truth of a write, stamped on every single-write door's
@@ -36401,6 +36400,90 @@ export interface ReachesNow {
 	/** Agents whose read failed: never counted as "not reached". */
 	unreadAgents: number;
 }
+/** How a skill or rule is delivered; the last three deliver nothing as such. */
+export type KnowhowDelivery = "draft" | "ended" | "every-turn" | "off" | "when-it-fits";
+/** Why it is in every turn. */
+export type EveryTurnCause = {
+	kind: "pod";
+} | {
+	kind: "space";
+	workspaceId: string;
+} | {
+	kind: "personality";
+	name: string;
+	slug: string;
+};
+/**
+ * What one agent gets of one item. An agent that connects from outside is
+ * `on-request` today; sending it rules will make some of those `pushed`.
+ *   - `pushed`: in every turn.
+ *   - `on-request`: loaded when the work calls for it, or when the agent asks.
+ *   - `not-sent`: it applies, but the turn leaves its words out (no room).
+ */
+export type AgentDelivery = "not-sent" | "on-request" | "pushed";
+export interface KnowhowItem {
+	id: string;
+	kind: "rule" | "skill";
+	name: string;
+	slug: string | null;
+	/** When it is used: the space's "when" line, else its description. */
+	when: string | null;
+	/** A skill with neither: nothing tells an agent when to load it. */
+	noTrigger?: true;
+	appliesIn: ReachesNow["spaces"];
+	delivery: KnowhowDelivery;
+	/** Empty unless `delivery` is `every-turn`. */
+	everyTurnBecause: EveryTurnCause[];
+	/** Every turn it applies to leaves its words out: too long, or no room. */
+	skipped?: "no-room" | "too-long";
+	/** A body over its budget, loaded on demand instead. */
+	demoted?: true;
+	/** A rule whose fact skill is off. */
+	blockedBy?: "skill-off";
+	factSkillId?: string;
+	/** Rules only. */
+	strength?: RuleStrength;
+	/** When a rule stops applying unless renewed (ISO). Past = `ended`. */
+	expiresAt?: string;
+	/** A rule with an automation that is failing to run. */
+	automationFailing?: true;
+	agentTypes: string[] | null;
+	/** The agents it reaches now; `reachCount` is their number. */
+	reach: Array<{
+		agentUserId: string;
+		delivery: AgentDelivery;
+	}>;
+	reachCount: number;
+}
+export interface KnowhowOverview {
+	items: KnowhowItem[];
+	/** The agents `items[].reach` names. */
+	agents: Array<{
+		agentUserId: string;
+		name: string | null;
+		runs: ReachDelivery;
+		synapAi?: true;
+	}>;
+	/**
+	 * Everywhere (`workspaceId: null`) and each space with something of its
+	 * own. `roomUsed`: the fullest rules tier among the turns read there, 0 to
+	 * 1; absent when no turn was read. `unavailable`: an agent's read failed
+	 * there, so this lens and its items may be missing what it would add.
+	 */
+	lenses: Array<{
+		roomUsed?: number;
+		unavailable?: true;
+		workspaceId: string | null;
+	}>;
+	/** The live exceptions the viewer can see (`governanceRules.listAll`). */
+	exceptions: {
+		total: number;
+	};
+	/** True when the roster was longer than the walk's cap. */
+	capped: boolean;
+	unreadAgents: number;
+	unavailable: AgentReach$1["unavailable"];
+}
 export type PresenceMode = "enforce" | "report";
 export interface PresenceModeState {
 	mode: PresenceMode;
@@ -39596,7 +39679,12 @@ export type DecisionFilingOutcome = {
 } | {
 	decisionId: string;
 	status: "updated";
-} | {
+}
+/**
+ * No longer produced (S10: a relayed answer files as the person). Kept on
+ * the wire type the apps typecheck against until they stop reading it.
+ */
+ | {
 	decisionId?: string;
 	proposalId: string;
 	status: "proposed";
@@ -42162,17 +42250,22 @@ export interface BrokenConnectionSignalInput {
 	brokenAt: Date;
 }
 /**
- * An object a recent approval landed whose next step only the person takes,
- * as `listLandedNeedsPerson` reads it (`landed-needs.ts`).
+ * An object whose next step only the person takes, derived from its state:
+ * what a recent approval landed, as `listLandedNeedsPerson` reads it
+ * (`landed-needs.ts`), or an agent's decision still `proposed`, as
+ * `listProposedDecisionsPerson` reads it (`proposed-decisions.ts`).
  */
 export interface LandedNeedSignalInput {
-	kind: "automation" | "playbook";
+	kind: "automation" | "decision" | "playbook";
 	id: string;
 	/** The object's own name; "" when it has none. */
 	name: string;
-	/** Its next step (`objectNextOf`): turn it on, or enable what it uses. */
-	action: "enable" | "turn_on";
-	/** When the approval that landed it was applied. */
+	/**
+	 * Its next step: turn it on, or enable what it uses (`objectNextOf`); a
+	 * proposed decision is decided (accepted or rejected) on itself.
+	 */
+	action: "decide" | "enable" | "turn_on";
+	/** When the approval that landed it was applied; a decision's: when written. */
 	landedAt: Date;
 }
 /**
@@ -42250,6 +42343,14 @@ export interface NeedsYouPaging {
 	offset: number;
 	/** Present ONLY while another page exists. */
 	nextOffset?: number;
+	/**
+	 * The fold's number in `count.folds` (what the badge says), when the page
+	 * holds fewer rows than it: the count is taken in SQL over EVERY owed ask,
+	 * the list is one scan page (`OWED_SCAN_LIMIT`) of them. `total` is what
+	 * can be paged; `unlisted` is the difference, not reachable by `offset`.
+	 */
+	counted?: number;
+	unlisted?: number;
 }
 /** The newest open agent question of one session's room. */
 export interface OpenSessionQuestion {
@@ -48282,6 +48383,68 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				degradedReason: (string & {}) | ("is_auth_error" | "is_empty_result" | "is_invalid_response");
 				extraction: {
 					degraded: boolean;
+					degradedReason: "import_attachment_kept";
+					extractor: string;
+					kind: string;
+					warnings: string[];
+				};
+				followUp: string | StructuredFollowUp | null;
+				formSpec: null;
+				intake: {
+					degradedSourceKept?: boolean;
+					errors?: string[];
+					originalRetainedUntilStructured?: true;
+					requestedSessionIgnored: boolean;
+					sessionSource: "failed" | "minted" | "provided";
+					sourceDocumentIds: string[];
+					sourcesKept?: boolean;
+					status: "failed" | "partial" | "recorded";
+				};
+				mentions: DegradedCaptureMention[];
+				proposals: {
+					confidence: number;
+					description: string | undefined;
+					profileSlug: string;
+					properties: {
+						content: string;
+					};
+					tempId: string;
+					title: string;
+				}[];
+				reader?: {
+					author: string | null;
+					imageUrl: string | null;
+					sourceUrl: string;
+					status: "enriched";
+					text: string;
+					title: string;
+				} | {
+					sourceUrl: string;
+					status: "unavailable";
+				} | {
+					billing: UrlReaderOffer["billing"];
+					billingHint?: string;
+					installSlug: string;
+					name: string;
+					sourceUrl: string;
+					status: "install";
+				} | undefined;
+				relations: Array<{
+					relationType: string;
+					sourceTempId: string;
+					targetTempId: string;
+				}>;
+				sessionId: string | null;
+				targetProjectId: string | null;
+				targetWorkspaceId: string | null;
+			} | {
+				dedupCandidates: Record<string, DegradedDedupCandidate[]>;
+				dedupSkipped?: true | undefined;
+				degraded: true;
+				degradedDetail: DegradedCaptureDetail;
+				degradedReason: (string & {}) | ("is_auth_error" | "is_empty_result" | "is_invalid_response");
+				extraction: {
+					degraded: boolean;
 					degradedReason: "image_format_not_read";
 					extractor: string;
 					kind: string;
@@ -49196,6 +49359,68 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				sessionId: string | null;
 			}) | {
+				dedupCandidates: Record<string, DegradedDedupCandidate[]>;
+				dedupSkipped?: true | undefined;
+				degraded: true;
+				degradedDetail: DegradedCaptureDetail;
+				degradedReason: (string & {}) | ("is_auth_error" | "is_empty_result" | "is_invalid_response");
+				extraction: {
+					degraded: boolean;
+					degradedReason: "import_attachment_kept";
+					extractor: string;
+					kind: string;
+					warnings: string[];
+				};
+				followUp: string | StructuredFollowUp | null;
+				formSpec: null;
+				intake: {
+					degradedSourceKept?: boolean;
+					errors?: string[];
+					originalRetainedUntilStructured?: true;
+					requestedSessionIgnored: boolean;
+					sessionSource: "failed" | "minted" | "provided";
+					sourceDocumentIds: string[];
+					sourcesKept?: boolean;
+					status: "failed" | "partial" | "recorded";
+				};
+				mentions: DegradedCaptureMention[];
+				proposals: {
+					confidence: number;
+					description: string | undefined;
+					profileSlug: string;
+					properties: {
+						content: string;
+					};
+					tempId: string;
+					title: string;
+				}[];
+				reader?: {
+					author: string | null;
+					imageUrl: string | null;
+					sourceUrl: string;
+					status: "enriched";
+					text: string;
+					title: string;
+				} | {
+					sourceUrl: string;
+					status: "unavailable";
+				} | {
+					billing: UrlReaderOffer["billing"];
+					billingHint?: string;
+					installSlug: string;
+					name: string;
+					sourceUrl: string;
+					status: "install";
+				} | undefined;
+				relations: Array<{
+					relationType: string;
+					sourceTempId: string;
+					targetTempId: string;
+				}>;
+				sessionId: string | null;
+				targetProjectId: string | null;
+				targetWorkspaceId: string | null;
+			} | {
 				dedupCandidates: Record<string, DegradedDedupCandidate[]>;
 				dedupSkipped?: true | undefined;
 				degraded: true;
@@ -51352,6 +51577,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						proposalId?: string | undefined;
 					};
 				} | undefined;
+				newConversation?: true | undefined;
 				onboardingSkill?: "agent-os" | "onboard" | undefined;
 				parentChannelId?: string | undefined;
 				personality?: string | undefined;
@@ -52359,6 +52585,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				sources: {
 					binding: string | null;
+					connectionIds?: string[] | undefined;
 					href: string | null;
 					id: string;
 					intakes: {
@@ -62491,6 +62718,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: AgentReach$1;
 		}>;
+		overview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: KnowhowOverview;
+		}>;
 		reachesNow: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				skillId: string;
@@ -71400,6 +71632,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				colorSlot?: number | null | undefined;
 				description?: string | undefined;
 				homeWorkspaceId?: string | undefined;
+				hostedOn?: {
+					checkedAt: string;
+					name: string;
+					podId: string;
+					projectId?: string | undefined;
+					status?: "active" | "archived" | "completed" | null | undefined;
+				} | null | undefined;
 				icon?: string | null | undefined;
 				id: string;
 				mainGoalId?: string | null | undefined;
@@ -73609,6 +73848,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				flowType: "agent_write" | "automation" | "capability" | "capture" | "chat" | "playbook" | "session";
 				id: string;
+				startedAt?: string | undefined;
 			};
 			meta: object;
 			output: UnifiedRunDetail | null;
@@ -73640,6 +73880,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					subjectEntityId?: string | undefined;
 					workspaceId?: string | undefined;
 				} | undefined;
+				since?: string | undefined;
 				status?: "blocked" | "blocked_by_policy" | "cancelled" | "completed" | "failed" | "paused" | "proposed" | "queued" | "running" | "skipped" | "waiting_on_you" | undefined;
 			};
 			meta: object;

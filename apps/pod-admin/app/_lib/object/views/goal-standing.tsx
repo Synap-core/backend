@@ -24,6 +24,7 @@ import {
   goalKpiLine,
   goalPillars,
   goalStanding,
+  type GoalPillar,
   type GoalStanding,
 } from "../goal-standing-model";
 import { WORK_MAP_CATALOGS } from "../../work-map/copy";
@@ -32,7 +33,7 @@ import { ResourceRowError } from "../../../(admin)/components/resource-row";
 const DOOR =
   "underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
-/** The two reads of where a goal sits, and the facts and line they give. */
+/** The two reads of where a goal sits, and the facts and line they give (the pillars go to the rail's Progress by space). */
 export function useGoalStanding(input: {
   goalId: string;
   projectId: string | null;
@@ -43,7 +44,14 @@ export function useGoalStanding(input: {
     displayName: string | null;
   }> | null;
   enabled: boolean;
-}): { facts: Fact[]; standing: GoalStanding; retry: () => void } {
+}): {
+  facts: Fact[];
+  standing: GoalStanding;
+  retry: () => void;
+  /** The spaces the goal advances (drawn by Progress by space, not as a fact). */
+  pillars: GoalPillar[] | "unread" | "loading";
+  retryPillars: () => void;
+} {
   const t = useT(WORK_MAP_CATALOGS);
   const { goalId, projectId, enabled } = input;
   const statusOf = trpc.lifecycle.statusOf.useQuery(
@@ -81,41 +89,6 @@ export function useGoalStanding(input: {
       });
     }
   }
-  if (pillars === "unread") {
-    facts.push({
-      label: t("goal.pillars"),
-      value: (
-        <ResourceRowError
-          compact
-          message={t("goal.pillars.failed")}
-          onRetry={() => void pillarsRead.refetch()}
-        />
-      ),
-    });
-  } else if (pillars !== "loading" && pillars.length > 0) {
-    facts.push({
-      label: t("goal.pillars"),
-      value: (
-        <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-          {pillars.map((p) => (
-            <Link
-              key={p.workspaceId}
-              href={
-                openIn({
-                  kind: "object",
-                  objectKind: "workspace",
-                  id: p.workspaceId,
-                }).href
-              }
-              className={DOOR}
-            >
-              {p.name}
-            </Link>
-          ))}
-        </span>
-      ),
-    });
-  }
   if (kpi) {
     facts.push({
       label: kpi.label,
@@ -127,7 +100,13 @@ export function useGoalStanding(input: {
       ),
     });
   }
-  return { facts, standing, retry: () => void statusOf.refetch() };
+  return {
+    facts,
+    standing,
+    retry: () => void statusOf.refetch(),
+    pillars,
+    retryPillars: () => void pillarsRead.refetch(),
+  };
 }
 
 /**

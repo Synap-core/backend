@@ -36,12 +36,17 @@ export type IdentityMarkFace =
   | { kind: "glyph"; glyph: string; color: string; initials: string }
   | { kind: "initials"; color: string; initials: string };
 
-/** The colour of a place as a CSS value: its identity token. */
-export function identityColor(input: IdentityMarkInput): string {
-  return `var(--synap-identity-${resolveProjectColorSlot({
+/** The identity slot 1–12 of a place: the stored choice, else derived from its id. */
+export function identitySlot(input: IdentityMarkInput): number {
+  return resolveProjectColorSlot({
     id: input.id,
     colorSlot: input.colorSlot ?? null,
-  })})`;
+  });
+}
+
+/** The colour of a place as a CSS value: its identity token. */
+export function identityColor(input: IdentityMarkInput): string {
+  return `var(--synap-identity-${identitySlot(input)})`;
 }
 
 /** What a place's mark draws: its plate colour and an emoji, a glyph or its initials. */

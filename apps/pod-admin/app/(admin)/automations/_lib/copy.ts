@@ -64,6 +64,11 @@ export const en = {
     "Moved “{name}” to {space}. It now runs under its agent’s rules until its owner saves it again.",
   "move.proposed": "Sent the move of “{name}” for review",
   "move.failed": "That didn’t work.",
+  "move.fromTo": "From {from} to {to}",
+  "move.spacesFailed": "The spaces didn’t load.",
+  "move.fromUnknown": "A space",
+  "move.staleList": "Moved, but the list may be out of date",
+  "list.staleList": "Done, but the list may be out of date",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -124,6 +129,11 @@ export const fr: Catalog<typeof en> = {
     "« {name} » déplacée vers {space}. Elle suit désormais les règles de son agent jusqu’à ce que la personne à qui elle appartient l’enregistre à nouveau.",
   "move.proposed": "Le déplacement de « {name} » a été envoyé pour examen",
   "move.failed": "Cela n’a pas fonctionné.",
+  "move.fromTo": "De {from} vers {to}",
+  "move.spacesFailed": "Les espaces n’ont pas pu être chargés.",
+  "move.fromUnknown": "Un espace",
+  "move.staleList": "Déplacée, mais la liste n’est peut-être pas à jour",
+  "list.staleList": "Fait, mais la liste n’est peut-être pas à jour",
 };
 
 /** The automations' translator, in the ambient catalog locale. */

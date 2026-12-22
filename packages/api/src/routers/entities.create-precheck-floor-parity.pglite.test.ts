@@ -20,7 +20,10 @@
  *    born: true }` (the defect: the pre-check carried none; `born` makes the
  *    engine say BORN_FINAL, not LIFECYCLE_TERMINAL, finding 6dada149);
  *  - born `proposed` (open) ⇒ neither carries one (rules out "every decision");
- *  - status left to the kind's default ⇒ both read the default.
+ *  - status left to the kind's default: the default (`accepted`) is
+ *    person-only (founder D1, 21 Dec 2026), so an AGENT's decision is born
+ *    `proposed` instead (`agentBornProperties`): neither side carries a move,
+ *    nothing is proposed, and the door writes `proposed`.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -147,7 +150,8 @@ const LIFECYCLE = {
   unclassified: [],
   options: [
     { key: "proposed", category: "open" },
-    { key: "accepted", category: "done" },
+    // Person-only, as the seed declares it (ensure-system-lifecycles.ts).
+    { key: "accepted", category: "done", humanOnly: true },
   ],
 };
 
@@ -211,7 +215,7 @@ describe("pre-check and create door agree on a create's born-status floor", () =
   it("born `accepted` (done): both carry the terminal move", async () => {
     const door = await doorMove({ decisionStatus: "accepted" });
     const pre = await precheckMove({ decisionStatus: "accepted" });
-    expect(door).toEqual({ intoTerminal: true, humanOnly: false, born: true });
+    expect(door).toEqual({ intoTerminal: true, humanOnly: true, born: true });
     expect(pre).toEqual(door);
   });
 
@@ -222,10 +226,14 @@ describe("pre-check and create door agree on a create's born-status floor", () =
     expect(pre).toBeUndefined();
   });
 
-  it("no status given: both read the kind's default (`accepted`)", async () => {
+  it("no status given: an agent's decision is born `proposed`, never the person-only default: no move, no proposal", async () => {
     const door = await doorMove({});
     const pre = await precheckMove({});
-    expect(door).toEqual({ intoTerminal: true, humanOnly: false, born: true });
-    expect(pre).toEqual(door);
+    expect(door).toBeUndefined();
+    expect(pre).toBeUndefined();
+    // What the door governs (and then writes) is born `proposed`.
+    expect(JSON.stringify(h.gate.mock.calls[0]![0])).toContain(
+      '"decisionStatus":"proposed"'
+    );
   });
 });

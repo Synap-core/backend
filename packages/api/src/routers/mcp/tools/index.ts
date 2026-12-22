@@ -1624,7 +1624,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Create a SINGLE typed entity — no relations parameter exists here. Use when you already know the exact profileSlug + fields: the structured, deterministic sibling of synap_capture (which parses free text). Discover slugs with synap_list_profiles; synap_ask first to avoid duplicates. A same-kind record, or one of your own pending proposals, with the same name or identity does not block: the create is filed as a proposal and the person decides (keep both, use the existing one, fill its empty fields), so reuse the existing id when it is the same thing, and say in `reasoning` why a twin is separate. Placeholder person/company titles (e.g. 'Not publicly disclosed', 'unknown') are rejected. To create an entity TOGETHER WITH its edge to another entity in one reviewable unit, use synap_capture instead, passing both `entities` and `relations` — synap_link_entities cannot target an entity this call just proposed (its id isn't live until approved). A `decision` with `decisionStatus:'proposed'` ASKS the person automatically: pass `decisionOptions` (≤8 of {label, value?, description?}) + `recommendedOption`, and `sourceSessionId` to keep the question in your session; their answer updates it. Never create a decision for an answered confirm/choose — the pod already filed it (`slot.decisionId`).",
+        "Create a SINGLE typed entity — no relations parameter exists here. Use when you already know the exact profileSlug + fields: the structured, deterministic sibling of synap_capture (which parses free text). Discover slugs with synap_list_profiles; synap_ask first to avoid duplicates. A same-kind record, or one of your own pending proposals, with the same name or identity does not block: the create is filed as a proposal and the person decides (keep both, use the existing one, fill its empty fields), so reuse the existing id when it is the same thing, and say in `reasoning` why a twin is separate. Placeholder person/company titles (e.g. 'Not publicly disclosed', 'unknown') are rejected. To create an entity TOGETHER WITH its edge to another entity in one reviewable unit, use synap_capture instead, passing both `entities` and `relations` — synap_link_entities cannot target an entity this call just proposed (its id isn't live until approved). A `decision` you create is born `proposed`: the person's to accept or reject, on the decision itself. With real alternatives it ASKS them to choose: pass `decisionOptions` + `recommendedOption`, and `sourceSessionId`. Never create a decision for an answered confirm/choose — the pod already filed it (`slot.decisionId`).",
       input: z.object({
         profileSlug: z
           .string()
@@ -1908,7 +1908,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially."
+            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first runs or its reply was undelivered; two real repeats stay two."
           ),
         title: z.string(),
         content: z
@@ -2282,7 +2282,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially."
+            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first runs or its reply was undelivered; two real repeats stay two."
           ),
         userId: z
           .string()
@@ -3910,7 +3910,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first. Over the reply cap: `fold` pages one fold (`rows` is its list, `paging.nextOffset` the next `offset`), `detail: 'lean'` shrinks rows; each page re-reads the attention, so the queue can move.",
+        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create shows as a row derived from its status (`count.requests`, its door the decision), or, with real alternatives, as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first. Over the reply cap: `fold` pages one fold (`rows` is its list, `paging.nextOffset` the next `offset`), `detail: 'lean'` shrinks rows; each page re-reads the attention, so the queue can move.",
       input: z.object({
         workspaceId: z
           .string()
@@ -6348,7 +6348,7 @@ export function toolDefinitions() {
           .boolean()
           .optional()
           .describe(
-            "true = this project holds demo data: its records leave every list, count, search and recall (still readable by id and when this project is the focus) and fire only automations scoped to this project. false = real data again."
+            "true = demo data: its records leave every list, count, search and recall (still readable by id or as the focus) and fire only its own automations. false = real data again."
           ),
         homeWorkspaceId: z
           .string()
@@ -6361,6 +6361,13 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe("One of its live goals; null clears it."),
+        hostedOn: z
+          .record(z.string(), z.unknown())
+          .nullable()
+          .optional()
+          .describe(
+            "Link to another (team) pod or one project there: {podId (id, not a URL), projectId (omit = whole pod), name, status, checkedAt}. null removes."
+          ),
         reasoning: z
           .string()
           .optional()
@@ -7298,7 +7305,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Plain posts also dedup on identical content automatically — EXCEPT a post that triggers the AI (triggerAI:true), which never content-dedups (two identical prompts are two real turns); pass a key there for at-most-once turn semantics."
+            "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Without one, an identical post collapses only while the first runs or its reply was undelivered. triggerAI:true posts never collapse (two identical prompts are two real turns); pass a key for at-most-once turns."
           ),
         channelId: z.string().optional().describe("Channel UUID to post into"),
         content: z.string(),

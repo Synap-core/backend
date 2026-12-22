@@ -62,6 +62,12 @@ describe("testOutcome", () => {
       message: "Couldn’t run the test: Network down",
     });
   });
+
+  it("a raw technical message never reaches the sentence", () => {
+    expect(testCouldNotRun('TRPC error {"code":500}', t).message).toBe(
+      "Couldn’t run the test."
+    );
+  });
 });
 
 describe("lastTestLine", () => {
@@ -88,13 +94,13 @@ describe("lastTestLine", () => {
 });
 
 describe("scopeLabel", () => {
-  it("pod-wide, or one space by short id", () => {
-    expect(scopeLabel(ROW, t)).toBe("Pod-level");
-    expect(
-      scopeLabel(
-        { ...ROW, workspaceId: "808939d1-86b3-4c52-a153-ae06ece2c54e" },
-        t
-      )
-    ).toBe("Space 808939d1");
+  it("pod-wide, or one space by name, never an id", () => {
+    const inSpace = {
+      ...ROW,
+      workspaceId: "808939d1-86b3-4c52-a153-ae06ece2c54e",
+    };
+    expect(scopeLabel(ROW, null, t)).toBe("Pod-level");
+    expect(scopeLabel(inSpace, "Builder", t)).toBe("Builder");
+    expect(scopeLabel(inSpace, null, t)).not.toContain("808939d1");
   });
 });
