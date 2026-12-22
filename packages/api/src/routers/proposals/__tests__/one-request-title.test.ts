@@ -234,3 +234,99 @@ describe("grouping does not move with the title", () => {
     expect(clusters).toHaveLength(2);
   });
 });
+
+describe('a cluster row names its target when the payload does not (live: 57 bare "Update", 4 "Run Process")', () => {
+  const row = (over: Partial<ClusterInputRow>): ClusterInputRow => ({
+    id: "p1",
+    proposalType: "update",
+    targetType: "entity",
+    targetId: TARGET,
+    data: { data: { entityId: TARGET, properties: { session: "s1" } } },
+    createdAt: new Date("2026-12-17T09:00:00Z"),
+    workspaceId: null,
+    ...over,
+  });
+  const titleOf = (r: ClusterInputRow) =>
+    signalFromCluster(collapseProposalsToClusters([r])[0]!).title;
+
+  it('an entity update reads `Set session on "<PR title>"`', () => {
+    expect(
+      titleOf(
+        row({
+          resolvedTarget: {
+            name: "backend#2063 feat(sync)",
+            kind: "change",
+            propertyLabels: { session: "Session" },
+          },
+        })
+      )
+    ).toBe('Set session on "backend#2063 feat(sync)"');
+  });
+
+  it("an unlabelled property is not named: the generic update, never a raw key", () => {
+    expect(
+      titleOf(row({ resolvedTarget: { name: "backend#2063", kind: "change" } }))
+    ).toBe('Update Change "backend#2063"');
+  });
+
+  it("a rename shows the name it asks for, never the old one", () => {
+    const title = titleOf(
+      row({
+        data: { data: { entityId: TARGET, title: "New name" } },
+        resolvedTarget: { name: "Old name", kind: "change" },
+      })
+    );
+    expect(title).toContain("New name");
+    expect(title).not.toContain("Old name");
+  });
+
+  it("a card grouping several updates of one entity does not name one request's properties", () => {
+    const resolvedTarget = {
+      name: "backend#2063",
+      kind: "change",
+      propertyLabels: { session: "Session" },
+    };
+    const [cluster] = collapseProposalsToClusters([
+      row({ id: "p1", resolvedTarget }),
+      row({ id: "p2", resolvedTarget }),
+    ]);
+    expect(cluster!.count).toBe(2);
+    expect(signalFromCluster(cluster!).title).toBe(
+      'Update Change "backend#2063"'
+    );
+  });
+
+  it("a scheduled playbook run names the playbook", () => {
+    const title = titleOf(
+      row({
+        proposalType: "run",
+        targetType: "playbook",
+        data: { data: { playbookId: TARGET, params: {} } },
+        resolvedTarget: { name: "Unfold a thought", kind: null },
+      })
+    );
+    expect(title).toContain('"Unfold a thought"');
+  });
+
+  it("a rule is a Rule, not a Tool", () => {
+    const title = titleOf(
+      row({
+        targetType: "skill",
+        data: { data: { body: "x" } },
+        resolvedTarget: { name: "github-ci", kind: "rule" },
+      })
+    );
+    expect(title).toBe('Update Rule "github-ci"');
+  });
+
+  it("a composite create's summary does not double the verb", () => {
+    const summary = 'Create Knowledge "Worktrees need symlinks" + 2 more';
+    const title = titleOf(
+      row({
+        proposalType: "create",
+        data: { summary, name: summary },
+      })
+    );
+    expect(title).not.toMatch(/Create Create/);
+  });
+});

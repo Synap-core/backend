@@ -437,6 +437,8 @@ describe("bring a kind in again from a date (Sources wave 9783abbc S-B)", () => 
         ...RUN,
         cursor: SINCE,
         recordsSince: SINCE,
+        // The next run reads every item dated from here, edited or not.
+        rereadFrom: SINCE,
         pageToken: null,
         runStartedAt: null,
         // A rule's samples are its evidence; a cause the read decided goes.

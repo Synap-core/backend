@@ -82,6 +82,14 @@ export interface KindSyncState {
    */
   recordsSince?: string | null;
   /**
+   * Set by a re-read ({@link rereadState}): the date the person chose. The
+   * next read lists EVERY item of the window from it, with no steady-only
+   * filter (`steadyParams`: an unedited item is never listed by a "changed
+   * since" filter, so a re-read would never reach it). Cleared (null) by the
+   * run that reads to the last page; ordinary steady runs follow.
+   */
+  rereadFrom?: string | null;
+  /**
    * The run the state belongs to (`SyncKindContext.runId`): written with
    * every phase, kept by a read that resumes its page.
    */
@@ -353,6 +361,7 @@ export function rereadState(
     ...state,
     cursor: since,
     recordsSince: since,
+    rereadFrom: since,
     pageToken: null,
     runStartedAt: null,
   };

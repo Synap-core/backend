@@ -8,6 +8,15 @@
  * `withCronTimezone`, `personTimeZone`, the cron clock.
  * Tables: `users` (with the person's zone), `automations`, `pod_members`.
  */
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import {
   afterEach,
   beforeAll,

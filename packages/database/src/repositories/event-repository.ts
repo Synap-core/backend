@@ -1285,31 +1285,25 @@ export class EventRepository {
     days: number;
     now?: Date;
   }): Promise<AgentSpendSummary> {
-    const params: unknown[] = [filters.userId, filters.days];
+    const now = filters.now ?? new Date();
+    // The window's first UTC midnight, from the same clock the result is
+    // shaped with, is the read door's window: a constant bound lets the
+    // events hypertable skip its old chunks (a now()-relative one plans every
+    // chunk), and one clock decides both which runs count and which day
+    // bucket they land in.
+    const seriesStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) -
+        (filters.days - 1) * DAY_MS
+    );
+    const params: unknown[] = [filters.userId];
+    const door = doorRead({ since: seriesStart }, params.length + 1);
+    params.push(...door.params);
 
     let wsClause = "";
     if (filters.workspaceId) {
       params.push(filters.workspaceId);
       wsClause = ` AND COALESCE(workspace_id, data->>'workspaceId') = $${params.length}`;
     }
-
-    // The window's lower bound as a constant instant: the first UTC day of
-    // the series, one day earlier still, so the clock the database reads
-    // (`now()` in the predicate below, which stays the authority) can never
-    // be ahead of this one and cut a day.
-    const windowClock = filters.now ?? new Date();
-    const seriesStart =
-      Date.UTC(
-        windowClock.getUTCFullYear(),
-        windowClock.getUTCMonth(),
-        windowClock.getUTCDate()
-      ) -
-      (filters.days - 1) * DAY_MS;
-    const door = doorRead(
-      { since: new Date(seriesStart - DAY_MS) },
-      params.length + 1
-    );
-    params.push(...door.params);
 
     // The UTC calendar day of each run. Repeated verbatim in GROUPING() and in
     // the GROUPING SETS list — Postgres matches grouping expressions
@@ -1330,9 +1324,7 @@ export class EventRepository {
       FROM ${door.from}
       WHERE type = 'agentRun.create.completed'
         AND user_id = $1
-        AND ${door.where}
-        AND timestamp >= ((date_trunc('day', now() AT TIME ZONE 'UTC')
-                           - make_interval(days => $2::int - 1)) AT TIME ZONE 'UTC')${wsClause}
+        AND ${door.where}${wsClause}
       GROUP BY GROUPING SETS ((${DAY}), ())
       ORDER BY is_total ASC, day ASC
     `;
@@ -1340,7 +1332,7 @@ export class EventRepository {
     const result = await this.query(query, params);
     return shapeAgentSpend(result.rows as AgentSpendRawRow[], {
       windowDays: filters.days,
-      now: filters.now ?? new Date(),
+      now,
     });
   }
 

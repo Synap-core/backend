@@ -52,6 +52,7 @@ import {
 } from "@synap-core/types";
 import { createLogger } from "@synap-core/core";
 import {
+  actingTrustWhere,
   db,
   DEV_SHA_KEY_LENGTH,
   devPrKeyOf,
@@ -244,6 +245,11 @@ async function readPullRequestFactRows(
           // `idx_events_dev_pr_key`'s expression (0522): the read probes the
           // asked PRs' rows, never every fact of these types (finding 274f6225).
           inArray(devPrKeyOf(ev.c.data), [...keys]),
+          // An ASSERTED fact (a source holding only a shared secret) is not a
+          // merge, a queue entry or a close the pod reads: not in a deploy,
+          // not in a display, not in an agent's brief. It is the accept
+          // proposal's to settle (`accept-unverified-fact.ts`). Allow-list.
+          actingTrustWhere(ev.c.data),
           visible
         )
       )

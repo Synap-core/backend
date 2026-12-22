@@ -129,8 +129,10 @@ function textArrayLiteral(xs: readonly string[]): string {
  * events carry their DELIVERY time (the sweeper, up to ~90 s after the move).
  * A re-hold is not an entry ({@link enteredStatusSql}).
  *
- * Read from the projection `subject_entered_status` (0556), kept by a trigger
- * on `events` under this same rule, one key lookup per subject. Read from the
+ * Read from the projection `subject_entered_status` (0556, keyed since 0558
+ * by role and status): the subject's "any status" row (`role_key` '' and
+ * `to_status` ''), kept by a trigger on `events` under this same rule, one key
+ * lookup per subject. Read from the
  * log, the newest move ever has no time bound, and every call planned every
  * chunk of the hypertable (about 75 ms of planning, founder's pod, 19 Dec
  * 2026). The ids go as ONE `text[]` parameter, so no page of subjects can
@@ -153,6 +155,8 @@ export async function lastTransitionAt(
     .where(
       and(
         inArray(subjectEnteredStatus.subjectType, types),
+        eq(subjectEnteredStatus.roleKey, ""),
+        eq(subjectEnteredStatus.toStatus, ""),
         drizzleSql`${subjectEnteredStatus.subjectId} = ANY(${textArrayLiteral(ids)}::text[])`
       )
     );

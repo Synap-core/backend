@@ -4,7 +4,7 @@
  * which version (the draft saved when) and the label the agent suggests;
  * nothing invented when the ask carries no date or label. The decision bar's
  * verbs are the ask's own ("Release" / "Not now"). In English and in French,
- * where a release is a "version publiée" and releasing is "Publier".
+ * where a release is a "version validée" and releasing is "Valider".
  */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -64,17 +64,17 @@ describe("the release ask on the document", () => {
     });
   });
 
-  it("speaks French: publier, version publiée", () => {
+  it("speaks French: valider, version validée", () => {
     const html = draw("fr");
     expect(html).toContain(fr["release.ask"]);
-    expect(html).toContain("Publier cette version");
+    expect(html).toContain("Valider cette version");
     expect(html).toContain(
       `Brouillon enregistré ${formatRelative(ASK.savedAt, NOW, { locale: "fr" })}`
     );
     expect(html).toContain("Pricing agreed");
     expect(html).not.toContain(en["release.ask"]);
     expect(releaseAskVerbs(createT("fr", TIME_CATALOGS))).toEqual({
-      approve: "Publier",
+      approve: "Valider",
       reject: "Pas maintenant",
     });
   });

@@ -25,6 +25,7 @@ const read = (f: string) =>
   readFileSync(resolve(HERE, "../../migrations", f), "utf8");
 const M0548 = read("0548_event_projections.sql");
 const M0549 = read("0549_session_activity_on_back_stamp.sql");
+const M0559 = read("0559_repo_state_acting_trust_only.sql");
 
 /** The playbook-run worker's back-stamp (`backStampEventSession`), verbatim. */
 const BACK_STAMP = `UPDATE events SET session_id = $1 WHERE id = $2 AND session_id IS NULL`;
@@ -59,6 +60,14 @@ const snapshot = (repoName: string, ts: string) =>
     subjectType: "repo_snapshot",
     data: { repo: repoName, observedAt: ts },
     timestamp: at(ts),
+  });
+
+const trustedSnapshot = (repoName: string, at: Date, trust: string) =>
+  event({
+    type: "dev.repo_snapshot",
+    subjectType: "repo_snapshot",
+    data: { repo: repoName, observedAt: at.toISOString(), trust },
+    timestamp: at,
   });
 
 // Written BEFORE 0548 runs: only the backfill can project them.
@@ -106,6 +115,55 @@ beforeAll(async () => {
     ])
   ).length;
   await pg.exec(M0549);
+
+  // Before 0559: a keyed snapshot, then a newer one from a source with only a
+  // shared secret. The pointer moved to the unverified one.
+  const recent = (ms: number) => new Date(Date.now() - ms);
+  await repo.append(trustedSnapshot("Synap-core/Unv", recent(2_000), "keyed"));
+  await repo.append(
+    trustedSnapshot("Synap-core/Unv", recent(1_000), "asserted")
+  );
+  await repo.append(
+    trustedSnapshot("Synap-core/Gone", recent(1_000), "asserted")
+  );
+  await pg.exec(M0559);
+});
+
+describe("0559: repo_state follows only snapshots a hold acts on", () => {
+  it("repairs a pointer that stood on an unverified snapshot: back to the newest acting one, or gone", async () => {
+    const rows = await q<{ trust: string | null }>(
+      `SELECT e.data->>'trust' AS trust FROM repo_state rs
+         JOIN events e ON e.id = rs.event_id AND e."timestamp" = rs.event_at
+        WHERE rs.repo = 'synap-core/unv'`
+    );
+    expect(rows).toEqual([{ trust: "keyed" }]);
+    expect(
+      await q(`SELECT 1 FROM repo_state WHERE repo = 'synap-core/gone'`)
+    ).toEqual([]);
+  });
+
+  it("an unverified snapshot never moves the pointer; a keyed one does", async () => {
+    const keyed = trustedSnapshot(
+      "Synap-core/Fresh",
+      new Date(Date.now() - 3_000),
+      "keyed"
+    );
+    const asserted = trustedSnapshot(
+      "Synap-core/Fresh",
+      new Date(Date.now() - 1_000),
+      "asserted"
+    );
+    await repo.append(keyed);
+    await repo.append(asserted);
+    expect(
+      await q(`SELECT event_id FROM repo_state WHERE repo = 'synap-core/fresh'`)
+    ).toEqual([{ event_id: keyed.id }]);
+    const unknown = trustedSnapshot("Synap-core/Fresh", new Date(), "other");
+    await repo.append(unknown);
+    expect(
+      await q(`SELECT event_id FROM repo_state WHERE repo = 'synap-core/fresh'`)
+    ).toEqual([{ event_id: keyed.id }]);
+  });
 });
 
 describe("0548: the event projections", () => {
@@ -269,6 +327,9 @@ describe("0548: the event projections", () => {
     ];
     const was = await snap();
     await pg.exec(M0548);
+    // 0548's backfill re-adds the asserted snapshots; 0559's repair (which
+    // runs after it in a real upgrade) removes them again.
+    await pg.exec(M0559);
     expect(await snap()).toEqual(was);
   });
 });

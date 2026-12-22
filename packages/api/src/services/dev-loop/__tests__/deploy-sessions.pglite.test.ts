@@ -139,6 +139,14 @@ beforeAll(async () => {
   // #301 of ANOTHER repo, merged early: a build of backend never carries it.
   await event(T.prMerged, 1, prData(301, { sha: "e".repeat(40) }, OTHER_REPO));
 
+  // #310 "merged" by an ASSERTED fact only (a source holding a shared secret):
+  // before the build's commit, so a trusted merge would be carried.
+  await event(
+    T.prMerged,
+    6,
+    prData(310, { sha: "c".repeat(40), trust: "asserted" })
+  );
+
   const url = (n: number, repo = REPO) =>
     `https://github.com/${repo}/pull/${n}`;
   ids.carried = await session(OWNER, "active", url(301));
@@ -148,6 +156,7 @@ beforeAll(async () => {
   ids.open = await session(OWNER, "active", url(303));
   ids.otherRepo = await session(OWNER, "active", url(301, OTHER_REPO));
   ids.stranger = await session(STRANGER, "active", url(301));
+  ids.asserted = await session(OWNER, "active", url(310));
 });
 
 /**
@@ -171,6 +180,15 @@ describe("sessionsInDeploy — the open sessions whose recorded PR this build ca
       occurredAt: DEPLOYED_AT,
     });
     expect(got).toEqual([ids.carried, ids.carriedPaused].sort());
+  });
+
+  it("an asserted merge followed by a system deploy stamps no session", async () => {
+    const got = await sessionsInDeploy({
+      userId: OWNER,
+      data: deploy,
+      occurredAt: DEPLOYED_AT,
+    });
+    expect(got).not.toContain(ids.asserted);
   });
 
   it("a build naming the merge commit itself carries it even with no builtAt", async () => {

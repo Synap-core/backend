@@ -3087,7 +3087,8 @@ describe("a kind brought in again from a date (connectors.rereadKind, Sources wa
     const cal = callsOf("calendar_list");
     // From the date the person picked, never the old cursor, and never the
     // interrupted page of the run before.
-    expect(cal[0]!.updatedMin).toBe(SINCE);
+    expect(cal[0]!.timeMin).toBe(SINCE);
+    expect(cal[0]).not.toHaveProperty("updatedMin");
     expect(cal[0]!.pageToken ?? null).toBeNull();
     // Reachability: the records WERE read and written through the upsert
     // (the door that matches by external link), and none was created.
@@ -3108,6 +3109,60 @@ describe("a kind brought in again from a date (connectors.rereadKind, Sources wa
     expect(h.submit).not.toHaveBeenCalled();
     // Done: the position moves to this run.
     expect((h.state.event as { cursor?: string }).cursor).not.toBe(SINCE);
+  });
+});
+
+describe("a re-read lists every item of the window (finding 6b3d37ae)", () => {
+  const CURSOR = "2026-09-10T00:00:00.000Z";
+  const SINCE = "2026-08-20T00:00:00.000Z";
+  beforeEach(() => {
+    h.sync.kinds = {
+      "email.thread": { enabled: false },
+      contact: { enabled: false },
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.lookup.mockImplementation(async (p: string, x: string) => `id:${p}:${x}`);
+    h.relationExists.mockResolvedValue(true);
+    h.upsert.mockImplementation(
+      async (input: { source: string; externalId: string }) => ({
+        entity: { id: `id:${input.source}:${input.externalId}` },
+        action: "updated",
+        changed: false,
+      })
+    );
+  });
+
+  it("an ordinary steady run still carries the steady-only filter", async () => {
+    h.state.event = { phase: "synced", cursor: CURSOR, recordsSince: null };
+    await runConnectionSync({ provider: "google" });
+    expect(callsOf("calendar_list")[0]!.updatedMin).toBe(CURSOR);
+  });
+
+  it("the run after a re-read carries no steady-only param and starts at the chosen date, and the one after is steady again", async () => {
+    h.state.event = {
+      ...rereadState(
+        { phase: "synced", cursor: CURSOR, runStartedAt: CURSOR },
+        SINCE
+      ),
+    };
+    await runConnectionSync({ provider: "google" });
+    const first = callsOf("calendar_list");
+    expect(first[0]!.timeMin).toBe(SINCE);
+    expect(first[0]).not.toHaveProperty("updatedMin");
+    // The re-read read to its last page: the mark is gone.
+    expect(
+      (h.state.event as { rereadFrom?: string | null }).rereadFrom ?? null
+    ).toBeNull();
+
+    h.executeCapability.mockClear();
+    await runConnectionSync({ provider: "google" });
+    const next = callsOf("calendar_list");
+    expect(next[0]).toHaveProperty("updatedMin");
+    expect(next[0]!.updatedMin).not.toBe(SINCE);
   });
 });
 

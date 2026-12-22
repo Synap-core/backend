@@ -12,11 +12,11 @@ import {
 export const en = {
   "search.aria": "Search the catalog",
   "search.placeholder": "Search the catalog…",
-  "filter.source": "Source",
+  "filter.source": "Catalog",
   "filter.kind": "Kind",
   failed: "The pod couldn't read its catalog.",
-  "noSource.body": "No catalog source is on, so there is nothing to browse.",
-  "noSource.link": "See the sources",
+  "noSource.body": "No catalog is on, so there is nothing to browse.",
+  "noSource.link": "See the catalogs",
   "empty.filtered": "Nothing in the catalog matches this filter.",
   "empty.catalog": "The catalog is empty.",
   showing: "Showing {shown} of {total}. Narrow the search to see the rest.",
@@ -33,12 +33,11 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "search.aria": "Rechercher dans le catalogue",
   "search.placeholder": "Rechercher dans le catalogue…",
-  "filter.source": "Source",
+  "filter.source": "Catalogue",
   "filter.kind": "Type",
   failed: "Le pod n’a pas pu lire son catalogue.",
-  "noSource.body":
-    "Aucune source de catalogue n’est active : il n’y a rien à parcourir.",
-  "noSource.link": "Voir les sources",
+  "noSource.body": "Aucun catalogue n’est actif : il n’y a rien à parcourir.",
+  "noSource.link": "Voir les catalogues",
   "empty.filtered": "Rien dans le catalogue ne correspond à ce filtre.",
   "empty.catalog": "Le catalogue est vide.",
   showing:

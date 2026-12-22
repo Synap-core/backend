@@ -22,6 +22,7 @@
  */
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import {
   Button,
@@ -89,9 +90,15 @@ import {
   type SourceStateView,
   type SyncRowInput,
 } from "./source-page-model";
+import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
+import { cardStateOfPhase } from "./source-list-model";
 import { SourceRulesPanel } from "./source-rules-panel";
 import { SourceTrailPanel } from "./source-trail-panel";
-import { useConnectionFacts } from "./use-source-name";
+import { DisconnectModal } from "./disconnect-connection";
+import {
+  useConnectionFacts,
+  type SourceConnectionFacts,
+} from "./use-source-name";
 
 const FEED_PAGE = 30;
 const OUTCOMES = [
@@ -165,11 +172,47 @@ export function SourcePage({ connectionId }: { connectionId: string }) {
           >
             {t("notYours.back")}
           </Link>
+          <RemoveOrphan connectionId={connectionId} />
         </ObjectPage>
       </PageShell>
     );
   }
   return <SourceBody connectionId={connectionId} rows={rows} crumbs={crumbs} />;
+}
+
+/**
+ * A connection whose tool was removed brings nothing in, so it has no rows and
+ * no page of its own: its owner (a pod admin reads it) can still remove it
+ * from here.
+ */
+function RemoveOrphan({ connectionId }: { connectionId: string }) {
+  const t = useT(SOURCE_CATALOGS);
+  const router = useRouter();
+  const facts = useConnectionFacts().factsOf(connectionId);
+  const [open, setOpen] = useState(false);
+  if (!facts?.orphan || !facts.ownedByCaller) return null;
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="flat"
+        color="danger"
+        radius="md"
+        className="self-start"
+        onPress={() => setOpen(true)}
+      >
+        {t("disconnect.orphanItem")}
+      </Button>
+      <DisconnectModal
+        brokerConnectionId={facts.connectionId}
+        name={facts.sourceName}
+        orphan
+        isOpen={open}
+        onClose={() => setOpen(false)}
+        onDone={() => router.push(navHref("sources"))}
+      />
+    </>
+  );
 }
 
 function SourceBody({
@@ -183,6 +226,7 @@ function SourceBody({
 }) {
   const t = useT(SOURCE_CATALOGS);
   const tReach = useT(REACH_CATALOGS);
+  const tList = useT(SOURCE_LIST_CATALOGS);
   const intake = trpc.connectors.intakeRules.useQuery(
     { connectionId },
     { staleTime: 30_000, retry: false }
@@ -194,6 +238,8 @@ function SourceBody({
   });
   const syncNow = trpc.connectors.syncNow.useMutation();
   const utils = trpc.useUtils();
+  const router = useRouter();
+  const [disconnecting, setDisconnecting] = useState(false);
 
   const kinds = useMemo(() => [...new Set(rows.map((r) => r.kind))], [rows]);
   const [picked, setPicked] = useState<string | null>(null);
@@ -207,10 +253,24 @@ function SourceBody({
     rulesOffered: !!intake.data && rulesOffered(intakeKinds),
   });
 
-  const connection = facts.factsOf(connectionId);
   // The ONE name of the source: the service, never the broker (defect 6).
   const name = rows[0]!.sourceName;
   const isAdmin = useConsoleRole() === "admin";
+  // An admin reads the pod's registry row (reach, tool, owner). A member's
+  // page holds only their own rows, so the connection is theirs by
+  // construction and no reach or tool is drawn.
+  const connection: SourceConnectionFacts | null = isAdmin
+    ? facts.factsOf(connectionId)
+    : {
+        connectionId,
+        ownedByCaller: true,
+        orphan: false,
+        sourceName: name,
+        capabilityId: null,
+        capabilityName: null,
+        workspaceId: null,
+        createdAt: "",
+      };
   const spaceName = (id: string | null) =>
     id
       ? ((spaces.data ?? []).find((s) => s.id === id)?.name ??
@@ -229,6 +289,7 @@ function SourceBody({
             color: "default",
           });
           void utils.connectors.syncStatus.invalidate();
+          void utils.connectors.sources.invalidate();
         },
         onError: () => addToast({ title: t("sync.failed"), color: "danger" }),
       }
@@ -259,29 +320,31 @@ function SourceBody({
       />
     ) : (
       <div className="flex flex-col gap-5">
-        <section className="flex flex-col gap-1.5">
-          <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
-            {tReach("reach.fact")}
-          </h3>
-          {facts.query.isLoading ? (
-            <ResourceRowSkeleton count={1} />
-          ) : facts.query.isError ? (
-            <ResourceRowError
-              message={t("read.failed")}
-              onRetry={() => void facts.query.refetch()}
-            />
-          ) : connection ? (
-            <ReachDetail row={connection} />
-          ) : (
-            <span className="text-[12.5px] text-foreground/65">
-              {tReach("reach.notRead")}
-            </span>
-          )}
-        </section>
+        {isAdmin && (
+          <section className="flex flex-col gap-1.5">
+            <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+              {tReach("reach.fact")}
+            </h3>
+            {facts.query.isLoading ? (
+              <ResourceRowSkeleton count={1} />
+            ) : facts.query.isError ? (
+              <ResourceRowError
+                message={t("read.failed")}
+                onRetry={() => void facts.query.refetch()}
+              />
+            ) : connection ? (
+              <ReachDetail row={connection} />
+            ) : (
+              <span className="text-[12.5px] text-foreground/65">
+                {tReach("reach.notRead")}
+              </span>
+            )}
+          </section>
+        )}
         <FactsGrid
           columns={2}
           facts={[
-            ...(connection
+            ...(isAdmin && connection
               ? [
                   {
                     label: t("rail.connected"),
@@ -312,7 +375,8 @@ function SourceBody({
           summary: stateSummary(state, t, { service: name, isAdmin }),
           status: {
             kind: state.tone,
-            label: resolveStatusLabel(state.phase),
+            // The list's word for the same connection (one state vocabulary).
+            label: tList(`state.${cardStateOfPhase(state.phase)}`),
           },
           primaryAction: (
             <PrimaryMove
@@ -362,6 +426,18 @@ function SourceBody({
                         </DropdownItem>,
                       ]
                     : []),
+                  ...(connection?.ownedByCaller
+                    ? [
+                        <DropdownItem
+                          key="disconnect"
+                          className="text-danger"
+                          color="danger"
+                          onPress={() => setDisconnecting(true)}
+                        >
+                          {t("disconnect.item")}
+                        </DropdownItem>,
+                      ]
+                    : []),
                 ]}
               </DropdownMenu>
             </Dropdown>
@@ -371,6 +447,16 @@ function SourceBody({
         rail={rail}
         railLabel={name}
       >
+        {connection?.ownedByCaller && (
+          <DisconnectModal
+            brokerConnectionId={connection.connectionId}
+            name={name}
+            orphan={connection.orphan}
+            isOpen={disconnecting}
+            onClose={() => setDisconnecting(false)}
+            onDone={() => router.push(navHref("sources"))}
+          />
+        )}
         {state.failure?.detail && (
           <FailureDetails detail={state.failure.detail} />
         )}
