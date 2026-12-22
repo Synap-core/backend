@@ -83,6 +83,8 @@ import {
   useHunkDecisions,
   type DocumentHunkReview,
 } from "./DocumentUpdateChanges";
+import { ProposedDocumentEditRendered } from "./ProposedDocumentEditRendered";
+import { useInlineDocumentEdit } from "../../_lib/object/proposed/inline-document-edit";
 import { keptOfHunks } from "./document-hunks-model";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
@@ -883,6 +885,7 @@ export function ProposalReviewBody({
      the document for its changes (`DocumentHunks`); its mount does not
      depend on the status, so the bar is not remounted when it decides. */
   const hunkDecisions = useHunkDecisions();
+  const inlineEdit = useInlineDocumentEdit();
   const withHunks = (
     draw: (hunks: DocumentHunkReview | null) => ReactNode
   ): ReactNode =>
@@ -1533,26 +1536,51 @@ export function ProposalReviewBody({
         <DeferredWritesList review={deferredWrites} />
       ) : docChanges ? (
         inFrame(
-          withHunks((hunks) => (
-            <DocumentUpdateChanges
-              payload={payload}
-              envelope={p.data}
-              documentId={p.targetType === "document" ? p.targetId : null}
-              workspaceId={p.workspaceId ? String(p.workspaceId) : null}
-              status={status}
-              actionable={actionable}
-              regions={docChanges}
-              fallback={<DocumentChanges changes={docChanges} />}
-              // On the page's own page, while it waits: an HTML page is
-              // drawn in its full-size frame there (decided, it folds).
-              fill={place === "object" && !decided}
-              // ...with no Before / After / Lines tabs: comparing versions is
-              // the document's History (D1 v2).
-              pageOnly={place === "object" && !decided}
-              // Each change decided on its own, where this reader decides it.
-              hunks={decidesHere ? hunks : null}
-            />
-          ))
+          withHunks((hunks) => {
+            const diff = (
+              <DocumentUpdateChanges
+                payload={payload}
+                envelope={p.data}
+                documentId={p.targetType === "document" ? p.targetId : null}
+                workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+                status={status}
+                actionable={actionable}
+                regions={docChanges}
+                fallback={<DocumentChanges changes={docChanges} />}
+                // On the page's own page, while it waits: an HTML page is
+                // drawn in its full-size frame there (decided, it folds).
+                fill={place === "object" && !decided}
+                // ...with no Before / After / Lines tabs: comparing versions
+                // is the document's History (D1 v2).
+                pageOnly={place === "object" && !decided}
+                // Each change decided on its own, where this reader decides it.
+                hunks={decidesHere ? hunks : null}
+              />
+            );
+            // The document's own editor draws the edit when its page says it
+            // draws the document (`InlineDocumentEditProvider`) and this
+            // reader decides it here; the diff page is its fallback.
+            return inlineEdit &&
+              decidesHere &&
+              actionable &&
+              place === "object" &&
+              status === "pending" &&
+              p.targetType === "document" &&
+              htmlReplaceCandidate(payload) === null ? (
+              <ProposedDocumentEditRendered
+                edit={inlineEdit}
+                payload={payload}
+                status={status}
+                regions={docChanges}
+                hunks={hunks}
+                replaceDecisions={hunkDecisions.replace}
+              >
+                {diff}
+              </ProposedDocumentEditRendered>
+            ) : (
+              diff
+            );
+          })
         )
       ) : move && entityFramed ? (
         entityEdge(
