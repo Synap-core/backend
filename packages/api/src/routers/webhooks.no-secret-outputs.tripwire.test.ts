@@ -185,6 +185,7 @@ const PROCEDURES: Record<
     input: { id: IN, workspaceId: WS, active: false },
   },
   adminListInboundSources: { input: { workspaceId: WS }, lists: [IN] },
+  adminListInboundDeliveries: { input: { id: IN, workspaceId: WS } },
   adminCreateInboundSource: {
     input: { workspaceId: WS, name: "New source" },
     once: true,
