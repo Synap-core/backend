@@ -17,12 +17,8 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, eq, proposals, transitionProposal } from "@synap/database";
-import {
-  ProposalStatus,
-  personalities,
-  type PersonalityRow,
-} from "@synap/database/schema";
+import { db, eq } from "@synap/database";
+import { personalities, type PersonalityRow } from "@synap/database/schema";
 import {
   registerProposalExecutor,
   type ProposalExecutorResult,
@@ -39,6 +35,10 @@ import {
   assertUnchangedSinceBase,
   isEditBase,
 } from "../../../services/proposals/edit-base.js";
+import {
+  isPersonalityProposalApproved,
+  markPersonalityProposalApproved,
+} from "../../../services/personalities/propose-personality.js";
 
 type Act = "create" | "update" | "archive";
 
@@ -175,12 +175,7 @@ async function approve(
   act: Act,
   { proposal, userId, input, deps }: ExecuteContext
 ): Promise<ProposalExecutorResult> {
-  const [current] = await db
-    .select({ status: proposals.status })
-    .from(proposals)
-    .where(eq(proposals.id, input.proposalId))
-    .limit(1);
-  if (current?.status === ProposalStatus.APPROVED)
+  if (await isPersonalityProposalApproved(input.proposalId))
     return { success: true, alreadyApproved: true };
 
   const row = await apply(
@@ -190,18 +185,11 @@ async function approve(
     userId
   );
 
-  await transitionProposal(db, {
-    to: ProposalStatus.APPROVED,
-    set: {
-      reviewedBy: userId,
-      reviewedAt: new Date(),
-      updatedAt: new Date(),
-      data: {
-        ...((proposal.data as Record<string, unknown>) ?? {}),
-        materialized: { personalityId: row.id },
-      },
-    },
-    where: eq(proposals.id, input.proposalId),
+  await markPersonalityProposalApproved({
+    proposalId: input.proposalId,
+    approverId: userId,
+    data: proposal.data,
+    personalityId: row.id,
   });
   reportApproved(deps, proposal, input.proposalId);
   deps.emitProposalReviewed(

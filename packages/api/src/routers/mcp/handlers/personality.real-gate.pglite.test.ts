@@ -540,6 +540,10 @@ describe("an agent proposes a personality; a person always decides (689e87e9)", 
   });
 
   it("the Hub routes file the same proposal for an agent and refuse a person", async () => {
+    // The agent's pending-proposal cap (AGENT_PENDING_PROPOSAL_CAP, 10) is
+    // the real gate's too: the rows the tests above left pending would refuse
+    // this one for that reason, not for any of its own. Start from none.
+    await q(`delete from proposals where status = 'pending'`);
     const hub = (agent: string | undefined): HubHono => {
       const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
       app.use("*", async (c, next) => {

@@ -40,7 +40,8 @@ import {
   targetRow,
   type PersonalityUpsertInput,
 } from "./personalities.js";
-import type { PersonalityRow } from "@synap/database/schema";
+import { db, eq, proposals, transitionProposal } from "@synap/database";
+import { ProposalStatus, type PersonalityRow } from "@synap/database/schema";
 
 /** The fields a write sets: an edit's base and its `__before` cover each one. */
 export const PERSONALITY_WRITE_FIELDS = [
@@ -231,4 +232,40 @@ export async function proposePersonalityArchive(
     },
   });
   return outcome(perm, "personality.archive", row.slug);
+}
+
+// ── The approval's bookkeeping (`executors/personality.ts`) ────────────────
+
+/** The approval already ran: a re-approve writes nothing. */
+export async function isPersonalityProposalApproved(
+  proposalId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ status: proposals.status })
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  return row?.status === ProposalStatus.APPROVED;
+}
+
+/** Settle an approved personality proposal, naming the row it wrote. */
+export async function markPersonalityProposalApproved(input: {
+  proposalId: string;
+  approverId: string;
+  data: unknown;
+  personalityId: string;
+}): Promise<void> {
+  await transitionProposal(db, {
+    to: ProposalStatus.APPROVED,
+    set: {
+      reviewedBy: input.approverId,
+      reviewedAt: new Date(),
+      updatedAt: new Date(),
+      data: {
+        ...((input.data as Record<string, unknown>) ?? {}),
+        materialized: { personalityId: input.personalityId },
+      },
+    },
+    where: eq(proposals.id, input.proposalId),
+  });
 }

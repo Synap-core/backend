@@ -66912,6 +66912,87 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": ["Personalities"],
+        "summary": "An agent proposes a new personality",
+        "description": "Files ONE proposal a person approves or refuses; nothing is written until then, and no grant, rule or pod setting applies it on its own. Needs hub-protocol.write and an agent key (a person writes signed in). Refused: a slug already taken (live or archived), a pod-wide one the key's person may not change.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string", "maxLength": 200 },
+                  "icon": { "type": ["string", "null"], "maxLength": 40 },
+                  "description": {
+                    "type": ["string", "null"],
+                    "maxLength": 300
+                  },
+                  "instructions": { "type": "string", "maxLength": 20000 },
+                  "skills": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20
+                  },
+                  "toolEmphasis": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20
+                  },
+                  "modelTier": { "type": ["string", "null"] },
+                  "reasoning": { "type": "string", "maxLength": 2000 },
+                  "slug": { "type": "string" },
+                  "scope": { "type": "string", "enum": ["person", "pod"] }
+                },
+                "required": ["name", "slug"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "slug": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId", "slug"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/personalities/{slug}": {
@@ -67003,6 +67084,176 @@
           },
           "404": {
             "description": "No such personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["Personalities"],
+        "summary": "An agent proposes an edit of a personality",
+        "description": "Send only the fields that change. Files ONE proposal; the approval is refused if the personality changed since. Needs hub-protocol.write and an agent key.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string", "maxLength": 200 },
+                  "icon": { "type": ["string", "null"], "maxLength": 40 },
+                  "description": {
+                    "type": ["string", "null"],
+                    "maxLength": 300
+                  },
+                  "instructions": { "type": "string", "maxLength": 20000 },
+                  "skills": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20
+                  },
+                  "toolEmphasis": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20
+                  },
+                  "modelTier": { "type": ["string", "null"] },
+                  "reasoning": { "type": "string", "maxLength": 2000 },
+                  "scope": { "type": "string", "enum": ["person", "pod"] }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "slug": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId", "slug"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No live personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/personalities/{slug}/archive": {
+      "post": {
+        "tags": ["Personalities"],
+        "summary": "An agent proposes archiving a personality",
+        "description": "Files ONE proposal; once a person approves, no agent wears it (the row stays). Needs hub-protocol.write and an agent key.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": { "type": "string", "enum": ["person", "pod"] },
+                  "reasoning": { "type": "string", "maxLength": 2000 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "slug": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId", "slug"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No live personality",
             "content": {
               "application/json": {
                 "schema": {
