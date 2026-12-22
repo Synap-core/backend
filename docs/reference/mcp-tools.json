@@ -11812,7 +11812,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Rename or re-describe an existing Space (the user's word for a workspace; settings are not editable here). Governed: always a proposal for an agent — `proposed` is success.",
+      "description": "Rename or re-describe a Space (the user's word for a workspace), or switch one of its extensions off or on (sent alone; deletes nothing). Governed: a proposal for an agent; `proposed` is success.",
       "parameters": [
         {
           "name": "workspaceId",
@@ -11827,6 +11827,7 @@
           "description": "New name (1-100 chars)."
         },
         { "name": "description", "type": "string", "required": false },
+        { "name": "extension", "type": "object", "required": false },
         {
           "name": "sessionId",
           "type": "string",
@@ -11843,6 +11844,14 @@
             "type": "string"
           },
           "description": { "type": "string" },
+          "extension": {
+            "type": "object",
+            "properties": {
+              "slug": { "type": "string" },
+              "on": { "type": "boolean" }
+            },
+            "required": ["slug", "on"]
+          },
           "sessionId": {
             "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
             "type": "string"

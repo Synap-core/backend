@@ -188,10 +188,13 @@ async function readTemplates(space: SpaceExtensions): Promise<Templates> {
 const nameOf = (
   slug: string,
   t: ResolvedWorkspaceTemplate | null | undefined
-) =>
-  t?.packageDefinition._meta?.name ??
-  t?.packageDefinition.workspaceName ??
-  slug;
+): string => {
+  // The installed templates package does not declare `_meta.name` yet.
+  const { name } = bag(t?.packageDefinition._meta);
+  return typeof name === "string" && name
+    ? name
+    : (t?.packageDefinition.workspaceName ?? slug);
+};
 
 /**
  * What a switch-off would touch, or why it cannot be known. What the space's
