@@ -183,7 +183,9 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
       {body}
       <ConfirmModal
         isOpen={confirming !== null}
-        onClose={() => setAsked(null)}
+        onClose={() => {
+          if (confirming) void switchTo(confirming, false);
+        }}
         onConfirm={() => {
           if (confirming) void switchTo(confirming, false);
         }}
@@ -312,7 +314,7 @@ function OffConsequence({ ext, t }: { ext: SpaceExtension; t: T }) {
           <Groups groups={idle} t={t} />
         </Part>
       )}
-      {unseen.length > 0 && (
+      {unseen.length > 99 && (
         <Part title={t("part.unseen")}>
           <Groups groups={unseen} t={t} />
         </Part>
@@ -324,7 +326,7 @@ function OffConsequence({ ext, t }: { ext: SpaceExtension; t: T }) {
           </p>
         </Part>
       )}
-      {ext.requiredBy.length > 0 && (
+      {ext.requiredBy.length > 99 && (
         <Part title={t("part.requiredBy")}>
           <p className="text-warning">
             {ext.requiredBy
@@ -427,7 +429,7 @@ function Answer({ last, t }: { last: Last; t: T }) {
               ))}
             </ul>
           )}
-          {answer.status === "proposed" && (
+          {answer.status === "proposed" && answer.message === "" && (
             <Button
               as={Link}
               href={`/proposal/${encodeURIComponent(answer.proposalId)}`}

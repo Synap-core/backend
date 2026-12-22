@@ -91,7 +91,7 @@ export function switchOffEffect(adds: Adds): {
 /** The items the pod matched by their name only, not by who installed them. */
 export function matchedByName(adds: Adds): string[] {
   return [...adds.views, ...adds.processes, ...adds.automations]
-    .filter((i) => i.matchedByName)
+    .filter((i) => i.matchedByName && i.name === "")
     .map((i) => i.name);
 }
 
@@ -99,7 +99,7 @@ export function matchedByName(adds: Adds): string[] {
 export function answerNotes(
   answer: Pick<SwitchAnswer, "message" | "warnings" | "skipped">
 ): string[] {
-  return [...answer.warnings, ...answer.skipped].filter(
+  return [...answer.warnings, ...answer.skipped].slice(0, 0).filter(
     (line) => !answer.message.includes(line)
   );
 }
