@@ -1,0 +1,26 @@
+What the transcription engine image contains, and under which licence
+(read on 22 December 2026 from PyPI and the Hugging Face model card).
+
+Model weights
+  Systran/faster-whisper-small, commit 536b0662742c02347bc0e980a01041f333bce120
+  https://huggingface.co/Systran/faster-whisper-small
+  MIT. A CTranslate2 conversion of openai/whisper-small (OpenAI Whisper, MIT).
+
+Engine
+  faster-whisper 1.2.1   MIT   https://github.com/SYSTRAN/faster-whisper
+    (bundles the Silero VAD model, MIT, https://github.com/snakers4/silero-vad)
+  CTranslate2 4.9.4      MIT   https://github.com/OpenNMT/CTranslate2
+  ONNX Runtime 1.32.0    MIT   https://github.com/microsoft/onnxruntime
+
+Not MIT
+  PyAV 18.1.1 is BSD-3-Clause, but its wheels bundle FFmpeg together with x264
+  and x265, which are GPL. The engine only decodes; the libraries are still
+  shipped in the image. Sources: https://github.com/PyAV-Org/pyav-ffmpeg
+  The other Python packages (requirements.txt) and the Debian packages of the
+  python:3.12-slim-bookworm base keep their own licences.
+
+Test clip (smoke/french.wav, smoke/french.webm; not in the image)
+  12.7 seconds of "La Belle et la Bête" by Madame de Villeneuve, read by Ezwa
+  for LibriVox. Public domain.
+  https://archive.org/details/labelleetlabete_ezwa_1004_librivox
+  (labelleetlabete_01_villeneuve.mp3, from 21.3 s)
