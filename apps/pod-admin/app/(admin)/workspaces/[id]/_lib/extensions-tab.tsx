@@ -169,7 +169,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
               (ext.slug in waiting && waiting[ext.slug] !== ext.state)
             }
             onSwitch={(on) =>
-              on ? void switchTo(ext, true) : setAsked(ext.slug)
+              void switchTo(ext, on)
             }
           />
         ))}
