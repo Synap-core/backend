@@ -156,7 +156,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   });
   const repoCounts = useMemo(
     () =>
-      new Map(
+      new Map<string, ReturnType<typeof repositoryCount>>(
         (codeHost.data?.connections ?? []).map(
           (c) =>
             [

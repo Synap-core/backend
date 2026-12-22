@@ -31,6 +31,7 @@ import {
   type InstallationRead,
 } from "./github-account-page";
 import type { GithubAccountRow } from "./github-account-model";
+import { en } from "./github-account-copy";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -173,6 +174,6 @@ describe("the GitHub account page", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
       "Couldn’t read this account’s details."
     );
-    expect(host.textContent).toContain("Retry");
+    expect(host.textContent).toContain(en.retry);
   });
 });
