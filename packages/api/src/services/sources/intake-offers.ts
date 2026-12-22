@@ -26,6 +26,7 @@ import {
   eq,
   inArray,
   drizzleSql,
+  liveLinkWhere,
   userVisibleWhere,
 } from "@synap/database";
 import { capabilities, links, tools } from "@synap/database/schema";
@@ -192,6 +193,8 @@ async function readInstalled(
         eq(links.fromType, "tool"),
         eq(links.toType, "capability"),
         eq(links.linkType, "member_of"),
+        // Which tools belong to the capability NOW: a retired link is history.
+        liveLinkWhere(),
         inArray(
           links.toId,
           containers.map((c) => c.id)

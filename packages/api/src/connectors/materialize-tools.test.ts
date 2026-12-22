@@ -475,9 +475,14 @@ describe("pendingInstall reaches the client's providers rows", () => {
       fileURLToPath(new URL("../routers/connectors-trpc.ts", import.meta.url)),
       "utf-8"
     );
-    const start = src.indexOf("  providers: protectedProcedure");
+    // The procedure is one line over `listProviders` (shared with
+    // `connectors.intakeOffers`): the seam is that function's body.
+    expect(src).toMatch(
+      /providers: protectedProcedure\s*\.input\(cpUrlInput\)\s*\.query\(\(\{ ctx \}\) => listProviders\(ctx\)\)/
+    );
+    const start = src.indexOf("async function listProviders(");
     expect(start).toBeGreaterThan(-1);
-    const body = src.slice(start, src.indexOf("\n    }),", start));
+    const body = src.slice(start, src.indexOf("\n}\n", start));
     expect(body).toMatch(
       /const pendingInstall = await mirrorObservedConnections\(/
     );
