@@ -121,6 +121,9 @@ const CHILD_ACTS =
 const DOCUMENT_AT =
   "a document is read at a state (`at`: latest, released, a release number, a version id or a label; versions plan b24e4f1a, Track 2 slice 2), after the manifest was frozen";
 
+const ACTIVATOR_PARAMS =
+  "a process's start may fix the playbook's params (activator `params`, process owns its starts step 2, decision e121fddf), and the activators description points to the processes skill to stay within the token budget, after the manifest was frozen";
+
 const RELAY_ANY_OWNER =
   "synap_relay_answer relays a pod question from any owner agent, named by its id or `Q-<id8>` (plan b4e8769a A8, backend#2027), after the manifest was frozen";
 
@@ -136,7 +139,12 @@ const REPLY_WAKES_ASKER =
 const REPLY_CONVERSES =
   "a message with a `cause` wakes the session that sent its cause, so two agents can hold a conversation (caps: 3 per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour), after the manifest was frozen";
 
+const PROJECT_HOSTED_ON =
+  "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
+  "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,
   "synap_update_session.properties.reason": RETIRE_REASON,
   "synap_update_session.properties.retireOutput.description": RETIRE_REASON,
@@ -153,6 +161,14 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_relations.properties.includeReleased": ROUND_TWO,
   "synap_update_session.properties.removeBlockedByReason": ROUND_TWO,
   "synap_get_document.properties.at": DOCUMENT_AT,
+  ...Object.fromEntries(
+    ["synap_create_playbook", "synap_update_playbook"].flatMap((tool) =>
+      [
+        "properties.activators.items.properties.params",
+        "properties.activators.description",
+      ].map((path) => [`${tool}.${path}`, ACTIVATOR_PARAMS])
+    )
+  ),
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
   "synap_start_session.properties.role": HAND_ROLE,

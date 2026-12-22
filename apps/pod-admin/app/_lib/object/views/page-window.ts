@@ -62,8 +62,8 @@ export function pageWindowControls(o: {
   fits?: boolean;
   /**
    * The reader is a member or an admin: the mark leads Home, and the switch
-   * can be undone here (More). In the side panel: the panel's own
-   * `canSwitchOff`.
+   * can be undone here (More). The side panel never draws More (the cell's
+   * own ⋯ is the one).
    */
   canGoHome: boolean;
   /** The object opens beside a page (`besideTarget`): Side panel is offered. */
@@ -75,12 +75,7 @@ export function pageWindowControls(o: {
   switchable?: boolean;
 }): PageWindowControls {
   if (o.placement === "side")
-    return {
-      start: [],
-      end: o.canGoHome
-        ? ["more", "full-screen", "close"]
-        : ["full-screen", "close"],
-    };
+    return { start: [], end: ["full-screen", "close"] };
   const fits = o.fits ?? o.wide;
   const end: PageWindowEnd[] =
     fits && o.canGoHome && o.besideable

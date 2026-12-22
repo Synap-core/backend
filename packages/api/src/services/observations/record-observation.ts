@@ -26,6 +26,7 @@ import {
   holdDevFactOf,
   isDevLoopEventType,
 } from "@synap-core/types";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   causeOfAutomationChain,
   type AutomationChainCause,
@@ -33,6 +34,8 @@ import {
 import {
   claimObservationKey,
   db,
+  eq,
+  and,
   findObservationCopyOfUser,
   getRequestGrant,
   lockLegacyObservationKey,
@@ -44,6 +47,7 @@ import {
   type ObservationPrincipal,
   type ObservationTrust,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import {
   dispatchOwed,
   oweEvent,
@@ -54,8 +58,12 @@ import {
   type Reactor,
 } from "@synap/events";
 import {
+  actsOnTrust,
+  retireAcceptFactProposals,
+} from "./accept-unverified-fact.js";
+import {
   DEV_LOOP_OBSERVATION_QUEUE,
-  DEV_LOOP_SEND_OPTIONS,
+  sweepSendOptions,
   type DevLoopObservationJobData,
 } from "@synap/jobs/workers/dev-loop-worker.js";
 
@@ -213,6 +221,19 @@ export interface RecordObservationInput {
    * agent acts, else `asserted`.
    */
   trust?: ObservationTrust;
+  /**
+   * The "accept an unverified fact" proposal this write IS the approval of
+   * (`accept-unverified-fact.ts`): it is not withdrawn as stale when the
+   * verified copy lands, the approval settles it itself.
+   */
+  acceptedProposalId?: string;
+  /**
+   * `null`: record with NO request grant, whatever request this runs in
+   * (a pod-internal caller only). An approval records the owner's fact from
+   * the APPROVER's request: it must not carry that approver's grant onto the
+   * row, for the sweep's `runWithGrant` would re-enter it.
+   */
+  grant?: null;
 }
 
 /** How long a copy waits for the first copy's write to land (in flight). */
@@ -235,6 +256,38 @@ type CopyDecision =
   | { kind: "supersede"; held: ObservationKeyHolder; eventId: string }
   | { kind: "corroborate"; eventId: string };
 
+/** How far before the claim (or the fact's own time) its event is looked for. */
+const RECORDED_EVENT_LEAD_MS = 7 * DAY_MS;
+
+/**
+ * The person a recorded fact's event belongs to, read off the event itself:
+ * the answer for a key claimed before 0555, whose row names no principal. The
+ * event stands at the fact's own time, or when it was written if the producer
+ * gave none, so the read is bounded by the earlier of the two. Null when the
+ * event is gone: nobody can say whose it was.
+ */
+async function recordedFor(
+  tx: Parameters<typeof claimObservationKey>[0],
+  eventId: string,
+  holder: ObservationKeyHolder,
+  occurredAt: Date | undefined
+): Promise<string | null> {
+  const at = Math.min(
+    holder.claimedAt.getTime(),
+    occurredAt?.getTime() ?? Infinity
+  );
+  const [row] = await readEvents(
+    { since: new Date(at - RECORDED_EVENT_LEAD_MS) },
+    (ev) =>
+      tx
+        .select({ userId: ev.c.userId })
+        .from(ev.from)
+        .where(and(ev.where, eq(ev.c.id, eventId)))
+        .limit(1)
+  );
+  return row?.userId ?? null;
+}
+
 /**
  * ONE FACT, ONE EVENT per claim (pipeline-health W1). Claims the fact's key
  * (`observationFactKey`) in the transaction that owes the fact, so a failed
@@ -248,7 +301,8 @@ type CopyDecision =
 async function decideCopy(
   tx: Parameters<typeof claimObservationKey>[0],
   key: string,
-  claimant: ObservationClaimant
+  claimant: ObservationClaimant,
+  occurredAt: Date | undefined
 ): Promise<CopyDecision> {
   let claim = await claimObservationKey(tx, key, claimant);
   for (const ms of IN_FLIGHT_WAIT_MS) {
@@ -266,8 +320,16 @@ async function decideCopy(
   if (claim.supersedable && holder)
     return { kind: "supersede", held: holder, eventId };
   const { principal } = claimant;
-  // Another PERSON (the holder's principal is known and is not this one's).
-  if (holder?.principalUserId && holder.principalUserId !== principal.userId) {
+  // Whose fact is recorded. A key claimed before 0555 names no principal: its
+  // event does. Reading "unknown" as "the same person" dropped this person's
+  // copy, and every hold and Wait of theirs reads only their own facts, so a
+  // pause on a merge another account recorded first never resumed.
+  const heldBy =
+    holder &&
+    (holder.principalUserId ??
+      (await recordedFor(tx, eventId, holder, occurredAt)));
+  // Another PERSON.
+  if (heldBy && heldBy !== principal.userId) {
     // Looked up by PERSON, whichever of their agents posted it: a person's
     // fact is recorded once for them. This also catches a displaced holder
     // (their claim was kept as a copy when a stronger copy took the key).
@@ -381,7 +443,7 @@ export async function recordObservation(
 ): Promise<{ id: string; duplicate?: true; supersedes?: string }> {
   const { userId, agentUserId, workspaceId } = input;
   // The pod's own reading of how this write arrived, never the payload's.
-  const grant = getRequestGrant();
+  const grant = input.grant === null ? null : getRequestGrant();
   const trust: ObservationTrust =
     input.trust ?? (grant || agentUserId ? "keyed" : "asserted");
   const principal: ObservationPrincipal = {
@@ -427,7 +489,8 @@ export async function recordObservation(
     async (
       tx
     ): Promise<
-      { prior: string } | { owed: OwedEvent; supersedes?: string }
+      | { prior: string }
+      | { owed: OwedEvent; supersedes?: string; factKey: string | null }
     > => {
       // A merge posted with its time is a copy of one keyed the old way
       // (number only, before 0555): that row IS its key, so the same rules
@@ -442,7 +505,7 @@ export async function recordObservation(
           ? legacyKey
           : timedKey;
       const decision: CopyDecision = factKey
-        ? await decideCopy(tx, factKey, claimant)
+        ? await decideCopy(tx, factKey, claimant, input.occurredAt)
         : { kind: "own" };
       if (decision.kind === "duplicate") return { prior: decision.eventId };
       const owed = await oweObservation(tx, {
@@ -508,7 +571,7 @@ export async function recordObservation(
             trust: decision.held.trust,
           });
         }
-        return { owed, supersedes: decision.eventId };
+        return { owed, supersedes: decision.eventId, factKey };
       } else if (factKey && decision.kind === "corroborate") {
         await recordObservationCopy(tx, factKey, {
           eventId: owed.id,
@@ -516,7 +579,7 @@ export async function recordObservation(
           trust,
         });
       }
-      return { owed };
+      return { owed, factKey: factKey ?? null };
     }
   );
   if ("prior" in recorded) {
@@ -535,6 +598,17 @@ export async function recordObservation(
   // reactors hear THIS event once, as they hear any: a superseded claim's
   // event is not delivered again.
   await dispatchOwed(owed);
+  // A verified copy settled the fact: a pending "accept it?" proposal of it is
+  // stale (never throws: it cannot cost the fact).
+  if (actsOnTrust(trust) && recorded.factKey) {
+    await retireAcceptFactProposals({
+      userId,
+      factKey: recorded.factKey,
+      ...(input.acceptedProposalId
+        ? { exceptProposalId: input.acceptedProposalId }
+        : {}),
+    });
+  }
   return {
     id: owed.id,
     ...(recorded.supersedes ? { supersedes: recorded.supersedes } : {}),
@@ -568,7 +642,9 @@ export async function recordObservation(
  * EXACTLY-ONCE: a keyed fact is fingerprinted on its KEY (`factKey`, top
  * level, as `durable` does), so every copy of one fact (a supersede, another
  * person's copy, a re-post) claims the same fingerprint, whatever its source,
- * sha, workspace or session. An automation fires once per fact: a
+ * sha, workspace or session. An automation fires once per fact AND trust
+ * class: once on an `asserted` copy, and once more when the acting copy
+ * supersedes it (the matcher adds the class to the fingerprint). A
  * workspace-scoped one once per fact in its workspace, a person-bound one once
  * per person (the claim is per automation). A fact with no key falls back to
  * the data hash below. The trigger's `data` leaves out `ingestedAt` (when WE heard
@@ -622,6 +698,12 @@ export const observationTriggerReactor: Reactor = {
       // `data.eventId` first, and a unique id there would give every
       // observation a unique fingerprint and disable the exactly-once claim.
       eventId: payload.eventId ?? null,
+      // How far the pod trusts the fact, top level and outside `data` (so it
+      // never changes the data hash; the matcher adds its class to a fact-key
+      // fingerprint): a flow may branch on it
+      // (`{{trigger.payload.trust}}`). An automation still RUNS on an `asserted`
+      // fact: it acts under its own grants and governance.
+      ...(producer?.trust ? { trust: producer.trust } : {}),
       // The producing agent, so a fired automation's THEN-actions are
       // governed against it (proposal, never an ungoverned effect). Null for
       // a human producer → owner-only governance, unchanged.
@@ -644,7 +726,12 @@ export const observationTriggerReactor: Reactor = {
 export const observationSweepReactor: Reactor = {
   id: "observation-sweep",
   observations: true,
-  match: (payload) => DEV_LOOP_ACTED_ON.has(payload.observationType ?? ""),
+  // The facts it acts on, and the ones a reaction WOULD act on were they not
+  // unverified: a person is asked about those (`proposeAssertedFact`).
+  match: (payload) =>
+    DEV_LOOP_ACTED_ON.has(payload.observationType ?? "") ||
+    (!actsOnTrust(payload.observationContext?.trust) &&
+      holdDevFactOf(payload.observationType ?? "", payload.data) !== null),
   async handler(payload, { boss }) {
     const type = payload.observationType;
     if (!type || !payload.eventId) return;
@@ -662,8 +749,14 @@ export const observationSweepReactor: Reactor = {
         producerAgentUserId: producer?.agentUserId ?? null,
         eventId: payload.eventId,
         grant: producer?.grant ?? null,
+        // The sweep gates on it: an `asserted` fact files a proposal.
+        trust: producer?.trust ?? null,
+        factKey: producer?.factKey ?? null,
+        subjectType: payload.subjectType,
+        workspaceId: payload.workspaceId ?? null,
+        occurredAt: producer?.occurredAt ?? null,
       } satisfies DevLoopObservationJobData,
-      DEV_LOOP_SEND_OPTIONS
+      sweepSendOptions(payload.eventId)
     );
   },
 };

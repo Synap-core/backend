@@ -18,11 +18,10 @@
 
 import Link from "next/link";
 import { useEffect, type ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
 import type { ProfileIdentityInput } from "@synap-core/types/vocabulary";
 import {
   StatusPill,
-  type StatusKind,
+  type StatusMark,
 } from "../../(admin)/components/status-pill";
 import { kindIcon, kindLabel } from "./kind-icon";
 
@@ -82,7 +81,7 @@ export interface ObjectHeaderProps {
   title: string;
   /** One plain sentence: what this is doing, or what is wrong with it. */
   summary?: ReactNode;
-  status?: { kind: StatusKind; label: string; icon?: LucideIcon } | null;
+  status?: StatusMark | null;
   /** The one thing to do here. */
   primaryAction?: ReactNode;
   /** Everything else, quieter (a pause, a second door). */
@@ -156,13 +155,7 @@ export function ObjectHeader({
               <h1 className="min-w-0 break-words text-balance font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
                 {title}
               </h1>
-              {status && (
-                <StatusPill
-                  kind={status.kind}
-                  label={status.label}
-                  icon={status.icon}
-                />
-              )}
+              {status && <StatusPill {...status} />}
               <div className="flex items-center gap-1.5 text-[12.5px] text-foreground/65">
                 {nounLine}
               </div>

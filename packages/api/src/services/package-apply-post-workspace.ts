@@ -651,6 +651,10 @@ export async function applyPackagePostWorkspace(
           // Template definitions are declarative ownership, not a one-time
           // seed. Reconcile refreshes the same workflow row so a pod never
           // silently keeps an obsolete graph after a template upgrade.
+          // Never `status`: the template's is where a row is BORN (`create`
+          // below). On an existing row it belongs to whoever set it — a
+          // person's pause, a `draft` or an `error` waiting for them — and no
+          // stamp can tell an untouched status from a chosen one.
           const updated = await caller.update({
             id: existing.id,
             workspaceId,
@@ -659,7 +663,6 @@ export async function applyPackagePostWorkspace(
             triggerType: a.triggerType,
             triggerConfig: a.triggerConfig,
             flowDefinition: a.flowDefinition ?? { nodes: [], edges: [] },
-            status: a.status,
             // Merge author metadata (e.g. `metadata.kind`) with the system
             // `templateKey` stamp. The system provenance wins LAST and
             // unconditionally: the row's existing templateKey (or the incoming

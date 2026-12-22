@@ -50,6 +50,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: drizzle(client, {
       schema: {
+        // The kind door of the derived decision rows (`profileSlugRows`).
+        profiles: actual.profiles as never,
         focusSessions: actual.focusSessions as never,
         notifications: actual.notifications as never,
         messages: actual.messages as never,
@@ -151,6 +153,9 @@ import {
   events,
   playbookRuns,
   proposals,
+  entities,
+  profiles,
+  entityFacets,
   projectTracks,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
@@ -279,6 +284,11 @@ describe("signals: session.needs_you in needs-you (session.room_update retired)"
       events,
       playbookRuns,
       proposals,
+      // An agent's proposed decisions (derived needs-you rows, read
+      // through the kind door: `proposed-decisions.ts`).
+      entities,
+      profiles,
+      entityFacets,
       // The goal a row's session serves (`readSessionGoals`).
       projectTracks,
     ]) {

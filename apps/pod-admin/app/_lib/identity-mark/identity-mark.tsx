@@ -17,6 +17,7 @@ import {
 } from "./identity-mark-model";
 
 const SIZE = {
+  xs: { box: "h-5 w-5 rounded-md text-[9px]", glyph: 11 },
   sm: { box: "h-7 w-7 rounded-lg text-[11px]", glyph: 14 },
   md: { box: "h-10 w-10 rounded-xl text-[14px]", glyph: 20 },
   lg: { box: "h-12 w-12 rounded-xl text-[16px]", glyph: 24 },

@@ -4,7 +4,7 @@ import {
   resolveProcessHealthLabel,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
-import { nextStepOf } from "./next-step-model";
+import { declineOptionOf, nextStepOf } from "./next-step-model";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const SESSION = "22222222-2222-4222-8222-222222222222";
@@ -117,5 +117,55 @@ describe("nextStepOf — the mark and the one act pod admin offers", () => {
     });
     expect(nextStepOf(rule, next, "itsPage")?.act).toBeNull();
     expect(nextStepOf(rule, next, "row")?.pill.kind).toBe("down");
+  });
+});
+
+describe("declineOptionOf — the person's no beside a person-only yes", () => {
+  // The decision kind's declared lifecycle (ensure-system-lifecycles.ts).
+  const decision = [
+    { key: "proposed", category: "open", humanOnly: false },
+    { key: "accepted", category: "done", humanOnly: true },
+    { key: "superseded", category: "lost", humanOnly: false },
+    { key: "rejected", category: "lost", humanOnly: true },
+  ];
+
+  it("a proposed decision's Accept carries Reject, never the agents' Superseded", () => {
+    expect(declineOptionOf("decision", decision, "accepted")).toBe("rejected");
+  });
+
+  it("another kind with the same person-only pair (an app: live / retired) gets no second button in this slice", () => {
+    const app = [
+      { key: "draft", category: "open" },
+      { key: "live", category: "done", humanOnly: true },
+      { key: "retired", category: "lost", humanOnly: true },
+    ];
+    expect(declineOptionOf("app", app, "live")).toBeNull();
+    expect(declineOptionOf("decision", app, "live")).toBe("retired");
+  });
+
+  it("no person-only done, or no person-only way out: the move stays the one act", () => {
+    expect(declineOptionOf("decision", decision, "superseded")).toBeNull();
+    expect(
+      declineOptionOf(
+        "decision",
+        [
+          { key: "draft", category: "open" },
+          { key: "live", category: "done", humanOnly: true },
+          { key: "retired", category: "lost" },
+        ],
+        "live"
+      )
+    ).toBeNull();
+    expect(
+      declineOptionOf(
+        "decision",
+        [
+          { key: "todo", category: "open" },
+          { key: "done", category: "done" },
+          { key: "cancelled", category: "lost", humanOnly: true },
+        ],
+        "done"
+      )
+    ).toBeNull();
   });
 });

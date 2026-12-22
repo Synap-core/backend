@@ -16,6 +16,10 @@
 #   S. restart-service: an allowlisted service is restarted; postgres,
 #      postgres-backup and a service outside the list are refused and nothing
 #      runs.
+#   U. update-now (pod admin's "Update now"): the HOST writes the update
+#      request (state/requests/update.json) for the channel its own policy
+#      resolves, never a release the backend names; refused when pinned, on a
+#      channel other than stable|fast, or with an update already waiting.
 #   R. refusals: an unknown action, a request with no uuid id, broken JSON —
 #      refused, nothing runs, each one answered.
 #   L. the update lock held by a live operation: failed, nothing runs.
@@ -100,7 +104,7 @@ req() { jq -cn --arg id "$ID" --arg a "$1" --arg s "${2:-}" '{id: $id, action: $
 
 # ── K. the request fixtures are the contract's ───────────────────────────────
 setup k
-for r in "$(req prune-build-cache)" "$(req prune-old-images)" "$(req restart-service backend)"; do
+for r in "$(req prune-build-cache)" "$(req prune-old-images)" "$(req restart-service backend)" "$(req update-now)"; do
   printf '%s\n' "$r" > "$S/r.json"; v="$(violations clean-request.v1.schema.json "$S/r.json")"
   [ -z "$v" ] && ok "contract: $(jq -r '.action + " " + (.service // "")' "$S/r.json")is a valid clean request" || bad "contract: fixture invalid: $v"
 done
@@ -161,6 +165,49 @@ for svc in postgres postgres-backup caddy "" "backend; rm -rf /"; do
     && ok "refuse: restart-service '${svc}' is refused and nothing runs" || bad "refuse: '${svc}' rc=$rc $(res .status) acted=$(acted)"
 done
 valid_result refuse-svc
+
+# ── U. update-now ────────────────────────────────────────────────────────────
+UREQ() { echo "$DEPLOY/state/requests/update.json"; }
+setup updnow
+ask "$(req update-now)"; host; rc=$?
+[ "$rc" = 0 ] && [ "$(res .status)" = done ] && [ -z "$(acted)" ] \
+  && jq -e --arg id "$ID" '.schema == 1 and .release == "stable" and .id == $id and (.requestedBy | startswith("pod admin")) and (keys | sort) == ["id","release","requestedAt","requestedBy","schema"]' "$(UREQ)" >/dev/null 2>&1 \
+  && [ -z "$(ls -A "$DEPLOY/state/requests" | grep -v '^update.json$')" ] \
+  && ok "update-now: the host writes ONE update request for its own channel (stable by default), keyed by the clean id; nothing else runs" \
+  || { bad "update-now: rc=$rc $(res .) req=$(cat "$(UREQ)" 2>/dev/null) acted=$(acted)"; tail -5 "$S/out"; }
+valid_result updnow
+setup updnow-fast
+mkdir -p "$DEPLOY/state/update-setting"
+echo '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-21T10:00:00Z"}' > "$DEPLOY/state/update-setting/updates.json"
+ask "$(req update-now)"; host; rc=$?
+[ "$rc" = 0 ] && [ "$(jq -r .release "$(UREQ)" 2>/dev/null)" = fast ] \
+  && ok "update-now: the pod's chosen fast channel → a request for fast" || bad "update-now fast: rc=$rc $(res .) req=$(cat "$(UREQ)" 2>/dev/null)"
+setup updnow-op
+echo '{"channel":"stable"}' > "$DEPLOY/state/update-policy.json"
+mkdir -p "$DEPLOY/state/update-setting"
+echo '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-21T10:00:00Z"}' > "$DEPLOY/state/update-setting/updates.json"
+ask "$(req update-now)"; host; rc=$?
+[ "$rc" = 0 ] && [ "$(jq -r .release "$(UREQ)" 2>/dev/null)" = stable ] \
+  && ok "update-now: the operator's channel wins over the pod's (stable, not fast)" || bad "update-now op: rc=$rc req=$(cat "$(UREQ)" 2>/dev/null)"
+# The request carries no release of the backend's choosing: one it adds is ignored.
+setup updnow-forged
+ask "$(jq -c '. + {release: "v0.0.1-evil", service: "postgres"}' <<<"$(req update-now)")"; host; rc=$?
+[ "$rc" = 0 ] && [ "$(jq -r .release "$(UREQ)" 2>/dev/null)" = stable ] && [ -z "$(acted)" ] \
+  && ok "update-now: a release (or service) the backend adds is ignored; the host's channel decides" || bad "update-now forged: rc=$rc req=$(cat "$(UREQ)" 2>/dev/null)"
+for c in pinned source invalid waiting; do
+  setup "updnow-$c"
+  case "$c" in
+    pinned)  echo '{"pinned": true}' > "$DEPLOY/state/update-policy.json"; want="pinned" ;;
+    source)  echo '{"channel": "source"}' > "$DEPLOY/state/update-policy.json"; want="not updated from pod admin" ;;
+    invalid) echo '[1,2]' > "$DEPLOY/state/update-policy.json"; want="not valid" ;;
+    waiting) mkdir -p "$DEPLOY/state/requests"; echo '{"schema":1,"release":"v9","id":"other"}' > "$(UREQ)"; want="already waiting" ;;
+  esac
+  ask "$(req update-now)"; host; rc=$?
+  if [ "$c" = waiting ]; then wrote=$([ "$(jq -r .id "$(UREQ)" 2>/dev/null)" = other ] && echo no || echo yes); else wrote=$([ -e "$(UREQ)" ] && echo yes || echo no); fi
+  [ "$rc" != 0 ] && [ "$(res .status)" = refused ] && [[ "$(res .detail)" == *"$want"* ]] && [ "$wrote" = no ] && [ -z "$(acted)" ] \
+    && ok "update-now: refused when $c, no update request written" || bad "update-now $c: rc=$rc $(res .) wrote=$wrote"
+done
+valid_result updnow-pinned
 
 # ── R. refusals ──────────────────────────────────────────────────────────────
 setup unknown

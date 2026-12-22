@@ -144,8 +144,14 @@ export const ENGINE_OBJECT_KINDS = [
 ] as const;
 export type EngineObjectKind = (typeof ENGINE_OBJECT_KINDS)[number];
 
-/** What has a Home: a workspace (a space) or a project. */
-export const HOME_OWNER_KINDS = ["workspace", "project"] as const;
+/**
+ * What has a Home: a workspace (a space), a project, or a KIND (`profile`,
+ * founder 22 Dec 2026, "Kind Home"). A space's and a project's Home is the
+ * surface attached in their `detail` slot; a kind's Home is its
+ * `entity-profile` binding (the store a kind already has, written with
+ * `setProfileRendererOverride`), read in the same resolution.
+ */
+export const HOME_OWNER_KINDS = ["workspace", "project", "profile"] as const;
 export type HomeOwnerKind = (typeof HOME_OWNER_KINDS)[number];
 
 /**
@@ -544,6 +550,8 @@ const BUILTIN_REF: RendererCellRef = Object.freeze({ kind: "builtin" });
 
 /** The answer slot an object's page is read under (`SLOT_TO_CONTENT_KIND.detail`). */
 const PAGE_SLOT = "entity-detail";
+/** The slot a KIND's Home is read under: its whole-profile binding. */
+const KIND_HOME_SLOT = "entity-profile";
 
 /**
  * An engine object's or a home's page: its attached look, then its binding,
@@ -568,7 +576,11 @@ function resolveObjectPage(
   // 1. The object's own look: the surface attached in its `detail` slot.
   const look = readAttachedLooks(result)?.[PAGE_SLOT] ?? null;
   const isHome = subject.kind === "home";
-  if (look) {
+  // A KIND's Home is its `entity-profile` binding, not an attached surface:
+  // it has no rung 1 and reads the binding under that slot.
+  const isKindHome = subject.kind === "home" && subject.of === "profile";
+  const slot = isKindHome ? KIND_HOME_SLOT : PAGE_SLOT;
+  if (look && !isKindHome) {
     const ref = lookCell(look);
     if (ref) {
       if (!self.has(ref.cellKey) && installed(ref.cellKey)) {
@@ -595,14 +607,19 @@ function resolveObjectPage(
   // A Home is never a binding (lane H3, design "Home: one door"): what is
   // not attached in the scope's `detail` slot is no Home, and the host
   // answers (pod admin: the invitation).
-  if (isHome) return fallback(false);
+  if (isHome && !isKindHome) return fallback(false);
 
   // 2. Its binding: the per-object row, then the kind-wide row (the store's
   // ladder ranked them). `default` is the pod's hardcoded entity fallback:
   // nothing is bound to this object.
   const typed = result as EffectiveRenderersResult | undefined;
-  const bound = typed?.[PAGE_SLOT] as RendererCellRef | null | undefined;
-  const source = typed?.sources?.[PAGE_SLOT];
+  const bound = (typed as unknown as Record<string, unknown> | undefined)?.[
+    slot
+  ] as RendererCellRef | null | undefined;
+  const source = (
+    typed?.sources as unknown as
+      Record<string, string | null | undefined> | undefined
+  )?.[slot];
   if (bound && source && source !== "default") {
     // A bound cell is not checked against `installed`, exactly as the
     // entity-detail binding path above: the host draws what is bound.
@@ -1035,7 +1052,7 @@ const engine = (objectKind: EngineObjectKind): RendererSubject => ({
 const home = (of: HomeOwnerKind): RendererSubject => ({
   kind: "home",
   of,
-  id: of === "workspace" ? SPACE : PROJECT,
+  id: of === "workspace" ? SPACE : of === "project" ? PROJECT : "finding",
 });
 /** The command bar, the host slot every host resolves (contract 22). */
 const commandBar: RendererSubject = { kind: "host-slot", slot: "command-bar" };
@@ -1904,6 +1921,49 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
         },
         bindingSubjectId: PROJECT,
       }),
+      installed: [],
+      localFallback: null,
+    },
+    expected: { kind: "none", readFailed: false },
+  },
+  {
+    name: "home: a kind's Home is its entity-profile binding, a view opens as the Home",
+    input: {
+      subject: home("profile"),
+      effective: {
+        state: "ok",
+        result: {
+          "entity-profile": {
+            kind: "view",
+            viewId: HOME_VIEW,
+            title: "Findings",
+          },
+          sources: { "entity-profile": "pod" },
+        },
+      },
+      installed: [],
+      localFallback: null,
+    },
+    expected: {
+      kind: "surface",
+      surface: { type: "view", id: HOME_VIEW },
+      body: "view",
+      title: "Findings",
+      via: "binding",
+      readFailed: false,
+    },
+  },
+  {
+    name: "home: a kind with nothing bound draws its default design (the host's, none here)",
+    input: {
+      subject: home("profile"),
+      effective: {
+        state: "ok",
+        result: {
+          "entity-profile": null,
+          sources: { "entity-profile": "default" },
+        },
+      },
       installed: [],
       localFallback: null,
     },

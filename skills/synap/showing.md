@@ -13,10 +13,13 @@ describing it:
   lay them out on a whiteboard with `synap_place_on_board` (Hub
   `POST /api/hub/whiteboards/{viewId}/placements`): `resources` of
   `{kind: entity|view|cellInstance|cellDefinition|html|url|automation|artboard-deck}`,
-  optional `options` `{x, y, frameId, layout}`. New shapes appear at once,
+  optional `options` `{x, y, frameId, frame, layout}`. New shapes appear at once,
   marked pending until the person keeps or rejects them; changing or removing
   shapes (`update`, `remove`) is a proposal. Read the board first with
-  `synap_read_board`.
+  `synap_read_board`. For a conversation, pass `options.frame: {key, title?}`
+  (key = the channel id): the shapes go inside the frame `shape:conv-<key>`,
+  which the call makes when the board has none (a create, like the shapes) and
+  otherwise reuses; use `frameId` only for a frame you read off the board.
 
 **Rules:** show when it genuinely helps the user see or act — not every turn, one
 surface at a time. Lead with the direct answer, THEN open. `focus_surface` only

@@ -357,6 +357,42 @@ export function validatePlaybookParams(
   return { values, declaredValues, missingRequired, typeErrors };
 }
 
+/**
+ * Check the params a START fixes (a playbook activator's `params`) against the
+ * playbook's declared params. null = fine, else one refusal line.
+ *
+ * Every key must be a declared param, or `subjectId` (one fixed thing: a
+ * uuid). A value that holds a `{{template}}` is resolved at run time, so only
+ * its key is checked; every other value must read as its declared type. A
+ * required param left out is NOT refused: the run's subject, the trigger or the
+ * person can still answer it.
+ */
+export function checkActivatorParams(
+  declared: readonly PlaybookParam[],
+  params: Record<string, string> | undefined
+): string | null {
+  if (!params) return null;
+  const names = new Set(declared.map((p) => p.name));
+  const fixed: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (key === "subjectId") {
+      if (!value.includes("{{") && !UUID_RE.test(value.trim()))
+        return `"subjectId" must be the id of the one thing to work on — got "${value}".`;
+      continue;
+    }
+    if (!names.has(key))
+      return `"${key}" is not a param of this playbook${
+        names.size
+          ? ` (it declares ${[...names].join(", ")})`
+          : " (it declares none)"
+      }.`;
+    if (!value.includes("{{")) fixed[key] = value;
+  }
+  const { typeErrors } = validatePlaybookParams(declared, fixed);
+  const own = typeErrors.filter((e) => e.name in fixed);
+  return own.length ? describeParamTypeError(own[0]!) : null;
+}
+
 /** One line naming the unanswered required params, for a refusal or a slot. */
 export function describeMissingParams(
   missing: readonly PlaybookParam[]

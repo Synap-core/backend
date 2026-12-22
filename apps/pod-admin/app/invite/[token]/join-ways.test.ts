@@ -5,6 +5,7 @@ import {
   JOIN_FAILED,
   joinWithPasskey,
   joinWithSynapCloud,
+  orderJoinWays,
   type JoinDeps,
 } from "./join-ways";
 
@@ -171,5 +172,28 @@ describe("joinWithSynapCloud", () => {
     expect(
       await joinWithSynapCloud({ token: "t", returnTo: PASSKEY.returnTo }, d)
     ).toEqual({ kind: "refused", message: JOIN_FAILED });
+  });
+});
+
+describe("orderJoinWays", () => {
+  it("leads with Synap Cloud, and chooses it, when the pod offers it", () => {
+    expect(orderJoinWays({ passkeyOk: true, cloudSignIn: true })).toEqual({
+      ways: ["synap_cloud", "passkey", "password"],
+      defaultWay: "synap_cloud",
+    });
+    expect(orderJoinWays({ passkeyOk: false, cloudSignIn: true })).toEqual({
+      ways: ["synap_cloud", "password"],
+      defaultWay: "synap_cloud",
+    });
+  });
+
+  it("falls back to the passkey, then the password, when Cloud is off", () => {
+    expect(
+      orderJoinWays({ passkeyOk: true, cloudSignIn: false }).defaultWay
+    ).toBe("passkey");
+    expect(orderJoinWays({ passkeyOk: false, cloudSignIn: false })).toEqual({
+      ways: ["password"],
+      defaultWay: "password",
+    });
   });
 });

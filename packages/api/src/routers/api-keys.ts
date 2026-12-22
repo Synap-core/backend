@@ -984,7 +984,11 @@ export const apiKeysRouter = router({
             note: z.string().trim().max(400).optional(),
             templateId: z.string().max(120).nullish(),
             uses: KeyUsesSchema,
-            grant: GrantInputSchema.omit({ label: true, roleId: true }).extend({
+            grant: GrantInputSchema.omit({
+              label: true,
+              roleId: true,
+              presetId: true,
+            }).extend({
               expiresInDays: ExpiresInDaysSchema,
             }),
           })

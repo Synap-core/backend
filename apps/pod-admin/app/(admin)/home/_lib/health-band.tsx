@@ -150,10 +150,7 @@ export function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
           <div className="h-4 w-64 rounded bg-foreground/10 shimmer-pulse" />
         ) : line ? (
           <>
-            <StatusPill
-              kind={HEALTH_PILL[line.tone].kind}
-              label={HEALTH_PILL[line.tone].label}
-            />
+            <StatusPill {...HEALTH_PILL[line.tone]} />
             <p className="text-[13px] text-foreground">{line.sentence}</p>
           </>
         ) : (

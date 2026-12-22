@@ -79,6 +79,11 @@ vi.mock("../services/signals/broken-connections.js", () => ({
 vi.mock("../services/signals/landed-needs.js", () => ({
   listLandedNeedsPerson: async () => ({ rows: [], truncated: false }),
 }));
+// An agent's proposed decisions, the same half's other read: pinned by their
+// own PGlite suite (`proposed-decisions.pglite.test.ts`); none here.
+vi.mock("../services/signals/proposed-decisions.js", () => ({
+  listProposedDecisionsPerson: async () => ({ rows: [], truncated: false }),
+}));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { signalsRouter } from "./signals.js";
@@ -186,14 +191,15 @@ beforeAll(async () => {
     `insert into profiles (id, slug, scope, entity_scope) values ($1,'goal','system','workspace'), ($2,'task','system','workspace')`,
     [GOAL_PROFILE, TASK_PROFILE]
   );
-  // Convertible: a Life OS goal (profile slug), and an objective known only
-  // by its legacy `type` (no profile).
+  // Convertible: a Life OS goal known only by its profile slug (its `type` is
+  // another word, so the read's "any candidate?" probe must look at profiles
+  // too), and an objective known only by its legacy `type` (no profile).
   await entity({
     id: E.goal,
     userId: ME,
     workspaceId: LIFE,
     profileId: GOAL_PROFILE,
-    type: "goal",
+    type: "note",
     title: "Run a marathon",
     ageDays: 30,
   });
@@ -342,5 +348,32 @@ describe("the Make them goals card in needs-you (real read)", () => {
     expect(page.signals.some((s) => s.kind === "convertible-goals")).toBe(
       false
     );
+  });
+
+  // The read first asks whether ANY profile slug or live entity type is a
+  // convertible kind, and answers empty when none is. Each arm of that probe
+  // is pinned by a pod where only that arm holds. These two run last: they
+  // rewrite the fixtures above.
+  it("a candidate known only by its profile slug is still found (no entity carries the type)", async () => {
+    await q(
+      `update entities set type = 'note' where type in ('goal','objective','okr')`
+    );
+    const mine = await listConvertibleGoals({
+      access: AccessContext.operator({ userId: ME }),
+    });
+    expect(mine.rows.map((r) => r.entityId)).toEqual([E.goal]);
+  });
+
+  it("a candidate known only by its legacy type is still found (no profile carries the slug)", async () => {
+    await q(`update profiles set slug = 'life-goal' where id = $1`, [
+      GOAL_PROFILE,
+    ]);
+    await q(`update entities set type = 'objective' where id = $1`, [
+      E.objective,
+    ]);
+    const mine = await listConvertibleGoals({
+      access: AccessContext.operator({ userId: ME }),
+    });
+    expect(mine.rows.map((r) => r.entityId)).toEqual([E.objective]);
   });
 });

@@ -200,6 +200,14 @@ export const channelSendMessageInputSchema = z.object({
   clientRequestId: z.string().uuid().optional(),
   /** When omitted, backend creates a new channel and returns its id. */
   channelId: z.string().uuid().optional(),
+  /**
+   * With no `channelId`: start a NEW conversation, a room of its own for this
+   * question (founder decision D1, 21 Dec 2026), answered by the default
+   * agent, in `workspaceId` (and `projectId`) when given, else pod-wide with
+   * no space (decision D3). Its id comes back as the turn's `channelId`.
+   * Never with `channelId`.
+   */
+  newConversation: z.literal(true).optional(),
   content: z.string().min(1).max(50_000),
   workspaceId: z.string().uuid().optional(),
   /** Active project lens. Authorized independently before any IS request. */

@@ -13,7 +13,7 @@
  * died between the claim and the write; the next claimer takes it over, so a
  * crash never loses the fact for good.
  */
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import {
@@ -39,6 +39,30 @@ export const OBSERVATION_KEY_LEASE_SECONDS = 120;
 export const OBSERVATION_TRUSTS = ["asserted", "keyed", "system"] as const;
 export type ObservationTrust = (typeof OBSERVATION_TRUSTS)[number];
 
+/**
+ * The trust levels a reader ACTS on, as an allow-list (a level this code does
+ * not know acts on nothing: it fails CLOSED). A row with no stamp (recorded
+ * before the stamp existed) is `keyed`, as it always was.
+ */
+const ACTING_TRUSTS = ["keyed", "system"] as const;
+
+/** The class of a trust: does the pod act on it (`acting`), or not (`asserted`)? */
+export function observationTrustClass(
+  trust: string | null | undefined
+): "acting" | "asserted" {
+  return trust == null || (ACTING_TRUSTS as readonly string[]).includes(trust)
+    ? "acting"
+    : "asserted";
+}
+
+/** SQL: the event rows (`data` the row's JSON) a reader may act on. */
+export function actingTrustWhere(data: SQL | AnyColumn): SQL {
+  return sql`coalesce(${data}->>'trust', 'keyed') in (${sql.join(
+    ACTING_TRUSTS.map((t) => sql`${t}`),
+    sql`, `
+  )})`;
+}
+
 /** A trust's rank; a value the pod does not know ranks below `asserted`. */
 export function observationTrustRank(trust: string): number {
   return OBSERVATION_TRUSTS.indexOf(trust as ObservationTrust) + 1;
@@ -61,6 +85,8 @@ export interface ObservationKeyHolder {
   /** NULL: a claim older than 0555, whose principal is unknown. */
   principalUserId: string | null;
   principalAgentUserId: string | null;
+  /** When the key was claimed (the recorded event was written then). */
+  claimedAt: Date;
 }
 
 export type ObservationKeyClaim =
@@ -113,6 +139,7 @@ export async function claimObservationKey(
       trust: observationKeys.trust,
       principalUserId: observationKeys.principalUserId,
       principalAgentUserId: observationKeys.principalAgentUserId,
+      claimedAt: observationKeys.claimedAt,
     })
     .from(observationKeys)
     .where(eq(observationKeys.key, key))
@@ -127,6 +154,7 @@ export async function claimObservationKey(
       trust: held.trust,
       principalUserId: held.principalUserId,
       principalAgentUserId: held.principalAgentUserId,
+      claimedAt: held.claimedAt,
     },
     supersedable:
       eventId !== null &&

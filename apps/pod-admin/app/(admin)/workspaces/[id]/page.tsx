@@ -324,6 +324,7 @@ function WorkspaceDetailInner() {
                     <StatusPill
                       kind={status.kind}
                       label={markLabel[status.mark]}
+                      quiet={status.mark === "active"}
                     />
                   ) : null}
                 </div>

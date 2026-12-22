@@ -217,6 +217,27 @@ describe("the guarded-write protocol", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("a poll that fails after the 202 ends as HubWritePendingError carrying the operation id", async () => {
+    // Without the catch in settleWrite, the 503 poll surfaces as a
+    // HubApiError / HubOutcomeUnknownError and the operation id is lost.
+    script([
+      () => pending(),
+      () => json({ error: "down" }, 503),
+      () => json({ error: "down" }, 503),
+      () => json({ error: "down" }, 503),
+    ]);
+    const settled = client({ pendingWaitMs: 5_000 })
+      .createEntity({ profileSlug: "note", title: "t" })
+      .then(
+        () => null,
+        (e: unknown) => e
+      );
+    await vi.advanceTimersByTimeAsync(10_000);
+    const err = await settled;
+    expect(err).toBeInstanceOf(HubWritePendingError);
+    expect((err as HubWritePendingError).operationId).toBe(OP);
+  });
+
   it("retries a 503 WRITE_LOOKUP_FAILED (nothing was sent) with the same request", async () => {
     const calls = script([
       () =>
