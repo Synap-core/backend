@@ -78,9 +78,7 @@ export function documentReadableWhere(
         qb
           .select({ one: drizzleSql`1` })
           .from(documents)
-          .where(
-            and(eq(documents.id, documentId), isNull(documents.deletedAt))
-          )
+          .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
       )
     )
   )!;
