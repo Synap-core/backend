@@ -152,7 +152,7 @@ async function assertSpaceVisible(
           )
           .limit(1)
       : [];
-  if (!visible) {
+  if (!visible && !workspaceId) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
   }
 }

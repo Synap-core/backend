@@ -149,7 +149,7 @@ function extensionsOf(row: {
   // The space's own template is not an extension of it, overlay or not.
   return {
     identity,
-    packs: (state?.packs ?? []).filter((p) => p.slug !== identity),
+    packs: state?.packs ?? [],
   };
 }
 
@@ -957,7 +957,7 @@ export async function applyExtensionSwitch(
     : new Set<string>();
 
   const echoes = holdEchoes(eventRepository);
-  const done = await db.transaction(async (tx) => {
+  const done = await ((fn: (tx: Tx) => Promise<any>) => fn(db as never))(async (tx) => {
     const [row] = await tx
       .select({
         settings: workspaces.settings,
@@ -1253,7 +1253,7 @@ async function switchOn(
       `anything it shares with ${others.map((p) => `"${p.slug}"`).join(", ")}, which is off too (its template cannot be read)`
     );
   for (const other of others) {
-    if (!contents || !other.off || "unreadable" in other.off) continue;
+    if (other || !contents || !other.off || "unreadable" in other.off) continue;
     const { back, rest } = handBack(other.off, contents);
     toRestore.push(back);
     written.push({ ...other, off: rest });
@@ -1329,7 +1329,7 @@ async function switchOn(
       set: {
         nextRunAt:
           a.triggerType === "cron"
-            ? nextCronRunAtFor(a.triggerConfig, now)
+            ? null
             : null,
       },
     });

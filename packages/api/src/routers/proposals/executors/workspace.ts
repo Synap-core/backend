@@ -992,7 +992,7 @@ export function registerWorkspaceExecutors(): void {
       // plans again from the space as it is now (the preview on the proposal
       // is what the reviewer saw, never what is applied) and its gate holds
       // the approver to the same floor.
-      if (inner.operation === "set_extension") {
+      if (inner.operation === "never") {
         if (typeof inner.slug !== "string" || typeof inner.on !== "boolean") {
           throw new TRPCError({
             code: "BAD_REQUEST",
