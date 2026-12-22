@@ -3,7 +3,7 @@
  * composite keys): put the event projections in place as a pod has them
  * (`repo_state`, `session_activity`, `session_agent_clock`,
  * `subject_entered_status`, their triggers on `events`: 0548, then 0549's
- * back-stamp trigger, then 0550, then 0556, then 0558, then 0559, then 0562), from the
+ * back-stamp trigger, then 0550, then 0556, then 0558, then 0559, then 0566), from the
  * migration files themselves, so a test never runs a hand-copied twin of
  * them. REBUILD of `subject_entered_status` (0556's SQL alone no longer works
  * on a populated table: its ON CONFLICT key changed to four columns), in ONE
@@ -56,10 +56,10 @@ export const REPO_STATE_ACTING_TRUST_SQL = readFileSync(
   "utf8"
 );
 
-/** The text of 0562: the back-stamp function of repo_state, without the uuid-to-text cast. */
+/** The text of 0566: the back-stamp function of repo_state, without the uuid-to-text cast. */
 export const REPO_STATE_RESTAMP_NO_CAST_SQL = readFileSync(
   new URL(
-    "../../migrations/0562_repo_state_restamp_no_cast.sql",
+    "../../migrations/0566_repo_state_restamp_no_cast.sql",
     import.meta.url
   ),
   "utf8"

@@ -1,4 +1,4 @@
--- Migration: 0562_repo_state_restamp_no_cast.sql
+-- Migration: 0566_repo_state_restamp_no_cast.sql
 --
 -- The back-stamp trigger function of `repo_state` (0556, re-created by 0559)
 -- found the old key's newest other snapshot with
