@@ -31,7 +31,6 @@ export const LEGACY_INBOUND_SECRETS_PER_RUN = 500;
 
 const isLegacyInbound = () =>
   and(
-    eq(webhookSubscriptions.direction, "inbound"),
     drizzleSql`${webhookSubscriptions.secret} IS NOT NULL`,
     isNull(webhookSubscriptions.secretRef)
   );
