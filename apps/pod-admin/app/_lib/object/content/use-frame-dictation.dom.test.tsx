@@ -32,6 +32,8 @@ const h = vi.hoisted(() => ({
   calls: [] as string[],
   active: [] as boolean[],
   shown: true,
+  // The fake recorder throws like a query hook with no QueryClient.
+  throwOnUse: false,
   // Drive the fake recorder from the test.
   setPhase: (() => {}) as (p: "idle" | "listening" | "writing") => void,
   setProblem: (() => {}) as (p: { key: string } | null) => void,
@@ -55,6 +57,7 @@ vi.mock("../../command-bar/input-extras", async () => {
       onText: (said: string) => void;
       active?: boolean;
     }) => {
+      if (h.throwOnUse) throw new Error("No QueryClient set");
       const [phase, setPhase] = useState<"idle" | "listening" | "writing">(
         "idle"
       );
@@ -77,7 +80,7 @@ vi.mock("../../command-bar/input-extras", async () => {
   };
 });
 
-import { useFrameDictation } from "./use-frame-dictation";
+import { FrameDictationSlot, useFrameDictation } from "./use-frame-dictation";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -122,6 +125,30 @@ afterEach(() => {
   h.calls = [];
   h.active = [];
   h.shown = true;
+  h.throwOnUse = false;
+});
+
+describe("the slot a frame mounts", () => {
+  it("runs no dictation hook for an undeclared frame (no QueryClient needed)", () => {
+    h.throwOnUse = true;
+    expect(() =>
+      render(
+        <FrameDictationSlot
+          enabled={false}
+          active
+          frame={() => FRAME as never}
+        />
+      )
+    ).not.toThrow();
+    expect(h.posted).toEqual([]);
+  });
+
+  it("runs the dictation for a declared one", () => {
+    render(<FrameDictationSlot enabled active frame={() => FRAME as never} />);
+    expect(h.posted).toEqual([{ type: "synap:dictation", state: "available" }]);
+    ask("start");
+    expect(h.calls).toEqual(["start"]);
+  });
 });
 
 describe("a frame that did not declare dictate", () => {

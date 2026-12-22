@@ -17,7 +17,7 @@
  * sent) when the frame stops or unmounts.
  */
 
-import { useEffect, useRef } from "react";
+import { createElement, useEffect, useRef, type ReactElement } from "react";
 import {
   frameDictatedMessage,
   frameDictationMessage,
@@ -147,4 +147,26 @@ export function useFrameDictation(input: {
     dictated.current = null;
     voiceRef.current.cancel();
   }, [on]);
+}
+
+/**
+ * The dictation of one frame as a component, so that its hooks (the recorder
+ * and the pod's door, a React Query read) exist only for a frame that
+ * declared `dictate`: an undeclared frame renders `null` and runs none of
+ * them (no query observer, no QueryClient needed).
+ */
+export function FrameDictationSlot(props: {
+  enabled: boolean;
+  frame: () => CellBridgeTarget | null;
+  active: boolean;
+}): ReactElement | null {
+  return props.enabled ? createElement(FrameDictation, props) : null;
+}
+
+function FrameDictation(props: {
+  frame: () => CellBridgeTarget | null;
+  active: boolean;
+}): null {
+  useFrameDictation({ ...props, enabled: true });
+  return null;
 }
