@@ -942,6 +942,12 @@ export async function deepStructureImportItems(
           ...(opts.kindShapes ? { kinds: opts.kindShapes } : {}),
           linkedToRecord: (linksByTempId.get(e.tempId) ?? 0) > 0,
           linkedToPerson: personLinked.has(e.tempId),
+          // Rule 8 reads the whole note, its frontmatter included.
+          noteHeader: [
+            items[i].title,
+            ...(items[i].tags ?? []),
+            JSON.stringify(items[i].metadata ?? {}),
+          ].join("\n"),
           // Rule 6 needs the note it restates: only a note made here.
           ...(srcRef
             ? {

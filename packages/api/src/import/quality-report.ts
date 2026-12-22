@@ -563,7 +563,7 @@ export function buildImportQualityReport(
     findings.push({
       id: "invented-fields",
       severity: "warn",
-      message: `${inventedFields} field(s) the AI filled were dropped: a status, confidence or verdict the note never states, or a catch-all ("Other"). The records start at their kind's default.`,
+      message: `${inventedFields} field(s) the AI filled were dropped: a status, choice, date or tag the note never states, or a catch-all ("Other"). The records start at their kind's default.`,
       metric: inventedFields,
     });
   }
