@@ -236,6 +236,16 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // (`documents.list` with `type: "html"`, the caller's floor); a row opens
   // `/open/document/<id>`, which re-checks. No reach.
   "/pages",
+  // Sources: the caller's OWN list. `connectors.sources` with `whose: "mine"`
+  // is floored on the caller (`everyone` is refused to a non-admin inside the
+  // service), the same floor `connectors.syncStatus` has. No reach.
+  "/sources",
+  // Add a source: a member is offered only their OWN service connection
+  // (`connectors.providers`, the connect widget their own accounts page
+  // uses). The webhook path calls `integrations.adminCreateInboundSource`
+  // (`podAdminProcedure`): its row and its step are absent for a member
+  // (`showWebhookRow`, `readFlow`), and the procedure refuses one anyway.
+  "/sources/add",
 ]);
 
 /**
@@ -248,7 +258,12 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
 const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
   parent: string;
   except: readonly string[];
-}> = [{ parent: "/marketplace", except: ["updates"] }];
+}> = [
+  { parent: "/marketplace", except: ["updates"] },
+  // The page of ONE source (`/sources/<id>`): its reads re-check the owner.
+  // The add flow (`/sources/add`) is a sibling page, listed above.
+  { parent: "/sources", except: ["add"] },
+];
 
 export function isMemberConsolePath(path: string): boolean {
   if (MEMBER_CONSOLE_PATHS.has(path)) return true;

@@ -31,7 +31,9 @@
  * a file: the document's own read floor (`loadReadableDocument`), its readable
  * form (`readableMarkdown`: every embed becomes its prose, so no `:::synap`
  * directive reaches the engine) sent as a `.md` to the Markdown route, then
- * the same steps 4-5, linked `derived_from` the document's entity.
+ * the same steps 4-5, linked `derived_from` the document's entity. A document
+ * with a RELEASE prints the release (not a newer draft) and records which one
+ * (`sourceVersionId`, `releaseNumber`, and on the edge's metadata).
  *
  * WHERE THE NEW FILE LANDS (finding 3725e619): in the HOME its sources share
  * (`outputHomeOf`), so it is readable by exactly the sources' readers. A
@@ -139,6 +141,13 @@ export interface PdfVerbResult {
   sourceFileIds: string[];
   /** `pdf.from_document` only: the document that was printed. */
   sourceDocumentId?: string;
+  /**
+   * `pdf.from_document` only, and only when the document had a release: the
+   * `document_versions` row (and its release number) the file was printed
+   * from. Absent = the live body was printed.
+   */
+  sourceVersionId?: string;
+  releaseNumber?: number;
   /**
    * The `derived_from` edges as a whole: `linked` (all made), `proposed` (at
    * least one awaits review, none failed), `failed` (at least one was not
@@ -295,6 +304,7 @@ export async function runPdfFromDocument(
     home: source.home,
     sourceEntityIds: source.entityId ? [source.entityId] : [],
     sourceDocumentId: documentId,
+    ...(source.release ? { sourceRelease: source.release } : {}),
     ctx,
     // The governed relations call, made HERE so the edge's door is visible
     // in the runner (synap-core-risky-verbs-reenter-a-governed-door).
@@ -316,6 +326,8 @@ async function fileTheResult(args: {
   home: string | null;
   sourceEntityIds: readonly string[];
   sourceDocumentId?: string;
+  /** `pdf.from_document` printed a RELEASE: which one (recorded on the edge). */
+  sourceRelease?: SourceRelease;
   note?: string;
   ctx: PdfVerbCtx;
   /** One `derived_from` edge through the governed `relations.create`. */
@@ -356,6 +368,15 @@ async function fileTheResult(args: {
         entities: [...new Set(sourceFileIds)].map((entityId) => ({
           entityId,
           relation: DERIVED_FROM,
+          // Which release the file was printed from, on the edge itself.
+          ...(args.sourceRelease
+            ? {
+                metadata: {
+                  sourceVersionId: args.sourceRelease.versionId,
+                  releaseNumber: String(args.sourceRelease.releaseNumber),
+                },
+              }
+            : {}),
         })),
       },
     },
@@ -381,6 +402,12 @@ async function fileTheResult(args: {
     sourceFileIds,
     ...(args.sourceDocumentId
       ? { sourceDocumentId: args.sourceDocumentId }
+      : {}),
+    ...(args.sourceRelease
+      ? {
+          sourceVersionId: args.sourceRelease.versionId,
+          releaseNumber: args.sourceRelease.releaseNumber,
+        }
       : {}),
     ...(note ? { note } : {}),
   };
@@ -471,6 +498,45 @@ interface SourceDocument {
   entityId: string | null;
   /** Where its readers are decided (`sourceHomeOf`). */
   home: string | null;
+  /** Set when `markdown` is the document's RELEASE, not its live body. */
+  release?: SourceRelease;
+}
+
+interface SourceRelease {
+  versionId: string;
+  releaseNumber: number;
+}
+
+/**
+ * The document's RELEASE body (versions plan b24e4f1a, slice 5), through the
+ * one `at` resolver (`readDocumentAt(…, "released")`: the pointer joined on
+ * id + document + kind = release, so a dangling or foreign pointer is "no
+ * release"). null = print the live body: no release, or a release whose body
+ * is not text. Any other refusal of the resolver stands.
+ */
+async function releaseBodyOf(
+  userId: string,
+  documentId: string
+): Promise<{ content: string; release: SourceRelease } | null> {
+  const { readDocumentAt } =
+    await import("../document-patch/read-document-at.js");
+  const { DOCUMENT_AT_MISS, DOCUMENT_AT_RELEASED } =
+    await import("../document-patch/document-at.js");
+  let read: Awaited<ReturnType<typeof readDocumentAt>>;
+  try {
+    read = await readDocumentAt(userId, documentId, DOCUMENT_AT_RELEASED);
+  } catch (err) {
+    const reason = (err as { cause?: { reasonCode?: unknown } } | null)?.cause
+      ?.reasonCode;
+    if (reason === DOCUMENT_AT_MISS.noRelease) return null;
+    throw err;
+  }
+  const { release, versionId } = read.at;
+  if (read.omitted || !release || !versionId) return null;
+  return {
+    content: read.content,
+    release: { versionId, releaseNumber: release.number },
+  };
 }
 
 /**
@@ -504,23 +570,31 @@ async function loadSourceDocument(
   ) {
     throw notText();
   }
-  const body = await new EntityBodyService(db, eventRepository).getBytes(
-    documentId
-  );
-  const content =
-    body?.kind === "bytes"
-      ? body.buffer.toString("utf-8")
-      : body?.kind === "inline"
-        ? body.content
-        : "";
-  // The one parse bound (`read-never-parses-unbounded-content`).
-  if (body?.kind === "external" || !readsAsMarkdown(doc, content)) {
-    throw notText();
+  // A released document prints its RELEASE (what was agreed), never a newer
+  // draft; one never released prints the live body, as before.
+  const released = await releaseBodyOf(userId, documentId);
+  let content: string;
+  if (released) {
+    content = released.content;
+  } else {
+    const body = await new EntityBodyService(db, eventRepository).getBytes(
+      documentId
+    );
+    content =
+      body?.kind === "bytes"
+        ? body.buffer.toString("utf-8")
+        : body?.kind === "inline"
+          ? body.content
+          : "";
+    if (body?.kind === "external") throw notText();
   }
+  // The one parse bound (`read-never-parses-unbounded-content`).
+  if (!readsAsMarkdown(doc, content)) throw notText();
 
   return {
     title,
     markdown: printableMarkdown(content),
+    ...(released ? { release: released.release } : {}),
     ...(await documentHolder(documentId, doc)),
   };
 }

@@ -19,6 +19,7 @@ import {
 } from "./profile-ranking.js";
 import type { StatusOfInclude } from "@synap-core/types/units";
 import type { StartHere, StartHereUnavailable } from "./discover.js";
+import { isLabPod, LAB_POD_LINE } from "@synap/shared-utils";
 import { podScopeText, type PodScopeText } from "@synap-core/types/pod-purpose";
 import { readPodPurpose } from "../pod-purpose/pod-purpose.js";
 import { readLooseEnds } from "./loose-ends.js";
@@ -542,7 +543,11 @@ export async function readWaitingOnPerson(
  */
 async function readPodScope(): Promise<PodScopeText | StartHereUnavailable> {
   try {
-    return podScopeText(await readPodPurpose());
+    const scope = podScopeText(await readPodPurpose());
+    // A lab pod adds one line (UI loop D1); every other pod's block is as written.
+    return isLabPod()
+      ? { ...scope, block: [...scope.block, LAB_POD_LINE] }
+      : scope;
   } catch (err) {
     logger.warn({ err }, "startHere: pod purpose unreadable");
     return { status: "unavailable" };

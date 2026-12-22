@@ -36,6 +36,7 @@ import type { RuleRunFacts } from "./rule-runs.js";
 import {
   buildObjectActionTitle,
   cannotRunDoor,
+  resolveAccessWidenTitle,
   heldCannotRunCode,
   resolveCannotRunLine,
   resolveObjectNoun,
@@ -44,6 +45,7 @@ import {
   resolveWaitKindLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import { permissionLabel } from "@synap-core/types/grants";
 import { releaseOnWords } from "@synap-core/types/connections";
 import {
   ASK_COPY,
@@ -936,7 +938,7 @@ function clusterTitle(cluster: ProposalCluster): string {
   if (cluster.labelIsHeading && cluster.targetLabel) return cluster.targetLabel;
   return buildObjectActionTitle({
     action: cluster.proposalType,
-    objectKind: cluster.targetType,
+    objectKind: cluster.targetKind ?? cluster.targetType,
     objectName: cluster.targetLabel,
     mood: "imperative",
   });
@@ -1913,6 +1915,13 @@ export interface OpenAccessWidenSignalInput {
   holderName: string | null;
   /** When it last changed (filed, or merged with a new refusal). */
   updatedAt: Date;
+  /** The grant-grammar permissions it asks (`capability.run`); absent = unread. */
+  permissions?: readonly string[];
+  /**
+   * What the refusal blocked, in the person's words: the title of the work
+   * (run) it was refused in, newest first; null = no session on file.
+   */
+  blocked?: string | null;
 }
 
 /**
@@ -2100,7 +2109,7 @@ export function signalFromAccessWiden(
   row: OpenAccessWidenSignalInput,
   now: Date = new Date()
 ): Signal {
-  return accessRequestSignal({
+  const signal = accessRequestSignal({
     id: `access:widen:${row.id}`,
     target: { kind: "access-request", id: row.id },
     access: {
@@ -2112,6 +2121,42 @@ export function signalFromAccessWiden(
     lifetimeHours: null,
     now,
     action: "widen_scopes",
+  });
+  // The ONE card for a missing permission (plan aad5dabc S1) says what was
+  // blocked: 'For "<work>", API key "K" needs to run tools'.
+  const needs = accessWidenTitle(row);
+  return needs ? { ...signal, title: needs } : signal;
+}
+
+/** How many permissions the card names before "and N more". */
+const ACCESS_WIDEN_TITLE_PERMISSIONS = 2;
+/** The blocked work's title, clipped, on the card. */
+const ACCESS_WIDEN_BLOCKED_MAX = 80;
+
+/**
+ * 'For "<blocked>", API key "<key>" needs: Run tools', or without the lead
+ * when nothing blocked is on file (one message of the vocabulary door,
+ * `resolveAccessWidenTitle`); null when the request's permissions were not
+ * read (the "Widen access…" title stays). Each permission in its own
+ * words (`permissionLabel`). Pure.
+ */
+export function accessWidenTitle(
+  row: Pick<OpenAccessWidenSignalInput, "keyName" | "permissions" | "blocked">
+): string | null {
+  const permissions = [...new Set(row.permissions ?? [])];
+  if (permissions.length === 0) return null;
+  const needs = permissions
+    .slice(0, ACCESS_WIDEN_TITLE_PERMISSIONS)
+    .map(permissionLabel);
+  const blocked = row.blocked?.trim();
+  return resolveAccessWidenTitle({
+    key: row.keyName,
+    work:
+      blocked && blocked.length > ACCESS_WIDEN_BLOCKED_MAX
+        ? `${blocked.slice(0, ACCESS_WIDEN_BLOCKED_MAX - 1).trimEnd()}…`
+        : blocked,
+    needs,
+    more: permissions.length - needs.length,
   });
 }
 

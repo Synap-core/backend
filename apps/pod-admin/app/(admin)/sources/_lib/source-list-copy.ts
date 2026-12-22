@@ -25,13 +25,18 @@ export const en = {
   "state.needs_you": "Needs you",
   "state.failing": "Failing",
   "state.needs_moving": "Needs moving",
-  "state.waiting": "Waiting",
   "state.live": "Live",
   "state.paused": "Paused",
   "card.lastArrival": "Last arrival {when}",
   "card.noArrival": "Nothing has arrived yet",
   "card.notMine": "Another member’s",
   "card.poller": "Older pod-level feed",
+  "kind.raw": "Anything sent",
+  "store.connection": "connected accounts",
+  "store.webhook_subscription": "webhook sources",
+  "store.tool_webhook": "tool webhooks",
+  "store.source_config": "older feeds",
+  unavailable: "Some sources could not be read: {stores}.",
   "list.label": "Sources",
   failed: "Couldn’t read your sources.",
   failedEveryone: "Couldn’t read every member’s sources.",
@@ -41,6 +46,7 @@ export const en = {
   "empty.body":
     "A source brings records into your pod, so Synap can work with them.",
   emptyFiltered: "No source matches. Clear a filter to see the others.",
+  clearFilters: "Clear filters",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -62,13 +68,18 @@ export const fr: Catalog<typeof en> = {
   "state.needs_you": "À traiter",
   "state.failing": "En échec",
   "state.needs_moving": "À déplacer",
-  "state.waiting": "En attente",
   "state.live": "Active",
   "state.paused": "En pause",
   "card.lastArrival": "Dernière arrivée {when}",
   "card.noArrival": "Rien n’est encore arrivé",
   "card.notMine": "D’un autre membre",
   "card.poller": "Ancien flux du serveur",
+  "kind.raw": "Tout ce qui est envoyé",
+  "store.connection": "comptes connectés",
+  "store.webhook_subscription": "sources par webhook",
+  "store.tool_webhook": "webhooks d’outils",
+  "store.source_config": "anciens flux",
+  unavailable: "Certaines sources n’ont pas pu être lues : {stores}.",
   "list.label": "Sources",
   failed: "Impossible de lire vos sources.",
   failedEveryone: "Impossible de lire les sources de tous les membres.",
@@ -79,6 +90,7 @@ export const fr: Catalog<typeof en> = {
     "Une source fait entrer des données dans votre serveur, pour que Synap puisse travailler avec.",
   emptyFiltered:
     "Aucune source ne correspond. Retirez un filtre pour voir les autres.",
+  clearFilters: "Effacer les filtres",
 };
 
 export const SOURCE_LIST_CATALOGS = { en, fr };

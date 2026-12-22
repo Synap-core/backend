@@ -8,7 +8,11 @@
  *  - `top`: the best row when it is good enough to pin above the sections;
  *  - `nothingMatched`: no row passed the score floor AND every source read
  *    (a failed engine is never an empty answer);
- *  - `sources`: each source's state.
+ *  - `sources`: each source's state;
+ *  - `understood`: what the pod read in the words (the search grammar); a
+ *    pod that reads the grammar (plan "one input, next" 336c184e, lane C2)
+ *    also names the `status:` / `tag:` filters, the quoted phrases and the
+ *    `-` exclusions it applied.
  */
 
 /** A row scoring under this is not an answer (it is dropped, never shown). */
@@ -62,14 +66,43 @@ export interface PaletteRow {
   from: "index" | "find";
 }
 
+/** The `status:` and `tag:` values a query named (the search grammar's filters). */
+export interface PaletteFilters {
+  status: string[];
+  tags: string[];
+}
+
+/**
+ * What the pod read in the words (the search grammar, `parseSearchQuery`).
+ * A pod that reads the grammar (lane C2) also carries the filters, phrases
+ * and excluded words it applied. They are optional and ABSENT in an answer
+ * from an older pod (which read none of them, and searched those tokens as
+ * plain words), never an empty list standing in for "not read": a frame
+ * tells the two pods apart by their presence.
+ */
+export interface PaletteUnderstood {
+  /** The kinds and view types taken out of the search. */
+  kinds: string[];
+  viewTypes: string[];
+  /** The plain words searched. */
+  rest: string;
+  /** `status:` / `tag:` values, narrowing the index inside its query. */
+  filters?: PaletteFilters;
+  /** `-status:` / `-tag:` values, left out inside the index query. */
+  excludeFilters?: PaletteFilters;
+  /** Quoted phrases, searched as phrases. */
+  phrases?: string[];
+  /** `-word` and `-"phrase"`: hits carrying them are left out. */
+  exclude?: string[];
+}
+
 export interface PaletteSearchAnswer {
   kinds: PaletteKindRow[];
   rows: PaletteRow[];
   top: PaletteRow | null;
   nothingMatched: boolean;
   sources: PaletteSourceStatus[];
-  /** What the words named: the kinds and view types taken out of the search. */
-  understood: { kinds: string[]; viewTypes: string[]; rest: string };
+  understood: PaletteUnderstood;
 }
 
 function record(v: unknown): Record<string, unknown> {
@@ -141,6 +174,13 @@ export function paletteSearchAnswer(answer: unknown): PaletteSearchAnswer {
   const understood = record(record(answer).understood);
   const strings = (v: unknown) =>
     Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  // The grammar's parts: kept only when the pod sent them (absent = not read).
+  const filtersOf = (v: unknown): PaletteFilters | undefined =>
+    v && typeof v === "object"
+      ? { status: strings(record(v).status), tags: strings(record(v).tags) }
+      : undefined;
+  const filters = filtersOf(understood.filters);
+  const excludeFilters = filtersOf(understood.excludeFilters);
   return {
     kinds,
     rows,
@@ -151,6 +191,14 @@ export function paletteSearchAnswer(answer: unknown): PaletteSearchAnswer {
       kinds: strings(understood.kinds),
       viewTypes: strings(understood.viewTypes),
       rest: text(understood.rest, 500) ?? "",
+      ...(filters ? { filters } : {}),
+      ...(excludeFilters ? { excludeFilters } : {}),
+      ...(Array.isArray(understood.phrases)
+        ? { phrases: strings(understood.phrases) }
+        : {}),
+      ...(Array.isArray(understood.exclude)
+        ? { exclude: strings(understood.exclude) }
+        : {}),
     },
   };
 }

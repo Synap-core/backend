@@ -478,7 +478,9 @@ export const NAV_PAGES = [
     icon: "Plug",
     kind: "source",
     legacy: [{ source: "/connectors" }],
-    audience: "admin",
+    // A member sees their OWN sources (`connectors.sources` `mine`); the
+    // pod-wide lens and "where the pod may call" stay the admin's.
+    audience: "member",
   },
   {
     // AI providers (founder, 10–11 Dec 2026): the models the pod may call
@@ -956,7 +958,6 @@ export const NAV_GROUPS = [
         icon: "Plug",
         href: "/sources",
         landing: "sources",
-        memberMenu: false,
         pages: [],
       },
       {

@@ -132,12 +132,14 @@ export {
   PALETTE_SOURCE_STATES,
   PALETTE_TOP_FLOOR,
   paletteSearchAnswer,
+  type PaletteFilters,
   type PaletteKindRow,
   type PaletteRow,
   type PaletteSearchAnswer,
   type PaletteSourceName,
   type PaletteSourceState,
   type PaletteSourceStatus,
+  type PaletteUnderstood,
 } from "./palette-search.js";
 export {
   POD_BRIDGE_CONTRACT,
@@ -441,6 +443,7 @@ export {
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   ROOM_SURFACE_CHANNEL_READS,
+  ROOM_SURFACE_GRANT,
   ROOM_SURFACE_OTHER_READS,
   ROOM_SURFACE_READ_OPS,
   roomFrameReads,

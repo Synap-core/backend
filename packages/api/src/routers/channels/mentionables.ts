@@ -241,7 +241,16 @@ export type MentionablesPlace =
 type MentionablesQuery = Omit<
   z.infer<typeof listMentionablesInput>,
   "channelId"
->;
+> & {
+  /**
+   * The people and agents of the room's own roster only, never the space's
+   * (a key bounded by a grant: no grant subject bounds who is in a space, so
+   * a key that reads one room reads that room's roster and no more; finding
+   * aaacfde6). The `#` things are read through the grant either way. No
+   * email is used or matched either: a nameless person is "Member".
+   */
+  rosterOnly?: boolean;
+};
 
 /** With a channel (the room's door), or a place (the frame door, no room). */
 export type ListMentionablesInput =
@@ -388,7 +397,7 @@ export async function listMentionables(
   // The space's people, read only by one of its members (the rule of
   // `workspaces.listMembers`); a guest of the room reads the room alone.
   const spacePeopleRead =
-    kinds.has("human") && spaces && spaces.length > 0
+    kinds.has("human") && spaces && spaces.length > 0 && !input.rosterOnly
       ? memberSpacesOf(ctx.userId, spaces).then((readable) =>
           readable.length > 0
             ? db
@@ -532,7 +541,7 @@ export async function listMentionables(
   const spaceAgentsRead: Promise<
     Array<{ id: string; name: string | null; email: string | null }>
   > =
-    kinds.has("ai_agent") && spaces && spaces.length > 0
+    kinds.has("ai_agent") && spaces && spaces.length > 0 && !input.rosterOnly
       ? agentsOfSpaces(ctx.userId, spaces)
       : Promise.resolve([]);
 
@@ -577,7 +586,7 @@ export async function listMentionables(
       row.name?.trim() ||
       (kind === "ai_agent"
         ? UNNAMED_AGENT_NAME
-        : row.email?.trim() || "Member"),
+        : (!input.rosterOnly && row.email?.trim()) || "Member"),
     kind,
     ...(row.avatarUrl ? { avatarUrl: row.avatarUrl } : {}),
   });
@@ -591,7 +600,10 @@ export async function listMentionables(
       item: person(r, kind),
       tier: 0,
       at: 0,
-      also: kind === "human" ? (r.email ?? undefined) : undefined,
+      also:
+        kind === "human" && !input.rosterOnly
+          ? (r.email ?? undefined)
+          : undefined,
     });
   }
   for (const r of spacePeople)
