@@ -15,6 +15,7 @@ import {
   asPresenceCode,
   type ProvePresence,
 } from "./presence-model";
+import { personError } from "../person-error";
 
 /** What the page decided, as the route reads it. */
 export interface DeviceDecisionBody {
@@ -53,7 +54,7 @@ export async function sendDeviceDecision(args: {
       error?: string;
       reasonCode?: unknown;
     };
-    const message = body.error ?? `Error (${res.status})`;
+    const message = body.error ?? "The pod didn’t accept this.";
     const code = asPresenceCode(body.reasonCode);
     throw code ? new PresenceRefusedError(code, message) : new Error(message);
   };
@@ -74,6 +75,6 @@ export async function sendDeviceDecision(args: {
       attempt,
     });
   } catch (err) {
-    return err instanceof Error ? err.message : "Could not reach this pod.";
+    return personError(err, "Could not reach this pod.");
   }
 }

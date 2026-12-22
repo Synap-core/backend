@@ -243,7 +243,7 @@ describe("Backups › Settings (variant B)", () => {
   it("a failed read: the failure with Try again, never the cards", () => {
     const html = render({ kind: "failed", reasonCode: null });
     expect(html).toContain("Couldn’t read your backup settings.");
-    expect(html).toContain("Try again");
+    expect(html).toContain(">Try again<");
     expect(html).not.toContain("Database");
   });
 

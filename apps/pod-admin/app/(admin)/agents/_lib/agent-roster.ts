@@ -465,7 +465,7 @@ export interface AgentListMark {
   word: string | null;
   /** When it was last seen (an ISO instant), for a dot with no word. */
   seenAt: string | null;
-  /** The dot's accessible name when no word is drawn ("Active", "Idle"). */
+  /** The dot's accessible name when no word is drawn ("Works", "Idle"). */
   label: string;
   exception: AgentException | null;
 }
@@ -498,7 +498,7 @@ export function agentListMark(view: AgentRowView): AgentListMark {
       exception,
     };
   }
-  const active = resolveStatusLabel("active");
+  const works = resolveStatusLabel("works");
   const idle = resolveStatusLabel("idle");
   switch (view.mark.kind) {
     case "seen":
@@ -506,7 +506,7 @@ export function agentListMark(view: AgentRowView): AgentListMark {
         tone: "success",
         word: null,
         seenAt: view.mark.seenAt,
-        label: active,
+        label: works,
         exception,
       };
     case "stale":
@@ -522,7 +522,7 @@ export function agentListMark(view: AgentRowView): AgentListMark {
         tone: "success",
         word: null,
         seenAt: null,
-        label: active,
+        label: works,
         exception,
       };
     default:

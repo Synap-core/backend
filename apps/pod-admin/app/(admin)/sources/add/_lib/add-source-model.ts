@@ -1,53 +1,267 @@
 /**
- * "Add a source", step 1 and step 3, pure: (what `connectors.providers`
- * answered, what the person typed, who they are) in, the rows to draw out.
+ * "Add a source", pure: intent first, then who brings it (pod document
+ * 2168f4cf §2, founder: "add a source should be intent first, and package
+ * first (from marketplace) or user can do from scratch").
  *
- * Step 1 lists the services the pod can connect, grouped by what comes in
- * (the intake types of `INTAKE_TYPES`, never a bare "type"). Services not yet
- * connected come first inside a group; a connected one stays listed with its
- * mark, so a second look never reads as "gone". "Any service that sends
- * webhooks" is a row only a pod admin sees: creating one is admin-only
- * (`adminCreateInboundSource`). "Follow a page or feed" is absent: no door
- * exists for it yet (slice L6).
+ *   1. intent   What do you want to bring in? One row per intake type of
+ *               `INTAKE_TYPES`, then "Something else" (from scratch). No read.
+ *   2. offers   Which service sends your {plural}? `connectors.intakeOffers`,
+ *               rows in the order the pod answered (connected, installed,
+ *               installable); each row a door ({@link offerDoor}); the last
+ *               row is "From scratch".
+ *      scratch  How will it reach the pod? Three answers, a pod admin's only
+ *               ({@link scratchAnswers}): a member sees them refused.
+ *   3. service  Connect a broker service (the one connect widget); `vault`,
+ *               `feed` and `api` are placeholder steps S5 fills; `webhook` is
+ *               the webhook form, then its secret shown once.
+ *      done     What comes in, and Done (the connection's page).
  *
- * Words are not here: the group and chip words are `add-source-copy.ts`, the
- * service name comes from the service-marks door.
+ * The page only draws: ordering, the door of each row, who may take which
+ * answer and the address are decided here. Words are `add-source-copy.ts`;
+ * intake words come from the vocabulary door, service names from the
+ * service-marks door.
  */
 
 import {
   INTAKE_TYPES,
   resolveIntakeType,
+  type IntakeTypeKey,
 } from "@synap-core/types/capability-intents";
 
-/** One row of `connectors.providers`: only what this reads. */
+// ─── Step 1: the intent ─────────────────────────────────────────────
+
+/**
+ * The intake types that answer the search, in the closed list's order. The
+ * search reads the words on screen (`intakeNames`, the plural nouns) and the
+ * key, case-insensitive.
+ */
+export function intentRows(
+  query: string,
+  intakeNames: Readonly<Record<string, string>>
+): IntakeTypeKey[] {
+  const q = query.trim().toLowerCase();
+  return INTAKE_TYPES.map((t) => t.key).filter(
+    (k) =>
+      !q || k.includes(q) || (intakeNames[k] ?? "").toLowerCase().includes(q)
+  );
+}
+
+// ─── Step 2: who brings it ──────────────────────────────────────────
+
+/** One offer of `connectors.intakeOffers`: only what this reads. */
+export interface OfferInput {
+  key: string;
+  packageSlug?: string;
+  capabilityId?: string;
+  providerId?: string;
+  name: string;
+  state: "connected" | "installed" | "installable";
+  connect: "broker" | "vault" | "none";
+  arrival: "pull" | "push" | "feed";
+  /**
+   * The connection, when the pod names it. `intakeOffers` does not yet (S1),
+   * so a connected offer opens the Sources list on its intake.
+   */
+  connectionId?: string | null;
+}
+
+export type OfferSource = "installed" | "providers" | "catalog";
+
+/** A Marketplace entry, as the Marketplace modal opens one. */
+export interface PackageRef {
+  kind: "capability";
+  slug: string;
+  source?: string;
+}
+
+/** What tapping an offer does. */
+export type OfferDoor =
+  /** Already bringing it in: open where it shows. */
+  | { kind: "open"; href: string }
+  /** One step on, in this flow (connect, or the vault step S5 fills). */
+  | { kind: "step"; href: string }
+  /** Install it from the Marketplace modal; `then` once the pod installed it. */
+  | { kind: "market"; entry: PackageRef | null; then: OfferDoor };
+
+/** The Sources list on one intake type (its "What comes in" filter). */
+export function sourcesOfIntake(intake: string): string {
+  return `/sources?${new URLSearchParams({ kind: intake }).toString()}`;
+}
+
+/**
+ * A package id as the catalog writes it: a bare slug (Synap's own), or
+ * `<source>/<slug>` (`qualifiedPackageId`). A capability's own slug never
+ * holds a "/" (`MARKETPLACE_SLUG_PATTERN`), so the first "/" is the cut.
+ */
+export function packageRefOf(packageSlug: string): PackageRef {
+  const cut = packageSlug.indexOf("/");
+  if (cut <= 0) return { kind: "capability", slug: packageSlug };
+  return {
+    kind: "capability",
+    source: packageSlug.slice(0, cut),
+    slug: packageSlug.slice(cut + 1),
+  };
+}
+
+/**
+ * The door of one offer:
+ *   connected              its connection's page, else the Sources list on
+ *                          this intake;
+ *   installed · broker     the connect step for that service;
+ *   installed · vault      the vault step (a placeholder until S5);
+ *   installed · none       nothing to connect: the Sources list;
+ *   installable            the Marketplace modal on its package, then the
+ *                          door the installed offer would have (a broker one
+ *                          with no provider named yet: step 2, read again).
+ * An installed broker offer the pod names no provider for cannot open the
+ * connect widget (it is keyed by provider): it opens the Sources list.
+ */
+export function offerDoor(offer: OfferInput, intake: string): OfferDoor {
+  const list: OfferDoor = { kind: "open", href: sourcesOfIntake(intake) };
+  switch (offer.state) {
+    case "connected":
+      return offer.connectionId
+        ? {
+            kind: "open",
+            href: doneHref({
+              kind: "service",
+              connectionId: offer.connectionId,
+            }),
+          }
+        : list;
+    case "installed":
+      if (offer.connect === "broker") {
+        return offer.providerId
+          ? {
+              kind: "step",
+              href: flowHref({
+                step: "service",
+                service: offer.providerId,
+                intent: intake,
+              }),
+            }
+          : list;
+      }
+      if (offer.connect === "vault") {
+        return {
+          kind: "step",
+          href: flowHref({ step: "vault", service: offer.key, intent: intake }),
+        };
+      }
+      return list;
+    case "installable":
+      return {
+        kind: "market",
+        entry: offer.packageSlug ? packageRefOf(offer.packageSlug) : null,
+        // A broker package the pod names no provider for yet: step 2 again,
+        // read anew, where the installed offer shows how to connect it.
+        then:
+          offer.connect === "broker" && !offer.providerId
+            ? {
+                kind: "step",
+                href: flowHref({ step: "offers", intent: intake }),
+              }
+            : offerDoor({ ...offer, state: "installed" }, intake),
+      };
+  }
+}
+
+/** What step 2 draws for the read of `connectors.intakeOffers`. */
+export type OffersView =
+  | { state: "loading" }
+  /** The read failed, or every source failed: never an empty list. */
+  | { state: "failed" }
+  /** Nothing brings it, and every source answered. */
+  | { state: "empty" }
+  /**
+   * Rows in the pod's order; `unavailable` names the sources that failed
+   * (offers may be missing). With every row missing and a source failed,
+   * `rows` is empty and the page says only what failed, never "none".
+   */
+  | { state: "rows"; rows: OfferInput[]; unavailable: OfferSource[] };
+
+const ALL_SOURCES: readonly OfferSource[] = [
+  "installed",
+  "providers",
+  "catalog",
+];
+
+export function offersView(read: {
+  isLoading: boolean;
+  isError: boolean;
+  data?: { offers: readonly OfferInput[]; unavailable: readonly OfferSource[] };
+}): OffersView {
+  if (read.isError) return { state: "failed" };
+  if (read.isLoading || !read.data) return { state: "loading" };
+  const { offers, unavailable } = read.data;
+  if (ALL_SOURCES.every((s) => unavailable.includes(s))) {
+    return { state: "failed" };
+  }
+  if (offers.length === 0 && unavailable.length === 0) {
+    return { state: "empty" };
+  }
+  return { state: "rows", rows: [...offers], unavailable: [...unavailable] };
+}
+
+/** Rows drawn before "Show all N" (the list is bounded). */
+export const ROW_CAP = 8;
+
+/** The rows to draw, and how many "Show all" would add. Order is kept. */
+export function capRows<T>(
+  rows: readonly T[],
+  all: boolean,
+  cap: number = ROW_CAP
+): { shown: T[]; hidden: number } {
+  if (all || rows.length <= cap) return { shown: [...rows], hidden: 0 };
+  return { shown: rows.slice(0, cap), hidden: rows.length - cap };
+}
+
+// ─── From scratch ───────────────────────────────────────────────────
+
+export type ScratchWay = "webhook" | "feed" | "api";
+
+export const SCRATCH_WAYS: readonly ScratchWay[] = ["webhook", "feed", "api"];
+
+export type ScratchAnswer =
+  | { way: ScratchWay; refused: false; href: string }
+  /** A member's: shown with its reason, no door. */
+  | { way: ScratchWay; refused: true };
+
+/**
+ * "How will it reach the pod?": a webhook any service can post to, a page or
+ * feed to follow, an HTTP API with a key. Each makes a pod-wide source, so
+ * only a pod admin takes one (`adminCreateInboundSource`); a member sees all
+ * three refused, with the reason, and nothing else.
+ */
+export function scratchAnswers(
+  isPodAdmin: boolean,
+  intent: string | null
+): ScratchAnswer[] {
+  return SCRATCH_WAYS.map((way) =>
+    isPodAdmin
+      ? { way, refused: false, href: flowHref({ step: way, intent }) }
+      : { way, refused: true }
+  );
+}
+
+// ─── Step 3 and the landing ─────────────────────────────────────────
+
+/** One row of `connectors.providers`: only what the landing reads. */
 export interface ServiceRowInput {
   id: string;
   sourceName: string;
   connected: boolean;
   connectionId?: string;
-  pendingInstall?: { proposalIds: string[] } | null;
   /** What a connection brings; `undefined` = unknown. */
   syncKinds?: ReadonlyArray<{ kind: string }>;
 }
 
-export type ServiceState = "available" | "pending_install" | "connected";
-
 export interface ServiceEntry {
   id: string;
   name: string;
-  state: ServiceState;
   connectionId: string | null;
   /** The intake types it brings, in the closed list's order. */
   intakes: string[];
-}
-
-/** The group of services whose intake is not declared. */
-export const OTHER_GROUP = "other";
-
-export interface ServiceGroup {
-  /** An intake type key, or {@link OTHER_GROUP}. */
-  key: string;
-  entries: ServiceEntry[];
 }
 
 const INTAKE_ORDER: readonly string[] = INTAKE_TYPES.map((t) => t.key);
@@ -62,20 +276,6 @@ export function intakesOf(kinds: ServiceRowInput["syncKinds"]): string[] {
   return INTAKE_ORDER.filter((k) => found.has(k));
 }
 
-export function serviceState(row: ServiceRowInput): ServiceState {
-  if (row.connected) return "connected";
-  if ((row.pendingInstall?.proposalIds.length ?? 0) > 0) {
-    return "pending_install";
-  }
-  return "available";
-}
-
-const STATE_RANK: Record<ServiceState, number> = {
-  available: 0,
-  pending_install: 1,
-  connected: 2,
-};
-
 /** One entry per provider id (the first row wins), no filtering. */
 export function serviceEntries(
   rows: readonly ServiceRowInput[]
@@ -86,73 +286,11 @@ export function serviceEntries(
     byId.set(r.id, {
       id: r.id,
       name: r.sourceName,
-      state: serviceState(r),
       connectionId: r.connectionId ?? null,
       intakes: intakesOf(r.syncKinds),
     });
   }
   return [...byId.values()];
-}
-
-/**
- * Does the entry answer the search? The service's name, or the NAME of what
- * it brings (`intakeNames`, the words on screen), case-insensitive.
- */
-export function entryMatches(
-  entry: ServiceEntry,
-  query: string,
-  intakeNames: Readonly<Record<string, string>>
-): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  if (entry.name.toLowerCase().includes(q)) return true;
-  return entry.intakes.some((k) =>
-    (intakeNames[k] ?? k).toLowerCase().includes(q)
-  );
-}
-
-/**
- * The groups of step 1: by the first intake type (closed-list order), the
- * unknown ones last; inside a group, not connected first, then by name.
- * Empty groups are not returned.
- */
-export function groupServices(
-  entries: readonly ServiceEntry[],
-  query: string,
-  intakeNames: Readonly<Record<string, string>>
-): ServiceGroup[] {
-  const groups = new Map<string, ServiceEntry[]>();
-  for (const e of entries) {
-    if (!entryMatches(e, query, intakeNames)) continue;
-    const key = e.intakes[0] ?? OTHER_GROUP;
-    groups.set(key, [...(groups.get(key) ?? []), e]);
-  }
-  const order = [...INTAKE_ORDER, OTHER_GROUP];
-  return order
-    .filter((k) => groups.has(k))
-    .map((key) => ({
-      key,
-      entries: (groups.get(key) ?? []).sort(
-        (a, b) =>
-          STATE_RANK[a.state] - STATE_RANK[b.state] ||
-          a.name.localeCompare(b.name)
-      ),
-    }));
-}
-
-/**
- * Does the webhook row show? Only a pod admin may create an inbound source,
- * so a member never sees a row that would end in a refusal; the row also
- * answers the search by its own words.
- */
-export function showWebhookRow(
-  isPodAdmin: boolean,
-  query: string,
-  rowWords: string
-): boolean {
-  if (!isPodAdmin) return false;
-  const q = query.trim().toLowerCase();
-  return !q || rowWords.toLowerCase().includes(q);
 }
 
 /** Where "Done" goes: the connection's page, else the list. */
@@ -177,66 +315,141 @@ export function webhookFormReady(name: string, workspaceId: string): boolean {
 
 // ─── The flow in the address ────────────────────────────────────────
 
-export type FlowStep = "pick" | "service" | "webhook" | "done";
+export type FlowStep =
+  | "intent"
+  | "offers"
+  | "scratch"
+  | "service"
+  | "vault"
+  | "webhook"
+  | "feed"
+  | "api"
+  | "done";
 
 export interface FlowState {
   step: FlowStep;
-  /** A provider id, for `service` and `done`. */
+  /** The intake type chosen at step 1 (a known key), else null. */
+  intent: IntakeTypeKey | null;
+  /** A provider id (`service`, `done`) or an offer key (`vault`). */
   service: string | null;
 }
 
-const FLOW_STEPS: readonly FlowStep[] = ["pick", "service", "webhook", "done"];
+/** Steps written as `?step=`; `intent` and `offers` are implied. */
+const WRITTEN_STEPS: readonly FlowStep[] = [
+  "scratch",
+  "service",
+  "vault",
+  "webhook",
+  "feed",
+  "api",
+  "done",
+];
+const NEEDS_SERVICE: readonly FlowStep[] = ["service", "vault", "done"];
+const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "feed", "api"];
 
 /**
- * The step the address names (`?step=&service=`), so Back works and a reload
- * lands where the person was. A step that needs a service and has none, or
- * an unknown step, reads as step 1. The webhook secret never rides in the
- * address: after a reload the webhook step is its form again. The webhook
- * step is a pod admin's (`showWebhookRow`): a member's address naming it
- * reads as step 1, the same answer as the list they pick from.
+ * The step the address names (`?intent=&step=&service=`), so Back works and a
+ * reload lands where the person was. `?intent=<key>` alone is step 2; an
+ * unknown intake key is dropped. A step that needs a service and has none, or
+ * an unknown step, reads as the step before it. The from-scratch answers are
+ * a pod admin's: a member's address naming one reads as "How will it reach
+ * the pod?", where they see why. The webhook secret never rides in the
+ * address: after a reload the webhook step is its form again.
  */
 export function readFlow(
-  params: {
-    get(key: string): string | null;
-  },
+  params: { get(key: string): string | null },
   viewer: { isPodAdmin: boolean }
 ): FlowState {
-  const step = params.get("step") as FlowStep | null;
+  const intent = resolveIntakeType(params.get("intent")?.trim() ?? "") ?? null;
   const service = params.get("service")?.trim() || null;
-  if (!step || !FLOW_STEPS.includes(step))
-    return { step: "pick", service: null };
-  if (step === "webhook" && !viewer.isPodAdmin)
-    return { step: "pick", service: null };
-  if ((step === "service" || step === "done") && !service) {
-    return { step: "pick", service: null };
+  const raw = params.get("step") as FlowStep | null;
+  const before: FlowState = intent
+    ? { step: "offers", intent, service: null }
+    : { step: "intent", intent: null, service: null };
+  if (!raw || !WRITTEN_STEPS.includes(raw)) return before;
+  if (ADMIN_ONLY.includes(raw) && !viewer.isPodAdmin) {
+    return { step: "scratch", intent, service: null };
   }
-  return {
-    step,
-    service: step === "webhook" || step === "pick" ? null : service,
-  };
+  if (NEEDS_SERVICE.includes(raw)) {
+    return service ? { step: raw, intent, service } : before;
+  }
+  return { step: raw, intent, service: null };
 }
 
-export function flowHref(flow: { step: FlowStep; service?: string | null }) {
-  if (flow.step === "pick") return "/sources/add";
-  const q = new URLSearchParams({ step: flow.step });
-  if (flow.service) q.set("service", flow.service);
-  return `/sources/add?${q.toString()}`;
+export function flowHref(flow: {
+  step: FlowStep;
+  intent?: string | null;
+  service?: string | null;
+}): string {
+  const q = new URLSearchParams();
+  if (flow.intent) q.set("intent", flow.intent);
+  if (flow.step !== "intent" && flow.step !== "offers")
+    q.set("step", flow.step);
+  if (flow.service && NEEDS_SERVICE.includes(flow.step)) {
+    q.set("service", flow.service);
+  }
+  // Step 1 is the bare address; step 2 is its intent alone.
+  if (flow.step === "intent") return "/sources/add";
+  const s = q.toString();
+  return s ? `/sources/add?${s}` : "/sources/add";
 }
 
-/** Picking a connected service opens its connection; any other connects. */
-export function pickTarget(
-  entry: Pick<ServiceEntry, "id" | "state" | "connectionId">
-): { kind: "open"; href: string } | { kind: "connect"; href: string } {
-  if (entry.state === "connected") {
-    return {
-      kind: "open",
-      href: doneHref({ kind: "service", connectionId: entry.connectionId }),
-    };
+/** Where Back goes from a step: the question before it. */
+export function backHref(flow: FlowState): string {
+  switch (flow.step) {
+    case "intent":
+      return "/sources";
+    case "offers":
+      return flowHref({ step: "intent" });
+    case "scratch":
+      return flowHref({
+        step: flow.intent ? "offers" : "intent",
+        intent: flow.intent,
+      });
+    case "webhook":
+    case "feed":
+    case "api":
+      return flowHref({ step: "scratch", intent: flow.intent });
+    case "service":
+    case "vault":
+    case "done":
+      return flowHref({
+        step: flow.intent ? "offers" : "intent",
+        intent: flow.intent,
+      });
   }
-  return {
-    kind: "connect",
-    href: flowHref({ step: "service", service: entry.id }),
-  };
+}
+
+/**
+ * "Step n of total" for a step. A service path is four steps (intent,
+ * service, connect, done); from scratch is four from "Something else" and
+ * five from step 2's "From scratch" (the intent was chosen first). The
+ * minted secret is one after the webhook form.
+ */
+export function stepPosition(
+  step: FlowStep | "minted",
+  intent: string | null
+): { n: number; total: number } {
+  const viaOffers = intent !== null;
+  switch (step) {
+    case "intent":
+      return { n: 1, total: 4 };
+    case "offers":
+      return { n: 2, total: 4 };
+    case "service":
+    case "vault":
+      return { n: 3, total: 4 };
+    case "done":
+      return { n: 4, total: 4 };
+    case "scratch":
+      return { n: viaOffers ? 3 : 2, total: viaOffers ? 5 : 4 };
+    case "webhook":
+    case "feed":
+    case "api":
+      return { n: viaOffers ? 4 : 3, total: viaOffers ? 5 : 4 };
+    case "minted":
+      return { n: viaOffers ? 5 : 4, total: viaOffers ? 5 : 4 };
+  }
 }
 
 /** Why a create was refused, from the pod's error code (never its English). */

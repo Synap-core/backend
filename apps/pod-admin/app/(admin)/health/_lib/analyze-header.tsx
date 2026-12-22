@@ -46,6 +46,7 @@ import {
   type AnalyzeScope,
   type RunOutcome,
 } from "./health-page-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 type T = TFunction<typeof en>;
 
@@ -118,12 +119,11 @@ export function AnalyzeHeaderView({
     case "failed":
       return (
         <div className="flex items-center gap-2" data-testid="analyze-failed">
-          <p className="text-[13px] text-foreground/65">
-            {t("analyze.failed")}
-          </p>
-          <Button size="sm" radius="md" variant="flat" onPress={onRetry}>
-            {t("analyze.retry")}
-          </Button>
+          <ResourceRowError
+            compact
+            message={t("analyze.failed")}
+            onRetry={onRetry}
+          />
         </div>
       );
     case "live":

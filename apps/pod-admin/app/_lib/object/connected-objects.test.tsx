@@ -405,7 +405,7 @@ describe("ConnectedObjects", () => {
       },
     };
     files = { [uid("f")]: { error: new Error("nope") } };
-    expect(draw()).toContain("Try again");
+    expect(draw()).toContain(">Try again<");
   });
 
   it("a connected HTML page is drawn WITHOUT the pod bridge and says so", () => {

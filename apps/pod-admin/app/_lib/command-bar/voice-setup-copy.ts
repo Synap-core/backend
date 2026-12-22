@@ -14,7 +14,6 @@ export const en = {
   "setup.lead": "Choose what writes down what you say.",
   "setup.loading": "Looking at what this pod can use…",
   "setup.failed": "Couldn’t read what this pod can use.",
-  "setup.retry": "Try again",
   "setup.none":
     "Nothing that writes down speech can be set up here yet. Look for one in Marketplace.",
   "setup.noneDoor": "Open Marketplace",
@@ -80,7 +79,6 @@ export const fr: Catalog<typeof en> = {
   "setup.lead": "Choisissez ce qui écrit ce que vous dites.",
   "setup.loading": "Recherche de ce que ce pod peut utiliser…",
   "setup.failed": "Impossible de lire ce que ce pod peut utiliser.",
-  "setup.retry": "Réessayer",
   "setup.none":
     "Rien ici ne peut encore écrire la parole. Cherchez-en un dans le Marketplace.",
   "setup.noneDoor": "Ouvrir le Marketplace",

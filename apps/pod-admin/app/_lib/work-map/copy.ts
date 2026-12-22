@@ -39,7 +39,6 @@ export const en = {
   "goal.rollup.waits": "Waiting on:",
   "goal.rollup.wait": "{kind} ({n})",
   "goal.rollup.failed": "Where this goal sits couldn’t be read.",
-  "goal.retry": "Try again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -67,7 +66,6 @@ export const fr: Catalog<typeof en> = {
   "goal.rollup.waits": "En attente de :",
   "goal.rollup.wait": "{kind} ({n})",
   "goal.rollup.failed": "La place de cet objectif n’a pas pu être lue.",
-  "goal.retry": "Réessayer",
 };
 
 export const WORK_MAP_CATALOGS = { en, fr };

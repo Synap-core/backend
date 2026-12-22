@@ -10,9 +10,9 @@
  *    (rules out "a goal's map reads the whole project" and "a goal as the
  *    anchor", which the frame door does not take);
  *  - no bundle, or an older bundle without the cell: the page's fallback
- *    when it has one (the goal page's list), else the plan note; no Retry,
+ *    when it has one (the goal page's list), else the plan note; no Try again,
  *    no frame (rules out "a blank" and "an error tone for an older bundle");
- *  - a failed renderer read: the failure with Retry, the fallback under it,
+ *  - a failed renderer read: the failure with Try again, the fallback under it,
  *    never the plan note (rules out "a failed read reads as no plan").
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -130,12 +130,12 @@ describe("the work map is the bundle's cell", () => {
     });
   });
 
-  it("no bundle, or an older bundle without the cell: the plan note, no Retry, no frame", () => {
+  it("no bundle, or an older bundle without the cell: the plan note, no Try again, no frame", () => {
     for (const s of OLD_BUNDLES) {
       const out = draw(s);
       expect(out).toContain(en["plan.title"]);
       expect(out).toContain(en["goals.plan.body"]);
-      expect(out).not.toContain("Retry");
+      expect(out).not.toContain("Try again");
       expect(out).not.toContain('data-testid="work-map-frame"');
       expect(h.cellAsked).toEqual([]);
     }
@@ -150,12 +150,12 @@ describe("the work map is the bundle's cell", () => {
     }
   });
 
-  it("a failed renderer read: the failure with Retry and the fallback under it, never the plan note", () => {
+  it("a failed renderer read: the failure with Try again and the fallback under it, never the plan note", () => {
     const bare = draw(FAILED);
-    expect(bare).toContain("Retry");
+    expect(bare).toContain("Try again");
     expect(bare).not.toContain(en["plan.title"]);
     const withList = draw(FAILED, { goal: true, fallback: true });
-    expect(withList).toContain("Retry");
+    expect(withList).toContain("Try again");
     expect(withList).toContain("THE LIST");
   });
 

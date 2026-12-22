@@ -51,7 +51,6 @@ export const en = {
   "muted.undo": "Show again",
   "muted.undo.done": "It shows again when it is refused",
   "muted.failed": "Couldn’t read what was marked expected.",
-  "muted.retry": "Try again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -100,5 +99,4 @@ export const fr: Catalog<typeof en> = {
   "muted.undo": "Afficher à nouveau",
   "muted.undo.done": "Il réapparaît quand il est refusé",
   "muted.failed": "Impossible de lire ce qui a été marqué attendu.",
-  "muted.retry": "Réessayer",
 };

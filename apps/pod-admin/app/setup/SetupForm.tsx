@@ -19,8 +19,10 @@
 import { useCallback, useEffect as _useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Card, CardBody, Input } from "@heroui/react";
-import { KeyRound, AlertCircle, CheckCircle2 } from "lucide-react";
+import { KeyRound, CheckCircle2 } from "lucide-react";
 import { podUrl } from "../../lib/pod-address";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
 
 export function SetupForm() {
   const searchParams = useSearchParams();
@@ -82,10 +84,12 @@ export function SetupForm() {
 
         if (!res.ok) {
           setError(
-            data.error ??
-              (res.status === 409
+            personError(
+              { message: data.error },
+              res.status === 409
                 ? "An admin account already exists. Sign in at /login."
-                : `Setup failed (${res.status})`)
+                : "Setup failed"
+            )
           );
           return;
         }
@@ -96,7 +100,7 @@ export function SetupForm() {
           window.location.assign("/login");
         }, 1500);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Setup failed");
+        setError(personError(err, "Setup failed"));
       } finally {
         setSubmitting(false);
       }
@@ -165,12 +169,7 @@ export function SetupForm() {
           </div>
 
           <form className="flex flex-col gap-4" onSubmit={onSubmit}>
-            {error ? (
-              <div className="flex items-start gap-2 rounded-medium bg-danger/10 p-3 text-[13px] text-danger ring-1 ring-inset ring-danger/30">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{error}</span>
-              </div>
-            ) : null}
+            {error ? <ResourceRowError message={error} /> : null}
 
             {!hasMagicToken ? (
               <Input

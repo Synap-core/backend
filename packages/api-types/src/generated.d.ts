@@ -5617,12 +5617,48 @@ export type TemplateApplyStateName =
  | "layer-2-not-run"
 /** An apply threw (`failedLayer` says which layer). */
  | "failed";
+/**
+ * An extension switched off on a space: exactly what switching it off hid,
+ * paused or took out, so switching it on restores that and nothing else. No
+ * record or link is deleted.
+ */
+export interface TemplatePackOff {
+	at: string;
+	/** The user who switched it off. */
+	by: string;
+	/** Kind slugs and view ids. */
+	hidden: {
+		kinds: string[];
+		views: string[];
+	};
+	/** Playbook and automation ids. */
+	paused: {
+		automations: string[];
+		playbooks: string[];
+	};
+	/** The values taken out of the space's settings, as they were stored. */
+	removed: {
+		actionButtons: unknown[];
+		homeBlocks: unknown[];
+		sidebarItems: unknown[];
+	};
+}
+/**
+ * An `off` record that does not have the shape above. The extension still
+ * reads as OFF, never as on, and the stored value is kept as it was found.
+ */
+export interface TemplatePackOffUnreadable {
+	unreadable: true;
+	stored: unknown;
+}
 /** One overlay pack recorded on a space (legacy `installedPacks[]`). */
 export interface TemplatePackEntry {
 	slug: string;
 	/** The pack version that CONVERGED; `null` = recorded, not yet earned. */
 	version: string | null;
 	installedAt: string;
+	/** Present = the extension is switched off on this space. Absent = on. */
+	off?: TemplatePackOff | TemplatePackOffUnreadable;
 }
 export interface TemplateState {
 	/**
@@ -16426,6 +16462,8 @@ export interface PackageStanding {
 	 * Never a defaulted false.
 	 */
 	hasUpdate: boolean | null;
+	/** An extension switched off wherever it is installed: never an update. */
+	off?: true;
 	reason?: string;
 }
 /** One row of `GET /package-updates` / `packageUpdates.list`. */
@@ -17452,6 +17490,33 @@ export type RecordSessionSpawnResult = {
 	linked: false;
 	reason: "parent_not_found" | "self_parent";
 };
+/**
+ * Pod Console addresses — the ONE table of console pages a client (the
+ * desktop app, Relay, the app kits) may link to, and the pure builder that
+ * turns a target into a URL.
+ *
+ * Why it lives here: `@synap-core/types` is the only package every client and
+ * pod-admin all import, so a console path is spelled once. pod-admin's own IA
+ * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
+ * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
+ * is a real console route, that `focus` / `type` are read by the page they are
+ * sent to, and that a page marked `member` never answers a member with
+ * `/forbidden`.
+ *
+ * The console's origin is never guessed: read it from the pod's public
+ * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
+ * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
+ *
+ * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
+ */
+/** Who may follow a link: `member` pages open for any signed-in pod user. */
+export type ConsoleAudience = "admin" | "member";
+declare const POD_ADMIN_ROLES: readonly [
+	"owner",
+	"admin"
+];
+/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
+export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 declare const FLOOR_CLASS_PATTERNS: readonly [
 	"@agent-defines-kinds",
 	"@agent-builds-structure"
@@ -33717,7 +33782,8 @@ export interface DependencySeedOutcome {
 }
 /**
  * What happened to a single dependency during resolution.
- *   - `found`          — a matching artifact already existed on the pod.
+ *   - `found`          — a matching artifact already existed on the pod
+ *                        (`message` says so when it is a switched-off extension).
  *   - `installed`      — a built-in `workspace` template was materialized now.
  *   - `composed`       — the dependency is itself an OVERLAY (its template
  *                        declares `compose`), so it was layered ADDITIVELY onto
@@ -34691,7 +34757,17 @@ export interface OverlayTemplateHealth {
 	 * template, or another overlay on it): its fields stay, nothing to move.
 	 */
 	replacementHere: boolean;
+	/** Present = switched off on this space: never drifted, no update offered. */
+	off?: PackOffWire;
 }
+/**
+ * A switched-off extension as a door serves it: when, never the ids and values
+ * it holds for switching back on. `unreadable` = off, but the record is broken.
+ */
+export type PackOffWire = {
+	at: string | null;
+	unreadable?: true;
+};
 /**
  * The data changes a space's update waits on, as a health row carries them.
  * `null` on the row = nothing held.
@@ -34934,33 +35010,6 @@ export interface AdminSpaceOverview {
 	/** Space ids whose `settings.defaultSources` point at this space. */
 	feeds: string[];
 }
-/**
- * Pod Console addresses — the ONE table of console pages a client (the
- * desktop app, Relay, the app kits) may link to, and the pure builder that
- * turns a target into a URL.
- *
- * Why it lives here: `@synap-core/types` is the only package every client and
- * pod-admin all import, so a console path is spelled once. pod-admin's own IA
- * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
- * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
- * is a real console route, that `focus` / `type` are read by the page they are
- * sent to, and that a page marked `member` never answers a member with
- * `/forbidden`.
- *
- * The console's origin is never guessed: read it from the pod's public
- * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
- * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
- *
- * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
- */
-/** Who may follow a link: `member` pages open for any signed-in pod user. */
-export type ConsoleAudience = "admin" | "member";
-declare const POD_ADMIN_ROLES: readonly [
-	"owner",
-	"admin"
-];
-/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
-export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 export type InviteAccepted = {
 	status: "accepted";
 	type: "workspace";
@@ -37110,6 +37159,119 @@ export type SyncCounts = {
 	 */
 	unchanged?: number;
 };
+declare const INTAKE_ARRIVALS: readonly [
+	"pull",
+	"push",
+	"feed"
+];
+export type IntakeArrival = (typeof INTAKE_ARRIVALS)[number];
+declare const INTAKE_TYPES: readonly [
+	{
+		readonly arrival: readonly [
+			"pull"
+		];
+		readonly key: "event";
+		readonly landsAs: readonly [
+			"event",
+			"person",
+			"company"
+		];
+		readonly look: "calendar";
+		readonly shape: "event/record";
+	},
+	{
+		readonly arrival: readonly [
+			"pull"
+		];
+		readonly key: "contact";
+		readonly landsAs: readonly [
+			"person",
+			"company"
+		];
+		readonly look: "table";
+		readonly shape: "person/contact";
+	},
+	{
+		readonly arrival: readonly [
+			"pull",
+			"push"
+		];
+		readonly key: "mail";
+		readonly landsAs: readonly [
+			"mail",
+			"person",
+			"company"
+		];
+		readonly look: "list";
+		readonly shape: "channel/thread";
+	},
+	{
+		readonly arrival: readonly [
+			"push"
+		];
+		readonly key: "message";
+		readonly landsAs: readonly [
+			"person",
+			"company"
+		];
+		readonly look: "list";
+		readonly shape: "channel/message";
+	},
+	{
+		readonly arrival: readonly [
+			"push"
+		];
+		readonly key: "booking";
+		readonly landsAs: readonly [
+			"event",
+			"person"
+		];
+		readonly look: "calendar";
+		readonly shape: "event/record";
+	},
+	{
+		readonly arrival: readonly [
+			"push"
+		];
+		readonly key: "transcript";
+		readonly landsAs: readonly [
+			"person",
+			"company"
+		];
+		readonly look: "list";
+		readonly shape: "channel/message";
+	}
+];
+export type IntakeTypeKey = (typeof INTAKE_TYPES)[number]["key"];
+declare const INTAKE_OFFER_SOURCES: readonly [
+	"installed",
+	"providers",
+	"catalog"
+];
+export type IntakeOfferSource = (typeof INTAKE_OFFER_SOURCES)[number];
+declare const INTAKE_OFFER_STATES: readonly [
+	"connected",
+	"installed",
+	"installable"
+];
+export type IntakeOfferState = (typeof INTAKE_OFFER_STATES)[number];
+export interface IntakeOffer {
+	/** The service id, else `package:` / `capability:` / `provider:` + id. */
+	key: string;
+	packageSlug?: string;
+	capabilityId?: string;
+	providerId?: string;
+	name: string;
+	state: IntakeOfferState;
+	connect: "broker" | "none" | "vault";
+	arrival: IntakeArrival;
+}
+export interface IntakeOffersResult {
+	intake: IntakeTypeKey;
+	offers: IntakeOffer[];
+	/** Sources whose read failed or was partial: offers may be MISSING. */
+	unavailable: IntakeOfferSource[];
+}
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
 	externalId: string | null;
@@ -52368,6 +52530,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				skippedByRule: Record<string, number>;
 			};
 		}>;
+		intakeOffers: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				intake: string;
+			};
+			meta: object;
+			output: IntakeOffersResult;
+		}>;
 		intakeRules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				connectionId: string;
@@ -52601,6 +52770,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
 						type: string;
 					}[];
+					keyOnly?: true | undefined;
 					name: string;
 					ownerUserId: string | null;
 					provider: string;

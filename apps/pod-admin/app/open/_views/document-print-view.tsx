@@ -34,6 +34,7 @@ import {
   type ExportDocumentRead,
 } from "../../_lib/object/export/export-model";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /**
  * The A4 page. System colours (`Canvas`, `CanvasText`) are the paper's own,
@@ -122,19 +123,15 @@ export function DocumentPrintView({ id }: { id: string }) {
     content = note(t("print.loading"));
   } else if (read.state === "failed" || readable.error) {
     content = (
-      <div className="flex flex-col items-start gap-2" role="alert">
-        <p className="text-[13px] text-foreground/80">{t("print.failed")}</p>
-        <Button
-          size="sm"
-          variant="bordered"
-          data-print-chrome=""
-          onPress={() => {
+      // The words print; the Retry button does not.
+      <div className="print:[&_button]:hidden">
+        <ResourceRowError
+          message={t("print.failed")}
+          onRetry={() => {
             void raw.refetch();
             if (body === "text") void readable.refetch();
           }}
-        >
-          {t("print.retry")}
-        </Button>
+        />
       </div>
     );
   } else if (body === "page") {

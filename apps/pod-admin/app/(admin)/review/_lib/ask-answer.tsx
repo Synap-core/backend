@@ -94,7 +94,7 @@ import { BesideFirstLink } from "../../../_lib/beside/beside-door";
 import { kindIcon } from "../../../_lib/object/kind-icon";
 import { toneMarkClass, toneTextClass } from "../../../_lib/tone";
 import { chipColor } from "../../../apps/_lib/app-view";
-import { ErrorNote } from "../../../_lib/copy-button";
+import { CopyButton } from "../../../_lib/copy-button";
 import { ResourceRowSkeleton } from "../../components/resource-row";
 import {
   OTHER_KEY,
@@ -164,6 +164,7 @@ import {
 } from "../../../_lib/request/request-story-view";
 import { fileProblem, uploadProvidedFile } from "./provide-file";
 import type { SecretSheet } from "./provide-options";
+import { ResourceRowError } from "../../components/resource-row";
 
 /** How a card settled: the receipt a host may draw ("Answer sent", "Marked as done"…). */
 export type { AskSettleKind };
@@ -1689,15 +1690,23 @@ function ProvideControl(props: ProvideControlProps) {
     return (
       <div className="flex flex-col items-start gap-2">
         {ownRefuse && <InDecisionBar>{ownRefuse}</InDecisionBar>}
-        <ErrorNote
+        <ResourceRowError
           message={
             readableError(options.error?.message) ?? rt("ask.provideUnreadable")
           }
-          detail={options.error?.message}
+          hint={
+            options.error ? (
+              <CopyButton
+                // raw-detail: copied on request only, never drawn
+                text={options.error.message}
+                label="Copy details"
+                variant="light"
+                ariaLabel="Copy the technical details of this error"
+              />
+            ) : null
+          }
+          onRetry={() => void options.refetch()}
         />
-        <Button size="sm" variant="flat" onPress={() => void options.refetch()}>
-          {rt("story.retry")}
-        </Button>
       </div>
     );
   }

@@ -193,10 +193,15 @@ describe("parseCredentialRef", () => {
     expect(parseCredentialRef("apiKeySecret")).toBeNull();
   });
 
-  it("knows exactly the runtime's three schemes", () => {
+  it("knows exactly the runtime's four schemes", () => {
     // The runtime table is typed over this list (external-dispatch.ts), so a
     // change here is a change there; this pins the list the docs teach.
-    expect([...CREDENTIAL_REF_SCHEMES]).toEqual(["nango", "vault", "mcp"]);
+    expect([...CREDENTIAL_REF_SCHEMES]).toEqual([
+      "nango",
+      "vault",
+      "mcp",
+      "code-host",
+    ]);
   });
 });
 

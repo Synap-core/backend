@@ -31,6 +31,7 @@ import {
 } from "./key-model";
 import { KeyPermissionsModal } from "./key-permissions-modal";
 import { AccessPanel } from "../../../_lib/access/access-panel";
+import { ResourceRowError } from "../../components/resource-row";
 
 export function KeyDrawer({
   apiKey,
@@ -100,10 +101,15 @@ export function KeyDrawer({
             <Spinner size="sm" />
           </div>
         ) : detail.isError ? (
-          <p className="text-[12.5px] text-danger">
-            Couldn&apos;t load this key&apos;s detail.{" "}
-            {readableError(detail.error.message)}
-          </p>
+          <ResourceRowError
+            message="Couldn't load this key's detail."
+            hint={
+              <p className="text-[12.5px]">
+                {readableError(detail.error.message)}
+              </p>
+            }
+            onRetry={() => void detail.refetch()}
+          />
         ) : detail.data ? (
           <>
             <KeyAccess apiKey={apiKey}>

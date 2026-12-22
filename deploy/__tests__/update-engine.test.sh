@@ -1172,6 +1172,7 @@ fi
 setup sourcedisk r1; source_fixture sourcedisk
 started=$SECONDS
 FAKE_BUILD_SLEEP=60 SYNAP_BUILD_TIMEOUT_SEC=25 SYNAP_BUILD_MIN_FREE_MB=2 FAKE_DF_AVAIL_KB=1024 \
+  SYNAP_UPDATE_MIN_FREE_MB=0 SYNAP_UPDATE_MARGIN_MB=0 \
   SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
 [ "$rc" != 0 ] && [ $((SECONDS - started)) -lt 20 ] \
   && grep -q "backend image build was stopped: only 1 MB were left" "$S/out" \

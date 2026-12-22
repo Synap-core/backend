@@ -46,6 +46,7 @@ import { matrixT } from "./copy";
 import { toneTextClass } from "./mark-tone";
 import { VerdictMark } from "../../../components/verdict-mark";
 import { useWidenCell } from "../../../../_lib/presence/use-sensitive-actions";
+import { personError } from "../../../../_lib/person-error";
 
 export interface WhyTarget {
   row: MatrixRow;
@@ -130,7 +131,7 @@ function AgentWhy({
     onError: (err) =>
       addToast({
         title: "Couldn’t take it back",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       }),
   });

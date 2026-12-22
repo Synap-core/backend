@@ -4,7 +4,11 @@
  */
 
 import { kratosAdmin } from "@synap/auth";
-import { getDb, nextFreeWorkspaceName } from "@synap/database";
+import {
+  getDb,
+  mirrorPodRoleFromSpace,
+  nextFreeWorkspaceName,
+} from "@synap/database";
 import { and, eq } from "drizzle-orm";
 import { users, workspaces, workspaceMembers } from "@synap/database/schema";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
@@ -87,6 +91,12 @@ async function ensurePodAdminWorkspace(
     });
     console.error(`[create-admin] Granted ${identityId} pod-admin owner`);
   }
+  // The pod role's record follows the seat (R3 W1): `pod_members` holds the
+  // role the space now gives this person (a re-run heals a missing row).
+  await mirrorPodRoleFromSpace(db, {
+    workspaceId: podAdminId,
+    userId: identityId,
+  });
 
   return podAdminId;
 }

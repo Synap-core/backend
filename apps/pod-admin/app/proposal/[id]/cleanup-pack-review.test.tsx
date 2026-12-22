@@ -9,7 +9,7 @@
  *   applied   each item wears what the pod recorded; Undo only where the
  *             item was applied and its action has an undo, wired to
  *             `proposals.revertItem`;
- *   failed    a pack whose items cannot be read says so, with Retry, and
+ *   failed    a pack whose items cannot be read says so, with Try again, and
  *             draws no item as fine;
  *   update    an update pack (`entity/update_pack`, a batch update's items)
  *             is the same review on its request page: its target is the
@@ -401,7 +401,7 @@ describe("a cleanup pack once applied", () => {
 });
 
 describe("a cleanup pack whose items cannot be read", () => {
-  it("is a failed read with Retry, never an empty or a fine pack", () => {
+  it("is a failed read with Try again, never an empty or a fine pack", () => {
     state.proposal = packProposal(
       packData([{ ref: "broken", action: "merge_entities" }])
     );

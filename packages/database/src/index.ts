@@ -120,6 +120,7 @@ export {
 export * from "./utils/facet-visibility.js";
 export * from "./utils/home-space-visibility.js";
 export * from "./utils/pod-membership.js";
+export * from "./utils/pod-role.js";
 export * from "./utils/invite-acceptance.js";
 export * from "./utils/user-visible-where.js";
 export * from "./utils/catalog-sync-stamps.js";
@@ -395,12 +396,15 @@ export {
   upsertPack,
   removePack,
   withPack,
+  isPackOff,
   LAYER_TWO_FAILED_STEP,
   TEMPLATE_STATE_MIRROR_KEYS,
   type TemplateState,
   type TemplateStatePatch,
   type TemplateApplyStateName,
   type TemplatePackEntry,
+  type TemplatePackOff,
+  type TemplatePackOffUnreadable,
   type TemplateStateColumns,
   type WriteTemplateStateOptions,
 } from "./utils/template-state.js";

@@ -42,6 +42,7 @@ import {
 } from "./kind-cards-model";
 import type { KindRecord } from "./kind-records";
 import { stageWord } from "./kind-home";
+import { ResourceRowError } from "../../components/resource-row";
 
 /** Fields the panel shows before "N more". */
 export const RAIL_FIELDS_SHOWN = 5;
@@ -233,11 +234,12 @@ function HowItLooks({
       <ul className="-mx-1 flex flex-col">
         {line(t("rail.look.home"), homeName, homeControl.open)}
         {row?.look === "failed" ? (
-          <li className="px-1 text-[12.5px] text-status-down" role="alert">
-            {t("rail.look.failed")}{" "}
-            <button type="button" className="underline" onClick={retry}>
-              {t("failed.retry")}
-            </button>
+          <li className="px-1">
+            <ResourceRowError
+              compact
+              message={t("rail.look.failed")}
+              onRetry={retry}
+            />
           </li>
         ) : look ? (
           <>

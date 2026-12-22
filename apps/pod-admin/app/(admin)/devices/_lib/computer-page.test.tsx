@@ -615,7 +615,7 @@ describe("/devices/[id] — What it can do", () => {
     expect(page).toMatch(/Change(?! key lifetime)/);
   });
 
-  it("a failed read is a failure with Retry, never “can’t touch anything”", () => {
+  it("a failed read is a failure with Try again, never “can’t touch anything”", () => {
     h.answers.set("machines.adminList", [computer({ key: KEY, agents: [] })]);
     h.answers.delete("access.forHolder");
     const page = text(onTab("settings"));
@@ -851,7 +851,7 @@ describe("/devices/[id] — what each agent runs now", () => {
 });
 
 describe("/devices/[id] — what each agent runs now, when it cannot be read", () => {
-  it("says so under the rows, with Retry, never as nothing running", () => {
+  it("says so under the rows, with Try again, never as nothing running", () => {
     h.answers.set("machines.adminList", [
       computer({
         agents: [
@@ -870,7 +870,7 @@ describe("/devices/[id] — what each agent runs now, when it cannot be read", (
     try {
       const page = text(renderToStaticMarkup(<ComputerPage />));
       expect(page).toContain("What its agents are running couldn’t be read.");
-      expect(page).toContain("Retry");
+      expect(page).toContain("Try again");
     } finally {
       h.failing.delete("focusSessions.list");
     }

@@ -92,7 +92,7 @@ export const en = {
   "surfaces.title": "Surfaces",
   "surfaces.failed": "Couldn’t load surfaces.",
   "surfaces.partial": "Some surfaces couldn’t be loaded.",
-  "surfaces.retry": "Retry",
+  "surfaces.retry": "Try again",
   "surfaces.untitled": "Untitled",
   "surfaces.item": "Item",
   "surfaces.showAll": "Show all {n}",

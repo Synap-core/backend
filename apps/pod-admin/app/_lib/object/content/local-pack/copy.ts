@@ -17,7 +17,7 @@ export const en = {
   "localPack.connect": "Connect",
   "localPack.connectMore": "Connect…",
   "localPack.stop": "Stop",
-  "localPack.retry": "Retry",
+  "localPack.retry": "Try again",
   "localPack.details": "Details",
   "localPack.use": "Use for",
   "localPack.use.everything": "Everything",

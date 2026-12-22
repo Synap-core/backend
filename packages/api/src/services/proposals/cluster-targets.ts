@@ -5,12 +5,12 @@
  * payload (`{entityId, properties}`, `{playbookId, params}`), so the cluster
  * title read "Update", "Run Process", `Update Tool "github-ci"` for a rule. The
  * request's own page already resolves them (`proposals/display.ts`); this is
- * the cheap batch the cluster read needs: three reads for the whole page, each
+ * the cheap batch the cluster read needs: one read per kind for the page, each
  * floored by the viewer's read rule so a name the viewer cannot read is never
  * leaked into a title (the page is otherwise a name oracle).
  *
  * Names and kinds come from the ONE derivations the page uses: an entity's
- * title/preview and profile slug, a playbook's name, a skill through
+ * title/preview and profile slug, a playbook's or a space's name, a skill through
  * `skillTitleName` / `skillObjectKind` (a rule is called by its ref and is
  * a "rule", never "Tool").
  */
@@ -24,6 +24,8 @@ import {
   propertyDefs,
   resolvePropertyLabel,
   skills,
+  userVisibleWhere,
+  workspaces,
 } from "@synap/database";
 import { skillObjectKind, skillTitleName } from "@synap-core/types/skill-rule";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -88,6 +90,7 @@ export async function readClusterTargets(
   const entityIds = idsOf("entity");
   const playbookIds = idsOf("playbook");
   const skillIds = idsOf("skill");
+  const spaceIds = idsOf("workspace");
   const access = scopedDb(AccessContext.operator({ userId }));
   const workspaceIds = [
     ...new Set(
@@ -104,58 +107,75 @@ export async function readClusterTargets(
     200
   );
 
-  const [entityRows, playbookRows, skillRows, defRows] = await Promise.all([
-    entityIds.length
-      ? db
-          .select({
-            id: entities.id,
-            title: entities.title,
-            preview: entities.preview,
-            type: entities.type,
-          })
-          .from(entities)
-          .where(
-            and(inArray(entities.id, entityIds), access.predicate(entities))
-          )
-      : [],
-    playbookIds.length
-      ? db
-          .select({ id: playbooks.id, name: playbooks.name })
-          .from(playbooks)
-          .where(
-            and(inArray(playbooks.id, playbookIds), access.predicate(playbooks))
-          )
-      : [],
-    skillIds.length
-      ? db
-          .select({
-            id: skills.id,
-            name: skills.name,
-            slug: skills.slug,
-            kind: skills.kind,
-            category: skills.category,
-            metadata: skills.metadata,
-          })
-          .from(skills)
-          .where(
-            and(
-              inArray(skills.id, skillIds),
-              or(
-                visibleSkillsWhere(userId, undefined, { includeExpired: true }),
-                ...workspaceIds.map((ws) =>
-                  visibleSkillsWhere(userId, ws, { includeExpired: true })
+  const [entityRows, playbookRows, skillRows, defRows, spaceRows] =
+    await Promise.all([
+      entityIds.length
+        ? db
+            .select({
+              id: entities.id,
+              title: entities.title,
+              preview: entities.preview,
+              type: entities.type,
+            })
+            .from(entities)
+            .where(
+              and(inArray(entities.id, entityIds), access.predicate(entities))
+            )
+        : [],
+      playbookIds.length
+        ? db
+            .select({ id: playbooks.id, name: playbooks.name })
+            .from(playbooks)
+            .where(
+              and(
+                inArray(playbooks.id, playbookIds),
+                access.predicate(playbooks)
+              )
+            )
+        : [],
+      skillIds.length
+        ? db
+            .select({
+              id: skills.id,
+              name: skills.name,
+              slug: skills.slug,
+              kind: skills.kind,
+              category: skills.category,
+              metadata: skills.metadata,
+            })
+            .from(skills)
+            .where(
+              and(
+                inArray(skills.id, skillIds),
+                or(
+                  visibleSkillsWhere(userId, undefined, {
+                    includeExpired: true,
+                  }),
+                  ...workspaceIds.map((ws) =>
+                    visibleSkillsWhere(userId, ws, { includeExpired: true })
+                  )
                 )
               )
             )
-          )
-      : [],
-    propertyKeys.length
-      ? db
-          .select({ slug: propertyDefs.slug, uiHints: propertyDefs.uiHints })
-          .from(propertyDefs)
-          .where(inArray(propertyDefs.slug, propertyKeys))
-      : [],
-  ]);
+        : [],
+      propertyKeys.length
+        ? db
+            .select({ slug: propertyDefs.slug, uiHints: propertyDefs.uiHints })
+            .from(propertyDefs)
+            .where(inArray(propertyDefs.slug, propertyKeys))
+        : [],
+      spaceIds.length
+        ? db
+            .select({ id: workspaces.id, name: workspaces.name })
+            .from(workspaces)
+            .where(
+              and(
+                inArray(workspaces.id, spaceIds),
+                userVisibleWhere(workspaces.id, userId)
+              )
+            )
+        : [],
+    ]);
 
   // One explicit label per slug; defs that disagree (or carry none) name nothing.
   const labelsBySlug = new Map<string, Set<string>>();
@@ -178,7 +198,7 @@ export async function readClusterTargets(
       kind: e.type ?? null,
     });
   }
-  for (const p of playbookRows) {
+  for (const p of [...playbookRows, ...spaceRows]) {
     byTargetId.set(p.id, { name: p.name?.trim() || null, kind: null });
   }
   for (const s of skillRows) {

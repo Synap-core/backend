@@ -31,7 +31,6 @@ export const en = {
   "scope.notFound.project":
     "This project no longer exists, or you cannot see it.",
   "scope.partial": "Part of this menu could not load.",
-  "scope.retry": "Retry",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -58,7 +57,6 @@ export const fr: Catalog<typeof en> = {
   "scope.notFound.project":
     "Ce projet n’existe plus, ou vous ne pouvez pas le voir.",
   "scope.partial": "Une partie de ce menu n’a pas pu se charger.",
-  "scope.retry": "Réessayer",
 };
 
 export const SCOPE_NAV_CATALOGS = { en, fr };

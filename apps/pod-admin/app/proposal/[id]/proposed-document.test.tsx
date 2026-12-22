@@ -1433,7 +1433,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     expect(text(html)).not.toContain("Nothing written here yet.");
   });
 
-  it("a failed read of the live document says so, with Retry", () => {
+  it("a failed read of the live document says so, with Try again", () => {
     state.proposal = { ...markdownEdit("approved"), landed: landedDoc };
     state.document = () => ({
       data: undefined,
@@ -1442,7 +1442,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     });
     const html = render();
     expect(text(liveOf(html))).toContain("The content couldn’t be loaded.");
-    expect(presses.has("Retry")).toBe(true);
+    expect(presses.has("Try again")).toBe(true);
     expect(html).not.toContain("boom");
   });
 

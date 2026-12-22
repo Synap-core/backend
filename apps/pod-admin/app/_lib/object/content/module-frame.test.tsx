@@ -434,10 +434,10 @@ describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", ()
     expect(out).toContain("This renderer doesn’t draw this.");
     expect(out).toContain("DOOR");
     expect(out).not.toContain("Couldn’t draw");
-    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Try again");
   });
 
-  it("a frame opened without its subject asks for one: Display's empty state, no failure, no Retry", () => {
+  it("a frame opened without its subject asks for one: Display's empty state, no failure, no Try again", () => {
     const out = html(
       <ModuleFrameEnd
         end="needs-input"
@@ -453,7 +453,7 @@ describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", ()
     );
     expect(out).toContain("DOOR");
     expect(out).not.toContain("Couldn’t draw");
-    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Try again");
     // The page's own content stays, under the state.
     expect(out.indexOf("This cell needs something")).toBeLessThan(
       out.indexOf("HANDOFF-CARD")
@@ -475,7 +475,7 @@ describe("ModuleFrameEnd — a frame that is not running (finding 43a76bdd)", ()
     expect(out).toContain("The renderer didn’t start within 20 seconds.");
     expect(details(out)).toContain("Tries");
     expect(details(out)).toContain(">2<");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).toContain("DOOR");
     // The page's own content (its hand-off) stays, under the failure.
     expect(out.indexOf("Couldn’t draw this view")).toBeLessThan(

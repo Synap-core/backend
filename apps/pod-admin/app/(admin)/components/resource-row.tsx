@@ -27,7 +27,7 @@
  */
 
 import type { LucideIcon } from "lucide-react";
-import { ChevronRight } from "lucide-react";
+import { AlertTriangle, ChevronRight } from "lucide-react";
 import { Button } from "@heroui/react";
 import { useId, type ReactNode, type MouseEvent } from "react";
 import { StatusPill, type StatusMark } from "./status-pill";
@@ -235,26 +235,73 @@ export function ResourceRowEmpty({
   );
 }
 
+/**
+ * THE failed read (founder, 16 Dec): an inline banner, the words on the left
+ * and Retry on the right. `compact` is the same thing inside a row or a card:
+ * one small line, no box. `message` is readable words (a catalog sentence or
+ * `personError`), never a raw `error.message`. No `onRetry` = a refusal with
+ * nothing to press. Every page draws this one; the tripwire
+ * `no-hand-rolled-failed-read` refuses a second layout.
+ */
 export function ResourceRowError({
   message,
   hint,
   onRetry,
+  retrying = false,
+  compact = false,
 }: {
-  message: string;
-  /** Under the message, before Retry: what failed, in quieter words. */
+  message: ReactNode;
+  /** Under the message: what failed, in quieter words. */
   hint?: ReactNode;
   onRetry?: () => void;
+  /** The read is running again: Retry shows it. */
+  retrying?: boolean;
+  compact?: boolean;
 }) {
   const t = useT(CATALOGS);
+  if (compact) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-x-2 text-[12px] text-status-down">
+        {/* A failed read is announced when it appears, not only drawn. */}
+        <span role="alert">{message}</span>
+        {hint}
+        {onRetry && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            className="h-7 min-w-0 px-2"
+            isLoading={retrying}
+            onPress={onRetry}
+          >
+            {t("retry")}
+          </Button>
+        )}
+      </span>
+    );
+  }
   return (
-    <div className="flex flex-col items-center gap-2 px-3 py-8">
-      {/* A failed read is announced when it appears, not only drawn. */}
-      <p role="alert" className="text-[12.5px] text-status-down">
-        {message}
-      </p>
-      {hint}
+    <div className="flex items-center gap-3 rounded-medium bg-status-down/[0.06] px-3 py-2.5 ring-1 ring-inset ring-status-down/30">
+      <AlertTriangle
+        className="h-3.5 w-3.5 shrink-0 text-status-down"
+        strokeWidth={2}
+        aria-hidden
+      />
+      <div className="min-w-0 flex-1">
+        <p role="alert" className="text-[12.5px] font-medium text-status-down">
+          {message}
+        </p>
+        {hint}
+      </div>
       {onRetry && (
-        <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
+        <Button
+          size="sm"
+          variant="flat"
+          radius="md"
+          className="shrink-0"
+          isLoading={retrying}
+          onPress={onRetry}
+        >
           {t("retry")}
         </Button>
       )}

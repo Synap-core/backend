@@ -47,6 +47,7 @@ import {
   turningOnAsks,
   warnsTwoWays,
 } from "./presence-mode-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -113,19 +114,10 @@ export function PresenceModeCard() {
       {read.isLoading ? (
         <div className="h-16 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
       ) : read.isError || !view ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="text-[12.5px] text-status-down">
-            {t("presence.failed")}
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void read.refetch()}
-          >
-            {t("presence.retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("presence.failed")}
+          onRetry={() => void read.refetch()}
+        />
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex items-start gap-3">
@@ -180,24 +172,17 @@ export function PresenceModeCard() {
           )}
 
           {refused && !refused.twoWays && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <p role="alert" className="text-[12.5px] text-status-down">
-                {t(
-                  refused.presence ? "presence.refused" : "presence.notChanged"
-                )}{" "}
-                <span className="text-foreground/65">
+            <ResourceRowError
+              message={t(
+                refused.presence ? "presence.refused" : "presence.notChanged"
+              )}
+              hint={
+                <p className="text-[12px] text-foreground/65">
                   {t("presence.notChangedHint")}
-                </span>
-              </p>
-              <Button
-                size="sm"
-                variant="flat"
-                radius="md"
-                onPress={() => change(refused.mode)}
-              >
-                {t("presence.retry")}
-              </Button>
-            </div>
+                </p>
+              }
+              onRetry={() => change(refused.mode)}
+            />
           )}
 
           <div className="flex flex-col gap-1.5 border-t border-foreground/[0.05] pt-3">

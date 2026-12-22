@@ -339,10 +339,18 @@ async function loadAgent(
 
 /**
  * The turn's three reads, through the IS's own doors, as the agent's person.
+ * Under a key grant (`runWithGrant`), the row read applies it itself (hub
+ * `skills.getSkills`, EXECUTABLE_SKILLS): the standing read runs it there.
+ *
+ * @param wearer an agent that connects: it wears ITS OWN default personality
+ *   (`users.agent_role`), or none, never the space's (ORCHESTRATOR DEFAULT,
+ *   K2 W0, 22 Dec 2026: founder decision 5 of the Know-how research is open;
+ *   override it here). Omitted: the turn's personality, as a chat turn.
  */
-async function readTurnInputs(
+export async function readTurnInputs(
   personUserId: string,
-  workspaceId: string | null
+  workspaceId: string | null,
+  wearer: { agentUserId: string } | null = null
 ): Promise<{
   rows: ReachRow[];
   spaceAlwaysSlugs: string[];
@@ -400,18 +408,20 @@ async function readTurnInputs(
     : Promise.resolve([] as string[]);
 
   const personalityRead = (async () => {
-    const { resolveTurnPersonality } =
+    const { resolveTurnPersonality, agentDefaultPersonality } =
       await import("../personalities/personalities.js");
-    const res = await resolveTurnPersonality({
-      userId: personUserId,
-      workspaceId,
-    });
-    return res.ok && res.personality
-      ? {
-          slug: res.personality.slug,
-          name: res.personality.name,
-          skills: res.personality.skills,
-        }
+    let worn: { slug: string; name: string; skills: string[] } | null;
+    if (wearer) {
+      worn = await agentDefaultPersonality(wearer.agentUserId, personUserId);
+    } else {
+      const res = await resolveTurnPersonality({
+        userId: personUserId,
+        workspaceId,
+      });
+      worn = res.ok ? res.personality : null;
+    }
+    return worn
+      ? { slug: worn.slug, name: worn.name, skills: worn.skills }
       : null;
   })().catch(() => {
     unavailable.push("personality");

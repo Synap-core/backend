@@ -208,6 +208,29 @@ describe('runResolvedSkill — the ONE failure channel (kind:"error")', () => {
     expect(out).toEqual({ kind: "error", message: "google: invalid_grant" });
   });
 
+  it("TIER 1: a declarative typed refusal reaches the caller with its reasonCode", async () => {
+    // A code-host:// call refused before it reached GitHub: the dispatcher's
+    // envelope carries the Control Plane's code, which must survive the
+    // mapping onto kind:"error" beside the class.
+    vi.mocked(executeProviderVerb).mockResolvedValueOnce({
+      success: false,
+      status: 409,
+      error:
+        "This person has no verified GitHub connection (CODE_HOST_NOT_CONNECTED). Nothing was sent to GitHub.",
+      errorClass: "no_connection",
+      reasonCode: "CODE_HOST_NOT_CONNECTED",
+    });
+    const spec = { tool: "github", method: "GET", pathTemplate: "/x" };
+    const out = await runResolvedSkill(
+      row({ kind: "declarative", providerSpec: spec as any }),
+      {},
+      ctx
+    );
+    if (out.kind !== "error") throw new Error("expected kind:error");
+    expect(out.reasonCode).toBe("CODE_HOST_NOT_CONNECTED");
+    expect(out.errorClass).toBe("no_connection");
+  });
+
   it('TIER 1: a declarative PROPOSED envelope is NOT an error (stays kind:"run")', async () => {
     // An unapproved declarative WRITE comes back as a proposed envelope
     // (success:false + proposed:true) — it must flow through as a run so the

@@ -173,6 +173,7 @@ export function LocalPackProvider({
         });
       } catch (err) {
         if (!live) return;
+        // raw-detail: behind the banner's Details disclosure only
         detailRef.current = err instanceof Error ? err.message : String(err);
         dispatch({ type: "unreachable" });
       }
@@ -433,7 +434,8 @@ export function useCellDefinition(cellKey: string): CellDefinitionRead {
     data,
     error:
       entry?.state === "failed" && !shown
-        ? { message: entry.error.message }
+        ? // raw-detail: the cell failure draws it behind Details only
+          { message: entry.error.message }
         : null,
     isLoading: !shown && entry?.state !== "failed",
     refetch: () => {

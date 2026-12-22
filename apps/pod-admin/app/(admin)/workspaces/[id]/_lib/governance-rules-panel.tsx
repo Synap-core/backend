@@ -48,6 +48,7 @@ import {
   provenanceLabel,
   ruleProvenance,
 } from "../../../../../lib/governance-rules/rule-view-model";
+import { personError } from "../../../../_lib/person-error";
 
 function formatDate(d: string | Date): string {
   return new Date(d).toLocaleDateString(undefined, {
@@ -92,7 +93,7 @@ export function GovernanceRulesPanel({
     onError: (err) => {
       addToast({
         title: "Couldn’t take it back",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },

@@ -59,6 +59,7 @@ import { BoxRunSection, boxRunFacts } from "./box-run-section";
 import { RenderedObject } from "../content/rendered-object";
 import type { FrameAnchor } from "../content/use-frame-context";
 import { objectViewsT } from "./copy";
+import { personError } from "../../person-error";
 
 /** The anchor a run's page cell reads: the run by the table it lives in. */
 export function runFrameAnchor(target: RunAddress): FrameAnchor {
@@ -138,7 +139,7 @@ export function useRunDetail(target: RunAddress | null) {
         utils.automations.listPage.invalidate(),
       ]);
     } catch (err) {
-      setActError(err instanceof Error ? err.message : "That didn’t work.");
+      setActError(personError(err, "That didn’t work."));
     }
   }
 

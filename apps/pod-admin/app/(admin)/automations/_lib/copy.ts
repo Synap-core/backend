@@ -16,7 +16,6 @@ export const en = {
   showMore: "Show {n} more",
   podRulesFailed:
     "The pod’s own automations couldn’t be loaded, so they are missing from this list.",
-  tryAgain: "Try again",
   healthFailed:
     "Run health couldn’t be loaded, so “Failing” may be missing automations.",
   healthCapped: "Run health covers the 2,000 most recently run automations.",
@@ -67,7 +66,6 @@ export const en = {
   "move.failed": "That didn’t work.",
   "move.fromTo": "From {from} to {to}",
   "move.spacesFailed": "The spaces didn’t load.",
-  "move.retry": "Retry",
   "move.fromUnknown": "A space",
   "move.staleList": "Moved, but the list may be out of date",
   "list.staleList": "Done, but the list may be out of date",
@@ -80,7 +78,6 @@ export const fr: Catalog<typeof en> = {
   showMore: "Voir {n} de plus",
   podRulesFailed:
     "Les automatisations propres au pod n’ont pas pu être chargées : elles manquent dans cette liste.",
-  tryAgain: "Réessayer",
   healthFailed:
     "L’état des exécutions n’a pas pu être chargé : « En échec » peut manquer des automatisations.",
   healthCapped:
@@ -134,7 +131,6 @@ export const fr: Catalog<typeof en> = {
   "move.failed": "Cela n’a pas fonctionné.",
   "move.fromTo": "De {from} vers {to}",
   "move.spacesFailed": "Les espaces n’ont pas pu être chargés.",
-  "move.retry": "Réessayer",
   "move.fromUnknown": "Un espace",
   "move.staleList": "Déplacée, mais la liste n’est peut-être pas à jour",
   "list.staleList": "Fait, mais la liste n’est peut-être pas à jour",

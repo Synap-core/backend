@@ -59,7 +59,7 @@ export function ServiceTab() {
     return (
       <SectionCard title="Answering now">
         <ResourceRowError
-          message={`Couldn't read the AI services. ${services.error?.message ?? ""}`.trim()}
+          message="Couldn't read the AI services."
           onRetry={() => void services.refetch()}
         />
       </SectionCard>
@@ -138,7 +138,7 @@ function AnsweringCard({ id }: { id: string }) {
         <ResourceRowSkeleton count={1} />
       ) : service.isError || !service.data ? (
         <ResourceRowError
-          message={`Couldn't read this service. ${service.error?.message ?? ""}`.trim()}
+          message="Couldn't read this service."
           onRetry={() => void service.refetch()}
         />
       ) : (

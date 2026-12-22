@@ -54,7 +54,6 @@ export const en = {
     "{total, plural, one {Showing {shown} of # view} other {Showing {shown} of # views}}",
   "home.pick.views.all": "See all views",
   "home.pick.views.failed": "The views couldn’t be loaded.",
-  "home.pick.views.retry": "Try again",
   "home.pick.suggested": "Suggested",
   "home.pick.live": "live preview",
   "home.pick.hint":
@@ -106,7 +105,6 @@ export const en = {
   "home.undrawable.neutral": "The current Home",
   "home.undrawable.choose": "Choose another Home",
   "home.failedRead": "The Home couldn’t be read.",
-  "home.retry": "Retry",
   "home.copyDetails": "Copy details",
   "home.open": "Open {title}",
   "home.untitled": "the page",
@@ -114,7 +112,6 @@ export const en = {
   "home.filter.all": "All projects",
   "home.filter.label": "Show this space’s Home for one project",
   "home.filter.failed": "The projects couldn’t be loaded.",
-  "home.filter.retry": "Try again",
   "home.filter.refused.title": "This view can’t be narrowed to a project",
   "home.filter.refused.body":
     "It only shows the whole space. Show all to see it again.",
@@ -164,7 +161,6 @@ export const fr: Catalog<typeof en> = {
     "{total, plural, one {Affichage de {shown} sur # vue} other {Affichage de {shown} sur # vues}}",
   "home.pick.views.all": "Voir toutes les vues",
   "home.pick.views.failed": "Les vues n’ont pas pu être chargées.",
-  "home.pick.views.retry": "Réessayer",
   "home.pick.suggested": "Suggéré",
   "home.pick.live": "aperçu en direct",
   "home.pick.hint":
@@ -212,14 +208,12 @@ export const fr: Catalog<typeof en> = {
   "home.undrawable.neutral": "L’accueil actuel",
   "home.undrawable.choose": "Choisir un autre accueil",
   "home.failedRead": "L’accueil n’a pas pu être lu.",
-  "home.retry": "Réessayer",
   "home.copyDetails": "Copier les détails",
   "home.open": "Ouvrir {title}",
   "home.untitled": "la page",
   "home.filter.all": "Tous les projets",
   "home.filter.label": "Afficher l’accueil de cet espace pour un seul projet",
   "home.filter.failed": "Les projets n’ont pas pu être chargés.",
-  "home.filter.retry": "Réessayer",
   "home.filter.refused.title": "Cette vue ne peut pas être limitée à un projet",
   "home.filter.refused.body":
     "Elle n’affiche que l’espace entier. Affichez tout pour la retrouver.",
