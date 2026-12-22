@@ -37303,6 +37303,17 @@ declare const INTAKE_TYPES: readonly [
 		];
 		readonly look: "list";
 		readonly shape: "channel/message";
+	},
+	{
+		readonly arrival: readonly [
+			"pull",
+			"push"
+		];
+		readonly key: "code-activity";
+		readonly landsAs: readonly [
+		];
+		readonly look: "list";
+		readonly shape: "observation/fact";
 	}
 ];
 export type IntakeTypeKey = (typeof INTAKE_TYPES)[number]["key"];

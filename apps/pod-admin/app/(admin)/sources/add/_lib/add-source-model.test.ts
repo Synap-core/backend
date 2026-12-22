@@ -41,6 +41,7 @@ describe("step 1: what do you want to bring in", () => {
     message: "Messages",
     booking: "Bookings",
     transcript: "Transcripts",
+    "code-activity": "Code activity",
   };
   it("one row per intake type, in the closed list's order", () => {
     expect(intentRows("", NAMES)).toEqual([
@@ -50,6 +51,7 @@ describe("step 1: what do you want to bring in", () => {
       "message",
       "booking",
       "transcript",
+      "code-activity",
     ]);
   });
   it("searches the words on screen, case-insensitive", () => {
