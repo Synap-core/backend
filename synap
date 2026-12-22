@@ -8788,7 +8788,7 @@ _res_sample() {
 #
 # CLEAN REQUEST CONTRACT (version 1, deploy/schemas/clean-request.v1.schema.json),
 # written atomically (tmp + rename inside state/clean/) to state/clean/request.json:
-#   {"id":"<uuid>", "action":"prune-build-cache"|"prune-old-images"|"restart-service",
+#   {"id":"<uuid>", "action":"prune-build-cache"|"prune-old-images"|"restart-service"|"update-now",
 #    "service":"<name>" (restart-service only), "requestedBy":"<user id>", "requestedAt":"<ISO>"}
 # Taken (renamed request.taken.json) before anything else, then run under the
 # update lock (waited for up to SYNAP_CLEAN_LOCK_WAIT seconds, 120). The result
@@ -8803,6 +8803,20 @@ _res_sample() {
 #   restart-service    `docker compose restart <service>` for a service of
 #                      _CLEAN_RESTARTABLE only. Never postgres (a restart
 #                      mid-write risks the data) nor postgres-backup.
+#   update-now         pod admin's "Update now" (founder, 21 Dec 2026: nobody
+#                      types a command on the server). The request names NO
+#                      release: the host writes the update request itself
+#                      (state/requests/update.json, the REQUEST CONTRACT above
+#                      _ue_unattended_plan) for the channel ITS policy resolves
+#                      (_ue_policy_effective: the operator's, else the pod's
+#                      chosen one, else .env, else stable). So the backend can
+#                      ask for "the latest release of this pod's channel" and
+#                      nothing else, never a release id of its choosing.
+#                      Refused, nothing written: a pod the operator pinned, a
+#                      channel other than stable|fast (a "source" dev host), an
+#                      update request already waiting. synap-update.path then
+#                      runs it like any request (signature enforced, rollback,
+#                      state/last-update.json with `request: <this id>`).
 # Anything else is refused and runs nothing. Never a volume, a backup or a dump.
 # freedBytes: the free space gained on Docker's data root (df), when measured.
 _CLEAN_RESTARTABLE=" backend backend-worker pod-admin realtime typesense minio redis kratos "
@@ -8862,7 +8876,7 @@ cmd_clean_request() {
         echo -e "${RED}❌ invalid clean request — nothing was run${NC}" >&2; exit 1
     fi
     case "$action" in
-        prune-build-cache|prune-old-images) svc="" ;;
+        prune-build-cache|prune-old-images|update-now) svc="" ;;
         restart-service)
             case "$svc" in postgres|postgres-backup)
                 _clean_record "$id" "$action" refused "${svc} is never restarted from a request: a restart mid-write risks the data" "" "$svc" "$by"
@@ -8873,7 +8887,7 @@ cmd_clean_request() {
                 echo -e "${RED}❌ clean request ${id}: '${svc}' is not a service a request may restart — nothing was run${NC}" >&2; exit 1
             fi ;;
         *)
-            _clean_record "$id" "${action:0:64}" refused "unknown action '${action:0:64}': a clean request is prune-build-cache, prune-old-images or restart-service — nothing was run" "" "" "$by"
+            _clean_record "$id" "${action:0:64}" refused "unknown action '${action:0:64}': a clean request is prune-build-cache, prune-old-images, restart-service or update-now — nothing was run" "" "" "$by"
             echo -e "${RED}❌ clean request ${id}: unknown action '${action}' — nothing was run${NC}" >&2; exit 1 ;;
     esac
     wait="${SYNAP_CLEAN_LOCK_WAIT:-120}"; [[ "$wait" =~ ^[0-9]+$ ]] || wait=120
@@ -8896,8 +8910,36 @@ cmd_clean_request() {
         restart-service)
             out="$(docker compose restart "$svc" 2>&1 </dev/null)" || rc=$?
             if [ "$rc" = 0 ]; then out="${svc} was restarted"; else out="docker compose restart ${svc} failed: $(printf '%s' "$out" | tail -1 | cut -c1-300)"; fi ;;
+        update-now)
+            local ch ureq
+            _ue_policy_effective
+            ch="$UEP_CHANNEL"
+            if [ "$UEP_OPERATOR" = invalid ]; then
+                _clean_record "$id" "$action" refused "this server's update policy (${_UE_POLICY_FILE}) is not valid, so no update starts from here" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (invalid ${_UE_POLICY_FILE})${NC}" >&2; exit 1
+            fi
+            if [ "$UEP_PINNED" = true ]; then
+                _clean_record "$id" "$action" refused "this server's operator has pinned its release (${_UE_POLICY_FILE}): no update starts from here" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (pinned)${NC}" >&2; exit 1
+            fi
+            case "$ch" in stable|fast) ;; *)
+                _clean_record "$id" "$action" refused "this server follows the '${ch:0:32}' channel, which is not updated from pod admin" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (channel ${ch})${NC}" >&2; exit 1 ;;
+            esac
+            if [ -e state/requests/update.json ]; then
+                _clean_record "$id" "$action" refused "an update is already waiting to start" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (an update request waits)${NC}" >&2; exit 1
+            fi
+            mkdir -p state/requests
+            ureq="$(jq -cn --arg rel "$ch" --arg id "$id" --arg by "pod admin (${by:-unknown})" --arg at "$(_res_now)" \
+                '{schema: 1, release: $rel, requestedBy: $by, requestedAt: $at, id: $id}')"
+            if (umask 077 && printf '%s\n' "$ureq" > state/requests/.update.json.tmp && mv -f state/requests/.update.json.tmp state/requests/update.json); then
+                out="update to the latest ${ch} release requested: it starts now and its outcome shows as the last update"
+            else
+                rc=1; out="could not write the update request (state/requests/update.json)"
+            fi ;;
     esac
-    if [ "$action" != restart-service ]; then
+    if [ "$action" != restart-service ] && [ "$action" != update-now ]; then
         after="$(_clean_avail "$root")"
         if [ -n "$before" ] && [ -n "$after" ]; then freed=$(( after > before ? after - before : 0 )); fi
     fi
