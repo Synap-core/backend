@@ -1410,6 +1410,61 @@ describe("ci-changes: the merge queue", () => {
     expect(blind.reason).toContain("the dependency graph could not be read");
   });
 
+  // THE EXCEPTION (decision D3 of the UI loop, 2026-12-21): a queue entry whose
+  // whole diff is under apps/pod-admin/ runs the PR's selected tier.
+  it("a pod-admin-only queue entry runs the selected tier with every tripwire, no API e2e, and says why", () => {
+    const files = ["apps/pod-admin/app/page.tsx"];
+    const d = queued(null, files, false);
+    expect([d.gate, d.suites, d.scope, d.e2e, d.reuse]).toEqual([
+      true,
+      true,
+      "selected",
+      false,
+      undefined,
+    ]);
+    expect(d.selection.tests).toEqual(expect.arrayContaining(graph.tripwires));
+    expect(d.selection.tests.length).toBeLessThan(allSuiteTests.length);
+    expect(d.reason).toContain("queue entry narrowed");
+    expect(d.reason).toContain("the selected tier");
+    expect(d.reason).toContain("API e2e does not run");
+  });
+
+  it("a pod-admin entry that touches any other path runs the full suite", () => {
+    for (const files of [
+      ["apps/pod-admin/app/page.tsx", "packages/types/src/x.ts"],
+      ["apps/pod-admin/app/page.tsx", "apps/other/x.ts"],
+      ["apps/pod-admin/app/page.tsx", ".github/workflows/ci.yml"],
+      ["apps/pod-admin-extras/x.ts"],
+    ]) {
+      const d = queued(null, files, true);
+      expect(
+        [d.scope, d.reason.includes("queue entry narrowed")],
+        `${files}`
+      ).toEqual(["full", false]);
+      expect(d.selection?.full ?? true).toBe(true);
+    }
+  });
+
+  it("a pod-admin entry whose tier is not a selection keeps the full suite", () => {
+    const d = decide({
+      event: "merge_group",
+      headRef: "",
+      draft: false,
+      files: ["apps/pod-admin/app/page.tsx"],
+      siblingTests: none,
+      tier: (_f: string[], o?: { queue?: boolean }) =>
+        o?.queue ? tier(["pnpm-lock.yaml"], o) : tier(["pnpm-lock.yaml"]),
+      queue: { pr: 471, headSha: "bc328a622", suitesPassed: true, reuse: null },
+    });
+    expect(d.scope).toBe("full");
+    expect(d.reason).not.toContain("queue entry narrowed");
+  });
+
+  it("a docs-only queue entry is unchanged by the pod-admin exception", () => {
+    const d = queued(null, ["docs/guides/x.md"], true);
+    expect([d.suites, d.scope]).toEqual([false, "none"]);
+  });
+
   it("same tree as a FULL-tier all-green PR run: nothing re-runs", () => {
     // The PR's run judged every test file on this very tree: re-running them
     // re-asks the question it answered.
@@ -1687,7 +1742,7 @@ describe("ci-changes: the merge queue", () => {
   it("main moved and the PR's own suites did not both pass: the Release gate, the FULL suite and API e2e, on the combined tree", () => {
     const d = queued(
       { runId: 1, testedCommit: "c", testedTree: T, queueTree: U },
-      ["apps/pod-admin/app/x.tsx"]
+      ["packages/api/src/routers/x.ts"]
     );
     expect(d.reuse).not.toBe(true);
     expect([d.gate, d.suites, d.scope, d.e2e]).toEqual([

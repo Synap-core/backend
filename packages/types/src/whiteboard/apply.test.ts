@@ -120,6 +120,24 @@ describe("planBoardApply: patch (against the board as it is NOW)", () => {
     });
   });
 
+  it("merges a meta touch into the live meta and keeps the person's keys", () => {
+    const current = board(
+      shape("shape:conv-c1", {
+        x: 40,
+        meta: { channelId: "c1", lastActiveAt: "old", mine: "kept" },
+      })
+    );
+    const plan = planBoardApply(current, {
+      patch: [{ shapeId: "shape:conv-c1", meta: { lastActiveAt: "new" } }],
+    });
+    expect(plan.put).toHaveLength(1);
+    expect(plan.put[0]).toMatchObject({
+      x: 40,
+      props: { w: 100, h: 50, text: "hi", count: 1 },
+      meta: { channelId: "c1", lastActiveAt: "new", mine: "kept" },
+    });
+  });
+
   it("refuses a shape the board does not hold, writing nothing", () => {
     expect(() =>
       planBoardApply(board(shape("shape:a")), {

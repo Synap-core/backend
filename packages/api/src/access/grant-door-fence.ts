@@ -54,6 +54,7 @@ import {
   parsePlace,
 } from "@synap-core/types/grants";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { HEALTH_READ_PERMISSION } from "../services/access-requests/decider.js";
 import { UNCLASSIFIED_WRITE_ROUTES } from "./grant-door-write-baseline.js";
 
 /** How a fenced read door is bounded by a grant. */
@@ -128,17 +129,54 @@ export const NARROWED = (
 });
 /**
  * The capability verbs a key the fence bounds may still ask for BY NAME at
- * `POST /capabilities/execute`, outside the intent form (F2, permission wave
- * 19 Dec 2026: "Synap AI agents ask for permission instead of saying I
- * can't"): `market.search` (a read of the catalog) and `market.install`
- * (an install through a limited key ALWAYS files a `capability.install`
- * proposal: an agent's past the approval rows, a person's or an app's by
- * the capability gate's LIMITED_KEY_INSTALL floor, `runMarketInstall`). The permission IS the verb id: the AI preset holds
- * both (`AI_GATE_VERBS`), and the route checks it through the write gate's
- * grant rung (`grantWriteDenial`), which files the key's access request when
- * it is missing. Every other verb stays intent-only for such a key.
+ * `POST /capabilities/execute`, outside the intent form, each with the ONE
+ * named permission that admits it. A short named list, never a wildcard:
+ * every verb not listed here stays intent-only for such a key.
+ *
+ *  - `market.search` (a read of the catalog) and `market.install` (an
+ *    install through a limited key ALWAYS files a `capability.install`
+ *    proposal: an agent's past the approval rows, a person's or an app's by
+ *    the capability gate's LIMITED_KEY_INSTALL floor, `runMarketInstall`):
+ *    F2, permission wave 19 Dec 2026 ("Synap AI agents ask for permission
+ *    instead of saying I can't"). The permission IS the verb id: the AI
+ *    preset holds both (`AI_GATE_VERBS`), and the route checks it through the
+ *    write gate's grant rung (`grantWriteDenial`), which files the key's
+ *    access request when it is missing.
+ *  - `pod_health.read_section` (founder decision, 22 Dec 2026: "agents with
+ *    health.read"): no intent fits a pod-internal health read
+ *    (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire), so a
+ *    playbook's agent names it. Admitted on `health.read`, read exactly as
+ *    the verb's own read does (`holdsHealthRead`: a pattern naming `health`,
+ *    never a bare `*`); the read keeps its pod-admin floor. Without it the
+ *    route refuses with `GRANT_PERMISSION_MISSING` naming `health.read` and
+ *    files the key's access request.
  */
-export const FENCED_RAW_VERBS: readonly string[] = AI_MARKET_VERBS;
+export const FENCED_RAW_VERB_PERMISSIONS: Readonly<Record<string, string>> =
+  Object.freeze({
+    ...Object.fromEntries(AI_MARKET_VERBS.map((verb) => [verb, verb])),
+    "pod_health.read_section": HEALTH_READ_PERMISSION,
+  });
+
+/** The verbs of {@link FENCED_RAW_VERB_PERMISSIONS}. */
+export const FENCED_RAW_VERBS: readonly string[] = Object.keys(
+  FENCED_RAW_VERB_PERMISSIONS
+);
+
+/** The permission that admits a fenced key's raw verb, or null: not one. */
+export function fencedRawVerbPermission(verbId: string): string | null {
+  return Object.hasOwn(FENCED_RAW_VERB_PERMISSIONS, verbId)
+    ? FENCED_RAW_VERB_PERMISSIONS[verbId]!
+    : null;
+}
+
+/**
+ * The named permissions that open `POST /capabilities/execute` to a key
+ * holding no `capability … run`: those of {@link FENCED_RAW_VERB_PERMISSIONS}.
+ * The route then checks the ONE the named verb needs.
+ */
+const FENCED_RAW_VERB_HOLDS: readonly string[] = [
+  ...new Set(Object.values(FENCED_RAW_VERB_PERMISSIONS)),
+];
 
 export const REFUSED = (reason: string): FencedReadDoor => ({
   bound: "refused",
@@ -187,6 +225,52 @@ export const DISCOVER = NARROWED("entity", ["entity", "relation_def"], "read", {
  * use; a bare id of any other kind answers as an absent id.
  */
 export const DIAGNOSE = NARROWED("entity", []);
+
+/**
+ * What a frame read of a cell, page, board or draft reads, pod-wide: the ten
+ * subjects the door's procedures are not narrowed to a grant row by row for.
+ * A key that reads every one unbounded is the whole-floor caller (the desktop,
+ * pod admin, a pod-wide key); any other fenced key is a ROOM caller only
+ * ({@link frameReadsWhole}).
+ */
+export const FRAME_READ_FULL = [
+  "entity",
+  "document",
+  "view",
+  "session",
+  "proposal",
+  "channel",
+  "playbook",
+  "project",
+  "track",
+  "widget",
+] as const;
+
+/**
+ * THE FRAME READ DOOR (Hub `POST /frame/read`, tRPC `surfaces.frameRead`): a
+ * `NARROWED` door like {@link DIAGNOSE}. Admitted on `channel.read` (an app's
+ * room: pinned or not) or when the key reads all ten of {@link FRAME_READ_FULL}
+ * unbounded; the SERVICE then refuses a key that does not read the whole floor
+ * every surface but `room` before any load, and bounds each room op by the
+ * grant (`frame-room-grant.ts`). The fence sees method, path and grant only,
+ * never the body, so it cannot decide by surface.
+ */
+export const FRAME_READ = NARROWED("channel", [...FRAME_READ_FULL], "read", {
+  orReadsFull: true,
+});
+
+/**
+ * Does this caller read the whole frame floor (every surface)? A person's own
+ * session or an unfenced key, or a key that reads all ten of
+ * {@link FRAME_READ_FULL} pod-wide, unpinned. Every other key is bounded by
+ * its grant and reads a room only.
+ */
+export function frameReadsWhole(grant: KeyGrant | null | undefined): boolean {
+  return (
+    !isFencedGrant(grant) ||
+    grantBoundsDoor(READS(...FRAME_READ_FULL), grant as KeyGrant)
+  );
+}
 
 /**
  * THE HOMES READS (`services/lifecycle/homes.ts`): Hub `GET /lifecycle/home`
@@ -1856,21 +1940,14 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // Those procedures are not all narrowed to a grant row by row, so a key
   // passes only when it reads every one of them unbounded; a pinned key is
   // refused (the desktop and pod admin read as the person).
-  [
-    /^\/frame\/read\/?$/,
-    READS(
-      "entity",
-      "document",
-      "view",
-      "session",
-      "proposal",
-      "channel",
-      "playbook",
-      "project",
-      "track",
-      "widget"
-    ),
-  ],
+  //
+  // A key that holds `channel.read` (an app's room, pinned to its spaces) is
+  // admitted too: the door cannot see the body, so `frameRead` itself refuses
+  // that key every surface but `room` FIRST, before any load or log
+  // (`frameReadsWhole`, `services/surfaces/frame-room-grant.ts`), and judges
+  // each room op against the key's grant. A key that reads all ten pod-wide
+  // passes as it always did ({@link FRAME_READ}).
+  [/^\/frame\/read\/?$/, FRAME_READ],
   // A read (no `install`) and a governed install (TEMPLATE-LIFECYCLE B). The
   // standing names a space only when the person's floor AND the key's grant
   // reach it (`readTemplateStanding`); a holder it hides is answered as absent
@@ -1933,11 +2010,13 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // marketplace verbs it may ask for by name (F2, 19 Dec 2026): searching
   // the marketplace (a read of the public catalog) and installing from it
   // (an install through a limited key is ALWAYS a proposal, the capability
-  // gate's LIMITED_KEY_INSTALL floor and `runMarketInstall`). The route
-  // checks that named permission again (`fencedRawVerb`).
+  // gate's LIMITED_KEY_INSTALL floor and `runMarketInstall`), and reading a
+  // pod health section on `health.read` (`pod_health.read_section`, 22 Dec
+  // 2026). The route checks the ONE permission the named verb needs again
+  // (`fencedRawVerb`, `admitFencedRawVerb`).
   [
     /^\/capabilities\/execute\/?$/,
-    NARROWED("capability", [], "run", { orHolds: FENCED_RAW_VERBS }),
+    NARROWED("capability", [], "run", { orHolds: FENCED_RAW_VERB_HOLDS }),
   ],
   // Measure one person's LinkedIn reach (`readLinkedinReach`, services/
   // channels/linkedin-reach-read.ts, finding 491ba787). It writes, but only
@@ -1974,6 +2053,27 @@ export const GRANT_SAFE_TRPC_QUERIES: ReadonlySet<string> = new Set([
 
 export const GRANT_DOOR_UNSUPPORTED =
   "This door does not support scoped keys yet: its reads are not bounded by a grant, so no permission opens it to this key (there is nothing to ask for). Use a door that does, for example the ask, orient or find tools.";
+
+/** The code of a fence refusal no permission opens: a true dead end. */
+export const GRANT_DOOR_UNSUPPORTED_CODE = "GRANT_DOOR_UNSUPPORTED" as const;
+/**
+ * The code of a fence refusal that NAMES what would open it (`missing`, in
+ * the grant grammar): a permission to ask for, one approval away, never
+ * "closed to agents" (root causes ed69d327, 22 Dec 2026). Before it, both
+ * answered `GRANT_DOOR_UNSUPPORTED`, and a reader of the code alone (the AI
+ * service with no `request` back) told the person no permission opens it.
+ */
+export const GRANT_PERMISSION_MISSING_CODE =
+  "GRANT_PERMISSION_MISSING" as const;
+
+/** The code a fence refusal answers: does it name a missing permission? */
+export function fenceRefusalCode(
+  missing: readonly string[] | null | undefined
+): typeof GRANT_DOOR_UNSUPPORTED_CODE | typeof GRANT_PERMISSION_MISSING_CODE {
+  return missing && missing.length > 0
+    ? GRANT_PERMISSION_MISSING_CODE
+    : GRANT_DOOR_UNSUPPORTED_CODE;
+}
 
 /**
  * What a READ door asks of a grant that does not hold it, in the grant
@@ -2072,9 +2172,18 @@ export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
   // definition names what they read; no grant narrows them. The tRPC door
   // asserts the same owner authority (`assertKeyMayActAsFlowOwner`).
   /^\/automations\/(?:[^/]+\/)?dry-run\/?$/,
+  // `/automations/convert-starters`: reads every live starter of the pod and
+  // files writes on playbooks and automations beyond any one grant's reach.
+  /^\/automations\/convert-starters\/?$/,
   /^\/webhooks\/[^/]+\/.+$/,
   /^\/calendar\/feed(?:\/rotate)?\/?$/,
   /^\/agents\/sync\/?$/,
+  // `GET /connectors/sources` (Sources U2, 21 Dec 2026): one list over the
+  // person's connections, webhook subscriptions, tool webhooks and feed
+  // source configs, in EVERY space they belong to (`listSources`), with no
+  // grant narrowing; a key pinned to one space would see the others' webhook
+  // and feed rows. Pod admin reads it over tRPC (`connectors.sources`).
+  /^\/connectors\/sources\/?$/,
 ];
 
 /**
@@ -2317,6 +2426,28 @@ export function ownerWideDoorAllowed(
   );
 }
 
+/**
+ * Was this fenced call admitted to the frame read door ONLY by the room arm
+ * (`channel.read`, `FRAME_READ`)? True for a `POST /frame/read` whose grant
+ * does not read the whole floor: before that arm a key like that was refused
+ * at the fence, so it can only have passed through the arm. The Hub REST
+ * handler refuses such a caller every surface but a room; any other caller
+ * (a person, an unfenced key, a key reading all ten pod-wide) is judged as it
+ * always was. Call only after `restDoorAllowed` passed.
+ */
+export function frameRoomAdmission(
+  method: string,
+  path: string,
+  grant: KeyGrant | null | undefined
+): boolean {
+  return (
+    method.toUpperCase() === "POST" &&
+    /^\/frame\/read\/?$/.test(path) &&
+    isFencedGrant(grant) &&
+    !frameReadsWhole(grant)
+  );
+}
+
 /** Hub REST: may a scoped key use `method path` (path relative to /api/hub)? */
 export function restDoorAllowed(
   method: string,
@@ -2491,6 +2622,16 @@ export function restDoorRefusal(
   const missing = readDoorMissing(door, grant);
   if (!missing || missing.length === 0)
     return { error: GRANT_DOOR_UNSUPPORTED };
+  // The frame read door admits a room on `channel.read`; the fence cannot see
+  // which surface was asked, so it must not tell a key that asked for a cell
+  // frame that `channel.read` would open it.
+  if (door === FRAME_READ) {
+    return {
+      error:
+        "This key's grant does not let it read through this door: it reads a room (one conversation) with 'channel.read', or every kind it serves pod-wide. A cell, page or board is read as the person, never by a key pinned to spaces, whatever it holds. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.",
+      missing,
+    };
+  }
   const needs = missing.map((p) => `'${p}'`).join(" and ");
   // A door that asks for an action other than `read` (a run, a create, an
   // install…) says THAT action: "does not let it read this … Nothing was read"

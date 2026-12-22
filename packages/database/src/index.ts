@@ -110,13 +110,17 @@ export * from "./utils/resolve-or-create-agent-proposal-session.js";
 export * from "./utils/agent-proposal-session-memo.js";
 export * from "./utils/insert-pending-proposal.js";
 export * from "./utils/proposal-transition.js";
+export * from "./utils/proposal-moot.js";
 export {
+  entityUpdateAlreadyHeld,
+  NOT_TOUCHED_BY_A_PERSON,
   retireProposalsSatisfiedBy,
   type SatisfyingFact,
 } from "./utils/retire-satisfied-proposals.js";
 export * from "./utils/facet-visibility.js";
 export * from "./utils/home-space-visibility.js";
 export * from "./utils/pod-membership.js";
+export * from "./utils/pod-role.js";
 export * from "./utils/invite-acceptance.js";
 export * from "./utils/user-visible-where.js";
 export * from "./utils/catalog-sync-stamps.js";
@@ -315,6 +319,12 @@ export {
   type AppReadScope,
   type AppType,
 } from "./utils/app-record.js";
+export {
+  MAIL_KIND,
+  MAIL_SOURCE_KINDS,
+  type MailProvenance,
+  type MailSourceKind,
+} from "./utils/mail-record.js";
 
 // Machine-written property defs (read-only in every editor) + their pass
 export {
@@ -386,12 +396,15 @@ export {
   upsertPack,
   removePack,
   withPack,
+  isPackOff,
   LAYER_TWO_FAILED_STEP,
   TEMPLATE_STATE_MIRROR_KEYS,
   type TemplateState,
   type TemplateStatePatch,
   type TemplateApplyStateName,
   type TemplatePackEntry,
+  type TemplatePackOff,
+  type TemplatePackOffUnreadable,
   type TemplateStateColumns,
   type WriteTemplateStateOptions,
 } from "./utils/template-state.js";
@@ -437,7 +450,9 @@ export {
 } from "./utils/seed-refs.js";
 export {
   reconcileWorkspaceFromDefinition,
+  homeTileKey,
   nextWorkspaceCapabilities,
+  sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
   type InstallLayerReport,
@@ -557,6 +572,8 @@ export {
   findObservationCopyOfUser,
   recordObservationCopy,
   observationTrustRank,
+  actingTrustWhere,
+  observationTrustClass,
   OBSERVATION_TRUSTS,
   OBSERVATION_KEY_LEASE_SECONDS,
   type ObservationClaimant,

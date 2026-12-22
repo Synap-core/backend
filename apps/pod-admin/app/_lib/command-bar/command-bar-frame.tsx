@@ -6,12 +6,15 @@
  * is mounted HIDDEN as soon as the bar exists (after sign-in) and kept warm:
  * ⌘K only shows it, it never waits for a boot.
  *
- *   - Its source is the cell's row on the viewer's floor
- *     (`widgetDefinitions.get`), run in the module frame's sandbox with the
- *     bundle's host modules, through the same frame host as every module
- *     cell (`createModuleFrameHost`): reads go through THE frame read door as
- *     the cell's type, stamped with the page's lens (never the cell's), and
- *     writes through the governed doors (`synap:mutate`).
+ *   - Its source is read through THE cell seam (`useCellDefinition`): the
+ *     cell's row on the viewer's floor, or a local pack's cell
+ *     (`local:<slug>:<key>`, `local-pack/`) run on the pack's own host
+ *     modules. It runs in the module frame's sandbox through the same frame
+ *     host as every module cell (`createModuleFrameHost`): reads go through
+ *     THE frame read door as the cell's type (a local cell: as the tab's
+ *     draft), stamped with the page's lens (never the cell's), and writes
+ *     through the governed doors (`synap:mutate`; none for a local cell
+ *     while the tab's writes are off).
  *   - Shown or hidden, it is told so with the page's context and, on a show,
  *     the words the opening was handed (`synap:command-bar`, its `query`) and
  *     pod admin's own pages the viewer may open (its `pages`, frame contract
@@ -20,6 +23,14 @@
  *     closes it too. An object it opens (`synap:navigate`,
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
+ *   - It may ask the pod AI (frame contract 53, `chat.send` with
+ *     `newConversation`): when its installed row declares `chat.send`, its
+ *     turn messages go to the turn relay (`use-frame-turn.ts`), which sends
+ *     each question AS THE PERSON as a NEW conversation in the page's space
+ *     and project (pod-wide on a page with no space) and relays the turn
+ *     back; the pod's `start` event names the room it made, and the cell may
+ *     keep talking there. A cell that breaks the turn contract fails the bar
+ *     (pod admin's own bar opens instead).
  *   - It reports `ready` once the cell says so, and `failed` when the cell
  *     cannot START (no source, no host modules, refused, an error before it
  *     is ready, or no word in time): the host then opens pod admin's own bar
@@ -30,14 +41,17 @@
 
 import {
   buildCellModuleFrameSrcdoc,
+  commandBarDictatedMessage,
   commandBarMessage,
   isCommandBarDismiss,
+  parseCommandBarDictate,
   parseFrameHotkey,
   postToFrame,
   FRAME_NAVIGATE_TYPE,
   FRAME_SURFACE_OPEN_TYPE,
   type CellBridgeTarget,
   type CommandBarContext,
+  type CommandBarDictatedReason,
   type CommandBarPage,
 } from "@synap-core/types/cell-bridge";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -48,6 +62,10 @@ import { personThemeFrameCss } from "../../../lib/theme-frame";
 import { moduleCellSource } from "../object/content/markdown-model";
 import { useHostModules } from "../object/content/use-host-modules";
 import {
+  localCellFrameHost,
+  useCellDefinition,
+} from "../object/content/local-pack/local-pack-provider";
+import {
   FRAME_START_TIMEOUT_MS,
   ModuleSandbox,
   createModuleFrameHost,
@@ -56,7 +74,12 @@ import {
 } from "../object/content/module-frame";
 import { useFrameLinkDoor } from "../object/content/frame-link-door";
 import { useFrameModuleDoor } from "../object/content/frame-module-door";
+import {
+  newConversationTargetFor,
+  useFrameTurn,
+} from "../object/content/use-frame-turn";
 import { frameT } from "../object/content/frame-copy";
+import { useDictation } from "./input-extras";
 
 /**
  * Where the bar sits, open: the overlay over the page and the box the cell
@@ -93,6 +116,19 @@ export function closesCommandBar(
   return type === FRAME_NAVIGATE_TYPE || type === FRAME_SURFACE_OPEN_TYPE;
 }
 
+/** The short code the cell is told when dictation fails (it draws its own words). */
+export function dictationReason(
+  problem: { key: string } | null
+): CommandBarDictatedReason {
+  if (problem?.key === "voice.denied") return "denied";
+  if (
+    problem?.key === "voice.noMicrophone" ||
+    problem?.key === "voice.refused.notConfigured"
+  )
+    return "unavailable";
+  return "failed";
+}
+
 export function CommandBarFrame({
   cellKey,
   open,
@@ -127,6 +163,8 @@ export function CommandBarFrame({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [status, setStatus] = useState<CommandBarFrameState>("starting");
   const [height, setHeight] = useState(COMMAND_BAR_INITIAL_HEIGHT);
+  const dictated = useRef<string | null>(null);
+  const dictating = useRef(false);
   const { resolvedTheme } = useTheme();
   const theme: "light" | "dark" = resolvedTheme === "dark" ? "dark" : "light";
   const themeRef = useRef(theme);
@@ -139,13 +177,52 @@ export function CommandBarFrame({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  const query = trpc.widgetDefinitions.get.useQuery(
-    { typeKey: cellKey },
-    { retry: false }
-  );
+  // Dictation (frame contract 52): the cell's sandbox cannot record, so the
+  // host does, through the same hook as the host bar and the pod's one door.
+  // The door is asked once the cell is warm (kept 10 minutes), so a show can
+  // say whether the mic is there. Only the open bar records.
+  const voice = useDictation({
+    onText: (said) => {
+      dictated.current = said;
+    },
+    active: status === "ready",
+  });
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+  const dictationAvailable = voice.shown;
+  const dictationAvailableRef = useRef(dictationAvailable);
+  dictationAvailableRef.current = dictationAvailable;
+  const tell = (
+    state: "idle" | "listening" | "transcribing" | "error",
+    extra?: { text?: string; reason?: CommandBarDictatedReason }
+  ) => {
+    const frame = frameRef.current?.contentWindow;
+    if (frame) postToFrame(frame, commandBarDictatedMessage(state, extra));
+  };
+  const tellRef = useRef(tell);
+  tellRef.current = tell;
+
+  // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
+  const query = useCellDefinition(cellKey);
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
-  // The kit layers it reaches (frame contract 26) are read from its code.
-  const modules = useHostModules(source !== null, source?.code ?? "");
+  // The kit layers it reaches (frame contract 26) are read from its code; a
+  // local cell's from the local pack's own set.
+  const modules = useHostModules(
+    source !== null,
+    source?.code ?? "",
+    query.local?.modules ?? null
+  );
+  // A local cell reads as the tab's draft and writes nothing while the
+  // tab's writes are off; by value, so a render never rebuilds the host.
+  const draftId = query.local?.draftId ?? null;
+  const localReadOnly = query.local?.readOnly ?? false;
+  const localHost = useMemo(
+    () =>
+      localCellFrameHost(
+        draftId === null ? null : { draftId, readOnly: localReadOnly }
+      ),
+    [draftId, localReadOnly]
+  );
   const ready = modules.state === "ready" ? modules : null;
   const refusal = useMemo(
     () =>
@@ -185,6 +262,29 @@ export function CommandBarFrame({
   const lensKey = context.workspaceId ?? "";
   const projectKey = context.projectId ?? "";
 
+  // Its questions to the pod AI: a new conversation each, in the page's lens
+  // (`newConversationTargetFor`; none unless its row declares `chat.send`).
+  const turnTarget = useMemo(
+    () =>
+      newConversationTargetFor(query.data, cellKey, {
+        workspaceId: lensKey || null,
+        projectId: projectKey || null,
+      }),
+    [query.data, cellKey, lensKey, projectKey]
+  );
+  const liveTurn = useFrameTurn({
+    target: turnTarget,
+    frame: () => frameRef.current?.contentWindow ?? null,
+    active: live,
+    run: 0,
+  });
+  const turnGateRef = useRef(liveTurn.gate);
+  turnGateRef.current = liveTurn.gate;
+  const turnEnded = liveTurn.end !== null;
+  useEffect(() => {
+    if (turnEnded) setStatus("failed");
+  }, [turnEnded]);
+
   useEffect(() => {
     if (unusable) setStatus("failed");
   }, [unusable]);
@@ -205,6 +305,8 @@ export function CommandBarFrame({
       // The bar may search pod-wide ("Elsewhere in your pod", frame contract
       // 39): only this host honours the frame's ask; the pod checks the cell.
       podLens: true,
+      ...(localHost.readSurface ? { readSurface: localHost.readSurface } : {}),
+      ...(localHost.readOnly ? { readOnly: true } : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       // Only a failed START falls back: once ready, an error the cell
@@ -227,15 +329,41 @@ export function CommandBarFrame({
         ),
     });
     const onMessage = (event: MessageEvent) => {
-      void host(event);
       const frame = (frameRef.current?.contentWindow ??
         null) as CellBridgeTarget | null;
+      // A turn message from THIS frame's window (opaque origin) goes to its
+      // turn relay; every other message to the bridge.
+      const turnGate = turnGateRef.current;
+      const fromFrame =
+        !!frame && event.source === frame && event.origin === "null";
+      if (turnGate && fromFrame && turnGate.receive(event.data)) return;
+      void host(event);
       if (openRef.current && closesCommandBar(event, frame))
         onCloseRef.current();
+      // Its dictate request: this frame's window only, and only while the
+      // bar is open (a hidden bar never records).
+      if (frame && event.source === frame && event.origin === "null") {
+        const ask = parseCommandBarDictate(event.data);
+        if (!ask || !openRef.current) return;
+        if (ask.action === "start") {
+          if (!dictationAvailableRef.current) {
+            tellRef.current("error", { reason: "unavailable" });
+            return;
+          }
+          dictating.current = true;
+          dictated.current = null;
+          voiceRef.current.start();
+        } else if (ask.action === "stop") voiceRef.current.stop();
+        else {
+          dictating.current = false;
+          voiceRef.current.cancel();
+          tellRef.current("idle");
+        }
+      }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [live, client, cellKey, lensKey, projectKey]);
+  }, [live, client, cellKey, lensKey, projectKey, localHost]);
 
   // A cell that never says it is ready failed: the host's own bar opens.
   useEffect(() => {
@@ -252,6 +380,33 @@ export function CommandBarFrame({
   const linkDoor = useFrameLinkDoor(frameRef, live, 0);
   useFrameModuleDoor(frameRef, live, 0);
 
+  // The dictation's phases, told to the cell as they happen; at the end the
+  // words (idle + text) or a reason code (error). A recording nobody asked
+  // for is never reported.
+  const { phase: voicePhase, problem: voiceProblem } = voice;
+  useEffect(() => {
+    if (!dictating.current) return;
+    if (voicePhase === "listening") tellRef.current("listening");
+    else if (voicePhase === "writing") tellRef.current("transcribing");
+    else if (voicePhase === "idle") {
+      dictating.current = false;
+      const text = dictated.current;
+      dictated.current = null;
+      if (text) tellRef.current("idle", { text });
+      else if (voiceProblem)
+        tellRef.current("error", { reason: dictationReason(voiceProblem) });
+      else tellRef.current("idle");
+    }
+  }, [voicePhase, voiceProblem]);
+
+  // Hidden or dismissed: the microphone stops and nothing is sent.
+  useEffect(() => {
+    if (open) return;
+    dictating.current = false;
+    dictated.current = null;
+    voiceRef.current.cancel();
+  }, [open]);
+
   // Shown or hidden: the cell is told, with the page it is on and, on a
   // show, the words it was handed and the host's pages.
   const contextKey = JSON.stringify(context);
@@ -266,7 +421,8 @@ export function CommandBarFrame({
         open,
         JSON.parse(contextKey),
         handedQuery,
-        JSON.parse(pagesKey)
+        JSON.parse(pagesKey),
+        dictationAvailableRef.current ? "available" : "unavailable"
       )
     );
     if (open) frameRef.current?.focus({ preventScroll: true });

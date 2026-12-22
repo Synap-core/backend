@@ -200,14 +200,17 @@ describe("the status door", () => {
     expect(ok).toEqual([{ id: pending }]);
   });
 
-  it("the table covers every status, and withdrawn / expired are final", () => {
+  it("the table covers every status, and withdrawn is final, expired only reopens", () => {
     const statuses = Object.values(ProposalStatus);
     expect(Object.keys(PROPOSAL_TRANSITIONS).sort()).toEqual(
       [...statuses].sort()
     );
     for (const to of statuses) {
       expect(canTransitionProposal(ProposalStatus.WITHDRAWN, to)).toBe(false);
-      expect(canTransitionProposal(ProposalStatus.EXPIRED, to)).toBe(false);
+      // Only a reconciler's close reopens (the door's own row guard).
+      expect(canTransitionProposal(ProposalStatus.EXPIRED, to)).toBe(
+        to === ProposalStatus.PENDING
+      );
     }
     expect(
       canTransitionProposal(ProposalStatus.APPROVED, ProposalStatus.REJECTED)

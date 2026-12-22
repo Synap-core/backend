@@ -34,6 +34,7 @@ import type {
   RunResult,
 } from "../intake/record-session-run-manifest.js";
 import type { ImportStageKey } from "./import-playbook.js";
+import type { markRunReplaced } from "./run-replaced.js";
 import type {
   ImportCorpusJobMeta,
   ImportCorpusPayload,
@@ -90,6 +91,8 @@ export interface ImportCorpusJobDeps {
   keyActive?: (apiKeyId: string) => Promise<boolean>;
   /** The run session a proposal was filed in (test seam). */
   proposalSession?: (proposalId: string) => Promise<string | null>;
+  /** Records where a run's work went (`metadata.run.replacedBy`). */
+  markReplaced?: typeof markRunReplaced;
   /** Close the run session through the one close door (test seam). */
   closeRun?: (
     sessionId: string,
@@ -447,6 +450,15 @@ export async function runImportCorpusJob(
       res.proposalId
     );
     if (owner && owner !== runSessionId) {
+      // Where the work is, for the run's next move (finding 9ac8772b).
+      const markReplaced =
+        deps.markReplaced ??
+        (await import("./run-replaced.js")).markRunReplaced;
+      await markReplaced({
+        sessionId: runSessionId,
+        userId: p.userId,
+        replacedBy: { sessionId: owner, reason: "deduplicated" },
+      });
       await closeRun(
         runSessionId,
         p.userId,

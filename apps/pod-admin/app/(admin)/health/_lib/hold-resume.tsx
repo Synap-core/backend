@@ -32,6 +32,7 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { HEALTH_CATALOGS } from "./copy";
+import { personError } from "../../../_lib/person-error";
 
 export type HoldResumeChoice = "on" | "off";
 /** Why the switch is where it is: the door's code, worded by this catalog. */
@@ -150,7 +151,7 @@ export function HoldResumeCard() {
         return;
       addToast({
         title: t("holdResume.notChanged"),
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },

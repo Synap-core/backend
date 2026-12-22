@@ -24,7 +24,6 @@ export const en = {
   "passkeys.link": "Approve from another device",
   "passkeys.devicesFailed":
     "Couldn’t check which devices protect your account.",
-  "passkeys.retry": "Try again",
   "passkeys.title": "Your passkeys",
   "passkeys.hint":
     "Sign in and confirm it’s you with this device’s lock, no password",
@@ -90,7 +89,6 @@ export const fr: Catalog<typeof en> = {
   "passkeys.link": "Approuver depuis un autre appareil",
   "passkeys.devicesFailed":
     "Impossible de vérifier quels appareils protègent votre compte.",
-  "passkeys.retry": "Réessayer",
   "passkeys.title": "Vos clés d’accès",
   "passkeys.hint":
     "Connectez-vous et confirmez que c’est vous avec le verrouillage de cet appareil, sans mot de passe",

@@ -5847,6 +5847,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq"
 
 ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;
+-- 0561: lineage to a BUILT-IN role (a `GRANT_PRESETS` id); at most one of
+-- role_id / preset_id.
+ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "preset_id" text;
+DO $$ BEGIN
+  ALTER TABLE "grants" ADD CONSTRAINT "grants_one_lineage_check"
+    CHECK ("role_id" IS NULL OR "preset_id" IS NULL);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- apps (0309) — a developer's application identity (App Connect v1). `public_id`
 -- is the app id AND the `client_id` its grant carries; `approved_requests` is
@@ -7419,6 +7427,10 @@ CREATE TABLE IF NOT EXISTS "session_agent_clock" (
   "work_at"    timestamptz
 );
 
+-- NOTE: the baseline keeps the 0556 shape on purpose. 0556 runs on fresh pods
+-- after the baseline and its ON CONFLICT (subject_type, subject_id) needs that
+-- two-column key; a four-column key here (0558's) would break it. 0558 then
+-- reshapes the table.
 -- 0556: when each subject last entered its status, a pointer to its newest
 -- transition event, written by a trigger on `events` (0556 creates the
 -- functions and the triggers, and backfills). Mirrors

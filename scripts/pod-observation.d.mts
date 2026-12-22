@@ -127,3 +127,18 @@ export function postObservation(
 
 /** Is this refusal about the key (a grant without event.create, HTTP 401/403), not the observation? */
 export function isKeyRefusal(error: string | null | undefined): boolean;
+
+/** The `ci.finished` for a red Early tripwires verdict of a draft, or null (not red, no `Pod session:` line, only timeouts). */
+export function earlyObservation(
+  payload: unknown,
+  input: {
+    verdict?: string;
+    files?: Array<{
+      file: string;
+      kind?: string;
+      reason?: string;
+      hint?: string;
+    }>;
+  } | null,
+  options?: { runUrl?: string }
+): PodObservation | null;

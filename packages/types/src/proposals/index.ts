@@ -1053,6 +1053,12 @@ export interface CompositeCreateEntityOp {
    */
   content?: string;
   /**
+   * Make `content` the entity's body document whatever its length (the
+   * long-form heuristic is skipped). Set by the import for a file's note, so a
+   * short note is not left as a `content` property pod admin cannot show whole.
+   */
+  bodyAsDocument?: boolean;
+  /**
    * Link to an EXISTING entity instead of creating one. When set, the writer
    * registers this op's ref → existingEntityId (so relations can target it) and
    * skips creation. Lets a graph mix new and pre-existing entities (capture's

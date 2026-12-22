@@ -362,6 +362,72 @@ describe("writeTemplateState", () => {
     }
   });
 
+  describe("(10) a switched-off extension stays off through every other write", () => {
+    const OFF = {
+      at: "2026-12-22T10:00:00.000Z",
+      by: USER,
+      hidden: { kinds: ["grant"], views: ["v1"] },
+      paused: { playbooks: ["p1"], automations: [] },
+      removed: { homeBlocks: [], sidebarItems: [], actionButtons: [] },
+    };
+    const seedOff = () => {
+      const slug = `off-${n + 1}`;
+      return seed(
+        {
+          template: {
+            slug,
+            version: "h-1",
+            state: "active",
+            at: "t",
+            packs: [
+              { slug: "grants", version: "h-g", installedAt: "t0", off: OFF },
+            ],
+          },
+        },
+        slug
+      );
+    };
+    const repo = () =>
+      new WorkspaceRepository(
+        h.db,
+        new EventRepository({
+          unsafe: (t: string, p?: unknown[]) => q(t, p),
+        } as never)
+      );
+    it.each<[string, (id: string) => Promise<unknown>]>([
+      [
+        "a template version stamp",
+        (id) => writeTemplateState(h.db, id, { version: "h-2" }),
+      ],
+      [
+        "another extension recorded",
+        (id) => upsertPack(h.db, id, { slug: "other", version: "h-o" }),
+      ],
+      [
+        "its own version recorded",
+        (id) => upsertPack(h.db, id, { slug: "grants", version: "h-g2" }),
+      ],
+      [
+        "an unrelated settings write, then a stamp",
+        async (id) => {
+          await repo().mergeSettings(id, { layout: { a: 1 } } as never, USER);
+          await writeTemplateState(h.db, id, { version: "h-3" });
+        },
+      ],
+    ])("%s", async (_name, write) => {
+      const id = await seedOff();
+      const before = JSON.stringify((await row(id)).settings);
+      await write(id);
+      const stored = (await row(id)).settings;
+      expect(JSON.stringify(stored)).not.toBe(before); // the write landed
+      const packs = (stored.template as { packs: Array<{ slug: string }> })
+        .packs;
+      expect(packs.find((p) => p.slug === "grants")).toMatchObject({
+        off: OFF,
+      });
+    });
+  });
+
   describe("(9) the announce fails after the commit", () => {
     afterEach(() => {
       vi.restoreAllMocks();

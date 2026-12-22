@@ -8,6 +8,7 @@
  */
 
 import { Button } from "@heroui/react";
+import { resolveServiceName } from "@synap-core/types/service-marks";
 import { AlertTriangle, CheckCircle2, Plug } from "lucide-react";
 import { useEffect, useState } from "react";
 import { trpc } from "../../../../lib/trpc";
@@ -38,6 +39,10 @@ export function SourceConfigDrawer({
 }) {
   const t = useT(SOURCE_CATALOGS);
   const utils = trpc.useUtils();
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: false,
+  });
   // The answer belongs to the row it was asked for: opening another source
   // never shows the previous one's result.
   const [outcome, setOutcome] = useState<{
@@ -51,6 +56,7 @@ export function SourceConfigDrawer({
       setOutcome({ id: vars.id, result: testOutcome(res, t) });
       // The probe persisted its verdict on the row: re-read the list.
       void utils.sourceConfigs.list.invalidate();
+      void utils.connectors.sources.invalidate();
     },
     onError: (err, vars) => {
       if (redirectToLoginIfUnauthorized(err)) return;
@@ -64,7 +70,7 @@ export function SourceConfigDrawer({
       isOpen={!!row}
       onClose={onClose}
       title={row?.name ?? t("drawer.fallbackTitle")}
-      subtitle={row ? row.providerType : undefined}
+      subtitle={row ? resolveServiceName(row.providerType) : undefined}
     >
       {row ? (
         <div className="flex flex-col gap-4">
@@ -82,8 +88,19 @@ export function SourceConfigDrawer({
                   />
                 ),
               },
-              { label: t("fact.provider"), value: row.providerType },
-              { label: t("fact.scope"), value: scopeLabel(row, t) },
+              {
+                label: t("fact.provider"),
+                value: resolveServiceName(row.providerType),
+              },
+              {
+                label: t("fact.scope"),
+                value: scopeLabel(
+                  row,
+                  (spaces.data ?? []).find((s) => s.id === row.workspaceId)
+                    ?.name ?? null,
+                  t
+                ),
+              },
               {
                 label: t("fact.lastTest"),
                 value: lastTestLine(row, formatRelative(row.lastTestedAt), t),

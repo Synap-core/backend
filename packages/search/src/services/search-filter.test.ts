@@ -66,6 +66,20 @@ describe("search filter_by: caller strings cannot alter the filter", () => {
     ).toBe(`(userId:=\`${USER}\`)`);
   });
 
+  it("an excluded status or tag is a not-in clause after the floor (a typed `-status:done`)", () => {
+    expect(
+      build({
+        userId: USER,
+        collection: "entities",
+        status: ["open"],
+        excludeStatus: ["done", "archived"],
+        excludeTags: ["old"],
+      })
+    ).toBe(
+      `(userId:=\`${USER}\`) && (status:=(\`open\`)) && (status:!=[\`done\`,\`archived\`]) && (tags:!=[\`old\`])`
+    );
+  });
+
   it("libraryOnly narrows `documents` to Library items, after the floor, and only there", () => {
     expect(
       build({ userId: USER, collection: "documents", libraryOnly: true })
@@ -82,6 +96,8 @@ describe("search filter_by: caller strings cannot alter the filter", () => {
     ["documentTypes", { collection: "documents", documentTypes: [HOSTILE] }],
     ["viewTypes", { collection: "views", viewTypes: [HOSTILE] }],
     ["status", { status: [HOSTILE] }],
+    ["excludeStatus", { excludeStatus: [HOSTILE] }],
+    ["excludeTags", { excludeTags: [HOSTILE] }],
     ["workspaceId", { workspaceId: HOSTILE }],
     ["channelId", { channelId: HOSTILE }],
   ])("a hostile %s is refused, never interpolated", (_field, extra) => {

@@ -23,9 +23,10 @@
  * the verbs the earlier approval covered). Approving again replaces the earlier
  * rows in the same transaction.
  *
- * Nothing READS these rows yet: the resolver's subject rule still matches only
- * an exact action (PR3 makes the capability checks admit them inside runs of
- * that playbook version). Until then they change no verdict.
+ * The resolver reads these rows for the run they name: a capability run in a
+ * session whose playbook run executed that playbook at that version, for the
+ * person who approved it, may use the verb without asking
+ * (`scoreRuleTarget`, `runRuleSubject` in the capability gate). Nowhere else.
  */
 import {
   and,

@@ -140,6 +140,8 @@ case "$*" in
   "compose ps"*) exit 0 ;;
   "compose run --rm backend-migrate"*)
     : > "$F/migrated"
+    # $F/migrate_seq: one level per migrate run (a chain of hops), first line first.
+    if [ -s "$F/migrate_seq" ]; then FAKE_NEW_LEVEL="$(head -1 "$F/migrate_seq")"; tail -n +2 "$F/migrate_seq" > "$F/migrate_seq.t"; mv "$F/migrate_seq.t" "$F/migrate_seq"; fi
     if [ -n "${FAKE_HUP_AT_MIGRATE:-}" ]; then echo "$FAKE_NEW_LEVEL" > "$F/level"; kill -HUP "$PPID"; exit 0; fi
     if [ -n "${FAKE_MIGRATE_FAIL:-}" ]; then echo "$FAKE_NEW_LEVEL" > "$F/level"; echo "migration 0012 threw" >&2; exit 1; fi
     echo "$FAKE_NEW_LEVEL" > "$F/level"; exit 0 ;;
@@ -408,6 +410,7 @@ show()    { echo "      --- tail of output ---"; tail -15 "$S/out" | sed 's/^/  
 # ── 1. happy path: adopted legacy pod → R2 with a deploy bundle ───────────────
 setup happy legacy; publish "$R2" 0012_new.sql bundle
 mkdir -p "$REPO/kratos"   # generate_kratos_config renders only into an existing dir
+echo "SYNAP_LAB_POD=1" >> "$DEPLOY/.env"   # the lab marker is not the release block: an update keeps it
 run_update --release "$R2"; rc=$?
 [ "$rc" = 0 ] && ok "happy: update to $R2 succeeded" || { bad "happy: rc=$rc"; show; }
 [ "$(cur_id)" = "$R2" ] && ok "happy: current-release is $R2" || bad "happy: current-release=$(cur_id)"
@@ -416,6 +419,7 @@ run_update --release "$R2"; rc=$?
 grep -q "^tag sha256:f* synap-adopted/backend:ffffffffffff" "$FAKE/log" && ok "happy: the running image is kept as synap-adopted/backend" || bad "happy: adopted image not tagged"
 [ "$(envpin SYNAP_IMAGE_BACKEND)" = "ghcr.io/synap-core/backend@sha256:$NEW_DIGEST" ] && [ "$(envpin BACKEND_VERSION)" = "$R2" ] \
   && ok "happy: .env pins the release's backend digest + id" || bad "happy: .env pins: $(grep -E 'SYNAP_IMAGE_BACKEND|BACKEND_VERSION' "$DEPLOY/.env")"
+[ "$(grep -c '^SYNAP_LAB_POD=1$' "$DEPLOY/.env")" = 1 ] && ok "happy: an update keeps SYNAP_LAB_POD=1" || bad "happy: SYNAP_LAB_POD dropped by update"
 [ "$(grep -c '^BACKEND_VERSION=' "$DEPLOY/.env")" = 1 ] && ok "happy: one BACKEND_VERSION line (legacy line replaced)" || bad "happy: duplicate BACKEND_VERSION"
 grep -q "release-marker $R2" "$DEPLOY/docker-compose.yml" && [ -f "$DEPLOY/added-by-$R2.txt" ] && ok "happy: the release's deploy bundle was installed" || bad "happy: bundle not installed"
 grep -q "caddy-marker $R2" "$DEPLOY/Caddyfile" && [ "$(cat "$FAKE/caddy_loaded")" = "$(shasum -a 256 "$DEPLOY/Caddyfile" | cut -d' ' -f1)" ] \
@@ -751,9 +755,94 @@ run_update --release "$R2"; rc=$?
 # The refusal names the release to take first (minFromRelease, derived by make-manifest).
 setup minfromrel r1; publish "$R2" 0012_new.sql; minfrom 0012_new.sql
 jq '.minFromRelease = "v9.1.0"' "$TMP/rel/$R2/release.json" > "$TMP/x" && mv "$TMP/x" "$TMP/rel/$R2/release.json"
-run_update --release "$R2"; rc=$?
+SYNAP_UPDATE_NO_HOP=1 run_update --release "$R2"; rc=$?
 [ "$rc" != 0 ] && [ "$(last reason)" = "below minFrom 0012_new.sql: update to v9.1.0 first" ] && grep -qF "Update to v9.1.0 first (synap update --release v9.1.0), then to $R2" "$S/out" \
   && ok "minfromrel: the refusal names the release to update to first" || { bad "minfromrel: rc=$rc reason=$(last reason)"; show; }
+# ── minFromRelease hop: the engine takes the first release itself ─────────────
+# The target (a bundle: its own engine decides) is below minFrom and names
+# minFromRelease: the hop runs through the normal --release entry as a child
+# (full update of its own), then the original command re-runs for the target.
+mfrel() { # <release id> <minFrom> <minFromRelease> — sets them on a published manifest
+  jq --arg m "$2" --arg r "$3" '.minFrom = $m | .minFromRelease = $r' "$TMP/rel/$1/release.json" > "$TMP/x" && mv "$TMP/x" "$TMP/rel/$1/release.json"
+}
+events_to() { jq -r --arg t "$1" 'select(.kind == "pod.update" and .to == $t) | .status' "$DEPLOY/state/events.jsonl" 2>/dev/null | tr '\n' ' '; }
+migrates() { grep -c "run --rm backend-migrate" "$FAKE/log"; }
+setup hop r1; publish v1.2.10 0012_new.sql bundle; publish "$R2" 0012_new.sql bundle; mfrel "$R2" 0012_new.sql v1.2.10
+run_update --release "$R2"; rc=$?
+hopev() { [ "$(jq -r --arg f "$R1" --arg t "$R2" 'select(.kind == "pod.update.hop" and .via == "v1.2.10" and .from == $f and .to == $t) | .status' "$DEPLOY/state/events.jsonl" 2>/dev/null)" = hopping ]; }
+hopwhy=""
+[ "$rc" = 0 ] || hopwhy="$hopwhy rc"
+[ "$(cur_id)" = "$R2" ] || hopwhy="$hopwhy cur"
+[ "$(last status)" = succeeded ] || hopwhy="$hopwhy status"
+[ "$(events_to v1.2.10)" = "succeeded " ] && [ "$(events_to "$R2")" = "succeeded " ] || hopwhy="$hopwhy events"
+[ "$(migrates)" = 2 ] || hopwhy="$hopwhy migrates"
+grep -qF "Taking v1.2.10 first (this pod is too far behind $R2)" "$S/out" || hopwhy="$hopwhy log"
+[ "$(last hop.from)" = "$R1" ] && [ "$(last 'hop.via|join(",")')" = v1.2.10 ] && [ "$(last hop.to)" = "$R2" ] || hopwhy="$hopwhy record-hop"
+hopev || hopwhy="$hopwhy hop-event"
+grep -q '^SYNAP_EVENT .*"kind":"pod.update.hop"' "$S/out" || hopwhy="$hopwhy stdout-event"
+[ -z "$hopwhy" ] \
+  && ok "hop: below minFrom, the engine updates to minFromRelease first (full update), then to the target — both applied, the hop named in the record and event" || { bad "hop: failed checks:$hopwhy (rc=$rc cur=$(cur_id) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null) hopevent=$(grep pod.update.hop "$DEPLOY/state/events.jsonl"))"; show; }
+# The lock covers the chain: nothing else ran in between, the child never took a lock of its own.
+[ ! -e "$DEPLOY/state/update.lock.d" ] && ! grep -q "another pod operation" "$S/out" \
+  && ok "hop: the child and the re-run ran under the one update lock (no busy refusal, no stale lock)" || { bad "hop: lock"; show; }
+
+# the unattended path (timer / pod-agent request): same chain, the request answered by the final record
+setup hopreq r1; publish v1.2.10 0012_new.sql bundle; publish "$R2" 0012_new.sql bundle; mfrel "$R2" 0012_new.sql v1.2.10
+mkdir -p "$TMP/cosignok"; printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/cosignok/cosign"; chmod +x "$TMP/cosignok/cosign"   # unattended enforces signatures
+for r in v1.2.10 "$R2"; do echo '{"bundle":"fake"}' > "$TMP/rel/$r/release.json.sigstore.json"; done
+mkdir -p "$DEPLOY/state/requests"; printf '{"schema":1,"id":"req-hop-1","release":"%s","requestedBy":"test"}\n' "$R2" > "$DEPLOY/state/requests/update.json"
+PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last request)" = req-hop-1 ] && [ "$(last status)" = succeeded ] && [ "$(last 'hop.via[0]')" = v1.2.10 ] && [ "$(events_to v1.2.10)" = "succeeded " ] \
+  && ok "hop: an unattended request takes the hop too, and the final record answers the request and names the hop" || { bad "hopreq: rc=$rc cur=$(cur_id) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# the hop fails (its canary): rolled back there, the target is never attempted, the outcome says so
+setup hopfail r1; publish v1.2.10 0012_new.sql bundle; publish "$R2" 0012_new.sql bundle; mfrel "$R2" 0012_new.sql v1.2.10
+FAKE_CANARY_BAD=1 run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(cur_id)" = "$R1" ] && [ "$(last status)" = aborted ] && [ "$(last to)" = "$R2" ] && [[ "$(last reason)" == "hop to v1.2.10 did not apply (rolled_back"*"$R2 not attempted" ]] \
+  && [ "$(last hop.failed)" = true ] && [ "$(events_to v1.2.10)" = "rolled_back " ] && [ "$(migrates)" = 1 ] \
+  && ok "hopfail: a hop that rolls back stops the chain — the pod stays on $R1, $R2 is not attempted, the outcome is recorded" || { bad "hopfail: rc=$rc cur=$(cur_id) migrates=$(migrates) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# a hop older than the running release is a downgrade: refused as today, nothing taken
+asrel() { jq --arg id "$1" '.id = $id' "$DEPLOY/state/current-release.json" > "$TMP/x" && mv "$TMP/x" "$DEPLOY/state/current-release.json"; }
+setup hopold r1; asrel v1.3.0; publish v1.2.10 0012_new.sql bundle; publish "$R2" 0012_new.sql bundle; mfrel "$R2" 0012_new.sql v1.2.10
+run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "below minFrom 0012_new.sql: update to v1.2.10 first" ] && [ "$(cur_id)" = v1.3.0 ] \
+  && ! grep -q "Taking v1.2.10 first" "$S/out" && [ "$(migrates)" = 0 ] \
+  && ok "hopold: a minFromRelease older than the running release is refused with today's message (no downgrade hop)" || { bad "hopold: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# SYNAP_UPDATE_NO_HOP=1 (operators): today's abort
+setup hopoff r1; publish v1.2.10 0012_new.sql bundle; publish "$R2" 0012_new.sql bundle; mfrel "$R2" 0012_new.sql v1.2.10
+SYNAP_UPDATE_NO_HOP=1 run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last reason)" = "below minFrom 0012_new.sql: update to v1.2.10 first" ] && ! grep -q "Taking v1.2.10 first" "$S/out" && [ "$(cur_id)" = "$R1" ] \
+  && ok "hopoff: SYNAP_UPDATE_NO_HOP=1 keeps today's abort naming the release" || { bad "hopoff: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# no minFromRelease: today's abort
+setup hopnone r1; publish "$R2" 0012_new.sql bundle; minfrom 0012_new.sql
+run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last reason)" = "below minFrom 0012_new.sql" ] && grep -q "Update to an intermediate release first" "$S/out" && ! grep -q "Taking" "$S/out" \
+  && ok "hopnone: no minFromRelease in the manifest — today's abort" || { bad "hopnone: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# a chain: the hop itself needs a hop (v1.2.11 needs v1.2.10, the target needs v1.2.11) — within the bound
+chain_setup() {
+  setup "$1" r1; publish v1.2.10 0012_new.sql bundle; publish v1.2.11 0013_b.sql bundle; publish "$R2" 0014_c.sql bundle
+  mfrel v1.2.11 0012_new.sql v1.2.10; mfrel "$R2" 0013_b.sql v1.2.11
+  printf '12|0012_new.sql\n13|0013_b.sql\n14|0014_c.sql\n' > "$FAKE/migrate_seq"
+}
+chain_setup hopchain
+run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(events_to v1.2.10)" = "succeeded " ] && [ "$(events_to v1.2.11)" = "succeeded " ] && [ "$(migrates)" = 3 ] \
+  && ok "hopchain: a hop whose own manifest also needs a hop recurses (v1.2.10 → v1.2.11 → $R2), all applied" || { bad "hopchain: rc=$rc cur=$(cur_id) migrates=$(migrates)"; show; }
+# the bound: one hop allowed, the chain needs two — the inner hop is refused, the chain stops, the pod stays
+chain_setup hopbound
+SYNAP_UPDATE_MAX_HOPS=1 run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(cur_id)" = "$R1" ] && [ "$(last status)" = aborted ] && [[ "$(last reason)" == "hop to v1.2.11 did not apply"* ]] && [[ "$(events_to v1.2.11)" == "aborted "* ]] \
+  && grep -q "hop limit of 1 reached" "$DEPLOY/state/events.jsonl" && [ "$(migrates)" = 0 ] \
+  && ok "hopbound: the hop limit stops a chain longer than SYNAP_UPDATE_MAX_HOPS — aborted, nothing changed" || { bad "hopbound: rc=$rc cur=$(cur_id) migrates=$(migrates) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+# a hop that does not reach minFrom cannot loop: the re-run finds the same release asked for again and aborts
+setup hoploop r1; publish v1.2.10 0012_new.sql bundle; publish "$R2" 0014_c.sql bundle; mfrel "$R2" 0013_b.sql v1.2.10
+run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(cur_id)" = v1.2.10 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "below minFrom 0013_b.sql: update to v1.2.10 first" ] && [ "$(migrates)" = 1 ] \
+  && ok "hoploop: a hop that leaves the pod below minFrom is not repeated — the pod stays on what applied (v1.2.10)" || { bad "hoploop: rc=$rc cur=$(cur_id) migrates=$(migrates) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 # The database reached minFrom only through an images-only rollback: the code it
 # runs (R1, migrations up to 0011) is what a failed update would roll back to.
 setup minfromrb r1; publish "$R2" 0013_c.sql; minfrom 0012_new.sql
@@ -1085,6 +1174,7 @@ fi
 setup sourcedisk r1; source_fixture sourcedisk
 started=$SECONDS
 FAKE_BUILD_SLEEP=60 SYNAP_BUILD_TIMEOUT_SEC=25 SYNAP_BUILD_MIN_FREE_MB=2 FAKE_DF_AVAIL_KB=1024 \
+  SYNAP_UPDATE_MIN_FREE_MB=0 SYNAP_UPDATE_MARGIN_MB=0 \
   SYNAP_SKIP_GIT_SYNC=1 run_update --from-source; rc=$?
 [ "$rc" != 0 ] && [ $((SECONDS - started)) -lt 20 ] \
   && grep -q "backend image build was stopped: only 1 MB were left" "$S/out" \

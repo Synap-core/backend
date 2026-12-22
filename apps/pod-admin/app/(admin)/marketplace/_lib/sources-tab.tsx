@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Marketplace › Sources — where the Catalog comes from.
+ * Marketplace › Catalogs — where the Catalog comes from.
  *
  * Synap's catalog is built in (it can be turned off, never removed); anything
  * else is a source a pod admin added, with the trust they chose and the key
@@ -49,7 +49,9 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { useFocusRow } from "../../components/use-focus-row";
+import { useT } from "../../../../lib/i18n/locale-provider";
 import { AddSourcePanel } from "./add-source-panel";
+import { CATALOGS_TAB_CATALOGS } from "./sources-copy";
 import {
   packageCountLabel,
   signingLine,
@@ -63,6 +65,7 @@ import {
 import type { MarketSource } from "./types";
 
 export function SourcesTab() {
+  const t = useT(CATALOGS_TAB_CATALOGS);
   const sources = trpc.marketplace.sources.list.useQuery(undefined, {
     staleTime: 30_000,
     retry: false,
@@ -82,8 +85,8 @@ export function SourcesTab() {
   return (
     <div className="flex flex-col gap-4">
       <SectionCard
-        title="Sources"
-        hint="Where the Catalog comes from"
+        title={t("section.title")}
+        hint={t("section.hint")}
         actions={
           !adding ? (
             <Button
@@ -93,7 +96,7 @@ export function SourcesTab() {
               startContent={<Plus size={14} />}
               onPress={() => setAdding(true)}
             >
-              Add a source
+              {t("add.button")}
             </Button>
           ) : undefined
         }
@@ -103,7 +106,7 @@ export function SourcesTab() {
             <ResourceRowSkeleton count={2} />
           ) : sources.isError ? (
             <ResourceRowError
-              message="Couldn't load the sources."
+              message={t("list.failed")}
               onRetry={() => void sources.refetch()}
             />
           ) : list.length === 0 ? (
@@ -126,7 +129,7 @@ export function SourcesTab() {
           onCancel={() => setAdding(false)}
           onDone={(id) => {
             setAdding(false);
-            addToast({ title: "Source added", color: "success" });
+            addToast({ title: t("add.done"), color: "success" });
             setOpenId(id);
           }}
         />
@@ -344,9 +347,9 @@ function SourceDrawer({
               Review new key
             </Button>
           )}
-          {source.message && (
+          {readableError(source.message) && (
             <p className="leading-relaxed text-foreground/65">
-              {source.message}
+              {readableError(source.message)}
             </p>
           )}
 

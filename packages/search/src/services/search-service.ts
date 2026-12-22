@@ -49,6 +49,13 @@ export interface UnifiedSearchOptions {
   viewTypes?: string[];
   tags?: string[];
   status?: string[];
+  /**
+   * Leave out hits carrying ANY of these statuses / tags (a typed
+   * `-status:done`, `-tag:old`). A filter on the index query, like `status`
+   * and `tags`, so the page is drawn from inside it.
+   */
+  excludeStatus?: string[];
+  excludeTags?: string[];
   prefix?: boolean;
   facetBy?: string[];
   /**
@@ -543,6 +550,8 @@ export class SearchService {
     viewTypes?: string[];
     tags?: string[];
     status?: string[];
+    excludeStatus?: string[];
+    excludeTags?: string[];
     libraryOnly?: boolean;
     updatedSince?: number;
     updatedUntil?: number;
@@ -613,6 +622,16 @@ export class SearchService {
 
     if (options.status?.length) {
       filters.push(`status:=${anyOf(options.status, "status")}`);
+    }
+
+    // `:!=[a,b]`: none of these (Typesense's not-in form, values as literals).
+    const noneOf = (values: string[], field: string) =>
+      `[${values.map((v) => filterLiteral(v, field)).join(",")}]`;
+    if (options.excludeStatus?.length) {
+      filters.push(`status:!=${noneOf(options.excludeStatus, "status")}`);
+    }
+    if (options.excludeTags?.length) {
+      filters.push(`tags:!=${noneOf(options.excludeTags, "tags")}`);
     }
 
     // Numbers only, never a caller string: a non-integer is not a window.

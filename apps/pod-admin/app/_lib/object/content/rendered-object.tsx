@@ -86,7 +86,10 @@ import {
   type ModuleFrameIdentity,
 } from "./module-frame";
 import { useHostModules, type HostModuleSource } from "./use-host-modules";
-import { useCellDefinition } from "./local-pack/local-pack-provider";
+import {
+  localCellFrameHost,
+  useCellDefinition,
+} from "./local-pack/local-pack-provider";
 import { roomCellKey } from "./local-pack/local-pack-model";
 import {
   BASIC_PICK,
@@ -304,6 +307,7 @@ export function ModuleCell({
     local?.modules ?? null,
     local ? undefined : bundleSlug
   );
+  const localHost = localCellFrameHost(local ?? null);
   switch (modules.state) {
     case "loading":
       return (
@@ -354,12 +358,9 @@ export function ModuleCell({
           acts={acts}
           proposed={proposed}
           review={review}
-          readSurface={
-            readSurface ??
-            (local ? { kind: "draft", draftId: local.draftId } : undefined)
-          }
+          readSurface={readSurface ?? localHost.readSurface}
           initialHeight={initialHeight}
-          readOnly={local?.readOnly ?? false}
+          readOnly={localHost.readOnly}
           {...(!local && bundleSlug ? { bundleSlug } : {})}
           {...(pageInit ? { pageInit } : {})}
         />
@@ -670,7 +671,12 @@ export function subjectFrameAnchor(
   anchor?: FrameAnchor | null
 ): FrameAnchor | null {
   if (anchor !== undefined) return anchor;
-  if (subject.kind === "home") return { kind: subject.of, id: subject.id };
+  if (subject.kind === "home") {
+    // A kind's Home is anchored on no scope: its cell's init names it.
+    return subject.of === "profile"
+      ? null
+      : { kind: subject.of, id: subject.id };
+  }
   if (subject.kind === "engine") {
     if (
       subject.objectKind === "playbook" ||

@@ -17,7 +17,7 @@ export const en = {
   "filter.space": "Space",
   "filter.space.all": "All spaces",
   "filter.space.failed": "Couldn’t read your spaces",
-  "filter.space.retry": "Retry",
+  "filter.space.retry": "Try again",
   "filter.type": "Type",
   "filter.type.all": "All types",
   "list.failed": "Couldn’t read your documents. Nothing was changed.",
@@ -26,7 +26,6 @@ export const en = {
   "list.partial":
     "Couldn’t refresh the list: these are the documents read last time.",
   "list.moreFailed": "Couldn’t read more documents.",
-  "list.retry": "Retry",
   "list.noMatch": "No documents match these filters.",
   "list.clear": "Clear filters",
   "list.empty":
@@ -76,7 +75,6 @@ export const fr: Catalog<typeof en> = {
   "list.partial":
     "Impossible d’actualiser la liste : voici les documents lus la dernière fois.",
   "list.moreFailed": "Impossible de lire plus de documents.",
-  "list.retry": "Réessayer",
   "list.noMatch": "Aucun document ne correspond à ces filtres.",
   "list.clear": "Effacer les filtres",
   "list.empty":

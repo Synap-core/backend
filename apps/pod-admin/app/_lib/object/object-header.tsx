@@ -17,12 +17,12 @@
  */
 
 import Link from "next/link";
+import { ChevronLeft } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
 import type { ProfileIdentityInput } from "@synap-core/types/vocabulary";
 import {
   StatusPill,
-  type StatusKind,
+  type StatusMark,
 } from "../../(admin)/components/status-pill";
 import { kindIcon, kindLabel } from "./kind-icon";
 
@@ -32,36 +32,24 @@ export interface ObjectCrumb {
   href?: string;
 }
 
-/** The crumbs back to where this page sits, the last one the page itself. */
+/**
+ * Phone only: ONE Back link naming the parent (page grammar §5). Desktop draws
+ * no trail of parents (founder, 22 Dec 2026): the lens in the top bar names the
+ * project and space, so a trail above the title only repeated it. The crumbs
+ * stay the callers' one declaration; this draws the nearest door from them.
+ */
 export function Breadcrumbs({ crumbs }: { crumbs: ObjectCrumb[] }) {
+  const parent = [...crumbs].reverse().find((crumb) => crumb.href);
+  if (!parent?.href) return null;
   return (
-    <nav aria-label="Breadcrumb">
-      <ol className="flex flex-wrap items-center gap-1 text-[12px] text-foreground/65">
-        {crumbs.map((crumb, i) => (
-          <li
-            key={`${crumb.label}-${i}`}
-            className="flex min-w-0 items-center gap-1"
-          >
-            {i > 0 && (
-              <span aria-hidden className="text-foreground/40">
-                /
-              </span>
-            )}
-            {crumb.href ? (
-              <Link
-                href={crumb.href}
-                className="truncate rounded-sm hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                {crumb.label}
-              </Link>
-            ) : (
-              <span aria-current="page" className="truncate">
-                {crumb.label}
-              </span>
-            )}
-          </li>
-        ))}
-      </ol>
+    <nav aria-label="Breadcrumb" className="md:hidden">
+      <Link
+        href={parent.href}
+        className="inline-flex max-w-full items-center gap-1 rounded-sm text-[12px] text-foreground/65 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        <ChevronLeft aria-hidden className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">{parent.label}</span>
+      </Link>
     </nav>
   );
 }
@@ -82,7 +70,7 @@ export interface ObjectHeaderProps {
   title: string;
   /** One plain sentence: what this is doing, or what is wrong with it. */
   summary?: ReactNode;
-  status?: { kind: StatusKind; label: string; icon?: LucideIcon } | null;
+  status?: StatusMark | null;
   /** The one thing to do here. */
   primaryAction?: ReactNode;
   /** Everything else, quieter (a pause, a second door). */
@@ -156,13 +144,7 @@ export function ObjectHeader({
               <h1 className="min-w-0 break-words text-balance font-heading text-[22px] font-medium leading-tight tracking-tight text-foreground">
                 {title}
               </h1>
-              {status && (
-                <StatusPill
-                  kind={status.kind}
-                  label={status.label}
-                  icon={status.icon}
-                />
-              )}
+              {status && <StatusPill {...status} />}
               <div className="flex items-center gap-1.5 text-[12.5px] text-foreground/65">
                 {nounLine}
               </div>

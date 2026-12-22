@@ -2,9 +2,9 @@
  * The scope's sidebar as drawn (plan c3968cb8 S2): the shell swaps the
  * pod's nav for it on a space's or a project's page and gives it back
  * everywhere else; each state says what it is (loading, not found, failed
- * with Retry, a part failed, an empty space invites).
+ * with Try again, a part failed, an empty space invites).
  *
- * Views, Building blocks, Data and Engine are the pod sidebar's own sections (its row,
+ * Data, Display and Engine are the pod sidebar's own sections (its row,
  * its arrow, its pages, its words), each door carrying the scope; Chats
  * always show (founder, 9 Dec 2026), and #1755's per-browser hide is
  * forgotten.
@@ -104,7 +104,7 @@ describe("the shell's side nav", () => {
 });
 
 describe("the scope's sidebar, by state", () => {
-  it("ready, a space: back to the pod, the name, Home, Views, Pages, Building blocks, Data, Engine, its chats, Settings", () => {
+  it("ready, a space: back to the pod, the name, Home, Data, Display, Engine, its chats, Settings", () => {
     at.path = `/workspaces/${WS}`;
     at.search = "";
     const html = draw(
@@ -114,10 +114,8 @@ describe("the scope's sidebar, by state", () => {
       en["scope.back"],
       "Sales",
       en["scope.row.home"],
-      shell["nav.section.views"],
-      shell["nav.section.pages"],
-      shell["nav.section.buildingBlocks"],
       shell["nav.section.data"],
+      shell["nav.section.display"],
       shell["nav.section.engine"],
       en["scope.group.chats"],
       "Sales team",
@@ -136,12 +134,12 @@ describe("the scope's sidebar, by state", () => {
     // needed at the foot.
     expect(html).not.toMatch(/aria-label="Hide [^"]*"/);
     expect(html).not.toContain(">Show Chats<");
-    // Data and Engine carry the pod sidebar's arrow, closed here; Views and
-    // Building blocks are plain rows with no pages under them.
+    // Data, Display and Engine carry the pod sidebar's arrow, closed here;
+    // Display opens on its first page, Views.
     expect(html).toContain(
       `href="/views?space=${WS}&amp;scope=workspace%3A${WS}"`
     );
-    for (const section of ["data", "engine"]) {
+    for (const section of ["data", "display", "engine"]) {
       expect(html).toMatch(
         new RegExp(
           `data-scope-section="${section}"[\\s\\S]*?aria-expanded="false"`
@@ -202,14 +200,14 @@ describe("the scope's sidebar, by state", () => {
     ).not.toThrow();
   });
 
-  it("a part that failed says so, with Retry, and the rest still draws", () => {
+  it("a part that failed says so, with Try again, and the rest still draws", () => {
     const html = draw(ready({ scope, chats: null }));
     expect(html).toContain(en["scope.partial"]);
-    expect(html).toContain(`>${en["scope.retry"]}<`);
+    expect(html).toContain(">Try again<");
     expect(html).toContain(`>${shell["nav.section.data"]}<`);
   });
 
-  it("loading, failed and not found keep the way back, and only failed offers Retry", () => {
+  it("loading, failed and not found keep the way back, and only failed offers Try again", () => {
     for (const s of [
       { status: "loading" },
       { status: "failed", retry },
@@ -223,13 +221,11 @@ describe("the scope's sidebar, by state", () => {
     expect(draw({ status: "failed", retry })).toContain(
       en["scope.failed.workspace"]
     );
-    expect(draw({ status: "failed", retry })).toContain(
-      `>${en["scope.retry"]}<`
-    );
+    expect(draw({ status: "failed", retry })).toContain(">Try again<");
     expect(draw({ status: "notFound" })).toContain(
       en["scope.notFound.workspace"]
     );
-    expect(draw({ status: "notFound" })).not.toContain(en["scope.retry"]);
+    expect(draw({ status: "notFound" })).not.toContain(">Try again<");
   });
 
   it("caps a long group, with Show more in place", () => {
@@ -275,8 +271,11 @@ describe("the scope's sidebar, by state", () => {
         `<a [^>]*href="/projects/${PR}/goals"[^>]*>${en["scope.group.goals"]}</a>`
       )
     );
-    // Each goal still opens its own page.
-    expect(html).toContain('href="/open/track/g1"');
+    // Each goal opens inside the project, each space as the project's part
+    // of it (21 Dec 2026).
+    expect(html).toContain(`href="/projects/${PR}/goals/g1"`);
+    expect(html).toContain(`href="/projects/${PR}/spaces/${WS}"`);
+    expect(html).not.toContain('href="/open/track/g1"');
     expect(html).toMatch(
       new RegExp(`<p class="[^"]*">${en["scope.group.spaces"]}</p>`)
     );

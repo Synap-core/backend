@@ -15,7 +15,6 @@
 
 import { Button, Chip } from "@heroui/react";
 import {
-  AlertTriangle,
   Briefcase,
   ExternalLink,
   Handshake,
@@ -30,6 +29,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { navHref } from "../../lib/console-nav";
 import { intentPatch, type IntentModel } from "./_lib/start-model";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
 
 /** The templates' `meta.icon` lucide names; anything else draws a neutral glyph. */
 const START_ICONS: Record<string, LucideIcon> = {
@@ -52,7 +53,7 @@ async function postStart(body: unknown): Promise<string | null> {
     const payload = (await res.json().catch(() => null)) as {
       error?: string;
     } | null;
-    return payload?.error ?? `The pod answered ${res.status}.`;
+    return personError({ message: payload?.error });
   } catch {
     return "Could not reach this pod.";
   }
@@ -97,18 +98,10 @@ export function StartIntentForm({ model }: { model: IntentModel }) {
       </div>
 
       {model.cloudFailed && (
-        <div
-          role="status"
-          className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-[13px] text-warning ring-1 ring-inset ring-warning/30"
-        >
-          <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
-          <span className="flex-1">
-            Couldn&apos;t read your answer from synap.live.
-          </span>
-          <Button size="sm" variant="light" onPress={() => router.refresh()}>
-            Try again
-          </Button>
-        </div>
+        <ResourceRowError
+          message="Couldn't read your answer from synap.live."
+          onRetry={() => router.refresh()}
+        />
       )}
 
       {model.cards.length === 0 ? (

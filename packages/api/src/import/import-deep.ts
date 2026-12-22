@@ -75,16 +75,6 @@ export {
   type ItemHome,
 } from "./item-home.js";
 
-/**
- * Asked of the structuring model for every record (`extracted-records.ts`
- * rules 7 and 8). The code checks the passage is in the note and drops the
- * statuses the passage does not state, whatever the model answers.
- */
-export const EXCERPT_INSTRUCTION = [
-  "For EVERY entity you return, set `excerpt` (or `properties.excerpt` if there is no such field) to the passage of the note it was drawn from, copied VERBATIM, character for character: no summary, no rewording, no ellipsis. Pick the lines that say what the entity is about, up to a few paragraphs.",
-  'Never state what the note does not state: leave a status, a confidence or a verdict empty unless the note itself says it, and never pick "Other" or "Unknown" to fill a list.',
-].join(" ");
-
 /** Minimal shape of the intelligence client's structure() we depend on. */
 export interface StructureCapableClient {
   structure(input: {
@@ -200,6 +190,8 @@ export interface DeepStructureStats {
   sectionCopiesRemoved: number;
   /** Records made with no verified passage of their note (hollow, rule 7). */
   extractedWithoutExcerpt: number;
+  /** Of those: the model quoted a passage, but it did not pass the check. */
+  extractedExcerptRejected: number;
   /** Fields dropped as invented: a status nothing states, "Other" (rule 8). */
   inventedFieldsDropped: number;
   /** `model kind>kept kind` → count: a concept typed person, a link typed website. */
@@ -677,9 +669,10 @@ export async function deepStructureImportItems(
           client.structure({
             text,
             ...(context ? { context } : {}),
-            instructions: [opts.instructions, EXCERPT_INSTRUCTION]
-              .filter(Boolean)
-              .join("\n\n"),
+            // Sent as assembled: already within STRUCTURE_INSTRUCTIONS_BUDGET,
+            // and the IS refuses more (structure.ts max 2000). The excerpt ask
+            // (`EXCERPT_INSTRUCTION`) is assembled in by the caller.
+            instructions: opts.instructions,
             hints: {
               availableProfiles: opts.availableProfiles,
               existingEntityNames: waveHint,
@@ -779,6 +772,7 @@ export async function deepStructureImportItems(
   };
   let sectionCopiesRemoved = 0;
   let extractedWithoutExcerpt = 0;
+  let extractedExcerptRejected = 0;
   let inventedFieldsDropped = 0;
   const kindCorrected: Record<string, number> = {};
   const changedBy: ImportChangedBy = {};
@@ -877,6 +871,9 @@ export async function deepStructureImportItems(
             profileSlug: "note",
             title: items[i].title || "Imported note",
             content: items[i].body, // → versioned document on materialize
+            // A file's note always gets its body document, whatever its
+            // length (a drawn-out record keeps the length rule, below).
+            ...(items[i].body?.trim() ? { bodyAsDocument: true } : {}),
             ...(Object.keys(srcProperties).length > 0
               ? { properties: srcProperties }
               : {}),
@@ -1170,7 +1167,10 @@ export async function deepStructureImportItems(
         op.description = shortDescription;
       }
       // A record with no passage of its note is hollow (rule 7), a link aside.
-      if (!verdict.excerpt && !verdict.urlKey) extractedWithoutExcerpt++;
+      if (!verdict.excerpt && !verdict.urlKey) {
+        extractedWithoutExcerpt++;
+        if (verdict.excerptRejected) extractedExcerptRejected++;
+      }
       operations.push(op);
       byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
     }
@@ -1326,6 +1326,7 @@ export async function deepStructureImportItems(
       extractedDropped,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
+      extractedExcerptRejected,
       inventedFieldsDropped,
       kindCorrected,
       changedBy,

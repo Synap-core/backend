@@ -65,6 +65,8 @@ const NO_VERSION: Record<string, string> = {
     "clears flow_automation_id",
   "api:services/playbooks/run-playbook.ts":
     "advances a rotating input cursor (inputStrategy.cursor), a run-time position, never a new definition",
+  "api:services/extensions/switch.ts":
+    "pauses and resumes an extension's playbooks (status only)",
   "api:services/playbooks/playbook-activators.ts":
     "writes the activators' memory into metadata",
   // Clears the retired `schedule` column, never a definition field (goes

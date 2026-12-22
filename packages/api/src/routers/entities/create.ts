@@ -77,7 +77,10 @@ import {
 } from "../../utils/permission-check.js";
 import { resolveViewTrust } from "../../services/view-trust-service.js";
 import { getAgentFocusProjectId } from "../../services/agent-identity-service.js";
-import { initialCreateStatusFloor } from "../../services/lifecycle/initial-status-floor.js";
+import {
+  agentBornProperties,
+  initialCreateStatusFloor,
+} from "../../services/lifecycle/initial-status-floor.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { assertKeyMayWrite } from "../../utils/assert-key-may-write.js";
@@ -123,6 +126,8 @@ export const createProcs = {
         properties: z.record(z.string(), z.unknown()).optional(),
         documentId: z.string().uuid().optional(),
         content: z.string().optional(),
+        /** `content` becomes the body document whatever its length (imported file notes). */
+        bodyAsDocument: z.boolean().optional(),
         /** When true, entity has no workspace — visible everywhere */
         global: z.boolean().optional().default(false),
         /** Override the target workspace for this entity (defaults to current workspace). */
@@ -1257,6 +1262,16 @@ export const createProcs = {
         }
       }
 
+      // An agent naming no status is never born in a person-only one (a
+      // decision: `proposed`, not the kind's `accepted`; founder D1).
+      if (input.agentUserId || actingAgentUserId || input.source === "agent") {
+        input.properties = await agentBornProperties({
+          profile: earlyResolvedProfile,
+          workspaceId: resolvedEntityWorkspaceId ?? governanceWorkspaceId,
+          properties: input.properties,
+        });
+      }
+
       // Merge profile.defaultValues into caller-supplied properties.
       const profileDefaults =
         (earlyResolvedProfile?.defaultValues as Record<string, unknown>) ?? {};
@@ -1321,6 +1336,9 @@ export const createProcs = {
         explicitProjectId: input.projectId,
         sessionId: ctx.sessionId,
         focusProjectId: declaredFocusProjectId,
+        // An import graph's records file only into the projects their ops name
+        // (server-only ctx flag, set by the import doors).
+        explicitOnly: ctx.projectPlacementExplicitOnly === true,
       });
       const resolvedProjectId = projectPlacement.projectId;
 
@@ -1604,6 +1622,7 @@ export const createProcs = {
           // the entity (an agent's body read as `human` before).
           provenance: writeProvenance,
           text: input.content,
+          ...(input.bodyAsDocument ? { forceDocument: true } : {}),
         });
         contentDocumentId = body.documentId;
         inlineContent = body.inlineContent;

@@ -9,6 +9,10 @@
  */
 
 import {
+  readHostedOn,
+  type HostedOn,
+} from "../../../services/projects/hosted-on.js";
+import {
   db,
   workspaces,
   projects,
@@ -49,6 +53,7 @@ import {
   moveEntitiesDoor,
   renameWorkspaceDoor,
   setStartPageDoor,
+  setExtensionDoor,
   setHealthIgnoreDoor,
   type WorkspaceOpsActor,
 } from "../../../services/workspace-ops-doors.js";
@@ -649,6 +654,9 @@ export const workspaceHandlers = {
           targetDate: p.targetDate,
           // 0347: a sample (demo) project — its records leave every listing.
           sample: p.sample,
+          // The link to the project that lives in another pod (a team pod), or
+          // null: an AI in this pod learns here where the project is worked.
+          hostedOn: readHostedOn(p.metadata),
           homeWorkspaceId: p.workspaceId,
           usedWorkspaceIds: p.usedWorkspaceIds,
           subject: p.subject
@@ -782,6 +790,11 @@ export const workspaceHandlers = {
       homeWorkspaceId: args.homeWorkspaceId,
       // The project's main goal (0423): a goal id, or null to clear.
       mainGoalId: args.mainGoalId,
+      // The link to the project in another pod (`metadata.hostedOn`): null
+      // removes it, omitted leaves it.
+      // Loose on the wire (a lean tool definition); the router's schema is the
+      // strict door and refuses a malformed link.
+      hostedOn: args.hostedOn as HostedOn | null | undefined,
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
     return ok(result);
@@ -909,10 +922,25 @@ export const workspaceHandlers = {
     if (!workspaceId) {
       return ok({ error: "workspaceId is required" });
     }
-    const { name, description } = args;
-    // Cross-field: at least one of the two optional inputs.
-    if (name === undefined && description === undefined) {
-      return ok({ error: "Provide name and/or description" });
+    const { name, description, extension } = args;
+    const renames = name !== undefined || description !== undefined;
+    // Cross-field: a rename, or one extension's switch, never both.
+    if (extension) {
+      if (renames)
+        return ok({
+          error: "Send extension alone, not with name or description",
+        });
+      return ok(
+        await setExtensionDoor(opsActor(ctx), {
+          workspaceId,
+          slug: extension.slug,
+          on: extension.on,
+          reasoning: readReasoning(args),
+        })
+      );
+    }
+    if (!renames) {
+      return ok({ error: "Provide name and/or description, or extension" });
     }
     return ok(
       await renameWorkspaceDoor(opsActor(ctx), {

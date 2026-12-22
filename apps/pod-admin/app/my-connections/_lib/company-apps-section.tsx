@@ -8,7 +8,7 @@
  * connected them; the reader's own connections are the Applications below.
  */
 
-import { Button, Card, CardBody, Chip, Spinner } from "@heroui/react";
+import { Card, CardBody, Chip, Spinner } from "@heroui/react";
 import { SquareCode } from "lucide-react";
 import { permissionLabel } from "@synap-core/types/grants";
 import { trpc } from "../../../lib/trpc";
@@ -16,6 +16,7 @@ import { ExitLink } from "../../../lib/exit-link";
 import { publisherExit } from "../../../lib/open-in";
 import { HostName } from "../../_lib/host-name";
 import { connectedT } from "./copy";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 export function CompanyAppsSection() {
   const t = connectedT();
@@ -37,21 +38,11 @@ export function CompanyAppsSection() {
       </p>
 
       {apps.isError ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-foreground/10 px-4 py-3"
-        >
-          <p className="text-xs text-danger">{t("company.failed")}</p>
-          <Button
-            size="sm"
-            variant="flat"
-            className="mt-2 min-h-10"
-            isLoading={apps.isFetching}
-            onPress={() => void apps.refetch()}
-          >
-            {t("company.retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("company.failed")}
+          retrying={apps.isFetching}
+          onRetry={() => void apps.refetch()}
+        />
       ) : apps.isLoading ? (
         <div className="flex items-center gap-3 px-1 py-3 text-sm text-foreground/65">
           <Spinner size="sm" /> {t("company.loading")}

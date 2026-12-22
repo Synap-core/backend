@@ -27,6 +27,10 @@
  *           and API e2e both passed (the approved option A keeps it);
  *   docs    a docs-only entry (its whole diff from the base): no test reads
  *           a docs-only path (the derived guard in ci-changes.tripwire.test.ts);
+ *   podadmin an entry whose whole diff is under apps/pod-admin/ (decision D3 of
+ *           the UI loop, 2026-12-21): the PR's SELECTED tier (every tripwire
+ *           included), no API e2e, the Release gate in full. A push to main
+ *           never takes the Full suite from it (queue-verdict.mjs).
  *   reuse   the same tree as an all-green PR run of the FULL tier (or no
  *           suite: docs only), which already ran every test file on it.
  * An exception no push-set step needs is stale, and fails.
@@ -54,6 +58,7 @@ import {
   decide,
   isDocsOnly,
   isImageInput,
+  isPodAdminPath,
   queueFull,
   shardMatrix,
   withPlan,
@@ -221,6 +226,8 @@ const SHAPES: (string[] | null)[] = [
   ["packages/types/src/x.ts"],
   ["packages/api/src/routers/x.ts"],
   ["apps/pod-admin/app/x.tsx"],
+  ["apps/pod-admin/app/x.tsx", "packages/types/src/x.ts"],
+  ["apps/pod-admin/app/x.tsx", "docs/guides/queue-fixture.md"],
   ["packages/api/src/routers/x.test.ts"],
   ["scripts/ci/merge-bot.mjs"],
   ["packages/database/migrations/0400_x.sql"],
@@ -393,6 +400,21 @@ describe("the merge queue runs every test step a push to main runs", () => {
         return;
       }
       if (reused) return;
+      if (e.files && e.files.length > 0 && e.files.every(isPodAdminPath)) {
+        // The pod-admin exception, and only it: the selected tier with every
+        // tripwire, no API e2e; the Release gate still runs.
+        expect([e.d.gate, e.d.suites, e.d.scope, e.d.e2e], e.d.reason).toEqual([
+          true,
+          true,
+          "selected",
+          false,
+        ]);
+        expect(e.d.reason).toContain("queue entry narrowed");
+        expect(e.d.selection.tests).toEqual(
+          expect.arrayContaining(everyTest.filter(isTripwire))
+        );
+        return;
+      }
       for (const s of pushSet)
         for (const a of failing(s, e.d))
           expect(

@@ -179,6 +179,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "kind.room.other": "Salons",
   "kind.review.one": "Revue",
   "kind.review.other": "Revues",
+  "kind.code-activity.one": "Activité du code",
+  "kind.code-activity.other": "Activité du code",
   "kind.test_run.one": "Série de tests",
   "kind.test_run.other": "Séries de tests",
   "kind.orchestrator.one": "Orchestrateur",
@@ -570,6 +572,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "status.enabled": "Activé",
   "status.disabled": "Désactivé",
   "status.active": "Actif",
+  "status.works": "Fonctionne",
   "status.paused": "En pause",
   "status.draft": "Brouillon",
   "status.archived": "Archivé",
@@ -927,6 +930,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "{who} n’accepte pas {work}\u00a0: il accepte uniquement {takes}.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} n’accepte pas {work}\u00a0: ce que son programme accepte et ce que son ordinateur accepte n’ont rien en commun.",
+  "vocabulary.accessWiden.needs":
+    "{more, plural, =0 {La clé API «\u00a0{key}\u00a0» a besoin de\u00a0: {needs}} other {La clé API «\u00a0{key}\u00a0» a besoin de\u00a0: {needs} et # de plus}}",
+  "vocabulary.accessWiden.needsFor":
+    "{more, plural, =0 {Pour «\u00a0{work}\u00a0», la clé API «\u00a0{key}\u00a0» a besoin de\u00a0: {needs}} other {Pour «\u00a0{work}\u00a0», la clé API «\u00a0{key}\u00a0» a besoin de\u00a0: {needs} et # de plus}}",
   "vocabulary.orchestratorHandOff.on":
     "{who} confie du travail à vos agents dans cet espace sans vous demander. Retirer un agent ou en remplacer un vous demande toujours.",
   "vocabulary.orchestratorHandOff.off":
@@ -1009,6 +1016,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.actionRunMode.auto": "Agit sans demander",
   "vocabulary.actionRunMode.ask": "Demande d’abord",
   "vocabulary.actionRunMode.never": "Jamais",
+  "vocabulary.matrixMark.mixed": "Mixte",
   "vocabulary.memberRole.owner": "Propriétaire",
   "vocabulary.memberRole.admin": "Admin",
   "vocabulary.memberRole.editor": "Éditeur",
@@ -1144,6 +1152,7 @@ export const vocabularyFrNouns: Readonly<Record<NounSlug, FrenchNounGrammar>> =
     "renderer-bundle": { gender: "m", elides: false },
     room: { gender: "m", elides: false },
     review: { gender: "f", elides: false },
+    "code-activity": { gender: "f", elides: true },
     test_run: { gender: "f", elides: false },
     orchestrator: { gender: "m", elides: true },
     html: { gender: "m", elides: true },

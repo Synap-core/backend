@@ -34,6 +34,7 @@ import {
   describeConversionOp,
   isTemplateApplyUnfinished,
   readTemplateState,
+  type TemplatePackEntry,
   type TemplateState,
   type TemplateApplyStateName,
 } from "@synap/database";
@@ -388,6 +389,26 @@ export interface OverlayTemplateHealth {
    * template, or another overlay on it): its fields stay, nothing to move.
    */
   replacementHere: boolean;
+  /** Present = switched off on this space: never drifted, no update offered. */
+  off?: PackOffWire;
+}
+
+/**
+ * A switched-off extension as a door serves it: when, never the ids and values
+ * it holds for switching back on. `unreadable` = off, but the record is broken.
+ */
+export type PackOffWire = { at: string | null; unreadable?: true };
+
+function packOffWire(off: NonNullable<TemplatePackEntry["off"]>): PackOffWire {
+  return "unreadable" in off ? { at: null, unreadable: true } : { at: off.at };
+}
+
+/** A pack entry as a door serves it (`off` reduced to {@link PackOffWire}). */
+export function packWire(
+  pack: TemplatePackEntry
+): Omit<TemplatePackEntry, "off"> & { off?: PackOffWire } {
+  const { off, ...rest } = pack;
+  return { ...rest, ...(off ? { off: packOffWire(off) } : {}) };
 }
 
 /**
@@ -399,15 +420,19 @@ export interface OverlayTemplateHealth {
  */
 export function readOverlayLedger(
   settings: unknown
-): Array<{ slug: string; version: string | null }> {
+): Array<{ slug: string; version: string | null; off?: PackOffWire }> {
   const state = readTemplateState(settings);
   const identity = state?.slug ?? null;
   const seen = new Set<string>();
-  const out: Array<{ slug: string; version: string | null }> = [];
+  const out: ReturnType<typeof readOverlayLedger> = [];
   for (const p of state?.packs ?? []) {
     if (p.slug === identity || seen.has(p.slug)) continue;
     seen.add(p.slug);
-    out.push({ slug: p.slug, version: p.version });
+    out.push({
+      slug: p.slug,
+      version: p.version,
+      ...(p.off ? { off: packOffWire(p.off) } : {}),
+    });
   }
   return out;
 }
@@ -461,13 +486,15 @@ function failedApplySentence(slug: string | null): string {
  * The template state as a door serves it: the whole state object WITHOUT
  * `error` (the raw cause stays operator data — `templateInstallWire`).
  */
-export function templateStateWire(
-  state: TemplateState | null
-): Omit<TemplateState, "error"> | null {
+export function templateStateWire(state: TemplateState | null):
+  | (Omit<TemplateState, "error" | "packs"> & {
+      packs?: Array<ReturnType<typeof packWire>>;
+    })
+  | null {
   if (!state) return null;
-  const { error: _rawCause, ...wire } = state;
+  const { error: _rawCause, packs, ...wire } = state;
   void _rawCause;
-  return wire;
+  return { ...wire, ...(packs ? { packs: packs.map(packWire) } : {}) };
 }
 
 /** The plain sentence a person reads for an overlay that is not `current`. */
@@ -505,7 +532,7 @@ export function overlayHealthFor(
     ...(identity ? [identity] : []),
     ...ledger.map((o) => o.slug),
   ]);
-  return ledger.map(({ slug, version }) => {
+  return ledger.map(({ slug, version, off }) => {
     // An overlay has no apply record of its own — the space's is the
     // workspace row's, not the pack's.
     const h = templateHealthFor(slug, version, catalog, null);
@@ -519,18 +546,23 @@ export function overlayHealthFor(
       slug,
       installedVersion: h.installedVersion,
       latestVersion: h.latestVersion,
-      drifted: h.drifted,
+      drifted: off ? false : h.drifted,
       lifecycle,
       replacedBy: h.replacedBy,
       retiredReason: h.retiredReason,
-      lifecycleWarning: overlayLifecycleWarning(
-        slug,
-        lifecycle,
-        h.replacedBy,
-        h.retiredReason,
-        replacementHere
-      ),
+      lifecycleWarning: off
+        ? off.unreadable
+          ? `"${slug}" is switched off on this space, but the record of what was hidden cannot be read, so switching it on may not restore everything.`
+          : null
+        : overlayLifecycleWarning(
+            slug,
+            lifecycle,
+            h.replacedBy,
+            h.retiredReason,
+            replacementHere
+          ),
       replacementHere,
+      ...(off ? { off } : {}),
     };
   });
 }

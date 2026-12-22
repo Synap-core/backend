@@ -49,7 +49,7 @@ const SEAT_INSERT =
 const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/access/door.ts": 1,
   "api/src/lib/permissions.ts": 1,
-  "api/src/routers/admin-source-configs.ts": 2,
+  "api/src/routers/admin-source-configs.ts": 1,
   "api/src/routers/agent-users.ts": 2,
   "api/src/routers/ai-provider-credentials.ts": 2,
   "api/src/routers/capture.ts": 1,
@@ -70,12 +70,12 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/routers/proposals.ts": 1,
   "api/src/routers/proposals/review-authority.ts": 1,
   "api/src/routers/relations.ts": 1,
-  "api/src/routers/system.ts": 3,
+  "api/src/routers/system.ts": 2,
   "api/src/routers/typesense.ts": 1,
   "api/src/routers/views.ts": 1,
   "api/src/routers/workspaces.ts": 4,
   "api/src/routers/workspaces/accept-invite-for.ts": 1,
-  "api/src/routers/workspaces/definition-engine.ts": 3,
+  "api/src/routers/workspaces/definition-engine.ts": 2,
   "api/src/routers/workspaces/invites.ts": 10,
   "api/src/routers/workspaces/mcp-servers.ts": 2,
   "api/src/scripts/create-admin-user.ts": 2,
@@ -94,7 +94,6 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/trpc.ts": 1,
   "api/src/utils/resolve-chat-target.ts": 1,
   "api/src/utils/workspace-membership.ts": 1,
-  "api/src/utils/workspace-role.ts": 1,
   "database/src/repositories/project-member-repository.ts": 2,
   "database/src/repositories/workspace-member-repository.ts": 2,
   // The ownership hand-over demotes the old owner's own row (a person: the
@@ -105,6 +104,11 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "database/src/services/workspace-resolution-service.ts": 2,
   "database/src/utils/automation-owner-access.ts": 1,
   "database/src/utils/pod-membership.ts": 2,
+  // THE pod role (R3): the record follows a person's seat in the pod-admin
+  // space (the seat just written), and `podRoleOf` reads that seat, both
+  // keyed on the person's own id. An agent holds no seat, so it is never a
+  // pod admin.
+  "database/src/utils/pod-role.ts": 2,
   "database/src/utils/user-default-workspace.ts": 1,
   "scripts/src/generate-table-code.ts": 1,
 };

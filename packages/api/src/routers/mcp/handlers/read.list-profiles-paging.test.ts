@@ -40,8 +40,11 @@ const PROFILES = Array.from({ length: 100 }, (_, i) => ({
   displayName: `Kind ${i}`,
 }));
 
-async function page(args: Record<string, unknown>) {
-  listProfiles.mockResolvedValue({ profiles: PROFILES });
+async function page(
+  args: Record<string, unknown>,
+  profiles: Array<Record<string, unknown>> = PROFILES
+) {
+  listProfiles.mockResolvedValue({ profiles });
   const res = await readHandlers.synap_list_profiles!({
     toolName: "synap_list_profiles",
     args,
@@ -83,5 +86,32 @@ describe("synap_list_profiles pages", () => {
     const body = await page({ workspaceId: "ws-a", limit: 10, offset: 95 });
     expect(body.profiles).toHaveLength(5);
     expect(body).not.toHaveProperty("nextOffset");
+  });
+
+  it("a space's own kinds lead page 1, by name; every other kind is still listed, once", async () => {
+    // The read returns rows by id: ws-a's two kinds come LAST in it.
+    const rows = [
+      ...PROFILES.map((p, i) => ({
+        ...p,
+        workspaceId: i % 2 ? "ws-b" : null,
+      })),
+      { id: "x1", slug: "zebra", displayName: "Zebra", workspaceId: "ws-a" },
+      { id: "x2", slug: "apple", displayName: "Apple", workspaceId: "ws-a" },
+    ];
+    for (const detail of [{}, { detail: "full" }]) {
+      const slugs: string[] = [];
+      let offset: number | undefined = 0;
+      while (offset !== undefined) {
+        const body = await page(
+          { workspaceId: "ws-a", offset, ...detail },
+          rows
+        );
+        expect(body.total).toBe(rows.length);
+        slugs.push(...body.profiles.map((p: { slug: string }) => p.slug));
+        offset = body.nextOffset;
+      }
+      expect(slugs.slice(0, 2)).toEqual(["apple", "zebra"]);
+      expect([...slugs].sort()).toEqual(rows.map((p) => p.slug).sort());
+    }
   });
 });

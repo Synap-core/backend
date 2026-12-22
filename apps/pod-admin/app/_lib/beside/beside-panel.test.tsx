@@ -22,6 +22,7 @@ import {
   BesidePageContext,
   type BesidePageWindow,
 } from "./beside-frame";
+import { BesideHost } from "./beside-host";
 import { BESIDE_KINDS, besideObject, type BesideKind } from "./beside-model";
 import { en } from "./copy";
 
@@ -143,6 +144,29 @@ describe("a page cell in the panel", () => {
     const html = panel("channel");
     expect(html).toContain(`aria-label="${en["panel.more"]}"`);
     expect(html).toContain("px-4 py-5");
+  });
+
+  it("one ⋯ (the cell's own): no More over it, even where the switch can be undone", () => {
+    const win: BesidePageWindow = {
+      onClose: noop,
+      onFullScreen: noop,
+      register: () => noop,
+    };
+    const html = renderToStaticMarkup(
+      <BesideHost email="a@x" canSwitchOff>
+        <BesidePageContext.Provider value={win}>
+          {BESIDE_FRAME.page!({
+            kind: "channel",
+            id: ID,
+            title: "Founder doors",
+            cell: () => <p>ROOM-CELL</p>,
+          })}
+        </BesidePageContext.Provider>
+      </BesideHost>
+    );
+    expect(html).not.toContain(`aria-label="${en["panel.more"]}"`);
+    expect(html).toContain(`aria-label="${en["panel.fullScreen"]}"`);
+    expect(html).toContain(`aria-label="${en["panel.close"]}"`);
   });
 
   it("BESIDE_FRAME places it with Full screen and Close over it, and tells the cell its place", () => {

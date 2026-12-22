@@ -20,7 +20,6 @@ import {
   db,
   eq,
   and,
-  inArray,
   workspaces,
   workspaceMembers,
   entities,
@@ -33,6 +32,7 @@ import {
   readTemplateState,
   type WorkspaceDefinitionInput,
   workspaceIntentDefinitionSchema,
+  podRoleOf,
   PROPERTY_ROLES,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
@@ -815,21 +815,8 @@ export const definitionEngineProcedures = {
       // also hides the action for members, but this server gate is the source
       // of truth and prevents direct API calls from bypassing that policy.
       if (input.appId === "crm" && !input.workspaceId) {
-        const podAdminWorkspace = await db.query.workspaces.findFirst({
-          where: eq(workspaces.systemSlug, "pod-admin"),
-          columns: { id: true },
-        });
-        const podAdminMembership = podAdminWorkspace
-          ? await db.query.workspaceMembers.findFirst({
-              where: and(
-                eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-                eq(workspaceMembers.userId, ctx.userId),
-                inArray(workspaceMembers.role, ["owner", "admin"])
-              ),
-              columns: { id: true },
-            })
-          : null;
-        if (!podAdminMembership) {
+        // THE reader of the pod role (R3 W2): owner or admin.
+        if (!(await podRoleOf(ctx.userId, db))) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Only a Pod owner can create a CRM workspace.",

@@ -462,7 +462,16 @@
                 "replacedBy": { "type": ["string", "null"] },
                 "retiredReason": { "type": ["string", "null"] },
                 "lifecycleWarning": { "type": ["string", "null"] },
-                "replacementHere": { "type": "boolean" }
+                "replacementHere": { "type": "boolean" },
+                "off": {
+                  "type": "object",
+                  "properties": {
+                    "at": { "type": ["string", "null"] },
+                    "unreadable": { "type": "boolean", "enum": [true] }
+                  },
+                  "required": ["at"],
+                  "description": "present = switched off on this space: never drifted, no update offered."
+                }
               },
               "required": [
                 "slug",
@@ -4696,6 +4705,11 @@
             "type": ["array", "null"],
             "items": { "type": "string" },
             "description": "For role profiles, the primary-kind slugs this facet may attach to."
+          },
+          "relevance": {
+            "type": "string",
+            "enum": ["own", "used", "other"],
+            "description": "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
           }
         },
         "required": ["id", "slug", "displayName"]
@@ -4728,6 +4742,11 @@
             "type": ["array", "null"],
             "items": { "type": "string" },
             "description": "For role profiles, the primary-kind slugs this facet may attach to."
+          },
+          "relevance": {
+            "type": "string",
+            "enum": ["own", "used", "other"],
+            "description": "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
           },
           "createdAt": {
             "anyOf": [
@@ -5745,6 +5764,15 @@
               "w": { "type": "number" },
               "h": { "type": "number" },
               "frameId": { "type": "string" },
+              "frame": {
+                "type": "object",
+                "properties": {
+                  "key": { "type": "string" },
+                  "title": { "type": "string" }
+                },
+                "required": ["key"],
+                "description": "A conversation's frame `shape:conv-<key>`: made when the board has none, reused (and its lastActiveAt moved) when it exists; the shapes go inside it. `frameId` wins when both are given."
+              },
               "layout": {
                 "type": "string",
                 "enum": ["stack", "grid", "flow", "freeform"]
@@ -7280,6 +7308,100 @@
           }
         },
         "required": ["statuses"]
+      },
+      "ConnectorSources": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "connectionIds": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "store": {
+                  "type": "string",
+                  "enum": [
+                    "connection",
+                    "webhook_subscription",
+                    "tool_webhook",
+                    "source_config"
+                  ]
+                },
+                "provider": { "type": "string" },
+                "name": { "type": "string" },
+                "binding": { "type": ["string", "null"] },
+                "workspaceId": { "type": ["string", "null"] },
+                "ownerUserId": { "type": ["string", "null"] },
+                "intakes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": { "type": "string" },
+                      "mode": {
+                        "type": "string",
+                        "enum": ["pull", "push", "feed"]
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "live",
+                          "needs_you",
+                          "paused",
+                          "failing",
+                          "needs_moving"
+                        ]
+                      },
+                      "lastArrivalAt": { "type": ["string", "null"] }
+                    },
+                    "required": ["type", "mode", "state", "lastArrivalAt"]
+                  }
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "live",
+                    "needs_you",
+                    "paused",
+                    "failing",
+                    "needs_moving"
+                  ]
+                },
+                "href": { "type": ["string", "null"] },
+                "keyOnly": { "type": "boolean", "enum": [true] }
+              },
+              "required": [
+                "id",
+                "store",
+                "provider",
+                "name",
+                "binding",
+                "workspaceId",
+                "ownerUserId",
+                "intakes",
+                "state",
+                "href"
+              ]
+            }
+          },
+          "unavailable": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "connection",
+                "webhook_subscription",
+                "tool_webhook",
+                "source_config"
+              ]
+            }
+          }
+        },
+        "required": ["sources", "unavailable"]
       },
       "ConnectorConnectResult": {
         "type": "object",
@@ -9112,6 +9234,11 @@
                   "items": { "type": "string" },
                   "description": "For profileKind='role': the kind slugs this role may attach to (null/absent = any kind)."
                 },
+                "relevance": {
+                  "type": "string",
+                  "enum": ["own", "used", "other"],
+                  "description": "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
+                },
                 "properties": {
                   "type": "array",
                   "items": {
@@ -9260,6 +9387,7 @@
             }
           },
           "linksError": { "type": "string" },
+          "relevanceError": { "type": "string" },
           "commands": {
             "type": "object",
             "additionalProperties": { "type": "string" }
@@ -9267,6 +9395,44 @@
           "hint": { "type": "string" }
         },
         "required": ["profiles", "commands", "hint"]
+      },
+      "RendererBundleLabPreviewResponse": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean", "enum": [true] },
+          "slug": { "type": "string" },
+          "version": { "type": "string" },
+          "source": { "type": "string", "enum": ["lab-preview"] },
+          "contentHash": { "type": "string" },
+          "adminUrl": { "type": ["string", "null"] },
+          "previousVersion": { "type": ["string", "null"] },
+          "setSha256": { "type": "string" },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "typeKey": { "type": "string" },
+                "changeType": {
+                  "type": "string",
+                  "enum": ["created", "updated"]
+                }
+              },
+              "required": ["typeKey", "changeType"]
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "slug",
+          "version",
+          "source",
+          "contentHash",
+          "adminUrl",
+          "previousVersion",
+          "setSha256",
+          "cells"
+        ]
       },
       "RotateCliKeyResult": {
         "type": "object",
@@ -12378,6 +12544,11 @@
                           "hasUpdate": {
                             "type": ["boolean", "null"],
                             "description": "true/false = compared by the one rule (the catalog's content-hash version against the one the pod converged to). null = not compared: `reason` says why. Never a defaulted false."
+                          },
+                          "off": {
+                            "type": "boolean",
+                            "enum": [true],
+                            "description": "An extension switched off wherever it is installed: never an update."
                           },
                           "reason": { "type": "string" }
                         },
@@ -24787,6 +24958,13 @@
                                         },
                                         "required": ["property", "in"],
                                         "additionalProperties": false
+                                      },
+                                      "params": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "string",
+                                          "maxLength": 2000
+                                        }
                                       }
                                     },
                                     "required": ["on"],
@@ -24931,6 +25109,13 @@
                                     },
                                     "required": ["property", "in"],
                                     "additionalProperties": false
+                                  },
+                                  "params": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string",
+                                      "maxLength": 2000
+                                    }
                                   }
                                 },
                                 "required": ["on"],
@@ -26388,7 +26573,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Execute a registered capability (agnostic capability launcher)",
-        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
+        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`). Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -30739,6 +30924,13 @@
                                         },
                                         "required": ["property", "in"],
                                         "additionalProperties": false
+                                      },
+                                      "params": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "string",
+                                          "maxLength": 2000
+                                        }
                                       }
                                     },
                                     "required": ["on"],
@@ -30883,6 +31075,13 @@
                                     },
                                     "required": ["property", "in"],
                                     "additionalProperties": false
+                                  },
+                                  "params": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string",
+                                      "maxLength": 2000
+                                    }
                                   }
                                 },
                                 "required": ["on"],
@@ -33984,7 +34183,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds). `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
+            "description": "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds, relevance). Order: the space's own kinds, then the ones it uses, then every other. `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
             "content": {
               "application/json": {
                 "schema": {
@@ -38606,6 +38805,13 @@
                               },
                               "required": ["property", "in"],
                               "additionalProperties": false
+                            },
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string",
+                                "maxLength": 2000
+                              }
                             }
                           },
                           "required": ["on"],
@@ -41563,6 +41769,110 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Automation" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/automations/convert-starters": {
+      "post": {
+        "tags": ["Automations"],
+        "summary": "Move one-step starts onto their processes",
+        "description": "Turns each live automation whose whole flow is `trigger → run one playbook` into an activator declared on that playbook (with its params), and archives the automation. Both writes go through the governed doors: an agent's call files proposals, a person's applies. `dryRun` (default true) reports what would move and writes nothing. A flow with steps of its own, and a start an activator cannot say exactly, are skipped with the reason.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dryRun": { "type": "boolean" },
+                  "workspaceId": {
+                    "type": ["string", "null"],
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One outcome per starter: converted (with the proposals filed), would_convert, skipped (with the reason) or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dryRun": { "type": "boolean" },
+                    "outcomes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "automationId": { "type": "string" },
+                          "automationName": { "type": "string" },
+                          "playbookId": { "type": "string" },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "converted",
+                              "would_convert",
+                              "skipped",
+                              "failed"
+                            ]
+                          },
+                          "activatorKey": { "type": "string" },
+                          "reason": { "type": "string" },
+                          "activatorWrite": {
+                            "type": "string",
+                            "enum": ["proposed", "applied"]
+                          },
+                          "retireWrite": {
+                            "type": "string",
+                            "enum": ["proposed", "applied"]
+                          },
+                          "proposalIds": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          }
+                        },
+                        "required": [
+                          "automationId",
+                          "automationName",
+                          "playbookId",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["dryRun", "outcomes"]
+                }
               }
             }
           },
@@ -45979,6 +46289,84 @@
         }
       }
     },
+    "/connectors/sources": {
+      "get": {
+        "tags": ["Connectors"],
+        "summary": "One list of the caller's sources (connections × intakes)",
+        "parameters": [
+          {
+            "schema": { "type": "string", "enum": ["mine", "everyone"] },
+            "required": false,
+            "name": "whose",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "workspaceId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sources and the stores that could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ConnectorSources" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request — the wrapped door refused the input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to list sources",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/connectors/connect": {
       "post": {
         "tags": ["Connectors"],
@@ -47097,6 +47485,58 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/renderer-bundles/lab-preview": {
+      "post": {
+        "tags": ["Packages"],
+        "summary": "Preview a renderer bundle on a lab pod (unsigned)",
+        "description": "Body: the bundle definition JSON that app-bases `scripts/build-renderer-bundle.mjs` emits. Lab pods only (403 otherwise). Same validation and per-source sha256 checks as the official install; no control-plane signature, no soak. The stored row is marked `source: lab-preview`, and the next official sync replaces it. Pod admin or that person's agent. Requires hub-protocol.write scope.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Installed as a preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RendererBundleLabPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid bundle or hash mismatch",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a lab pod, or not a pod admin",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "This pod cannot run the bundle yet",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -63006,7 +63446,7 @@
       "post": {
         "tags": ["Surfaces"],
         "summary": "A framed surface's read, checked against what it declares",
-        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"room\", channelId}` for a pod app's room of ONE conversation: the channel, which the caller must read (the person's channel rule, the key's binding and grant; else 404), in the channel's own space, answering only the room's read set `roomFrameReads(channelId)` (chat.channel, chat.messages, chat.members, chat.mentionables, chat.proposals and sessions.room pinned to THIS channel; sessions.ask, proposals.get and users.me on the caller's floor; any other op or channel: 403 `code: FRAME_READ_UNDECLARED`), or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The command bar's host may name `podWide: true` (frame contract 39) on `find.things`, `search.records` or `palette.search`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a cell that declares no reads reads nothing (403, `code: FRAME_READ_UNDECLARED`); a page that declares none is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, room, proposal, cell-version.",
+        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"room\", channelId}` for a pod app's room of ONE conversation: the channel, which the caller must read (the person's channel rule, the key's binding and grant; else 404), in the channel's own space, answering only the room's read set `roomFrameReads(channelId)` (chat.channel, chat.messages, chat.members, chat.mentionables, chat.proposals and sessions.room pinned to THIS channel; sessions.ask, proposals.get and users.me on the caller's floor; any other op or channel: 403 `code: FRAME_READ_UNDECLARED`; a key pinned to spaces holds each op's permissions, `ROOM_SURFACE_GRANT` (channel.read, plus proposal.read or session.read for the ops that read those): a missing one is 403 `code: FRAME_ROOM_PERMISSION` with `missing`, never an empty list; `proposals.get` and `sessions.ask` also name an object tied to THIS room (a request filed from it; a session of it or asked in it), else 404), or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The command bar's host may name `podWide: true` (frame contract 39) on `find.things`, `search.records` or `palette.search`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a cell that declares no reads reads nothing (403, `code: FRAME_READ_UNDECLARED`); a page that declares none is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). A key that does not read the whole floor (a pod app's key, pinned to spaces, holding `channel.read`) is admitted here to read a ROOM only: any other surface is 403 `code: FRAME_ROOM_ONLY` with `missing`. Surface kinds: cell, document, draft, board, room, proposal, cell-version.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -63128,7 +63568,11 @@
                   "type": "object",
                   "properties": {
                     "error": { "type": "string" },
-                    "code": { "type": "string" }
+                    "code": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
                   },
                   "required": ["error"]
                 }
@@ -63143,7 +63587,11 @@
                   "type": "object",
                   "properties": {
                     "error": { "type": "string" },
-                    "code": { "type": "string" }
+                    "code": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
                   },
                   "required": ["error"]
                 }
@@ -63158,7 +63606,11 @@
                   "type": "object",
                   "properties": {
                     "error": { "type": "string" },
-                    "code": { "type": "string" }
+                    "code": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
                   },
                   "required": ["error"]
                 }
@@ -63173,7 +63625,11 @@
                   "type": "object",
                   "properties": {
                     "error": { "type": "string" },
-                    "code": { "type": "string" }
+                    "code": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
                   },
                   "required": ["error"]
                 }
@@ -65886,8 +66342,21 @@
       "get": {
         "tags": ["Runs"],
         "summary": "List runs across flows (unified feed)",
-        "description": "Newest-first run feed across automation / playbook / capture / capability / session / chat. Filter to one ledger with flowType, or one flow with flowId. This is the AI/CLI diagnose door: a capture run's activity (via GET /runs/{id}) is its correlationId-keyed decision + trace events — what happened and why.",
+        "description": "Newest-first run feed across automation / playbook / capture / capability / session / chat. Filter to one ledger with flowType, or one flow with flowId. This is the AI/CLI diagnose door: a capture run's activity (via GET /runs/{id}) is its correlationId-keyed decision + trace events — what happened and why. HORIZON: the events-backed runs (capability, refused agent writes) show the last 30 days unless `since` is given (an ISO instant, at most 365 days back; a future value is allowed); the table ledgers (automation, playbook, capture, session, chat, box, hosted verbs) ignore `since`.",
         "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Oldest instant the events-backed runs (capability, refused writes) read; default the last 30 days; at most 365 days back. The table ledgers ignore it."
+            },
+            "required": false,
+            "description": "Oldest instant the events-backed runs (capability, refused writes) read; default the last 30 days; at most 365 days back. The table ledgers ignore it.",
+            "name": "since",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Run feed",
@@ -65898,6 +66367,14 @@
                   "properties": { "runs": { "type": "array", "items": {} } },
                   "required": ["runs"]
                 }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           },
@@ -65916,7 +66393,7 @@
       "get": {
         "tags": ["Runs"],
         "summary": "Get one run + its activity timeline",
-        "description": "Returns the run and its flow-agnostic activity: automation steps, or a capture's decision/trace events (component/reason/fixHint — the diagnose story). Requires flowType (the id space differs per ledger).",
+        "description": "Returns the run and its flow-agnostic activity: automation steps, or a capture's decision/trace events (component/reason/fixHint — the diagnose story). Requires flowType (the id space differs per ledger). Pass startedAt (the feed row's start, ISO) to bound the events read of a capability or refused-write run to a day before it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -65939,6 +66416,12 @@
             },
             "required": true,
             "name": "flowType",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "startedAt",
             "in": "query"
           }
         ],

@@ -98,6 +98,19 @@ vi.mock("@synap/database", async (importOriginal) =>
           const role = h.wsRoles.get(`${workspaceId}:${userId}`);
           return role ? { role } : null;
         },
+        // THE reader of the pod role now lives in @synap/database (R3 W2) and
+        // builds its own SQL operators, which this fake cannot read back. Its
+        // answer is still the live pod-admin space's owner/admin seat, so fake
+        // exactly that (and keep the "which lookup" trace). The reader itself is
+        // proved on real Postgres in database/utils/pod-role.pglite.test.ts.
+        podRoleOf: async (userId: string) => {
+          h.lastQuery.push("workspaces:pod-admin");
+          if (!h.podAdminWorkspaceExists || h.podAdminWorkspaceArchived)
+            return null;
+          h.lastQuery.push(`workspace_members:${POD_ADMIN_WS}`);
+          const role = h.wsRoles.get(`${POD_ADMIN_WS}:${userId}`);
+          return role === "owner" || role === "admin" ? role : null;
+        },
         db: {
           query: {
             workspaces: {

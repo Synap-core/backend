@@ -9,27 +9,32 @@
  * desk's and the phone's): the header facts, the "Done when" rows and count,
  * which verbs this viewer has (the judge's Accept / Send back, Declare done,
  * the status moves), the verdict choice and how a write answered. This file
- * only lays them out (skills `ui-surface-design`, `lens-page`): Done when
- * first, then Drop it if, Who's on it, the goal's sessions.
+ * only lays them out (skills `ui-surface-design`, `lens-page`) in the order
+ * of a promise and its progress (design note 94361622 §6, founder 21 Dec
+ * 2026): Done when, Drop it if, Who's on it, where it sits (the rollup
+ * line), Needs you (only this goal's asks), Moving (its open sessions
+ * grouped by what they wait on, `goal-work.tsx`), then what it Produced
+ * (`GoalGallery`). It is drawn in two frames: the `/open/track/:id` receiver
+ * card (a link from outside) and the project's own page
+ * `/projects/<p>/goals/<id>` (the project's sidebar kept).
  *
  * Reads: `tracks.get` (floored on the goal's project), `users.me` (who is
  * looking — no identity, no judge verb), `projects.get` (the project's name),
- * `focusSessions.list({ trackId })`. Writes: `tracks.acceptCriterion`,
- * `tracks.setStatus` (with `expectedStatus`), `tracks.reopen`. Editing the
- * goal, staffing it and its loop are not on this page.
- *
- * Where it sits (founder, 9 Dec 2026; `goal-standing.tsx`): the goal it is
- * part of and its pillars as doors, its KPI ("stated by <who>, not
- * measured") among the facts, and the rollup line (stuck, waiting on) above
- * "Done when". Its work is THE WORK MAP (`WorkMap`, the bundle's `work-map`
- * cell reading this goal's sessions); the session list is what is drawn when
- * the pod's bundle has no such cell (an older bundle: the page as it was),
- * and under a failed renderer read.
+ * `focusSessions.list({ trackId, nextMove })` (in `GoalWork`). Writes:
+ * `tracks.acceptCriterion`, `tracks.setStatus` (with `expectedStatus`),
+ * `tracks.reopen`. Editing the goal, staffing it and its loop are not on
+ * this page. Its pillars and KPI sit among the header facts
+ * (`goal-standing.tsx`, founder 9 Dec 2026). The goals MAP is the project's
+ * Goals page, not this one.
  */
 
 import {
   addToast,
   Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
   Modal,
   ModalBody,
   ModalContent,
@@ -39,7 +44,7 @@ import {
   RadioGroup,
   Textarea,
 } from "@heroui/react";
-import { MessageSquare } from "lucide-react";
+import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -60,27 +65,17 @@ import {
 import type { TrackVerdict } from "@synap-core/types/units";
 import { trpc } from "../../../../lib/trpc";
 import { openIn } from "../../../../lib/open-in";
-import {
-  ResourceRow,
-  ResourceRowEmpty,
-  ResourceRowError,
-  ResourceRowSkeleton,
-} from "../../../(admin)/components/resource-row";
 import { StatusPill } from "../../../(admin)/components/status-pill";
-import { CopyButton } from "../../copy-button";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
-import {
-  GOAL_SESSIONS_CAP,
-  goalPill,
-  goalSessionRows,
-  goalSummaryText,
-  goalWriteNotice,
-} from "../goal-page-model";
-import { RendererSkeleton } from "../content/module-frame";
-import { WorkMap } from "../../work-map/work-map";
+import { goalPill, goalSummaryText, goalWriteNotice } from "../goal-page-model";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { goalPageLayout, type GoalSectionKey } from "../goal-sections-model";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
+import { GoalMoving, GoalNeedsYou, useGoalSessions } from "./goal-work";
 import { GoalGallery } from "./goal-gallery";
+import { GoalProgress } from "./goal-progress";
+import { GOAL_WORK_CATALOGS } from "./goal-work-copy";
 import type { ObjectFrame } from "./object-frame";
 
 export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
@@ -93,15 +88,13 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     { id: projectId ?? "" },
     { enabled: Boolean(projectId), retry: false, staleTime: 60_000 }
   );
-  const sessions = trpc.focusSessions.list.useQuery(
-    { trackId: id, order: "open_first", limit: GOAL_SESSIONS_CAP + 1 },
-    { enabled: query.isSuccess, retry: false }
-  );
   const acceptCriterion = trpc.tracks.acceptCriterion.useMutation();
   const setStatus = trpc.tracks.setStatus.useMutation();
   const reopen = trpc.tracks.reopen.useMutation();
+  const startWork = trpc.focusSessions.create.useMutation();
+  const t = useT(GOAL_WORK_CATALOGS);
   const [declaring, setDeclaring] = useState(false);
-  useReauthOnUnauthorized(query.error, sessions.error);
+  useReauthOnUnauthorized(query.error);
 
   const goal = query.data;
   const viewerId = me.data?.id ?? null;
@@ -113,6 +106,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     participants: goal?.participants ?? null,
     enabled: query.isSuccess,
   });
+  const sessions = useGoalSessions(id, query.isSuccess);
   const view = useMemo(
     () =>
       goal
@@ -211,22 +205,134 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   );
   const reopenMove = view.moves.find((m) => m.kind === "reopen");
   const moving = setStatus.isPending;
-  // The goal's sessions as a list: the page before the map, drawn when the
-  // pod's bundle has no `work-map` cell and under a failed renderer read.
-  const sessionList = sessions.isLoading ? (
-    <ResourceRowSkeleton count={2} />
-  ) : sessions.isError ? (
-    <ResourceRowError
-      message="Its sessions couldn’t be loaded."
-      onRetry={() => void sessions.refetch()}
-    />
-  ) : (
-    <GoalSessions
-      rows={goalSessionRows(sessions.data ?? [])}
-      onOpen={openSession}
-    />
-  );
-  const reopening = reopen.isPending;
+
+  // ONE derivation of what the page shows and its one filled button.
+  const ready = sessions.status === "ready" ? sessions : null;
+  const layout = goalPageLayout({
+    status: goal.status,
+    criteria: { met: view.count.met, total: view.count.total },
+    mayDeclare: view.declare !== null,
+    sessions: ready
+      ? {
+          total: ready.rows.length,
+          open: ready.work.open,
+          asks: ready.work.asks,
+        }
+      : "unread",
+  });
+  const closed = layout.state === "closed";
+
+  const startGoalWork = async () => {
+    try {
+      const made = await startWork.mutateAsync({
+        goal: view.doneWhen.endState?.trim() || goal.name,
+        trackId: id,
+        projectId: goal.projectId,
+      });
+      openSession(made.id);
+    } catch {
+      addToast({ title: t("goal.start.failed"), color: "danger" });
+    }
+  };
+
+  const copySummary = async () => {
+    try {
+      await navigator.clipboard.writeText(goalSummaryText(goal.name, view));
+      addToast({ title: t("goal.menu.copied"), color: "default" });
+    } catch {
+      addToast({ title: goalWriteFailure("move"), color: "danger" });
+    }
+  };
+
+  // ⋯: the quieter moves, Reopen and the summary (never at rest on the page).
+  const menu: Array<{ key: string; label: string; run: () => void }> = [
+    ...(view.declare && layout.primary?.kind !== "declare"
+      ? [
+          {
+            key: "declare",
+            label: view.declare.label,
+            run: () => setDeclaring(true),
+          },
+        ]
+      : []),
+    ...plainMoves.map((m) => ({
+      key: `${m.verb}-${m.to}`,
+      label: m.label,
+      run: () => void move(m),
+    })),
+    ...(reopenMove
+      ? [
+          {
+            key: "reopen",
+            label: reopenMove.label,
+            run: () => void reopenGoal(),
+          },
+        ]
+      : []),
+    { key: "copy", label: t("goal.menu.copy"), run: () => void copySummary() },
+  ];
+
+  const section = (key: GoalSectionKey) => {
+    switch (key) {
+      case "done-when":
+        return (
+          <DoneWhen
+            key={key}
+            view={view}
+            onJudge={judge}
+            onOpenSession={openSession}
+          />
+        );
+      case "needs-you":
+        return (
+          <GoalNeedsYou key={key} sessions={sessions} onOpen={openSession} />
+        );
+      case "moving":
+        return (
+          <GoalMoving
+            key={key}
+            sessions={sessions}
+            onOpen={openSession}
+            nothingWaits={
+              layout.state === "moving" && ready?.work.asks.length === 0
+            }
+          />
+        );
+      case "produced":
+        return (
+          <GoalGallery
+            key={key}
+            projectId={goal.projectId}
+            goalId={id}
+            emptyAnswer={closed}
+          />
+        );
+      case "invite":
+        return (
+          <section
+            key={key}
+            className="flex flex-col items-start gap-2 rounded-lg px-4 py-4 ring-1 ring-inset ring-foreground/10"
+            data-testid="goal-invite"
+          >
+            <h2 className="text-[13px] font-medium text-foreground">
+              {t("goal.invite.title")}
+            </h2>
+            <p className="text-[12.5px] text-foreground/70">
+              {t("goal.invite.body")}
+            </p>
+            <Button
+              size="sm"
+              radius="md"
+              color="primary"
+              isLoading={startWork.isPending}
+              onPress={() => void startGoalWork()}
+            >
+              {t("goal.start")}
+            </Button>
+          </section>
+        );
+    }
+  };
 
   return (
     <>
@@ -237,43 +343,40 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           summary: header.purpose ?? undefined,
           status: goalPill(header.status),
           breadcrumb: frame.breadcrumb?.(goal.name),
-          primaryAction: view.declare ? (
-            <Button
-              size="sm"
-              radius="md"
-              color={view.declare.primary ? "primary" : "default"}
-              variant={view.declare.primary ? "solid" : "flat"}
-              onPress={() => setDeclaring(true)}
-            >
-              {view.declare.label}
-            </Button>
-          ) : undefined,
-          secondaryActions: (
-            <>
-              {plainMoves.map((m) => (
+          primaryAction:
+            view.declare && layout.primary?.kind === "declare" ? (
+              <Button
+                size="sm"
+                radius="md"
+                color="primary"
+                onPress={() => setDeclaring(true)}
+              >
+                {view.declare.label}
+              </Button>
+            ) : undefined,
+          overflow: (
+            <Dropdown placement="bottom-end">
+              <DropdownTrigger>
                 <Button
-                  key={`${m.verb}-${m.to}`}
+                  isIconOnly
                   size="sm"
                   radius="md"
-                  variant="flat"
-                  isLoading={moving}
-                  onPress={() => void move(m)}
+                  variant="light"
+                  isLoading={moving || reopen.isPending}
+                  aria-label={t("goal.menu.aria")}
                 >
-                  {m.label}
+                  <MoreHorizontal className="h-4 w-4" aria-hidden />
                 </Button>
-              ))}
-              {reopenMove && (
-                <Button
-                  size="sm"
-                  radius="md"
-                  variant="flat"
-                  isLoading={reopening}
-                  onPress={() => void reopenGoal()}
-                >
-                  {reopenMove.label}
-                </Button>
-              )}
-            </>
+              </DropdownTrigger>
+              <DropdownMenu
+                aria-label={t("goal.menu.aria")}
+                onAction={(key) => menu.find((m) => m.key === key)?.run()}
+              >
+                {menu.map((m) => (
+                  <DropdownItem key={m.key}>{m.label}</DropdownItem>
+                ))}
+              </DropdownMenu>
+            </Dropdown>
           ),
         },
         facts: [
@@ -305,16 +408,13 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
           ...(header.judge?.label
             ? [{ label: header.judge.role, value: header.judge.name ?? "" }]
             : []),
-          ...(view.count.label
-            ? [{ label: "Done when", value: view.count.label }]
-            : []),
           ...(header.kind
             ? [{ label: "Kind of work", value: header.kind.mark.label }]
             : []),
         ],
-        factColumns: 3,
-        children: (
-          <div className="flex flex-col gap-6">
+        railLabel: t("goal.rail.aria"),
+        rail: (
+          <>
             {header.marks.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {header.marks.map((m) => (
@@ -322,47 +422,28 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 ))}
               </div>
             )}
-            <GoalRollup standing={sits.standing} onRetry={sits.retry} />
-            <DoneWhen view={view} onJudge={judge} onOpenSession={openSession} />
-            <GoalGallery projectId={goal.projectId} goalId={id} />
-            {view.dropConditions && (
-              <section className="flex flex-col gap-2">
-                <h2 className="text-[13px] font-medium text-foreground">
-                  {view.dropConditions.label}
-                </h2>
-                <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-foreground/85">
-                  {view.dropConditions.items.map((c) => (
-                    <li key={c.key}>{c.text}</li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            <GoalProgress
+              pillars={sits.pillars}
+              sessions={
+                ready
+                  ? ready.rows.map((r) => ({
+                      status: r.status,
+                      workspaceId: r.workspaceId ?? null,
+                      needsYou: ready.work.asks.some(
+                        (a) => a.sessionId === r.id
+                      ),
+                    }))
+                  : null
+              }
+              onRetry={sits.retryPillars}
+            />
             <WhoIsOnIt view={view} />
-            <section className="flex flex-col gap-2">
-              <h2 className="text-[13px] font-medium text-foreground">
-                Sessions
-              </h2>
-              {project.isLoading ? (
-                // The map's lens starts from the project's space: wait for it.
-                <RendererSkeleton subject="cell" />
-              ) : (
-                <WorkMap
-                  scope={{
-                    projectId: goal.projectId,
-                    workspaceId: project.data?.project.workspaceId ?? null,
-                    goalId: id,
-                    name: goal.name,
-                  }}
-                  fallback={sessionList}
-                />
-              )}
-            </section>
-            <div>
-              <CopyButton
-                text={goalSummaryText(goal.name, view)}
-                label="Copy goal summary"
-              />
-            </div>
+            <GoalRollup standing={sits.standing} onRetry={sits.retry} />
+          </>
+        ),
+        children: (
+          <div className="flex flex-col gap-6">
+            {layout.sections.map(section)}
           </div>
         ),
         advanced: {
@@ -422,9 +503,10 @@ function DoneWhen({
   ) => Promise<unknown>;
   onOpenSession: (id: string) => void;
 }) {
-  const { doneWhen, criteria, count, period } = view;
+  const { doneWhen, criteria, count, period, dropConditions } = view;
+  const t = useT(GOAL_WORK_CATALOGS);
   return (
-    <section className="flex flex-col gap-3">
+    <section className="flex flex-col gap-3" data-testid="goal-done-when">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-[13px] font-medium text-foreground">Done when</h2>
         {count.label && (
@@ -463,6 +545,21 @@ function DoneWhen({
             />
           ))}
         </ol>
+      )}
+      {dropConditions && (
+        <details className="text-[12.5px] text-foreground/80">
+          <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+            {t("goal.drop.fold", {
+              label: dropConditions.label,
+              n: dropConditions.items.length,
+            })}
+          </summary>
+          <ul className="mt-1 flex list-disc flex-col gap-1 pl-5">
+            {dropConditions.items.map((c) => (
+              <li key={c.key}>{c.text}</li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );
@@ -552,7 +649,7 @@ function CriterionItem({
               <Button
                 size="sm"
                 radius="md"
-                color="primary"
+                variant="flat"
                 isLoading={busy}
                 onPress={() => void run("accepted")}
               >
@@ -662,43 +759,6 @@ function WhoIsOnIt({ view }: { view: GoalView }) {
         ))}
       </ul>
     </section>
-  );
-}
-
-// ── Sessions ────────────────────────────────────────────────────────────────
-
-function GoalSessions({
-  rows,
-  onOpen,
-}: {
-  rows: ReturnType<typeof goalSessionRows>;
-  onOpen: (id: string) => void;
-}) {
-  if (rows.length === 0) {
-    return <ResourceRowEmpty message="No session is filed in this goal yet." />;
-  }
-  const shown = rows.slice(0, GOAL_SESSIONS_CAP);
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="-mx-2 divide-y divide-foreground/[0.05]">
-        {shown.map((s) => (
-          <ResourceRow
-            key={s.id}
-            Icon={MessageSquare}
-            primary={s.title}
-            status={s.status}
-            onSelect={() => onOpen(s.id)}
-            wrap
-          />
-        ))}
-      </div>
-      {rows.length > GOAL_SESSIONS_CAP && (
-        <p className="text-[12.5px] text-foreground/65">
-          This goal holds more sessions than the {GOAL_SESSIONS_CAP} listed
-          here.
-        </p>
-      )}
-    </div>
   );
 }
 

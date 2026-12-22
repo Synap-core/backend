@@ -75,6 +75,7 @@ import {
   type HtmlPages,
   type HtmlReading,
 } from "./document-update-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 export function DocumentUpdateChanges({
   payload,
@@ -146,23 +147,21 @@ export function DocumentUpdateChanges({
   if (live.kind !== "ready") {
     return (
       <div data-live-document={live.kind} className="flex flex-col gap-3">
-        <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/65">
-          {live.kind === "hidden"
-            ? t("doc.hidden")
-            : candidate
-              ? t("html.unreadable")
-              : t("doc.unreadable")}
-          {live.kind === "error" && (
-            <Button
-              size="sm"
-              variant="light"
-              className="h-7 px-2 text-[12.5px]"
-              onPress={() => void query.refetch()}
-            >
-              {t("read.retry")}
-            </Button>
-          )}
-        </p>
+        {live.kind === "error" ? (
+          <ResourceRowError
+            compact
+            message={candidate ? t("html.unreadable") : t("doc.unreadable")}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <p className="text-[12.5px] text-foreground/65">
+            {live.kind === "hidden"
+              ? t("doc.hidden")
+              : candidate
+                ? t("html.unreadable")
+                : t("doc.unreadable")}
+          </p>
+        )}
         {fallback}
       </div>
     );

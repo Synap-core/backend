@@ -45,8 +45,16 @@ export interface RelationCreateInput {
 
 /** The links a held file was asked for. */
 export interface HeldMediaLinkRequest {
-  /** file --relation--> entity, through the governed relations door. */
-  entities?: ReadonlyArray<{ entityId: string; relation: string }>;
+  /**
+   * file --relation--> entity, through the governed relations door. A link's
+   * own `metadata` (e.g. the document version a PDF was printed from) is
+   * written on THAT edge, over the call's `{ origin, verb }`.
+   */
+  entities?: ReadonlyArray<{
+    entityId: string;
+    relation: string;
+    metadata?: Record<string, string>;
+  }>;
   /** The message the media arrived on (REFERENCED context item). */
   channel?: { channelId: string; messageId: string };
 }
@@ -65,6 +73,11 @@ export const heldMediaLinksSchema = z.object({
       z.object({
         entityId: z.string().uuid(),
         relation: z.string().min(1).max(200),
+        /** This edge's own metadata (over the call's `metadata`). */
+        metadata: z
+          .record(z.string().max(64), z.string().max(200))
+          .refine((m) => Object.keys(m).length <= 8)
+          .optional(),
       })
     )
     .max(100)
@@ -124,7 +137,9 @@ export async function applyHeldMediaLinks(args: {
         targetEntityId: l.entityId,
         type: l.relation,
         ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}),
-        metadata: args.metadata,
+        metadata: l.metadata
+          ? { ...args.metadata, ...l.metadata }
+          : args.metadata,
       })) as { id?: string; status?: string; proposalId?: string };
       links.push({
         target: l.entityId,

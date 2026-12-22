@@ -186,6 +186,7 @@ synap config validate; [ $? = 0 ] && grep -q "PUBLIC_URL.*http:// on a public ho
 # 4. guarded keys
 reset_env
 synap config set SYNAP_IMAGE_BACKEND=evil/backend:1; [ $? != 0 ] && grep -q "managed by \`synap update\`" "$TMP/out" && ok "release block (SYNAP_IMAGE_*) refused" || bad "managed key accepted"
+synap config set SYNAP_LAB_POD=1; [ $? != 0 ] && grep -q "managed by \`synap update\`" "$TMP/out" && [ -z "$(envval SYNAP_LAB_POD)" ] && ok "SYNAP_LAB_POD (the lab marker) refused" || bad "lab marker settable"
 synap config set COMPOSE_PROJECT_NAME=deploy; [ $? != 0 ] && grep -q "pinned" "$TMP/out" && ok "COMPOSE_PROJECT_NAME pin refused" || bad "pin changed"
 synap config set POSTGRES_PASSWORD=other; [ $? != 0 ] && [ "$(envval POSTGRES_PASSWORD)" = pgpass ] && ok "immutable secret refused without --force" || bad "immutable secret changed"
 synap config set --force POSTGRES_PASSWORD=other; [ $? = 0 ] && [ "$(envval POSTGRES_PASSWORD)" = other ] && ok "immutable secret changes with --force" || bad "--force: $(cat "$TMP/out")"

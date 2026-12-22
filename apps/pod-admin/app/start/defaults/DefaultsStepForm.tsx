@@ -56,6 +56,7 @@ import {
   type DefaultRowView,
   type FactorNote,
 } from "./_lib/defaults-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /** A change the pod refused, kept on its row until acted on. */
 interface Refused {
@@ -338,16 +339,7 @@ function DefaultSwitchRow({
           )}
         </span>
         {state.kind === "failed" ? (
-          <span className="flex shrink-0 items-center gap-2 text-[12px] text-status-down">
-            {t("failed")}
-            <button
-              type="button"
-              className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-              onClick={onRetry}
-            >
-              {t("retry")}
-            </button>
-          </span>
+          <ResourceRowError compact message={t("failed")} onRetry={onRetry} />
         ) : state.kind === "loading" ? (
           <div className="h-6 w-11 shrink-0 rounded-full bg-foreground/10 shimmer-pulse" />
         ) : (
@@ -368,20 +360,16 @@ function DefaultSwitchRow({
         )}
       </div>
       {refused && (
-        <p
-          role="alert"
-          className="flex flex-wrap items-center gap-x-2 text-[12px] text-status-down"
-        >
-          {t(refused.presence ? "presence.refused" : "notChanged")}{" "}
-          <span className="text-foreground/65">{t("notChangedHint")}</span>
-          <button
-            type="button"
-            className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-            onClick={onRetryChange}
-          >
-            {t("retry")}
-          </button>
-        </p>
+        <div>
+          <ResourceRowError
+            compact
+            message={t(refused.presence ? "presence.refused" : "notChanged")}
+            hint={
+              <span className="text-foreground/65">{t("notChangedHint")}</span>
+            }
+            onRetry={onRetryChange}
+          />
+        </div>
       )}
       {factors?.note === "none" && (
         <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-foreground/65">
@@ -407,16 +395,13 @@ function DefaultSwitchRow({
         </p>
       )}
       {factors?.note === "failed" && (
-        <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-status-down">
-          {t("presence.factors.failed")}
-          <button
-            type="button"
-            className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-            onClick={factors.onRetry}
-          >
-            {t("retry")}
-          </button>
-        </p>
+        <div>
+          <ResourceRowError
+            compact
+            message={t("presence.factors.failed")}
+            onRetry={factors.onRetry}
+          />
+        </div>
       )}
     </li>
   );

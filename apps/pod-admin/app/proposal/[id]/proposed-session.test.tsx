@@ -561,7 +561,7 @@ describe("a pending session update is drawn on the session", () => {
     expect(html).toContain("data-layer-unread");
     expect(html).toContain("data-session-update");
     expect(html).not.toContain("data-layer-floor");
-    presses.get("retry-read")!();
+    presses.get("Try again")!();
     expect(reads.refetch).toBe(1);
   });
 
@@ -683,7 +683,7 @@ describe("a pending process update is drawn on its steps", () => {
     const html = render();
     expect(html).toContain('data-proposed-stages="failed"');
     expect(html).toContain("data-layer-unread");
-    presses.get("retry-read")!();
+    presses.get("Try again")!();
     expect(reads.refetch).toBe(1);
   });
 });

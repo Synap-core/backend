@@ -236,6 +236,32 @@ describe("applyWhiteboardRecords: an OPEN board", () => {
     });
   });
 
+  it("a meta touch (the place door's conversation frame) merges into the LIVE meta, through the bridge's body check", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    doc.getMap(MAP).set("shape:conv-c1", {
+      ...shape("shape:conv-c1", 40),
+      meta: { channelId: "c1", lastActiveAt: "old", mine: "kept" },
+    });
+    const parsed = parseYjsApplyRequest(ROOM, {
+      documentId: BOARD,
+      patch: [{ shapeId: "shape:conv-c1", meta: { lastActiveAt: "new" } }],
+      origin: "o",
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const reply = await s.applyWhiteboardRecords(ROOM, parsed.request);
+    expect(reply).toMatchObject({ patched: 1, put: 0 });
+    const rec = doc.getMap(MAP).toJSON()["shape:conv-c1"];
+    expect(rec.x).toBe(40);
+    expect(rec.meta).toEqual({
+      channelId: "c1",
+      lastActiveAt: "new",
+      mine: "kept",
+    });
+  });
+
   it("a patch the shape cannot take is refused, nothing written", async () => {
     const s = server();
     const doc = roomDoc();

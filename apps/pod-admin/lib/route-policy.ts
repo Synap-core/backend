@@ -172,6 +172,10 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // memberships. The page makes no write; a row opens `/open/<kind>/<id>`,
   // which re-checks. So it grants no reach.
   "/tools",
+  // Know-how also reads `knowhow.overview`: rows floored by
+  // `visibleSkillsWhere`, agents by the roster floor (`queryAgentUsers`),
+  // personal rows named to their person only, exceptions counted through
+  // `userVisibleWhere` (what `governanceRules.listAll` lists). No write.
   // Know-how › Skills, read-only: the instruction skills they can see, the
   // reads Tools makes (`skills.list {allSpaces}`, floored by
   // `visibleSkillsWhere`; `workspaces.list`, their memberships). The page
@@ -236,6 +240,16 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // (`documents.list` with `type: "html"`, the caller's floor); a row opens
   // `/open/document/<id>`, which re-checks. No reach.
   "/pages",
+  // Sources: the caller's OWN list. `connectors.sources` with `whose: "mine"`
+  // is floored on the caller (`everyone` is refused to a non-admin inside the
+  // service), the same floor `connectors.syncStatus` has. No reach.
+  "/sources",
+  // Add a source: a member is offered only their OWN service connection
+  // (`connectors.providers`, the connect widget their own accounts page
+  // uses). The webhook path calls `integrations.adminCreateInboundSource`
+  // (`podAdminProcedure`): its row and its step are absent for a member
+  // (`showWebhookRow`, `readFlow`), and the procedure refuses one anyway.
+  "/sources/add",
 ]);
 
 /**
@@ -248,7 +262,12 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
 const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
   parent: string;
   except: readonly string[];
-}> = [{ parent: "/marketplace", except: ["updates"] }];
+}> = [
+  { parent: "/marketplace", except: ["updates"] },
+  // The page of ONE source (`/sources/<id>`): its reads re-check the owner.
+  // The add flow (`/sources/add`) is a sibling page, listed above.
+  { parent: "/sources", except: ["add"] },
+];
 
 export function isMemberConsolePath(path: string): boolean {
   if (MEMBER_CONSOLE_PATHS.has(path)) return true;

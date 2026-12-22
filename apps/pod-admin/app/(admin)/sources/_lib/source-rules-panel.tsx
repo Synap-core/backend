@@ -23,6 +23,7 @@ import {
 } from "@heroui/react";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
+import { readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { SOURCE_CATALOGS } from "./source-copy";
 import {
@@ -40,6 +41,7 @@ import {
   type RuleFormProblem,
 } from "./source-page-model";
 import { TrialLine } from "./source-trial-line";
+import { personError } from "../../../_lib/person-error";
 
 /**
  * A ref for a HeroUI Checkbox's input that gives it its description: HeroUI
@@ -245,7 +247,7 @@ export function SourceRulesPanel({
 
       <TrialLine
         result={trial.data ?? null}
-        error={trial.error?.message ?? null}
+        error={trial.error ? personError(trial.error) : null}
         isPending={trial.isPending}
         labels={labels}
         onTry={() =>
@@ -254,9 +256,14 @@ export function SourceRulesPanel({
       />
 
       {save.error && (
-        <p role="alert" className="text-[12.5px] text-status-down">
-          {t("rules.saveFailed", { error: save.error.message })}
-        </p>
+        <div role="alert" className="text-[12.5px] text-status-down">
+          <p>{t("rules.saveFailed")}</p>
+          {readableError(save.error.message) && (
+            <p className="text-foreground/65">
+              {readableError(save.error.message)}
+            </p>
+          )}
+        </div>
       )}
 
       <div className="flex items-center justify-end gap-2 border-t border-foreground/[0.06] pt-3">

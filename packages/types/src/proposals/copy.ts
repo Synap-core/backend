@@ -41,6 +41,7 @@ export const en = {
   "proposals.ended.sent_outside": "The message was sent directly",
   "proposals.ended.request_changed": "No longer asked for",
   "proposals.ended.app_revoked": "The app that asked was revoked",
+  "proposals.ended.reconciled": "There was nothing left to decide",
   // The one door beside the end line (`ProposalEndLine.door`).
   "proposals.ended.door.proposal": "Open the newer version",
   "proposals.ended.door.entity": "Open the record",
@@ -72,6 +73,9 @@ export const en = {
   // A lifecycle move: where it goes, in the kind's word for the status. The
   // quotes are the title door's own (`vocabulary.title.verbOnly.named`).
   "proposals.reading.move.heading": '{verb} "{name}" to {status}',
+  // A property-only update names what it sets and on what ("Set session on
+  // "<PR title>""), never a bare "Update".
+  "proposals.reading.setProperty.heading": '{verb} {properties} on "{name}"',
   // A workspace template's install request (`./readings/market-install.ts`):
   // the space it makes, by the template's name ("Install the Finance space").
   "proposals.reading.install.space": "Install the {name} space",
@@ -144,6 +148,8 @@ export const en = {
   "proposals.failure.why.unreachable": "{agent} isn’t working on this anymore",
   "proposals.failure.why.unreachableUnnamed":
     "The AI isn’t working on this anymore",
+  "proposals.failure.why.changedSince":
+    "The item changed since: ask for a fresh change",
   "proposals.failure.why.retries_done":
     "Tried {max, plural, one {once} other {# times}} on its own",
   "proposals.failure.why.awaiting_connection":
@@ -211,6 +217,7 @@ export const fr: Catalog<typeof en> = {
   "proposals.ended.request_changed": "N’est plus demandé",
   "proposals.ended.app_revoked":
     "L’application qui le demandait a été révoquée",
+  "proposals.ended.reconciled": "Il n’y avait plus rien à décider",
   "proposals.ended.door.proposal": "Ouvrir la version plus récente",
   "proposals.ended.door.entity": "Ouvrir l’élément",
   "proposals.ended.door.session": "Ouvrir la session",
@@ -232,10 +239,12 @@ export const fr: Catalog<typeof en> = {
     "Une configuration est nécessaire avant de l’appliquer. Ajoutez ce qui est demandé.",
   "proposals.reading.toolRun.heading": "{action} · {tool}",
   "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
+  "proposals.reading.setProperty.heading":
+    "{verb} {properties} sur «\u00a0{name}\u00a0»",
   "proposals.reading.install.space": "Installer l’espace {name}",
-  // "release" is "version publiée" in French (founder decision).
+  // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
-    "Publier une version de «\u00a0{name}\u00a0»",
+    "Valider une version de «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":
@@ -292,6 +301,8 @@ export const fr: Catalog<typeof en> = {
     "L’IA n’a pas réussi à le corriger, deux fois",
   "proposals.failure.why.unreachable": "{agent} ne travaille plus dessus",
   "proposals.failure.why.unreachableUnnamed": "L’IA ne travaille plus dessus",
+  "proposals.failure.why.changedSince":
+    "L’élément a changé depuis\u00a0: demandez une nouvelle modification",
   "proposals.failure.why.retries_done":
     "Essayé {max, plural, one {une fois} other {# fois}} automatiquement",
   "proposals.failure.why.awaiting_connection":

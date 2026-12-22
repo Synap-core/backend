@@ -25,9 +25,11 @@ import {
   DESTRUCTIVE_DOOR_REFUSED,
   DESTRUCTIVE_DOOR_REFUSED_CODE,
   destructiveDoorAllowed,
+  fenceRefusalCode,
   isDelegationDoorAllowed,
   isDelegationDoorRefusal,
   GRANT_OWNER_WIDE_UNSUPPORTED,
+  frameRoomAdmission,
   hubRouteClass,
   isFencedGrant,
   ownerWideDoorAllowed,
@@ -411,15 +413,18 @@ async function authenticateIsDelegation(
         grant,
         askedSpace
       );
+      // The code follows `missing`: a permission to ask for is never told
+      // as a door no permission opens (`fenceRefusalCode`).
       return c.json(
         {
           error: refusal.error,
-          code: "GRANT_DOOR_UNSUPPORTED",
+          code: fenceRefusalCode(refusal.missing),
           ...(refusal.missing ? { missing: refusal.missing } : {}),
         },
         403
       );
     }
+    c.set("frameRoomAdmitted", frameRoomAdmission(c.req.method, rel, grant));
     if (!ownerWideDoorAllowed(rel, grant, c.req.method)) {
       return c.json(
         { error: GRANT_OWNER_WIDE_UNSUPPORTED, code: "GRANT_DOOR_UNSUPPORTED" },
@@ -828,6 +833,10 @@ export const hubAuthMiddleware = async (
           403
         );
       }
+      c.set(
+        "frameRoomAdmitted",
+        frameRoomAdmission(c.req.method, rel, keyIdentity.grant)
+      );
     }
     // A person's app token acts AS the person, so every owner check passes
     // for it: it may not use a write nobody has classified against its grant

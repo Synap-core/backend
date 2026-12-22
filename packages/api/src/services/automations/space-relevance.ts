@@ -11,15 +11,15 @@
  * the space and by the scope ids the candidate rows name:
  *   intent    the space's `settings.intent` (THE reader `readStoredIntent`);
  *   kind      the active kinds homed in the space;
- *   playbook  the subject and output slots of the space's playbooks (the
- *             playbook set the space contract reads, `spacePlaybooksWhere`),
- *             folded by `subjectProfileSlug` and `playbookOutputKinds`.
- *             The declared kinds are folded here, in Home's "made" read
- *             (`services/lifecycle/homes.ts`) and in the health sources from
- *             the same pieces (`intent.produces`, the playbooks' output kinds
- *             through `playbookOutputKinds`, an artifact word dropped by
- *             `isMadeRecordKind`); each keeps its own query, so this is NOT
- *             one shared reader, only shared rules;
+ *   playbook  the subject and output slots of the space's playbooks: homed in
+ *             it or shared with it (`spacePlaybooksWhere`). A pod-wide one
+ *             shared with no space is left out by the space lens: it runs in
+ *             every space, so it says nothing about this one.
+ *             The intent and playbook facts are read and folded by the kind
+ *             rule's server half (`services/profiles/space-relevance.ts`), so
+ *             a space's automations and its kinds rest on the same ones.
+ *             Home's "made" read (`services/lifecycle/homes.ts`) and the
+ *             health sources keep their own queries over the same predicate;
  *   project / entity / channel  which of the candidates' scope ids are homed
  *             in the space (an entity by `workspace_id` or, a shared row, the
  *             space it was filed for).
@@ -36,16 +36,13 @@ import {
   inArray,
   isNull,
   or,
-  readStoredIntent,
 } from "@synap/database";
 import {
   automations,
   channels,
   entities,
-  playbooks,
   profiles,
   projects,
-  workspaces,
 } from "@synap/database/schema";
 import type { SQLWrapper } from "drizzle-orm";
 import {
@@ -54,15 +51,17 @@ import {
   type ReactionDecl,
   type SpaceFacts,
 } from "@synap-core/types/automations";
-import { playbookOutputKinds } from "@synap-core/types/cell-bridge";
 import { isUuid } from "@synap-core/types/property-render";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
-import { spacePlaybooksWhere } from "../space-contract/space-contract-sources.js";
-import { isMadeRecordKind } from "../space-contract/made-record-kind.js";
 import { requestGrantReadsWhole } from "../../utils/grant-spaces.js";
-import { subjectProfileSlug } from "../playbooks/pinned-subject.js";
-import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
+import {
+  factName,
+  foldKindDeclarations,
+  kindDeclarationBranches,
+  noFactExtra,
+  readFacts,
+} from "../profiles/space-relevance.js";
 
 /** Who reads: the access context's inputs (a tRPC, Hub REST or MCP ctx). */
 export interface SpaceRelevanceReader {
@@ -107,12 +106,6 @@ export function reactionRuleTriggerSql() {
   };
 }
 
-interface FactRow {
-  fact: string;
-  value: string | null;
-  extra: string | null;
-}
-
 /** ONE read of what the space declares (`SpaceFacts`), for these candidates. */
 export async function readReactionSpaceFacts(
   reader: SpaceRelevanceReader,
@@ -130,30 +123,14 @@ export async function readReactionSpaceFacts(
       ids[key].push(...s[key].filter(isUuid));
   }
   const uniq = (xs: string[]) => [...new Set(xs)];
-  // Every branch: (fact, value, extra) as text, so one UNION ALL holds them.
-  const fact = (name: string) => drizzleSql<string>`${name}::text`.as("fact");
-  const noValue = () => drizzleSql<string | null>`null::text`.as("value");
-  const noExtra = () => drizzleSql<string | null>`null::text`.as("extra");
-  const access = AccessContext.from(reader).withLens(workspaceId);
 
   const branches: SQLWrapper[] = [
+    ...kindDeclarationBranches(reader, workspaceId),
     db
       .select({
-        fact: fact("intent"),
-        value: noValue(),
-        extra: drizzleSql<
-          string | null
-        >`jsonb_build_object('intent', ${workspaces.settings} -> 'intent')::text`.as(
-          "extra"
-        ),
-      })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId)),
-    db
-      .select({
-        fact: fact("kind"),
+        fact: factName("kind"),
         value: drizzleSql<string | null>`${profiles.slug}::text`.as("value"),
-        extra: noExtra(),
+        extra: noFactExtra(),
       })
       .from(profiles)
       .where(
@@ -163,27 +140,15 @@ export async function readReactionSpaceFacts(
           eq(profiles.isActive, true)
         )
       ),
-    db
-      .select({
-        fact: fact("playbook"),
-        value: noValue(),
-        extra: drizzleSql<
-          string | null
-        >`jsonb_build_object('subjectProfile', ${playbooks.subjectProfile}, 'expectedOutputs', ${playbooks.expectedOutputs}, 'stages', ${playbookStageOutputSlotsSql()})::text`.as(
-          "extra"
-        ),
-      })
-      .from(playbooks)
-      .where(spacePlaybooksWhere(access, workspaceId)),
   ];
   const projectIds = uniq(ids.projectIds);
   if (projectIds.length > 0)
     branches.push(
       db
         .select({
-          fact: fact("project"),
+          fact: factName("project"),
           value: drizzleSql<string | null>`${projects.id}::text`.as("value"),
-          extra: noExtra(),
+          extra: noFactExtra(),
         })
         .from(projects)
         .where(
@@ -202,9 +167,9 @@ export async function readReactionSpaceFacts(
     branches.push(
       db
         .select({
-          fact: fact("entity"),
+          fact: factName("entity"),
           value: drizzleSql<string | null>`${entities.id}::text`.as("value"),
-          extra: noExtra(),
+          extra: noFactExtra(),
         })
         .from(entities)
         .where(
@@ -226,9 +191,9 @@ export async function readReactionSpaceFacts(
     branches.push(
       db
         .select({
-          fact: fact("channel"),
+          fact: factName("channel"),
           value: drizzleSql<string | null>`${channels.id}::text`.as("value"),
-          extra: noExtra(),
+          extra: noFactExtra(),
         })
         .from(channels)
         .where(
@@ -239,36 +204,15 @@ export async function readReactionSpaceFacts(
         )
     );
 
-  const res = (await db.execute(
-    drizzleSql.join(
-      branches.map((b) => drizzleSql`(${b})`),
-      drizzleSql` union all `
-    )
-  )) as unknown as FactRow[] | { rows: FactRow[] };
-  // postgres.js returns the rows; the PGlite driver (tests) wraps them.
-  const rows = Array.isArray(res) ? res : res.rows;
-  const json = (text: string | null): Record<string, unknown> => {
-    if (!text) return {};
-    const v = JSON.parse(text) as unknown;
-    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
-  };
-
-  const declaredKinds = new Set<string>();
+  const rows = await readFacts(branches);
+  const { producedKinds, playbookKinds } = foldKindDeclarations(rows);
+  const declaredKinds = new Set([...producedKinds, ...playbookKinds]);
   const homedProjectIds = new Set<string>();
   const homedEntityIds = new Set<string>();
   const homedChannelIds = new Set<string>();
   for (const r of rows) {
-    if (r.fact === "intent") {
-      for (const slug of readStoredIntent(json(r.extra))?.produces ?? [])
-        if (isMadeRecordKind(slug)) declaredKinds.add(slug);
-    } else if (r.fact === "kind" && r.value) {
+    if (r.fact === "kind" && r.value) {
       declaredKinds.add(r.value);
-    } else if (r.fact === "playbook") {
-      const p = json(r.extra);
-      const subject = subjectProfileSlug(p.subjectProfile);
-      if (subject) declaredKinds.add(subject);
-      for (const slug of playbookOutputKinds(p))
-        if (isMadeRecordKind(slug)) declaredKinds.add(slug);
     } else if (r.fact === "project" && r.value) {
       homedProjectIds.add(r.value);
     } else if (r.fact === "entity" && r.value) {

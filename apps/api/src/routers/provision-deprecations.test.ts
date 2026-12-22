@@ -10,7 +10,10 @@ describe("retired provision identity routes", () => {
     process.env.DATABASE_URL ??=
       "postgresql://synap:test@localhost:5432/synap_test";
     ({ provisionRouter } = await import("./provision.js"));
-  });
+    // The router imports the whole @synap/api: ~32 s cold under vitest's
+    // transform (devbox, main bf0190e2), over the 30 s default. Same budget as
+    // the other apps/api tests that import a heavy module.
+  }, 120_000);
 
   const retiredRoutes = [
     ["/connect", undefined],

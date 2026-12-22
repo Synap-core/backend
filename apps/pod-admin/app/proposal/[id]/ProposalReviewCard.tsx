@@ -1104,7 +1104,7 @@ export function ProposalReviewBody({
   // pod's stamp. Sent back to the AI, or the person's one action: either way
   // the failed card holds the verbs, not the bar.
   const failureHandling = failureHandlingView(
-    { status, data: p.data },
+    { status, data: p.data, sessionStatus: p.sessionStatus ?? null },
     { agentName, locale }
   );
   const verbsInFailedCard = failureOwnsVerbs(failureHandling);

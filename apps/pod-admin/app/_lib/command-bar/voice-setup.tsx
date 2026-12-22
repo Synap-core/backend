@@ -69,6 +69,7 @@ import {
   type VoiceSetupView,
   TRANSCRIBE_INTENT,
 } from "./voice-setup-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 interface QueryLike<T> {
   data: T | undefined;
@@ -323,14 +324,12 @@ function SetupList({
           {t("setup.loading")}
         </p>
       ) : view.state === "failed" ? (
-        <div className="flex flex-wrap items-center gap-2 px-1">
-          {/* Announced when it appears, as `ResourceRowError` does. */}
-          <p role="alert" className="text-[12.5px] text-status-down">
-            {t("setup.failed")}
-          </p>
-          <Button size="sm" variant="light" radius="md" onPress={onRetry}>
-            {t("setup.retry")}
-          </Button>
+        <div className="px-1">
+          <ResourceRowError
+            compact
+            message={t("setup.failed")}
+            onRetry={onRetry}
+          />
         </div>
       ) : view.state === "none" ? (
         <div className="flex flex-col items-start gap-2 px-1">

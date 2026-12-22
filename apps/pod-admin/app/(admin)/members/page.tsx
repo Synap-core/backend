@@ -107,6 +107,7 @@ function MembersInner() {
           members={podMembersQuery.data ?? []}
           isLoading={podMembersQuery.isLoading || isAuthRedirecting}
           isError={podMembersQuery.isError}
+          onRetry={() => void podMembersQuery.refetch()}
           onOpenMember={isAdmin ? (m) => openMember(m, false) : undefined}
         />
         {isAdmin && <PendingInvitesSection />}

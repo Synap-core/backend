@@ -35,6 +35,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: drizzle(client, {
       schema: {
+        // The kind door of the derived decision rows (`profileSlugRows`).
+        profiles: actual.profiles as never,
         focusSessions: actual.focusSessions as never,
         notifications: actual.notifications as never,
         messages: actual.messages as never,
@@ -120,6 +122,9 @@ import {
   events,
   playbookRuns,
   proposals,
+  entities,
+  profiles,
+  entityFacets,
 } from "@synap/database";
 import { owedToPersonMetric, readOwnerNeedsYou } from "../owed-to-person.js";
 
@@ -179,6 +184,11 @@ beforeAll(async () => {
     events,
     playbookRuns,
     proposals,
+    // An agent's proposed decisions (derived needs-you rows, read
+    // through the kind door: `proposed-decisions.ts`).
+    entities,
+    profiles,
+    entityFacets,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

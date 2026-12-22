@@ -142,10 +142,28 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 const AGENT = "22222222-2222-4222-8222-222222222222";
+const OPTIONS = [
+  { label: "Per seat", value: "seat" },
+  { label: "Usage based", value: "usage" },
+];
+/**
+ * A decision row. A `proposed` one carries real alternatives (`OPTIONS`)
+ * unless it names its own or is `bare`: the reactor asks only those (founder
+ * D1, 21 Dec 2026).
+ */
 async function decision(
   props: Record<string, unknown>,
-  createdByKind: string | null = "ai_agent"
+  createdByKind: string | null = "ai_agent",
+  opts: { bare?: boolean } = {}
 ) {
+  if (
+    props.decisionStatus === "proposed" &&
+    !opts.bare &&
+    !("decisionOptions" in props) &&
+    !("alternatives" in props)
+  ) {
+    props = { ...props, decisionOptions: OPTIONS };
+  }
   const id = randomUUID();
   await q(
     `insert into entities (id, user_id, workspace_id, type, title, properties, system_data, created_by_kind, agent_user_id, created_at, updated_at)
@@ -202,11 +220,6 @@ const slotsCarrying = async (decisionId: string) =>
       .filter((o) => o.decisionId === decisionId)
       .map((o) => ({ sessionId: r.id, ...o }) as Record<string, unknown>)
   );
-
-const OPTIONS = [
-  { label: "Per seat", value: "seat" },
-  { label: "Usage based", value: "usage" },
-];
 
 describe("a proposed decision asks the person (W3)", () => {
   beforeAll(async () => {
@@ -282,7 +295,7 @@ describe("a proposed decision asks the person (W3)", () => {
     expect(await slotsCarrying(id)).toHaveLength(1);
   });
 
-  it("no known session ⇒ a one-slot session named after it; no options ⇒ a confirm that says what each answer does", async () => {
+  it("no known session ⇒ a one-slot session named after it, its title the slot's label", async () => {
     const id = await decision({
       decisionStatus: "proposed",
       summary: "Pricing model",
@@ -296,16 +309,53 @@ describe("a proposed decision asks the person (W3)", () => {
     // only restates the title is not repeated as the why.
     expect(slot!.label).toBe("Pricing model");
     expect(slot).not.toHaveProperty("why");
-    // No prompt: the title heads the card, the answers say what they do.
-    expect(slot!.ask).toEqual({
-      mode: "confirm",
-      yes: { label: "Accept", description: "Marks it accepted" },
-      no: { label: "Reject", description: "Marks it rejected" },
-    });
     // The asker and the cause, stamped server-side: the card's door.
     expect(slot).toMatchObject({
       askedBy: AGENT,
       askCause: { kind: "decision", ref: { kind: "entity", id } },
+    });
+  });
+
+  // Founder D1 (21 Dec 2026, plan aad5dabc S5): a card only when there is
+  // something to choose between. Accept / Reject is a person-only status
+  // move on the decision itself, its needs-you row derived from its status.
+  it("NO real alternatives ⇒ no card and no session: the person decides on the decision itself", async () => {
+    const sid = await session();
+    const homed = await decision(
+      { decisionStatus: "proposed", summary: "Seats until usage data." },
+      "ai_agent",
+      { bare: true }
+    );
+    // One option is not a choice; prose alternatives list nothing.
+    const one = await decision({
+      decisionStatus: "proposed",
+      decisionOptions: [OPTIONS[0]],
+      alternatives: "We looked at usage pricing but it was too early.",
+    });
+    await fire(homed, "create", sid);
+    await fire(one, "create");
+    expect(await slotsCarrying(homed)).toEqual([]);
+    expect(await slotsCarrying(one)).toEqual([]);
+    expect(h.createdSessions).toEqual([]);
+    expect(h.notified).toEqual([]);
+  });
+
+  it("an `alternatives` LIST ⇒ a choose: the decision itself (recommended) against each listed alternative", async () => {
+    const id = await decision({
+      decisionStatus: "proposed",
+      alternatives:
+        "- Usage based — Bills by API call (recommended)\n* Flat fee\nnot a list line\n2. Free tier only — No revenue yet",
+    });
+    await fire(id, "create");
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.ask).toEqual({
+      mode: "choose",
+      options: [
+        { label: "Pricing model", recommended: true },
+        { label: "Usage based", description: "Bills by API call" },
+        { label: "Flat fee" },
+        { label: "Free tier only", description: "No revenue yet" },
+      ],
     });
   });
 
@@ -404,7 +454,10 @@ describe("a proposed decision asks the person (W3)", () => {
   it("a MOVE into proposed asks on its transition; the move's dual-emitted update is not matched", async () => {
     const sid = await session();
     const id = await decision({ decisionStatus: "accepted" });
-    await setProps(id, { decisionStatus: "proposed" });
+    await setProps(id, {
+      decisionStatus: "proposed",
+      decisionOptions: OPTIONS,
+    });
     const tr = { ...move(id, "accepted", "proposed"), sessionId: sid };
     expect(decisionAskReactor.match!(tr)).toBe(true);
     await decisionAskReactor.handler(tr, { boss: {} as never });
@@ -495,14 +548,14 @@ describe("a proposed decision asks the person (W3)", () => {
       sessionId: sid,
       userId: OWNER,
       expectedLabel: slot!.label as string,
-      text: "No — not before the October data",
+      text: "Per seat — not before the October data",
       messageId: null,
-      value: { type: "confirm", confirmed: false },
+      value: { type: "chip", chip: { label: "Per seat", value: "seat" } },
     });
     const [update] = h.updates;
     expect(update!.properties).toMatchObject({
-      decisionStatus: "rejected",
-      chosenOption: "no",
+      decisionStatus: "accepted",
+      chosenOption: "seat",
       rationale:
         "Dated, falsifiable.\n\nWhen deciding: not before the October data",
     });

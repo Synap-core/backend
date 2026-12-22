@@ -2,7 +2,7 @@
  * The words of a space's or a project's own sidebar (plan c3968cb8 §4), as
  * catalogs (`@synap-core/types/i18n`): English is the source and the type.
  * Kind names are NOT here: they come from the vocabulary door through
- * `spaceNav`; Views, Building blocks, Data, Engine and their pages are the pod sidebar's
+ * `spaceNav`; Display, Data, Engine and their pages are the pod sidebar's
  * own words (`components/copy.ts`, `nav.section.*`, `nav.page.*`). DRAFT
  * French ("vous"), awaiting the founder's review.
  */
@@ -16,6 +16,8 @@ export const en = {
   "scope.open.aria": "Open the menu",
   "scope.row.home": "Home",
   "scope.row.settings": "Settings",
+  "scope.row.map": "Map",
+  "scope.row.history": "History",
   "scope.group.goals": "Goals",
   "scope.group.spaces": "Spaces",
   "scope.group.chats": "Chats",
@@ -29,7 +31,6 @@ export const en = {
   "scope.notFound.project":
     "This project no longer exists, or you cannot see it.",
   "scope.partial": "Part of this menu could not load.",
-  "scope.retry": "Retry",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -40,6 +41,8 @@ export const fr: Catalog<typeof en> = {
   "scope.open.aria": "Ouvrir le menu",
   "scope.row.home": "Accueil",
   "scope.row.settings": "Réglages",
+  "scope.row.map": "Carte",
+  "scope.row.history": "Historique",
   "scope.group.goals": "Objectifs",
   "scope.group.spaces": "Espaces",
   "scope.group.chats": "Discussions",
@@ -54,7 +57,6 @@ export const fr: Catalog<typeof en> = {
   "scope.notFound.project":
     "Ce projet n’existe plus, ou vous ne pouvez pas le voir.",
   "scope.partial": "Une partie de ce menu n’a pas pu se charger.",
-  "scope.retry": "Réessayer",
 };
 
 export const SCOPE_NAV_CATALOGS = { en, fr };

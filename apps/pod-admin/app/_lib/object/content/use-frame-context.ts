@@ -193,6 +193,7 @@ export function useFrameContext(
     }
   );
   const has = !!anchor;
+  // raw-detail: the frame bridge's answer, and behind DrawFailed's Details
   const failed = query.isError
     ? query.error?.message || "The frame's context could not be read."
     : null;

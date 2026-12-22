@@ -20,7 +20,8 @@
  * person to key a record on: `hubAuthSkipped`) or answers a one-shot secret
  * or credential ({@link SECRET_HUB_WRITE_PATHS}): never recorded, never
  * replayed. A POST the grant fence classes a read (`hubRouteClass`) writes
- * nothing and is not a write door.
+ * nothing and is not a write door, unless it is listed in
+ * {@link GUARDED_FENCE_READ_ROUTES} (a read by the grant's gate that writes).
  *
  * WHY A HANDLER WRAPPER, NOT A MIDDLEWARE: Hono keeps the FIRST response a
  * chain answers (`compose`: a handler's response is dropped once the context
@@ -211,15 +212,27 @@ export const SECRET_HUB_WRITE_PATHS: readonly string[] = [
  */
 export const EXTERNAL_HUB_WRITE_ROUTES: readonly string[] = [
   "POST /capabilities/execute",
+  // One provider read, spending the owner's LinkedIn lookup budget (it writes
+  // the measured reach back); the effect leaves the pod.
+  "POST /channels/linkedin-reach/:personId",
 ];
 
 /**
  * POSTs the grant fence classes a read (`GRANT_REST_POST_READS`: its own
  * gate decides what the key may do) that run a write all the same: guarded
- * like any write route (`POST /capabilities/execute` runs a capability).
+ * like any write route (`POST /capabilities/execute` runs a capability;
+ * `POST /catalog/refresh` rewrites the `cp_catalog_cache` mirror;
+ * `POST /channels/linkedin-reach/:personId` writes a measurement).
+ *
+ * NOT here, on purpose: `POST /chat/turns` (and `/chat/stream`) answer an SSE
+ * stream and own their retry key (`clientRequestId`: a retry reconnects to the
+ * SAME turn). The wrapper would answer a retry `duplicate-ignored` JSON
+ * instead of the reconnect, breaking that contract (finding 4d8b5f83).
  */
 export const GUARDED_FENCE_READ_ROUTES: readonly string[] = [
   "POST /capabilities/execute",
+  "POST /catalog/refresh",
+  "POST /channels/linkedin-reach/:personId",
 ];
 
 /**

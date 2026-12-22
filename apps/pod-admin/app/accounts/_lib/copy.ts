@@ -24,6 +24,7 @@ export const en = {
   "accounts.noBroker":
     "Accounts can’t be connected on this pod yet: a pod admin has to set it up.",
   "accounts.retry": "Try again",
+  "accounts.sourcesDoor": "Your sources",
   "secrets.title": "Secrets",
   "secrets.hint":
     "{n, plural, =0 {None saved} one {# in your vault} other {# in your vault}}",
@@ -98,6 +99,7 @@ export const fr: Catalog<typeof en> = {
   "accounts.noBroker":
     "Les comptes ne peuvent pas encore être connectés sur ce pod : un admin du pod doit le configurer.",
   "accounts.retry": "Réessayer",
+  "accounts.sourcesDoor": "Vos sources",
   "secrets.title": "Secrets",
   "secrets.hint":
     "{n, plural, =0 {Aucun enregistré} one {# dans votre coffre} other {# dans votre coffre}}",

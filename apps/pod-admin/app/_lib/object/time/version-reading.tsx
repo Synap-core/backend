@@ -28,7 +28,7 @@ import {
   type Ref,
 } from "react";
 import { Button } from "@heroui/react";
-import { ArrowLeft, GitCompare, RotateCw } from "lucide-react";
+import { ArrowLeft, GitCompare } from "lucide-react";
 import { formatDateTime } from "@synap-core/types/value-format";
 import type { TFunction } from "@synap-core/types/i18n";
 import { trpc } from "../../../../lib/trpc";
@@ -45,6 +45,8 @@ import { TIME_CATALOGS, type en } from "./copy";
 import { MakeRelease } from "./make-release";
 import { useDocumentVersions } from "./use-document-versions";
 import { WORKING_COPY, type VersionAddress } from "./version-address";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
+import { readableError } from "../../../../lib/format";
 
 type T = TFunction<typeof en>;
 
@@ -162,7 +164,7 @@ function BackButton({ go, t }: { go: (a: VersionAddress) => void; t: T }) {
 }
 
 /** A read that did not answer: missing (no such version) or failed (Try again). */
-function ReadFailed({
+function VersionUnread({
   query,
   go,
   t,
@@ -172,35 +174,36 @@ function ReadFailed({
   t: T;
 }) {
   const missing = query.error?.data?.code === "NOT_FOUND";
+  const said =
+    query.error?.data?.code === "BAD_REQUEST"
+      ? readableError(query.error.message)
+      : undefined;
   return (
     <BarShell>
-      <p
-        role="alert"
+      <div
         data-version-failed={missing ? "missing" : "failed"}
-        className="min-w-0 flex-1 text-[13px] text-foreground"
+        className="min-w-0 flex-1"
       >
-        {missing ? t("reading.missing") : t("reading.failed")}
-        {!missing && query.error?.data?.code === "BAD_REQUEST" && (
-          <span className="block text-[12px] text-foreground/70">
-            {query.error.message}
-          </span>
+        {missing ? (
+          <p role="alert" className="text-[13px] text-foreground">
+            {t("reading.missing")}
+          </p>
+        ) : (
+          <ResourceRowError
+            message={t("reading.failed")}
+            hint={
+              said ? (
+                <span className="block text-[12px] text-foreground/70">
+                  {said}
+                </span>
+              ) : null
+            }
+            retrying={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
         )}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {!missing && (
-          <Button
-            size="sm"
-            variant="flat"
-            radius="full"
-            isLoading={query.isFetching}
-            startContent={<RotateCw aria-hidden className="h-3.5 w-3.5" />}
-            onPress={() => void query.refetch()}
-          >
-            {t("reading.retry")}
-          </Button>
-        )}
-        <BackButton go={go} t={t} />
       </div>
+      <BackButton go={go} t={t} />
     </BarShell>
   );
 }
@@ -289,7 +292,7 @@ function VersionRead({
   }, []);
 
   if (query.isLoading) return <Loading label={t("reading.loading")} />;
-  if (query.error) return <ReadFailed query={query} go={go} t={t} />;
+  if (query.error) return <VersionUnread query={query} go={go} t={t} />;
   const answer = query.data as AtAnswer;
   const isDraft = !answer.at.isLatest && !answer.at.release;
   const content = documentContent(null, answer);
@@ -409,8 +412,8 @@ function VersionCompare({
 
   if (one.isLoading || two.isLoading)
     return <Loading label={t("compare.loading")} />;
-  if (one.error) return <ReadFailed query={one} go={go} t={t} />;
-  if (two.error) return <ReadFailed query={two} go={go} t={t} />;
+  if (one.error) return <VersionUnread query={one} go={go} t={t} />;
+  if (two.error) return <VersionUnread query={two} go={go} t={t} />;
   if (!sides || !diff) return <Loading label={t("compare.loading")} />;
 
   const from = versionName(sides.before.at, t, locale);

@@ -16,7 +16,6 @@ export {
   humanizeTarget,
   provenanceLabel,
   ruleProvenance,
-  verdictLabel,
   type HumanizeTargetOptions,
   type RuleProvenance,
 } from "@synap-core/types/governance-rules";

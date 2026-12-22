@@ -6,6 +6,7 @@
  *   rename             → `workspacesRouter.update`         (ADMIN floor)
  *   start page         → `workspacesRouter.setPrimarySurface` (ADMIN floor)
  *   health ignore      → `workspacesRouter.setHealthIgnore` (ADMIN floor)
+ *   extension on / off → `workspacesRouter.setExtension`   (ADMIN floor)
  *   move entities      → `entitiesRouter.moveToWorkspace`  (per-entity gate)
  *   move playbooks / automations → `moveToSpace`           (ADMIN floor, destination)
  *   grant kind access  → `profilesRouter.grantAccess`      (ADMIN floor)
@@ -149,6 +150,29 @@ export async function setHealthIgnoreDoor(
     key: input.key,
     ...(input.reason !== undefined ? { reason: input.reason } : {}),
     ...(input.clear ? { clear: true } : {}),
+    ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+  });
+}
+
+/**
+ * Switch an extension of a space off or on → `workspacesRouter.setExtension`
+ * (same visibility answer and ADMIN-floored gate as the health ignore: an
+ * agent proposes). Switching the other way is the undo.
+ */
+export async function setExtensionDoor(
+  actor: WorkspaceOpsActor,
+  input: {
+    workspaceId: string;
+    slug: string;
+    on: boolean;
+    reasoning?: string;
+  }
+) {
+  const ctx = await callerCtx(actor, input.workspaceId);
+  return workspacesRouter.createCaller(ctx).setExtension({
+    workspaceId: input.workspaceId,
+    slug: input.slug,
+    on: input.on,
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
   });
 }

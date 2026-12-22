@@ -50,6 +50,8 @@ import {
   usageTarget,
   type SecretListRow,
 } from "./secret-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
 
 /** Latest events in view before "Show all". */
 const ACTIVITY_CAP = 6;
@@ -143,20 +145,15 @@ export function SecretObject({
       header: {
         kind: "secret",
         title: failed.title,
-        summary: failed.message,
         status: { kind: "down", label: failed.chip },
         breadcrumb: frame.breadcrumb?.(failed.chip),
-        primaryAction: (
-          <Button
-            size="sm"
-            radius="md"
-            variant="flat"
-            onPress={() => void bundle.refetch()}
-          >
-            {t("retry")}
-          </Button>
-        ),
       },
+      children: (
+        <ResourceRowError
+          message={failed.message}
+          onRetry={() => void bundle.refetch()}
+        />
+      ),
     });
   }
 
@@ -199,7 +196,7 @@ export function SecretObject({
               } catch (err) {
                 addToast({
                   title: t("danger.compromised.failed"),
-                  description: (err as Error).message,
+                  description: personError(err),
                   color: "danger",
                 });
                 throw err;
@@ -224,7 +221,7 @@ export function SecretObject({
         } catch (err) {
           addToast({
             title: t("danger.delete.failed"),
-            description: (err as Error).message,
+            description: personError(err),
             color: "danger",
           });
           throw err;

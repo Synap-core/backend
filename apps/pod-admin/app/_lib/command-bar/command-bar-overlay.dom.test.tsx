@@ -36,7 +36,13 @@
  *  - on a project page the cell is told, and its frame reads and writes in,
  *    the project AND its space (rules out "every action refused there");
  *  - Tab leaving the open frame goes back into it (rules out "focus reaches
- *    the page behind a modal").
+ *    the page behind a modal");
+ *  - a cell that declares `chat.send` asks the pod AI through the host's
+ *    turn relay: its question is sent AS THE PERSON as a NEW conversation in
+ *    the page's space (no channel), and the pod's first event, naming the
+ *    room it made, reaches the frame (frame contract 53; rules out "the bar's
+ *    host never answers a turn message"); a cell that does not declare it
+ *    sends nothing.
  *
  * Stood in: tRPC (the cell's row), the host modules read, the theme and the
  * language. The frame host and its protocol are `module-frame`'s, tested
@@ -56,6 +62,29 @@ const h = vi.hoisted(() => ({
   hostLenses: [] as unknown[],
   // What the host posted to the frame (`postToFrame`).
   posted: [] as unknown[],
+  // What the turn relay sent the pod (`POST /api/chat/turns`).
+  fetched: [] as Array<{ url: string; body: unknown }>,
+}));
+
+vi.mock("../../../lib/pod-address", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/pod-address")>()),
+  podUrl: () => "https://pod.test",
+}));
+vi.mock("../../../lib/pod-fetch", () => ({
+  podFetch: async (url: string, init?: RequestInit) => {
+    h.fetched.push({
+      url,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+    });
+    const part = (data: Record<string, unknown>) =>
+      `data: ${JSON.stringify({ type: "data-synap-turn", id: "e", data })}\n\n`;
+    const room = "22222222-2222-4222-8222-222222222222";
+    return new Response(
+      part({ type: "start", seq: 0, turnId: "t1", channelId: room }) +
+        part({ type: "complete", seq: 1, turnId: "t1", channelId: room }),
+      { status: 200, headers: { "content-type": "text/event-stream" } }
+    );
+  },
 }));
 
 vi.mock("@synap-core/types/cell-bridge", async (importOriginal) => {
@@ -129,6 +158,20 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/open/entity/e-1",
   useRouter: () => ({ push() {}, replace() {} }),
 }));
+// The frame reads the pod's dictation door (a query, for the microphone it
+// lends the cell); this file is about the frame's protocol, so the door
+// answers "no microphone" without a query client.
+vi.mock("./voice-door", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./voice-door")>()),
+  useVoiceDoor: () => ({
+    shown: false,
+    setup: false,
+    records: false,
+    status: { state: "loading" as const },
+    fetching: false,
+    refetch() {},
+  }),
+}));
 // Pod admin's own bar, as a probe: whether it is open, and on which words.
 vi.mock("../../(admin)/components/search-modal", () => ({
   SearchModal: ({
@@ -201,6 +244,7 @@ afterEach(() => {
   h.contextAsked = [];
   h.hostLenses = [];
   h.posted = [];
+  h.fetched = [];
   vi.useRealTimers();
 });
 
@@ -676,6 +720,7 @@ describe("the real overlay frame", () => {
       open: true,
       context: CONTEXT,
       query: "crm",
+      dictation: "unavailable",
     });
     act(() => root!.render(draw(false, undefined, CONTEXT, "crm")));
     expect(shows().at(-1)).not.toHaveProperty("query");
@@ -730,6 +775,7 @@ describe("the real overlay frame", () => {
       open: true,
       context: CONTEXT,
       pages,
+      dictation: "unavailable",
     });
     act(() => root!.render(drawPages(false)));
     expect(shows().at(-1)).not.toHaveProperty("pages");
@@ -805,6 +851,109 @@ describe("the real overlay frame", () => {
       vi.advanceTimersByTime(FRAME_START_TIMEOUT_MS + 10);
     });
     expect(states.at(-1)).toBe("failed");
+  });
+});
+
+describe("the bar asks the pod AI (frame contract 53)", () => {
+  const ROOM = "22222222-2222-4222-8222-222222222222";
+  const cellRow = (writes: unknown[]) => ({
+    rendererType: "frame",
+    rendererSource: "export default function Bar() { return null; }",
+    trustLevel: "installed",
+    writes,
+  });
+  const ready = () => ({
+    state: "ready",
+    setSha256: "a",
+    modules: MODULES,
+    kitExports: [],
+  });
+  const fromFrame = (data: unknown) => {
+    const win = (q("iframe") as HTMLIFrameElement).contentWindow!;
+    const event = new MessageEvent("message", { data, origin: "null" });
+    Object.defineProperty(event, "source", { value: win });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+  };
+  const ask = {
+    type: "synap:turn:send",
+    v: 1,
+    clientRequestId: "k1",
+    text: "What is due this week?",
+    newConversation: true,
+  };
+  const drawIn = (context: CommandBarContext) => (
+    <CommandBarFrame
+      cellKey={KEY}
+      open
+      context={context}
+      onClose={() => undefined}
+      onState={() => undefined}
+    />
+  );
+
+  it("sends the question as a NEW conversation in the page's space, and the pod's first event names the room it made", async () => {
+    h.cell = { data: cellRow([{ op: "chat.send" }]), error: null };
+    h.modules = ready();
+    mount(drawIn({ workspaceId: "w-1", projectId: null, anchor: null }));
+    fromFrame({ type: "synap:mounted" });
+    fromFrame(ask);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(h.fetched).toEqual([
+      {
+        url: "https://pod.test/api/chat/turns",
+        body: {
+          newConversation: true,
+          workspaceId: "w-1",
+          content: "What is due this week?",
+          clientRequestId: "k1",
+        },
+      },
+    ]);
+    const turn = h.posted.filter((m) =>
+      String((m as { type?: unknown }).type).startsWith("synap:turn:")
+    ) as Array<{ type: string; event?: Record<string, unknown> }>;
+    expect(turn[0]?.type).toBe("synap:turn:event");
+    expect(turn[0]?.event).toMatchObject({ type: "start", channelId: ROOM });
+    expect(turn.at(-1)?.type).toBe("synap:turn:done");
+  });
+
+  it("on a pod-wide page the question carries no space", async () => {
+    h.cell = { data: cellRow([{ op: "chat.send" }]), error: null };
+    h.modules = ready();
+    mount(drawIn(CONTEXT));
+    fromFrame({ type: "synap:mounted" });
+    fromFrame(ask);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(h.fetched.map((f) => f.body)).toEqual([
+      {
+        newConversation: true,
+        content: "What is due this week?",
+        clientRequestId: "k1",
+      },
+    ]);
+  });
+
+  it("a cell that does not declare chat.send sends nothing", async () => {
+    h.cell = { data: cellRow([{ op: "run_command" }]), error: null };
+    h.modules = ready();
+    mount(drawIn({ workspaceId: "w-1", projectId: null, anchor: null }));
+    fromFrame({ type: "synap:mounted" });
+    fromFrame(ask);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(h.fetched).toEqual([]);
+    expect(
+      h.posted.some((m) =>
+        String((m as { type?: unknown }).type).startsWith("synap:turn:")
+      )
+    ).toBe(false);
   });
 });
 

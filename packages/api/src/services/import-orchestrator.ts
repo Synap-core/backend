@@ -69,6 +69,7 @@ import {
   readImportSourceLinks,
 } from "./import/import-source-links.js";
 import { aiEnrichImportItems } from "../import/import-ai.js";
+import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
   makeGraphResolver,
@@ -776,6 +777,7 @@ export class ImportOrchestrator {
       workspaceId: args.workspaceId,
       existingProjects: context.existingProjects,
       heldViewKeys: context.heldViewKeys,
+      existingViews: context.existingViews,
       kindPlural: (slug) => {
         const noun = resolveObjectNounPlural(slug);
         return noun ? noun.charAt(0).toUpperCase() + noun.slice(1) : slug;
@@ -1051,6 +1053,7 @@ export class ImportOrchestrator {
       workspaceId: wsId,
       sourceKind: `import:${input.source}`,
       entityKinds: [...validSlugs],
+      instructions: [EXCERPT_INSTRUCTION],
     });
     let deepStructureMeta: StructureRunMeta | null | undefined;
 
@@ -1741,6 +1744,9 @@ export class ImportOrchestrator {
       workspaceId,
       userId,
       sessionId: this.ctx.sessionId ?? null,
+      // An import files only into the projects its ops name, never into the
+      // run session's (inherited) project (`Context.projectPlacementExplicitOnly`).
+      projectPlacementExplicitOnly: true as const,
       // LINEAGE: the analyze-time proposal authorizes every row this apply
       // writes — `entities.source_proposal_id` / `relations.source_proposal_id`
       // / `events.proposal_id` name it, which is what lets revert tell this
@@ -2253,6 +2259,7 @@ export class ImportOrchestrator {
       workspaceId: wsId,
       sourceKind: `import:${input.source}`,
       entityKinds: [...validSlugs],
+      instructions: [EXCERPT_INSTRUCTION],
     });
     let largeStructureMeta: StructureRunMeta | null | undefined;
 
@@ -2290,6 +2297,7 @@ export class ImportOrchestrator {
     };
     let sectionCopiesRemoved = 0;
     let extractedWithoutExcerpt = 0;
+    let extractedExcerptRejected = 0;
     let inventedFieldsDropped = 0;
     const kindCorrected: Record<string, number> = {};
     const changedBy: ImportChangedBy = {};
@@ -2387,6 +2395,7 @@ export class ImportOrchestrator {
         extractedDropped[r as keyof typeof extractedDropped] += n;
       sectionCopiesRemoved += deep.stats.sectionCopiesRemoved;
       extractedWithoutExcerpt += deep.stats.extractedWithoutExcerpt ?? 0;
+      extractedExcerptRejected += deep.stats.extractedExcerptRejected ?? 0;
       inventedFieldsDropped += deep.stats.inventedFieldsDropped ?? 0;
       for (const [t, n] of Object.entries(deep.stats.kindCorrected))
         kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
@@ -2565,6 +2574,7 @@ export class ImportOrchestrator {
       extractedDropped,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
+      extractedExcerptRejected,
       inventedFieldsDropped,
       kindCorrected,
       changedBy,

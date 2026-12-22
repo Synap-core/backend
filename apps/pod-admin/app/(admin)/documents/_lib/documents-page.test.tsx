@@ -1,6 +1,6 @@
 /**
  * Data › Documents as drawn: each state says what it is (a FAILED read is
- * the error with Retry, never "No documents yet"; a failed refresh or Load
+ * the error with Try again, never "No documents yet"; a failed refresh or Load
  * more keeps the rows; a change of filters draws no old rows), each row is
  * one door to the document's page, the page asks `documents.list` with the
  * filters of its address as an infinite list with no placeholder, and the
@@ -82,6 +82,7 @@ vi.mock("../../../../lib/trpc", () => ({
 import { en as displayEn } from "../../display/_lib/copy";
 import { en, fr as frCatalog } from "./copy";
 import { en as hubEn } from "../../components/section-hub-copy";
+import { GALLERY_GRID } from "../../components/gallery-card";
 import { DocumentsPage } from "./documents-page";
 
 const ROWS = [
@@ -141,12 +142,12 @@ beforeEach(() => {
 });
 
 describe("DocumentsPage", () => {
-  it("draws a failed read as the error with Retry, never as an empty list", () => {
+  it("draws a failed read as the error with Try again, never as an empty list", () => {
     h.list = failedFirst;
     const html = draw();
     expect(html).toContain(en["list.failed"]);
     expect(html).toContain('role="alert"');
-    expect(html).toContain(">Retry<");
+    expect(html).toContain(">Try again<");
     expect(html).not.toContain(en["list.empty"]);
     expect(html).not.toContain(en["list.noMatch"]);
   });
@@ -157,7 +158,7 @@ describe("DocumentsPage", () => {
       expect(options).not.toHaveProperty("placeholderData");
     }
     // A failed read after a filter change is this list's first answer:
-    // FAILED with Retry, never the previous filter's rows as "partial".
+    // FAILED with Try again, never the previous filter's rows as "partial".
     h.search = "type=file";
     h.list = failedFirst;
     const html = draw();
@@ -194,7 +195,7 @@ describe("DocumentsPage", () => {
     const html = draw();
     expect(html).toContain("Launch brief");
     expect(html).toContain(en["list.moreFailed"]);
-    expect(html).toContain(`>${en["list.retry"]}<`);
+    expect(html).toContain(">Try again<");
   });
 
   it("offers Load more while there is a next page", () => {
@@ -317,7 +318,7 @@ describe("DocumentsPage", () => {
     expect(html).not.toContain("did not answer");
   });
 
-  it("says the spaces could not be read, with Retry, never an empty Space chip", () => {
+  it("says the spaces could not be read, with Try again, never an empty Space chip", () => {
     h.spaces = {
       isLoading: false,
       isError: true,
@@ -335,7 +336,7 @@ describe("DocumentsPage", () => {
 });
 
 describe("DocumentsPage as a grid or a list", () => {
-  const GRID = "grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3";
+  const GRID = GALLERY_GRID;
   const pressed = (html: string, label: string) =>
     new RegExp(
       `<button[^>]*aria-label="${label}"[^>]*aria-pressed="true"`
@@ -455,7 +456,7 @@ describe("Pages: the same list with the html preset", () => {
     expect(html).not.toContain(en["list.empty"]);
   });
 
-  it("says a failed read is the Pages' words with Retry, never an empty list", () => {
+  it("says a failed read is the Pages' words with Try again, never an empty list", () => {
     h.list = failedFirst;
     const html = drawPages();
     expect(html).toContain(en["pages.list.failed"]);

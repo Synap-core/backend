@@ -7,12 +7,12 @@
  *  - the bundle has the cell: its code is read and run in a frame (rules out
  *    "pod admin draws the forecast itself");
  *  - no bundle, or a bundle without the cell: the plan note and the Pod health
- *    door, no Retry, no frame (rules out "a blank" and "an error tone for a
+ *    door, no Try again, no frame (rules out "a blank" and "an error tone for a
  *    pod with no plan");
- *  - a failed renderer read: the failure with Retry, never the plan note;
+ *  - a failed renderer read: the failure with Try again, never the plan note;
  *  - Make room with no alert open: both disk actions with what they free
  *    (rules out "the actions appear only on an alert", Health's rule);
- *  - nothing to free: said, no action; a failed read: the failure with Retry,
+ *  - nothing to free: said, no action; a failed read: the failure with Try again,
  *    never "nothing to free".
  */
 import { describe, expect, it, vi } from "vitest";
@@ -122,12 +122,12 @@ describe("the forecast is the bundle's cell", () => {
     expect(out).not.toContain("days");
   });
 
-  it("no bundle: the plan note and the Health door, no Retry", () => {
+  it("no bundle: the plan note and the Health door, no Try again", () => {
     const out = forecast(status([], null));
     expect(out).toContain("The disk forecast comes with a Synap plan");
     expect(out).toContain("All readings on Pod health");
     expect(out).toContain('href="/health"');
-    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Try again");
     expect(out).not.toContain("<iframe");
   });
 
@@ -138,17 +138,17 @@ describe("the forecast is the bundle's cell", () => {
     expect(out).toContain("renderers are older than the disk forecast");
     expect(out).not.toContain("comes with a Synap plan");
     expect(out).toContain('href="/health"');
-    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("Try again");
     expect(out).not.toContain("<iframe");
   });
 
-  it("a failed renderer read: the failure with Retry, never the plan note", () => {
+  it("a failed renderer read: the failure with Try again, never the plan note", () => {
     const out = forecast({
       isLoading: false,
       error: { data: { code: "INTERNAL_SERVER_ERROR" } },
       data: undefined,
     });
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).not.toContain("comes with a Synap plan");
   });
 });
@@ -229,10 +229,10 @@ describe("Make room", () => {
     expect(out).not.toContain(">Trim<");
   });
 
-  it("a failed read: the failure with Retry, never nothing to free", () => {
+  it("a failed read: the failure with Try again, never nothing to free", () => {
     const out = room({ kind: "failed", onRetry: () => {} });
     expect(out).toContain("Couldn’t read what can be freed.");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).not.toContain("Nothing to free");
   });
 });

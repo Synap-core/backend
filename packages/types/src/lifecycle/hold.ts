@@ -381,6 +381,7 @@ export function parseHoldMovesRef(
  */
 export type UntilTarget =
   | { kind: "date"; at: string }
+  | { kind: "moot"; proposalId: string }
   | { kind: "fact"; ref: HoldDevRef; to: string | null }
   | { kind: "wait"; ref: HoldWaitRef }
   | {
@@ -399,6 +400,8 @@ export function classifyUntilMoves(
   moves: string,
   to?: string | null
 ): Exclude<UntilTarget, { kind: "date" }> | null {
+  const moot = parseMootRef(moves);
+  if (moot) return moot;
   const fact = parseHoldDevRef(moves);
   if (fact) return { kind: "fact", ref: fact, to: to ?? null };
   const wait = parseHoldWaitRef(moves);
@@ -407,11 +410,30 @@ export function classifyUntilMoves(
   return subject ? { kind: "subject", ...subject, to: to ?? null } : null;
 }
 
+/** The prefix of the reconciler's condition: nothing is left to decide in a proposal. */
+export const UNTIL_MOOT_PREFIX = "moot:";
+
+/**
+ * `moot:<proposal id>`: the proposal has nothing left to decide (its target is
+ * gone, or already holds what it proposes). The reconciler's own condition:
+ * only a Wait's door takes it (`UntilProblemOptions.mootRef`), never a hold or
+ * a question's `resolvesWhen`.
+ */
+export function parseMootRef(
+  ref: string
+): { kind: "moot"; proposalId: string } | null {
+  if (!ref.startsWith(UNTIL_MOOT_PREFIX)) return null;
+  const id = ref.slice(UNTIL_MOOT_PREFIX.length).trim();
+  return isUuid(id) ? { kind: "moot", proposalId: id.toLowerCase() } : null;
+}
+
 /** THE ONE SPELLING of a `moves` ref (ids and repos lowercased where the ref says so). */
 export function untilMovesRef(
   target: Exclude<UntilTarget, { kind: "date" }>
 ): string {
   switch (target.kind) {
+    case "moot":
+      return `${UNTIL_MOOT_PREFIX}${target.proposalId}`;
     case "fact":
       return holdDevMovesRef(target.ref);
     case "wait":
@@ -513,6 +535,11 @@ export interface UntilProblemOptions {
    * grammar). Off for a hold: its date is `until.date`.
    */
   dateRef?: boolean;
+  /**
+   * The reconciler's `moot:<proposal id>` form is accepted (a Wait's grammar
+   * only). Off for a hold and a question: they cannot name it.
+   */
+  mootRef?: boolean;
   /** What a date must lie ahead of; absent = the shape alone is judged. */
   now?: Date;
   /** Shape only (an approved replay): a date that passed meanwhile is no fault. */
@@ -572,7 +599,14 @@ export function untilProblem(
       return null;
     }
     const target = classifyUntilMoves(until.moves);
-    if (target?.kind === "wait") {
+    if (target?.kind === "moot") {
+      if (!opts.mootRef) {
+        return `${field}.moves "${UNTIL_MOOT_PREFIX}" is the reconciler's own condition: it is not offered here.`;
+      }
+      if (until.to != null) {
+        return `${field}.to does not apply to "${UNTIL_MOOT_PREFIX}": remove it.`;
+      }
+    } else if (target?.kind === "wait") {
       if (until.to != null) {
         return `${field}.to does not apply to "${target.ref.kind}:": remove it.`;
       }

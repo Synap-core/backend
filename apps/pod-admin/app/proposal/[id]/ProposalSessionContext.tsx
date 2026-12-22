@@ -21,25 +21,10 @@ import {
   type ProposalFacts,
 } from "../../(admin)/review/_lib/review-rows";
 import { afterDecision, readOf } from "./proposal-session-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 /** Review reads its rows without the per-proposal facts it needs for verbs. */
 const NO_FACTS: ReadonlyMap<string, ProposalFacts> = new Map();
-
-/**
- * What could not be read, said once, with ONE retry that re-asks every read
- * that failed — the pattern the console's other unreadable sections use
- * (`agent-object.tsx`), never a red line and a retry per part.
- */
-function Unread({ text, onRetry }: { text: string; onRetry: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <p className="text-[12.5px] text-status-down">{text}</p>
-      <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-        Retry
-      </Button>
-    </div>
-  );
-}
 
 // ─── After the decision (the /proposal page) ─────────────────────────────────
 
@@ -67,8 +52,8 @@ export function AfterDecision({
   if (read.state === "loading" || read.state === "absent") return null;
   if (read.state === "failed") {
     return (
-      <Unread
-        text="What waits next couldn’t be read."
+      <ResourceRowError
+        message="What waits next couldn’t be read."
         onRetry={() => void query.refetch()}
       />
     );

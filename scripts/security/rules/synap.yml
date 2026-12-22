@@ -1,0 +1,83 @@
+# Our own Opengrep rules. Each one is the check of a security practice kept in
+# the Synap pod (Builder space, kind Best Practice, category security): the
+# practice says why, the rule finds candidates. A match is a question for the
+# reviewer, never a finding by itself. Written here on purpose: the public
+# registry's rules carry their own licence.
+rules:
+  - id: sql-raw-with-interpolation
+    languages: [typescript]
+    severity: ERROR
+    message: "Raw SQL built from a value. Use a bound parameter (sql`...${value}`) or show the value is a constant."
+    pattern-either:
+      - pattern: "sql.raw(`...${$X}...`)"
+      - pattern: "sql.raw($A + $B)"
+
+  - id: shell-command-with-interpolation
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: "A shell command built from a value. Use execFile or spawn with an argument list."
+    pattern-either:
+      - pattern: "exec(`...${$X}...`, ...)"
+      - pattern: "execSync(`...${$X}...`, ...)"
+      - pattern: "spawn(`...${$X}...`, ..., {..., shell: true, ...})"
+
+  - id: request-value-reaches-fetch
+    mode: taint
+    languages: [typescript]
+    severity: ERROR
+    message: "A value from the request decides where the server connects (SSRF). Use safePublicFetch."
+    pattern-sources:
+      - pattern: "$C.req.query(...)"
+      - pattern: "$C.req.param(...)"
+      - pattern: "$C.req.json(...)"
+      - patterns:
+          - pattern: "input.$FIELD"
+          - metavariable-regex:
+              metavariable: $FIELD
+              regex: (?i).*(url|uri|host|endpoint).*
+    pattern-sanitizers:
+      - pattern: "encodeURIComponent(...)"
+    pattern-sinks:
+      - patterns:
+          - pattern: "fetch($URL, ...)"
+          - focus-metavariable: $URL
+
+  - id: secret-in-log
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: "A field named like a secret is written to a log."
+    patterns:
+      - pattern: "$LOG.$LEVEL({..., $KEY: $VALUE, ...}, ...)"
+      - metavariable-regex:
+          metavariable: $LOG
+          regex: (?i)^(.*\.)?(log|logger|console)$
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: (?i)^(password|passwd|secret|token|accessToken|refreshToken|apiKey|authorization|cookie|privateKey)$
+
+  - id: secret-compared-with-equals
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: "A secret compared with ===. Use safeTokenEqual (constant time)."
+    patterns:
+      - pattern-either:
+          - pattern: "$A === $B"
+          - pattern: "$A !== $B"
+      - metavariable-regex:
+          metavariable: $A
+          regex: (?i)^(.*\.)?(\w*(secret|signature|hmac|apiKey|bearerToken|accessToken))$
+      - pattern-not: "$A === undefined"
+      - pattern-not: "$A !== undefined"
+      - pattern-not: "$A === null"
+      - pattern-not: "$A !== null"
+      - pattern-not: '$A === "..."'
+      - pattern-not: '$A !== "..."'
+
+  - id: html-set-without-sanitizer
+    languages: [typescript]
+    severity: WARNING
+    message: "HTML set directly. Show that the value is a constant or was sanitized."
+    patterns:
+      - pattern: "<$EL ... dangerouslySetInnerHTML={{__html: $X}} ... />"
+      - pattern-not: '<$EL ... dangerouslySetInnerHTML={{__html: "..."}} ... />'
+      - pattern-not: "<$EL ... dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(...)}} ... />"

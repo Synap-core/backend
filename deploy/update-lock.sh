@@ -183,6 +183,18 @@ synap_update_lock() {
         return 0
     fi
 
+    # An update that takes a hop first (synap _ue_take_hop) runs it as a CHILD of
+    # the engine that holds the lock: let it in when that engine, named by the
+    # engine itself, is one of our ancestors. The parent keeps the lock.
+    if [ -n "${SYNAP_LOCK_HOP_PARENT:-}" ] && [ "$SYNAP_LOCK_HOP_PARENT" != "$$" ]; then
+        _sul_p="$PPID"; _sul_i=0
+        while [ "${_sul_p:-0}" -gt 1 ] 2>/dev/null && [ "$_sul_i" -lt 8 ]; do
+            [ "$_sul_p" = "$SYNAP_LOCK_HOP_PARENT" ] && return 0
+            _sul_p="$(ps -o ppid= -p "$_sul_p" 2>/dev/null | tr -d ' ')"
+            _sul_i=$((_sul_i + 1))
+        done
+    fi
+
     if [ "${SYNAP_LOCK_IMPL:-}" != mkdir ] && command -v flock >/dev/null 2>&1; then
         exec 9>>"$_sul_file" || { echo "❌ cannot open $_sul_file" >&2; return 1; }
         if [ "$_sul_wait" -gt 0 ]; then flock -w "$_sul_wait" 9; else flock -n 9; fi || {

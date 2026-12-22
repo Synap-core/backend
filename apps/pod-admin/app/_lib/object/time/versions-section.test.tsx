@@ -215,7 +215,7 @@ describe("the Versions section", () => {
   it("speaks French", () => {
     const html = draw({ locale: "fr" }, createT("fr", TIME_CATALOGS));
     expect(html).toContain(fr["versions.working"]);
-    expect(html).toContain("Version publiée 2 · Pricing agreed");
+    expect(html).toContain("Version validée 2 · Pricing agreed");
     expect(html).not.toContain(en["versions.revisions.show"]);
   });
 });

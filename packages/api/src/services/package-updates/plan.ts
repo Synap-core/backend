@@ -250,9 +250,11 @@ async function wholePackagePlan(
     throw new TRPCError({
       code: "NOT_FOUND",
       message:
-        p.hasUpdate === false
-          ? `"${p.slug}" is up to date: no update waits for it.`
-          : `Cannot compare "${p.slug}" with the catalog: ${p.reason ?? "unknown reason"}`,
+        p.off && p.reason
+          ? `"${p.slug}": ${p.reason}`
+          : p.hasUpdate === false
+            ? `"${p.slug}" is up to date: no update waits for it.`
+            : `Cannot compare "${p.slug}" with the catalog: ${p.reason ?? "unknown reason"}`,
     });
   }
   const items = p.kind === "workspace" ? await spaceDataChanges(p.slug) : [];

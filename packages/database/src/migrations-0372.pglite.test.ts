@@ -297,6 +297,7 @@ describe("migration 0555 and the claim's trust", () => {
         trust: "asserted",
         principalUserId: "u-1",
         principalAgentUserId: null,
+        claimedAt: expect.any(Date),
       },
       supersedable: true,
     });
