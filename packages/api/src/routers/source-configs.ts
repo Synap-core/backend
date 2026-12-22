@@ -353,7 +353,6 @@ export const sourceConfigsRouter = router({
           workspaceId: input.workspaceId,
         });
       } catch (err) {
-        await removeSourceConfigRow(created.id);
         throw err;
       }
       const sync = await startFirstSync(subscription.id);
