@@ -143,11 +143,13 @@ const PROJECT_HOSTED_ON =
   "a project can link to another pod, or to one project there (`hostedOn`, projects.metadata.hostedOn; plan team-pod-link); the `sample` description is tightened to pay for it, after the manifest was frozen";
 
 const PROJECT_PARENT =
-  "a project can sit inside another (`parentProjectId`; design e896d1aa slice 1, founder 22 Dec 2026), after the manifest was frozen";
+  "a project can sit inside another (`parentProjectId`; design e896d1aa slice 1, founder 22 Dec 2026); the `phase` and `targetDate` descriptions are tightened to pay for it, after the manifest was frozen";
 
 const ACCEPTED: Record<string, string> = {
   "synap_create_project.properties.parentProjectId": PROJECT_PARENT,
   "synap_update_project.properties.parentProjectId": PROJECT_PARENT,
+  "synap_update_project.properties.phase.description": PROJECT_PARENT,
+  "synap_update_project.properties.targetDate.description": PROJECT_PARENT,
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,

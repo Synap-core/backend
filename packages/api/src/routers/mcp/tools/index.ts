@@ -6347,15 +6347,13 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe(
-            "Legacy lifecycle label (free text, ≤120 chars). Superseded by tracks for method position: use synap_list_tracks / synap_advance_track. null clears it; omit to leave it."
+            "Legacy label (≤120 chars); a method's position is on its track (synap_list_tracks). null clears."
           ),
         targetDate: z
           .string()
           .nullable()
           .optional()
-          .describe(
-            "Deadline as an ISO-8601 date (e.g. '2026-12-15'). null clears it; omit to leave it."
-          ),
+          .describe("Deadline, ISO-8601 (e.g. '2026-12-15'); null clears."),
         sample: z
           .boolean()
           .optional()
