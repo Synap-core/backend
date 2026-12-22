@@ -22,7 +22,7 @@ export function useTypeRelevances(spaceId: string | null): {
 } {
   const utils = trpc.useUtils();
   const read = useQuery({
-    queryKey: ["space-type-relevances", spaceId],
+    queryKey: ["space-type-relevances"],
     queryFn: () =>
       utils.client.profiles.list.query(
         { relevance: true },
