@@ -238,7 +238,8 @@ describe("through deepStructureImportItems", () => {
 
   it("the quoted passage becomes the record's body; stats count hollow and invented", async () => {
     const out = await deepStructureImportItems(
-      [item("SFT", NOTE)],
+      // Past the atomic size: a shorter note is not split (rule 6).
+      [item("SFT", `${NOTE}\n${"Another line of the note. ".repeat(30)}`)],
       answering([
         {
           tempId: "a",
