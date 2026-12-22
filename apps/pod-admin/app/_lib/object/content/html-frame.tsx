@@ -38,6 +38,7 @@ import {
 } from "@synap-core/types/cell-bridge";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -47,7 +48,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import { trpc } from "../../../../lib/trpc";
 import { humanizeBytes } from "../../../../lib/format";
@@ -324,7 +325,11 @@ export function HtmlFrame({
   const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
-  const queryClient = useQueryClient();
+  // The console's query cache keeps a page's answers between visits
+  // (`kept-page-reads.ts`). Running a page does not depend on it: under a
+  // host with no cache (a render outside the console's providers) the page
+  // runs as before and keeps nothing.
+  const queryClient = useContext(QueryClientContext) ?? null;
   // What this load learned from refreshing the answers it drew from memory.
   const [kept, setKept] = useState<KeptPageState>({ state: "fresh" });
   // The reader is in the page (the pointer went over it, or focus into it):
@@ -448,10 +453,11 @@ export function HtmlFrame({
     // A stored page or an HTML cell keeps its answers between visits; a
     // review never does (`kept-page-reads.ts`).
     const keeps =
+      queryClient &&
       readAs &&
       (readAs.kind === "document" || readAs.kind === "cell") &&
       !reviewKey;
-    if (keeps && keptRun.current?.run !== run) {
+    if (keeps && queryClient && keptRun.current?.run !== run) {
       keptRun.current = {
         run,
         reads: createKeptPageReads(queryClient, {

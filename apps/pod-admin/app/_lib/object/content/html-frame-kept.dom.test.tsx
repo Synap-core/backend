@@ -16,8 +16,9 @@
  *  - a context change that runs the bridge again keeps the same kept reads
  *    (rules out "Updating stays forever after the console's context moved").
  *
- * Stood in: the kept reads (a fake whose state the test sets), tRPC, the
- * query client. Each frame element gets exactly one `load` (jsdom's own, or
+ * Stood in: the kept reads (a fake whose state the test sets), tRPC. The
+ * console's query client is a real one, through its provider; without one
+ * the page runs and keeps nothing (last row). Each frame element gets exactly one `load` (jsdom's own, or
  * the test's when jsdom fires none), counted at the document.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,12 +58,6 @@ vi.mock("./kept-page-reads", () => ({
   },
 }));
 
-vi.mock("@tanstack/react-query", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
-  const client = new actual.QueryClient();
-  return { ...actual, useQueryClient: () => client };
-});
-
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ client: {} }),
@@ -70,6 +65,8 @@ vi.mock("../../../../lib/trpc", () => ({
   },
 }));
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 import { HtmlFrame } from "./html-frame";
 import { en } from "./frame-copy";
 
@@ -130,18 +127,25 @@ async function settle(state: FakeTracker["state"]) {
 async function mount() {
   await act(async () => {
     root.render(
-      <HtmlFrame
-        html={PAGE}
-        workspaceId={null}
-        title="Work page"
-        surface={{ kind: "document", id: "d1" }}
-      />
+      withCache(
+        <HtmlFrame
+          html={PAGE}
+          workspaceId={null}
+          title="Work page"
+          surface={{ kind: "document", id: "d1" }}
+        />
+      )
     );
   });
   await loadedOnce();
 }
 
 const leftLine = en["left.line"];
+
+const cache = new QueryClient();
+const withCache = (el: ReactElement) => (
+  <QueryClientProvider client={cache}>{el}</QueryClientProvider>
+);
 
 describe("a page drawn from kept answers, when its refresh settles", () => {
   it("a changed answer runs the page again in a new frame whose load is its first, never 'the page left'", async () => {
@@ -211,12 +215,14 @@ describe("a page drawn from kept answers, when its refresh settles", () => {
     expect(container.textContent).toContain("Updating");
     await act(async () => {
       root.render(
-        <HtmlFrame
-          html={PAGE}
-          workspaceId="ws-2"
-          title="Work page"
-          surface={{ kind: "document", id: "d1" }}
-        />
+        withCache(
+          <HtmlFrame
+            html={PAGE}
+            workspaceId="ws-2"
+            title="Work page"
+            surface={{ kind: "document", id: "d1" }}
+          />
+        )
       );
     });
     expect(fake.made).toHaveLength(1);
@@ -226,5 +232,21 @@ describe("a page drawn from kept answers, when its refresh settles", () => {
         (b) => b.textContent === en["kept.retry"]
       )
     ).toBe(true);
+  });
+
+  it("with no query cache above it, the page runs and keeps nothing", async () => {
+    await act(async () => {
+      root.render(
+        <HtmlFrame
+          html={PAGE}
+          workspaceId={null}
+          title="Work page"
+          surface={{ kind: "document", id: "d1" }}
+        />
+      );
+    });
+    await loadedOnce();
+    expect(fake.made).toHaveLength(0);
+    expect(frame()).not.toBeNull();
   });
 });

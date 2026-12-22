@@ -18,14 +18,6 @@ const h = vi.hoisted(() => ({
   asked: [] as unknown[],
 }));
 
-// `HtmlFrame` keeps a page's reads in the console's query cache
-// (`kept-page-reads.ts`); the console always provides one.
-vi.mock("@tanstack/react-query", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
-  const client = new actual.QueryClient();
-  return { ...actual, useQueryClient: () => client };
-});
-
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ client: {} }),
