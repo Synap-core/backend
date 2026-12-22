@@ -16,7 +16,8 @@
  * it is recorded in `stopFailed[]` with the reason.
  *
  * What a real stop exists for, and nothing more is claimed:
- *   - QUEUED pg-boss jobs whose payload names the session (`sessionId` /
+ *   - QUEUED pg-boss jobs of a session-WORK queue (`SESSION_WORK_QUEUES`: never
+ *     a job that reacts to a fact) whose payload names the session (`sessionId` /
  *     `focusSessionId`) or the session's channel (`channelId` — the IS kickoff
  *     of a playbook run), owner-floored on `data.userId` → cancelled.
  *   - RUNNING chat turns in the session's channel → durable `cancel_requested`
@@ -53,6 +54,8 @@ import {
 import type { SQL } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { IMPORT_CORPUS_QUEUE } from "@synap/jobs/workers/import-corpus-worker.js";
+import { IMPORT_UNITS_QUEUE } from "@synap/jobs/workers/import-units-worker.js";
+import { AGENT_TURN_QUEUE } from "@synap/jobs/workers/agent-turn-queue.js";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "cancel-session" });
@@ -102,6 +105,27 @@ export interface StopSessionWorkDeps {
 const QUEUED_STATES = ["created", "retry"];
 export const JOB_SCAN_LIMIT = 200;
 
+/**
+ * The pg-boss queues that carry a session's OWN WORK — the only jobs a cancel
+ * stops (and a rerun waits on). An ALLOW-list, on purpose: a job naming the
+ * session (`sessionId` / `focusSessionId` / `channelId`) is not always work. The
+ * jobs that REACT to a fact name the session too — `automation-trigger-match`
+ * (the matcher hop of every emitted fact, the cancel's own "session cancelled"
+ * included), `session-recap`, `inbound-attachment-ingest` — and stopping those
+ * drops a fact's reactions: automations that react to the cancel never ran
+ * (seen live 21 Dec). Every fact reaches its reactions, never missed. With an
+ * allow-list a new reaction queue is safe by default; a new work queue that
+ * should stop on cancel is added here. Work today:
+ *   - the agent-turn queue (`AGENT_TURN_QUEUE`): a playbook run's IS kickoff
+ *     names `channelId`, a session turn `focusSessionId`.
+ *   - `import-corpus`, `import-units`: the session's bulk imports.
+ */
+export const SESSION_WORK_QUEUES: readonly string[] = [
+  AGENT_TURN_QUEUE,
+  IMPORT_CORPUS_QUEUE,
+  IMPORT_UNITS_QUEUE,
+];
+
 async function defaultDeps(): Promise<StopSessionWorkDeps> {
   const { getBoss } = await import("@synap/jobs");
   const { requestChatTurnCancellation } =
@@ -123,7 +147,9 @@ function message(err: unknown): string {
  * Queued / retrying / running pg-boss jobs BOUND to a session — the ONE
  * predicate: the cancel door stops these, and the rerun door waits on them
  * (`assessRerunAvailability`). Bound = the owner's job naming the session
- * (`sessionId` / `focusSessionId`) or the session's channel. Throws on a failed
+ * (`sessionId` / `focusSessionId`) or the session's channel, on a session-WORK
+ * queue only ({@link SESSION_WORK_QUEUES}) — never a job that reacts to a
+ * fact. Throws on a failed
  * read; each caller decides what a failed read means.
  */
 export async function listSessionBoundJobs(args: {
@@ -142,6 +168,10 @@ export async function listSessionBoundJobs(args: {
       -- Compare the enum, never state::text: the cast runs per row over every
       -- queue partition (~1.5 s on a pod with 870k kept jobs; the enum: ~0.3 s).
       WHERE state IN ('created', 'retry', 'active')
+        AND name IN (${drizzleSql.join(
+          SESSION_WORK_QUEUES.map((queue) => drizzleSql`${queue}`),
+          drizzleSql`, `
+        )})
         AND data->>'userId' = ${session.userId}
         AND (
           data->>'sessionId' = ${session.id}

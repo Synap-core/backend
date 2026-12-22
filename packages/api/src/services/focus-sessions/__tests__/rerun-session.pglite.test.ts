@@ -647,11 +647,11 @@ describe("rerunSession — a rerun is a new session spawned from the previous on
 
     // A finished job and another session's job are not this session's work.
     await q(
-      `insert into pgboss.job (name, state, data) values ('capture', 'completed', $1::jsonb)`,
+      `insert into pgboss.job (name, state, data) values ('import-corpus', 'completed', $1::jsonb)`,
       [JSON.stringify({ userId: USER, sessionId: parent })]
     );
     await q(
-      `insert into pgboss.job (name, state, data) values ('capture', 'created', $1::jsonb)`,
+      `insert into pgboss.job (name, state, data) values ('import-corpus', 'created', $1::jsonb)`,
       [JSON.stringify({ userId: USER, sessionId: randomUUID() })]
     );
     expect(
@@ -662,7 +662,7 @@ describe("rerunSession — a rerun is a new session spawned from the previous on
 
     // A queued job bound to the session → in flight, nothing minted.
     await q(
-      `insert into pgboss.job (name, state, data) values ('capture', 'created', $1::jsonb)`,
+      `insert into pgboss.job (name, state, data) values ('import-corpus', 'created', $1::jsonb)`,
       [JSON.stringify({ userId: USER, sessionId: parent })]
     );
     const queued = await run({
