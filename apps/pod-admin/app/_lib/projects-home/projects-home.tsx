@@ -30,7 +30,6 @@
  * `projects.adminList`): a row never asks once per card.
  */
 
-import { Button } from "@heroui/react";
 import { Bot, ChevronRight, FolderKanban, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -203,17 +202,10 @@ function ProjectsSection() {
             ))}
           </ul>
           {row.needsFailed && (
-            <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-down">
-              {t("projects.needsFailed")}
-              <Button
-                size="sm"
-                variant="flat"
-                radius="md"
-                onPress={() => void counts.refetch()}
-              >
-                {t("retry")}
-              </Button>
-            </p>
+            <ResourceRowError
+              message={t("projects.needsFailed")}
+              onRetry={() => void counts.refetch()}
+            />
           )}
         </>
       )}
@@ -491,17 +483,13 @@ function AgentsSection() {
           </ul>
         )}
         {read === "ready" && agents.rows.length > 0 && movingFailed && (
-          <p className="flex flex-wrap items-center gap-2 border-t border-foreground/[0.05] px-4 py-2 text-[12px] text-status-down">
-            {t("agents.workFailed")}
-            <Button
-              size="sm"
-              variant="flat"
-              radius="md"
-              onPress={() => void moving.refetch()}
-            >
-              {t("retry")}
-            </Button>
-          </p>
+          <div className="border-t border-foreground/[0.05] px-4 py-2">
+            <ResourceRowError
+              compact
+              message={t("agents.workFailed")}
+              onRetry={() => void moving.refetch()}
+            />
+          </div>
         )}
       </div>
     </section>
@@ -569,19 +557,10 @@ function StuckWorkLine() {
   if (read === "loading") return null;
   if (read === "failed") {
     return (
-      <p
-        className={`flex flex-wrap items-center gap-2 px-4 py-2.5 text-[12.5px] text-status-down ${BOX}`}
-      >
-        {t("stuck.failed")}
-        <Button
-          size="sm"
-          variant="flat"
-          radius="md"
-          onPress={() => void diagnose.refetch()}
-        >
-          {t("retry")}
-        </Button>
-      </p>
+      <ResourceRowError
+        message={t("stuck.failed")}
+        onRetry={() => void diagnose.refetch()}
+      />
     );
   }
   const line = stuckLine(

@@ -17493,6 +17493,33 @@ export type RecordSessionSpawnResult = {
 	linked: false;
 	reason: "parent_not_found" | "self_parent";
 };
+/**
+ * Pod Console addresses — the ONE table of console pages a client (the
+ * desktop app, Relay, the app kits) may link to, and the pure builder that
+ * turns a target into a URL.
+ *
+ * Why it lives here: `@synap-core/types` is the only package every client and
+ * pod-admin all import, so a console path is spelled once. pod-admin's own IA
+ * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
+ * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
+ * is a real console route, that `focus` / `type` are read by the page they are
+ * sent to, and that a page marked `member` never answers a member with
+ * `/forbidden`.
+ *
+ * The console's origin is never guessed: read it from the pod's public
+ * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
+ * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
+ *
+ * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
+ */
+/** Who may follow a link: `member` pages open for any signed-in pod user. */
+export type ConsoleAudience = "admin" | "member";
+declare const POD_ADMIN_ROLES: readonly [
+	"owner",
+	"admin"
+];
+/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
+export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 declare const FLOOR_CLASS_PATTERNS: readonly [
 	"@agent-defines-kinds",
 	"@agent-builds-structure"
@@ -35044,33 +35071,6 @@ export interface AdminSpaceOverview {
 	/** Space ids whose `settings.defaultSources` point at this space. */
 	feeds: string[];
 }
-/**
- * Pod Console addresses — the ONE table of console pages a client (the
- * desktop app, Relay, the app kits) may link to, and the pure builder that
- * turns a target into a URL.
- *
- * Why it lives here: `@synap-core/types` is the only package every client and
- * pod-admin all import, so a console path is spelled once. pod-admin's own IA
- * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
- * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
- * is a real console route, that `focus` / `type` are read by the page they are
- * sent to, and that a page marked `member` never answers a member with
- * `/forbidden`.
- *
- * The console's origin is never guessed: read it from the pod's public
- * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
- * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
- *
- * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
- */
-/** Who may follow a link: `member` pages open for any signed-in pod user. */
-export type ConsoleAudience = "admin" | "member";
-declare const POD_ADMIN_ROLES: readonly [
-	"owner",
-	"admin"
-];
-/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
-export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 export type InviteAccepted = {
 	status: "accepted";
 	type: "workspace";
@@ -37222,6 +37222,119 @@ export type SyncCounts = {
 	 */
 	unchanged?: number;
 };
+declare const INTAKE_ARRIVALS: readonly [
+	"pull",
+	"push",
+	"feed"
+];
+export type IntakeArrival = (typeof INTAKE_ARRIVALS)[number];
+declare const INTAKE_TYPES: readonly [
+	{
+		readonly arrival: readonly [
+			"pull"
+		];
+		readonly key: "event";
+		readonly landsAs: readonly [
+			"event",
+			"person",
+			"company"
+		];
+		readonly look: "calendar";
+		readonly shape: "event/record";
+	},
+	{
+		readonly arrival: readonly [
+			"pull"
+		];
+		readonly key: "contact";
+		readonly landsAs: readonly [
+			"person",
+			"company"
+		];
+		readonly look: "table";
+		readonly shape: "person/contact";
+	},
+	{
+		readonly arrival: readonly [
+			"pull",
+			"push"
+		];
+		readonly key: "mail";
+		readonly landsAs: readonly [
+			"mail",
+			"person",
+			"company"
+		];
+		readonly look: "list";
+		readonly shape: "channel/thread";
+	},
+	{
+		readonly arrival: readonly [
+			"push"
+		];
+		readonly key: "message";
+		readonly landsAs: readonly [
+			"person",
+			"company"
+		];
+		readonly look: "list";
+		readonly shape: "channel/message";
+	},
+	{
+		readonly arrival: readonly [
+			"push"
+		];
+		readonly key: "booking";
+		readonly landsAs: readonly [
+			"event",
+			"person"
+		];
+		readonly look: "calendar";
+		readonly shape: "event/record";
+	},
+	{
+		readonly arrival: readonly [
+			"push"
+		];
+		readonly key: "transcript";
+		readonly landsAs: readonly [
+			"person",
+			"company"
+		];
+		readonly look: "list";
+		readonly shape: "channel/message";
+	}
+];
+export type IntakeTypeKey = (typeof INTAKE_TYPES)[number]["key"];
+declare const INTAKE_OFFER_SOURCES: readonly [
+	"installed",
+	"providers",
+	"catalog"
+];
+export type IntakeOfferSource = (typeof INTAKE_OFFER_SOURCES)[number];
+declare const INTAKE_OFFER_STATES: readonly [
+	"connected",
+	"installed",
+	"installable"
+];
+export type IntakeOfferState = (typeof INTAKE_OFFER_STATES)[number];
+export interface IntakeOffer {
+	/** The service id, else `package:` / `capability:` / `provider:` + id. */
+	key: string;
+	packageSlug?: string;
+	capabilityId?: string;
+	providerId?: string;
+	name: string;
+	state: IntakeOfferState;
+	connect: "broker" | "none" | "vault";
+	arrival: IntakeArrival;
+}
+export interface IntakeOffersResult {
+	intake: IntakeTypeKey;
+	offers: IntakeOffer[];
+	/** Sources whose read failed or was partial: offers may be MISSING. */
+	unavailable: IntakeOfferSource[];
+}
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
 	externalId: string | null;
@@ -52480,6 +52593,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				skippedByRule: Record<string, number>;
 			};
 		}>;
+		intakeOffers: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				intake: string;
+			};
+			meta: object;
+			output: IntakeOffersResult;
+		}>;
 		intakeRules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				connectionId: string;
@@ -52713,6 +52833,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
 						type: string;
 					}[];
+					keyOnly?: true | undefined;
 					name: string;
 					ownerUserId: string | null;
 					provider: string;

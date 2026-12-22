@@ -22,13 +22,21 @@
  *     repo's CI and in a devbox backend tree (measured: neither lays the IS
  *     out). Its strong half belongs in the IS (a twin reading this file).
  *
+ *  4. ONE RENDERER: the STANDING RULES text (its header and a rule's line) is
+ *     written in `turn-tiers.ts` and nowhere else in the backend's sources,
+ *     so the standing read served to agents the pod does not run
+ *     (`standing-for-agent.ts`, K2) is these bytes, never a second copy.
+ *
  * NOT covered: the IS's env budget overrides, the catalog's unlisted overflow
- * and the system-skill loader's own budget (named in `turn-tiers.ts`).
+ * and the system-skill loader's own budget (named in `turn-tiers.ts`). Part 4
+ * sees a copy of the header or of the rule-line template; it does not see a
+ * renderer written with other words (the parity test in
+ * `agent-reach.pglite.test.ts` checks the served bytes against the IS's).
  */
 
 import { describe, it, expect } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   TURN_SKILL_BLOCK_TOKENS,
@@ -174,6 +182,35 @@ describe("1. the mirror places rows as the IS does", () => {
     ).toBe("when-it-fits");
   });
 
+  it("the STANDING RULES text: the header, then the kept rules newest first, a skipped one left out", () => {
+    const at = (d: string) => `2026-12-${d}T00:00:00.000Z`;
+    const older = row({
+      name: "Shared tree",
+      category: "rule",
+      body: "Never stash.",
+      createdAt: at("01"),
+    });
+    const newer = row({
+      name: "Tone",
+      category: "rule",
+      body: "Tone: write short.",
+      createdAt: at("03"),
+    });
+    const huge = row({
+      name: "huge",
+      category: "rule",
+      body: words(TURN_SKILL_BLOCK_TOKENS.RULES + 50),
+      createdAt: at("02"),
+    });
+    expect(placeTurnSkills({ rows: [older, huge, newer] }).standingText).toBe(
+      "## STANDING RULES — the user's own rules, always in effect\n" +
+        "Follow these on every turn unless the user says otherwise.\n\n" +
+        "- Tone: write short.\n" +
+        "- **Shared tree** — Never stash."
+    );
+    expect(placeTurnSkills({ rows: [huge] }).standingText).toBe("");
+  });
+
   it("a personality loads a skill named by its name, case-insensitively, any kind", () => {
     const code = row({ name: "Invoice Follow-up", kind: "code" });
     const t = placeTurnSkills({
@@ -245,6 +282,17 @@ const RULE_TEXT: Array<{ name: string; mirror: RegExp; is: RegExp }> = [
       /\(s\) => s\.slug === wanted \|\| s\.id === wanted \|\| s\.name === wanted/,
     is: /\(s\) => s\.slug === wanted \|\| s\.id === wanted \|\| s\.name === wanted/,
   },
+  {
+    name: "the STANDING RULES header, word for word",
+    mirror:
+      /"## STANDING RULES — the user's own rules, always in effect\\n" \+\s*"Follow these on every turn unless the user says otherwise\.\\n\\n"/,
+    is: /"## STANDING RULES — the user's own rules, always in effect\\n" \+\s*"Follow these on every turn unless the user says otherwise\.\\n\\n"/,
+  },
+  {
+    name: "the kept rule lines, one per line under the header",
+    mirror: /STANDING_RULES_HEADER \+ keptRules\.join\("\\n"\)/,
+    is: /"Follow these on every turn unless the user says otherwise\.\\n\\n" \+\s*keptRules\.join\("\\n"\)/,
+  },
 ];
 
 describe("2. the mirror's own source holds each pinned rule", () => {
@@ -294,6 +342,46 @@ describe.skipIf(!IS_PRESENT)("3. the IS source holds the same rules", () => {
     expect(personality).toMatch(
       new RegExp(`PERSONALITY_MAX_LIST = ${PERSONALITY_MAX_SKILLS};`)
     );
+  });
+});
+
+describe("4. one renderer of the STANDING RULES text", () => {
+  // packages/api/src: every non-test TypeScript source, found by walking.
+  const SRC = resolve(HERE, "..", "..");
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === "node_modules" || e.name === "dist") continue;
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name))
+        files.push(p);
+    }
+  };
+  walk(SRC);
+  /** The header's first words, or the rule-line template of `renderRule`. */
+  const RENDERS = /STANDING RULES —|`- \*\*\$\{[\w.]+\}\*\* — \$\{intent\}`/;
+  const renderers = files
+    .filter((f) => RENDERS.test(readFileSync(f, "utf8")))
+    .map((f) => relative(SRC, f));
+
+  it("non-vacuity: the walk sees the sources, the pattern sees a sample", () => {
+    expect(files.length).toBeGreaterThan(500);
+    expect("`- **${row.name}** — ${intent}`").toMatch(RENDERS);
+    expect('"## STANDING RULES — the user').toMatch(RENDERS);
+  });
+
+  it("only turn-tiers.ts writes it", () => {
+    expect(renderers).toEqual(["services/knowhow/turn-tiers.ts"]);
+  });
+
+  it("the standing read serves the placement's text, not its own", () => {
+    const standing = readFileSync(join(HERE, "standing-for-agent.ts"), "utf8");
+    expect(standing).toMatch(/placeTurnSkills\(\{/);
+    // Every `text` written there: the field's type, and the placement's bytes.
+    expect(
+      [...standing.matchAll(/\btext\b\s*[:=]\s*([^,;\n]+)/g)].map((m) => m[1])
+    ).toEqual(["string", "tiers.standingText"]);
   });
 });
 

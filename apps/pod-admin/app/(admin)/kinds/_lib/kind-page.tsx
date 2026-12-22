@@ -193,20 +193,16 @@ export function KindPage() {
               </Link>
             </SectionCard>
           ) : (
-            <SectionCard title={t("failed.title")}>
-              <p className="text-[13px] text-foreground/70">
-                {t("failed.body")}
-              </p>
-              <Button
-                size="sm"
-                variant="flat"
-                radius="md"
-                className="self-start"
-                onPress={() => void profileRead.refetch()}
-              >
-                {t("failed.retry")}
-              </Button>
-            </SectionCard>
+            <ResourceRowError
+              message={t("failed.title")}
+              hint={
+                <p className="text-[12.5px] text-foreground/70">
+                  {t("failed.body")}
+                </p>
+              }
+              retrying={profileRead.isFetching}
+              onRetry={() => void profileRead.refetch()}
+            />
           )}
         </ObjectPage>
       </PageShell>

@@ -34,6 +34,7 @@ import { useFocusRow } from "../../../components/use-focus-row";
 import { newKeyHref } from "../../../keys/_lib/key-form-model";
 import { keyStatus } from "../../../keys/_lib/key-model";
 import { formatRelative } from "../../../../../lib/format";
+import { personError } from "../../../../_lib/person-error";
 
 interface ApiKey {
   id: string;
@@ -93,7 +94,7 @@ export function ApiKeysTab({ workspaceId }: { workspaceId: string }) {
     onError: (err) =>
       addToast({
         title: "Revoke failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       }),
   });

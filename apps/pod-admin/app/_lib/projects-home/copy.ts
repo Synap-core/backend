@@ -56,7 +56,6 @@ export const en = {
   "stuck.more": "{n, plural, one {and # more check} other {and # more checks}}",
   "stuck.door": "See what is stuck",
   "stuck.failed": "Couldn’t check for stuck work.",
-  retry: "Retry",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -109,7 +108,6 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {et # autre contrôle} other {et # autres contrôles}}",
   "stuck.door": "Voir ce qui est bloqué",
   "stuck.failed": "Impossible de vérifier le travail bloqué.",
-  retry: "Réessayer",
 };
 
 export const PROJECTS_HOME_CATALOGS = { en, fr };

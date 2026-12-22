@@ -33,6 +33,7 @@ import {
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { readableError } from "../../../../../lib/format";
 import { PageShell } from "../../../components/page-header";
+import { ResourceRowError } from "../../../components/resource-row";
 import { useConsoleRole } from "../../../components/side-nav-role";
 import { ServiceMark } from "../../../../_lib/object/service-mark";
 import { CopyButton } from "../../../../_lib/copy-button";
@@ -222,17 +223,11 @@ function PickStep() {
         </div>
       )}
       {failed && (
-        <div className="flex flex-wrap items-center gap-2" role="alert">
-          <p className="text-[13px] text-status-down">{t("pick.failed")}</p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void providers.refetch()}
-          >
-            {t("retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("pick.failed")}
+          retrying={providers.isFetching}
+          onRetry={() => void providers.refetch()}
+        />
       )}
       {noBroker && (
         <p className="text-[13px] text-foreground/70">{t("pick.noBroker")}</p>
@@ -425,19 +420,11 @@ function WebhookStep({
         isRequired
       />
       {spaces.isError ? (
-        <div className="flex flex-wrap items-center gap-2" role="alert">
-          <p className="text-[13px] text-status-down">
-            {t("webhook.spacesFailed")}
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void spaces.refetch()}
-          >
-            {t("retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("webhook.spacesFailed")}
+          retrying={spaces.isFetching}
+          onRetry={() => void spaces.refetch()}
+        />
       ) : spaces.data && list.length === 0 ? (
         <p className="text-[13px] text-foreground/70">
           {t("webhook.noSpaces")}

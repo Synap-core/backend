@@ -19,7 +19,11 @@ import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { formatRelative } from "../../../../lib/format";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
 import { ListCard } from "../../components/list-page";
-import { ResourceRow, ResourceRowEmpty } from "../../components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowEmpty,
+  ResourceRowError,
+} from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { SegmentedChoice } from "../../components/segmented-choice";
 import { kindsT } from "./copy";
@@ -253,14 +257,7 @@ function BoardView({
   const t = kindsT();
   const cols = recordsBoard(ctx.reads.stages ?? [], items);
   if (failed)
-    return (
-      <p role="alert" className="text-[12.5px] text-status-down">
-        {t("records.failed")}{" "}
-        <button type="button" className="underline" onClick={onRetry}>
-          {t("failed.retry")}
-        </button>
-      </p>
-    );
+    return <ResourceRowError message={t("records.failed")} onRetry={onRetry} />;
   if (loading) return <ResourceRowEmpty message="…" />;
   return (
     <div className="flex gap-3 overflow-x-auto pb-1">

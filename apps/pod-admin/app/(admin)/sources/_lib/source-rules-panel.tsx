@@ -41,6 +41,7 @@ import {
   type RuleFormProblem,
 } from "./source-page-model";
 import { TrialLine } from "./source-trial-line";
+import { personError } from "../../../_lib/person-error";
 
 /**
  * A ref for a HeroUI Checkbox's input that gives it its description: HeroUI
@@ -246,7 +247,7 @@ export function SourceRulesPanel({
 
       <TrialLine
         result={trial.data ?? null}
-        error={trial.error?.message ?? null}
+        error={trial.error ? personError(trial.error) : null}
         isPending={trial.isPending}
         labels={labels}
         onTry={() =>

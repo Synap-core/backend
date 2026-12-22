@@ -20,7 +20,10 @@ import { agentHref, navHref } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { writesSummary } from "../../../../../lib/agent-writes/agent-writes";
 import { AgentMark } from "../../../../_lib/object/provenance-chips";
-import { ResourceRow } from "../../../components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowError,
+} from "../../../components/resource-row";
 import { en, fr } from "./copy";
 
 const CATALOGS = { en, fr };
@@ -42,16 +45,11 @@ export function PodDefaultLine() {
   return (
     <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-foreground/70">
       {read.isError || !read.data ? (
-        <span className="text-status-down">
-          {t("podDefault.failed")}{" "}
-          <button
-            type="button"
-            className="font-medium text-primary underline-offset-2 hover:underline"
-            onClick={() => void read.refetch()}
-          >
-            {t("retry")}
-          </button>
-        </span>
+        <ResourceRowError
+          compact
+          message={t("podDefault.failed")}
+          onRetry={() => void read.refetch()}
+        />
       ) : (
         <span>
           {read.data.enabled ? t("podDefault.on") : t("podDefault.off")}
@@ -133,16 +131,11 @@ function AgentRow({
     "NOT_FOUND" ? (
     t("row.writesHidden")
   ) : gov.isError || !summary ? (
-    <span className="text-status-down">
-      {t("row.writesFailed")}{" "}
-      <button
-        type="button"
-        className="font-medium text-primary underline-offset-2 hover:underline"
-        onClick={() => void gov.refetch()}
-      >
-        {t("retry")}
-      </button>
-    </span>
+    <ResourceRowError
+      compact
+      message={t("row.writesFailed")}
+      onRetry={() => void gov.refetch()}
+    />
   ) : (
     [
       summary.label,

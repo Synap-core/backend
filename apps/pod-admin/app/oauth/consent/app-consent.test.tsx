@@ -25,7 +25,7 @@ vi.mock("../../../lib/trpc", () => ({
 import {
   AppConsent,
   ConsentSkeleton,
-  ReadFailed,
+  OfferUnread,
   type Step,
 } from "./ConsentForm";
 import { CanChoices, InChoices, WriteChoices } from "./AccessChoices";
@@ -300,7 +300,7 @@ describe("loading and read failed", () => {
 
   it("read failed: the retry inside the failure, saying nothing was given", () => {
     const out = html(
-      <ReadFailed
+      <OfferUnread
         onRetry={() => {}}
         retrying={false}
         onDecline={() => {}}
@@ -310,7 +310,7 @@ describe("loading and read failed", () => {
     expect(out).toContain('role="alert"');
     expect(out).toContain("Couldn’t read what this app asks for");
     expect(out).toContain("Nothing was given.");
-    expect(out).toContain(">Try again<");
+    expect(out).toContain(">Retry<");
     expect(out).toContain("Decline and go back");
   });
 });

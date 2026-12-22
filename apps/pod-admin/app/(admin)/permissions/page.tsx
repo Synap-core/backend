@@ -258,14 +258,20 @@ function PermissionsInner() {
             icon={<Gauge className="h-4 w-4" />}
             label={t("home.limits")}
             value={
-              limits.isError
-                ? t("home.limitsFailed")
-                : limits.isSuccess
-                  ? t("home.limits.count", { n: limits.data.ceilings.length })
-                  : null
+              limits.isSuccess
+                ? t("home.limits.count", { n: limits.data.ceilings.length })
+                : null
             }
-            failed={limits.isError}
           />
+          {limits.isError ? (
+            <div className="px-4 py-1.5">
+              <ResourceRowError
+                compact
+                message={t("home.limitsFailed")}
+                onRetry={() => void limits.refetch()}
+              />
+            </div>
+          ) : null}
           <DoorRow
             href={navHref("calibration")}
             icon={<Activity className="h-4 w-4" />}
@@ -322,13 +328,11 @@ function DoorRow({
   icon,
   label,
   value,
-  failed = false,
 }: {
   href: string;
   icon: ReactNode;
   label: string;
   value: string | null;
-  failed?: boolean;
 }) {
   return (
     <Link
@@ -340,14 +344,7 @@ function DoorRow({
       </span>
       <span className="flex-1">{label}</span>
       {value ? (
-        <span
-          className={[
-            "text-[12.5px]",
-            failed ? "text-status-down" : "text-foreground/60",
-          ].join(" ")}
-        >
-          {value}
-        </span>
+        <span className="text-[12.5px] text-foreground/60">{value}</span>
       ) : null}
       <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
     </Link>

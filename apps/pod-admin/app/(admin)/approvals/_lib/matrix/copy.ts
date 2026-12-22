@@ -19,7 +19,6 @@ export const en = {
   "podDefault.change": "Change in Settings",
   "podDefault.failed": "Couldn’t read the pod default.",
   failed: "Couldn’t load the agents and their work.",
-  retry: "Retry",
   "row.paused": "Paused",
   "row.writesFailed": "Couldn’t read how its writes land.",
   "row.writesHidden": "Only its owner or a pod admin can see this.",
@@ -68,7 +67,6 @@ export const fr: Catalog<typeof en> = {
   "podDefault.change": "Changer dans Réglages",
   "podDefault.failed": "Impossible de lire le réglage par défaut du pod.",
   failed: "Impossible de charger les agents et leur travail.",
-  retry: "Réessayer",
   "row.paused": "En pause",
   "row.writesFailed": "Impossible de lire comment s’appliquent ses écritures.",
   "row.writesHidden":

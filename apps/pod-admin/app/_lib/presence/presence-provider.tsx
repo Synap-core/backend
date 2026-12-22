@@ -70,7 +70,7 @@ import {
   type PresenceRefusalCode,
 } from "@synap-core/types/presence";
 import { trpc } from "../../../lib/trpc";
-import { isUuid } from "../../../lib/format";
+import { isUuid, readableError } from "../../../lib/format";
 import {
   PasskeyCancelled,
   getPasskeyAssertion,
@@ -366,7 +366,8 @@ function PresenceDialog({
       // A failed read is not "no passkey": it says so, and keeps Try again.
       setPhase(current, {
         kind: "read-failed",
-        detail: err instanceof Error && err.message ? err.message : null,
+        detail:
+          err instanceof Error ? (readableError(err.message) ?? null) : null,
       });
     }
   };

@@ -58,6 +58,7 @@ import { ResourceRow } from "../../components/resource-row";
 import { SegmentedChoice } from "../../components/segmented-choice";
 import { en, fr } from "./_lib/copy";
 import { PatternLine, usePatternWho } from "./_lib/pattern-line";
+import { ResourceRowError } from "../../components/resource-row";
 
 const CATALOGS = { en, fr };
 /** Rows drawn before "Show N more" (lists are capped, ui-composition §4). */
@@ -329,16 +330,12 @@ function CalibrationInner() {
 
       {kind === "rejected" &&
         (mutes.isError ? (
-          <p role="alert" className="mt-4 text-[12.5px] text-status-down">
-            {t("muted.failed")}{" "}
-            <button
-              type="button"
-              className="underline underline-offset-2"
-              onClick={() => void mutes.refetch()}
-            >
-              {t("muted.retry")}
-            </button>
-          </p>
+          <div className="mt-4">
+            <ResourceRowError
+              message={t("muted.failed")}
+              onRetry={() => void mutes.refetch()}
+            />
+          </div>
         ) : (mutes.data?.mutes.length ?? 0) > 0 ? (
           <div className="mt-6">
             <ListCard

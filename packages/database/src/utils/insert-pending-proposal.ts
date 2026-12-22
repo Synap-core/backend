@@ -24,6 +24,7 @@ import {
   isRequestShapedProposalData,
   type StoredProposalData,
 } from "@synap-core/types/proposals";
+import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
 import { isUniqueViolation } from "./pg-errors.js";
 import {
   endedByNoPersonSet,
@@ -349,6 +350,8 @@ const VOLATILE_DEDUP_KEYS = new Set([
   // filed again (plan 8032a127 Q7).
   "_summary",
   SESSION_SOURCE_MARKER_KEY,
+  // Stamped when a person reopens a reconciler's close: the same change.
+  PROPOSAL_KEPT_KEY,
   // The duplicate door's answer (B2): computed against the queue AS IT IS NOW,
   // so a second copy of the same create sees the first one as a candidate and
   // would otherwise hash differently from it — the exact layer would then never
@@ -954,9 +957,13 @@ async function insertPendingProposalRow(
   // `sessionId`, after the request scope is gone — so a derived session is
   // PERSISTED (read back by `storedSessionSource`). Stamped AFTER the dedup hash
   // (computed from `input.data`), so it never splits identical proposals.
-  const storedData = isDerivedSession(input.sessionId, input.sessionSource)
+  const markedData = isDerivedSession(input.sessionId, input.sessionSource)
     ? { ...input.data, [SESSION_SOURCE_MARKER_KEY]: "derived" as const }
     : input.data;
+  // Only a person's reopen says "kept": a filing that carried it would never
+  // be ended by a sweep.
+  const storedData = { ...markedData };
+  delete (storedData as Record<string, unknown>)[PROPOSAL_KEPT_KEY];
 
   // THE MOMENT IT WAS FILED: an external agent (Claude Code over
   // MCP) files with no `sourceMessageId` — no MCP door passes one — so the

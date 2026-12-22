@@ -20,11 +20,13 @@ import type { MachineDefaults } from "../../../../lib/machine-defaults";
 import { FormModal } from "../../components/form-modal";
 import { useSetMachineDefaults } from "../../../_lib/presence/use-sensitive-actions";
 import { days, validKeyTtl } from "./computer-model";
+import { ResourceRowError } from "../../components/resource-row";
+import { personError } from "../../../_lib/person-error";
 
 type Read =
   | { state: "loading" }
   | { state: "ok"; value: MachineDefaults }
-  | { state: "failed"; message: string };
+  | { state: "failed" };
 
 async function call(init?: RequestInit): Promise<MachineDefaults> {
   const res = await fetch("/api/machine-defaults", {
@@ -49,12 +51,8 @@ export function usePodKeyDefaults() {
       .then((value) => {
         if (live) setRead({ state: "ok", value });
       })
-      .catch((err) => {
-        if (live)
-          setRead({
-            state: "failed",
-            message: err instanceof Error ? err.message : "Couldn't read",
-          });
+      .catch(() => {
+        if (live) setRead({ state: "failed" });
       });
     return () => {
       live = false;
@@ -81,12 +79,11 @@ export function PodKeyLifetimeAction({
     );
   if (read.state === "failed")
     return (
-      <span className="flex items-center gap-2 text-[12.5px] text-status-down">
-        Couldn&apos;t read the key lifetime.
-        <Button size="sm" variant="flat" radius="md" onPress={retry}>
-          Retry
-        </Button>
-      </span>
+      <ResourceRowError
+        compact
+        message="Couldn't read the key lifetime."
+        onRetry={retry}
+      />
     );
 
   const v = read.value;
@@ -154,7 +151,7 @@ function PodKeyLifetimeModal({
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      setError(personError(err));
     } finally {
       setSaving(false);
     }

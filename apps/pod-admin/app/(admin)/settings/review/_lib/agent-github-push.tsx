@@ -54,6 +54,7 @@ import {
   type LinkState,
 } from "./code-host-model";
 import { en, fr } from "./copy";
+import { personError } from "../../../../_lib/person-error";
 
 const CATALOGS = { en, fr };
 
@@ -178,12 +179,11 @@ function CodeHostConnectionRow({
         <span>{t("codeHost.passesOff")}</span>
       ) : (
         // A failed read is never an empty list.
-        <span className="flex flex-wrap items-center gap-2">
-          <span>{t("codeHost.reposFailed")}</span>
-          <Button size="sm" variant="light" onPress={onRetry}>
-            {t("codeHost.retry")}
-          </Button>
-        </span>
+        <ResourceRowError
+          compact
+          message={t("codeHost.reposFailed")}
+          onRetry={onRetry}
+        />
       );
   } else if (r) {
     const shown = r.names.slice(0, NAMES_SHOWN);
@@ -478,7 +478,7 @@ export function AgentGithubPushCard() {
       // The door's own words: which repository it refused, or why.
       addToast({
         title: t("githubPush.notChanged"),
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -500,7 +500,7 @@ export function AgentGithubPushCard() {
         return;
       addToast({
         title: t("codeHost.notConnectedToast"),
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -515,7 +515,7 @@ export function AgentGithubPushCard() {
         return;
       addToast({
         title: t("codeHost.notDisconnected"),
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },

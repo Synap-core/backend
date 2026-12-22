@@ -32,7 +32,7 @@ import {
 import { testConnection } from "@synap/search";
 import { dynamicToolRegistry } from "@synap/ai";
 import { createSynapEvent } from "@synap-core/core";
-import { eventRepository, readBackupStatus } from "@synap/database";
+import { eventRepository, readBackupStatus, podAdmins } from "@synap/database";
 import { eventStreamManager } from "../event-stream-manager.js";
 import { eventVisibleWhereFor } from "../access/event-visibility.js";
 import { db, eq, and, desc, gte, lt, lte, sqlDrizzle } from "@synap/database";
@@ -1843,40 +1843,17 @@ export const systemRouter = router({
       // Last-pod-admin guard. We only run this check when the target is
       // currently a pod admin themselves — deleting a non-admin can never
       // affect the admin headcount.
-      const podAdminWorkspace = await db.query.workspaces.findFirst({
-        where: eq(workspaces.systemSlug, "pod-admin"),
-        columns: { id: true },
-      });
-
-      if (podAdminWorkspace) {
-        const targetIsPodAdmin = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-            eq(workspaceMembers.userId, input.userId),
-            inArray(workspaceMembers.role, ["admin", "owner"])
-          ),
-          columns: { id: true },
+      // THE reader of the pod role (R3 W2): the pod's owner and admins.
+      const { admins: podAdminSeats } = await podAdmins(db);
+      if (
+        podAdminSeats.some((a) => a.userId === input.userId) &&
+        podAdminSeats.length - 1 <= 0
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Cannot delete the last pod admin. Promote another user to admin first.",
         });
-
-        if (targetIsPodAdmin) {
-          const remainingAdmins = await db
-            .select({ value: count() })
-            .from(workspaceMembers)
-            .where(
-              and(
-                eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-                inArray(workspaceMembers.role, ["admin", "owner"])
-              )
-            );
-          const remaining = (remainingAdmins[0]?.value ?? 0) - 1;
-          if (remaining <= 0) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message:
-                "Cannot delete the last pod admin. Promote another user to admin first.",
-            });
-          }
-        }
       }
 
       // Connections live outside the pod database (the broker grant), so they

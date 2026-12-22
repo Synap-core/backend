@@ -8,10 +8,11 @@
  * `goalProgressBySpace`). It says exactly where the work is, including
  * "nothing open" in a pillar where none is. Each name is a door to that
  * space. OMITTED when the goal advances no space; a pillar read that failed
- * says so, with Try again, never as "no space".
+ * says so, with Retry, never as "no space".
  */
 
 import Link from "next/link";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
 import { WORK_MAP_CATALOGS } from "../../work-map/copy";
@@ -24,9 +25,6 @@ import { GOAL_WORK_CATALOGS } from "./goal-work-copy";
 
 const DOOR =
   "underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
-const RETRY =
-  "text-[12.5px] text-foreground/80 underline decoration-foreground/30 underline-offset-2 hover:text-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
-
 export function GoalProgress({
   pillars,
   sessions,
@@ -50,12 +48,11 @@ export function GoalProgress({
     return (
       <section className="flex flex-col gap-2" data-testid="goal-progress">
         {heading}
-        <p className="flex flex-wrap items-center gap-x-2 text-[12.5px]">
-          <span className="text-status-down">{m("goal.pillars.failed")}</span>
-          <button type="button" className={RETRY} onClick={onRetry}>
-            {m("goal.retry")}
-          </button>
-        </p>
+        <ResourceRowError
+          compact
+          message={m("goal.pillars.failed")}
+          onRetry={onRetry}
+        />
       </section>
     );
   }

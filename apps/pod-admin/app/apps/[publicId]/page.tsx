@@ -64,6 +64,8 @@ import {
 } from "../_lib/pod-app-view";
 import { AppAccessSection } from "../_lib/app-access-section";
 import { hereNow, signInHref } from "../../../lib/sign-in-href";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
 
 type LoadState = "loading" | "ready" | "missing" | "error";
 
@@ -119,7 +121,12 @@ export default function AppDetailPage() {
         const b = (await res.json().catch(() => null)) as {
           error?: string;
         } | null;
-        setError(b?.error ?? `Couldn't load this app (${res.status}).`);
+        setError(
+          personError(
+            { message: b?.error },
+            "Couldn't load this app. Try again."
+          )
+        );
         setState("error");
         return;
       }
@@ -156,7 +163,7 @@ export default function AppDetailPage() {
         } | null;
         addToast({
           title: failed,
-          description: b?.error ?? "Try again.",
+          description: personError({ message: b?.error }, "Try again."),
           color: "danger",
         });
         return;
@@ -202,11 +209,12 @@ export default function AppDetailPage() {
           body="An app shows here only for the person who connected or registered it. If you expected it here, check that you're signed in as the right account."
         />
       ) : state === "error" ? (
-        <Notice
-          title={error ?? "Couldn't load this app."}
-          body=""
-          onRetry={() => void load()}
-        />
+        <div className="mt-6">
+          <ResourceRowError
+            message={error ?? "Couldn't load this app."}
+            onRetry={() => void load()}
+          />
+        </div>
       ) : app ? (
         <AppDetail
           app={app}
@@ -578,15 +586,7 @@ function Field({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Notice({
-  title,
-  body,
-  onRetry,
-}: {
-  title: string;
-  body: string;
-  onRetry?: () => void;
-}) {
+function Notice({ title, body }: { title: string; body: string }) {
   return (
     <div
       className="mt-6 rounded-lg border border-foreground/10 px-4 py-5"
@@ -599,16 +599,6 @@ function Notice({
         </p>
       ) : null}
       <div className="mt-3 flex items-center gap-3">
-        {onRetry ? (
-          <Button
-            size="sm"
-            variant="flat"
-            className="min-h-10"
-            onPress={onRetry}
-          >
-            Retry
-          </Button>
-        ) : null}
         <Button
           as={Link}
           href="/my-connections"

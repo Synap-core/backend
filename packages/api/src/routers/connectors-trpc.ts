@@ -111,6 +111,11 @@ import {
 } from "../services/event-sync/source-feed.js";
 import { AccessContext } from "../access/index.js";
 import { loadProviderSyncKinds } from "../connectors/sync-kinds.js";
+import {
+  IntakeOffersInputSchema,
+  listIntakeOffers,
+} from "../services/sources/intake-offers.js";
+import type { Context } from "../types/context.js";
 import type { SyncConnectorConnection } from "../connectors/SyncConnector.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
@@ -424,6 +429,92 @@ function brokerConfigured(configured: boolean): { configured?: boolean } {
   return { configured };
 }
 
+/** The body of `connectors.providers`, also read by `connectors.intakeOffers`. */
+async function listProviders(ctx: Context & { userId: string }) {
+  // The pod does not know its plan: the broker enforces limits. `tier` says
+  // only who brokers — "managed" (the control plane) or "local".
+  const tier = isControlPlaneBrokered() ? "managed" : "local";
+  const resolved = await resolveBroker("nango");
+
+  if (!resolved.ok) {
+    // Genuinely nothing configured is the ONE state that may render as an
+    // empty list. A configured-but-unreadable broker is a fault, reported as
+    // such — never as "this pod has no connectors".
+    if (resolved.reason === "not-configured") {
+      return {
+        providers: [],
+        connectorLimit: -1,
+        tier,
+        ...brokerConfigured(false),
+        nangoStatus: "ok" as const,
+      };
+    }
+    return {
+      providers: [],
+      connectorLimit: -1,
+      tier,
+      ...brokerConfigured(true),
+      nangoStatus: "error" as const,
+      nangoError: { reason: resolved.reason, message: resolved.error },
+    };
+  }
+
+  const [declared, listed] = await Promise.all([
+    resolved.broker.listIntegrationsResult(),
+    resolved.broker.listConnectionsResult(ctx.userId),
+  ]);
+  if (!declared.ok || !listed.ok) {
+    const fault = !declared.ok
+      ? declared
+      : (listed as Extract<typeof listed, { ok: false }>);
+    return {
+      providers: [],
+      connectorLimit: -1,
+      tier,
+      ...brokerConfigured(true),
+      nangoStatus: "error" as const,
+      nangoError: { reason: fault.reason, message: fault.error },
+    };
+  }
+  const providerConn = providerConnectionMap(listed.connections);
+  // What each connection brings, before connecting. `undefined` = unknown
+  // (template unreadable), `[]` = brings nothing.
+  const syncKindsByProvider = await loadProviderSyncKinds(
+    declared.integrations.map((i) => i.uniqueKey)
+  );
+  // A connection whose install waits for an admin is not "connected": the
+  // same mirror source `connections` annotates its rows from (idempotent;
+  // re-applies only while a provider tool has no verbs yet).
+  const pendingInstall = await mirrorObservedConnections(
+    ctx,
+    resolved.broker,
+    listed.connections
+  );
+  return {
+    providers: annotateProviderPendingInstall(
+      declared.integrations.map((i) => ({
+        id: i.uniqueKey,
+        provider: i.provider,
+        displayName: i.displayName,
+        // The ONE name a surface shows: the service, never the broker
+        // (Sources wave 9783abbc, defect 6).
+        sourceName: sourceDisplayName({
+          provider: i.uniqueKey,
+          capabilityName: i.displayName,
+          fallback: i.provider,
+        }),
+        ...deriveProviderConnection(providerConn, i.uniqueKey),
+        syncKinds: syncKindsByProvider.get(i.uniqueKey),
+      })),
+      pendingInstall
+    ),
+    connectorLimit: -1,
+    tier,
+    ...brokerConfigured(true),
+    nangoStatus: "ok" as const,
+  };
+}
+
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 export const connectorsRouter = router({
@@ -441,90 +532,9 @@ export const connectorsRouter = router({
    * no integration" were the same empty list, so no page could say plainly
    * that the pod has no broker (customers bring their own: decision 31365424).
    */
-  providers: protectedProcedure.input(cpUrlInput).query(async ({ ctx }) => {
-    // The pod does not know its plan: the broker enforces limits. `tier` says
-    // only who brokers — "managed" (the control plane) or "local".
-    const tier = isControlPlaneBrokered() ? "managed" : "local";
-    const resolved = await resolveBroker("nango");
-
-    if (!resolved.ok) {
-      // Genuinely nothing configured is the ONE state that may render as an
-      // empty list. A configured-but-unreadable broker is a fault, reported as
-      // such — never as "this pod has no connectors".
-      if (resolved.reason === "not-configured") {
-        return {
-          providers: [],
-          connectorLimit: -1,
-          tier,
-          ...brokerConfigured(false),
-          nangoStatus: "ok" as const,
-        };
-      }
-      return {
-        providers: [],
-        connectorLimit: -1,
-        tier,
-        ...brokerConfigured(true),
-        nangoStatus: "error" as const,
-        nangoError: { reason: resolved.reason, message: resolved.error },
-      };
-    }
-
-    const [declared, listed] = await Promise.all([
-      resolved.broker.listIntegrationsResult(),
-      resolved.broker.listConnectionsResult(ctx.userId),
-    ]);
-    if (!declared.ok || !listed.ok) {
-      const fault = !declared.ok
-        ? declared
-        : (listed as Extract<typeof listed, { ok: false }>);
-      return {
-        providers: [],
-        connectorLimit: -1,
-        tier,
-        ...brokerConfigured(true),
-        nangoStatus: "error" as const,
-        nangoError: { reason: fault.reason, message: fault.error },
-      };
-    }
-    const providerConn = providerConnectionMap(listed.connections);
-    // What each connection brings, before connecting. `undefined` = unknown
-    // (template unreadable), `[]` = brings nothing.
-    const syncKindsByProvider = await loadProviderSyncKinds(
-      declared.integrations.map((i) => i.uniqueKey)
-    );
-    // A connection whose install waits for an admin is not "connected": the
-    // same mirror source `connections` annotates its rows from (idempotent;
-    // re-applies only while a provider tool has no verbs yet).
-    const pendingInstall = await mirrorObservedConnections(
-      ctx,
-      resolved.broker,
-      listed.connections
-    );
-    return {
-      providers: annotateProviderPendingInstall(
-        declared.integrations.map((i) => ({
-          id: i.uniqueKey,
-          provider: i.provider,
-          displayName: i.displayName,
-          // The ONE name a surface shows: the service, never the broker
-          // (Sources wave 9783abbc, defect 6).
-          sourceName: sourceDisplayName({
-            provider: i.uniqueKey,
-            capabilityName: i.displayName,
-            fallback: i.provider,
-          }),
-          ...deriveProviderConnection(providerConn, i.uniqueKey),
-          syncKinds: syncKindsByProvider.get(i.uniqueKey),
-        })),
-        pendingInstall
-      ),
-      connectorLimit: -1,
-      tier,
-      ...brokerConfigured(true),
-      nangoStatus: "ok" as const,
-    };
-  }),
+  providers: protectedProcedure
+    .input(cpUrlInput)
+    .query(({ ctx }) => listProviders(ctx)),
 
   /**
    * List the user's live connections. A failed read THROWS — an empty array
@@ -1407,6 +1417,23 @@ export const connectorsRouter = router({
         ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       });
     }),
+
+  /**
+   * Who can bring one INTAKE type in (`mail`, `booking`, or an alias such as
+   * `email.thread`): one list, connected first, then installed, then
+   * installable from the catalog. A source whose read failed is named in
+   * `unavailable`: its offers are missing, not zero.
+   */
+  intakeOffers: protectedProcedure
+    .input(IntakeOffersInputSchema)
+    .query(({ ctx, input }) =>
+      listIntakeOffers({
+        userId: ctx.userId,
+        caller: ctx,
+        intake: input.intake,
+        readProviders: () => listProviders(ctx),
+      })
+    ),
 
   /**
    * "Keep syncing automatically" for one of the caller's connections

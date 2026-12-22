@@ -66,6 +66,8 @@ import {
 import type { AppRow } from "../apps/_lib/app-view";
 import { AppCard } from "./_lib/app-card";
 import { podAppOf, podAppRevokeNote } from "../apps/_lib/pod-app-view";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
 import { StatusPill } from "../(admin)/components/status-pill";
 
 /** How many rows a list shows before it offers "Show all N" (ui-composition §4). */
@@ -196,7 +198,12 @@ export default function MyConnectionsPage() {
         const b = (await res.json().catch(() => null)) as {
           error?: string;
         } | null;
-        setAppsError(b?.error ?? `Couldn't load your apps (${res.status}).`);
+        setAppsError(
+          personError(
+            { message: b?.error },
+            "Couldn't load your apps. Try again."
+          )
+        );
         return;
       }
       const b = (await res.json()) as { apps?: AppRow[] };
@@ -224,7 +231,7 @@ export default function MyConnectionsPage() {
         } | null;
         addToast({
           title: "Couldn't revoke",
-          description: b?.error ?? "Try again.",
+          description: personError({ message: b?.error }, "Try again."),
           color: "danger",
         });
         return;
@@ -286,19 +293,12 @@ export default function MyConnectionsPage() {
   }
   if (keys.isError) {
     return (
-      <div className="mx-auto max-w-[900px] px-4 sm:px-6 py-6" role="alert">
-        <p className="text-sm text-danger">
-          Couldn&apos;t load your connections. Try again.
-        </p>
-        <Button
-          size="sm"
-          variant="flat"
-          className="mt-3 min-h-10"
-          isLoading={keys.isFetching}
-          onPress={() => void keys.refetch()}
-        >
-          Retry
-        </Button>
+      <div className="mx-auto max-w-[900px] px-4 sm:px-6 py-6">
+        <ResourceRowError
+          message="Couldn't load your connections. Try again."
+          retrying={keys.isFetching}
+          onRetry={() => void keys.refetch()}
+        />
       </div>
     );
   }
@@ -350,20 +350,10 @@ export default function MyConnectionsPage() {
         </div>
 
         {appsError ? (
-          <div
-            role="alert"
-            className="rounded-lg border border-foreground/10 px-4 py-3"
-          >
-            <p className="text-xs text-danger">{appsError}</p>
-            <Button
-              size="sm"
-              variant="flat"
-              className="mt-2 min-h-10"
-              onPress={() => void loadApps()}
-            >
-              Retry
-            </Button>
-          </div>
+          <ResourceRowError
+            message={appsError}
+            onRetry={() => void loadApps()}
+          />
         ) : apps === null ? (
           <div className="flex items-center gap-3 px-1 py-3 text-sm text-foreground/65">
             <Spinner size="sm" /> Loading your apps

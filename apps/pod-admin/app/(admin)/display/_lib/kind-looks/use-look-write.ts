@@ -24,6 +24,7 @@ import {
   type LookPart,
   type LookScope,
 } from "./kind-looks-model";
+import { personError } from "../../../../_lib/person-error";
 
 /** The content kind of a kind's Home: its whole-profile binding. */
 export const HOME_CONTENT_KIND = "entity-profile" as const;
@@ -139,7 +140,7 @@ export function useLookWrite() {
         },
         onError: (err) => {
           addToast({
-            title: t("change.failed", { reason: err.message }),
+            title: t("change.failed", { reason: personError(err) }),
             color: "danger",
           });
         },

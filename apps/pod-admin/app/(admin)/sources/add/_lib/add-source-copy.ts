@@ -20,7 +20,6 @@ export const en = {
   "pick.showAll": "Show all {n}",
   "pick.showFewer": "Show fewer",
   "pick.failed": "The services this pod can connect couldn’t be read.",
-  retry: "Try again",
   "pick.noBroker":
     "This pod can’t connect accounts yet. A pod admin sets that up first.",
   "pick.empty": "This pod offers no service to connect yet.",
@@ -80,7 +79,6 @@ export const fr: Catalog<typeof en> = {
   "pick.showFewer": "En afficher moins",
   "pick.failed":
     "Les services que ce pod peut connecter n’ont pas pu être lus.",
-  retry: "Réessayer",
   "pick.noBroker":
     "Ce pod ne peut pas encore connecter de comptes. Un admin du pod doit d’abord le configurer.",
   "pick.empty": "Ce pod ne propose encore aucun service à connecter.",

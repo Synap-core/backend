@@ -59,6 +59,7 @@ import {
 } from "../../_lib/connect/provider-connect";
 import { hereNow, signInHref } from "../../../lib/sign-in-href";
 import { NewSecretInput } from "../../_lib/secret/new-secret-field";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 type Mode = "existing" | "new" | "value";
 
@@ -239,20 +240,13 @@ export function SetupHandOver({
 
   if (options.isError) {
     return (
-      <p
-        data-setup-unreadable=""
-        className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
-      >
-        {t("setup.unreadable")}
-        <Button
-          size="sm"
-          variant="light"
-          className="min-h-11"
-          onPress={() => void options.refetch()}
-        >
-          {t("setup.retry")}
-        </Button>
-      </p>
+      <div data-setup-unreadable="">
+        <ResourceRowError
+          compact
+          message={t("setup.unreadable")}
+          onRetry={() => void options.refetch()}
+        />
+      </div>
     );
   }
   if (options.isLoading) {

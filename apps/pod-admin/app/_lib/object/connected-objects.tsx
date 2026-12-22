@@ -197,19 +197,11 @@ function Group({
                   showKind={showKind}
                 />
                 {p?.state === "failed" && (
-                  <>
-                    <span className="text-[12px] text-status-down">
-                      {t("connected.previewFailed")}
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="light"
-                      radius="md"
-                      onPress={p.retry}
-                    >
-                      {t("connected.retry")}
-                    </Button>
-                  </>
+                  <ResourceRowError
+                    compact
+                    message={t("connected.previewFailed")}
+                    onRetry={p.retry}
+                  />
                 )}
               </li>
             );

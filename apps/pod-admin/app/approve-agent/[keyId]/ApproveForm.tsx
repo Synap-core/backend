@@ -1,10 +1,11 @@
 "use client";
 
 import { ReceiverShell } from "../../_lib/receiver-shell";
-import { Button, CardBody, CardHeader } from "@heroui/react";
+import { CardBody, CardHeader } from "@heroui/react";
 import { Bot, Check, Laptop, X } from "lucide-react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { AgentConnectDecision, useAgentConnect } from "./AgentConnectDecision";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 interface ApproveFormProps {
   podHost?: string;
@@ -109,31 +110,13 @@ export function ApproveForm({
         )}
 
         {step.kind === "error" && (
-          <div className="flex flex-col gap-4">
-            <div className="flex items-start gap-2.5 rounded-lg bg-danger/10 px-3.5 py-3 ring-1 ring-inset ring-danger/30">
-              <X
-                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger"
-                strokeWidth={2.2}
-              />
-              <div className="min-w-0 flex-1">
-                <p className="text-small font-medium text-foreground">
-                  Couldn&apos;t process the request
-                </p>
-                <p className="mt-0.5 text-small text-foreground/65">
-                  {step.message}
-                </p>
-              </div>
-            </div>
-            <Button
-              color="primary"
-              radius="md"
-              size="md"
-              className="font-medium"
-              onPress={agent.reset}
-            >
-              Try again
-            </Button>
-          </div>
+          <ResourceRowError
+            message="Couldn't process the request"
+            hint={
+              <p className="text-small text-foreground/65">{step.message}</p>
+            }
+            onRetry={agent.reset}
+          />
         )}
       </CardBody>
     </ReceiverShell>

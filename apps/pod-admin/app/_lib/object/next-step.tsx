@@ -132,7 +132,7 @@ function MoveAct({
       </span>
       {move.isError && (
         <span role="alert" className="text-[12px] text-danger">
-          {t("nextStep.move.failed")} {move.error.message}
+          {t("nextStep.move.failed")}
         </span>
       )}
     </span>

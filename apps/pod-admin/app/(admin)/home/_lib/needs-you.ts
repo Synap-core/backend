@@ -33,6 +33,7 @@ import {
 import { openIn, type Exit } from "../../../../lib/open-in";
 import { isRunFlowType } from "../../../open/open-model";
 import type { UpdateIssue } from "../../updates/_lib/updates-model";
+import { readableError } from "../../../../lib/format";
 
 export type HealthStatus = "ok" | "attention" | "degraded";
 
@@ -485,11 +486,15 @@ function syncRow(errors: SyncError[]): NeedsYouRow | null {
     headline: only
       ? `Sync with ${only.label} is failing`
       : `${errors.length} sync peers are failing`,
-    secondary: only ? only.error.slice(0, 80) : undefined,
+    secondary: only ? readableError(only.error) : undefined,
     // Sources lists connector connections, not sync peers, so no page
     // owns a peer: the row opens in place to show who is failing and why.
     action: { kind: "expand", label: "Show peers" },
-    items: errors.map((e) => ({ id: e.id, label: e.label, meta: e.error })),
+    items: errors.map((e) => ({
+      id: e.id,
+      label: e.label,
+      meta: readableError(e.error),
+    })),
   };
 }
 

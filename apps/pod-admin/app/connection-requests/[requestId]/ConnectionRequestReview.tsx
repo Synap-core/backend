@@ -28,6 +28,7 @@ import {
   useAccountLinkGate,
   useConnectionRequest,
 } from "./ConnectionRequestDecision";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 interface ConnectionRequestReviewProps {
   /** The pod being asked for access. Anchors the page against phishing. */
@@ -117,13 +118,16 @@ export function ConnectionRequestReview({
       // `sm`: nothing to read here, only one way out.
       <ReceiverShell podHost={podHost} identity={identity} width="sm">
         <CardBody className="gap-4 p-6">
-          <Alert
-            color="danger"
-            title="We couldn’t open this connection request"
-          >
-            It may have expired, already been completed, or this Pod account
-            does not have access.
-          </Alert>
+          <ResourceRowError
+            message="We couldn’t open this connection request"
+            hint={
+              <p className="text-[12px] text-foreground/65">
+                It may have expired, already been completed, or this Pod account
+                does not have access.
+              </p>
+            }
+            onRetry={() => void request.refetch()}
+          />
           <div className="flex justify-end">
             <Button variant="flat" className="min-h-11" onPress={closeReview}>
               Back to Apps

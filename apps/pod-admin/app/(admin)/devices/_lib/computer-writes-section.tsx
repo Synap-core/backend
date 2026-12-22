@@ -51,6 +51,7 @@ import {
   type RuleSource,
 } from "./computer-writes";
 import type { ComputerLike } from "./computer-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -142,19 +143,10 @@ export function ComputerWrites({ computer }: { computer: ComputerLike }) {
         // The door answers NOT_FOUND to anyone the computer does not answer to.
         <p className="text-[12.5px] text-foreground/65">{t("writes.whoMay")}</p>
       ) : gov.isError || !gov.data ? (
-        <div className="flex items-center gap-3">
-          <p className="text-[12.5px] text-status-down">
-            {t("writes.loadFailed")}
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void gov.refetch()}
-          >
-            {t("writes.retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("writes.loadFailed")}
+          onRetry={() => void gov.refetch()}
+        />
       ) : (
         <div className="flex flex-col gap-3">
           <WriteModeChoice
@@ -244,19 +236,10 @@ function ComputerRules({ computer }: { computer: ComputerLike }) {
     );
   if (rules.isError || !rules.data)
     return (
-      <div className="flex items-center gap-3">
-        <p className="text-[12.5px] text-status-down">
-          {t("rules.loadFailed")}
-        </p>
-        <Button
-          size="sm"
-          variant="flat"
-          radius="md"
-          onPress={() => void rules.refetch()}
-        >
-          {t("writes.retry")}
-        </Button>
-      </div>
+      <ResourceRowError
+        message={t("rules.loadFailed")}
+        onRetry={() => void rules.refetch()}
+      />
     );
   const groups = computerRuleGroups(rules.data.rules, {
     computerId: computer.id,

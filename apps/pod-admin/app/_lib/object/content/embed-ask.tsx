@@ -43,6 +43,7 @@ import {
 import { askEmbedT } from "./ask-embed-copy";
 import { EmbedHostContext } from "./embed-context";
 import { objectPage } from "./markdown-model";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const DOOR =
   "underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
@@ -238,20 +239,12 @@ function AskBody({
     case "failed":
       return (
         <div role="status" data-ask-state="failed">
-          <Line icon={AlertTriangle} tone="danger">
-            {t("failed.line")}{" "}
-            {read.retrying
-              ? t("failed.retrying")
-              : read.retry && (
-                  <button
-                    type="button"
-                    onClick={read.retry}
-                    className={`font-medium text-foreground ${DOOR}`}
-                  >
-                    {t("failed.retry")}
-                  </button>
-                )}
-          </Line>
+          <ResourceRowError
+            compact
+            message={t("failed.line")}
+            hint={read.retrying ? t("failed.retrying") : null}
+            onRetry={read.retrying ? undefined : read.retry}
+          />
         </div>
       );
     case "hidden":

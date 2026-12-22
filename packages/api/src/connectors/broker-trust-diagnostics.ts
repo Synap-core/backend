@@ -19,6 +19,7 @@ import {
   db,
   resolveVaultReferences,
   TRUSTED_ISSUER_CAPABILITIES,
+  podAdmins,
 } from "@synap/database";
 import { config } from "@synap-core/core";
 import { normalizeIssuerUrl } from "../utils/issuer-url-safety.js";
@@ -152,19 +153,8 @@ async function hasOwnerIdentityLink(
     return !!link;
   }
 
-  const podAdminWorkspace = await db.query.workspaces.findFirst({
-    where: (t, { eq }) => eq(t.systemSlug, "pod-admin"),
-    columns: { id: true },
-  });
-  if (!podAdminWorkspace) return false;
-  const admins = await db.query.workspaceMembers.findMany({
-    where: (t, { and, eq, inArray }) =>
-      and(
-        eq(t.workspaceId, podAdminWorkspace.id),
-        inArray(t.role, ["owner", "admin"])
-      ),
-    columns: { userId: true },
-  });
+  // THE reader of the pod role (R3 W2): the pod's owner and admins.
+  const { admins } = await podAdmins(db);
   if (admins.length === 0) return false;
   const link = await db.query.federatedIdentityLinks.findFirst({
     where: (t, { and, eq, inArray }) =>
