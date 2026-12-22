@@ -1,24 +1,28 @@
 "use client";
 
 /**
- * A goal's Needs you and Moving sections (design note 94361622 §6, founder
- * 21 Dec 2026: "a promise and its progress"). This screen part renders THIS
- * goal's open sessions so the reader sees what waits on them, then what
- * moves and what it waits on: the goal's asks first, then the open work
- * grouped by wait kind, five per group with "Show all".
+ * A goal's Needs you and Moving sections (design note 39964291 §5, founder
+ * 21 Dec 2026: "a promise and its progress"). Needs you is THIS goal's asks:
+ * the first carries the page's one filled button (its verb), the others a
+ * quiet verb chip and open on a click. Moving is the open work that does not
+ * need you, the five most recently moved at rest; ONE chip "Waiting on: All"
+ * filters it by what it waits on.
  *
- * One read: `focusSessions.list({ trackId, nextMove })`, whose rows carry the
- * needs-you facts and the holder's wait kind; the sorting is the pure
- * `goalWork`. The wait-kind chips of the map live in the renderer bundle and
- * are not drawn here: a group is its own heading. States: loading (skeleton),
- * failed (the message and Try again, never "nothing moving"), empty (Needs
- * you is OMITTED; Moving says no open session), then the rows.
+ * One read, `focusSessions.list({ trackId, nextMove })`, made once by the
+ * page (`useGoalSessions`): its rows carry the needs-you facts and the
+ * holder's wait kind, and the page derives its layout from them
+ * (`goal-sections-model.ts`). The sorting is the pure `goalWork`. States:
+ * loading (skeleton), failed (the message and Try again, never "nothing
+ * moving"), empty, then the rows.
  */
 
+import { Button } from "@heroui/react";
 import { MessageSquare } from "lucide-react";
 import { useMemo, useState } from "react";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
+import { FilterChip } from "../../../(admin)/components/filter-chip";
 import {
   ResourceRow,
   ResourceRowEmpty,
@@ -28,86 +32,43 @@ import {
 import {
   GOAL_WORK_GROUP_CAP,
   goalWork,
-  type GoalWorkGroup,
+  type GoalWork as GoalWorkModel,
   type GoalWorkInput,
 } from "../goal-work-model";
-import type { GoalSessionRow } from "../goal-page-model";
+import {
+  ALL_WAITS,
+  ASK_VERB_KEY,
+  filterMoving,
+  waitChoices,
+} from "../goal-sections-model";
 import { GOAL_WORK_CATALOGS } from "./goal-work-copy";
 
 /** Sessions read for the goal: the door's page maximum, open ones first. */
 export const GOAL_WORK_READ_LIMIT = 50;
 
-function Rows({
-  rows,
-  onOpen,
-}: {
-  rows: GoalSessionRow[];
-  onOpen: (id: string) => void;
-}) {
-  return (
-    <div className="-mx-2 divide-y divide-foreground/[0.05]">
-      {rows.map((s) => (
-        <ResourceRow
-          key={s.id}
-          Icon={MessageSquare}
-          primary={s.title}
-          status={s.status}
-          onSelect={() => onOpen(s.id)}
-          wrap
-        />
-      ))}
-    </div>
-  );
-}
+/** Asks shown before "Show all". */
+export const GOAL_ASKS_CAP = 4;
 
-function Group({
-  group,
-  onOpen,
-  headed = true,
-}: {
-  group: GoalWorkGroup;
-  onOpen: (id: string) => void;
-  /** false: the section's own heading names it (Needs you). */
-  headed?: boolean;
-}) {
-  const t = useT(GOAL_WORK_CATALOGS);
-  const [all, setAll] = useState(false);
-  const more = group.rows.length > GOAL_WORK_GROUP_CAP;
-  return (
-    <div className="flex flex-col gap-1" data-testid="goal-moving-group">
-      {headed && (
-        <h3 className="text-[12.5px] font-medium text-foreground/80">
-          {t("goal.work.group", { label: group.label, n: group.rows.length })}
-        </h3>
-      )}
-      <Rows
-        rows={all ? group.rows : group.rows.slice(0, GOAL_WORK_GROUP_CAP)}
-        onOpen={onOpen}
-      />
-      {more && (
-        <button
-          type="button"
-          onClick={() => setAll(!all)}
-          className="self-start text-[12.5px] text-foreground/75 underline decoration-foreground/30 underline-offset-2 hover:text-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-        >
-          {all
-            ? t("goal.work.showLess")
-            : t("goal.work.showAll", { n: group.rows.length })}
-        </button>
-      )}
-    </div>
-  );
-}
+/** A session row as the goal's read carries it. */
+export type GoalSessionRead = GoalWorkInput & { workspaceId?: string | null };
 
-export function GoalWork({
-  goalId,
-  enabled,
-  onOpen,
-}: {
-  goalId: string;
-  enabled: boolean;
-  onOpen: (sessionId: string) => void;
-}) {
+export type GoalSessions =
+  | { status: "loading" }
+  | { status: "failed"; retry: () => void }
+  | {
+      status: "ready";
+      work: GoalWorkModel;
+      /** Every row read (open and closed). */
+      rows: ReadonlyArray<GoalSessionRead>;
+      /** The read stopped at its limit. */
+      truncated: boolean;
+    };
+
+/** The goal's sessions, read once and sorted; the page and its sections share it. */
+export function useGoalSessions(
+  goalId: string,
+  enabled: boolean
+): GoalSessions {
   const t = useT(GOAL_WORK_CATALOGS);
   const read = trpc.focusSessions.list.useQuery(
     {
@@ -129,47 +90,245 @@ export function GoalWork({
     // `t` is stable per locale
     [read.data]
   );
-
-  if (read.isLoading) return <ResourceRowSkeleton count={2} />;
-  if (read.isError || !work) {
-    return (
-      <ResourceRowError
-        message={t("goal.work.failed")}
-        onRetry={() => void read.refetch()}
-      />
-    );
+  if (read.isLoading) return { status: "loading" };
+  if (read.isError || !work || !read.data) {
+    return { status: "failed", retry: () => void read.refetch() };
   }
+  return {
+    status: "ready",
+    work,
+    rows: read.data as unknown as GoalSessionRead[],
+    truncated: read.data.length >= GOAL_WORK_READ_LIMIT,
+  };
+}
+
+function ShowAll({
+  all,
+  n,
+  onToggle,
+}: {
+  all: boolean;
+  n: number;
+  onToggle: () => void;
+}) {
+  const t = useT(GOAL_WORK_CATALOGS);
   return (
-    <>
-      {work.needsYou.length > 0 && (
-        <section className="flex flex-col gap-2" data-testid="goal-needs-you">
-          <h2 className="text-[13px] font-medium text-foreground">
-            {t("goal.needs.title")}
-          </h2>
-          <Group
-            group={{ key: "needs-you", label: "", rows: work.needsYou }}
-            onOpen={onOpen}
-            headed={false}
-          />
-        </section>
+    <button
+      type="button"
+      onClick={onToggle}
+      className="self-start text-[12.5px] text-foreground/75 underline decoration-foreground/30 underline-offset-2 hover:text-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      {all ? t("goal.work.showLess") : t("goal.work.showAll", { n })}
+    </button>
+  );
+}
+
+/** This goal's asks, under the promise. OMITTED when nothing waits on the person. */
+export function GoalNeedsYou({
+  sessions,
+  onOpen,
+}: {
+  sessions: GoalSessions;
+  onOpen: (sessionId: string) => void;
+}) {
+  const t = useT(GOAL_WORK_CATALOGS);
+  const [all, setAll] = useState(false);
+  if (sessions.status !== "ready" || sessions.work.needsYou.length === 0) {
+    return null;
+  }
+  const { needsYou, asks } = sessions.work;
+  const shown = all ? needsYou : needsYou.slice(0, GOAL_ASKS_CAP);
+  return (
+    <section className="flex flex-col gap-2" data-testid="goal-needs-you">
+      <h2 className="text-[13px] font-medium text-foreground">
+        {t("goal.needs.title")}
+      </h2>
+      <div className="-mx-2 divide-y divide-foreground/[0.05]">
+        {shown.map((s, i) => {
+          const reason = asks.find((a) => a.sessionId === s.id)?.reason;
+          const verb = reason
+            ? resolveActionLabel(ASK_VERB_KEY[reason], "imperative")
+            : null;
+          return (
+            <ResourceRow
+              key={s.id}
+              Icon={MessageSquare}
+              primary={s.title}
+              status={s.status}
+              onSelect={() => onOpen(s.id)}
+              wrap
+              actions={
+                verb ? (
+                  i === 0 ? (
+                    <Button
+                      size="sm"
+                      radius="md"
+                      color="primary"
+                      onPress={() => onOpen(s.id)}
+                    >
+                      {verb}
+                    </Button>
+                  ) : (
+                    <span className="text-[12px] text-foreground/65">
+                      {verb}
+                    </span>
+                  )
+                ) : undefined
+              }
+            />
+          );
+        })}
+      </div>
+      {needsYou.length > GOAL_ASKS_CAP && (
+        <ShowAll all={all} n={needsYou.length} onToggle={() => setAll(!all)} />
       )}
-      <section className="flex flex-col gap-3" data-testid="goal-moving">
+    </section>
+  );
+}
+
+/** The ONE chip over Moving: "Waiting on" All, its menu the waits with counts. */
+function WaitChip({
+  choices,
+  value,
+  onChange,
+}: {
+  choices: ReturnType<typeof waitChoices>;
+  value: string;
+  onChange: (key: string) => void;
+}) {
+  const t = useT(GOAL_WORK_CATALOGS);
+  const [all, ...waits] = choices;
+  return (
+    <div className="flex items-center gap-2" data-testid="goal-wait-chip">
+      <span className="text-[12.5px] text-foreground/65">
+        {t("goal.wait.label")}
+      </span>
+      <FilterChip
+        label={t("goal.wait.label")}
+        allLabel={all!.label}
+        allCount={all!.n}
+        options={waits.map((w) => ({ id: w.key, label: w.label, count: w.n }))}
+        value={value === ALL_WAITS ? null : value}
+        onChange={(next) => onChange(next ?? ALL_WAITS)}
+      />
+    </div>
+  );
+}
+
+/** The open work that does not need the person. */
+export function GoalMoving({
+  sessions,
+  onOpen,
+  nothingWaits,
+}: {
+  sessions: GoalSessions;
+  onOpen: (sessionId: string) => void;
+  /** Say "Nothing waits on you" (REASSURE) when the goal moves and no ask is open. */
+  nothingWaits: boolean;
+}) {
+  const t = useT(GOAL_WORK_CATALOGS);
+  const [all, setAll] = useState(false);
+  const [wait, setWait] = useState(ALL_WAITS);
+  return (
+    <section className="flex flex-col gap-2" data-testid="goal-moving">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[13px] font-medium text-foreground">
           {t("goal.moving.title")}
         </h2>
-        {work.moving.length === 0 ? (
-          <ResourceRowEmpty message={t("goal.work.empty")} />
-        ) : (
-          work.moving.map((g) => (
-            <Group key={g.key} group={g} onOpen={onOpen} />
-          ))
+        {sessions.status === "ready" && sessions.work.moving.length > 0 && (
+          <MovingChip sessions={sessions} wait={wait} onWait={setWait} />
         )}
-        {(read.data?.length ?? 0) >= GOAL_WORK_READ_LIMIT && (
-          <p className="text-[12.5px] text-foreground/65">
-            {t("goal.work.truncated", { n: GOAL_WORK_READ_LIMIT })}
-          </p>
-        )}
-      </section>
+      </div>
+      {sessions.status === "loading" && <ResourceRowSkeleton count={2} />}
+      {sessions.status === "failed" && (
+        <ResourceRowError
+          message={t("goal.work.failed")}
+          onRetry={sessions.retry}
+        />
+      )}
+      {sessions.status === "ready" && (
+        <>
+          {nothingWaits && (
+            <p className="text-[12.5px] text-foreground/65">
+              {t("goal.nothingWaits")}
+            </p>
+          )}
+          {sessions.work.movingRows.length === 0 ? (
+            <ResourceRowEmpty message={t("goal.work.empty")} />
+          ) : (
+            <MovingRows
+              sessions={sessions}
+              wait={wait}
+              all={all}
+              onAll={() => setAll(!all)}
+              onOpen={onOpen}
+            />
+          )}
+          {sessions.truncated && (
+            <p className="text-[12.5px] text-foreground/65">
+              {t("goal.work.truncated", { n: GOAL_WORK_READ_LIMIT })}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function MovingChip({
+  sessions,
+  wait,
+  onWait,
+}: {
+  sessions: Extract<GoalSessions, { status: "ready" }>;
+  wait: string;
+  onWait: (key: string) => void;
+}) {
+  const t = useT(GOAL_WORK_CATALOGS);
+  const { work } = sessions;
+  // One wait that names nothing is no choice to make: no chip.
+  if (work.moving.length === 1 && work.moving[0]!.key === "none") return null;
+  return (
+    <WaitChip
+      choices={waitChoices(work.movingRows, work.moving, t("goal.wait.all"))}
+      value={wait}
+      onChange={onWait}
+    />
+  );
+}
+
+function MovingRows({
+  sessions,
+  wait,
+  all,
+  onAll,
+  onOpen,
+}: {
+  sessions: Extract<GoalSessions, { status: "ready" }>;
+  wait: string;
+  all: boolean;
+  onAll: () => void;
+  onOpen: (id: string) => void;
+}) {
+  const rows = filterMoving(sessions.work.movingRows, wait);
+  const shown = all ? rows : rows.slice(0, GOAL_WORK_GROUP_CAP);
+  return (
+    <>
+      <div className="-mx-2 divide-y divide-foreground/[0.05]">
+        {shown.map((s) => (
+          <ResourceRow
+            key={s.id}
+            Icon={MessageSquare}
+            primary={s.title}
+            status={s.status}
+            onSelect={() => onOpen(s.id)}
+            wrap
+          />
+        ))}
+      </div>
+      {rows.length > GOAL_WORK_GROUP_CAP && (
+        <ShowAll all={all} n={rows.length} onToggle={onAll} />
+      )}
     </>
   );
 }

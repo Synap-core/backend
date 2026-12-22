@@ -25,7 +25,10 @@ import {
 } from "@heroui/react";
 import { Ban, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { APPROVALS_TITLE } from "@synap-core/types/governance-rules";
+import {
+  APPROVALS_TITLE,
+  actionRunModeOf,
+} from "@synap-core/types/governance-rules";
 import { useMemo, useState } from "react";
 import { trpc } from "../../../../../lib/trpc";
 import { navHref } from "../../../../../lib/console-nav";
@@ -35,6 +38,7 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../../components/resource-row";
+import { VerdictMark } from "../../../components/verdict-mark";
 import {
   buildConnectionLabelLookup,
   type GovernanceRuleRow,
@@ -43,8 +47,8 @@ import {
   humanizeTarget,
   provenanceLabel,
   ruleProvenance,
-  verdictLabel,
 } from "../../../../../lib/governance-rules/rule-view-model";
+import { personError } from "../../../../_lib/person-error";
 
 function formatDate(d: string | Date): string {
   return new Date(d).toLocaleDateString(undefined, {
@@ -89,7 +93,7 @@ export function GovernanceRulesPanel({
     onError: (err) => {
       addToast({
         title: "Couldn’t take it back",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -175,16 +179,7 @@ function RuleRow({
           <span className="text-[13px] font-medium text-foreground">
             {humanizeTarget(rule, { connectionLabel })}
           </span>
-          <span
-            className={[
-              "rounded-full px-2 py-0.5 text-[10.5px] font-medium",
-              rule.verdict === "auto"
-                ? "bg-status-healthy/10 text-status-healthy ring-1 ring-inset ring-status-healthy/30"
-                : "bg-foreground/[0.06] text-foreground/65",
-            ].join(" ")}
-          >
-            {verdictLabel(rule.verdict)}
-          </span>
+          <VerdictMark mode={actionRunModeOf(rule.verdict)} />
           <span
             className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10.5px] text-foreground/65"
             title={

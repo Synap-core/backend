@@ -19,6 +19,7 @@ import type { Locale, TFunction } from "@synap-core/types/i18n";
 import { formatRelative } from "../../../../lib/format";
 import type { en as installCopy } from "./install-copy";
 import type { CatalogSource, InstallOutcome } from "./types";
+import { readableError } from "../../../../lib/format";
 
 /** The chip/badge word for a catalog kind, from its registry kind. */
 export function catalogKindLabel(objectKind: string): string {
@@ -170,6 +171,12 @@ function strings(value: unknown): string[] {
     : [];
 }
 
+/** A part that failed, with the pod's sentence only when it is one. */
+function nameAndWhy(name: unknown, why: unknown): string {
+  const words = typeof why === "string" ? readableError(why) : undefined;
+  return words ? `${String(name)} (${words})` : String(name);
+}
+
 function done(sentence: string, tone: InstallTone = "healthy"): InstallSummary {
   return {
     tone,
@@ -188,7 +195,9 @@ function describeTemplate(result: Bag): InstallSummary {
     return {
       tone: "stale",
       sentence: `The space is there, but part of the package did not apply${
-        typeof failed.message === "string" ? `: ${failed.message}` : "."
+        readableError(String(failed.message ?? ""))
+          ? `: ${readableError(String(failed.message))}`
+          : "."
       } Install again to resume.`,
       workspaceId,
       proposalId: null,
@@ -222,7 +231,7 @@ function describeAutomation(result: Bag): InstallSummary {
   if (errors.length > 0) {
     parts.push(
       `${countNoun("automation", errors.length)} could not be added: ${errors
-        .map((e) => `${String(e.name)} (${String(e.message)})`)
+        .map((e) => nameAndWhy(e.name, e.message))
         .join("; ")}.`
     );
   }
@@ -242,7 +251,7 @@ function describeView(result: Bag): InstallSummary {
   if (failed.length > 0) {
     parts.push(
       `${countNoun("view", failed.length)} could not be added: ${failed
-        .map((f) => `${String(f.name)} (${String(f.error)})`)
+        .map((f) => nameAndWhy(f.name, f.error))
         .join("; ")}.`
     );
   }

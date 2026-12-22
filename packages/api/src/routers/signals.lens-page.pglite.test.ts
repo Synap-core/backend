@@ -37,7 +37,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client) };
+  return {
+    ...actual,
+    // The kind door of the derived decision rows reads `profiles` through the
+    // query builder (`profileSlugRows`).
+    db: drizzle(client, { schema: { profiles: actual.profiles as never } }),
+  };
 });
 
 // The access-request halves (pod admins): pinned by their own PGlite suite

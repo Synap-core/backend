@@ -55,6 +55,7 @@ import {
   PendingView,
 } from "./DeviceViews";
 import { hereNow, signInHref } from "../../lib/sign-in-href";
+import { personError } from "../_lib/person-error";
 
 const ago = (iso: string) => formatRelative(iso);
 
@@ -187,7 +188,7 @@ export function DeviceFlow({
       const refused = await sendDecision(decision, fetch, prove);
       setBusy(null);
       if (refused) {
-        setError(refused);
+        setError(personError({ message: refused }));
         return;
       }
       setRead(decidedRead(read.request, kind));
@@ -250,7 +251,7 @@ export function DeviceFlow({
         <GoneView title={goneTitle(read)} onEnterAnother={() => enter(null)} />
       )}
       {stage === "locked" && read.kind === "locked" && (
-        <LockedView message={read.message} />
+        <LockedView message={personError(read)} />
       )}
       {stage === "failed" && read.kind === "failed" && (
         <FailedView

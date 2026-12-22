@@ -190,7 +190,9 @@ async function freshDb() {
   }
   await client.exec(`
     create schema pgboss;
-    create table pgboss.job (id uuid primary key, name text not null, state text not null, data jsonb);
+    -- pg-boss v10's own enum, so a filter that only works on text fails here too.
+    create type pgboss.job_state as enum ('created', 'retry', 'active', 'completed', 'cancelled', 'failed');
+    create table pgboss.job (id uuid primary key, name text not null, state pgboss.job_state not null, data jsonb);
   `);
   const database = drizzle(client, {
     schema: { proposals, focusSessions, chatTurns, playbookRuns },
@@ -413,6 +415,50 @@ describe("cancel is cancel — the close door stops what is still in flight", ()
     expect(row.metadata.run.cancel.state).toBe("done");
     expect(row.metadata.run.cancel.stopped).toHaveLength(3);
     expect(row.metadata.run.cancel.notStoppable).toHaveLength(1);
+  });
+
+  it("a job that REACTS to a fact survives the cancel: only session WORK is stopped", async () => {
+    const { client } = await freshDb();
+    const channelId = randomUUID();
+    const sessionId = await insertSession(client, { channelId });
+
+    // The cancel's own owed fact, and an event inside the session: the matcher
+    // hop carries `sessionId`. Cancelling it drops every reaction to the fact.
+    const matcher = await insertJob(client, {
+      name: "automation-trigger-match",
+      state: "created",
+      data: {
+        userId: USER,
+        sessionId,
+        eventType: "focus_session.update.completed",
+      },
+    });
+    const recap = await insertJob(client, {
+      name: "session-recap",
+      state: "created",
+      data: { userId: USER, sessionId },
+    });
+    const attachment = await insertJob(client, {
+      name: "inbound-attachment-ingest",
+      state: "created",
+      data: { userId: USER, channelId },
+    });
+    // Session work still stops.
+    const turn = await insertJob(client, {
+      name: "a2ai-response-trigger",
+      state: "created",
+      data: { userId: USER, channelId, focusSessionId: sessionId },
+    });
+
+    const result = await cancelSession({ sessionId, userId: USER });
+
+    expect(result!.cancel!.stopped.map((s) => [s.kind, s.id])).toEqual([
+      ["job", turn],
+    ]);
+    expect(await jobState(client, turn)).toBe("cancelled");
+    expect(await jobState(client, matcher)).toBe("created");
+    expect(await jobState(client, recap)).toBe("created");
+    expect(await jobState(client, attachment)).toBe("created");
   });
 
   it("a failed stop never blocks the cancel — it is recorded with the reason", async () => {

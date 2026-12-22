@@ -19,7 +19,6 @@ export const en = {
   "analyze.scope.reactions": "Analyze its reactions only",
   "analyze.reading": "Checking for an analysis",
   "analyze.failed": "Couldn’t check the analysis",
-  "analyze.retry": "Retry",
   "analyze.live": "Analyzing…",
   "analyze.openRun": "Open run",
   "analyze.review": "Review the pack",
@@ -124,8 +123,7 @@ export const en = {
   "detail.backup.failed": "The last backup, or a check of the data, failed",
   "detail.backup.never": "No backup yet",
   "detail.search.ready": "Answering",
-  "detail.search.notReady":
-    "Not answering. The host restarts it by itself; if it stays down, run synap doctor on the host",
+  "detail.search.notReady": "Not answering. The host restarts it by itself",
   "detail.search.degraded":
     "Answering, but its index refuses some records ({collections}). The next update reindexes them",
   "detail.console.ok": "Answering",
@@ -164,7 +162,9 @@ export const en = {
   "action.restart.run": "Restart…",
   "action.readings.title": "Readings stopped",
   "action.readings.body":
-    "The host writes its readings every 2 minutes, with its heal timer. On the machine that hosts the pod, run this:",
+    "The host writes its readings every 2 minutes, with its heal timer. It has stopped, so it no longer heals or updates the pod by itself, and nothing on this screen can restart it.",
+  "action.readings.linked":
+    "The host writes its readings every 2 minutes, with its heal timer. It has stopped, so it no longer heals or updates the pod by itself. Your Synap operator is notified automatically.",
 
   "confirm.restart.title": "Restart {service}?",
   "confirm.restart.body":
@@ -245,7 +245,6 @@ export const fr: Catalog<typeof en> = {
   "analyze.scope.reactions": "Analyser seulement ses réactions",
   "analyze.reading": "Recherche d’une analyse",
   "analyze.failed": "Impossible de vérifier l’analyse",
-  "analyze.retry": "Réessayer",
   "analyze.live": "Analyse en cours…",
   "analyze.openRun": "Ouvrir l’exécution",
   "analyze.review": "Examiner le lot",
@@ -358,8 +357,7 @@ export const fr: Catalog<typeof en> = {
     "La dernière sauvegarde, ou une vérification des données, a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
   "detail.search.ready": "Répond",
-  "detail.search.notReady":
-    "Ne répond pas. L’hôte la redémarre de lui-même ; si elle reste en panne, lancez synap doctor sur l’hôte",
+  "detail.search.notReady": "Ne répond pas. L’hôte la redémarre de lui-même",
   "detail.search.degraded":
     "Répond, mais son index refuse certains éléments ({collections}). La prochaine mise à jour les réindexe",
   "detail.console.ok": "Répond",
@@ -399,7 +397,9 @@ export const fr: Catalog<typeof en> = {
   "action.restart.run": "Redémarrer…",
   "action.readings.title": "Mesures interrompues",
   "action.readings.body":
-    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Sur la machine qui héberge le pod, lancez :",
+    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Il s’est arrêté : il ne répare ni ne met plus à jour le pod de lui-même, et rien sur cet écran ne peut le relancer.",
+  "action.readings.linked":
+    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Il s’est arrêté : il ne répare ni ne met plus à jour le pod de lui-même. Votre opérateur Synap est prévenu automatiquement.",
 
   "confirm.restart.title": "Redémarrer {service} ?",
   "confirm.restart.body":

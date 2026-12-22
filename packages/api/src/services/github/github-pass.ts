@@ -283,6 +283,106 @@ async function clearGrantReasons(
   }
 }
 
+// ── The token request (the ONE Control Plane client for GitHub tokens) ─────
+
+/**
+ * What a token is for. `push`: the permissions named, at `read` or `write`
+ * (the CP allows contents and pull requests). `read` (CP slice CP3): `read`
+ * levels only, of contents, pull requests, checks, actions, statuses and
+ * issues, counted on its own budget.
+ */
+export type GithubTokenPurpose = "push" | "read";
+
+/**
+ * Ask the pod's Control Plane for ONE installation token narrowed to these
+ * repositories (1 to 20, one owner) and permissions, minted only from the
+ * person's verified connection (`code_host_connections`). The one client of
+ * `POST /pods/:id/github/installation-token`: the run's pass below and the
+ * `code-host://` credential (`connectors/code-host-credential.ts`). A push
+ * names no `purpose` (absent is push, the contract before CP3); a read names
+ * `purpose: "read"`. Throws {@link GithubPassError}: GITHUB_MINT_REFUSED with
+ * the Control Plane's own code (`cpCode`: CODE_HOST_NOT_CONNECTED,
+ * GITHUB_MINT_DISABLED, GITHUB_MINT_RATE_LIMITED...), GITHUB_MINT_FAILED when
+ * it did not answer or answered no token. The token is returned, never
+ * written or logged here.
+ */
+export async function requestInstallationToken(ask: {
+  podUserId: string;
+  sessionId?: string;
+  purpose: GithubTokenPurpose;
+  repositories: string[];
+  permissions: Readonly<Record<string, string>>;
+}): Promise<GithubPass> {
+  const cp = await githubControlPlane();
+  let res: Response;
+  try {
+    res = await fetch(
+      `${cp.base}/pods/${encodeURIComponent(cp.podId)}/github/installation-token`,
+      {
+        method: "POST",
+        headers: { ...cp.headers, "content-type": "application/json" },
+        body: JSON.stringify({
+          podUserId: ask.podUserId,
+          ...(ask.sessionId ? { sessionId: ask.sessionId } : {}),
+          ...(ask.purpose === "read" ? { purpose: "read" } : {}),
+          repositories: ask.repositories,
+          permissions: ask.permissions,
+        }),
+        signal: AbortSignal.timeout(CP_TIMEOUT_MS),
+      }
+    );
+  } catch {
+    throw new GithubPassError(
+      502,
+      "GITHUB_MINT_FAILED",
+      "The Control Plane did not answer. Retry later."
+    );
+  }
+  const body = (await res.json().catch(() => null)) as {
+    token?: unknown;
+    expiresAt?: unknown;
+    repositories?: unknown;
+    permissions?: unknown;
+    code?: unknown;
+    error?: unknown;
+  } | null;
+  if (!res.ok) {
+    const cpCode = typeof body?.code === "string" ? body.code : null;
+    const status = cpRefusalStatus(res.status, cpCode);
+    throw new GithubPassError(
+      status,
+      "GITHUB_MINT_REFUSED",
+      `The Control Plane refused the GitHub token${cpCode ? ` (${cpCode})` : ""}${
+        typeof body?.error === "string" ? `: ${body.error}` : "."
+      }`,
+      null,
+      cpCode
+    );
+  }
+  if (
+    typeof body?.token !== "string" ||
+    !body.token ||
+    typeof body.expiresAt !== "string"
+  ) {
+    throw new GithubPassError(
+      502,
+      "GITHUB_MINT_FAILED",
+      "The Control Plane's answer carries no token."
+    );
+  }
+  return {
+    token: body.token,
+    expiresAt: body.expiresAt,
+    repositories: Array.isArray(body.repositories)
+      ? body.repositories.filter((r): r is string => typeof r === "string")
+      : ask.repositories,
+    permissions:
+      body.permissions && typeof body.permissions === "object"
+        ? (body.permissions as Record<string, string>)
+        : { ...ask.permissions },
+  };
+}
+
 // ── The pass ────────────────────────────────────────────────────────────────
 
 export interface GithubPass {
@@ -447,73 +547,13 @@ async function mintPass(p: PassAsk, database: Database): Promise<GithubPass> {
     );
   }
 
-  const cp = await githubControlPlane();
-  let res: Response;
-  try {
-    res = await fetch(
-      `${cp.base}/pods/${encodeURIComponent(cp.podId)}/github/installation-token`,
-      {
-        method: "POST",
-        headers: { ...cp.headers, "content-type": "application/json" },
-        body: JSON.stringify({
-          podUserId: p.ownerId,
-          sessionId: p.sessionId,
-          repositories,
-          permissions: GITHUB_PASS_PERMISSIONS,
-        }),
-        signal: AbortSignal.timeout(CP_TIMEOUT_MS),
-      }
-    );
-  } catch {
-    throw new GithubPassError(
-      502,
-      "GITHUB_MINT_FAILED",
-      "The Control Plane did not answer. Retry later."
-    );
-  }
-  const body = (await res.json().catch(() => null)) as {
-    token?: unknown;
-    expiresAt?: unknown;
-    repositories?: unknown;
-    permissions?: unknown;
-    code?: unknown;
-    error?: unknown;
-  } | null;
-  if (!res.ok) {
-    const cpCode = typeof body?.code === "string" ? body.code : null;
-    const status = cpRefusalStatus(res.status, cpCode);
-    throw new GithubPassError(
-      status,
-      "GITHUB_MINT_REFUSED",
-      `The Control Plane refused the GitHub token${cpCode ? ` (${cpCode})` : ""}${
-        typeof body?.error === "string" ? `: ${body.error}` : "."
-      }`,
-      null,
-      cpCode
-    );
-  }
-  if (
-    typeof body?.token !== "string" ||
-    !body.token ||
-    typeof body.expiresAt !== "string"
-  ) {
-    throw new GithubPassError(
-      502,
-      "GITHUB_MINT_FAILED",
-      "The Control Plane's answer carries no token."
-    );
-  }
-  const pass: GithubPass = {
-    token: body.token,
-    expiresAt: body.expiresAt,
-    repositories: Array.isArray(body.repositories)
-      ? body.repositories.filter((r): r is string => typeof r === "string")
-      : repositories,
-    permissions:
-      body.permissions && typeof body.permissions === "object"
-        ? (body.permissions as Record<string, string>)
-        : { ...GITHUB_PASS_PERMISSIONS },
-  };
+  const pass = await requestInstallationToken({
+    podUserId: p.ownerId,
+    sessionId: p.sessionId,
+    purpose: "push",
+    repositories,
+    permissions: GITHUB_PASS_PERMISSIONS,
+  });
 
   // The trail, without the token: the pass writes nothing else to the pod, so
   // its fact is owed in a transaction of its own and delivered at once (the

@@ -341,7 +341,8 @@ describe("content is drawn, never injected", () => {
     expect(html.mounters).toEqual(
       [
         join("app", "_lib", "space-map", "space-map.tsx"),
-        // The work map (a project's goals, one goal's sessions): the bundle's
+        // The work map (a project's goals page; the goal page no longer mounts
+        // it, its sessions are listed in Moving): the bundle's
         // `work-map` cell, placed directly (`work-map.test.tsx`).
         join("app", "_lib", "work-map", "work-map.tsx"),
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
@@ -503,7 +504,7 @@ describe("content is drawn, never injected", () => {
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
-        // The work map on the project's goals page and the goal page: one
+        // The work map on the project's goals page (not the goal page): one
         // frame per page, anchored to the project (`work-map.test.tsx`).
         join("app", "_lib", "work-map", "work-map.tsx"),
         // A scope's Home: its bound cell (one frame per page, anchored to the
@@ -612,6 +613,18 @@ describe("content is drawn, never injected", () => {
           "cell-console.tsx"
         ),
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
+        // A kind's own page draws the Home someone chose for the kind (its
+        // `entity-profile` binding, through `ScopeHome`) and the Home picker's
+        // live preview (`HomePicker`): one Home frame at most, none for a
+        // role or an empty kind (founder, 22 Dec 2026, Kind Home).
+        join("app", "(admin)", "kinds", "_lib", "kind-page.tsx"),
+        // A project's map (design note 39964291 §3): the Map row of its
+        // sidebar, the `space-map` cell anchored to the project, one frame.
+        join("app", "(admin)", "projects", "[id]", "map", "page.tsx"),
+        // The lens header's About panel draws the project's editable mark
+        // (`EditableIdentityMark`, the bundle's icon-picker cell): one frame,
+        // mounted only while the panel is open.
+        join("app", "(admin)", "components", "lens-header.tsx"),
         // A space seen inside its project draws the space's Home narrowed to
         // the project (`ScopeHome`), like the space and project pages.
         join(

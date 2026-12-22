@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Gauge } from "lucide-react";
-import { ResourceRow, rowClickSelects } from "./resource-row";
+import { ResourceRow, ResourceRowError, rowClickSelects } from "./resource-row";
 
 const row = (wrap: boolean) =>
   renderToStaticMarkup(
@@ -94,5 +94,88 @@ describe("ResourceRow selection", () => {
 
   it("a row with nothing to open draws no button", () => {
     expect(row(false)).not.toContain('<button type="button" aria-describedby');
+  });
+});
+
+describe("the failed read", () => {
+  const draw = (compact = false) =>
+    renderToStaticMarkup(
+      <ResourceRowError
+        message="Couldn’t read the keys."
+        onRetry={() => undefined}
+        compact={compact}
+      />
+    );
+
+  it("is a banner: announced words first, Retry after them on the same line", () => {
+    const html = draw();
+    expect(html).toMatch(/role="alert"[^>]*>Couldn’t read the keys\.</);
+    expect(html).toContain("items-center gap-3");
+    expect(html).not.toMatch(/flex-col|py-8/);
+    expect(html.indexOf("Couldn’t read")).toBeLessThan(html.indexOf("<button"));
+  });
+
+  it("is one line with no box in a row", () => {
+    const html = draw(true);
+    expect(html.startsWith("<span")).toBe(true);
+    expect(html).not.toMatch(/ring-|<div|<p/);
+    expect(html).toContain("<button");
+  });
+
+  it.each([false, true])(
+    "Retry shows the read running again (compact: %s)",
+    (compact) => {
+      const html = renderToStaticMarkup(
+        <ResourceRowError
+          message="No."
+          onRetry={() => undefined}
+          retrying
+          compact={compact}
+        />
+      );
+      expect(html).toContain('data-loading="true"');
+      expect(draw(compact)).not.toContain('data-loading="true"');
+    }
+  );
+
+  it("draws no button when there is nothing to press", () => {
+    expect(
+      renderToStaticMarkup(<ResourceRowError message="No." />)
+    ).not.toContain("<button");
+  });
+});
+
+describe("ResourceRow quiet health and marks", () => {
+  // Fix 8: a healthy row says its time beside a dot, never a word.
+  it("draws a quiet healthy state as a dot and its time", () => {
+    const html = renderToStaticMarkup(
+      <ResourceRow
+        primary="CLI key"
+        status={{
+          kind: "healthy",
+          label: "Works",
+          quiet: true,
+          time: "2 min ago",
+        }}
+      />
+    );
+    expect(html).toContain('data-status-quiet="healthy"');
+    expect(html).toContain("2 min ago");
+    // The word is for assistive tech only.
+    expect(html).toContain('<span class="sr-only">Works</span>');
+    expect(html.match(/Works/g)).toHaveLength(2); // the tooltip and sr-only
+  });
+
+  // Fix 17: a holder stack is not a control, so the row still says it opens.
+  it("keeps the chevron on a clickable row with marks", () => {
+    const html = renderToStaticMarkup(
+      <ResourceRow
+        primary="Standard"
+        marks={<span>stack</span>}
+        onSelect={() => undefined}
+      />
+    );
+    expect(html).toContain("stack");
+    expect(html).toContain("lucide-chevron-right");
   });
 });

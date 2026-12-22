@@ -94,6 +94,7 @@ import {
 } from "../../../(admin)/tools/_lib/installed-model";
 import { capabilityStatus } from "../../../(admin)/tools/_lib/tool-status";
 import { toolsT } from "../../../(admin)/tools/_lib/copy";
+import { StatusPill } from "../../../(admin)/components/status-pill";
 import {
   actionLabelFor,
   capabilityFlows,
@@ -256,7 +257,9 @@ export function CapabilityObject({
             if (r.kind === "skill") delete next[r.id];
           }
           for (const r of failed) {
-            if (r.kind === "skill" && !r.ok) next[r.id] = r.error;
+            if (r.kind === "skill" && !r.ok)
+              next[r.id] =
+                readableError(r.error) ?? "The pod didn’t change this action.";
           }
           return next;
         });
@@ -266,7 +269,9 @@ export function CapabilityObject({
             if (r.kind === "tool") delete next[r.id];
           }
           for (const r of failed) {
-            if (r.kind === "tool" && !r.ok) next[r.id] = r.error;
+            if (r.kind === "tool" && !r.ok)
+              next[r.id] =
+                readableError(r.error) ?? toolsT()("access.notChanged");
           }
           return next;
         });
@@ -950,11 +955,12 @@ function VerbRow({
             }
           />
         ) : (
-          <span
-            className={`shrink-0 text-[12px] ${verb.enabled ? "text-foreground" : "text-foreground/65"}`}
-          >
-            {verb.enabled ? "On" : "Off"}
-          </span>
+          // On is the healthy state (a quiet dot); Off is the word.
+          <StatusPill
+            kind={verb.enabled ? "healthy" : "unknown"}
+            label={toolsT()(verb.enabled ? "status.on" : "status.off")}
+            quiet={verb.enabled}
+          />
         )}
       </div>
       {refusal && (

@@ -56,6 +56,8 @@ import {
   type AttachedListRow,
   type PodAttachedRowLike,
 } from "./attached-model";
+import { ResourceRowError } from "../../../components/resource-row";
+import { personError } from "../../../../_lib/person-error";
 
 const PAGE = 50;
 type Slot = "detail" | "card";
@@ -133,7 +135,7 @@ export function AttachedSurfacesTab({
       onError: (err) => {
         addToast({
           title: tOpen("surfaces.detach.failed", { title }),
-          description: err.message,
+          description: personError(err),
           color: "danger",
         });
       },
@@ -178,20 +180,13 @@ export function AttachedSurfacesTab({
         }}
         footer={
           list.isFetchNextPageError ? (
-            <p
-              role="status"
-              className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
-            >
-              <span>{t("list.moreFailed")}</span>
-              <Button
-                size="sm"
-                variant="light"
-                radius="md"
-                onPress={() => void list.fetchNextPage()}
-              >
-                {t("list.retry")}
-              </Button>
-            </p>
+            <div className="mt-2">
+              <ResourceRowError
+                compact
+                message={t("list.moreFailed")}
+                onRetry={() => void list.fetchNextPage()}
+              />
+            </div>
           ) : null
         }
       >

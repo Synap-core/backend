@@ -59,14 +59,19 @@ export const SYSTEM_LIFECYCLES: ReadonlyArray<{
       { key: "cancelled", category: "lost" },
     ],
   },
+  // Decision — accepting or rejecting one is the person's call (founder D1,
+  // 21 Dec 2026, plan aad5dabc S5): an agent's move there is always a
+  // proposal, and a proposed decision's next step is the person's, taken in
+  // place on its own page. `superseded` stays open to agents (a newer
+  // decision replaces an older one).
   {
     profileSlug: "decision",
     propertySlug: "decisionStatus",
     options: [
       { key: "proposed", category: "open" },
-      { key: "accepted", category: "done" },
+      { key: "accepted", category: "done", humanOnly: true },
       { key: "superseded", category: "lost" },
-      { key: "rejected", category: "lost" },
+      { key: "rejected", category: "lost", humanOnly: true },
     ],
   },
   {

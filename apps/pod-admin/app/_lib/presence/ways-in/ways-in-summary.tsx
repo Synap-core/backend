@@ -15,6 +15,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 import { useWaysIn } from "./use-ways-in";
 import { WAYS_IN_HREF, waysInMark } from "./ways-in-model";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -36,14 +37,11 @@ export function WaysInSummary() {
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         {state.kind === "failed" ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p role="alert" className="text-[12.5px] text-status-down">
-              {t("waysIn.failed")}
-            </p>
-            <Button size="sm" variant="flat" radius="md" onPress={retry}>
-              {t("waysIn.retry")}
-            </Button>
-          </div>
+          <ResourceRowError
+            compact
+            message={t("waysIn.failed")}
+            onRetry={retry}
+          />
         ) : state.kind === "loading" ? (
           <div className="h-5 w-1/2 rounded-md bg-foreground/[0.06] shimmer-pulse" />
         ) : (

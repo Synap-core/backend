@@ -701,7 +701,12 @@ export function provenanceLabel(
     : "Standing override";
 }
 
-/** A rule's verdict, or a dry run's outcome, in words: a `deny` reads the ladder's word for never. */
+/**
+ * A rule's verdict, or a dry run's outcome, in words: a `deny` reads the
+ * ladder's word for never. Only the browser still calls this (the pod console
+ * draws `VerdictMark`, and its tripwire refuses this import); it goes when the
+ * browser says the run mode's words.
+ */
 export function verdictLabel(verdict: string): string {
   if (verdict === "deny") return resolveGovernanceRungLabel("denied-by-rule");
   return verdict === "auto" ? "Auto-approve" : "Require proposal";

@@ -578,17 +578,11 @@ function ChooserForm(
           </Dropdown>
         </div>
         {spaces.isError ? (
-          <p className="text-[12px] text-foreground/65">
-            {t("chooser.where.failed")}{" "}
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              onPress={() => void spaces.refetch()}
-            >
-              {t("chooser.retry")}
-            </Button>
-          </p>
+          <ResourceRowError
+            compact
+            message={t("chooser.where.failed")}
+            onRetry={() => void spaces.refetch()}
+          />
         ) : null}
       </div>
 

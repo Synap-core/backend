@@ -72,6 +72,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useOpenHref } from "../../_lib/beside/beside-door";
+import type { DoorClick } from "../../_lib/beside/beside-model";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   useEffect,
@@ -136,6 +138,7 @@ import {
 import { useDebounced } from "../../_lib/picker/picker";
 import { useConsoleRole } from "./side-nav-role";
 import type { ConsoleRole } from "../../../lib/route-policy";
+import { ResourceRowError } from "./resource-row";
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -745,12 +748,13 @@ export function SearchModal({
   } = usePodSearch({ active: isOpen && !attached, query });
 
   const typed = query.trim();
+  const openHref = useOpenHref();
   const routes = useIntentRoutes({
     active: isOpen,
     query,
     attachment: attach.file,
     onGo: (href) => {
-      router.push(href);
+      openHref(href);
       onClose();
     },
     // Words typed while the note was being saved are not the note: kept.
@@ -777,11 +781,11 @@ export function SearchModal({
   const highlight = useRowHighlight(rows, typed);
   const activeIdx = highlight.activeIdx;
 
-  function take(row: IntentRow<SearchResult> | undefined) {
+  function take(row: IntentRow<SearchResult> | undefined, click?: DoorClick) {
     // While the bar listens or writes, nothing is taken.
     if (!row || listening || !canTake(row, settling)) return;
     if (row.kind === "find") {
-      router.push(row.result.href);
+      openHref(row.result.href, click);
       onClose();
     } else if (row.kind === "process" && row.how.act === "page") {
       router.push(processHref(role, row.process.id));
@@ -967,7 +971,7 @@ export function SearchModal({
                               id={optionId(idx)}
                               result={r}
                               active={idx === activeIdx}
-                              onSelect={() => take(rows[idx])}
+                              onSelect={(_, click) => take(rows[idx], click)}
                               onHover={() => highlight.hover(rows[idx]!)}
                             />
                           );
@@ -985,22 +989,16 @@ export function SearchModal({
             <RouteSaid routes={routes} onDoor={onClose} />
 
             {findFailed && (
-              <div
-                role="status"
-                className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[11px] text-foreground/75"
-              >
-                <span>
-                  {findErrored
-                    ? "Couldn’t search your objects."
-                    : `Couldn’t search: ${failedFind.join(", ")}.`}
-                </span>
-                <button
-                  type="button"
-                  className="underline underline-offset-2"
-                  onClick={retryFind}
-                >
-                  Retry
-                </button>
+              <div className="border-t border-foreground/[0.06] px-4 py-2">
+                <ResourceRowError
+                  compact
+                  message={
+                    findErrored
+                      ? "Couldn’t search your objects."
+                      : `Couldn’t search: ${failedFind.join(", ")}.`
+                  }
+                  onRetry={retryFind}
+                />
               </div>
             )}
 
@@ -1029,7 +1027,7 @@ export function SearchRow({
   id: string;
   result: SearchResult;
   active: boolean;
-  onSelect: (r: SearchResult) => void;
+  onSelect: (r: SearchResult, click: DoorClick) => void;
   onHover: () => void;
 }) {
   const meta = categoryMeta(result.category);
@@ -1042,7 +1040,7 @@ export function SearchRow({
       id={id}
       role="option"
       aria-selected={active}
-      onClick={() => onSelect(result)}
+      onClick={(click) => onSelect(result, click)}
       onMouseEnter={onHover}
       className={[
         "cursor-pointer",

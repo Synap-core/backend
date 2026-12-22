@@ -597,6 +597,8 @@ export interface NeedsYouAccessRequest {
    * `agent`: an AI whose key reaches more than its old limit allowed, held on
    * that old limit until its owner or an admin sets its access (one limit per
    * AI, founder decision 5): "Review" its access, never widened silently.
+   * `decision`: an agent's decision still `proposed`, which only the person
+   * accepts or rejects, on the decision itself (founder D1, 21 Dec 2026).
    */
   subject:
     | "issuer"
@@ -605,7 +607,8 @@ export interface NeedsYouAccessRequest {
     | "capability"
     | "automation"
     | "playbook"
-    | "agent";
+    | "agent"
+    | "decision";
   /** The asker's display name (the issuer's host, the app's name; a key's requested name; the broken tool's name; the landed object's name). */
   name: string;
   /** Where it asks from: the issuer URL, the app's requested origin, the computer asking for a key; "" for a broken connection or a landed object. */

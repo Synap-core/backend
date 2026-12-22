@@ -59,6 +59,7 @@ export const POD_CARE_COPY_EN = {
   "podCare.action.prune-build-cache": "trimming the build cache",
   "podCare.action.prune-old-images": "removing old release images",
   "podCare.action.restart-service": "restarting a service",
+  "podCare.action.update-now": "updating the pod",
 
   "podCare.run.label": "Freeing room on {disk}",
   "podCare.run.labelAgain": "Freeing room on {disk} ({n})",

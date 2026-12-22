@@ -60,7 +60,11 @@ import {
   spaceAccess,
   workspaces,
 } from "@synap/database/schema";
-import { listWorkspaceTemplateHealth } from "../template-health.js";
+import { readTemplateState } from "@synap/database";
+import {
+  listWorkspaceTemplateHealth,
+  templateStateWire,
+} from "../template-health.js";
 
 type ColumnLike = {
   name: string;
@@ -310,6 +314,52 @@ describe("template health — overlays", () => {
     expect(bm.latestVersion).toBe("h-2");
     expect(bm.drifted).toBe(true);
     expect(bm.lifecycleWarning).toBeNull();
+  });
+
+  it("a switched-off overlay reads off: no drift, no warning, unless its record is broken", async () => {
+    const id = randomUUID();
+    const off = {
+      at: "2026-12-22T10:00:00.000Z",
+      by: "user-1",
+      hidden: { kinds: ["grant"], views: ["view-1"] },
+      paused: { playbooks: [], automations: [] },
+      removed: { homeBlocks: [], sidebarItems: [], actionButtons: [] },
+    };
+    const settings = {
+      template: {
+        slug: "crm",
+        version: "h-crm",
+        state: "active",
+        at: "2026-12-22T10:00:00.000Z",
+        packs: [
+          { ...pack("business-model"), off }, // behind the catalog
+          { ...pack("grants"), off }, // retired
+          { ...pack("old-thing"), off: "yes" }, // malformed
+        ],
+      },
+    };
+    await seedWorkspace(id, "Off", settings);
+    const row = (await listWorkspaceTemplateHealth([id]))[0]!;
+    for (const slug of ["business-model", "grants"]) {
+      expect(overlay(row, slug)).toMatchObject({
+        drifted: false,
+        lifecycleWarning: null,
+        off: { at: off.at },
+      });
+    }
+    const broken = overlay(row, "old-thing");
+    expect(broken.off).toEqual({ at: null, unreadable: true });
+    expect(broken.lifecycleWarning).toMatch(/cannot be read/);
+    expect(row.warnings).toEqual([broken.lifecycleWarning]);
+
+    // A door serves that it is off, never the ids and values it holds.
+    const wire = templateStateWire(readTemplateState(settings))!;
+    expect(wire.packs!.map((p) => p.off)).toEqual([
+      { at: off.at },
+      { at: off.at },
+      { at: null, unreadable: true },
+    ]);
+    await h.client!.query(`delete from workspaces where id = $1`, [id]);
   });
 
   it("an overlay absent after a COMPLETE sync is `unlisted` — worded true for a non-template pack too", async () => {

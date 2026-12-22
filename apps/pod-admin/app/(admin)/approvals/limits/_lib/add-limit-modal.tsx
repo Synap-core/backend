@@ -29,6 +29,7 @@ import {
 } from "../../../../../lib/governance-ceilings/limits-model";
 import { FormModal } from "../../../components/form-modal";
 import { en, fr } from "./copy";
+import { ResourceRowError } from "../../../components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -42,7 +43,12 @@ export function AddLimitModal({
   spaces,
   onClose,
 }: {
-  agents: { data?: readonly Named[]; isError: boolean; isLoading: boolean };
+  agents: {
+    data?: readonly Named[];
+    isError: boolean;
+    isLoading: boolean;
+    refetch?: () => unknown;
+  };
   spaces: readonly Named[];
   onClose: () => void;
 }) {
@@ -126,9 +132,11 @@ export function AddLimitModal({
       </RadioGroup>
       {draft.who === "agent" &&
         (agents.isError ? (
-          <p role="alert" className="text-[12.5px] text-status-down">
-            {t("form.agentsFailed")}
-          </p>
+          <ResourceRowError
+            compact
+            message={t("form.agentsFailed")}
+            onRetry={agents.refetch ? () => void agents.refetch?.() : undefined}
+          />
         ) : (
           <Select
             size="sm"

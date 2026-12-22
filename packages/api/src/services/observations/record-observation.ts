@@ -26,6 +26,7 @@ import {
   holdDevFactOf,
   isDevLoopEventType,
 } from "@synap-core/types";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   causeOfAutomationChain,
   type AutomationChainCause,
@@ -33,6 +34,8 @@ import {
 import {
   claimObservationKey,
   db,
+  eq,
+  and,
   findObservationCopyOfUser,
   getRequestGrant,
   lockLegacyObservationKey,
@@ -44,6 +47,7 @@ import {
   type ObservationPrincipal,
   type ObservationTrust,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import {
   dispatchOwed,
   oweEvent,
@@ -252,6 +256,38 @@ type CopyDecision =
   | { kind: "supersede"; held: ObservationKeyHolder; eventId: string }
   | { kind: "corroborate"; eventId: string };
 
+/** How far before the claim (or the fact's own time) its event is looked for. */
+const RECORDED_EVENT_LEAD_MS = 7 * DAY_MS;
+
+/**
+ * The person a recorded fact's event belongs to, read off the event itself:
+ * the answer for a key claimed before 0555, whose row names no principal. The
+ * event stands at the fact's own time, or when it was written if the producer
+ * gave none, so the read is bounded by the earlier of the two. Null when the
+ * event is gone: nobody can say whose it was.
+ */
+async function recordedFor(
+  tx: Parameters<typeof claimObservationKey>[0],
+  eventId: string,
+  holder: ObservationKeyHolder,
+  occurredAt: Date | undefined
+): Promise<string | null> {
+  const at = Math.min(
+    holder.claimedAt.getTime(),
+    occurredAt?.getTime() ?? Infinity
+  );
+  const [row] = await readEvents(
+    { since: new Date(at - RECORDED_EVENT_LEAD_MS) },
+    (ev) =>
+      tx
+        .select({ userId: ev.c.userId })
+        .from(ev.from)
+        .where(and(ev.where, eq(ev.c.id, eventId)))
+        .limit(1)
+  );
+  return row?.userId ?? null;
+}
+
 /**
  * ONE FACT, ONE EVENT per claim (pipeline-health W1). Claims the fact's key
  * (`observationFactKey`) in the transaction that owes the fact, so a failed
@@ -265,7 +301,8 @@ type CopyDecision =
 async function decideCopy(
   tx: Parameters<typeof claimObservationKey>[0],
   key: string,
-  claimant: ObservationClaimant
+  claimant: ObservationClaimant,
+  occurredAt: Date | undefined
 ): Promise<CopyDecision> {
   let claim = await claimObservationKey(tx, key, claimant);
   for (const ms of IN_FLIGHT_WAIT_MS) {
@@ -283,8 +320,16 @@ async function decideCopy(
   if (claim.supersedable && holder)
     return { kind: "supersede", held: holder, eventId };
   const { principal } = claimant;
-  // Another PERSON (the holder's principal is known and is not this one's).
-  if (holder?.principalUserId && holder.principalUserId !== principal.userId) {
+  // Whose fact is recorded. A key claimed before 0555 names no principal: its
+  // event does. Reading "unknown" as "the same person" dropped this person's
+  // copy, and every hold and Wait of theirs reads only their own facts, so a
+  // pause on a merge another account recorded first never resumed.
+  const heldBy =
+    holder &&
+    (holder.principalUserId ??
+      (await recordedFor(tx, eventId, holder, occurredAt)));
+  // Another PERSON.
+  if (heldBy && heldBy !== principal.userId) {
     // Looked up by PERSON, whichever of their agents posted it: a person's
     // fact is recorded once for them. This also catches a displaced holder
     // (their claim was kept as a copy when a stronger copy took the key).
@@ -460,7 +505,7 @@ export async function recordObservation(
           ? legacyKey
           : timedKey;
       const decision: CopyDecision = factKey
-        ? await decideCopy(tx, factKey, claimant)
+        ? await decideCopy(tx, factKey, claimant, input.occurredAt)
         : { kind: "own" };
       if (decision.kind === "duplicate") return { prior: decision.eventId };
       const owed = await oweObservation(tx, {

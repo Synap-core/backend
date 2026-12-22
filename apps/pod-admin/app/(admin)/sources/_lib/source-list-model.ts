@@ -49,9 +49,9 @@ export function cardStateOfPhase(phase: string): CardState {
   switch (phase) {
     case "needs_reauth":
     case "review_ready":
+    case "not_connected":
       return "needs_you";
     case "failed":
-    case "waiting":
       return "failing";
     case "paused":
       return "paused";
@@ -107,9 +107,6 @@ export interface SourceRowInput {
 }
 
 export type Whose = "mine" | "everyone";
-
-/** The stores whose read failed, as `connectors.sources` names them. */
-export type SourceStoreId = SourceRowInput["store"];
 
 export function buildCards(input: {
   sources: readonly SourceRowInput[];

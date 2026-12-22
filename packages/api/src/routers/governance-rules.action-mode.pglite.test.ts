@@ -465,6 +465,22 @@ describe("an auto and an asks-first row tie: the page reads what the gate does",
   });
 });
 
+describe("an approval need on one object is not a rule for everyone", () => {
+  it("a needs-style row (any, capability, a subject set, auto) never reads as 'runs on its own'", async () => {
+    await q(
+      `insert into governance_rules (id, principal_kind, scope_kind, target_kind, target_pattern, target_subject_id, target_subject_version, verdict, created_by)
+       values ($1, 'any', 'pod', 'capability', $2, $3, 1, 'auto', $4)`,
+      [randomUUID(), ACTION, randomUUID(), ALICE]
+    );
+    const read = await caller(ALICE).actionModes({ actions: [ACTION] });
+    expect(read.modes[0]).toMatchObject({
+      action: ACTION,
+      mode: "ask",
+      ruleId: null,
+    });
+  });
+});
+
 describe("one call replaces rows in one transaction", () => {
   it("create with replacesRuleIds: the new row stands, the old one is taken back", async () => {
     await caller(ALICE).setActionMode({ action: ACTION, mode: "auto" });

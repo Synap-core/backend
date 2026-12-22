@@ -3,6 +3,7 @@ import plugin from "tailwindcss/plugin";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { heroUIColors, readTokens } from "./lib/ochre-theme";
+import { typeScaleUtilities } from "./lib/type-scale";
 // HeroUI v2 plugin — wires CSS variables + tailwind-variants strings.
 // We import via require() so Next.js's TS loader handles it cleanly.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -124,6 +125,9 @@ const config: Config = {
         dark: { colors: heroUIColors(readTokens(tokensCss, "dark")) },
       },
     }),
+    // Named text sizes (`type-meta`, `type-caption`, …: `lib/type-scale.ts`).
+    // Registered AFTER heroui so a named size wins over a component's own.
+    plugin(({ addUtilities }) => addUtilities(typeScaleUtilities)),
   ],
 };
 

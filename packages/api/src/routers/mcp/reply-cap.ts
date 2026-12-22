@@ -87,17 +87,30 @@ function withoutWholeReadMarks(text: string): string {
  * Where a paged reply keeps its offset: top-level `offset` / `nextOffset`
  * (the DB-paged doors) or `paging.offset` (`pageSlice`). `null` = not paged.
  */
+type PageHolder = "top" | "paging" | "pagination";
+const HOLDER_KEYS: readonly PageHolder[] = ["paging", "pagination"];
+
 function pagingOf(
   reply: Record<string, unknown>
-): { offset: number; holder: "top" | "paging" } | null {
+): { offset: number; holder: PageHolder } | null {
   if (typeof reply.offset === "number") {
     return { offset: reply.offset, holder: "top" };
   }
-  if (isPlainObject(reply.paging) && typeof reply.paging.offset === "number") {
-    return { offset: reply.paging.offset, holder: "paging" };
+  for (const holder of HOLDER_KEYS) {
+    const h = reply[holder];
+    if (isPlainObject(h) && typeof h.offset === "number") {
+      return { offset: h.offset, holder };
+    }
   }
   return null;
 }
+
+/** The object that carries a reply's page facts. */
+const factsOf = (
+  reply: Record<string, unknown>,
+  holder: PageHolder
+): Record<string, unknown> =>
+  holder === "top" ? reply : (reply[holder] as Record<string, unknown>);
 
 /**
  * `key` when it is the list `offset` walks: a top-level list, the largest
@@ -110,7 +123,7 @@ function pagingOf(
 function pageList(
   reply: Record<string, unknown>,
   key: string | undefined,
-  paging: { offset: number; holder: "top" | "paging" }
+  paging: { offset: number; holder: PageHolder }
 ): string | null {
   if (key === undefined || !Array.isArray(reply[key])) return null;
   const size = (k: string) => JSON.stringify(reply[k]).length;
@@ -119,10 +132,7 @@ function pageList(
     .reduce((a, b) => (size(b) > size(a) ? b : a));
   if (largest !== key) return null;
   const len = (reply[key] as unknown[]).length;
-  const facts =
-    paging.holder === "paging"
-      ? (reply.paging as Record<string, unknown>)
-      : reply;
+  const facts = factsOf(reply, paging.holder);
   const agrees = (fact: unknown, expected: number) =>
     typeof fact !== "number" || fact === expected;
   const ok =
@@ -167,10 +177,19 @@ function fitted(text: string, budget: number, toolName: string): string | null {
   if (paging && page && Array.isArray(out[page])) {
     const shown = (out[page] as unknown[]).length;
     const nextOffset = paging.offset + shown;
-    if (paging.holder === "paging") {
-      out.paging = { ...(out.paging as Record<string, unknown>), nextOffset };
-    } else {
+    if (paging.holder === "top") {
       out.nextOffset = nextOffset;
+    } else {
+      // Rows were left out, so another page exists whatever the handler's
+      // own `hasMore` said (it saw the whole page): `list_projects` said
+      // `hasMore: false` beside two rows this cap had dropped.
+      const h = paging.holder;
+      const had = (out[h] as Record<string, unknown>) ?? {};
+      out[h] = {
+        ...had,
+        nextOffset,
+        ...("hasMore" in had ? { hasMore: true } : {}),
+      };
     }
     if (
       typeof parsed.count === "number" &&

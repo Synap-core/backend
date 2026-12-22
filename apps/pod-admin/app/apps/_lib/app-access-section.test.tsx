@@ -161,7 +161,7 @@ describe("the app page's access lines", () => {
   it("the offer could not be read: a failure with its retry, never empty lines", () => {
     const out = html(null, true);
     expect(out).toContain('role="alert"');
-    expect(out).toContain(">Try again<");
+    expect(out).toContain(">Retry<");
     expect(out).not.toContain('data-line="can"');
   });
 });

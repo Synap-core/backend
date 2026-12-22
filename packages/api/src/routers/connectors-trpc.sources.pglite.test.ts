@@ -7,7 +7,15 @@
  * Stubbed: the pod-admin probe (a set of ids), the sync door (returns runs).
  * NOT COVERED: the Hub REST twin (same service), pod-admin rendering.
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterAll,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -264,6 +272,26 @@ describe("connectors.sources — mine", () => {
 });
 
 describe("connectors.sources — intakes and failures", () => {
+  it.each([
+    ["rate_limit", "live"],
+    ["temporary", "live"],
+    ["our_bug", "failing"],
+  ])("a run failed with %s reads %s", async (remedy, state) => {
+    vi.mocked(getConnectionSyncStatus).mockImplementation((async () => [
+      {
+        provider: "github",
+        connectionId: S1,
+        kind: "mail",
+        enabled: true,
+        phase: "failed",
+        error: "boom",
+        failure: { errorClass: "unknown", remedy },
+      },
+    ]) as never);
+    const res = await caller(MEMBER).sources({});
+    expect(res.sources.find((r) => r.id === S1)!.state).toBe(state);
+  });
+
   it("reads the old email.thread key as the one type `mail`, once", async () => {
     const res = await caller(MEMBER).sources({});
     const conn = res.sources.find((r) => r.id === S1)!;
@@ -298,6 +326,9 @@ describe("connectors.sources — intakes and failures", () => {
       // S1 + SY (both GitHub, hint acc-1) are ONE row; SX (Slack) is another.
       expect(conns).toHaveLength(2);
       expect(conns.map((c) => c.provider).sort()).toEqual(["github", "slack"]);
+      // The merged row is findable by either of its registry ids.
+      const github = conns.find((c) => c.provider === "github")!;
+      expect([...github.connectionIds!].sort()).toEqual([S1, SY].sort());
     } finally {
       await q(`delete from secrets where id in ($1, $2)`, [SX, SY]);
       await q(`delete from capabilities where id in ($1, $2)`, [CAP2, CAP3]);
@@ -324,5 +355,171 @@ describe("connectors.sources — intakes and failures", () => {
     const res = await caller(MEMBER).sources({});
     expect(res.unavailable).toEqual(["connection"]);
     expect(res.sources.map((r) => r.id).sort()).toEqual([SUB_OWN, TOOL].sort());
+  });
+});
+
+describe("connectors.sources: a key with no account hint", () => {
+  // Shaped like the catalog's cal-com package: a vault key and a tool whose
+  // metadata declares `booking`, arriving by push.
+  const SYNCS = randomUUID(); // its tool declares sync kinds
+  const LLM = randomUUID(); // its tool declares none
+  const SYNC_TOOL = randomUUID();
+  const LLM_TOOL = randomUUID();
+  const MINE = randomUUID();
+  const MINE_SECOND = randomUUID(); // the same capability's second secret
+  const THEIRS = randomUUID();
+  const LLM_KEY = randomUUID();
+
+  beforeAll(async () => {
+    await q(
+      `insert into capabilities (id, created_by, name) values ($1, $3, 'Cal.com'), ($2, $3, 'Some LLM')`,
+      [SYNCS, LLM, MEMBER]
+    );
+    await q(
+      `insert into tools (id, name, created_by, status, metadata) values
+         ($1, 'cal_com', $3, 'active', '{"sync":{"kinds":{"booking":{"arrival":"push"}}}}'::jsonb),
+         ($2, 'some_llm', $3, 'active', '{}'::jsonb)`,
+      [SYNC_TOOL, LLM_TOOL, MEMBER]
+    );
+    await q(
+      `insert into links (id, created_by, from_type, from_id, to_type, to_id, link_type) values
+         (gen_random_uuid(), $1, 'tool', $2, 'capability', $3, 'member_of'),
+         (gen_random_uuid(), $1, 'tool', $4, 'capability', $5, 'member_of')`,
+      [MEMBER, SYNC_TOOL, SYNCS, LLM_TOOL, LLM]
+    );
+    await q(
+      `insert into secrets (id, user_id, name, type, capability_id, created_at) values
+         ($1, $4, 'Client id', 'api_key', $6, '2026-12-01T00:00:00Z'),
+         ($8, $4, 'Client secret', 'api_key', $6, '2026-12-02T00:00:00Z'),
+         ($2, $5, 'API key', 'api_key', $6, '2026-12-01T00:00:00Z'),
+         ($3, $4, 'API key', 'api_key', $7, '2026-12-01T00:00:00Z')`,
+      [MINE, THEIRS, LLM_KEY, MEMBER, OTHER, SYNCS, LLM, MINE_SECOND]
+    );
+  });
+
+  afterAll(async () => {
+    await q(`delete from secrets where id in ($1, $2, $3, $4)`, [
+      MINE,
+      MINE_SECOND,
+      THEIRS,
+      LLM_KEY,
+    ]);
+    await q(`delete from links where to_id in ($1, $2)`, [SYNCS, LLM]);
+    await q(`delete from tools where id in ($1, $2)`, [SYNC_TOOL, LLM_TOOL]);
+    await q(`delete from capabilities where id in ($1, $2)`, [SYNCS, LLM]);
+  });
+
+  it("is one connection row of its service when its capability syncs", async () => {
+    const res = await caller(MEMBER).sources({});
+    const row = res.sources.find((r) => r.id === MINE);
+    expect(row).toMatchObject({
+      store: "connection",
+      binding: null,
+      ownerUserId: MEMBER,
+      state: "live",
+      href: `/sources/${MINE}`,
+      keyOnly: true,
+      provider: "calcom",
+      intakes: [{ type: "booking", mode: "push", lastArrivalAt: null }],
+    });
+    expect(res.sources.find((r) => r.id === S1)).not.toHaveProperty("keyOnly");
+  });
+
+  const setWebhook = (ownerUserId: string, status = "active") =>
+    q(
+      `update tools set status = $3, metadata = metadata || $2::jsonb where id = $1`,
+      [
+        SYNC_TOOL,
+        JSON.stringify({ calcom: { webhook: { token: "t2", ownerUserId } } }),
+        status,
+      ]
+    );
+  const clearWebhook = () =>
+    q(
+      `update tools set status = 'active', metadata = metadata - 'calcom' where id = $1`,
+      [SYNC_TOOL]
+    );
+  const listed = async () => (await caller(MEMBER).sources({})).sources;
+
+  it("is the key row alone once its tool has a webhook, in the worse state", async () => {
+    await setWebhook(MEMBER, "error");
+    try {
+      const rows = await listed();
+      expect(rows.map((r) => r.id)).not.toContain(SYNC_TOOL);
+      expect(rows.filter((r) => r.id === MINE)).toMatchObject([
+        {
+          store: "connection",
+          state: "failing",
+          intakes: [{ type: "booking", mode: "push" }],
+          href: `/sources/${MINE}`,
+        },
+      ]);
+      expect(JSON.stringify(rows)).not.toContain("keyToolIds");
+    } finally {
+      await clearWebhook();
+    }
+  });
+
+  it("still lists a webhook of an owner who holds no key, and one with no key at all", async () => {
+    try {
+      await setWebhook(ADMIN);
+      h.admins.add(ADMIN);
+      const all = (await caller(ADMIN).sources({ whose: "everyone" })).sources;
+      expect(all.map((r) => r.id)).toEqual(
+        expect.arrayContaining([MINE, SYNC_TOOL])
+      );
+
+      await setWebhook(MEMBER);
+      await q(`update secrets set deleted_at = now() where id in ($1, $2)`, [
+        MINE,
+        MINE_SECOND,
+      ]);
+      expect((await listed()).find((r) => r.id === SYNC_TOOL)).toMatchObject({
+        store: "tool_webhook",
+      });
+    } finally {
+      await q(`update secrets set deleted_at = null where id in ($1, $2)`, [
+        MINE,
+        MINE_SECOND,
+      ]);
+      await clearWebhook();
+    }
+  });
+
+  it("arrives the way its tool declares, and by push when it does not say", async () => {
+    const modeOf = async (kinds: string) => {
+      await q(`update tools set metadata = $2::jsonb where id = $1`, [
+        SYNC_TOOL,
+        `{"sync":{"kinds":${kinds}}}`,
+      ]);
+      const res = await caller(MEMBER).sources({});
+      return res.sources.find((r) => r.id === MINE)!.intakes[0]!.mode;
+    };
+    try {
+      expect(await modeOf('{"booking":{"arrival":"pull"}}')).toBe("pull");
+      expect(await modeOf('{"booking":{}}')).toBe("push");
+    } finally {
+      await modeOf('{"booking":{"arrival":"push"}}');
+    }
+  });
+
+  it("is one source for the two secrets of one owner", async () => {
+    const res = await caller(MEMBER).sources({});
+    const ids = res.sources.map((r) => r.id);
+    expect(ids).toContain(MINE);
+    expect(ids).not.toContain(MINE_SECOND);
+  });
+
+  it("is not listed when its capability syncs nothing", async () => {
+    const res = await caller(MEMBER).sources({});
+    expect(res.sources.map((r) => r.id)).not.toContain(LLM_KEY);
+  });
+
+  it("leaves a hinted row as it was, and shows a member only their own", async () => {
+    const res = await caller(MEMBER).sources({});
+    const ids = res.sources
+      .filter((r) => r.store === "connection")
+      .map((r) => r.id);
+    expect(ids.sort()).toEqual([S1, MINE].sort());
   });
 });

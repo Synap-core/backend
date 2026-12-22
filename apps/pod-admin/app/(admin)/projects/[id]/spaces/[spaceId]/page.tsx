@@ -6,44 +6,36 @@
  * note 94361622 §5).
  *
  * This screen renders ONE space as one project sees it so the reader can
- * work the project's part of it. The project's sidebar stays (`scopeOf`
- * reads the `/projects/<id>` segment) with this space's row marked; the
- * header says "<Project> / <Space>"; the body is the space's Home narrowed
- * to the project (`ScopeHome` with `projectFilter`, the same filter the space
- * page's "All projects" menu sets). A plain `/workspaces/<id>` stays the
- * whole space, one door away ("Whole space").
+ * work the project's part of it. It opens DIRECTLY on the Home (design note
+ * 39964291 §4): the top bar's lens says "<Project> › <Space>" (`LensHeader`),
+ * the project's sidebar stays (`scopeOf` reads the `/projects/<id>` segment)
+ * with this space's row marked, and the body is the space's Home narrowed to
+ * the project (`ScopeHome` with `projectFilter`, the same filter the space
+ * page's "All projects" menu sets). No header block here: "Whole space" and
+ * the note "This Home shows all of <space>" are the lens menu's. A visually
+ * hidden `h1` keeps the page named.
  *
  * Left out, on purpose: a Home of the pair's OWN. Home storage binds a
  * subject to a space or a project (`HomeScope`), never a pair, and no storage
- * is invented here; "Change Home" is not drawn, because it would change the
- * whole space's Home. A Home that is a view or a page cannot be narrowed (the
- * cell alone takes the filter): the page says so rather than pretend.
+ * is invented here; "Change Home" is not offered, because it would change the
+ * whole space's Home.
  *
  * States: loading (skeleton), not found (no Retry), failed (Retry), then the
- * header and the Home.
+ * Home.
  */
 
 import { Suspense } from "react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
-import { navHref } from "../../../../../../lib/console-nav";
-import {
-  useConsoleLocale,
-  useT,
-} from "../../../../../../lib/i18n/locale-provider";
+import { useT } from "../../../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../../../lib/trpc";
 import { LENS_CATALOGS } from "../../../../../_lib/lens/copy";
-import { ObjectHeader } from "../../../../../_lib/object/object-header";
 import {
   ScopeHome,
   useHomeControl,
-  useHomeState,
   type HomeScope,
 } from "../../../../../_lib/scope-home/scope-home";
 import { PageFallback, PageShell } from "../../../../components/page-header";
 import { ResourceRowError } from "../../../../components/resource-row";
-import { scopeHref } from "../../../../components/scope-nav/scope";
 import { spaceReadMissing } from "../../../../workspaces/[id]/_lib/space-tabs";
 
 export default function ProjectSpacePage() {
@@ -57,7 +49,6 @@ export default function ProjectSpacePage() {
 function ProjectSpaceInner() {
   const { id, spaceId } = useParams<{ id: string; spaceId: string }>();
   const t = useT(LENS_CATALOGS);
-  const locale = useConsoleLocale();
   const projectRead = trpc.projects.get.useQuery(
     { id },
     { retry: false, staleTime: 30_000 }
@@ -75,7 +66,6 @@ function ProjectSpaceInner() {
     name: space?.name ?? "",
     workspaceId: spaceId,
   };
-  const home = useHomeState(homeScope);
   const homeControl = useHomeControl(homeScope);
 
   if (projectRead.isLoading || spaceRead.isLoading) return <PageFallback />;
@@ -103,36 +93,10 @@ function ProjectSpaceInner() {
     );
   }
 
-  const scope = { kind: "project" as const, id: project.id };
   return (
     <PageShell width="wide">
+      <h1 className="sr-only">{space.name}</h1>
       <div className="flex flex-col gap-6">
-        <ObjectHeader
-          kind="workspace"
-          noun={project.name}
-          title={space.name}
-          breadcrumb={[
-            {
-              label: resolveObjectNounPlural("project", locale),
-              href: navHref("projects"),
-            },
-            { label: project.name, href: scopeHref(scope, { kind: "home" }) },
-            { label: space.name },
-          ]}
-          secondaryActions={
-            <Link
-              href={`/workspaces/${encodeURIComponent(space.id)}`}
-              className="text-small text-foreground/75 underline decoration-foreground/30 underline-offset-2 hover:text-foreground"
-            >
-              {t("lens.wholeSpace")}
-            </Link>
-          }
-        />
-        {(home.state === "surface" || home.state === "undrawable") && (
-          <p className="text-tiny text-foreground/65" role="note">
-            {t("lens.unfiltered", { project: project.name, space: space.name })}
-          </p>
-        )}
         <ScopeHome
           scope={homeScope}
           control={homeControl}

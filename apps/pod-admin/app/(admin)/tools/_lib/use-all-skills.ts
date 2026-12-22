@@ -15,11 +15,24 @@ const PAGE = 100;
 const MAX_PAGES = 5;
 const READ = { staleTime: 30_000, retry: false } as const;
 
-export function useAllSkills() {
+export function useAllSkills({
+  includeExpired = false,
+}: {
+  /** Expired rules too: an owner-facing list keeps them, to renew. */
+  includeExpired?: boolean;
+} = {}) {
   const [pages, setPages] = useState(1);
   const reads = trpc.useQueries((t) =>
     Array.from({ length: pages }, (_, i) =>
-      t.skills.list({ allSpaces: true, limit: PAGE, offset: i * PAGE }, READ)
+      t.skills.list(
+        {
+          allSpaces: true,
+          limit: PAGE,
+          offset: i * PAGE,
+          ...(includeExpired ? { includeExpired } : {}),
+        },
+        READ
+      )
     )
   );
   const last = reads[reads.length - 1];

@@ -778,6 +778,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/proposals/object-refs.ts": "resolves names of references",
   "routers/relations.ts":
     "a focal object's connections + relation write gates (opening it)",
+  "services/links/relation-writer.ts":
+    "the single link writer: its endpoint-visibility check (by id, under the caller's floor) before writing an edge, never a listing",
   "routers/resource-state.ts": "the person's own pinned/recent items, by id",
   "routers/subscriptions.ts": "names subjects of reactions",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",

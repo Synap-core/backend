@@ -158,6 +158,13 @@ export interface ReconcileOptions {
    */
   packageSlug?: string;
   /**
+   * The package whose definition this is, stamped as
+   * `metadata.installedByPackage` on each view and automation this pass
+   * CREATES (never on one that exists: the first installer keeps it). Says who
+   * installed the row, binds nothing. Defaults to `packageSlug`.
+   */
+  installedByPackage?: string;
+  /**
    * Flow-persist validator for seeded automations: returns an error message, or
    * null when the flow may be stored. INJECTED because this package has no
    * `@synap-core/types` dependency — callers in `@synap/api` pass
@@ -1191,6 +1198,10 @@ export async function reconcileWorkspaceFromDefinition(
   const normalizedViews = (definition.views ?? [])
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
     .filter((v) => v.name.length > 0);
+  // Same key as the API's automation stamp (`automations/server-metadata.ts`).
+  // Not `marketSource`: the updates list would read each view as a package.
+  const installer = opts.installedByPackage ?? opts.packageSlug;
+  const installedBy = installer ? { installedByPackage: installer } : {};
   for (const view of normalizedViews) {
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
@@ -1237,6 +1248,7 @@ export async function reconcileWorkspaceFromDefinition(
             ? scopeProfileIds
             : undefined,
           config: mergedConfig,
+          metadata: installedBy,
           workspaceId,
           userId,
         },
@@ -1749,7 +1761,11 @@ export async function reconcileWorkspaceFromDefinition(
             triggerType: auto.triggerType,
             triggerConfig,
             flowDefinition,
-            metadata: { createdVia: "template", seedVersion: defHash },
+            metadata: {
+              createdVia: "template",
+              seedVersion: defHash,
+              ...installedBy,
+            },
           },
           requested: auto.status,
           // A template is installed by a person's approval (or the pod's own

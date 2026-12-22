@@ -410,7 +410,7 @@ describe("a cleanup pack whose items cannot be read", () => {
     expect(section).toContain("data-pack-read-failed");
     expect(section).toContain('role="alert"');
     expect(text(section)).toContain("This pack’s items couldn’t be read");
-    expect(presses.has("Try again")).toBe(true);
+    expect(presses.has("Retry")).toBe(true);
     expect(html).not.toContain("data-pack-item=");
     expect(text(section)).not.toMatch(/Applies \d/);
   });

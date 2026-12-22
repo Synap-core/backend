@@ -27,6 +27,7 @@ import { eq } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import {
   SLOT_STATUS_DECLARATION,
+  deriveSlotKeys,
   isGradeAwaitingOutput,
   slotStatusOf,
   slotSubjectId,
@@ -67,8 +68,32 @@ const nameOf = (slot: SlotForTransition): string | null =>
   slot.key || slot.label || null;
 
 /**
+ * Finds a written slot in the list as LOCKED: by key, else by label. A slot
+ * stored before keys existed is found by the key its first write stamps on it
+ * (`deriveSlotKeys`, as `carrySlotKeys` does): matched by its label alone,
+ * that write read as a birth and owed no move.
+ */
+function priorSlotFinder(
+  before: readonly SlotForTransition[] | null | undefined
+): (slot: SlotForTransition) => SlotForTransition | undefined {
+  const slots = before ?? [];
+  const keys = deriveSlotKeys(slots);
+  const byKey = new Map<string, SlotForTransition>();
+  const byName = new Map<string, SlotForTransition>();
+  slots.forEach((slot, i) => {
+    const key = keys[i];
+    if (key && !byKey.has(key)) byKey.set(key, slot);
+    const name = nameOf(slot);
+    if (name && !byName.has(name)) byName.set(name, slot);
+  });
+  return (slot) =>
+    slot.key ? byKey.get(slot.key) : byName.get(slot.label ?? "");
+}
+
+/**
  * The slot transitions a write owes: one per slot (matched by key, else
- * label) present before AND after whose derived status changed. Pure.
+ * label: `priorSlotFinder`) present before AND after whose derived status
+ * changed. Pure.
  */
 export function slotTransitionsOf(input: {
   session: SlotSessionPlace;
@@ -81,18 +106,14 @@ export function slotTransitionsOf(input: {
   /** The move that caused this one (a reaction). */
   cause?: TransitionCause | null;
 }): SlotTransitionPayload[] {
-  const prior = new Map<string, SlotForTransition>();
-  for (const slot of input.before ?? []) {
-    const name = nameOf(slot);
-    if (name && !prior.has(name)) prior.set(name, slot);
-  }
+  const priorOf = priorSlotFinder(input.before);
   const out: SlotTransitionPayload[] = [];
   const seen = new Set<string>();
   for (const slot of input.after ?? []) {
     const name = nameOf(slot);
     if (!name || seen.has(name)) continue;
     seen.add(name);
-    const was = prior.get(name);
+    const was = priorOf(slot);
     if (!was) continue; // declared now: a birth, not a move
     // Read in their lists: a grade comes due (pending → owed) when the output
     // it waits on is made, a write to ANOTHER slot.
@@ -137,15 +158,11 @@ export function gradesComeDueOf(
   before: readonly SlotForTransition[] | null | undefined,
   after: readonly SlotForTransition[] | null | undefined
 ): string[] {
-  const prior = new Map<string, SlotForTransition>();
-  for (const slot of before ?? []) {
-    const name = nameOf(slot);
-    if (name && !prior.has(name)) prior.set(name, slot);
-  }
+  const priorOf = priorSlotFinder(before);
   const due: string[] = [];
   for (const slot of after ?? []) {
     const name = nameOf(slot);
-    const was = name ? prior.get(name) : undefined;
+    const was = priorOf(slot);
     if (!name || !was || due.includes(name)) continue;
     if (
       isGradeAwaitingOutput(

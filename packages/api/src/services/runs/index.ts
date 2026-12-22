@@ -35,7 +35,6 @@ import {
   playbookRuns,
   focusSessions,
   proposals,
-  events,
   channels,
   links,
   entities,
@@ -46,6 +45,8 @@ import {
   ChatTurnStatus,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { DAY_MS } from "@synap-core/types/time";
+import { EVENTS_EPOCH, readEvents } from "@synap/database/read-events";
 import { readSessionAgentWorkAt } from "./session-work-clock.js";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { PROPOSAL_TRACK_RUN_WINDOW } from "@synap-core/types/proposals";
@@ -282,7 +283,46 @@ type LedgerScope = RunScope & {
   startedBefore?: Date;
   /** The tool lens, from `ListRunsInput.skillIds`. */
   skillIds?: readonly string[];
+  /** The oldest event the events-backed feeds read, from `ListRunsInput.since`. */
+  since?: Date;
 };
+
+/**
+ * How far back the events-backed feeds (direct capability runs, refused agent
+ * writes) look by default (founder decision 3ecea0df). A page that carries a
+ * cursor looks this far back from the cursor, so paging walks back through
+ * older history. `ListRunsInput.since` overrides it.
+ */
+export const RUNS_FEED_WINDOW_MS = 30 * DAY_MS;
+
+/**
+ * How much earlier than a run's own start its events are still read: the
+ * detail of one run reads the events of its correlation id from there.
+ */
+export const RUN_DETAIL_LEAD_MS = DAY_MS;
+
+/**
+ * The lower bound of an events-backed FEED read. An exact-run lookup has no
+ * start to anchor on, so it keeps reading all history.
+ */
+function eventsFeedSince(scope: LedgerScope, exactRunId?: string): Date {
+  if (scope.since) return scope.since;
+  if (exactRunId)
+    return EVENTS_EPOCH; /* read-guard: a run id carries no date, so no window can anchor */
+  // The floor is the feed's horizon, anchored to NOW and never to the page
+  // cursor: the cursor is only an upper bound (`startedBefore`). Anchoring the
+  // floor to the cursor would skip the events between an older table-ledger
+  // row that ends a page and `now - window`.
+  return new Date(Date.now() - RUNS_FEED_WINDOW_MS);
+}
+
+/** The lower bound of reading the events of ONE run whose start is known. */
+function runDetailSince(run: { startedAt?: Date | null }): Date {
+  const at = run.startedAt?.getTime?.();
+  return at === undefined || Number.isNaN(at)
+    ? EVENTS_EPOCH /* read-guard: the run has no usable start */
+    : new Date(at - RUN_DETAIL_LEAD_MS);
+}
 
 /** `col < startedBefore`, or nothing when the feed is not paging. */
 function startedBeforeWhere(
@@ -318,6 +358,14 @@ export interface ListRunsInput {
    * status contributes nothing. Omit for all statuses.
    */
   status?: RunStatus;
+  /**
+   * The oldest instant the events-backed feeds (direct capability runs,
+   * refused agent writes) read. Omit for the default window
+   * (`RUNS_FEED_WINDOW_MS` back from now, on every page). Pass an
+   * older date to widen it. The other ledgers read their own tables and
+   * ignore it.
+   */
+  since?: Date;
   /** Per-flow cap before the merge; the merged result is also capped. */
   limit?: number;
   /**
@@ -1012,27 +1060,32 @@ async function listCapabilityRuns(
   const eventRuns: UnifiedRun[] = scope.projectId
     ? []
     : await (async () => {
-        const eventRows = await db
-          .select({
-            id: events.id,
-            correlationId: events.correlationId,
-            timestamp: events.timestamp,
-            data: events.data,
-          })
-          .from(events)
-          .where(
-            and(
-              capabilityRunEventWhere(userId, {
-                exactRunId,
-                workspaceId: scope.workspaceId,
-                sessionId: scope.sessionId,
-                skillIds: scope.skillIds,
-              }),
-              startedBeforeWhere(events.timestamp, scope)
-            )
-          )
-          .orderBy(desc(events.timestamp))
-          .limit(limit);
+        const eventRows = await readEvents(
+          { since: eventsFeedSince(scope, exactRunId) },
+          (ev) =>
+            db
+              .select({
+                id: ev.c.id,
+                correlationId: ev.c.correlationId,
+                timestamp: ev.c.timestamp,
+                data: ev.c.data,
+              })
+              .from(ev.from)
+              .where(
+                and(
+                  ev.where,
+                  capabilityRunEventWhere(userId, {
+                    exactRunId,
+                    workspaceId: scope.workspaceId,
+                    sessionId: scope.sessionId,
+                    skillIds: scope.skillIds,
+                  }),
+                  startedBeforeWhere(ev.c.timestamp, scope)
+                )
+              )
+              .orderBy(desc(ev.c.timestamp))
+              .limit(limit)
+        );
         return (
           eventRows
             // A direct box run's event records only that it was QUEUED; the
@@ -1207,29 +1260,34 @@ async function listAgentWriteRuns(
     scope.projectId || (status && status !== "blocked_by_policy")
       ? []
       : await (async () => {
-          const eventRows = await db
-            .select({
-              id: events.id,
-              correlationId: events.correlationId,
-              timestamp: events.timestamp,
-              data: events.data,
-            })
-            .from(events)
-            .where(
-              and(
-                eq(events.subjectType, AI_DECISION),
-                drizzleSql`${events.data}->>'kind' = ${AGENT_WRITE_EVENT_KIND}`,
-                drizzleSql`${events.data}->>'outcome' = ${REFUSED_OUTCOME}`,
-                eq(events.userId, userId),
-                exactRunId ? eq(events.correlationId, exactRunId) : undefined,
-                scope.workspaceId
-                  ? drizzleSql`${events.data}->>'workspaceId' = ${scope.workspaceId}`
-                  : undefined,
-                startedBeforeWhere(events.timestamp, scope)
-              )
-            )
-            .orderBy(desc(events.timestamp))
-            .limit(limit);
+          const eventRows = await readEvents(
+            { since: eventsFeedSince(scope, exactRunId) },
+            (ev) =>
+              db
+                .select({
+                  id: ev.c.id,
+                  correlationId: ev.c.correlationId,
+                  timestamp: ev.c.timestamp,
+                  data: ev.c.data,
+                })
+                .from(ev.from)
+                .where(
+                  and(
+                    ev.where,
+                    eq(ev.c.subjectType, AI_DECISION),
+                    drizzleSql`${ev.c.data}->>'kind' = ${AGENT_WRITE_EVENT_KIND}`,
+                    drizzleSql`${ev.c.data}->>'outcome' = ${REFUSED_OUTCOME}`,
+                    eq(ev.c.userId, userId),
+                    exactRunId ? eq(ev.c.correlationId, exactRunId) : undefined,
+                    scope.workspaceId
+                      ? drizzleSql`${ev.c.data}->>'workspaceId' = ${scope.workspaceId}`
+                      : undefined,
+                    startedBeforeWhere(ev.c.timestamp, scope)
+                  )
+                )
+                .orderBy(desc(ev.c.timestamp))
+                .limit(limit)
+          );
           return eventRows.map((e) => {
             const data = (e.data ?? {}) as Record<string, unknown>;
             const writeAction =
@@ -1635,9 +1693,11 @@ async function collectRuns(
   perFlow: number
 ): Promise<UnifiedRun[]> {
   const { userId, flowType, flowId, status, roster = false } = input;
-  const scope: LedgerScope = input.skillIds
-    ? { ...baseScope, skillIds: input.skillIds }
-    : baseScope;
+  const scope: LedgerScope = {
+    ...baseScope,
+    ...(input.skillIds ? { skillIds: input.skillIds } : {}),
+    ...(input.since ? { since: input.since } : {}),
+  };
 
   // Automation runs have no project lens, but do carry a durable entity subject.
   // Only a project focus excludes them; entity focus is filtered in
@@ -1749,7 +1809,8 @@ export function compareRunsForPage(
  *      a microsecond column the millisecond cursor cannot name exactly;
  *   2. here: rows inside that millisecond that the previous page already
  *      returned are dropped by the total order (`compareRunsForPage`).
- * Each ledger over-fetches one row, so "more exists" is known without a count.
+ * Each ledger over-fetches two rows (the cursor's own row, and one to know
+ * "more exists") so no count is needed.
  *
  * Bound: if one ledger holds more than `limit` runs in the cursor's exact
  * millisecond, step 2 can eat a page's worth of them — the feed then ends
@@ -1769,7 +1830,10 @@ export async function listRunsPage(
       ? { startedBefore: new Date(new Date(cursor.at).getTime() + 1) }
       : {}),
   };
-  const collected = await collectRuns(input, scope, limit + 1);
+  // +2: the cursor's own row is read again (`< at + 1ms`) and occupies one
+  // slot of its ledger, and one more row says "more exists". With +1 a ledger
+  // that held the cursor row and the next page's rows ended the feed early.
+  const collected = await collectRuns(input, scope, limit + 2);
   const after = cursor
     ? collected.filter(
         (r) =>
@@ -2487,6 +2551,12 @@ export interface GetRunInput {
   id: string;
   /** Honour the session roster branch — see {@link ListRunsInput.roster}. */
   roster?: boolean;
+  /**
+   * The run's start, when the caller knows it (the feed row it opened). The
+   * events-backed runs then read from `startedAt - RUN_DETAIL_LEAD_MS`
+   * instead of the whole history.
+   */
+  startedAt?: Date;
 }
 
 /**
@@ -2508,6 +2578,10 @@ async function getRunDetail(
   input: GetRunInput
 ): Promise<UnifiedRunDetail | null> {
   const { userId, flowType, id, roster = false } = input;
+  const hinted: LedgerScope =
+    input.startedAt && !Number.isNaN(input.startedAt.getTime())
+      ? { since: runDetailSince({ startedAt: input.startedAt }) }
+      : {};
 
   if (flowType === "automation") {
     const [run] = await listAutomationRuns(
@@ -2629,21 +2703,26 @@ async function getRunDetail(
             pathTaken: null,
           }
         : null;
-    const rows = await db
-      .select({
-        id: events.id,
-        at: events.timestamp,
-        subjectType: events.subjectType,
-        action: events.type,
-        data: events.data,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.correlationId, run.correlationId),
-          inArray(events.subjectType, [AI_DECISION, AI_PROCESSING])
+    // Narrowed above; a const keeps it narrowed inside the query callback.
+    const correlationId = run.correlationId;
+    const rows = await readEvents({ since: runDetailSince(run) }, (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          at: ev.c.timestamp,
+          subjectType: ev.c.subjectType,
+          action: ev.c.type,
+          data: ev.c.data,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.correlationId, correlationId),
+            inArray(ev.c.subjectType, [AI_DECISION, AI_PROCESSING])
+          )
         )
-      );
+    );
     const activity: RunActivityItem[] = rows
       .map((e) => {
         const data = (e.data ?? {}) as Record<string, unknown>;
@@ -2678,7 +2757,7 @@ async function getRunDetail(
   // permission-check now writes correlationId as a COLUMN on the auto-approve
   // receipt, which is what makes the receipt joinable to its spine events at all.
   if (flowType === "agent_write") {
-    const [run] = await listAgentWriteRuns(userId, {}, 1, undefined, id);
+    const [run] = await listAgentWriteRuns(userId, hinted, 1, undefined, id);
     if (!run) return null;
     const base = {
       trigger: null,
@@ -2693,21 +2772,26 @@ async function getRunDetail(
         activity: [],
         ...base,
       };
-    const rows = await db
-      .select({
-        id: events.id,
-        at: events.timestamp,
-        subjectType: events.subjectType,
-        action: events.type,
-        data: events.data,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.correlationId, run.correlationId),
-          eq(events.userId, userId)
+    // Narrowed above; a const keeps it narrowed inside the query callback.
+    const correlationId = run.correlationId;
+    const rows = await readEvents({ since: runDetailSince(run) }, (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          at: ev.c.timestamp,
+          subjectType: ev.c.subjectType,
+          action: ev.c.type,
+          data: ev.c.data,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.correlationId, correlationId),
+            eq(ev.c.userId, userId)
+          )
         )
-      );
+    );
     const activity: RunActivityItem[] = rows
       .map((e) => {
         const data = (e.data ?? {}) as Record<string, unknown>;
@@ -2783,7 +2867,7 @@ async function getRunDetail(
         pathTaken: null,
       };
     }
-    const [run] = await listCapabilityRuns(userId, {}, 1, undefined, id);
+    const [run] = await listCapabilityRuns(userId, hinted, 1, undefined, id);
     if (!run) return null;
     // A PROPOSAL-backed run stores its output in `data.runResult` on approval
     // (approve-executors.ts) — its `run.id` is the proposal row id. A DIRECT run
@@ -2807,21 +2891,26 @@ async function getRunDetail(
         definitionSnapshot: null,
         pathTaken: null,
       };
-    const rows = await db
-      .select({
-        id: events.id,
-        at: events.timestamp,
-        subjectType: events.subjectType,
-        action: events.type,
-        data: events.data,
-      })
-      .from(events)
-      .where(
-        and(
-          eq(events.correlationId, run.correlationId),
-          inArray(events.subjectType, [AI_DECISION, AI_PROCESSING])
+    // Narrowed above; a const keeps it narrowed inside the query callback.
+    const correlationId = run.correlationId;
+    const rows = await readEvents({ since: runDetailSince(run) }, (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          at: ev.c.timestamp,
+          subjectType: ev.c.subjectType,
+          action: ev.c.type,
+          data: ev.c.data,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.correlationId, correlationId),
+            inArray(ev.c.subjectType, [AI_DECISION, AI_PROCESSING])
+          )
         )
-      );
+    );
     // DIRECT-run fallback: no proposal carried the output, so pull it off the
     // `capability_run` ai_decision event (executeCapability stamps a bounded copy
     // there). Proposal-backed runs keep the proposal value already read above.

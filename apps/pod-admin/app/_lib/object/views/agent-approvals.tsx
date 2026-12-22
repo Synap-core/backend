@@ -27,9 +27,9 @@ import {
 import { MoreHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, type ReactNode } from "react";
-import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
+import type { ActionRunMode } from "@synap-core/types/governance-rules";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import {
   approvalMode,
@@ -44,7 +44,6 @@ import {
 } from "../../../../lib/agent-writes/agent-writes";
 import {
   APPROVAL_HREFS,
-  MODE_TONE,
   approvalMenu,
   type ApprovalMenuItem,
 } from "../../../(admin)/approvals/_lib/approval-line";
@@ -57,6 +56,7 @@ import {
   ResourceRow,
   ResourceRowError,
 } from "../../../(admin)/components/resource-row";
+import { verdictStatus } from "../../../(admin)/components/verdict-mark";
 import {
   CAPABILITY_READ_OPTIONS,
   CATALOG_INPUT,
@@ -173,10 +173,6 @@ export function AgentApprovals({
       </Dropdown>
     );
   };
-  const verdict = (mode: keyof typeof MODE_TONE) => ({
-    kind: MODE_TONE[mode],
-    label: resolveActionRunModeLabel(mode, locale),
-  });
   const open = (href: string) =>
     readOnly ? undefined : () => router.push(href);
 
@@ -210,7 +206,7 @@ export function AgentApprovals({
     key: string;
     primary: string;
     secondary: string | null;
-    mode: keyof typeof MODE_TONE;
+    mode: ActionRunMode;
     href: string;
     actions?: ReactNode;
   }> = [
@@ -267,7 +263,7 @@ export function AgentApprovals({
           <ResourceRow
             primary={row.primary}
             secondary={row.secondary ?? undefined}
-            status={verdict(row.mode)}
+            status={verdictStatus(row.mode, locale)}
             onSelect={open(row.href)}
             actions={row.actions}
             wrap

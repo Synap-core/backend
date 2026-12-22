@@ -53,6 +53,7 @@ import {
   type ProvidersRead,
 } from "./provider-connect-model";
 import { connectT } from "./copy";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 export interface ProviderConnect {
   providerId: string;
@@ -527,14 +528,11 @@ function SectionBody({
       );
     case "failed":
       return (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-[12.5px] text-status-down">
-            {t("failed.line", { service })}
-          </p>
-          <Button size="sm" variant="flat" radius="md" onPress={connect.retry}>
-            {t("retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          compact
+          message={t("failed.line", { service })}
+          onRetry={connect.retry}
+        />
       );
     case "no_broker":
       return (

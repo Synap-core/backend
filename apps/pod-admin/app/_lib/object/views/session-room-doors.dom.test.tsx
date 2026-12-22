@@ -442,7 +442,7 @@ describe("the switch is reachable from the panel itself", () => {
     expect(h.pushed).toEqual([ROOM_PAGE]);
   });
 
-  it("over a room drawn as its own page in the panel, More holds the switch", () => {
+  it("over a room drawn as its own page in the panel, the window has no second More: Full screen and Close only", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -466,7 +466,15 @@ describe("the switch is reachable from the panel itself", () => {
         </BesideHost>
       )
     );
-    click(button(BESIDE_WORDS["panel.switch.off"]));
-    expect(window.localStorage.getItem(besideKey(EMAIL))).toBe("0");
+    // The room's own ⋯ is its one menu (founder, 22 Dec 2026): the panel
+    // draws no More over it; the switch stays in the side nav and full screen.
+    const labels = [...document.querySelectorAll("button")].map(
+      (el) => el.getAttribute("aria-label") ?? el.textContent?.trim()
+    );
+    expect(labels).not.toContain(BESIDE_WORDS["panel.more"]);
+    expect(labels).not.toContain(BESIDE_WORDS["panel.switch.off"]);
+    expect(labels).toContain(BESIDE_WORDS["panel.fullScreen"]);
+    expect(labels).toContain(BESIDE_WORDS["panel.close"]);
+    expect(document.body.textContent).toContain("ROOM-CELL");
   });
 });

@@ -56,7 +56,6 @@ export const en = {
   "podDefaults.save": "Save",
   "podDefaults.range": "From {min} to {max}",
   "podDefaults.saved": "Saved: {name}",
-  retry: "Retry",
   "handOffs.title": "Hand-offs you always allow",
   "handOffs.hint":
     "An AI here may pass work to another AI without asking you. It never covers deletes or access.",
@@ -115,7 +114,6 @@ export const en = {
   "codeHost.passesOff": "Passes are switched off on Synap Cloud.",
   "codeHost.reposFailed":
     "Couldn’t read the repositories this connection covers.",
-  "codeHost.retry": "Retry",
   "codeHost.notConnectedToast": "Couldn’t connect GitHub",
   "codeHost.disconnected": "GitHub disconnected",
   "codeHost.notDisconnected": "Couldn’t disconnect GitHub",
@@ -188,7 +186,6 @@ export const fr: Catalog<typeof en> = {
   "podDefaults.save": "Enregistrer",
   "podDefaults.range": "De {min} à {max}",
   "podDefaults.saved": "Enregistré\u00a0: {name}",
-  retry: "Réessayer",
   "handOffs.title": "Passations toujours autorisées",
   "handOffs.hint":
     "Une IA de cette liste peut confier du travail à une autre IA sans vous demander. Cela ne couvre jamais les suppressions ni les accès.",
@@ -250,7 +247,6 @@ export const fr: Catalog<typeof en> = {
   "codeHost.passesOff": "Les passes sont coupés sur Synap Cloud.",
   "codeHost.reposFailed":
     "Impossible de lire les dépôts que couvre cette connexion.",
-  "codeHost.retry": "Réessayer",
   "codeHost.notConnectedToast": "Impossible de connecter GitHub",
   "codeHost.disconnected": "GitHub déconnecté",
   "codeHost.notDisconnected": "Impossible de déconnecter GitHub",

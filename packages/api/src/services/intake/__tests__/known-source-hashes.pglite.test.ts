@@ -401,6 +401,40 @@ describe("scope — the capture short-circuit's workspace and 'run still in effe
     });
     expect(best).toMatchObject({ sessionId: first.sessionId, inEffect: true });
   });
+
+  it("into an import run, a KEPT copy in a live run outranks an analyzed copy whose run no longer stands (findings 55b7a7b1, 6e48cee9)", async () => {
+    const bytes = photo("docx-attachment");
+    // The old behaviour: read and applied in a run that holds no proposal.
+    await capturePhoto(bytes, { correlationKey: null });
+    // An import run kept it, not read; its proposal waits for review.
+    const kept = await capturePhoto(bytes, {
+      extractedText: undefined,
+      degraded: { reason: "import_attachment_kept" },
+      correlationKey: null,
+    });
+    await fileProposal(kept.sessionId!, "pending");
+
+    const byDefault = await findKnownSourceHashes({
+      database: db,
+      userId: ME,
+      hashes: [fileSha256Of(bytes)],
+      workspaceId: null,
+    });
+    expect(byDefault[0]).toMatchObject({ status: "analyzed", inEffect: false });
+
+    const intoImportRun = await findKnownSourceHashes({
+      database: db,
+      userId: ME,
+      hashes: [fileSha256Of(bytes)],
+      workspaceId: null,
+      preferInEffect: true,
+    });
+    expect(intoImportRun[0]).toMatchObject({
+      status: "kept_unanalyzed",
+      inEffect: true,
+      sessionId: kept.sessionId,
+    });
+  });
 });
 
 describe("sourceSha256 — the client's hash of the ORIGINAL asset", () => {

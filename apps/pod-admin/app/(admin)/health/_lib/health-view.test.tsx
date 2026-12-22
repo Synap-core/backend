@@ -21,6 +21,7 @@ import {
   MachineSection,
   type HealthHandlers,
 } from "./health-view";
+import { en, fr } from "./copy";
 import { parsePodHealth, type PodHealthView } from "./health-model";
 import { at, NOW, wire } from "./health-fixture";
 
@@ -158,5 +159,51 @@ describe("Machine section states", () => {
     expect(out).toContain("Restart a service");
     expect(out).toContain("The database is never restarted from here.");
     expect(out).not.toContain("Trim the build cache");
+  });
+});
+
+// Founder, 21 Dec 2026: pod admin never tells a person to type a command on
+// the server, and never claims an operator was told (the pod cannot know).
+describe("readings stopped: no server command, no claim about the operator", () => {
+  const stopped = view({
+    level: "critical",
+    hostState: "stale",
+    alerts: [
+      { metric: "readings", level: "critical", since: at(22, 0), value: null },
+    ],
+  });
+  const html = (cpLinked: boolean | undefined) =>
+    renderToStaticMarkup(
+      <MachineDetails
+        view={stopped}
+        handlers={{ ...handlers, cpLinked }}
+        now={NOW}
+      />
+    );
+
+  it("a pod linked to the Control Plane: the operator is notified automatically, no fix time promised", () => {
+    const out = html(true);
+    expect(out).toContain("Readings stopped");
+    expect(out).toContain("Your Synap operator is notified automatically.");
+    expect(out).not.toMatch(/synap doctor|run this|within|minutes? to fix/i);
+  });
+
+  it("an unlinked pod (or unknown): an honest status, no operator promise, no command", () => {
+    for (const linked of [false, undefined]) {
+      const out = html(linked);
+      expect(out).toContain("Readings stopped");
+      expect(out).toContain("nothing on this screen can restart it");
+      expect(out).not.toContain("operator");
+      expect(out).not.toMatch(/synap doctor|run this/i);
+    }
+  });
+
+  it("no word of Pod health sends a person to the server to type a command", () => {
+    for (const k of Object.keys(en)) {
+      const text = `${en[k as keyof typeof en]} ${fr[k as keyof typeof fr]}`;
+      expect(text, k).not.toMatch(
+        /synap doctor|run this|\blancez|on the machine that hosts|sur la machine qui héberge/i
+      );
+    }
   });
 });

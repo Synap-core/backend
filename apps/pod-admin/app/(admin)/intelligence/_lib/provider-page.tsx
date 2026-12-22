@@ -23,6 +23,7 @@ import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
 import { loadFailure, notFound } from "../../../_lib/object/load-failure";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
+import { objectViewsT } from "../../../_lib/object/views/copy";
 import { SectionCard } from "../../components/section-card";
 import {
   hostOf,
@@ -33,6 +34,7 @@ import {
   withModels,
   type ProviderLike,
 } from "./intelligence-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 const NOUN = "AI provider";
 const FRAME = consoleFrame({
@@ -152,11 +154,12 @@ export function ProviderPage({ providerId }: { providerId: string }) {
               ? enable.mutate({ providerId: p.providerId })
               : disable.mutate({ providerId: p.providerId })
           }
-        >
-          <span className="text-[12px] text-foreground/75">
-            {p.enabled ? "On" : "Off"}
-          </span>
-        </Switch>
+          // The switch is the state: no "On" beside it.
+          aria-label={objectViewsT()(
+            p.enabled ? "cap.turnOffAria" : "cap.turnOnAria",
+            { name: p.name }
+          )}
+        />
       ),
     },
     facts: [
@@ -234,12 +237,9 @@ export function ProbeResult({ probe }: { probe: Probe }) {
       {modelCount(probe.models.length).toLowerCase()}.
     </p>
   ) : (
-    <p
-      role="alert"
-      className="rounded-medium bg-status-down/[0.06] px-3 py-2.5 text-[12.5px] text-status-down ring-1 ring-inset ring-status-down/30"
-    >
-      It did not answer: {readableError(probe.error) ?? "no reason given"}.
-    </p>
+    <ResourceRowError
+      message={`It did not answer: ${readableError(probe.error) ?? "no reason given"}.`}
+    />
   );
 }
 
