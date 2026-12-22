@@ -20,7 +20,12 @@
  *     person reopened would be expired again; curatorial, governance, access
  *     and gates never age (`WAIT_COVERAGE`);
  *   - a request something waits on (a slot a job owes, a parked run, another
- *     Wait on it): closing it would wake or strand that waiter;
+ *     Wait on it): closing it would wake or strand that waiter. Another waiting
+ *     Wait and a parked run are in the closing statement; the owed slot reads
+ *     the session's outcomes through a projection that has no SQL form
+ *     (`resolveProposalWaits`), so it is read in the same row-locked
+ *     transaction just before the statement. It covers a pending AND an
+ *     approval_failed request (both are closed here);
  *   - a row a person touched (revised, commented, or reopened:
  *     `NOT_TOUCHED_BY_A_PERSON`), a connected plan that partly applied
  *     (`NOT_PARTLY_APPLIED`), a guest's submission (its own retention clock),
@@ -40,9 +45,11 @@ import {
   endedByNoPersonSet,
   eq,
   inArray,
+  mootJudgeableSql,
   NOT_PARTLY_APPLIED,
   NOT_TOUCHED_BY_A_PERSON,
   notInArray,
+  playbookRuns,
   proposalMootReason,
   proposals,
   ProposalStatus,
@@ -86,6 +93,8 @@ const FILE_KEYS = drizzleSql`ARRAY['sourceFile','files','fileIds','fileId','atta
 const NOT_FILE_CARRYING = drizzleSql`(NOT (${proposals.data} ?| ${FILE_KEYS})
   AND NOT (CASE WHEN jsonb_typeof(${proposals.data} -> 'data') = 'object' THEN (${proposals.data} -> 'data') ?| ${FILE_KEYS} ELSE false END))`;
 
+const OWNER = drizzleSql`COALESCE(${proposals.subjectUserId}, ${proposals.proposedByUserId}, ${proposals.createdBy})`;
+
 type Mode = "off" | "shadow" | "on";
 
 /** The mode of the one kind this covers, with a seam for tests. */
@@ -94,6 +103,51 @@ export interface MootWaitOptions {
 }
 
 const defaultMode = (): Mode => waitCoverageMode(MOOT_KIND);
+
+/**
+ * Every safety rule of the close, as one predicate: the closing statement and
+ * the shadow's dry run read THIS, so shadow judges exactly what `on` would.
+ * "No OTHER waiting Wait on it and no parked run" is in it too.
+ */
+function closeGuards(proposalId: string, ownWaitId: string) {
+  return and(
+    eq(proposals.id, proposalId),
+    NOT_PARTLY_APPLIED,
+    NOT_TOUCHED_BY_A_PERSON,
+    objectWorkProposalSql(),
+    notInArray(proposals.proposalType, [...GATE_PROPOSAL_TYPES]),
+    NOT_A_GUEST_SUBMISSION,
+    NOT_FILE_CARRYING,
+    drizzleSql`NOT EXISTS (SELECT 1 FROM ${waits}
+      WHERE ${waits.state} = 'waiting'
+        AND ${waits.untilRef} = 'proposal:' || ${proposals.id}::text
+        AND ${waits.id} <> ${ownWaitId})`,
+    drizzleSql`NOT EXISTS (SELECT 1 FROM ${playbookRuns}
+      WHERE ${playbookRuns.sessionId} = ${proposals.sessionId}
+        AND ${playbookRuns.status} = 'waiting_on_you')`
+  );
+}
+
+/**
+ * Would the closing statement close this proposal? The same predicate, read
+ * only (the shadow's answer): nothing is written.
+ */
+export async function wouldCloseMootProposal(
+  executor: WaitsExecutor,
+  input: { proposalId: string; waitId: string }
+): Promise<boolean> {
+  const rows = await (executor as typeof db)
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(
+      and(
+        inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
+        closeGuards(input.proposalId, input.waitId)
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
 
 /**
  * Close one moot proposal through the status door, every safety rule in the
@@ -114,15 +168,7 @@ export async function closeMootProposal(
     ended: { reason: "reconciled", waitId: input.waitId },
     cause: input.cause ?? null,
     set: { ...endedByNoPersonSet(), updatedAt: input.now ?? new Date() },
-    where: and(
-      eq(proposals.id, input.proposalId),
-      NOT_PARTLY_APPLIED,
-      NOT_TOUCHED_BY_A_PERSON,
-      objectWorkProposalSql(),
-      notInArray(proposals.proposalType, [...GATE_PROPOSAL_TYPES]),
-      NOT_A_GUEST_SUBMISSION,
-      NOT_FILE_CARRYING
-    ),
+    where: closeGuards(input.proposalId, input.waitId),
   }).returning({ id: proposals.id });
   return closed.length > 0;
 }
@@ -173,6 +219,12 @@ export function makeCloseProposalWaitEffect(
       ) {
         return { status: "lost", outcomeCode: "not_closed_by_class" };
       }
+      // The statement refused: a waiter that arrived since the read above is
+      // transient (keep waiting); any other rule is for good.
+      const refused = async (): Promise<WaitEffectResult> =>
+        (await somethingWaitsOn(tx, row, wait.id))
+          ? { status: "not_yet", outcomeCode: "awaited" }
+          : { status: "lost", outcomeCode: "kept_for_a_person" };
       const mode = modeOf();
       if (mode === "off") {
         logger.info(
@@ -181,7 +233,7 @@ export function makeCloseProposalWaitEffect(
         );
         return { status: "not_yet", outcomeCode: "off" };
       }
-      const moot = await proposalMootReason(proposalId, tx as typeof db);
+      const moot = await proposalMootReason(proposalId, tx as typeof db, now);
       if (moot === "not_open") {
         return { status: "lost", outcomeCode: "decided_first" };
       }
@@ -190,6 +242,12 @@ export function makeCloseProposalWaitEffect(
         return { status: "not_yet", outcomeCode: "awaited" };
       }
       if (mode === "shadow") {
+        // The same guards as the close, read only.
+        if (
+          !(await wouldCloseMootProposal(tx, { proposalId, waitId: wait.id }))
+        ) {
+          return await refused();
+        }
         logger.info(
           { waitId: wait.id, proposalId, reason: moot },
           "reconciler SHADOW: would close this proposal (nothing closed)"
@@ -204,28 +262,39 @@ export function makeCloseProposalWaitEffect(
       });
       // A safety rule in the statement held it back (a person touched it, it
       // carries files, it is a guest's...): it stays for a person, for good.
-      return closed
-        ? { status: "applied" }
-        : { status: "lost", outcomeCode: "kept_for_a_person" };
+      return closed ? { status: "applied" } : await refused();
     },
   };
 }
 
 export const closeProposalWaitEffect = makeCloseProposalWaitEffect();
 
-/** Does a job, a parked run or another Wait stand on this request? */
+/**
+ * Does a job, a parked run or another Wait stand on this request? Read first so
+ * the Wait keeps WAITING (a transient hold), not ends. `resolveProposalWaits`
+ * reads PENDING rows only, but this effect also closes `approval_failed` ones,
+ * so it is asked as if pending for both. Another waiting Wait and a parked run
+ * are ALSO in the closing statement (`closeGuards`), which closes the race
+ * between this read and the write; the owed slot stays here only: it reads the
+ * session's outcomes through a projection with no SQL form.
+ */
 async function somethingWaitsOn(
   tx: WaitsExecutor,
   row: {
     id: string;
     proposalType: string;
-    status: string;
     sessionId: string | null;
     data: unknown;
   },
   ownWaitId: string
 ): Promise<boolean> {
-  const verdict = (await resolveProposalWaits([row], "pod")).get(row.id);
+  const verdict = (
+    await resolveProposalWaits(
+      [{ ...row, status: "pending" }],
+      "pod",
+      tx as typeof db
+    )
+  ).get(row.id);
   if (verdict?.waits) return true;
   const others = await (tx as typeof db)
     .select({ id: waits.id })
@@ -273,9 +342,7 @@ export async function coverMootWaits(
     .select({
       id: proposals.id,
       workspaceId: proposals.workspaceId,
-      owner: drizzleSql<
-        string | null
-      >`COALESCE(${proposals.subjectUserId}, ${proposals.proposedByUserId}, ${proposals.createdBy})`,
+      owner: drizzleSql<string | null>`${OWNER}`,
     })
     .from(proposals)
     .where(
@@ -283,6 +350,10 @@ export async function coverMootWaits(
         inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
         objectWorkProposalSql(),
         notInArray(proposals.proposalType, [...GATE_PROPOSAL_TYPES]),
+        // Only what the `moot:` condition can judge, and only rows with an
+        // owner (in SQL, so ownerless rows cannot fill the page).
+        mootJudgeableSql(),
+        drizzleSql`${OWNER} IS NOT NULL`,
         NOT_A_GUEST_SUBMISSION,
         NOT_FILE_CARRYING,
         NOT_TOUCHED_BY_A_PERSON,

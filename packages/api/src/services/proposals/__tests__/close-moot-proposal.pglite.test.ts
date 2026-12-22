@@ -64,6 +64,7 @@ import {
   pgliteTableDdl,
 } from "../../../__tests__/pglite-ddl.js";
 import {
+  closeMootProposal,
   coverMootWaits,
   makeCloseProposalWaitEffect,
   SHADOW_WOULD_CLOSE,
@@ -78,7 +79,8 @@ let mode: "off" | "shadow" | "on" = "on";
 
 type Opts = {
   status?: string;
-  entity?: "gone" | "live" | "holds";
+  entity?: "gone" | "live" | "holds" | "softRecent" | "softOld";
+  owner?: string | null;
   data?: Record<string, unknown>;
   revisionHistory?: unknown[];
   comments?: unknown[];
@@ -93,8 +95,10 @@ async function filed(o: Opts = {}): Promise<{ id: string; entityId: string }> {
   const entityId = randomUUID();
   const kind = o.entity ?? "gone";
   if (kind !== "gone") {
+    const ageDays = kind === "softRecent" ? 1 : kind === "softOld" ? 8 : null;
     await q(
-      `insert into entities (id, user_id, type, title, properties) values ($1, $2, 'change', 't', $3)`,
+      `insert into entities (id, user_id, type, title, properties, deleted_at)
+       values ($1, $2, 'change', 't', $3, ${ageDays === null ? "null" : `now() - interval '${ageDays} days'`})`,
       [entityId, USER, JSON.stringify(kind === "holds" ? { size: 3 } : {})]
     );
   }
@@ -117,7 +121,7 @@ async function filed(o: Opts = {}): Promise<{ id: string; entityId: string }> {
       }),
       o.status ?? "pending",
       o.agentUserId ?? AGENT,
-      USER,
+      o.owner === undefined ? USER : o.owner,
       JSON.stringify(o.revisionHistory ?? []),
       JSON.stringify(o.comments ?? []),
       o.sessionId ?? null,
@@ -247,9 +251,23 @@ describe("ON: closes, undoably", () => {
     expect((await rowOf(r.id)).status).toBe("pending");
   });
 
-  it("an entity that already holds the values closes it", async () => {
+  it("an entity that already holds the values is NOT moot here (the approval writes it before it marks the proposal approved)", async () => {
     mode = "on";
     const r = await run({ entity: "holds" });
+    expect(r.outcome).toBe("waiting");
+    expect(r.row.status).toBe("pending");
+  });
+
+  it("a target soft-deleted a day ago is NOT gone (restorable)", async () => {
+    mode = "on";
+    const r = await run({ entity: "softRecent" });
+    expect(r.outcome).toBe("waiting");
+    expect(r.row.status).toBe("pending");
+  });
+
+  it("a target soft-deleted more than 7 days ago is gone", async () => {
+    mode = "on";
+    const r = await run({ entity: "softOld" });
     expect(r.row.status).toBe("expired");
   });
 
@@ -356,5 +374,135 @@ describe("never closes", () => {
     });
     expect(out).toEqual({ status: "lost", outcomeCode: "not_closed_by_class" });
     expect((await rowOf(p.id)).status).toBe("pending");
+  });
+});
+
+async function parkRun(sessionId: string) {
+  await q(
+    `insert into playbook_runs (id, playbook_id, session_id, executor, status, created_by)
+     values ($1, $2, $3, 'is-agent', 'waiting_on_you', $4)`,
+    [randomUUID(), randomUUID(), sessionId, USER]
+  );
+}
+
+describe("approval_failed is covered by 'something waits on it'", () => {
+  it("an approval_failed request whose session run is parked stays", async () => {
+    mode = "on";
+    const sessionId = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, status, goal) values ($1, $2, 'active', 'g')`,
+      [sessionId, USER]
+    );
+    await parkRun(sessionId);
+    const r = await run({ status: "approval_failed", sessionId });
+    expect(r.row.status).toBe("approval_failed");
+    expect(r.row.data.ended).toBeUndefined();
+  });
+});
+
+describe("the closing statement itself holds 'something waits on it'", () => {
+  it("another waiting Wait on the request stops the close (no effect pre-check)", async () => {
+    mode = "on";
+    const p = await filed({ entity: "gone" });
+    await createWait(podDb as never, {
+      userId: USER,
+      subjectType: "focus_session",
+      subjectId: randomUUID(),
+      until: { moves: `proposal:${p.id}` },
+      then: { kind: "notify" },
+      origin: "hold",
+    });
+    const own = randomUUID();
+    expect(
+      await closeMootProposal(podDb as never, { proposalId: p.id, waitId: own })
+    ).toBe(false);
+    expect((await rowOf(p.id)).status).toBe("pending");
+  });
+
+  it("a parked run of its session stops the close", async () => {
+    mode = "on";
+    const sessionId = randomUUID();
+    await parkRun(sessionId);
+    const p = await filed({ entity: "gone", sessionId });
+    expect(
+      await closeMootProposal(podDb as never, {
+        proposalId: p.id,
+        waitId: randomUUID(),
+      })
+    ).toBe(false);
+    expect((await rowOf(p.id)).status).toBe("pending");
+  });
+
+  it("with nothing waiting it closes (the guard is not a blanket refusal)", async () => {
+    const p = await filed({ entity: "gone" });
+    expect(
+      await closeMootProposal(podDb as never, {
+        proposalId: p.id,
+        waitId: randomUUID(),
+      })
+    ).toBe(true);
+  });
+});
+
+describe("SHADOW evaluates every guard `on` does", () => {
+  const notWouldClose = (r: Awaited<ReturnType<typeof run>>) => {
+    expect(r.wait!.outcome_code).not.toBe(SHADOW_WOULD_CLOSE);
+    expect(["pending", "approval_failed"]).toContain(r.row.status);
+  };
+  it("a person-touched request is not reported", async () => {
+    mode = "shadow";
+    notWouldClose(await run({ comments: [{ by: USER, text: "wait" }] }));
+  });
+  it("a file-carrying request is not reported", async () => {
+    mode = "shadow";
+    notWouldClose(await run({ data: { sourceFile: { key: "k" } } }));
+  });
+  it("a guest's submission is not reported", async () => {
+    mode = "shadow";
+    await q(`insert into users (id, agent_type) values ($1, 'form:shadow')`, [
+      "guest-shadow",
+    ]);
+    notWouldClose(await run({ agentUserId: "guest-shadow" }));
+  });
+  it("a partly applied plan is not reported", async () => {
+    mode = "shadow";
+    notWouldClose(
+      await run({
+        status: "approval_failed",
+        data: {
+          planFailure: {
+            compensation: { notCompensated: [{ kind: "entity", id: "e1" }] },
+          },
+        },
+      })
+    );
+  });
+  it("a request with a parked run is not reported", async () => {
+    mode = "shadow";
+    const sessionId = randomUUID();
+    await parkRun(sessionId);
+    notWouldClose(await run({ sessionId }));
+  });
+});
+
+describe("coverage only covers what the condition can judge", () => {
+  it("skips ownerless and un-judgeable rows in SQL, so they cannot fill the page", async () => {
+    mode = "shadow";
+    // Everything earlier is out of the way: only this test's rows are open.
+    await q(`update proposals set status = 'rejected'`);
+    const ownerless = [
+      await filed({ entity: "gone", owner: null }),
+      await filed({ entity: "gone", owner: null }),
+    ];
+    const create = await filed({ entity: "gone", proposalType: "create" });
+    const judgeable = await filed({ entity: "gone" });
+    const res = await coverMootWaits(new Date(), {
+      modeOf: () => mode,
+      limit: 1,
+    });
+    expect(res.created).toBe(1);
+    expect(await waitOf(judgeable.id)).toBeDefined();
+    expect(await waitOf(create.id)).toBeUndefined();
+    for (const o of ownerless) expect(await waitOf(o.id)).toBeUndefined();
   });
 });
