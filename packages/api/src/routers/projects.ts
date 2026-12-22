@@ -47,7 +47,10 @@ import { createProjectGoverned } from "../services/projects/create-project.js";
 import { readAdminProjectList } from "../services/projects/admin-list.js";
 import { updateProjectGoverned } from "../services/projects/update-project.js";
 import { deleteProjectGoverned } from "../services/projects/delete-project.js";
-import { readProjectFamilies } from "../services/projects/project-parent.js";
+import {
+  familyFields,
+  readProjectFamilies,
+} from "../services/projects/project-parent.js";
 import { fileEntitiesGoverned } from "../services/projects/file-entities.js";
 import {
   listProjectOutputs,
@@ -203,8 +206,7 @@ export const projectsRouter = router({
         ...p,
         // Its parent project and its direct sub-projects, each only when the
         // reader can see it ({id, name, status}).
-        parent: families.get(p.id)?.parent ?? null,
-        children: families.get(p.id)?.children ?? [],
+        ...familyFields(families.get(p.id)),
         subject: subjects.get(p.id) ?? null,
         // Additive: the CLOSED rollup category the free-text `phase` maps onto,
         // resolved from the project's own copied stages. Sent from here so a
@@ -301,8 +303,7 @@ export const projectsRouter = router({
       return {
         project,
         // Same two fields `list` carries.
-        parent: family?.parent ?? null,
-        children: family?.children ?? [],
+        ...familyFields(family),
         subject: subjects.get(project.id) ?? null,
         // Same additive rollup field `list` carries — see there.
         phaseCategory: resolveProjectPhaseCategory(

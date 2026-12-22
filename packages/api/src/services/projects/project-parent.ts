@@ -73,6 +73,16 @@ export interface ProjectFamily {
   children: ProjectRef[];
 }
 
+/**
+ * The two fields as a read answers them. Always sent; typed optional because
+ * a client also reads pods that predate them.
+ */
+export function familyFields(
+  family: ProjectFamily | undefined
+): Partial<ProjectFamily> {
+  return { parent: family?.parent ?? null, children: family?.children ?? [] };
+}
+
 /** One answer for a parent that does not exist and one the caller cannot see. */
 export const PARENT_PROJECT_NOT_FOUND_ERROR =
   "Parent project not found (synap_list_projects lists the projects you can see).";

@@ -370,7 +370,7 @@ describe("setting a parent, through every door", () => {
     const kids = ["Synap: ads", "Synap: book", "Synap: landing page"];
     const got = await caller().get({ id: parent });
     expect(got.parent).toBeNull();
-    expect(got.children.map((c) => c.name)).toEqual(kids);
+    expect(got.children!.map((c) => c.name)).toEqual(kids);
     expect((await caller().get({ id: loose })).parent).toEqual(ref);
     const rows = (await caller().list()).items;
     expect(rows.find((r) => r.id === parent)!.children).toHaveLength(3);
