@@ -23,6 +23,7 @@ import { createHash, randomUUID } from "crypto";
 import { createLogger, SynapEventSchema } from "@synap-core/core";
 import {
   DEV_LOOP_EVENT_TYPES,
+  HOST_EVENT_TYPES,
   holdDevFactOf,
   isDevLoopEventType,
 } from "@synap-core/types";
@@ -68,6 +69,11 @@ import {
 } from "@synap/jobs/workers/dev-loop-worker.js";
 
 import { apiKeyService } from "../api-keys.js";
+import {
+  armHostSilence,
+  dispatchHostBeat,
+  type HostBeatResult,
+} from "../hosts/host-silence.js";
 import {
   sessionForDevLoopFact,
   sessionsInDeploy,
@@ -426,6 +432,38 @@ function oweObservation(
 }
 
 /**
+ * A `host.health` the pod acts on (keyed: an unkeyed producer cannot say a
+ * host is alive) re-arms that host's silence Wait. Any other fact: null.
+ */
+async function armSilenceOf(
+  tx: OweExecutor,
+  input: RecordObservationInput,
+  trust: ObservationTrust,
+  workspaceId: string | undefined
+): Promise<HostBeatResult | null> {
+  if (input.type !== HOST_EVENT_TYPES.health || !actsOnTrust(trust)) {
+    return null;
+  }
+  const { host, periodS, graceS } = input.data;
+  if (
+    typeof host !== "string" ||
+    typeof periodS !== "number" ||
+    typeof graceS !== "number"
+  ) {
+    return null;
+  }
+  return armHostSilence(tx, {
+    userId: input.userId,
+    workspaceId: workspaceId ?? null,
+    host,
+    subjectId: deriveSubjectUuid(host),
+    periodS,
+    graceS,
+    at: new Date(),
+  });
+}
+
+/**
  * Record one observation; returns its event row id. A failed write throws.
  * `duplicate: true` = the same fact was already recorded (another producer,
  * or this one again): `id` is that first event, and nothing was written,
@@ -490,7 +528,12 @@ export async function recordObservation(
       tx
     ): Promise<
       | { prior: string }
-      | { owed: OwedEvent; supersedes?: string; factKey: string | null }
+      | {
+          owed: OwedEvent;
+          supersedes?: string;
+          factKey: string | null;
+          beat: HostBeatResult | null;
+        }
     > => {
       // A merge posted with its time is a copy of one keyed the old way
       // (number only, before 0555): that row IS its key, so the same rules
@@ -548,6 +591,9 @@ export async function recordObservation(
         // or a corroborating copy does not fire an automation again.
         factKey: factKey ?? null,
       });
+      // A heard host re-arms its silence Wait in THIS transaction (the
+      // fact and the Wait commit together), and owes its recovery.
+      const beat = await armSilenceOf(tx, input, trust, workspaceId);
       if (factKey && decision.kind === "own") {
         await settleObservationKey(tx, factKey, owed.id);
       } else if (factKey && decision.kind === "supersede") {
@@ -571,7 +617,7 @@ export async function recordObservation(
             trust: decision.held.trust,
           });
         }
-        return { owed, supersedes: decision.eventId, factKey };
+        return { owed, supersedes: decision.eventId, factKey, beat };
       } else if (factKey && decision.kind === "corroborate") {
         await recordObservationCopy(tx, factKey, {
           eventId: owed.id,
@@ -579,7 +625,7 @@ export async function recordObservation(
           trust,
         });
       }
-      return { owed, factKey: factKey ?? null };
+      return { owed, factKey: factKey ?? null, beat };
     }
   );
   if ("prior" in recorded) {
@@ -598,6 +644,7 @@ export async function recordObservation(
   // reactors hear THIS event once, as they hear any: a superseded claim's
   // event is not delivered again.
   await dispatchOwed(owed);
+  if (recorded.beat) await dispatchHostBeat(recorded.beat);
   // A verified copy settled the fact: a pending "accept it?" proposal of it is
   // stale (never throws: it cannot cost the fact).
   if (actsOnTrust(trust) && recorded.factKey) {

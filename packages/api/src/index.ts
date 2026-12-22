@@ -618,6 +618,7 @@ export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.j
 // THE wake door as a Wait's effect (`wake_session`), registered at boot.
 export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
 export { staleSessionWaitEffect } from "./services/focus-sessions/stale-session-wait.js";
+export { hostSilentWaitEffect } from "./services/hosts/host-silence.js";
 export {
   closeProposalWaitEffect,
   coverMootWaits,

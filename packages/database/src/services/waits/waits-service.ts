@@ -36,15 +36,12 @@ import { createLogger } from "@synap-core/core";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import {
-  TRANSITION_SUBJECT_TYPES,
-  type TransitionCause,
-  type TransitionSubjectType,
-} from "@synap-core/types/lifecycle";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   UNTIL_DATE_PREFIX,
   WAIT_EVENT_SUBJECT_TYPE,
+  WAIT_SUBJECT_TYPES,
   WAIT_EVENT_TYPES,
   isWaitEffect,
   waitUntilNeedsZone,
@@ -54,6 +51,7 @@ import {
   type WaitEndState,
   type WaitRecord,
   type WaitState,
+  type WaitSubjectType,
   type WaitUntilInput,
 } from "@synap-core/types/waits";
 import type * as schema from "../../schema/index.js";
@@ -70,7 +68,7 @@ export type WaitsExecutor = Db | Tx;
 export interface CreateWaitInput {
   userId: string;
   workspaceId?: string | null;
-  subjectType: TransitionSubjectType;
+  subjectType: WaitSubjectType;
   subjectId: string;
   subjectPart?: string | null;
   until: WaitUntilInput;
@@ -101,10 +99,8 @@ export function createWaitProblem(input: CreateWaitInput): string | null {
   if (input.workspaceId != null && !isUuid(input.workspaceId)) {
     return "wait.workspaceId, when given, must be a uuid.";
   }
-  if (
-    !(TRANSITION_SUBJECT_TYPES as readonly string[]).includes(input.subjectType)
-  ) {
-    return `wait.subjectType must be one of ${TRANSITION_SUBJECT_TYPES.join(" | ")}.`;
+  if (!(WAIT_SUBJECT_TYPES as readonly string[]).includes(input.subjectType)) {
+    return `wait.subjectType must be one of ${WAIT_SUBJECT_TYPES.join(" | ")}.`;
   }
   if (!input.subjectId?.trim()) return "wait.subjectId is required.";
   if (input.subjectPart != null && !input.subjectPart.trim()) {

@@ -13,10 +13,23 @@
  *
  * Pure: no run-time import.
  */
-import type {
-  TransitionCause,
-  TransitionSubjectType,
+import {
+  TRANSITION_SUBJECT_TYPES,
+  type TransitionCause,
+  type TransitionSubjectType,
 } from "../lifecycle/index.js";
+
+/**
+ * What a Wait may wait ON: every status subject, plus `host` (a computer or
+ * server the pod expects to hear from). A host has no status moves, so it is
+ * NOT a transition subject (no `host.transition.completed`, no lifecycle
+ * rows): only a Wait names it, for the silence Wait (`host_silent`).
+ */
+export const WAIT_SUBJECT_TYPES = [
+  ...TRANSITION_SUBJECT_TYPES,
+  "host",
+] as const;
+export type WaitSubjectType = (typeof WAIT_SUBJECT_TYPES)[number];
 
 /** Where a Wait stands. `waiting` is the only state a Wait leaves. */
 export const WAIT_STATES = [
@@ -67,6 +80,8 @@ export const WAIT_EFFECT_KINDS = [
   "meet_outcome",
   "close_proposal",
   "stale_session",
+  // A host that stopped reporting: owes the pod's `host.silent.completed` fact.
+  "host_silent",
   "notify",
 ] as const;
 export type WaitEffectKind = (typeof WAIT_EFFECT_KINDS)[number];
@@ -128,7 +143,7 @@ export interface WaitRecord {
   /** The owner: the person the Wait acts for (its facts are read under them). */
   userId: string;
   workspaceId: string | null;
-  subjectType: TransitionSubjectType;
+  subjectType: WaitSubjectType;
   subjectId: string;
   /** A part of the subject: a question's key, a stage; null = the subject itself. */
   subjectPart: string | null;

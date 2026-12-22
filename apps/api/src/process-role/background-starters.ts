@@ -945,6 +945,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // switches it on: off logs only, shadow records what it would do.
         registerWaitEffect("close_proposal", api.closeProposalWaitEffect);
         registerWaitEffect("stale_session", api.staleSessionWaitEffect);
+        // A host that stopped reporting (host connector): its silence Wait,
+        // re-armed by every `host.health`, owes the pod's one
+        // `host.silent.completed` when its date passes.
+        registerWaitEffect("host_silent", api.hostSilentWaitEffect);
         registerWaitCoveragePass((now) => api.coverMootWaits(now));
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired

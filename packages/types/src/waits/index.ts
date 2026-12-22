@@ -11,6 +11,7 @@ export {
   WAIT_EVENT_SUBJECT_TYPE,
   WAIT_EVENT_TYPES,
   WAIT_STATES,
+  WAIT_SUBJECT_TYPES,
   isWaitEffect,
   isWaitEnded,
   type WaitEffect,
@@ -18,6 +19,7 @@ export {
   type WaitEndState,
   type WaitRecord,
   type WaitState,
+  type WaitSubjectType,
 } from "./model.js";
 export {
   WAIT_LOOK_BACK,
