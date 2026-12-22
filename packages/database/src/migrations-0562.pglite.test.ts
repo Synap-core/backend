@@ -14,6 +14,9 @@ import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { webhookSubscriptions } from "./schema/webhook_subscriptions.js";
+import { workspaces } from "./schema/workspaces.js";
+import { apiKeys } from "./schema/api-keys.js";
+import { ddlFor } from "./services/lifecycle/__tests__/lifecycle-pglite.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -43,10 +46,8 @@ const PRE_0362 = `
     "workspace_id" uuid REFERENCES workspaces(id) ON DELETE CASCADE,
     "api_key_id" uuid REFERENCES "api_keys"("id") ON DELETE CASCADE
   );`;
-const REFERENCED = `
-  CREATE TABLE workspaces (id uuid PRIMARY KEY);
-  CREATE TABLE api_keys (id uuid PRIMARY KEY);
-`;
+/** The tables its foreign keys point at, derived from the schema. */
+const REFERENCED = ddlFor(workspaces) + ddlFor(apiKeys);
 const REF = "vault://00000000-0000-4000-8000-0000000000b1";
 
 const insert = (
