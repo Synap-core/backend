@@ -1,13 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 // The worker module reads the database at call time only; the pure helpers
 // under test never touch it.
-vi.mock("@synap/database", () => ({
-  db: {},
-  proposals: {},
-  messages: {},
-  eq: () => undefined,
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, { db: {} })
+);
 
 import {
   proposalReviewedLine,

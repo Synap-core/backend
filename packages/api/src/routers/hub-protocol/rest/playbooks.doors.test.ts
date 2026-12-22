@@ -342,9 +342,13 @@ describe("POST /playbooks/:id/run — handToAgentId reaches the governed run (RE
     expect(h.gateCalls).toEqual([]);
   });
 
-  it("REST control: no handToAgentId resolves no hand-off and stores none", async () => {
+  it("REST control: no handToAgentId names no agent and stores none", async () => {
     await post(appAs(AGENT), `/playbooks/${PB}/run`, {});
-    expect(h.handOffs).toEqual([]);
+    // The one read is the safe-run check asking who the playbook's own runner
+    // picks: no agent is named to it.
+    expect(h.handOffs).toEqual([
+      { userId: USER, agentUserId: AGENT, handToAgentId: undefined },
+    ]);
     expect(h.gateCalls[0]!.data).not.toHaveProperty("handToAgentId");
   });
 

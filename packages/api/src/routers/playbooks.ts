@@ -3840,15 +3840,19 @@ export const playbooksRouter = router({
       // before the check: a safe run is not held whole, so the agent's "asks
       // before every change" (rung 5) still proposes it; `runPlaybook` asks
       // again and holds it if it is no longer safe. `draft` keeps the hold.
+      // A named agent is a hand-off, never safe: not resolved a second time
+      // (`assertRunChoice` above already did).
       const safeRun =
-        heldWhole && !input.draft && !input.trial
+        heldWhole &&
+        !input.draft &&
+        !input.trial &&
+        !input.handToAgentId?.trim()
           ? await (async () => {
               try {
                 const choice = await resolveRunChoice({
                   userId: ctx.userId,
                   workspaceId: runWorkspaceId,
                   agentUserId: input.agentUserId,
-                  handToAgentId: input.handToAgentId,
                   runOn: input.runOn,
                   playbook,
                 });
