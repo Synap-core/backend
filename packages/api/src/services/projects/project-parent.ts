@@ -38,8 +38,8 @@ import {
   dropDependencyEdge,
   projectTreeTooDeep,
   PROJECT_DEPTH_ERROR,
+  replaceDependencyEdges,
   validateDependencyEdge,
-  writeDependencyLink,
   type DependencyEdgeInput,
   type LinkAttribution,
 } from "../links/dependency-links.js";
@@ -185,8 +185,9 @@ export async function assertNameFreeUnderParent(p: {
 
 /**
  * Set (or with `null` clear) a project's parent, the project's own write being
- * ALREADY authorized. Checked first, so a refusal leaves the old parent in
- * place. THROWS on refusal.
+ * ALREADY authorized. The new parent takes the old one's place in one
+ * transaction, checked first: a refusal or a failed write leaves the project
+ * where it was. THROWS on either.
  */
 export async function applyProjectParent(p: {
   projectId: string;
@@ -198,23 +199,26 @@ export async function applyProjectParent(p: {
   if (parentProjectId) {
     await checkProjectParent({ parentProjectId, projectId, userId });
   }
-  for (const old of await storedParentIds(projectId)) {
-    if (old === parentProjectId) continue;
-    await dropDependencyEdge({
-      edge: parentEdge(projectId, old),
-      userId,
-      reason: "No longer the project's parent",
-      ...(attribution ? { attribution } : {}),
-    });
+  const reason = "No longer the project's parent";
+  const drop = (await storedParentIds(projectId))
+    .filter((id) => id !== parentProjectId)
+    .map((id) => parentEdge(projectId, id));
+  if (!parentProjectId) {
+    for (const edge of drop) {
+      await dropDependencyEdge({ edge, userId, reason, attribution });
+    }
+    return;
   }
-  if (!parentProjectId) return;
-  const written = await writeDependencyLink({
+  await replaceDependencyEdges({
+    drop,
     edge: parentEdge(projectId, parentProjectId),
+    // No space, as the door stamps this pair (`validateDependencyEdge`).
+    workspaceId: null,
     userId,
     metadata: { [LINK_PRIMARY_KEY]: true },
-    ...(attribution ? { attribution } : {}),
+    reason,
+    attribution,
   });
-  if (!written.ok) refuse(written);
 }
 
 /**

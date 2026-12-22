@@ -123,8 +123,11 @@ import {
   commitLinkWrite,
   deleteLinks,
   insertLinks,
+  mergeLinkWrites,
   releaseLinks,
   type LinkActor,
+  type LinkTransaction,
+  type LinkWrite,
 } from "./links-service.js";
 import {
   bindBlockedByWait,
@@ -168,28 +171,7 @@ export async function insertDependencyEdge(input: {
   // THE door: the row and its `link.create.completed` commit together, and
   // a `blocked_by` row's Wait with them (R3b: it releases itself when its
   // blocker delivers).
-  const written = await commitLinkWrite(async (tx) => {
-    const write = await insertLinks(
-      tx,
-      [
-        {
-          workspaceId: input.workspaceId,
-          fromType: edge.fromType as never,
-          fromId: edge.fromId,
-          toType: edge.toType as never,
-          toId: edge.toId,
-          linkType: edge.linkType,
-          metadata: input.metadata ?? {},
-          createdBy: input.createdBy,
-        },
-      ],
-      { ...input.attribution, userId: input.createdBy }
-    );
-    for (const row of write.rows) {
-      await bindBlockedByWait(tx, row, input.createdBy);
-    }
-    return write;
-  });
+  const written = await commitLinkWrite((tx) => insertEdgeIn(tx, input));
   const linkId = written.rows[0]?.id;
   if (!linkId) {
     await restampPrimaryMark(edge, input.metadata);
@@ -204,6 +186,34 @@ export async function insertDependencyEdge(input: {
     );
   }
   return { inserted: written.rows.length, ...(linkId ? { linkId } : {}) };
+}
+
+/** The insert of {@link insertDependencyEdge}, in the caller's transaction. */
+async function insertEdgeIn(
+  tx: LinkTransaction,
+  input: Parameters<typeof insertDependencyEdge>[0]
+): Promise<LinkWrite> {
+  const { edge } = input;
+  const write = await insertLinks(
+    tx,
+    [
+      {
+        workspaceId: input.workspaceId,
+        fromType: edge.fromType as never,
+        fromId: edge.fromId,
+        toType: edge.toType as never,
+        toId: edge.toId,
+        linkType: edge.linkType,
+        metadata: input.metadata ?? {},
+        createdBy: input.createdBy,
+      },
+    ],
+    { ...input.attribution, userId: input.createdBy }
+  );
+  for (const row of write.rows) {
+    await bindBlockedByWait(tx, row, input.createdBy);
+  }
+  return write;
 }
 
 /** The edges whose `metadata.primary` names a goal's primary parent or pillar. */
@@ -393,27 +403,67 @@ export async function dropDependencyEdge(input: {
   reason: string;
   attribution?: LinkAttribution;
 }): Promise<{ removed: number }> {
-  const actor = { ...input.attribution, userId: input.userId };
-  const written = await commitLinkWrite(async (tx) => {
-    const write = RELEASED_LINK_TYPES.has(input.edge.linkType)
-      ? await releaseLinks(
-          tx,
-          { edge: input.edge },
-          { actor, reason: input.reason.trim() || DROPPED_WITHOUT_REASON }
-        )
-      : await deleteLinks(
-          tx,
-          { edge: input.edge },
-          { actor, reason: "expresses_change" }
-        );
-    // The dependent let it go first: its own release Wait (R3b) stops.
-    await endBlockedByWaits(
-      tx,
-      write.rows.map((r) => r.id)
-    );
-    return write;
-  });
+  const written = await commitLinkWrite((tx) => dropEdgeIn(tx, input));
   return { removed: written.rows.length };
+}
+
+/** The drop of {@link dropDependencyEdge}, in the caller's transaction. */
+async function dropEdgeIn(
+  tx: LinkTransaction,
+  input: Parameters<typeof dropDependencyEdge>[0]
+): Promise<LinkWrite> {
+  const actor = { ...input.attribution, userId: input.userId };
+  const write = RELEASED_LINK_TYPES.has(input.edge.linkType)
+    ? await releaseLinks(
+        tx,
+        { edge: input.edge },
+        { actor, reason: input.reason.trim() || DROPPED_WITHOUT_REASON }
+      )
+    : await deleteLinks(
+        tx,
+        { edge: input.edge },
+        { actor, reason: "expresses_change" }
+      );
+  // The dependent let it go first: its own release Wait (R3b) stops.
+  await endBlockedByWaits(
+    tx,
+    write.rows.map((r) => r.id)
+  );
+  return write;
+}
+
+/**
+ * Put `edge` in the place of `drop`, in ONE transaction: either the old edges
+ * are gone and the new one stands, or nothing changed. The caller has ALREADY
+ * validated `edge` ({@link validateDependencyEdge}); no authorization here.
+ */
+export async function replaceDependencyEdges(input: {
+  drop: readonly DependencyEdgeInput[];
+  edge: DependencyEdgeInput;
+  workspaceId: string | null;
+  userId: string;
+  metadata?: Record<string, unknown>;
+  /** Why the old edges stopped holding. */
+  reason: string;
+  attribution?: LinkAttribution;
+}): Promise<void> {
+  const { userId, attribution, reason } = input;
+  await commitLinkWrite(async (tx) => {
+    const writes: LinkWrite[] = [];
+    for (const edge of input.drop) {
+      writes.push(await dropEdgeIn(tx, { edge, userId, reason, attribution }));
+    }
+    writes.push(
+      await insertEdgeIn(tx, {
+        edge: input.edge,
+        workspaceId: input.workspaceId,
+        createdBy: userId,
+        metadata: input.metadata,
+        attribution,
+      })
+    );
+    return mergeLinkWrites(...writes);
+  });
 }
 
 /**

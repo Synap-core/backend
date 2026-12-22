@@ -87,6 +87,7 @@ import { SQL, is } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
+import { grantOfScope, runWithGrant } from "@synap/database";
 import { projectsRouter } from "../../routers/projects.js";
 import { registerProjectsRoutes } from "../../routers/hub-protocol/rest/projects.js";
 import type {
@@ -108,6 +109,7 @@ import {
   writeDependencyLink,
 } from "../links/dependency-links.js";
 import { getLinksFor } from "../links/links-service.js";
+import { readEdgeViews } from "../links/edge-view-read.js";
 import { PARENT_PROJECT_NOT_FOUND_ERROR } from "./project-parent.js";
 
 /** Owns the space W and every project below unless said otherwise. */
@@ -374,6 +376,36 @@ describe("setting a parent, through every door", () => {
   });
 });
 
+describe("a write that fails midway", () => {
+  it("leaves the project under the parent it had, with no event owed", async () => {
+    const [a, b, child] = [
+      await project("A"),
+      await project("B"),
+      await project("Child"),
+    ];
+    await place(child, a);
+    h.owed.length = 0;
+    // The database itself refuses the new edge, after every check passed.
+    await client.exec(`
+      create function refuse_edge() returns trigger language plpgsql as
+        $$ begin raise exception 'edge write failed'; end $$;
+      create trigger refuse_edge before insert on links
+        for each row when (new.to_id = '${b}') execute function refuse_edge();`);
+    try {
+      await expect(place(child, b)).rejects.toThrow();
+      expect(await parentsOf(child)).toEqual([a]);
+      expect((await caller().get({ id: child })).parent!.id).toBe(a);
+    } finally {
+      await client.exec(
+        `drop trigger refuse_edge on links; drop function refuse_edge();`
+      );
+    }
+    // The same move works once the database takes it.
+    await place(child, b);
+    expect(await parentsOf(child)).toEqual([b]);
+  });
+});
+
 describe("what is refused", () => {
   it("itself, and a loop at any distance; the old place stays", async () => {
     const [a, b, c] = [
@@ -550,6 +582,47 @@ describe("a project the caller cannot see", () => {
     // No access either way.
     await expect(caller(V).get({ id: hidden })).rejects.toThrow("not found");
     await expect(caller(V).get({ id: hiddenKid })).rejects.toThrow("not found");
+  });
+});
+
+describe("a key limited to one sub-project", () => {
+  it("never reads its parent's or its siblings' name or id", async () => {
+    const [parent, only, sibling, kid] = [
+      await project("Secret parent"),
+      await project("Only this one"),
+      await project("Secret sibling"),
+      await project("Secret kid"),
+    ];
+    await place(only, parent);
+    await place(sibling, parent);
+    await place(kid, only);
+
+    const reads = async () =>
+      JSON.stringify([
+        await caller().get({ id: only }),
+        await caller().list(),
+        await rest("GET", `/projects/${only}`),
+        await rest("GET", "/projects"),
+        await getLinksFor(U, "project", only),
+        await getLinksFor(U, "project", parent),
+        await readEdgeViews({ userId: U, end: { kind: "project", id: only } }),
+        await readEdgeViews({
+          userId: U,
+          end: { kind: "project", id: only },
+          history: true,
+        }),
+      ]);
+    // The person's own key reads all of it: the reads are not blind.
+    const whole = await reads();
+    for (const id of [parent, sibling, kid]) expect(whole).toContain(id);
+
+    const limited = await runWithGrant(
+      grantOfScope({ permissions: ["*"], projectIds: [only] }),
+      reads
+    );
+    expect(limited).toContain("Only this one");
+    for (const id of [parent, sibling, kid]) expect(limited).not.toContain(id);
+    expect(limited).not.toContain("Secret");
   });
 });
 
