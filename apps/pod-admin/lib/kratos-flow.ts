@@ -442,7 +442,7 @@ export function unconfirmedSessionCopy(
   return {
     title: "Your pod didn't answer just now",
     body: "The pod is busy or restarting, so the console couldn't check your sign-in. Nothing was signed out. Try again in a few seconds.",
-    actionLabel: "Retry",
+    actionLabel: "Try again",
     action: "retry",
   };
 }

@@ -6,7 +6,7 @@
  * into one first row, a door to the whole story. The rail is drawn only once
  * the read answered and the story has one (`story.rail`): flat by default
  * (founder, 18 Nov 2026), so a read in flight draws the card alone, and a
- * failed read is one quiet line with Retry under Now.
+ * failed read is one quiet line with Try again under Now.
  */
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -245,14 +245,14 @@ describe("flat by default: the rail only once the read found one", () => {
     }
   });
 
-  it("a failed read: flat, one quiet line with Retry under Now, never a rail", () => {
+  it("a failed read: flat, one quiet line with Try again under Now, never a rail", () => {
     const html = render(null, { status: "error", retry: () => {} });
     flatCard(html);
     const now = html.slice(html.indexOf("data-story-flat"));
     const line = now.slice(now.indexOf('data-story-unreadable="all"'));
     expect(now).toContain('data-story-unreadable="all"');
     expect(text(line)).toContain(REQUEST_EN["story.failed"]);
-    expect(line).toMatch(/<button[^>]*>[\s\S]*Retry<\/button>/);
+    expect(line).toMatch(/<button[^>]*>[\s\S]*Try again<\/button>/);
     // Under the decision, before the bar; said once.
     expect(html.indexOf("data-decided")).toBeLessThan(
       html.indexOf('data-story-unreadable="all"')

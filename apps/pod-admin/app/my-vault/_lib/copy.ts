@@ -17,7 +17,7 @@ import {
 export const en = {
   list: "Secrets",
   loading: "Loading this secret…",
-  retry: "Retry",
+  retry: "Try again",
   "status.compromised": "Marked compromised",
   "status.shared": "Agents can use it",
   "status.private": "Only you",

@@ -777,7 +777,7 @@ export function ConsentForm({
                   className="font-medium"
                   onPress={() => setStep({ kind: "idle" })}
                 >
-                  Retry
+                  Try again
                 </Button>
               </div>
             )}

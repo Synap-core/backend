@@ -109,7 +109,7 @@ const html = (
 
 /** The Allow button's opening tag. */
 const allow = (out: string) => {
-  const at = out.search(/>(Allow|Retry)</);
+  const at = out.search(/>(Allow|Try again)</);
   return out.slice(out.lastIndexOf("<button", at), at);
 };
 
@@ -216,10 +216,10 @@ describe("the short consent", () => {
     expect(allow(none)).toContain("disabled");
   });
 
-  it("Allow failed: the alert, and Allow becomes Retry", () => {
+  it("Allow failed: the alert, and Allow becomes Try again", () => {
     const out = html(ASK, { step: { kind: "error", message: "502" } });
     expect(out).toContain('role="alert"');
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
   });
 });
 

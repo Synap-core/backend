@@ -978,7 +978,9 @@ describe("the /proposal page — the next waiting proposal", () => {
   it("a failed read of what is next says so", () => {
     state.status = "approved";
     state.queue = reads.fail("INTERNAL_SERVER_ERROR");
-    expect(text(page())).toMatch(/What waits next couldn’t be read\. Retry/);
+    expect(text(page())).toMatch(
+      /What waits next couldn’t be read\. Try again/
+    );
   });
 
   it("the dock (Review beside it) never draws it", () => {
@@ -1168,7 +1170,7 @@ describe("the /proposal page — the story waits on where it came from", () => {
     const html = page();
     expect(html).toContain('data-story-unreadable="all"');
     expect(text(html)).toContain(REQUEST_EN["story.failed"]);
-    expect(text(html)).toContain(REQUEST_EN["story.retry"]);
+    expect(text(html)).toContain("Try again");
     expect(count(html, /data-review-decision/)).toBe(1);
   });
 });

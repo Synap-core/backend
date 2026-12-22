@@ -60,7 +60,7 @@ export const en = {
   "cells.waits.space": "Only an owner or admin of {space} can approve it.",
   "cells.waits.pod": "Only a pod admin can approve a cell every space draws.",
   "cells.waits.unknown": "Couldn’t read your role in this space.",
-  "cells.waits.retry": "Retry",
+  "cells.waits.retry": "Try again",
   "cells.done.saved":
     "Draft v{n} saved. Nothing changes for anyone until it is approved.",
   "cells.done.sent": "v{n} sent for review.",

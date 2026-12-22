@@ -27,7 +27,7 @@ export const en = {
     "Its author’s public pages are switched off. Try again later.",
   "page.failed.title": "The copy couldn’t be opened",
   "page.failed.body": "Check your connection and try again.",
-  "page.retry": "Retry",
+  "page.retry": "Try again",
 } as const;
 
 export const fr: Catalog<typeof en> = {

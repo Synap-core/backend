@@ -23,7 +23,7 @@ export const en = {
   "accounts.unreadable": "Your accounts couldn’t be read.",
   "accounts.noBroker":
     "Accounts can’t be connected on this pod yet: a pod admin has to set it up.",
-  "accounts.retry": "Retry",
+  "accounts.retry": "Try again",
   "accounts.sourcesDoor": "Your sources",
   "secrets.title": "Secrets",
   "secrets.hint":

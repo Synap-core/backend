@@ -10,7 +10,7 @@
  *   - the copy is drawn by the console's markdown renderer (title, day,
  *     text); a web page body is not drawn, and says so;
  *   - a 404 is the one missing state, the same page whatever its body says;
- *     a 500 is a failure with Retry, which reads again and then draws
+ *     a 500 is a failure with Try again, which reads again and then draws
  *     the copy (never a calm "missing");
  *   - no internal id reaches the page, even one a door sent out of contract;
  *   - the page draws ONCE, in the language the server read from the request
@@ -216,12 +216,12 @@ describe("misses and failures", () => {
     answers = [{ status: 404, body: { error: "Not found" } }];
     await mountPage();
     expect(text()).toContain("This link doesn’t open a copy");
-    expect(text()).not.toContain("Retry");
+    expect(text()).not.toContain("Try again");
     // The page's answer, not an alarm: only a failure is announced.
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("500: a failure with Retry, which reads again and draws the copy", async () => {
+  it("500: a failure with Try again, which reads again and draws the copy", async () => {
     answers = [
       { status: 500, body: { error: "Internal error" } },
       { status: 200, body: COPY },
@@ -233,7 +233,7 @@ describe("misses and failures", () => {
     );
     expect(text()).not.toContain("doesn’t open a copy");
     const retry = Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent === "Retry"
+      (b) => b.textContent === "Try again"
     )!;
     await act(async () => {
       retry.click();

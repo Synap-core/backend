@@ -16,8 +16,8 @@
  *     button; a copy published before the policy closed stays live, cannot
  *     be updated, can be stopped;
  *   - no share right: one line, and the pod is not asked;
- *   - a failed read is a failure with Retry, never a calm state, and
- *     Retry re-reads the read that failed (the document's, or the
+ *   - a failed read is a failure with Try again, never a calm state, and
+ *     Try again re-reads the read that failed (the document's, or the
  *     copy's status);
  *   - a Stop confirm and a failure line do not survive the popover closing;
  *     a re-read that fails after an act is a failure line;
@@ -437,19 +437,19 @@ describe("what the section says when it cannot act", () => {
     expect(section()).toBe("checking");
   });
 
-  it("a failed read: a failure with Retry, which asks again", async () => {
+  it("a failed read: a failure with Try again, which asks again", async () => {
     h.status.error = new Error("boom");
     await mount();
     expect(section()).toBe("unread");
-    await press("Retry");
+    await press("Try again");
     expect(h.refetches).toBe(1);
   });
 
-  it("a failed DOCUMENT read: Retry reads the document again (the read that failed)", async () => {
+  it("a failed DOCUMENT read: Try again reads the document again (the read that failed)", async () => {
     h.doc = { data: undefined, error: new Error("boom"), isLoading: false };
     await mount();
     expect(section()).toBe("unread");
-    await press("Retry");
+    await press("Try again");
     expect(h.docRefetches).toBe(1);
     // The copy's status was never asked: nothing of it to read again.
     expect(h.refetches).toBe(0);

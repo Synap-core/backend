@@ -14,7 +14,7 @@ export const en = {
   "panel.copyLink": "Copy link",
   "panel.linkCopied": "Link copied: this page with it beside.",
   "panel.copyFailed": "Couldn’t copy the link.",
-  "panel.retry": "Retry",
+  "panel.retry": "Try again",
   "panel.time": "Time",
   // The window controls over a cell that is its object's page (the room):
   // the panel's own, and the full screen's (`page-window.ts`).

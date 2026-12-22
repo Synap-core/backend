@@ -77,7 +77,7 @@ export const en = {
   "use.blocked.failed":
     "Couldn’t read its look, so what it replaces can’t be said.",
   "use.blocked.reading": "Reading its look…",
-  "use.retry": "Retry",
+  "use.retry": "Try again",
   "use.showAll": "Show all {n}",
   "use.none.kinds":
     "{part, select, card {This cell already draws the card of every kind.} other {This cell already draws the detail page of every kind.}}",

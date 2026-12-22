@@ -168,7 +168,7 @@ function consent(
 
 /** The Allow button's markup. */
 function allow(out: string): string {
-  const at = out.search(/>(Allow|Confirm|Retry)</);
+  const at = out.search(/>(Allow|Confirm|Try again)</);
   expect(at).toBeGreaterThan(-1);
   const open = out.lastIndexOf("<button", at);
   return out.slice(open, out.indexOf(">", open) + 1);
@@ -278,7 +278,7 @@ describe("asks for something you can't give", () => {
 });
 
 describe("Allow failed", () => {
-  it("a danger alert above the buttons, the choices kept, Allow becomes Retry", () => {
+  it("a danger alert above the buttons, the choices kept, Allow becomes Try again", () => {
     const out = consent(STUDIO, undefined, {
       kind: "error",
       message: "Pod did not answer",
@@ -286,7 +286,7 @@ describe("Allow failed", () => {
     expect(out).toContain('role="alert"');
     expect(out).toContain("Couldn’t connect Content Studio");
     expect(out).toContain("Nothing was given. Your choices are kept.");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).toContain('data-line="in"');
   });
 });
@@ -310,7 +310,7 @@ describe("loading and read failed", () => {
     expect(out).toContain('role="alert"');
     expect(out).toContain("Couldn’t read what this app asks for");
     expect(out).toContain("Nothing was given.");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).toContain("Decline and go back");
   });
 });

@@ -71,7 +71,7 @@ export const en = {
   "requests.declineFailed": "Couldn’t decline it. Try again.",
   "requests.readFailed":
     "Couldn’t check for new devices asking to confirm it’s you.",
-  "requests.retry": "Retry",
+  "requests.retry": "Try again",
   "requests.dismiss": "Dismiss",
 } as const;
 

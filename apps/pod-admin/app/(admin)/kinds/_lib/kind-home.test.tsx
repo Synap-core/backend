@@ -4,7 +4,7 @@
  * a kind at work shows where they stand from the DECLARED stages (finish line,
  * ended apart, empty ones named not drawn), what is being worked and what came
  * in lately; a role shows its own stages and who moved. A failed read says so
- * with Retry, never "none".
+ * with Try again, never "none".
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -185,7 +185,7 @@ describe("a kind at work", () => {
     );
   });
 
-  it("a failed count says so with Retry, never zero", () => {
+  it("a failed count says so with Try again, never zero", () => {
     const out = draw(
       ctx({}, { board: query({ isError: true }) as never, stages: null })
     );
@@ -193,13 +193,13 @@ describe("a kind at work", () => {
     expect(out).not.toContain("None yet");
   });
 
-  it("a stage whose count could not be read is said with Retry", () => {
+  it("a stage whose count could not be read is said with Try again", () => {
     const stages = stageRows(OPTIONS, COLUMNS).map((s, i) =>
       i === 0 ? { ...s, count: null } : s
     );
     const out = draw(ctx({}, { stages }));
     expect(out).toContain("Couldn’t count 1 stage.");
-    expect(out).toMatch(/<button[^>]*>(?:(?!<\/button>)[\s\S])*Retry/);
+    expect(out).toMatch(/<button[^>]*>(?:(?!<\/button>)[\s\S])*Try again/);
   });
 
   it("a kind with no declared stages says so, a fact and not a failure", () => {

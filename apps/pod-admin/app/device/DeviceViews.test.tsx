@@ -433,13 +433,13 @@ describe("terminal answers", () => {
     expect(t).toContain("Enter another code");
   });
 
-  it("a FAILED read is an error with Retry — never calm empty copy", () => {
+  it("a FAILED read is an error with Try again — never calm empty copy", () => {
     const html = renderToStaticMarkup(
       <FailedView message="The pod did not answer." onRetry={noop} />
     );
     expect(html).toContain('role="alert"');
     expect(text(html)).toContain("The pod did not answer.");
-    expect(text(html)).toContain("Retry");
+    expect(text(html)).toContain("Try again");
   });
 
   it("locked explains the wait", () => {

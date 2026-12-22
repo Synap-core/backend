@@ -223,7 +223,7 @@ export const en = {
   "move.failed.title": "Couldn’t move it",
   "move.none": "Its person has no other computer to move it to.",
   "move.failed": "Couldn’t read the computers it can move to.",
-  "move.retry": "Retry",
+  "move.retry": "Try again",
   "move.taken":
     "{holder} already runs on {computer}: one agent per program on a computer, whatever its duties. To move this one there, first move {holder} to another computer, or remove it, from its page. Disconnecting or pausing an agent doesn’t free its place.",
   "move.openHolder": "Open {holder}",

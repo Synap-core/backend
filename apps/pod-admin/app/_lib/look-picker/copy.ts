@@ -23,7 +23,7 @@ export const en = {
   "look.pick.live": "preview on your data, nothing is saved",
   "look.pick.loading": "Loading the looks…",
   "look.pick.failed": "The looks couldn’t be loaded.",
-  "look.pick.retry": "Retry",
+  "look.pick.retry": "Try again",
   "look.pick.hint": "Pick a look to see this document in it.",
   "look.pick.back": "← All looks",
   "look.pick.cancel": "Cancel",

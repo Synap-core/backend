@@ -24,7 +24,6 @@ export const en = {
   "story.you": "you",
   "story.fullTimeline": "See the whole story",
   "story.failed": "What led here and what comes next could not be read.",
-  "story.retry": "Retry",
   "story.nothingAfter": "Nothing else waits on this.",
   "story.statusMove": "{now} → {next}",
   "story.subject": "What you decide",
@@ -166,7 +165,7 @@ export const en = {
   "setup.signInAgain": "Sign in again to type a new key, then try once more.",
   "setup.signIn": "Sign in again",
   "setup.unreadable": "What it needs could not be read.",
-  "setup.retry": "Retry",
+  "setup.retry": "Try again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -179,7 +178,6 @@ export const fr: Catalog<typeof en> = {
   "story.you": "vous",
   "story.fullTimeline": "Voir toute l’histoire",
   "story.failed": "Ce qui a mené ici et ce qui suit n’ont pas pu être lus.",
-  "story.retry": "Réessayer",
   "story.nothingAfter": "Rien d’autre n’attend ceci.",
   "story.statusMove": "{now} → {next}",
   "story.subject": "Ce que vous décidez",

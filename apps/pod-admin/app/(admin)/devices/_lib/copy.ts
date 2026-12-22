@@ -117,7 +117,7 @@ export const en = {
   "add.details": "Details",
   "add.failed": "Couldn’t add it on {computer}",
   "add.notAdded": "Not added",
-  "add.retry": "Retry",
+  "add.retry": "Try again",
   "filter.all": "All",
   "filter.active": "Working",
   "filter.expiring": "Expiring",
@@ -203,7 +203,7 @@ export const en = {
     "{computer} still runs the old Synap after the update was sent. Run this on it:",
   "update.said": "What it said: {error}",
   "update.now": "Update now",
-  "update.retry": "Retry",
+  "update.retry": "Try again",
   "autoUpdate.title": "Updates",
   "autoUpdate.switch": "Update Synap on {computer} automatically",
   "autoUpdate.on":

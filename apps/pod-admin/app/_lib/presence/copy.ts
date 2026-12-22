@@ -29,7 +29,7 @@ export const en = {
   confirm: "Confirm with your passkey",
   notNow: "Not now",
   stopHere: "Stop here",
-  tryAgain: "Retry",
+  tryAgain: "Try again",
   checking: "Getting a confirmation from your pod…",
   waiting: "Waiting for your passkey…",
   "again.invalid":
@@ -39,7 +39,7 @@ export const en = {
   cancelled:
     "Nothing was confirmed: the prompt was closed, or this device has no passkey for this pod.",
   readFailed:
-    "Couldn’t get a confirmation from your pod. Check your connection, then press Retry.",
+    "Couldn’t get a confirmation from your pod. Check your connection, then press Try again.",
   ceremonyFailed:
     "The passkey prompt ended with an error. Try again, or use another passkey.",
   copyDetails: "Copy details",
@@ -77,7 +77,7 @@ export const en = {
   "relay.any": "Or approve it in Relay on your phone, with Face ID.",
   addPasskey: "Add a passkey",
   comeBack:
-    "Add your passkey in the tab that opened, then come back here and press Retry.",
+    "Add your passkey in the tab that opened, then come back here and press Try again.",
   declined: "Not approved: you didn’t confirm it’s you.",
   "declined.act": "Nothing changed: you didn’t confirm it’s you.",
   "doing.passkeyAdd": "Add a passkey to your account",

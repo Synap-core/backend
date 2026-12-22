@@ -1,6 +1,6 @@
 /**
  * Pod health's Machine section, rendered (react-dom/server) in each state it
- * answers: loading, a failed read (error + Retry, never an empty healthy
+ * answers: loading, a failed read (error + Try again, never an empty healthy
  * section), an unreadable answer, all good, and alerts. At rest it shows the
  * mark and the sentence only; the readings, the actions that help the
  * current alerts and the thresholds sit behind "Readings and what frees room"
@@ -60,17 +60,17 @@ describe("Machine section states", () => {
   });
 
   // Catches: a 500 rendered as a calm page with no readings.
-  it("a failed read is an error with Retry, never All good", () => {
+  it("a failed read is an error with Try again, never All good", () => {
     const out = render({ kind: "failed", onRetry: () => {} });
     expect(out).toContain("Couldn’t read this pod’s health.");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).not.toContain("All good");
   });
 
-  it("an answer it cannot read says so, with Retry", () => {
+  it("an answer it cannot read says so, with Try again", () => {
     const out = render({ kind: "unreadable", onRetry: () => {} });
     expect(out).toContain("The pod sent an answer this page can’t read.");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
   });
 
   it("at rest: the mark and the sentence, the rest behind one disclosure", () => {

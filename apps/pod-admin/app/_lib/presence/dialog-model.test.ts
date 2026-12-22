@@ -29,11 +29,11 @@ describe("presenceDialogView", () => {
     expect(view.notice).toBeNull();
     setAmbientCatalogLocale("en");
     expect(presenceT()("readFailed")).toBe(
-      "Couldn’t get a confirmation from your pod. Check your connection, then press Retry."
+      "Couldn’t get a confirmation from your pod. Check your connection, then press Try again."
     );
   });
 
-  it("no passkey on this pod: Add a passkey is the primary action, Retry beside it", () => {
+  it("no passkey on this pod: Add a passkey is the primary action, Try again beside it", () => {
     const view = presenceDialogView({
       phase: ready({ passkey: false }),
       passkeySupported: true,
@@ -43,7 +43,7 @@ describe("presenceDialogView", () => {
     expect(view.secondary).toBe("tryAgain");
   });
 
-  it("after Add a passkey opened its tab: come back and press Retry, which leads", () => {
+  it("after Add a passkey opened its tab: come back and press Try again, which leads", () => {
     const view = presenceDialogView({
       phase: ready({ passkey: false }),
       passkeySupported: true,
@@ -53,10 +53,12 @@ describe("presenceDialogView", () => {
     expect(view.primary).toBe("tryAgain");
     expect(view.secondary).toBe("addPasskey");
     setAmbientCatalogLocale("en");
-    expect(presenceT()("comeBack")).toMatch(/come back here and press Retry/);
+    expect(presenceT()("comeBack")).toMatch(
+      /come back here and press Try again/
+    );
   });
 
-  it("a browser that cannot use a passkey: no primary action and no Retry", () => {
+  it("a browser that cannot use a passkey: no primary action and no Try again", () => {
     const view = presenceDialogView({
       phase: ready(),
       passkeySupported: false,

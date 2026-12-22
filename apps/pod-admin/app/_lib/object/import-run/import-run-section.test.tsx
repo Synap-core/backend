@@ -181,7 +181,7 @@ describe("ImportRunSection — states", () => {
     h.error = new Error("boom");
     const html = draw();
     expect(html).toContain("This import’s items couldn’t be read.");
-    expect(html).toContain("Retry");
+    expect(html).toContain("Try again");
     expect(html).not.toContain("Nothing brought in yet");
   });
 

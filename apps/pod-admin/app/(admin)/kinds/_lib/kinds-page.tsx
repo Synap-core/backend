@@ -309,9 +309,11 @@ export function KindsPage() {
           )}
         </section>
         {counts.isError && (
-          <p className="px-1 text-[12px] text-foreground/65">
-            Record counts couldn’t be read; they show as “—”.
-          </p>
+          <ResourceRowError
+            compact
+            message={t("grid.countsFailed")}
+            onRetry={() => void counts.refetch()}
+          />
         )}
       </div>
 
