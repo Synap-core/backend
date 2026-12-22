@@ -27,6 +27,7 @@
  * it no longer finds. History only: an episode notifies nobody.
  */
 import {
+  actingTrustWhere,
   and,
   claimStatusSignals,
   db,
@@ -195,7 +196,8 @@ export interface SignalCandidate {
 /** Stuck, late and nearly-due things of every declared lifecycle. */
 async function lifecycleCandidates(now: Date): Promise<SignalCandidate[]> {
   const res = (await db.execute(declaredLifecycleProfilesStatement())) as
-    Array<{ profile_id: string }> | { rows: Array<{ profile_id: string }> };
+    | Array<{ profile_id: string }>
+    | { rows: Array<{ profile_id: string }> };
   const declaredIds = (Array.isArray(res) ? res : res.rows).map(
     (r) => r.profile_id
   );
@@ -806,6 +808,9 @@ export async function culpritFacts(
         .where(
           and(
             ev.where,
+            // An ASSERTED merge (a shared-secret source) is not a merge the
+            // pod acts on: it cannot name a culprit (PR #2288's allow-list).
+            actingTrustWhere(ev.c.data),
             drizzleSql`(${ev.c.userId}, lower(${ev.c.data}->>'repo'), ${ev.c.data}->>'number') in (${drizzleSql.join(
               wanted.map(
                 (w) =>
