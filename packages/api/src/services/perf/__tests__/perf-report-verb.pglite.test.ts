@@ -104,7 +104,7 @@ beforeAll(async () => {
   h.admins.add(OWNER);
   const counters = (calls: number, ms: number) => async () => ({
     statsResetMs: 1,
-    counters: { "77": [calls, ms] as [number, number] },
+    counters: { "77|10|16384|1": [calls, ms, 0] as [number, number, number] },
   });
   await takeStatementSnapshot(db as unknown as PerfDb, T1, counters(1, 10));
   await takeStatementSnapshot(db as unknown as PerfDb, T2, counters(5, 90));

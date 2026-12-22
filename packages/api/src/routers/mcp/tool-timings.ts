@@ -6,12 +6,16 @@
  * backend's stdout over SSH; the pod's agents could not. Each process counts
  * in memory (`PerfToolCounter`) and flushes once a minute in ONE additive
  * upsert, so a call never writes to the database and several processes serving
- * MCP add up in the same bucket. Only the tool's name is kept: no arguments,
- * no key. A process that dies between flushes loses up to a minute (SIGTERM
- * flushes first, apps/api index.ts).
+ * MCP add up in the same bucket. Only the tool's name is kept, and only a
+ * name the tool registry knows (an alias is kept under its tool): the name
+ * comes from the caller, and any string would otherwise become a row. Anything
+ * else is counted under `(unknown)`. No arguments, no key. A process that
+ * dies between flushes loses up to a minute (SIGTERM flushes first, apps/api
+ * index.ts).
  */
 
 import { createLogger } from "@synap-core/core";
+import { toolDefinition } from "./define-tool.js";
 import {
   db,
   flushPerfTools,
@@ -22,6 +26,14 @@ import {
 const logger = createLogger({ module: "mcp-tool-timings" });
 
 export const TOOL_TIMINGS_FLUSH_INTERVAL_MS = 60_000;
+
+/** Where a call to a name the registry does not know is counted. */
+export const UNKNOWN_TOOL = "(unknown)";
+
+/** The registry's name for `name` (an alias → its tool), else `(unknown)`. */
+export function knownToolName(name: string): string {
+  return toolDefinition(name)?.name ?? UNKNOWN_TOOL;
+}
 
 export interface ToolTimings {
   record: (tool: string, ms: number, failed: boolean) => void;
@@ -44,7 +56,9 @@ export function createToolTimings(
   let flushing: Promise<number> | undefined;
 
   const flushNow = async (): Promise<number> => {
-    if (flushing) return flushing;
+    // A flush in flight wrote only what it drained: wait for it, then write
+    // what was recorded since (SIGTERM must not drop the last calls).
+    while (flushing) await flushing;
     const rows = counter.drain();
     if (rows.length === 0) return 0;
     flushing = (async () => {
@@ -68,7 +82,7 @@ export function createToolTimings(
 
   return {
     record: (tool, ms, failed) => {
-      counter.record(tool, ms, failed);
+      counter.record(knownToolName(tool), ms, failed);
       if (timer) return;
       timer = setInterval(() => {
         void flushNow();

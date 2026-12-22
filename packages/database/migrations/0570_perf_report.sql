@@ -8,15 +8,16 @@
 -- in 12 of 13 runs. These tables hold the same measurement, taken by the pod.
 --
 -- perf_statement_baseline: ONE row, the raw cumulative counters of every
---   queryid at the last snapshot (jsonb `{queryid: [calls, exec_ms]}`, up to
---   pg_stat_statements.max entries), so the next snapshot diffs against it
---   after a restart too. Replaced every snapshot.
--- perf_intervals: one row per snapshot interval: its span, the total time
---   and calls of EVERY statement in it, or `unavailable` with the reason when
---   pg_stat_statements could not be read (never zeros).
--- perf_interval_statements: the interval's top statements by time (200), as
---   deltas. queryid is int8 in Postgres; kept as text because a JS number
---   cannot hold it.
+--   pg_stat_statements entry of the pod's database at the last snapshot
+--   (jsonb `{"queryid|userid|dbid|toplevel": [calls, exec_ms, plan_ms]}`, up
+--   to pg_stat_statements.max entries), so the next snapshot diffs each entry
+--   against it, after a restart too. Replaced every snapshot.
+-- perf_intervals: one row per snapshot interval: its span, the execution
+--   and planning time and calls of EVERY statement in it, or `unavailable`
+--   with the reason when pg_stat_statements could not be read (never zeros).
+-- perf_interval_statements: the interval's top statements by time (200),
+--   per queryid, as deltas summed over its entries. queryid is int8 in
+--   Postgres; kept as text because a JS number cannot hold it.
 -- perf_tool_buckets: MCP tool calls per 10 minutes and tool, summed in each
 --   API process and upserted additively (`calls + excluded.calls`), so
 --   processes add up.
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS "perf_intervals" (
   "status"           text             NOT NULL CHECK ("status" IN ('measured', 'unavailable')),
   "reason"           text,
   "total_exec_ms"    double precision,
+  "total_plan_ms"    double precision,
   "total_calls"      bigint,
   "statements"       integer,
   "reset_statements" integer
@@ -52,6 +54,7 @@ CREATE TABLE IF NOT EXISTS "perf_interval_statements" (
   "queryid"     text             NOT NULL,
   "calls"       bigint           NOT NULL,
   "exec_ms"     double precision NOT NULL,
+  "plan_ms"     double precision NOT NULL DEFAULT 0,
   CONSTRAINT "perf_interval_statements_pk" PRIMARY KEY ("interval_id", "queryid")
 );
 

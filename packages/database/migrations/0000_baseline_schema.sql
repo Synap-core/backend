@@ -7610,6 +7610,7 @@ CREATE TABLE IF NOT EXISTS "perf_intervals" (
   "status"           text             NOT NULL CHECK ("status" IN ('measured', 'unavailable')),
   "reason"           text,
   "total_exec_ms"    double precision,
+  "total_plan_ms"    double precision,
   "total_calls"      bigint,
   "statements"       integer,
   "reset_statements" integer
@@ -7623,6 +7624,7 @@ CREATE TABLE IF NOT EXISTS "perf_interval_statements" (
   "queryid"     text             NOT NULL,
   "calls"       bigint           NOT NULL,
   "exec_ms"     double precision NOT NULL,
+  "plan_ms"     double precision NOT NULL DEFAULT 0,
   CONSTRAINT "perf_interval_statements_pk" PRIMARY KEY ("interval_id", "queryid")
 );
 

@@ -11,13 +11,15 @@
  * inside the pod and keeps them 30 days:
  *
  *   - STATEMENTS: every 10 minutes `takeStatementSnapshot` reads the
- *     cumulative counters per queryid, diffs them against the previous
- *     reading (kept in `perf_statement_baseline`, so a restart loses
- *     nothing), and stores the interval's total time and calls over EVERY
- *     statement plus the top 200 statements by time. A counter that went
- *     down restarted (a reset, or the statement was evicted and came back):
- *     it counts from zero, never as a negative delta. When pg_stat_statements
- *     cannot be read, the interval is stored `unavailable` with the reason.
+ *     cumulative counters of each pg_stat_statements entry of the pod's
+ *     database, diffs each against the previous reading (kept in
+ *     `perf_statement_baseline`, so a restart loses nothing), sums them per
+ *     queryid, and stores the interval's execution and planning time and
+ *     calls over EVERY statement plus the top 200 statements by time. A
+ *     counter that went down restarted (a reset, or the entry was evicted
+ *     and came back): it counts from zero, never as a negative delta. When
+ *     pg_stat_statements cannot be read, the interval is stored
+ *     `unavailable` with the reason.
  *   - TOOLS: each API process sums MCP tool calls in memory per 10-minute
  *     bucket and tool (`PerfToolCounter`) and flushes them in one additive
  *     upsert, so several processes add up.
@@ -26,7 +28,18 @@
  * (`perf.report`, pod admins only).
  */
 
-import { and, desc, eq, gt, gte, inArray, lt, lte, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  lt,
+  lte,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { DAY_MS, MINUTE_MS } from "@synap-core/types/time";
 import type { UsageDb } from "./api-usage.js";
 import {
@@ -62,7 +75,30 @@ function errorText(err: unknown): string {
 
 // ── Statements: read, diff, store ────────────────────────────────────────────
 
-/** Cumulative counters as pg_stat_statements has them now. */
+/**
+ * The pod's own database only. One Postgres serves the pod, Kratos and Hydra:
+ * on the live pod (22 Dec 2026) pg_stat_statements held entries of four
+ * databases (synap 18,840, kratos 176, hydra 133, postgres 11). The report is
+ * about what the pod can act on, and another database's text is not its own.
+ */
+const CURRENT_DB = sql`dbid = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+
+/** The key of one pg_stat_statements entry: queryid first (`queryidOfEntry`). */
+export function perfEntryKey(
+  queryid: string,
+  userid: string,
+  dbid: string,
+  toplevel: boolean
+): string {
+  return `${queryid}|${userid}|${dbid}|${toplevel ? 1 : 0}`;
+}
+
+function queryidOfEntry(key: string): string {
+  const bar = key.indexOf("|");
+  return bar < 0 ? key : key.slice(0, bar);
+}
+
+/** Cumulative counters as pg_stat_statements has them now, per entry. */
 export interface StatementReading {
   /** `pg_stat_statements_info.stats_reset` in ms; a change restarts every counter. */
   statsResetMs: number | null;
@@ -73,27 +109,33 @@ export interface StatementDelta {
   queryid: string;
   calls: number;
   execMs: number;
+  planMs: number;
 }
 
 export interface StatementDiff {
   /** Over EVERY statement that ran, not only the kept top. */
   totalExecMs: number;
+  totalPlanMs: number;
   totalCalls: number;
   statements: number;
-  /** Statements seen before whose counters restarted. */
+  /** Entries seen before whose counters restarted. */
   resetStatements: number;
-  /** The largest by time, at most `keep`. */
+  /** The largest by time (execution + planning), at most `keep`. */
   top: StatementDelta[];
 }
 
 /**
- * PURE: what ran between two readings. A statement absent from `prev` ran
- * entirely in the interval; one whose calls or time went DOWN restarted
- * (`pg_stat_statements_reset`, or evicted at `pg_stat_statements.max` and
- * added again) and counts from zero; a changed `stats_reset` restarts all.
- * Postgres 15 has no per-statement `stats_since`, so a statement evicted and
- * re-added that already passed its old counters is undercounted: the only
- * miss left, and a small one at max 20000 entries.
+ * PURE: what ran between two readings, diffed per pg_stat_statements ENTRY
+ * (queryid, user, database, nesting) and only then summed per queryid. A
+ * queryid has several entries (99 on the live pod, 22 Dec 2026), and entries
+ * are evicted one by one (885 deallocations since 7 Dec): summed first, one
+ * evicted entry would make the queryid's total go down and its whole lifetime
+ * read as one interval. So: an entry gone since `prev` adds nothing; a new
+ * entry ran entirely in the interval; an entry whose calls or time went DOWN
+ * restarted (`pg_stat_statements_reset`, or evicted and added again) and
+ * counts from zero; a changed `stats_reset` restarts all. Postgres 15 has no
+ * per-entry `stats_since`, so an entry evicted and re-added that already
+ * passed its old counters is undercounted: the miss left.
  */
 export function diffStatementCounters(
   prev: StatementReading,
@@ -101,32 +143,56 @@ export function diffStatementCounters(
   keep: number = PERF_TOP_KEPT
 ): StatementDiff {
   const allRestarted = prev.statsResetMs !== cur.statsResetMs;
-  let totalExecMs = 0;
-  let totalCalls = 0;
   let resetStatements = 0;
-  const ran: StatementDelta[] = [];
-  for (const [queryid, [calls, execMs]] of Object.entries(cur.counters)) {
-    const before = Object.hasOwn(prev.counters, queryid)
-      ? prev.counters[queryid]
+  const byQuery = new Map<string, StatementDelta>();
+  for (const [entry, [calls, execMs, planMs]] of Object.entries(cur.counters)) {
+    const before = Object.hasOwn(prev.counters, entry)
+      ? prev.counters[entry]
       : undefined;
     const restarted =
       before !== undefined &&
-      (allRestarted || calls < before[0] || execMs < before[1]);
+      (allRestarted ||
+        calls < before[0] ||
+        execMs < before[1] ||
+        planMs < (before[2] ?? 0));
     if (restarted) resetStatements += 1;
-    const from = before === undefined || restarted ? [0, 0] : before;
-    const delta = {
-      queryid,
-      calls: calls - from[0]!,
-      execMs: execMs - from[1]!,
-    };
-    if (delta.calls === 0 && delta.execMs === 0) continue;
-    totalCalls += delta.calls;
-    totalExecMs += delta.execMs;
-    ran.push(delta);
+    const from = before === undefined || restarted ? [0, 0, 0] : before;
+    const dCalls = calls - from[0]!;
+    const dExec = execMs - from[1]!;
+    const dPlan = planMs - (from[2] ?? 0);
+    if (dCalls === 0 && dExec === 0 && dPlan === 0) continue;
+    const queryid = queryidOfEntry(entry);
+    const sum = byQuery.get(queryid);
+    if (sum) {
+      sum.calls += dCalls;
+      sum.execMs += dExec;
+      sum.planMs += dPlan;
+    } else {
+      byQuery.set(queryid, {
+        queryid,
+        calls: dCalls,
+        execMs: dExec,
+        planMs: dPlan,
+      });
+    }
   }
-  ran.sort((a, b) => b.execMs - a.execMs || a.queryid.localeCompare(b.queryid));
+  const ran = [...byQuery.values()];
+  let totalExecMs = 0;
+  let totalPlanMs = 0;
+  let totalCalls = 0;
+  for (const d of ran) {
+    totalExecMs += d.execMs;
+    totalPlanMs += d.planMs;
+    totalCalls += d.calls;
+  }
+  ran.sort(
+    (a, b) =>
+      b.execMs + b.planMs - (a.execMs + a.planMs) ||
+      a.queryid.localeCompare(b.queryid)
+  );
   return {
     totalExecMs,
+    totalPlanMs,
     totalCalls,
     statements: ran.length,
     resetStatements,
@@ -135,24 +201,39 @@ export function diffStatementCounters(
 }
 
 /**
- * Read every statement's cumulative counters, summed per queryid over
- * users, databases and nesting (the unit the 22 Dec measurement diffed).
- * `(false)`: no query text, which lives in a file of megabytes. Throws when
- * the extension is missing or not preloaded; the snapshot records that.
+ * The counters read: every entry of the pod's database. `(false)`: no query
+ * text, which lives in a file of megabytes. `total_plan_time` is counted
+ * since `pg_stat_statements.track_planning=on` (14 Dec 2026: an unbounded
+ * events read planned in 134-530 ms and no total showed it); off, it is 0.
+ */
+export function statementCountersSql(): SQL {
+  return sql`
+    SELECT queryid::text AS queryid, userid::text AS userid,
+           dbid::text AS dbid, toplevel,
+           calls::float8 AS calls,
+           total_exec_time::float8 AS exec_ms,
+           total_plan_time::float8 AS plan_ms
+      FROM pg_stat_statements(false)
+     WHERE queryid IS NOT NULL AND ${CURRENT_DB}
+  `;
+}
+
+/**
+ * Read every entry's cumulative counters. Throws when the extension is
+ * missing or not preloaded; the snapshot records that.
  */
 export async function readStatementCounters(
   executor: PerfDb
 ): Promise<StatementReading> {
-  const rows = rowsOf<{ queryid: string; calls: number; exec_ms: number }>(
-    await executor.execute(sql`
-      SELECT queryid::text AS queryid,
-             sum(calls)::float8 AS calls,
-             sum(total_exec_time)::float8 AS exec_ms
-        FROM pg_stat_statements(false)
-       WHERE queryid IS NOT NULL
-       GROUP BY queryid
-    `)
-  );
+  const rows = rowsOf<{
+    queryid: string;
+    userid: string;
+    dbid: string;
+    toplevel: boolean;
+    calls: number;
+    exec_ms: number;
+    plan_ms: number;
+  }>(await executor.execute(statementCountersSql()));
   const info = rowsOf<{ reset_ms: number | null }>(
     await executor.execute(sql`
       SELECT (extract(epoch FROM stats_reset) * 1000)::float8 AS reset_ms
@@ -160,8 +241,13 @@ export async function readStatementCounters(
     `)
   );
   const counters: PerfStatementCounters = {};
-  for (const r of rows)
-    counters[r.queryid] = [Number(r.calls), Number(r.exec_ms)];
+  for (const r of rows) {
+    counters[perfEntryKey(r.queryid, r.userid, r.dbid, r.toplevel)] = [
+      Number(r.calls),
+      Number(r.exec_ms),
+      Number(r.plan_ms),
+    ];
+  }
   const resetMs = info[0]?.reset_ms;
   return {
     statsResetMs: resetMs == null ? null : Number(resetMs),
@@ -179,26 +265,95 @@ export type StatementSnapshotOutcome =
       totalExecMs: number;
     }
   | { status: "unavailable"; reason: string }
-  /** Another run replaced the baseline at or after `now`: nothing to diff. */
+  /** The baseline is at or after `now` (a run that started later won): nothing to diff. */
   | { status: "skipped" };
 
+/** A failed counters read, carried out of the transaction it rolled back. */
+class StatementReadFailure extends Error {}
+
 /**
- * Take one snapshot: diff the counters against the baseline, store the
- * interval and its top statements, replace the baseline, in one transaction.
- * The baseline row is locked, so two overlapping runs never diff against the
- * same reading. A read that fails stores an `unavailable` interval with the
- * reason and leaves the baseline: the report then says why, never zeros.
+ * Take one snapshot in one transaction: lock the baseline row, THEN read the
+ * counters, so two overlapping runs each diff a reading against the one
+ * taken just before it, never an older reading against a newer baseline;
+ * store the interval and its top statements; replace the baseline. A read
+ * that fails stores an `unavailable` interval with the reason and leaves the
+ * baseline: the report then says why, never zeros.
  */
 export async function takeStatementSnapshot(
   executor: PerfDb,
   now: Date = new Date(),
   read: (executor: PerfDb) => Promise<StatementReading> = readStatementCounters
 ): Promise<StatementSnapshotOutcome> {
-  let cur: StatementReading;
   try {
-    cur = await read(executor);
+    return await executor.transaction(async (tx) => {
+      const [base] = await tx
+        .select()
+        .from(perfStatementBaseline)
+        .where(eq(perfStatementBaseline.id, 1))
+        .for("update");
+      if (base && base.takenAt.getTime() >= now.getTime()) {
+        return { status: "skipped" } as const;
+      }
+      let cur: StatementReading;
+      try {
+        cur = await read(tx as unknown as PerfDb);
+      } catch (err) {
+        throw new StatementReadFailure(errorText(err));
+      }
+      const statsReset =
+        cur.statsResetMs === null ? null : new Date(cur.statsResetMs);
+      if (!base) {
+        await tx
+          .insert(perfStatementBaseline)
+          .values({ id: 1, takenAt: now, statsReset, counters: cur.counters })
+          .onConflictDoNothing();
+        return { status: "baseline" } as const;
+      }
+      const diff = diffStatementCounters(
+        {
+          statsResetMs: base.statsReset ? base.statsReset.getTime() : null,
+          counters: base.counters,
+        },
+        cur
+      );
+      const [interval] = await tx
+        .insert(perfIntervals)
+        .values({
+          startedAt: base.takenAt,
+          endedAt: now,
+          status: "measured",
+          totalExecMs: diff.totalExecMs,
+          totalPlanMs: diff.totalPlanMs,
+          totalCalls: diff.totalCalls,
+          statements: diff.statements,
+          resetStatements: diff.resetStatements,
+        })
+        .returning({ id: perfIntervals.id });
+      if (diff.top.length > 0) {
+        await tx.insert(perfIntervalStatements).values(
+          diff.top.map((d) => ({
+            intervalId: interval!.id,
+            queryid: d.queryid,
+            calls: d.calls,
+            execMs: d.execMs,
+            planMs: d.planMs,
+          }))
+        );
+      }
+      await tx
+        .update(perfStatementBaseline)
+        .set({ takenAt: now, statsReset, counters: cur.counters })
+        .where(eq(perfStatementBaseline.id, 1));
+      return {
+        status: "measured",
+        intervalId: interval!.id,
+        statements: diff.statements,
+        totalExecMs: diff.totalExecMs,
+      } as const;
+    });
   } catch (err) {
-    const reason = errorText(err);
+    if (!(err instanceof StatementReadFailure)) throw err;
+    const reason = err.message;
     const [last] = await executor
       .select({ endedAt: perfIntervals.endedAt })
       .from(perfIntervals)
@@ -215,65 +370,6 @@ export async function takeStatementSnapshot(
     });
     return { status: "unavailable", reason };
   }
-
-  const statsReset =
-    cur.statsResetMs === null ? null : new Date(cur.statsResetMs);
-  return executor.transaction(async (tx) => {
-    const [base] = await tx
-      .select()
-      .from(perfStatementBaseline)
-      .where(eq(perfStatementBaseline.id, 1))
-      .for("update");
-    if (!base) {
-      await tx
-        .insert(perfStatementBaseline)
-        .values({ id: 1, takenAt: now, statsReset, counters: cur.counters })
-        .onConflictDoNothing();
-      return { status: "baseline" } as const;
-    }
-    if (base.takenAt.getTime() >= now.getTime()) {
-      return { status: "skipped" } as const;
-    }
-    const diff = diffStatementCounters(
-      {
-        statsResetMs: base.statsReset ? base.statsReset.getTime() : null,
-        counters: base.counters,
-      },
-      cur
-    );
-    const [interval] = await tx
-      .insert(perfIntervals)
-      .values({
-        startedAt: base.takenAt,
-        endedAt: now,
-        status: "measured",
-        totalExecMs: diff.totalExecMs,
-        totalCalls: diff.totalCalls,
-        statements: diff.statements,
-        resetStatements: diff.resetStatements,
-      })
-      .returning({ id: perfIntervals.id });
-    if (diff.top.length > 0) {
-      await tx.insert(perfIntervalStatements).values(
-        diff.top.map((d) => ({
-          intervalId: interval!.id,
-          queryid: d.queryid,
-          calls: d.calls,
-          execMs: d.execMs,
-        }))
-      );
-    }
-    await tx
-      .update(perfStatementBaseline)
-      .set({ takenAt: now, statsReset, counters: cur.counters })
-      .where(eq(perfStatementBaseline.id, 1));
-    return {
-      status: "measured",
-      intervalId: interval!.id,
-      statements: diff.statements,
-      totalExecMs: diff.totalExecMs,
-    } as const;
-  });
 }
 
 // ── Tools: count in memory, flush additively ─────────────────────────────────
@@ -421,13 +517,18 @@ export interface PerfStatementLine {
   queryid: string;
   calls: number;
   execMs: number;
+  planMs: number;
+  /** Execution + planning, the time the line is ranked by. */
+  timeMs: number;
+  /** `timeMs` per call. */
   meanMs: number | null;
-  /** Of every statement's time in the window. */
+  /** Of every statement's time (execution + planning) in the window. */
   share: number | null;
   previousCalls: number;
-  previousExecMs: number;
-  /** Normalized text read now; null when pg_stat_statements no longer holds it. */
+  previousTimeMs: number;
+  /** Normalized text read now, a plain query only; else null and `queryNote` says why. */
   query: string | null;
+  queryNote: string | null;
 }
 
 export interface PerfToolLine {
@@ -456,11 +557,25 @@ export interface PerfReport {
     reason: string | null;
     measuredIntervals: number;
     unavailableIntervals: number;
-    /** The span the measured intervals cover (each is ~10 minutes). */
-    covered: { from: string; to: string } | null;
+    /**
+     * The span the measured intervals cover. Each should be ~10 minutes;
+     * `longIntervals` counts those longer than twice that (the job stopped,
+     * and one interval swallowed the gap), `longestIntervalMs` the worst.
+     */
+    covered: {
+      from: string;
+      to: string;
+      longestIntervalMs: number;
+      longIntervals: number;
+    } | null;
     totalExecMs: number | null;
+    totalPlanMs: number | null;
     totalCalls: number | null;
-    previous: { totalExecMs: number | null; totalCalls: number | null };
+    previous: {
+      totalExecMs: number | null;
+      totalPlanMs: number | null;
+      totalCalls: number | null;
+    };
     /**
      * Each interval keeps its top 200 statements, so a statement's sum here
      * is a floor when it fell out of some intervals' top; the totals count
@@ -484,11 +599,17 @@ interface IntervalSummary {
   measured: number;
   unavailable: number;
   totalExecMs: number | null;
+  totalPlanMs: number | null;
   totalCalls: number | null;
   from: Date | null;
   to: Date | null;
+  longestIntervalMs: number;
+  longIntervals: number;
   reason: string | null;
 }
+
+/** A measured interval longer than this swallowed a gap (the job stopped). */
+export const PERF_LONG_INTERVAL_MS = 2 * PERF_INTERVAL_MS;
 
 const inWindow = (w: PerfWindow) =>
   and(gt(perfIntervals.endedAt, w.since), lte(perfIntervals.endedAt, w.until));
@@ -503,9 +624,14 @@ async function summarizeIntervals(
       status: i.status,
       n: sql<number>`count(*)::int`,
       execMs: sql<number | null>`sum(${i.totalExecMs})::float8`,
+      planMs: sql<number | null>`sum(${i.totalPlanMs})::float8`,
       calls: sql<number | null>`sum(${i.totalCalls})::float8`,
       from: sql<string | null>`min(${i.startedAt})`,
       to: sql<string | null>`max(${i.endedAt})`,
+      longestMs: sql<
+        number | null
+      >`max(extract(epoch FROM ${i.endedAt} - ${i.startedAt}) * 1000)::float8`,
+      long: sql<number>`count(*) FILTER (WHERE extract(epoch FROM ${i.endedAt} - ${i.startedAt}) * 1000 > ${PERF_LONG_INTERVAL_MS})::int`,
     })
     .from(i)
     .where(inWindow(w))
@@ -526,9 +652,12 @@ async function summarizeIntervals(
     measured: Number(measured?.n ?? 0),
     unavailable: Number(unavailable?.n ?? 0),
     totalExecMs: measured ? Number(measured.execMs ?? 0) : null,
+    totalPlanMs: measured ? Number(measured.planMs ?? 0) : null,
     totalCalls: measured ? Number(measured.calls ?? 0) : null,
     from: measured?.from ? new Date(measured.from) : null,
     to: measured?.to ? new Date(measured.to) : null,
+    longestIntervalMs: Number(measured?.longestMs ?? 0),
+    longIntervals: Number(measured?.long ?? 0),
     reason,
   };
 }
@@ -537,24 +666,28 @@ async function statementSums(
   executor: PerfDb,
   w: PerfWindow,
   only?: string[]
-): Promise<Array<{ queryid: string; calls: number; execMs: number }>> {
+): Promise<
+  Array<{ queryid: string; calls: number; execMs: number; planMs: number }>
+> {
   const s = perfIntervalStatements;
   const rows = await executor
     .select({
       queryid: s.queryid,
       calls: sql<number>`sum(${s.calls})::float8`,
       execMs: sql<number>`sum(${s.execMs})::float8`,
+      planMs: sql<number>`sum(${s.planMs})::float8`,
     })
     .from(s)
     .innerJoin(perfIntervals, eq(perfIntervals.id, s.intervalId))
     .where(only ? and(inWindow(w), inArray(s.queryid, only)) : inWindow(w))
     .groupBy(s.queryid)
-    .orderBy(sql`sum(${s.execMs}) DESC`, s.queryid)
+    .orderBy(sql`sum(${s.execMs} + ${s.planMs}) DESC`, s.queryid)
     .limit(only ? only.length : PERF_REPORT_TOP);
   return rows.map((r) => ({
     queryid: r.queryid,
     calls: Number(r.calls),
     execMs: Number(r.execMs),
+    planMs: Number(r.planMs),
   }));
 }
 
@@ -608,9 +741,58 @@ async function toolTotals(
 }
 
 /**
+ * Statements whose normalized text a report shows: plain queries, whose
+ * constants pg_stat_statements replaces with `$n`. Postgres 15 keeps a
+ * utility statement's text verbatim (`SET`, DDL, `ALTER ROLE … PASSWORD
+ * '…'`), literals included, so those are never shown.
+ */
+const PLAIN_QUERY =
+  /^(?:SELECT|INSERT|UPDATE|DELETE|WITH|MERGE|VALUES|TABLE)\b/i;
+
+export const UTILITY_STATEMENT_NOTE =
+  "utility statement: its text can carry literals (a password, a setting), so it is not shown";
+export const TEXT_GONE_NOTE =
+  "pg_stat_statements no longer holds this statement's text";
+
+/**
+ * PURE: the text a report may show for `raw` (null when none is held), and
+ * why not when it may not. Leading comments and parentheses are skipped to
+ * find the first keyword.
+ */
+export function shownQueryText(raw: string | null | undefined): {
+  query: string | null;
+  queryNote: string | null;
+} {
+  if (raw == null) return { query: null, queryNote: TEXT_GONE_NOTE };
+  const head = raw.replace(
+    /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/|\()*/,
+    ""
+  );
+  return PLAIN_QUERY.test(head)
+    ? { query: raw.slice(0, PERF_QUERY_TEXT_CHARS), queryNote: null }
+    : { query: null, queryNote: UTILITY_STATEMENT_NOTE };
+}
+
+/** The texts read: the pod's database only, one row per queryid, cut. */
+export function statementTextsSql(queryids: readonly string[]): SQL {
+  return sql`
+    SELECT DISTINCT ON (queryid) queryid::text AS queryid,
+           left(query, ${PERF_QUERY_TEXT_CHARS}) AS query
+      FROM pg_stat_statements(true)
+     WHERE ${CURRENT_DB}
+       AND queryid IN (${sql.join(
+         queryids.map((id) => sql`${id}::bigint`),
+         sql`, `
+       )})
+     ORDER BY queryid
+  `;
+}
+
+/**
  * The normalized text of each queryid, read now from pg_stat_statements
  * (texts are not stored: they are the pod's schema and its usage, and
- * pg_stat_statements already keeps them). One row per queryid, cut.
+ * pg_stat_statements already keeps them). The report shows only what
+ * `shownQueryText` allows.
  */
 export async function readStatementTexts(
   executor: PerfDb,
@@ -618,16 +800,7 @@ export async function readStatementTexts(
 ): Promise<Map<string, string>> {
   if (queryids.length === 0) return new Map();
   const rows = rowsOf<{ queryid: string; query: string }>(
-    await executor.execute(sql`
-      SELECT DISTINCT ON (queryid) queryid::text AS queryid,
-             left(query, ${PERF_QUERY_TEXT_CHARS}) AS query
-        FROM pg_stat_statements(true)
-       WHERE queryid IN (${sql.join(
-         queryids.map((id) => sql`${id}::bigint`),
-         sql`, `
-       )})
-       ORDER BY queryid
-    `)
+    await executor.execute(statementTextsSql(queryids))
   );
   return new Map(rows.map((r) => [r.queryid, r.query]));
 }
@@ -690,7 +863,10 @@ export async function readPerfReport(
 
   const prevStmt = new Map(prevTop.map((s) => [s.queryid, s]));
   const prevTool = new Map(prevTools.map((t) => [t.tool, t]));
-  const total = summary.totalExecMs;
+  const total =
+    summary.totalExecMs === null
+      ? null
+      : summary.totalExecMs + (summary.totalPlanMs ?? 0);
   const status =
     summary.measured > 0
       ? "measured"
@@ -711,24 +887,39 @@ export async function readPerfReport(
       unavailableIntervals: summary.unavailable,
       covered:
         summary.from && summary.to
-          ? { from: summary.from.toISOString(), to: summary.to.toISOString() }
+          ? {
+              from: summary.from.toISOString(),
+              to: summary.to.toISOString(),
+              longestIntervalMs: summary.longestIntervalMs,
+              longIntervals: summary.longIntervals,
+            }
           : null,
-      totalExecMs: total,
+      totalExecMs: summary.totalExecMs,
+      totalPlanMs: summary.totalPlanMs,
       totalCalls: summary.totalCalls,
       previous: {
         totalExecMs: prevSummary.totalExecMs,
+        totalPlanMs: prevSummary.totalPlanMs,
         totalCalls: prevSummary.totalCalls,
       },
-      top: top.map((s) => ({
-        queryid: s.queryid,
-        calls: s.calls,
-        execMs: s.execMs,
-        meanMs: s.calls > 0 ? s.execMs / s.calls : null,
-        share: total ? s.execMs / total : null,
-        previousCalls: prevStmt.get(s.queryid)?.calls ?? 0,
-        previousExecMs: prevStmt.get(s.queryid)?.execMs ?? 0,
-        query: texts.get(s.queryid) ?? null,
-      })),
+      top: top.map((s) => {
+        const timeMs = s.execMs + s.planMs;
+        const before = prevStmt.get(s.queryid);
+        return {
+          queryid: s.queryid,
+          calls: s.calls,
+          execMs: s.execMs,
+          planMs: s.planMs,
+          timeMs,
+          meanMs: s.calls > 0 ? timeMs / s.calls : null,
+          share: total ? timeMs / total : null,
+          previousCalls: before?.calls ?? 0,
+          previousTimeMs: before ? before.execMs + before.planMs : 0,
+          ...(queryTextUnavailable
+            ? { query: null, queryNote: null }
+            : shownQueryText(texts.get(s.queryid))),
+        };
+      }),
       queryTextUnavailable,
     },
     tools: {

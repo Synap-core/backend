@@ -25,8 +25,13 @@ import {
   primaryKey,
 } from "drizzle-orm/pg-core";
 
-/** queryid → [calls, total_exec_time ms], cumulative, as pg_stat_statements had them. */
-export type PerfStatementCounters = Record<string, [number, number]>;
+/**
+ * One pg_stat_statements entry (`queryid|userid|dbid|toplevel`, see
+ * `perfEntryKey`) → [calls, total_exec_time ms, total_plan_time ms],
+ * cumulative, as pg_stat_statements had them. Kept per entry, not per
+ * queryid: an entry evicted alone must not read as its queryid restarting.
+ */
+export type PerfStatementCounters = Record<string, [number, number, number]>;
 
 /** The raw counters at the last snapshot: ONE row (id 1), replaced each time. */
 export const perfStatementBaseline = pgTable("perf_statement_baseline", {
@@ -58,6 +63,8 @@ export const perfIntervals = pgTable(
     reason: text("reason"),
     /** Every statement's time in the interval, not only the kept top. */
     totalExecMs: doublePrecision("total_exec_ms"),
+    /** Every statement's planning time (`pg_stat_statements.track_planning`). */
+    totalPlanMs: doublePrecision("total_plan_ms"),
     totalCalls: bigint("total_calls", { mode: "number" }),
     /** Distinct statements that ran in the interval. */
     statements: integer("statements"),
@@ -80,6 +87,7 @@ export const perfIntervalStatements = pgTable(
     queryid: text("queryid").notNull(),
     calls: bigint("calls", { mode: "number" }).notNull(),
     execMs: doublePrecision("exec_ms").notNull(),
+    planMs: doublePrecision("plan_ms").notNull().default(0),
   },
   (table) => ({
     pk: primaryKey({
