@@ -374,6 +374,9 @@ describe("4. one renderer of the STANDING RULES text", () => {
   it("the standing read serves the placement's text, not its own", () => {
     const standing = readFileSync(join(HERE, "standing-for-agent.ts"), "utf8");
     expect(standing).toMatch(/placeTurnSkills\(\{/);
-    expect(standing).toMatch(/const text = tiers\.standingText;/);
+    // Every `text` written there: the field's type, and the placement's bytes.
+    expect(
+      [...standing.matchAll(/\btext\b\s*[:=]\s*([^,;\n]+)/g)].map((m) => m[1])
+    ).toEqual(["string", "tiers.standingText"]);
   });
 });
