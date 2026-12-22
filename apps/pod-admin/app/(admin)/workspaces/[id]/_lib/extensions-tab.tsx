@@ -265,8 +265,12 @@ function ExtensionRow({
             isSelected={isOn}
             isDisabled={isDisabled}
             onValueChange={onSwitch}
-            aria-label={ext.name}
-          />
+            // The name as the switch's own (hidden) label: HeroUI drops a bare
+            // `aria-label` from the input and points it at no element.
+            classNames={{ label: "sr-only" }}
+          >
+            {ext.name}
+          </Switch>
         }
       />
       {open && (
