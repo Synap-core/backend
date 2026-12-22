@@ -223,7 +223,7 @@ function ExtensionRow({
             label: isOn ? t("state.on") : t("state.off"),
           }}
         />
-        {ext.refusal === "" && (
+        {ext.refusal && (
           <p className="px-3 text-[12.5px] leading-relaxed text-foreground/65">
             {ext.refusal}
           </p>
