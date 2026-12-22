@@ -300,8 +300,7 @@ export async function findWorkspaceBySubtype(
     .where(
       and(
         eq(workspaceMembers.userId, userId),
-        drizzleSql`${workspaces.settings}->>'workspaceSubtype' = ${slug}`,
-        isNull(workspaces.archivedAt)
+        drizzleSql`${workspaces.settings}->>'workspaceSubtype' = ${slug}`
       )
     );
 
