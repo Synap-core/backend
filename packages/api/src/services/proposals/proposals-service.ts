@@ -507,6 +507,10 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // agent retire any open question of the person's on approval, with a
   // receipt it invented.
   "askLife",
+  // `keptByPerson`: a person reopened this request after the reconciler closed
+  // it (`proposals.reopen`), so no sweep ends it again. A revise that could
+  // plant it would exempt an agent's own request from every sweep.
+  "keptByPerson",
 ] as const;
 
 /**
@@ -673,6 +677,8 @@ const PROTECTED_FIELD_REASON: Record<
     "it names the computer the request came from, stamped from that computer's own key",
   askLife:
     "it is the question lives the door vetted when it filed the update (server-only); file the update again to change them",
+  keptByPerson:
+    "it records that a person reopened the request, not reviewable content",
   __editBase:
     "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };

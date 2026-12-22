@@ -5,7 +5,9 @@
  * founder's pod could leave only through a person's reject, which scores
  * against the agent. A failed proposal now ends like a pending one, with no
  * new status: withdrawn (its author took it back, or a newer filing replaced
- * it) or expired (its moment passed, its record landed). Both are final.
+ * it) or expired (its moment passed, its record landed). Withdrawn is final; expired is too, but for the one undo of a
+ * reconciler's close, whose row condition lives in the door
+ * (`proposal-transition.ended.pglite.test.ts`).
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -32,9 +34,11 @@ describe("a failed approval can end without a person deciding", () => {
     ).toBe(true);
   });
 
-  it("withdrawn and expired stay final", () => {
+  it("withdrawn stays final; expired may only go back to pending", () => {
     expect(PROPOSAL_TRANSITIONS[ProposalStatus.WITHDRAWN]).toEqual([]);
-    expect(PROPOSAL_TRANSITIONS[ProposalStatus.EXPIRED]).toEqual([]);
+    expect(PROPOSAL_TRANSITIONS[ProposalStatus.EXPIRED]).toEqual([
+      ProposalStatus.PENDING,
+    ]);
   });
 
   it("only the undecided statuses may end as withdrawn or expired", () => {
