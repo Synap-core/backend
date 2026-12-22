@@ -2269,6 +2269,7 @@ export class ImportOrchestrator {
     let entityCount = 0;
     let relationCount = 0;
     let duplicatesMerged = 0;
+    let aiLinksDropped = 0;
     let linkedToExisting = 0;
     let documentCount = 0;
     let degradedToNote = 0;
@@ -2379,6 +2380,7 @@ export class ImportOrchestrator {
       entityCount += deep.stats.entityCount;
       relationCount += deep.stats.relationCount;
       duplicatesMerged += deep.stats.duplicatesMerged;
+      aiLinksDropped += deep.stats.aiLinksDropped;
       linkedToExisting += deep.stats.linkedToExisting;
       documentCount += deep.stats.documentCount;
       degradedToNote += deep.stats.degradedToNote;
@@ -2557,6 +2559,7 @@ export class ImportOrchestrator {
       entityCount,
       relationCount,
       duplicatesMerged,
+      aiLinksDropped,
       linkedToExisting,
       documentCount,
       degradedToNote,

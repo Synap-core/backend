@@ -135,14 +135,8 @@ describe("a record drawn out of a note meets the contract", () => {
       targetRef: string;
       type: string;
     }>;
-    // The person's link to the dropped copy now points at the source note.
-    expect(rels).toContainEqual(
-      expect.objectContaining({
-        sourceRef: "e0",
-        targetRef: "src0",
-        type: "mentions",
-      })
-    );
+    // The model's link to the dropped copy is not filed.
+    expect(rels.map((r) => r.type)).toEqual(["derived_from"]);
     expect(rels.some((r) => r.sourceRef === r.targetRef)).toBe(false);
   });
 

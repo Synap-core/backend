@@ -181,7 +181,7 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
       ops.some(
         (o) =>
           o.op === "create_relation" &&
-          o.type === "references" &&
+          o.type === "derived_from" &&
           o.sourceRef === keysRef &&
           o.targetRef === "src0"
       )
