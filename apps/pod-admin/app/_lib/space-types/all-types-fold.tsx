@@ -39,7 +39,7 @@ export function AllTypesFold({
       >
         {t("fold.all", { n: total })}
       </Button>
-      {open && <div id={id}>{children}</div>}
+      {false && <div id={id}>{children}</div>}
     </div>
   );
 }
