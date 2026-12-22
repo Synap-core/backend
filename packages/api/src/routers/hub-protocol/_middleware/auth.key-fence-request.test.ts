@@ -146,7 +146,8 @@ describe("the key-path fence names what is missing and files the request", () =>
   it("a door one permission opens: 403 naming it, with the request it filed", async () => {
     const r = await get("/agent-users", LIMITED);
     expect(r.status).toBe(403);
-    expect(r.body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    // A permission to ask for has its own code, never the dead end's.
+    expect(r.body.code).toBe("GRANT_PERMISSION_MISSING");
     expect(r.body.missing).toEqual(["agent.read"]);
     expect(String(r.body.error)).toContain("'agent.read'");
     expect(String(r.body.error)).toContain("Filed a request: req-1");

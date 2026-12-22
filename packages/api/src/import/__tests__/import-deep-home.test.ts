@@ -491,12 +491,8 @@ describe("a note longer than the structure door reads", () => {
       (o) => o.op === "create_entity" && o.ref === "src0"
     );
     expect(note?.op === "create_entity" && note.content).toBe(body);
-    // Each part's own link survived the merge.
-    expect(
-      result.operations.filter(
-        (o) => o.op === "create_relation" && o.type === "relates_to"
-      )
-    ).toHaveLength(2);
+    // Each part's own link stayed apart in the merge (counted, not filed).
+    expect(result.stats.aiLinksDropped).toBe(2);
     expect(result.stats.notStructured).toEqual([]);
   });
 });

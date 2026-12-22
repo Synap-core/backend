@@ -32,8 +32,13 @@ export interface IntakeTypeDef {
   readonly key: string;
   /** The canonical shape the record is written as (`shape/form`). */
   readonly shape:
-    "event/record" | "person/contact" | "channel/thread" | "channel/message";
-  /** Profile slugs the records land as. */
+    | "event/record"
+    | "person/contact"
+    | "channel/thread"
+    | "channel/message"
+    /** A fact about something outside the pod, written to the event log. */
+    | "observation/fact";
+  /** Profile slugs the records land as; none for an `observation/fact`. */
   readonly landsAs: readonly string[];
   /** The default view type that shows this type (a `VIEW_DEFINITIONS` key). */
   readonly look: "calendar" | "list" | "table";
@@ -83,6 +88,13 @@ export const INTAKE_TYPES = [
     landsAs: ["person", "company"],
     look: "list",
     arrival: ["push"],
+  },
+  {
+    key: "code-activity",
+    shape: "observation/fact",
+    landsAs: [],
+    look: "list",
+    arrival: ["pull", "push"],
   },
 ] as const satisfies readonly IntakeTypeDef[];
 

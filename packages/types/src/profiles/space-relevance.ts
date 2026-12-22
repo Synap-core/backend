@@ -8,7 +8,8 @@
  *          playbook homed in or shared with it.
  *   used   not its own, but it holds records of it, or one of its views is
  *          scoped to it.
- *   other  neither. Still listed, readable and writable there: every pod-wide
+ *   other  neither, or brought by an extension switched off here, which wins
+ *          over both. Still listed, readable and writable there: every pod-wide
  *          kind is usable in every space, and this rule never decides access.
  *
  * A POD-WIDE playbook makes no kind own: it runs in every space, so it says
@@ -52,6 +53,11 @@ export interface SpaceKindFacts {
   recordKinds: ReadonlySet<string>;
   /** Ids of the kinds its views are scoped to. */
   viewKindIds: ReadonlySet<string>;
+  /**
+   * Slugs hidden by an extension that is switched off here (`off.hidden.kinds`
+   * of the space's packs). Its home, records and views still name them.
+   */
+  hiddenKinds: ReadonlySet<string>;
   /** The kinds (slugs) every fact above could be read for. */
   toldKinds: "all" | ReadonlySet<string>;
 }
@@ -61,6 +67,8 @@ export function kindRelevanceIn(
   facts: SpaceKindFacts
 ): KindRelevance | null {
   const id = kind.id ?? "";
+  // Before "own": such a kind is homed here and holds records here.
+  if (facts.hiddenKinds.has(kind.slug)) return "other";
   if (
     kind.workspaceId === facts.workspaceId ||
     facts.grantedKindIds.has(id) ||

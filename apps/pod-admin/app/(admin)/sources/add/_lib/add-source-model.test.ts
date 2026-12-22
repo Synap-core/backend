@@ -12,11 +12,20 @@ import {
   onlySpace,
   packageRefOf,
   readFlow,
+  httpUrlOf,
+  keyParamOf,
   scratchAnswers,
+  scratchCall,
+  scratchProblems,
   serviceEntries,
+  sourceNameOf,
   sourcesOfIntake,
   stepPosition,
+  testOutcomeOf,
+  vaultKeyCall,
+  vaultView,
   webhookFormReady,
+  API_KEY_FIELD,
   type OfferInput,
   type ServiceRowInput,
 } from "./add-source-model";
@@ -41,6 +50,7 @@ describe("step 1: what do you want to bring in", () => {
     message: "Messages",
     booking: "Bookings",
     transcript: "Transcripts",
+    "code-activity": "Code activity",
   };
   it("one row per intake type, in the closed list's order", () => {
     expect(intentRows("", NAMES)).toEqual([
@@ -50,6 +60,7 @@ describe("step 1: what do you want to bring in", () => {
       "message",
       "booking",
       "transcript",
+      "code-activity",
     ]);
   });
   it("searches the words on screen, case-insensitive", () => {
@@ -191,7 +202,7 @@ describe("the door of each offer", () => {
     });
   });
 
-  it("an installed vault offer opens the vault step (S5's placeholder)", () => {
+  it("an installed vault offer opens the vault step", () => {
     expect(
       offerDoor(
         offer({ key: "stripe", state: "installed", connect: "vault" }),
@@ -386,5 +397,233 @@ describe("the landing and the webhook form", () => {
     expect(onlySpace([{ id: "a" }])).toBe("a");
     expect(onlySpace([{ id: "a" }, { id: "b" }])).toBeNull();
     expect(onlySpace([])).toBeNull();
+  });
+});
+
+describe("step 3: a package that connects with a key", () => {
+  const KEY = "re_live_PLAIN-KEY-0001";
+  const read = (offers: OfferInput[], unavailable: any[] = []) => ({
+    isLoading: false,
+    isError: false,
+    data: { offers, unavailable },
+  });
+  const resend = offer({
+    key: "resend",
+    name: "Resend",
+    state: "installed",
+    connect: "vault",
+    capabilityId: "cap-1",
+  });
+
+  it("the vault step needs its intake: without one it is step 1", () => {
+    expect(readFlow(q("step=vault&service=resend"), admin).step).toBe("intent");
+    expect(
+      readFlow(q("intent=mail&step=vault&service=resend"), member)
+    ).toEqual({ step: "vault", intent: "mail", service: "resend" });
+  });
+
+  it("asks for a key only for an installed package that connects with one", () => {
+    expect(vaultView(read([resend]), "resend")).toEqual({
+      state: "ready",
+      offer: { capabilityId: "cap-1", name: "Resend" },
+    });
+    expect(
+      vaultView(read([{ ...resend, state: "connected" }]), "resend")
+    ).toEqual({ state: "connected" });
+    expect(
+      vaultView(read([{ ...resend, connect: "broker" }]), "resend").state
+    ).toBe("gone");
+    expect(
+      vaultView(read([{ ...resend, capabilityId: undefined }]), "resend").state
+    ).toBe("gone");
+    expect(vaultView(read([]), "resend").state).toBe("gone");
+  });
+
+  it("a failed read is failed, never gone", () => {
+    expect(vaultView({ isLoading: false, isError: true }, "resend").state).toBe(
+      "failed"
+    );
+    expect(vaultView(read([], ["installed"]), "resend").state).toBe("failed");
+    expect(vaultView({ isLoading: true, isError: false }, "resend").state).toBe(
+      "loading"
+    );
+  });
+
+  it("names the key with the package's own declared param and its steps", () => {
+    const cards = [
+      { id: "other", installParams: [{ name: "token", secret: true }] },
+      {
+        id: "cap-1",
+        installParams: [
+          { name: "region", label: "Region" },
+          {
+            name: "api_key",
+            label: "Resend API key",
+            secret: true,
+            obtain: {
+              url: "https://resend.com/api-keys",
+              steps: ["Open API keys", "  ", "Create a key"],
+            },
+          },
+        ],
+      },
+    ];
+    expect(keyParamOf(cards, "cap-1")).toEqual({
+      label: "Resend API key",
+      description: null,
+      obtain: {
+        url: "https://resend.com/api-keys",
+        steps: ["Open API keys", "Create a key"],
+      },
+    });
+    // No label: the param's name, humanized; an http page is not offered.
+    expect(
+      keyParamOf(
+        [
+          {
+            id: "cap-1",
+            installParams: [
+              {
+                name: "api_key",
+                secret: true,
+                obtain: { url: "http://x.test", steps: [] },
+              },
+            ],
+          },
+        ],
+        "cap-1"
+      )
+    ).toEqual({ label: "API key", description: null, obtain: null });
+    expect(keyParamOf(cards, "cap-404")).toBeNull();
+  });
+
+  it("sends credentials.add the package and the key, and nothing derived from it", () => {
+    const call = vaultKeyCall(
+      { capabilityId: "cap-1", name: "Resend" },
+      ` ${KEY}\n`
+    );
+    expect(call).toEqual({
+      capabilityId: "cap-1",
+      label: "Resend",
+      value: KEY,
+    });
+    expect(Object.keys(call!).sort()).toEqual([
+      "capabilityId",
+      "label",
+      "value",
+    ]);
+    // The key rides only in `value`.
+    const { value, ...rest } = call!;
+    expect(JSON.stringify(rest)).not.toContain(KEY);
+    expect(
+      vaultKeyCall({ capabilityId: "cap-1", name: "Resend" }, "  ")
+    ).toBeNull();
+  });
+
+  it("lands on the new source's page, never with the key in the address", () => {
+    const href = doneHref({ kind: "source", sourceId: "sec-1" });
+    expect(href).toBe("/sources/sec-1");
+    expect(href).not.toContain(KEY);
+  });
+});
+
+describe("from scratch: a feed, a JSON API", () => {
+  const KEY = "sk-PLAIN-0002";
+  it("reads an http(s) address, nothing else", () => {
+    expect(httpUrlOf(" https://blog.test/feed ")).toBe(
+      "https://blog.test/feed"
+    );
+    expect(httpUrlOf("ftp://x.test")).toBeNull();
+    expect(httpUrlOf("blog.test")).toBeNull();
+    expect(httpUrlOf("")).toBeNull();
+  });
+
+  it("names the source by its address without the scheme", () => {
+    expect(
+      sourceNameOf("https://api.github.com/repos/OWASP/ASVS/releases/")
+    ).toBe("api.github.com/repos/OWASP/ASVS/releases");
+  });
+
+  it("a feed is rss-direct with its address and the space", () => {
+    expect(
+      scratchCall("feed", { url: "https://blog.test/feed", workspaceId: "w1" })
+    ).toEqual({
+      providerType: "rss-direct",
+      name: "blog.test/feed",
+      config: { url: "https://blog.test/feed" },
+      workspaceId: "w1",
+    });
+  });
+
+  it("a keyless JSON API is http-api with only its address (no mapping, no secret)", () => {
+    expect(
+      scratchCall("api", {
+        url: "https://www.cisa.gov/kev.json",
+        key: "  ",
+        workspaceId: "w1",
+      })
+    ).toEqual({
+      providerType: "http-api",
+      name: "www.cisa.gov/kev.json",
+      config: { endpoint: "https://www.cisa.gov/kev.json" },
+      workspaceId: "w1",
+    });
+  });
+
+  it("an API key goes in secrets (to the vault), never in the config", () => {
+    const call = scratchCall("api", {
+      url: "https://api.test/items",
+      key: KEY,
+      workspaceId: "w1",
+    })!;
+    expect(call.secrets).toEqual([
+      { field: API_KEY_FIELD, value: `Bearer ${KEY}` },
+    ]);
+    expect(JSON.stringify(call.config)).not.toContain(KEY);
+    expect(call.name).not.toContain(KEY);
+  });
+
+  it("is not sent until the address and the space are given; says which", () => {
+    expect(scratchCall("feed", { url: "nope", workspaceId: "w1" })).toBeNull();
+    expect(
+      scratchCall("api", { url: "https://a.test", workspaceId: "" })
+    ).toBeNull();
+    expect(scratchProblems({ url: "nope", workspaceId: "" })).toEqual([
+      "url",
+      "space",
+    ]);
+    expect(
+      scratchProblems({ url: "https://a.test", workspaceId: "w1" })
+    ).toEqual([]);
+  });
+
+  it("a passed test lands on the source; a failed one keeps the reason", () => {
+    expect(testOutcomeOf("cfg-1", { ok: true })).toEqual({
+      state: "ready",
+      href: "/sources/cfg-1",
+    });
+    expect(
+      testOutcomeOf("cfg-1", {
+        ok: false,
+        error: " This address is not an RSS or Atom feed ",
+      })
+    ).toEqual({
+      state: "failed",
+      detail: "This address is not an RSS or Atom feed",
+    });
+    expect(testOutcomeOf("cfg-1", { ok: false })).toEqual({
+      state: "failed",
+      detail: null,
+    });
+  });
+
+  it("a pod with no vault key is its own refusal (the words name the fix)", () => {
+    expect(createRefusalOf("PRECONDITION_FAILED")).toBe("noVault");
+  });
+
+  it("a member never reaches the feed or API form", () => {
+    for (const step of ["feed", "api"]) {
+      expect(readFlow(q(`step=${step}`), member).step).toBe("scratch");
+    }
   });
 });

@@ -27,10 +27,15 @@ import {
 } from "vitest";
 import { randomUUID } from "node:crypto";
 
-const holder = vi.hoisted(() => ({
-  db: undefined as unknown,
-  plaintexts: [] as string[],
-}));
+const holder = vi.hoisted(() => {
+  // `addCredential` refuses a key when the vault has no server key
+  // (`utils/vault-refusal.ts`); encryption itself is stubbed below.
+  process.env.VAULT_SERVER_KEY ??= "ab".repeat(32);
+  return {
+    db: undefined as unknown,
+    plaintexts: [] as string[],
+  };
+});
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();

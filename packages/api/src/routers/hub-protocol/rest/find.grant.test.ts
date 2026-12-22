@@ -190,7 +190,9 @@ describe("GET /find", () => {
     asKey(ENTITY_READER);
     const res = await get("query=pipeline");
     expect(res.status).toBe(403);
-    expect((await res.json()).code).toBe("GRANT_DOOR_UNSUPPORTED");
+    // An unpinned key: the reads it lacks would open it (permissions to ask
+    // for); the pinned app below meets a door no permission opens.
+    expect((await res.json()).code).toBe("GRANT_PERMISSION_MISSING");
     expect(findForCaller).not.toHaveBeenCalled();
   });
 

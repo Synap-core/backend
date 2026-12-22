@@ -3,9 +3,8 @@
 /**
  * One item of a Building blocks section (a look, a cell) as its OWN full
  * page (founder, 7 Dec 2026; design validated 6 Dec 2026): ONE header (the
- * trail Building blocks › its section, the section's last crumb with a menu of its
- * siblings; the item's mark and name as the page's h1, ONE state badge, at
- * most one primary and a ⋯ menu), the CANVAS (the thing itself, with a
+ * phone-only Back link to its section; the item's mark and name as the page's
+ * h1, ONE state badge, at most one primary and a ⋯ menu), the CANVAS (the thing itself, with a
  * switch between its views) and ONE inspector beside it (tabs by type; in
  * each tab the first section open, the others folded). From 1024 px (`LG_UP`,
  * the Review page's breakpoint) the inspector is docked beside the canvas,
@@ -46,10 +45,10 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { Suspense, useEffect, useId, useState, type ReactNode } from "react";
-import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { LG_UP, useMediaQuery } from "../../../../../lib/use-media-query";
 import { useT } from "../../../../../lib/i18n/locale-provider";
+import { Breadcrumbs } from "../../../../_lib/object/object-header";
 import { DetailDrawer } from "../../../components/detail-drawer";
 import { markChipStyle } from "../../../components/gallery-card";
 import { SegmentedChoice } from "../../../components/segmented-choice";
@@ -57,7 +56,6 @@ import { StatusPill, type StatusKind } from "../../../components/status-pill";
 import { CATALOGS } from "../copy";
 import type { ConsoleSectionKey } from "../display-tabs";
 import { FOCUS_OUTLINE } from "../focus";
-import { SiblingMenu } from "./section-tree";
 import { ResourceRowError } from "../../../components/resource-row";
 
 /**
@@ -68,9 +66,8 @@ import { ResourceRowError } from "../../../components/resource-row";
 export const INSPECTOR_DOCKED = LG_UP;
 
 /**
- * The trail of an item's page: its section's list (with the filters it was
- * opened from), the section's words, and the section itself (its sibling
- * menu reads the section's items).
+ * Where an item's page goes back to: its section's list (with the filters it
+ * was opened from) and the section's words.
  */
 export interface ConsoleBack {
   href: string;
@@ -360,33 +357,12 @@ export function ObjectConsole<K extends string>({
 }
 
 /**
- * The item page's trail (page-grammar §5: the trail IS "where am I", no
- * "← Back"): Building blocks › its section (the list it was opened from, with its
- * filters), then a menu of the section's other items.
+ * The item page's way back. Phone only (founder, 22 Dec 2026): ONE Back link
+ * naming the section it was opened from, with its filters; desktop draws no
+ * trail, the sidebar's Display section already lists the sections.
  */
 export function ConsoleTrail({ back }: { back: ConsoleBack }) {
-  const t = useT(CATALOGS);
-  const crumb = `rounded-sm text-[12px] font-medium text-foreground/65 hover:text-foreground ${FOCUS_OUTLINE}`;
-  return (
-    <nav aria-label={t("trail.label")}>
-      <ol className="flex min-w-0 flex-wrap items-center gap-1">
-        <li className="flex items-center gap-1">
-          <Link href={navHref("buildingBlocks")} className={crumb}>
-            {navLabel("buildingBlocks")}
-          </Link>
-          <ChevronRight className="h-3 w-3 text-foreground/55" aria-hidden />
-        </li>
-        <li className="flex items-center gap-0.5">
-          <Link href={back.href} className={crumb}>
-            {back.label}
-          </Link>
-          <Suspense fallback={null}>
-            <SiblingMenu section={back.section} label={back.label} />
-          </Suspense>
-        </li>
-      </ol>
-    </nav>
-  );
+  return <Breadcrumbs crumbs={[{ label: back.label, href: back.href }]} />;
 }
 
 /**

@@ -44,7 +44,6 @@ export const en = {
   "console.more": "More for {name}",
   "console.notFound":
     "This item is not in the list any more, or you cannot see it.",
-  "console.tryAgain": "Try again",
   "console.clearFilters": "Clear filters",
   "preview.failed": "Couldn’t read this cell",
   "console.openPage": "Open as its own page",
@@ -56,12 +55,7 @@ export const en = {
   "state.app.body":
     "Pod admin can’t draw this cell here yet, and nothing is wrong.",
   "action.whereUsed": "See where it is used",
-  "trail.label": "Breadcrumb",
   "console.backTo": "Back to {section}",
-  "siblings.label": "Other items in {section}",
-  "siblings.loading": "Reading the list…",
-  "siblings.partial": "Couldn’t read the custom cells",
-  "siblings.current": "Open now",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -99,7 +93,6 @@ export const fr: Catalog<typeof en> = {
   "console.more": "Plus pour {name}",
   "console.notFound":
     "Cet élément n’est plus dans la liste, ou vous ne pouvez pas le voir.",
-  "console.tryAgain": "Réessayer",
   "console.clearFilters": "Effacer les filtres",
   "preview.failed": "Impossible de lire cette cellule",
   "console.openPage": "Ouvrir sur sa propre page",
@@ -111,12 +104,7 @@ export const fr: Catalog<typeof en> = {
   "state.app.body":
     "Pod admin ne peut pas encore dessiner cette cellule ici, et rien n’est cassé.",
   "action.whereUsed": "Voir où elle est utilisée",
-  "trail.label": "Fil d’Ariane",
   "console.backTo": "Retour : {section}",
-  "siblings.label": "Autres éléments : {section}",
-  "siblings.loading": "Lecture de la liste…",
-  "siblings.partial": "Impossible de lire les cellules personnalisées",
-  "siblings.current": "Ouvert",
 };
 
 export const CATALOGS = { en, fr };

@@ -73,11 +73,12 @@ vi.mock("../side-effects.js", async (importOriginal) => ({
   },
 }));
 
-import { db } from "@synap/database";
+import { db, listFreshOwedEvents } from "@synap/database";
 import {
   dispatchDueOwedEvents,
   dispatchOwed,
   oweEvent,
+  oweEvents,
 } from "../owed-events.js";
 import {
   startOutboxOwedListener,
@@ -136,7 +137,12 @@ let stop: (() => Promise<void>) | null = null;
 let drains = 0;
 
 async function listen(
-  opts: { batchSize?: number; source?: NotifySource } = {}
+  opts: {
+    batchSize?: number;
+    source?: NotifySource;
+    /** The age a row must reach; 0 here keeps the notify-path tests prompt. */
+    minAgeMs?: number;
+  } = {}
 ) {
   const { dispatchFreshOwedEvents } = await import("../owed-events.js");
   const l = await startOutboxOwedListener({
@@ -146,7 +152,7 @@ async function listen(
     batchSize: opts.batchSize,
     drain: async (limit) => {
       drains++;
-      return dispatchFreshOwedEvents(limit);
+      return dispatchFreshOwedEvents(limit, opts.minAgeMs ?? 0);
     },
   });
   stop = l.stop;
@@ -233,6 +239,49 @@ describe("several facts owed in ONE transaction on the SAME subject", () => {
       for (const id of ids) expect(await emitted(id)).toBe(true);
     }
   );
+});
+
+describe("the age floor: the door's inline dispatch gets the head start", () => {
+  const FLOOR_MS = 300;
+
+  it("the fresh list holds a row back until it is old enough, by the database clock", async () => {
+    const id = randomUUID();
+    await db.transaction(async (tx) => {
+      await oweEvent(tx as never, fact(id));
+    });
+    expect(await listFreshOwedEvents(db as never)).toEqual([]); // default floor
+    await q(`update event_outbox set created_at = now() - interval '1 minute'`);
+    expect(await listFreshOwedEvents(db as never)).toEqual([id]);
+  });
+
+  it("two facts of one transaction (two subjects): the listener leaves both to the inline dispatch, which delivers them in owe order", async () => {
+    const l = await listen({ minAgeMs: FLOOR_MS });
+    await l.drainNow();
+    const [a, b] = [randomUUID(), randomUUID()];
+    let owed!: Awaited<ReturnType<typeof oweEvents>>;
+    await db.transaction(async (tx) => {
+      owed = await oweEvents(tx as never, [fact(a), fact(b)]);
+    });
+    await settle(DEBOUNCE_MS * 3); // the listener has fired, inside the floor
+    expect(h.appended).toEqual([]);
+    await dispatchOwed(owed);
+    expect(h.appended).toEqual([a, b]);
+    await settle(FLOOR_MS * 2); // the row's age comes: nothing is delivered twice
+    expect(h.appended).toEqual([a, b]);
+  });
+
+  it("a row nobody dispatches inline is still delivered by the listener once it comes of age, long before the sweeper", async () => {
+    const l = await listen({ minAgeMs: FLOOR_MS });
+    await l.drainNow();
+    const id = randomUUID();
+    await db.transaction(async (tx) => {
+      await oweEvent(tx as never, fact(id));
+    });
+    await settle(DEBOUNCE_MS * 3);
+    expect(h.appended).toEqual([]);
+    await settle(FLOOR_MS * 2);
+    expect(h.appended).toEqual([id]);
+  });
 });
 
 describe("exactly once beside the inline dispatch and the sweeper", () => {

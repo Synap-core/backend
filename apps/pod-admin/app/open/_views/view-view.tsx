@@ -159,6 +159,7 @@ export function ViewView({
       // Drawn by a renderer: the view reads in the whole window, full width
       // (`readerLayout`); not drawn, it keeps its card.
       reader={readerLayout("view", { drawn })}
+      shareSubject={{ resourceType: "view", resourceId: view.id ?? id }}
       header={{
         kind: "view",
         title,

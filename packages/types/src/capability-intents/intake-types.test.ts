@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { VIEW_BY_KEY } from "../renderables/views.js";
 import {
+  resolveObjectNoun,
+  resolveObjectNounPlural,
+} from "../vocabulary/index.js";
+import {
   INTAKE_TYPES,
   INTAKE_TYPE_ALIASES,
   resolveIntakeType,
@@ -27,7 +31,9 @@ describe("INTAKE_TYPES", () => {
     for (const t of INTAKE_TYPES) {
       expect(VIEW_BY_KEY[t.look], `${t.key} look ${t.look}`).toBeDefined();
       expect(t.arrival.length).toBeGreaterThan(0);
-      expect(t.landsAs.length).toBeGreaterThan(0);
+      // An observation is a fact on the event log: no record of a profile.
+      if (t.shape === "observation/fact") expect(t.landsAs).toEqual([]);
+      else expect(t.landsAs.length).toBeGreaterThan(0);
     }
   });
 
@@ -43,6 +49,18 @@ describe("resolveIntakeType", () => {
   it("resolves a member to itself and an alias to its type", () => {
     expect(resolveIntakeType("mail")).toBe("mail");
     expect(resolveIntakeType("email.thread")).toBe("mail");
+  });
+
+  it("names code-activity, with its words in en and fr", () => {
+    expect(resolveIntakeType("code-activity")).toBe("code-activity");
+    expect(INTAKE_TYPES.find((t) => t.key === "code-activity")).toMatchObject({
+      shape: "observation/fact",
+      arrival: ["pull", "push"],
+    });
+    for (const noun of [resolveObjectNoun, resolveObjectNounPlural]) {
+      expect(noun("code-activity", "en")).toBe("Code activity");
+      expect(noun("code-activity", "fr")).toBe("Activité du code");
+    }
   });
 
   it("returns undefined for an unknown key, including Object.prototype names", () => {

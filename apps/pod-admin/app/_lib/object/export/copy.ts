@@ -142,6 +142,45 @@ export const en = {
   "print.failed": "This document couldn’t be read for printing.",
   "print.retry": "Try again",
   "print.untitled": "Untitled document",
+  "share.person.title": "Share with a person",
+  "share.person.explain":
+    "They get read-only access to what is shared in this project, this view included. They can’t change anything.",
+  "share.person.email": "Email address",
+  "share.person.invite": "Invite",
+  "share.person.checking": "Checking who this view can be shared with…",
+  "share.person.unread": "Couldn’t check who this view can be shared with.",
+  "share.person.retry": "Try again",
+  "share.person.noProject":
+    "This view isn’t part of a project, so it can’t be shared with a person yet. Add it to a project first.",
+  "share.person.invalid": "Enter an email address like name@example.com.",
+  "share.person.sending": "Sending the invitation…",
+  "share.person.sent": "Invitation sent to {email}. They can view this.",
+  "share.person.copyLink":
+    "Invitation made for {email}, but the email didn’t go.",
+  "share.person.copyLink.why": "Reason: {why}",
+  "share.person.copyLink.copy": "Copy invite link",
+  "share.person.copyLink.copied": "Invite link copied",
+  "share.person.copyLink.once": "Copy it now: the link is shown only once.",
+  "share.person.alreadyInvited":
+    "{email} already has an open invitation. Nothing new was sent.",
+  "share.person.alreadyMember": "{email} can already view this.",
+  "share.person.proposed": "The invitation to {email} is waiting for approval.",
+  "share.person.refused.pinned":
+    "This view belongs to another project, so it can’t be shared here.",
+  "share.person.refused.notAllowed":
+    "Only people who can edit this view and manage its project can invite someone.",
+  "share.person.refused.policy":
+    "This space doesn’t allow sharing with people outside it.",
+  "share.person.refused.email": "That doesn’t look like an email address.",
+  "share.person.refused.other": "The invitation wasn’t sent. Try again.",
+  "share.person.failed": "The invitation wasn’t sent. Try again.",
+  "share.person.list.title": "Can view",
+  "share.person.list.joined": "Can view",
+  "share.person.list.invited": "Invited",
+  "share.person.list.more": "and {count} more",
+  "share.person.list.failed": "Couldn’t read who can view this.",
+  "share.person.list.retry": "Try again",
+  "share.person.list.none": "No one yet.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -272,6 +311,50 @@ export const fr: Catalog<typeof en> = {
   "print.failed": "Ce document n’a pas pu être lu pour l’impression.",
   "print.retry": "Réessayer",
   "print.untitled": "Document sans titre",
+  "share.person.title": "Partager avec une personne",
+  "share.person.explain":
+    "Elle obtient un accès en lecture seule à ce qui est partagé dans ce projet, cette vue comprise. Elle ne peut rien modifier.",
+  "share.person.email": "Adresse e-mail",
+  "share.person.invite": "Inviter",
+  "share.person.checking":
+    "Vérification des personnes avec qui cette vue peut être partagée…",
+  "share.person.unread":
+    "Impossible de vérifier avec qui cette vue peut être partagée.",
+  "share.person.retry": "Réessayer",
+  "share.person.noProject":
+    "Cette vue ne fait partie d’aucun projet : elle ne peut pas encore être partagée avec une personne. Ajoutez-la d’abord à un projet.",
+  "share.person.invalid": "Saisissez une adresse e-mail comme nom@exemple.fr.",
+  "share.person.sending": "Envoi de l’invitation…",
+  "share.person.sent":
+    "Invitation envoyée à {email}. Cette personne peut la consulter.",
+  "share.person.copyLink":
+    "Invitation créée pour {email}, mais l’e-mail n’est pas parti.",
+  "share.person.copyLink.why": "Raison : {why}",
+  "share.person.copyLink.copy": "Copier le lien d’invitation",
+  "share.person.copyLink.copied": "Lien d’invitation copié",
+  "share.person.copyLink.once":
+    "Copiez-le maintenant : le lien n’est affiché qu’une seule fois.",
+  "share.person.alreadyInvited":
+    "{email} a déjà une invitation ouverte. Rien de nouveau n’a été envoyé.",
+  "share.person.alreadyMember": "{email} peut déjà consulter cette vue.",
+  "share.person.proposed": "L’invitation à {email} attend d’être approuvée.",
+  "share.person.refused.pinned":
+    "Cette vue appartient à un autre projet : elle ne peut pas être partagée ici.",
+  "share.person.refused.notAllowed":
+    "Seules les personnes qui peuvent modifier cette vue et gérer son projet peuvent inviter quelqu’un.",
+  "share.person.refused.policy":
+    "Cet espace n’autorise pas le partage avec des personnes extérieures.",
+  "share.person.refused.email": "Cela ne ressemble pas à une adresse e-mail.",
+  "share.person.refused.other": "L’invitation n’a pas été envoyée. Réessayez.",
+  "share.person.failed": "L’invitation n’a pas été envoyée. Réessayez.",
+  "share.person.list.title": "Peuvent consulter",
+  "share.person.list.joined": "Peut consulter",
+  "share.person.list.invited": "Invitée",
+  "share.person.list.more": "et {count} autres",
+  "share.person.list.failed":
+    "Impossible de lire qui peut consulter cette vue.",
+  "share.person.list.retry": "Réessayer",
+  "share.person.list.none": "Personne pour l’instant.",
 };
 
 /** The Share popover's and print view's translator, in the ambient catalog locale. */
