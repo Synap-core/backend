@@ -87,7 +87,7 @@ def resolve_images(compose_path, given):
 
 
 def _raw(ref):
-    run = subprocess.run(["docker", "buildx", "imagetools", "inspect", "--raw", ref], capture_output=True, text=True)
+    run = subprocess.run(["docker", "manifest", "inspect", ref], capture_output=True, text=True)
     return json.loads(run.stdout) if run.returncode == 0 and run.stdout.strip() else None
 
 
