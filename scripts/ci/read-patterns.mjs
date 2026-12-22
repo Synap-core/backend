@@ -408,6 +408,11 @@ const KEY_CAST_RE = new RegExp(
  * skills, capabilities, projects, workspaces, users, entities); they are not
  * measured, so they are not in the ratchet. Add a table here once its sites
  * are fixed or measured into the allowlist.
+ *
+ * Not seen by the join check (reviewed 22 Dec 2026): `CAST(<key> AS text)`,
+ * an aliased or namespaced joined table (`schema.focusSessions`, `fs`), and a
+ * literal table name in raw SQL (`focus_sessions s … s.id::text`). A bad
+ * `const` condition shared by two joins counts twice (still red).
  */
 const JOINED_KEY_CAST_TABLES = new Set(["focusSessions"]);
 
