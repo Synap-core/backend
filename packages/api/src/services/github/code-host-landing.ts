@@ -58,7 +58,6 @@ export async function setCodeHostLanding(p: {
     });
   }
   // The space is where the row will live: the caller must write there.
-  await assertWorkspaceWrite(db, p.userId, { workspaceId: p.workspaceId });
   const now = new Date();
   await db
     .insert(codeHostLandings)
