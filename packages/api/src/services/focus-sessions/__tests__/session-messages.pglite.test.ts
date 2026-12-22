@@ -988,6 +988,37 @@ describe("the loop guards: one root, one fresh cap, one lock", () => {
     expect((feed.events as Json[]).length).toBe(11);
   });
 
+  it("a blocked_on_you citing an old message from a THIRD session is fresh: the fresh cap holds the 11th", async () => {
+    const a = await session({ title: "A", clientKey: CLIENT_A });
+    const b = await session({ title: "B", clientKey: CLIENT_B });
+    await session({ title: "C", clientKey: CLIENT_C });
+    // C once sent A a note: A may cite it, but it is not B's answer.
+    const old = await post(
+      { toSessionId: a.id, intent: "fyi", content: "old" },
+      CLIENT_C
+    );
+    const wakes: unknown[] = [];
+    let last: Json = {};
+    for (let i = 0; i < 11; i++) {
+      await ageOut(30);
+      last = await post(
+        {
+          toSessionId: b.id,
+          intent: "blocked_on_you",
+          cause: old.messageId,
+          content: `stale-cited ${i}`,
+        },
+        CLIENT_A
+      );
+      wakes.push(wakeOf(last));
+    }
+    expect(wakes).toEqual([...Array(10).fill(true), false]);
+    expect(last.sessionPost).toMatchObject({
+      wake: false,
+      wakeHeld: "fresh_limit",
+    });
+  });
+
   it("a triangle A→B→C→A shares one root and its cap", async () => {
     const a = await session({ title: "A", clientKey: CLIENT_A });
     const b = await session({ title: "B", clientKey: CLIENT_B });

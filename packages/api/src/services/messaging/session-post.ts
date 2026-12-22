@@ -445,10 +445,10 @@ export async function resolveSessionPost(
   ) {
     throw bad(`intent must be one of ${SESSION_POST_INTENTS.join(", ")}.`);
   }
-  const cause = optionalUuid(input.cause, "cause");
+  const citedCause = optionalUuid(input.cause, "cause");
   const intent: SessionPostIntent = isSessionPostIntent(input.intent)
     ? input.intent
-    : cause
+    : citedCause
       ? "reply"
       : "fyi";
   const toSessionId = optionalUuid(input.toSessionId, "toSessionId");
@@ -467,22 +467,32 @@ export async function resolveSessionPost(
       "That is your own session — post to its room with channelId and no intent."
     );
   }
-  const answered = cause
-    ? await readCause(input.userId, cause, fromSessionId)
+  const cited = citedCause
+    ? await readCause(input.userId, citedCause, fromSessionId)
     : null;
-  const hop = answered ? answered.hop + 1 : 0;
+  const answersTarget = isAnswerToTarget(cited, {
+    fromSessionId,
+    toSessionId: target.sessionId,
+  });
 
   // `done` closes the conversation: nothing that cites it wakes anyone.
-  const closed = answered?.intent === "done";
+  const closed = cited?.intent === "done";
+  // A wake-worthy post that cites a message which is not an answer to its
+  // target starts a conversation of its own: its cause is dropped, so it
+  // counts against the fresh cap and opens no chain of its own to reset.
+  const startsFresh =
+    !!cited &&
+    !closed &&
+    !answersTarget &&
+    isWakeWorthySessionPostIntent(intent);
+  const cause = startsFresh ? undefined : citedCause;
+  const answered = startsFresh ? null : cited;
+  const hop = answered ? answered.hop + 1 : 0;
   const mayWake =
     !closed &&
     intent !== "fyi" &&
     intent !== "done" &&
-    (isWakeWorthySessionPostIntent(intent) ||
-      isAnswerToTarget(answered, {
-        fromSessionId,
-        toSessionId: target.sessionId,
-      }));
+    (isWakeWorthySessionPostIntent(intent) || answersTarget);
 
   const runner = parseRunnerClientKey(getRequestClientKey());
   const base: SessionPostMeta = {
