@@ -341,6 +341,50 @@ describe("waitForSessionChanges — the seen-by-agent mark", () => {
     });
   });
 
+  it("a page of only unverified (wake false) events does not end the wait; a ringing one does", async () => {
+    const asserted = {
+      kind: "pr_merged",
+      id: "event:e1",
+      at: "2026-11-18T11:25:43.066Z",
+      trust: "asserted",
+      wake: false,
+    } as unknown as SessionChangeEvent;
+    let t = 0;
+    const quiet = vi.fn().mockImplementation(async () => {
+      t += 1_000;
+      return changes([asserted]);
+    });
+    const r = await waitForSessionChanges(
+      {
+        sessionId: SID,
+        userId: "u1",
+        kinds: kinds as never,
+        timeoutSeconds: 2,
+      },
+      {
+        list: quiet,
+        subscribe: wakeChannel().subscribe,
+        stamp: vi.fn(),
+        stampRead: vi.fn(),
+        stampSeen: vi.fn(),
+        pollMs: 1,
+        now: () => t,
+      }
+    );
+    expect(r?.status).toBe("timeout");
+    const ring = await waitForSessionChanges(
+      { sessionId: SID, userId: "u1", kinds: kinds as never },
+      {
+        list: vi.fn().mockResolvedValue(changes([asserted, answered])),
+        subscribe: wakeChannel().subscribe,
+        stamp: vi.fn(),
+        stampRead: vi.fn(),
+        stampSeen: vi.fn(),
+      }
+    );
+    expect(ring?.status).toBe("changed");
+  });
+
   it("a PEEK (stampReceipt false) never marks; a failed mark still returns the read", async () => {
     const peekSeen = vi.fn();
     await waitForSessionChanges(

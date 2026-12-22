@@ -4281,7 +4281,7 @@ type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * from the INSERT so it can run AFTER the transaction commits — we never hold a
  * tx open across this notification network/queue work (would pin a pool conn).
  */
-async function notifyProposalCreated(
+export async function notifyProposalCreated(
   proposal: typeof proposals.$inferSelect,
   input: CreatePendingProposalInput
 ): Promise<void> {

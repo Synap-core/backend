@@ -232,6 +232,39 @@ describe("record_observation — who the dev-loop sweep runs as", () => {
   });
 });
 
+describe("record_observation — how far the pod trusts the fact", () => {
+  const sweepJob = () => sends.find(([q]) => q === "dev-loop-observation");
+  const hop = () => sends.find(([q]) => q === "automation-trigger-match");
+
+  it("a person's own automation: asserted, on the row, the sweep job and the trigger hop", async () => {
+    await record();
+    expect(appended[0].data.trust).toBe("asserted");
+    expect(sweepJob()![1]).toMatchObject({ trust: "asserted" });
+    // Top level, beside `data`, never inside it (the fingerprint).
+    expect(hop()![1]).toMatchObject({ trust: "asserted" });
+    expect(hop()![1].data).not.toHaveProperty("trust");
+  });
+
+  it("an agent-authored automation on a manual or event trigger: keyed", async () => {
+    await record({
+      automationContext: { ...chain, actorAgentUserId: "agent-1" },
+    });
+    expect(appended[0].data.trust).toBe("keyed");
+    expect(sweepJob()![1]).toMatchObject({ trust: "keyed" });
+    expect(hop()![1]).toMatchObject({ trust: "keyed" });
+  });
+
+  it("an agent-authored automation whose trigger was a webhook delivery: asserted all the same", async () => {
+    await record({
+      unverifiedSource: true,
+      automationContext: { ...chain, actorAgentUserId: "agent-1" },
+    });
+    expect(appended[0].data.trust).toBe("asserted");
+    expect(appended[0].agentUserId).toBe("agent-1");
+    expect(sweepJob()![1]).toMatchObject({ trust: "asserted" });
+  });
+});
+
 describe("record_observation — one fact, one event", () => {
   it("the same fact again records, triggers and sweeps nothing, and returns the first event", async () => {
     const first = await record();

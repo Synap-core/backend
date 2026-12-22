@@ -102,6 +102,7 @@ import {
   holdResumeReactor,
   registerAiHeldGateRegrader,
   registerHoldResumeFollowUp,
+  unverifiedFactSettlesHold,
 } from "./hold-resume.js";
 import { installEventProjections } from "@synap/database/testing/event-projections";
 
@@ -479,6 +480,130 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
       actorKind: "system",
       reason: `What it waited on (${PR_REF}) is in.`,
     });
+  });
+
+  it("a fact from a source with only a shared secret (data.trust asserted) resumes nothing; its keyed copy does", async () => {
+    const waiter = await pausedOn(`pr:${BE}#48`);
+    const pr = {
+      repo: BE,
+      number: 48,
+      url: `https://github.com/${BE}/pull/48`,
+      intoDefault: true,
+    };
+    await devFact("u1", "dev.pr_merged", { ...pr, trust: "asserted" });
+    expect(
+      (await handleHoldResume({ devFact: `pr:${BE}#48`.toLowerCase() })).resumed
+    ).toBe(0);
+    // The hourly sweep reads the same rows: still held.
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
+    expect(await statusOf("focus_sessions", waiter)).toBe("paused");
+
+    // The keyed copy (or a row recorded before the stamp existed) acts.
+    await devFact("u1", "dev.pr_merged", { ...pr, trust: "keyed" });
+    expect(
+      (await handleHoldResume({ devFact: `pr:${BE}#48`.toLowerCase() })).resumed
+    ).toBe(1);
+    expect(await statusOf("focus_sessions", waiter)).toBe("active");
+  });
+
+  it("main:, job: and PR-checks holds ignore an asserted fact; the keyed one acts", async () => {
+    const REPO = "Synap-core/trust-repo";
+    const onMain = await pausedOn(`main:${REPO}`);
+    const onJob = await pausedOn("job:trust-feed", "failed");
+    const onChecks = await pausedOn(`pr:${REPO}#90`, "checks_green");
+    const snap = (trust: string, ms: number) => {
+      const at = new Date(Date.now() + ms);
+      return devFact(
+        "u1",
+        "dev.repo_snapshot",
+        {
+          repo: REPO,
+          observedAt: at.toISOString(),
+          main: { health: "ok" },
+          trust,
+        },
+        at
+      );
+    };
+    const ci = (trust: string, over: Record<string, unknown>) =>
+      devFact("u1", "ci.finished", {
+        repo: REPO,
+        sha: "b".repeat(40),
+        status: "success",
+        trust,
+        ...over,
+      });
+    await snap("asserted", 1_000);
+    await ci("asserted", { workflow: "devbox trust-feed", status: "failure" });
+    await ci("asserted", {
+      workflow: "CI",
+      pr: 90,
+      requiredChecks: { verdict: "green" },
+    });
+    // A level this reader does not know acts on nothing either (fails closed).
+    await snap("somebody-else", 1_500);
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
+    for (const id of [onMain, onJob, onChecks])
+      expect(await statusOf("focus_sessions", id)).toBe("paused");
+
+    await snap("keyed", 2_000);
+    await ci("keyed", { workflow: "devbox trust-feed", status: "failure" });
+    await ci("keyed", {
+      workflow: "CI",
+      pr: 90,
+      requiredChecks: { verdict: "green" },
+    });
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(3);
+  });
+
+  it("an unverified fact is asked about only when it would settle a hold", async () => {
+    const pr = {
+      repo: BE,
+      number: 95,
+      url: `https://github.com/${BE}/pull/95`,
+    };
+    const fact = {
+      userId: "u1",
+      type: "dev.pr_merged",
+      data: { ...pr, intoDefault: true },
+    };
+    expect(await unverifiedFactSettlesHold(fact)).toBe(false);
+    await pausedOn(`pr:${BE}#95`);
+    // Nothing unverified is recorded yet: nothing would settle it.
+    expect(await unverifiedFactSettlesHold(fact)).toBe(false);
+    await devFact("u1", "dev.pr_merged", { ...pr, trust: "asserted" });
+    expect(await unverifiedFactSettlesHold(fact)).toBe(true);
+    // Another person's hold is not this person's.
+    expect(await unverifiedFactSettlesHold({ ...fact, userId: "u2" })).toBe(
+      false
+    );
+  });
+
+  it("an ASSERTED main snapshot (not in repo_state) would settle a main: hold, so it is asked about", async () => {
+    const REPO = "Synap-core/unverified-main";
+    const snapshot = (trust: string) => ({
+      userId: "u1",
+      type: "dev.repo_snapshot",
+      data: { repo: REPO, main: { health: "ok" }, trust },
+    });
+    await pausedOn(`main:${REPO}`);
+    expect(await unverifiedFactSettlesHold(snapshot("asserted"))).toBe(false);
+    const at = new Date(Date.now() + 1_000);
+    await devFact(
+      "u1",
+      "dev.repo_snapshot",
+      {
+        repo: REPO,
+        observedAt: at.toISOString(),
+        main: { health: "ok" },
+        trust: "asserted",
+      },
+      at
+    );
+    // The projection holds acting snapshots only: the read goes to the log.
+    expect(await unverifiedFactSettlesHold(snapshot("asserted"))).toBe(true);
+    // The hold itself still acts on nothing asserted.
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
   });
 
   it("the hourly sweep decides every dev hold from one read per kind: each hold reads only its own owner's fact of its own ref", async () => {
