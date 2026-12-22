@@ -624,6 +624,29 @@ export async function createLinks(inputs: LinkInput[]): Promise<Link[]> {
 }
 
 /**
+ * Leave out each sub-project → parent edge (`project --serves--> project`)
+ * unless the reader sees BOTH projects: the edge carries no space, so the
+ * space floor alone would name a project the reader cannot open. Every other
+ * edge passes as is, with no read.
+ */
+export async function dropHiddenProjectEnds<
+  T extends Pick<Link, "fromType" | "fromId" | "toType" | "toId">,
+>(userId: string, rows: T[]): Promise<T[]> {
+  const isParentEdge = (r: T) =>
+    r.fromType === "project" && r.toType === "project";
+  const ids = rows.filter(isParentEdge).flatMap((r) => [r.fromId, r.toId]);
+  if (ids.length === 0) return rows;
+  // Loaded here: this door is imported by ~40 modules whose tests mock
+  // `@synap/database` whole.
+  const { readVisibleProjectRefs } =
+    await import("../projects/project-parent.js");
+  const visible = await readVisibleProjectRefs(ids, userId);
+  return rows.filter(
+    (r) => !isParentEdge(r) || (visible.has(r.fromId) && visible.has(r.toId))
+  );
+}
+
+/**
  * Return EVERY edge touching (type, id) on either end — the one query that
  * powers a detail page's related panel + the capability graph:
  *   WHERE (from_type, from_id) = (type, id) OR (to_type, to_id) = (type, id)
@@ -659,7 +682,8 @@ export async function getLinksFor(
       )
     );
 
-  return rows as Link[];
+  // A sub-project's edge names its parent: only a reader of both sees it.
+  return dropHiddenProjectEnds(userId, rows as Link[]);
 }
 
 /** Delete a single link edge by id. */

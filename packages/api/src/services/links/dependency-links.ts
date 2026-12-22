@@ -4,7 +4,11 @@
  * work edge, `X --serves--> G` (session | track → track): the work X is done
  * FOR goal G. `serves` is not a dependency (no blocker reader follows it); it
  * shares this door's floor, governance, store write and events, plus its own
- * checks ({@link validateServesEdge}).
+ * checks ({@link validateServesEdge}). A sub-project's edge to its parent
+ * (project → project) uses the same floor and store write, but only the
+ * governed project create and update write it
+ * (`services/projects/project-parent.ts`): the governed link doors here
+ * refuse it ({@link PROJECT_PARENT_DOOR_ERROR}).
  *
  * ONE edge for "this waits on that": a task blocked by a task, an entity by a
  * session, a session by a track, a track by a track. Entity relations `blocks`
@@ -80,12 +84,14 @@ import {
   DEPENDENCY_LINK_TYPE,
   armOptionOf,
   LINK_PRIMARY_KEY,
+  PROJECT_TREE_MAX_LEVELS,
   REPLACES_LINK_TYPE,
   SERVES_LINK_TYPE,
   deriveOpenBlockers,
   isAdvancesPair,
   isDependencyEndpointKind,
   isDependencyEnded,
+  isProjectParentPair,
   isServesPair,
   isWorkLinkType,
   normaliseDependencyRelation,
@@ -336,6 +342,18 @@ export async function readGoalPrimary(
   return row ?? null;
 }
 
+/**
+ * Does project `projectId` have a parent other than `exceptId`? Every
+ * project → project edge is its child's one parent, so any live one counts.
+ */
+async function hasOtherParentProject(
+  projectId: string,
+  exceptId: string
+): Promise<boolean> {
+  const parents = await neighbourProjects([projectId], "up");
+  return parents.some((id) => id !== exceptId);
+}
+
 /** Does goal `edge.fromId` have a primary `linkType` edge to another end? */
 async function hasOtherPrimary(
   edge: DependencyEdgeInput,
@@ -467,6 +485,14 @@ async function endpointHome(
       .limit(1);
     return r ? { workspaceId: r.w ?? null, ownerId: r.o ?? null } : null;
   }
+  if (kind === "project") {
+    const [r] = await db
+      .select({ w: projects.workspaceId, o: projects.userId })
+      .from(projects)
+      .where(eq(projects.id, id))
+      .limit(1);
+    return r ? { workspaceId: r.w ?? null, ownerId: r.o ?? null } : null;
+  }
   return null;
 }
 
@@ -541,6 +567,72 @@ export const DEPENDENCY_CYCLE_ERROR =
 export const SERVES_CYCLE_ERROR =
   "This goal cannot serve that one, because that goal already serves it, directly or through other goals.";
 
+/** The refusal for a project placed under itself. */
+export const PROJECT_SELF_PARENT_ERROR = "A project cannot be its own parent.";
+
+/** The refusal for a project placed under one of its own sub-projects. */
+export const PROJECT_CYCLE_ERROR =
+  "This project cannot sit inside that one, because that one already sits inside it, directly or through other projects.";
+
+/** The refusal for a project tree that would grow too deep. */
+export const PROJECT_DEPTH_ERROR = `Projects nest at most ${PROJECT_TREE_MAX_LEVELS} levels deep, and this would go deeper. Pick a parent nearer the top.`;
+
+/** The refusal for a second parent project. */
+export const PROJECT_PARENT_TAKEN_ERROR =
+  "A project has one parent. Change it with parentProjectId on the project.";
+
+/** The governed link doors never write a project's parent. */
+export const PROJECT_PARENT_DOOR_ERROR =
+  "A project's parent is set on the project: pass parentProjectId when you create or update it (null clears it).";
+
+/** The parents (`up`) or the sub-projects (`down`) of these projects. */
+async function neighbourProjects(
+  ids: string[],
+  way: "up" | "down"
+): Promise<string[]> {
+  const rows = await db
+    .select({ fromId: links.fromId, toId: links.toId })
+    .from(links)
+    .where(
+      and(
+        liveLinkWhere(),
+        eq(links.linkType, SERVES_LINK_TYPE),
+        eq(links.fromType, "project"),
+        eq(links.toType, "project"),
+        inArray(way === "up" ? links.fromId : links.toId, ids)
+      )
+    );
+  return rows.map((r) => (way === "up" ? r.toId : r.fromId));
+}
+
+/** Levels from `id` (counted) to the end of its tree, one way; bounded. */
+async function projectLevels(id: string, way: "up" | "down"): Promise<number> {
+  let levels = 0;
+  let frontier = [id];
+  while (frontier.length > 0 && levels <= PROJECT_TREE_MAX_LEVELS) {
+    levels++;
+    frontier = [...new Set(await neighbourProjects(frontier, way))];
+  }
+  return levels;
+}
+
+/**
+ * Would placing `childId` (with everything under it; `null` = a project not
+ * created yet) under `parentId` make a tree deeper than
+ * {@link PROJECT_TREE_MAX_LEVELS}? Counts every ancestor, also one the caller
+ * cannot see: the limit is the tree's, and the refusal names no project.
+ */
+export async function projectTreeTooDeep(
+  parentId: string,
+  childId: string | null
+): Promise<boolean> {
+  const [above, below] = await Promise.all([
+    projectLevels(parentId, "up"),
+    childId ? projectLevels(childId, "down") : Promise.resolve(1),
+  ]);
+  return above + below > PROJECT_TREE_MAX_LEVELS;
+}
+
 /**
  * The `serves` checks the generic floor does not make, on CREATE, after the
  * endpoint floor (so nothing is read about a goal the caller cannot see):
@@ -548,7 +640,10 @@ export const SERVES_CYCLE_ERROR =
  *   - `metadata.criterionKey`, when given, is allowed only on a session →
  *     goal edge and must name one of the goal's criteria (`readCriteria`
  *     over `project_tracks.criteria`, the reader every goal surface uses);
- *   - a goal → goal edge must not close a loop of `serves` edges.
+ *   - a goal → goal edge must not close a loop of `serves` edges;
+ *   - a project → project edge must not either, nor nest deeper than
+ *     {@link PROJECT_TREE_MAX_LEVELS}, nor (when primary, as the project door
+ *     always writes it) give the project a second parent.
  *
  * `null` = fine; otherwise the refusal.
  */
@@ -587,7 +682,7 @@ async function validateServesEdge(
   }
   const primary = metadata?.[LINK_PRIMARY_KEY];
   if (primary !== undefined) {
-    if (edge.fromType !== "track") {
+    if (edge.fromType !== "track" && edge.fromType !== "project") {
       return {
         reason: "invalid_pair",
         httpStatus: 400,
@@ -602,6 +697,29 @@ async function validateServesEdge(
         error: "primary is true or false.",
       };
     }
+  }
+  if (edge.fromType === "project") {
+    if (await closesDependencyCycle(edge, SERVES_LINK_TYPE)) {
+      return { reason: "cycle", httpStatus: 400, error: PROJECT_CYCLE_ERROR };
+    }
+    if (await projectTreeTooDeep(edge.toId, edge.fromId)) {
+      return {
+        reason: "invalid_pair",
+        httpStatus: 400,
+        error: PROJECT_DEPTH_ERROR,
+      };
+    }
+    if (
+      primary === true &&
+      (await hasOtherParentProject(edge.fromId, edge.toId))
+    ) {
+      return {
+        reason: "invalid_pair",
+        httpStatus: 400,
+        error: PROJECT_PARENT_TAKEN_ERROR,
+      };
+    }
+    return null;
   }
   if (
     edge.fromType === "track" &&
@@ -725,7 +843,8 @@ export async function validateDependencyEdge(
         ok: false,
         reason: "invalid_pair",
         httpStatus: 400,
-        error: "Only a session or a goal can serve a goal.",
+        error:
+          "Only a session or a goal can serve a goal, and only a project can sit inside a project.",
       };
     }
   } else if (edge.linkType === ADVANCES_LINK_TYPE) {
@@ -769,7 +888,9 @@ export async function validateDependencyEdge(
         edge.linkType === DEPENDENCY_LINK_TYPE
           ? "A unit of work cannot be blocked by itself"
           : edge.linkType === SERVES_LINK_TYPE
-            ? "A goal cannot serve itself."
+            ? edge.fromType === "project"
+              ? PROJECT_SELF_PARENT_ERROR
+              : "A goal cannot serve itself."
             : "A unit of work cannot replace itself",
     };
   }
@@ -832,7 +953,16 @@ export async function validateDependencyEdge(
     const advancesRefusal = await validateAdvancesEdge(edge, metadata);
     if (advancesRefusal) return { ok: false, ...advancesRefusal };
   }
-  return { ok: true, workspaceId: home?.workspaceId ?? null };
+  return {
+    ok: true,
+    // A project's parent edge carries NO space: its row and its events name
+    // the parent, and a member of the child's space may not see that one. A
+    // space-less event is read by its author only; the row is shown only to
+    // a reader of both ends (`dropHiddenProjectEnds`).
+    workspaceId: isProjectParentPair(edge.fromType, edge.toType)
+      ? null
+      : (home?.workspaceId ?? null),
+  };
 }
 
 /** Validate + write, ungoverned — for doors whose write is already authorized. */
@@ -872,6 +1002,18 @@ export async function writeDependencyLink(input: {
     workspaceId: valid.workspaceId,
   };
 }
+
+/**
+ * A project's parent is a change of the PROJECT, governed as `project/update`
+ * (or `project/create`). A second way in through `link/create` would let an
+ * agent's link rule place a project without the project's own review, and its
+ * "already has a parent" answer would tell of a parent the caller cannot see.
+ */
+const PROJECT_PARENT_DOOR_REFUSAL: DependencyRefusal = {
+  reason: "invalid_pair",
+  httpStatus: 400,
+  error: PROJECT_PARENT_DOOR_ERROR,
+};
 
 export type GovernedLinkResult =
   | {
@@ -1136,6 +1278,9 @@ async function gate(
 export async function governedDependencyLink(
   input: GovernedInput
 ): Promise<GovernedLinkResult> {
+  if (isProjectParentPair(input.edge.fromType, input.edge.toType)) {
+    return { status: "refused", ...PROJECT_PARENT_DOOR_REFUSAL };
+  }
   const valid = await validateDependencyEdge(
     input.edge,
     input.userId,
@@ -1183,6 +1328,9 @@ export async function governedDependencyLink(
 export async function governedRemoveDependencyLink(
   input: GovernedInput
 ): Promise<GovernedLinkResult> {
+  if (isProjectParentPair(input.edge.fromType, input.edge.toType)) {
+    return { status: "refused", ...PROJECT_PARENT_DOOR_REFUSAL };
+  }
   const valid = await validateDependencyEdge(
     input.edge,
     input.userId,
@@ -1251,6 +1399,9 @@ export async function applyApprovedDependencyLink(input: {
     toId: d.toId,
     linkType: d.linkType as WorkLinkType,
   };
+  if (isProjectParentPair(edge.fromType, edge.toType)) {
+    return { ok: false, why: PROJECT_PARENT_DOOR_ERROR };
+  }
   const metadata =
     d.metadata && typeof d.metadata === "object" && !Array.isArray(d.metadata)
       ? (d.metadata as Record<string, unknown>)

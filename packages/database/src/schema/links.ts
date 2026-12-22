@@ -264,6 +264,10 @@ export type LinkType =
    * `metadata.primary: true` names the goal's PRIMARY parent: at most one per
    * goal, on a goal → goal edge only (`validateServesEdge`). A goal rolls up
    * fully to its primary parent; other parents only list it.
+   *
+   * project --serves--> project: a sub-project and its ONE parent, always
+   * `primary`. Written only by the governed project create and update
+   * (`services/projects/project-parent.ts`), never by a link door.
    */
   | "serves"
   /**

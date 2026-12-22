@@ -586,6 +586,12 @@ describe("serves — a work link, never a dependency", () => {
     expect(isServesPair("entity", "track")).toBe(false);
     expect(isServesPair("session", "session")).toBe(false);
     expect(isServesPair("track", "entity")).toBe(false);
+    // A sub-project serves its parent project, and nothing else.
+    expect(isServesPair("project", "project")).toBe(true);
+    expect(isServesPair("project", "track")).toBe(false);
+    expect(isServesPair("track", "project")).toBe(false);
+    expect(isServesPair("session", "project")).toBe(false);
+    expect(isServesPair("entity", "project")).toBe(false);
   });
   // Rules out "the rule reads every edge it is handed": a serves edge to an
   // open goal must not hold the session up.
