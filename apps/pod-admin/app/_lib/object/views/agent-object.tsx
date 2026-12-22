@@ -137,6 +137,7 @@ import { AgentMark } from "../provenance-chips";
 import { couldNotLoad, loadFailure, notFound } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { SectionTitle } from "../../../(admin)/components/section-title";
 
 const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
 
@@ -177,7 +178,7 @@ export function useAgentPeople(): {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="text-[12px] font-medium text-foreground">{title}</h3>
+      <SectionTitle title={title} />
       {children}
     </section>
   );

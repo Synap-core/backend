@@ -14,6 +14,7 @@ import {
   queryKeys,
   type UnifiedKey,
   keysOfHolderHref,
+  KEY_STATUS_FILTERS,
 } from "./key-model";
 import { en, fr } from "./copy";
 
@@ -152,11 +153,16 @@ describe("keyStatus", () => {
   it("no expiry or a far one is active", () => {
     expect(keyStatus({ isActive: true })).toEqual({
       kind: "healthy",
-      label: "Active",
+      label: "Works",
+      quiet: true,
     });
     expect(
       keyStatus({ isActive: true, expiresAt: "2027-01-01T00:00:00Z" })
-    ).toEqual({ kind: "healthy", label: "Active" });
+    ).toEqual({
+      kind: "healthy",
+      label: "Works",
+      quiet: true,
+    });
   });
 
   // Deny by default (P5): an active key with no live grant may touch nothing.
@@ -179,7 +185,8 @@ describe("keyStatus", () => {
   it("a granted key stays Active; revoked and expired still win over no access", () => {
     expect(keyStatus({ isActive: true, access: "granted" })).toEqual({
       kind: "healthy",
-      label: "Active",
+      label: "Works",
+      quiet: true,
     });
     expect(keyStatus({ isActive: false, access: "ungranted" }).label).toBe(
       "Revoked"
@@ -200,6 +207,14 @@ describe("keyStatus", () => {
 });
 
 describe("queryKeys status filter: expiry only", () => {
+  // `live` holds expired keys too: it says what it leaves out, never "Active".
+  it("names the default filter by its exception", () => {
+    expect(KEY_STATUS_FILTERS[0]).toEqual({
+      key: "live",
+      label: "Not revoked",
+    });
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-12T12:00:00Z"));

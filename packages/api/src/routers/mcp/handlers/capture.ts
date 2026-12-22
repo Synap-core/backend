@@ -773,11 +773,13 @@ const captureHandler = async (
           ],
         })),
       ];
-      const { relationsFailed, planProblems, planSteps } = checked;
+      const { relationsFailed, planProblems, planSteps, fenceRefusal } =
+        checked;
       const clean =
         relationsFailed.length === 0 &&
         invalidEntities.length === 0 &&
-        planProblems.length === 0;
+        planProblems.length === 0 &&
+        !fenceRefusal;
       return ok({
         status: clean ? "valid" : "invalid",
         dryRun: true,
@@ -799,6 +801,8 @@ const captureHandler = async (
         // as they would be filed (a project step's evidence verdict included).
         ...(planProblems.length ? { planProblems } : {}),
         ...(planSteps ? { planSteps } : {}),
+        // The key's fence refused the whole graph, as filing would.
+        ...(fenceRefusal ? { fenceRefusal } : {}),
         // Advisory, never part of `clean`: these keys WOULD be stored, verbatim
         // and unread. Named so a misspelled key is fixed before it lands.
         ...(checked.unmodeledProperties.length
@@ -818,7 +822,6 @@ const captureHandler = async (
           "identity dedup against EXISTING entities: a match links instead of creating, so its properties would not be validated at write time",
           "workspace re-routing of a lens-less graph: slugs and profiles were checked against the lens you sent (pod-wide base layer when none), a routed workspace may accept more",
           "governance: whether the write auto-applies or is proposed",
-          "a key limited to spaces: whether its grant allows each step where it lands (checked when you file: a refused step is named and nothing is filed)",
         ],
       });
     }

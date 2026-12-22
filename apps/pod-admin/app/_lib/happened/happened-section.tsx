@@ -29,7 +29,7 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@heroui/react";
 import { viewerTimeZone } from "@synap-core/types/activity";
 import type { LensPageSignal } from "@synap-core/types/lens";
@@ -72,15 +72,15 @@ function useRange(): HappenedRange {
   return happenedRangeOf(useSearchParams().get(HAPPENED_RANGE_PARAM));
 }
 
-/** A row's door: its object's page, through the ONE route table. */
-function useOpenEntry() {
-  const router = useRouter();
-  return (e: WorkEntry) => {
-    if (!e.door) return;
-    router.push(
-      openIn({ kind: "object", objectKind: e.door.kind, id: e.door.id }).href
-    );
-  };
+/**
+ * A row's door: its object's page, through the ONE route table. A real link,
+ * so a room opens beside from it (the host's click guard) without its page
+ * being visited first, and a modified click opens the page.
+ */
+function entryHref(e: WorkEntry): string | null {
+  if (!e.door) return null;
+  return openIn({ kind: "object", objectKind: e.door.kind, id: e.door.id })
+    .href;
 }
 
 /** The windows of a range, cut once per range (not per render). */
@@ -91,13 +91,7 @@ function useWindows(range: HappenedRange) {
   return { zone, windows };
 }
 
-function Rows({
-  entries,
-  onSelect,
-}: {
-  entries: WorkEntry[];
-  onSelect: (e: WorkEntry) => void;
-}) {
+function Rows({ entries }: { entries: WorkEntry[] }) {
   return (
     <div className="-mx-3">
       <TimelineList
@@ -106,7 +100,7 @@ function Rows({
         expanded
         onExpand={() => undefined}
         showAllLabel=""
-        onSelect={onSelect}
+        hrefOf={entryHref}
       />
     </div>
   );
@@ -157,7 +151,6 @@ function RangeAtRest({
   showAllHref: string;
 }) {
   const t = useT(HAPPENED_CATALOGS);
-  const open = useOpenEntry();
   const { zone, windows } = useWindows(range);
   const read = trpc.signals.list.useQuery(
     happenedReadInput(scope, windows[0]!.range, HAPPENED_SECTION_READ),
@@ -210,7 +203,7 @@ function RangeAtRest({
         />
       )}
       {partly}
-      <Rows entries={entries.slice(0, HAPPENED_SECTION_ROWS)} onSelect={open} />
+      <Rows entries={entries.slice(0, HAPPENED_SECTION_ROWS)} />
       {more && (
         <div className="flex justify-center pt-2">
           <Link
@@ -228,7 +221,6 @@ function RangeAtRest({
 /** "On this day": each earlier day read together, at most 3 rows each. */
 function OnThisDay({ scope }: { scope: HappenedScope }) {
   const t = useT(HAPPENED_CATALOGS);
-  const open = useOpenEntry();
   const { zone, windows } = useWindows("on-this-day");
   const reads = trpc.useQueries((q) =>
     windows.map((w) =>
@@ -264,7 +256,7 @@ function OnThisDay({ scope }: { scope: HappenedScope }) {
   return (
     <div>
       {partly}
-      <Rows entries={entries} onSelect={open} />
+      <Rows entries={entries} />
     </div>
   );
 }
@@ -292,7 +284,6 @@ function RangePages({
   range: Exclude<HappenedRange, "on-this-day">;
 }) {
   const t = useT(HAPPENED_CATALOGS);
-  const open = useOpenEntry();
   const { zone, windows } = useWindows(range);
   const span = windows[0]!.range;
   const { cursor: first, ...input } = happenedReadInput(
@@ -351,7 +342,7 @@ function RangePages({
         />
       )}
       {partly}
-      <Rows entries={entries} onSelect={open} />
+      <Rows entries={entries} />
       {list.hasNextPage && (
         <div className="flex flex-col items-center gap-2 pt-3">
           {list.isFetchNextPageError ? (

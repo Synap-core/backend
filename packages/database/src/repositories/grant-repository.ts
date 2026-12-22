@@ -33,9 +33,26 @@ export interface AttachGrantInput {
   expiresAt: Date | null;
   label?: string | null;
   clientId?: string | null;
-  /** The role it was minted from (lineage). */
+  /** The stored role it was minted from (lineage). */
   roleId?: string | null;
+  /** The built-in role (`GRANT_PRESETS` id) it was given from (lineage). */
+  presetId?: string | null;
   createdBy: string;
+}
+
+/**
+ * A grant's role lineage (`role_id` / `preset_id`), as a copy of the row
+ * must carry it: the ONE way a grant row is rewritten with its lineage kept
+ * (the hosted-agent clip, an approved ask, a narrowed connect, a preset
+ * upgrade, a rotation). A copy that spelled `roleId: row.roleId` alone lost
+ * a built-in role's lineage; the tripwire `grant-lineage-one-door` refuses
+ * that spelling.
+ */
+export function grantLineage(row: {
+  readonly roleId?: string | null;
+  readonly presetId?: string | null;
+}): { roleId: string | null; presetId: string | null } {
+  return { roleId: row.roleId ?? null, presetId: row.presetId ?? null };
 }
 
 /**
@@ -77,6 +94,7 @@ export interface KeyReach {
       | "label"
       | "expiresAt"
       | "roleId"
+      | "presetId"
     >
   >;
 }
@@ -138,6 +156,7 @@ export class GrantRepository {
             label: input.label ?? null,
             clientId: input.clientId ?? null,
             roleId: input.roleId ?? null,
+            presetId: input.presetId ?? null,
             createdBy: input.createdBy,
           }))
         )
@@ -235,6 +254,7 @@ export class GrantRepository {
         label: grants.label,
         expiresAt: grants.expiresAt,
         roleId: grants.roleId,
+        presetId: grants.presetId,
         revokedAt: grants.revokedAt,
       })
       .from(grants)
@@ -320,7 +340,7 @@ export class GrantRepository {
         expiresAt: r.expiresAt,
         label: r.label,
         clientId: r.clientId,
-        roleId: r.roleId,
+        ...grantLineage(r),
         createdBy: args.by,
         revokedAt: r.revokedAt,
         revokedBy: r.revokedBy,

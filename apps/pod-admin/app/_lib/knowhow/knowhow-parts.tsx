@@ -7,9 +7,10 @@
  * wherever another Know-how page names them; a section is a capped card with
  * "Show all N" (`rules/ui-composition` §4).
  *
- * Marks name the exception only: Off, Draft and "Its skill is off" are the
- * row's one state mark (a pill); Must is a strength, an outlined word in its
- * second line beside the review date; "On" and "Guidance" are never drawn.
+ * Marks name the exception only: Ended, Off, Draft and "Its skill is off" are
+ * the row's one state mark (a pill); Must is a strength, an outlined word in
+ * its second line beside the date it stops; "On" and "Guidance" are never
+ * drawn. These rows live here so any surface naming know-how draws it alike.
  */
 
 import { Button } from "@heroui/react";
@@ -17,24 +18,22 @@ import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, type ReactNode } from "react";
-import { formatDate } from "../../../../lib/format";
-import { useT } from "../../../../lib/i18n/locale-provider";
-import {
-  HolderStack,
-  type StackHolder,
-} from "../../../_lib/access/holder-stack";
-import { kindIcon } from "../../../_lib/object/kind-icon";
-import { ListCard } from "../../components/list-page";
-import { ResourceRow } from "../../components/resource-row";
-import type { StatusKind } from "../../components/status-pill";
+import { formatDate } from "../../../lib/format";
+import { useT } from "../../../lib/i18n/locale-provider";
+import { HolderStack, type StackHolder } from "../access/holder-stack";
+import { kindIcon } from "../object/kind-icon";
+import { ListCard } from "../../(admin)/components/list-page";
+import { ResourceRow } from "../../(admin)/components/resource-row";
+import type { StatusKind } from "../../(admin)/components/status-pill";
 import { KNOWHOW_CATALOGS } from "./copy";
+import { RenewRuleButton } from "./renew-rule";
 import {
   whereLabel,
   type KnowhowSkillRow,
   type KnowhowSpaceLike,
   type PersonalityLike,
 } from "./knowhow-model";
-import { isMust, ruleMarkOf, type RuleRow } from "../rules/_lib/rules-model";
+import { isMust, ruleMarkOf, type RuleRow } from "./rules-model";
 
 /** Each object draws its registry mark, as its page header does (`kindIcon`). */
 export const SkillIcon = kindIcon("instruction_skill");
@@ -77,7 +76,7 @@ export function SkillLine({
   const t = useT(KNOWHOW_CATALOGS);
   const router = useRouter();
   const reach =
-    row.reach.how === "always" ? t("reach.always") : t("reach.fits");
+    row.reach.how === "every-turn" ? t("reach.always") : t("reach.fits");
   return (
     <div data-row-id={row.id} className="rounded-md transition-shadow">
       <ResourceRow
@@ -112,6 +111,7 @@ export function RuleLine({
   where,
   href,
   skillOff = false,
+  renewable = false,
   actions,
 }: {
   rule: RuleRow;
@@ -119,6 +119,8 @@ export function RuleLine({
   href: string;
   /** It joins a skill that is off (`ruleSkillIsOff`). */
   skillOff?: boolean;
+  /** The viewer may renew it (a pod admin): an ended rule offers Renew. */
+  renewable?: boolean;
   /** A door of its own at the row's end (the automation it came with). */
   actions?: ReactNode;
 }) {
@@ -127,12 +129,14 @@ export function RuleLine({
   const m = ruleMarkOf(rule, skillOff);
   const line = [
     where,
-    rule.reviewBy
-      ? t("mark.reviewBy", { date: formatDate(rule.reviewBy) })
-      : null,
+    rule.until ? t("mark.until", { date: formatDate(rule.until) }) : null,
   ]
     .filter(Boolean)
     .join(" · ");
+  const renew =
+    m === "ended" && renewable ? (
+      <RenewRuleButton ruleId={rule.id} workspaceId={rule.workspaceId} />
+    ) : null;
   return (
     <div data-row-id={rule.id} className="rounded-md transition-shadow">
       <ResourceRow
@@ -149,16 +153,25 @@ export function RuleLine({
           )
         }
         status={
-          m === "off"
-            ? mark("stale", t("mark.off"))
-            : m === "draft"
-              ? mark("unknown", t("mark.draft"))
-              : m === "skill-off"
-                ? mark("stale", t("mark.skillOff"))
-                : undefined
+          m === "ended"
+            ? mark("stale", t("mark.ended"))
+            : m === "off"
+              ? mark("stale", t("mark.off"))
+              : m === "draft"
+                ? mark("unknown", t("mark.draft"))
+                : m === "skill-off"
+                  ? mark("stale", t("mark.skillOff"))
+                  : undefined
         }
         onSelect={() => router.push(href)}
-        actions={actions}
+        actions={
+          renew || actions ? (
+            <span className="flex items-center gap-1">
+              {actions}
+              {renew}
+            </span>
+          ) : undefined
+        }
         wrap
       />
     </div>
@@ -213,13 +226,13 @@ export function PersonalityLine({
 export function OffBanner({
   lead,
   detail,
-  href,
+  href = null,
   primary = false,
 }: {
   lead: ReactNode;
   detail?: string;
   /** The skill's page, with its confirmation open (`turnOnHref`). */
-  href: string | null;
+  href?: string | null;
   /** The page's one primary action (the rule page), else a quieter button. */
   primary?: boolean;
 }) {
@@ -257,7 +270,7 @@ export function OffBanner({
 /**
  * An empty list the person can fill (INVITE, `rules/ui-composition` §2): what
  * is missing, why it is worth writing, and the one action that fills it.
- * Without an action it EXPLAINS (a personality is written elsewhere today).
+ * Without an action it EXPLAINS.
  */
 export function KnowhowEmpty({
   title,

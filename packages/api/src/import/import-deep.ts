@@ -71,16 +71,6 @@ export {
   type ItemHome,
 } from "./item-home.js";
 
-/**
- * Asked of the structuring model for every record (`extracted-records.ts`
- * rules 7 and 8). The code checks the passage is in the note and drops the
- * statuses the passage does not state, whatever the model answers.
- */
-export const EXCERPT_INSTRUCTION = [
-  "For EVERY entity you return, set `excerpt` (or `properties.excerpt` if there is no such field) to the passage of the note it was drawn from, copied VERBATIM, character for character: no summary, no rewording, no ellipsis. Pick the lines that say what the entity is about, up to a few paragraphs.",
-  'Never state what the note does not state: leave a status, a confidence or a verdict empty unless the note itself says it, and never pick "Other" or "Unknown" to fill a list.',
-].join(" ");
-
 /** Minimal shape of the intelligence client's structure() we depend on. */
 export interface StructureCapableClient {
   structure(input: {
@@ -667,9 +657,10 @@ export async function deepStructureImportItems(
           client.structure({
             text,
             ...(context ? { context } : {}),
-            instructions: [opts.instructions, EXCERPT_INSTRUCTION]
-              .filter(Boolean)
-              .join("\n\n"),
+            // Sent as assembled: already within STRUCTURE_INSTRUCTIONS_BUDGET,
+            // and the IS refuses more (structure.ts max 2000). The excerpt and
+            // no-invented-status asks live in the IS schema and prompt.
+            instructions: opts.instructions,
             hints: {
               availableProfiles: opts.availableProfiles,
               existingEntityNames: waveHint,

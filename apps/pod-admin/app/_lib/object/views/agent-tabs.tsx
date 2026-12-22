@@ -38,7 +38,6 @@ import {
   Sparkles,
   UserRound,
   VenetianMask,
-  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
@@ -61,6 +60,8 @@ import { FilterChip, FilterRow } from "../../../(admin)/components/filter-chip";
 import { WriteRefusal, writeRefusalDetail } from "../../receipt/write-refusal";
 import { objectPage } from "../content/markdown-model";
 import { objectViewsT } from "./copy";
+import { DoorChip } from "../door-chip";
+import { SectionTitle } from "../../../(admin)/components/section-title";
 
 /** A titled block of a tab. */
 export function TabSection({
@@ -78,14 +79,7 @@ export function TabSection({
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="flex items-baseline gap-1.5 text-[12px] font-medium text-foreground">
-          {title}
-          {count ? (
-            <span className="tabular text-[11.5px] text-foreground/45">
-              {count}
-            </span>
-          ) : null}
-        </h3>
+        <SectionTitle title={title} count={count} />
         {door}
       </div>
       {children}
@@ -548,25 +542,13 @@ export function PersonalityChip({
   removeLabel?: string;
 }) {
   return (
-    <span className="inline-flex h-6 items-center rounded-md text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/12">
-      <Link
-        href={personalityHref(p.slug)}
-        className="inline-flex h-full items-center gap-1 rounded-md px-2 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-      >
-        <VenetianMask aria-hidden className="h-3 w-3 text-foreground/50" />
-        {p.name}
-      </Link>
-      {onRemove && (
-        <button
-          type="button"
-          aria-label={removeLabel}
-          onClick={onRemove}
-          className="inline-flex h-full items-center rounded-r-md px-1.5 text-foreground/45 hover:bg-content2/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-        >
-          <X aria-hidden className="h-3 w-3" />
-        </button>
-      )}
-    </span>
+    <DoorChip
+      href={personalityHref(p.slug)}
+      Icon={VenetianMask}
+      label={p.name}
+      onRemove={onRemove}
+      removeLabel={removeLabel}
+    />
   );
 }
 

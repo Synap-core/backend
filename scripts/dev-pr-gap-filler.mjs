@@ -31,6 +31,10 @@
  * Run:  node dev-pr-gap-filler.mjs          post the gaps (needs SYNAP_POD_URL + SYNAP_OBS_KEY)
  *       node dev-pr-gap-filler.mjs --dry    print what would be posted, post nothing (also the default with no key)
  *       node dev-pr-gap-filler.mjs --repo backend   only that repo (name or owner/name; repeatable)
+ *       node dev-pr-gap-filler.mjs --pr owner/name#12   REPLAY those PRs' fates, however old (after GAPFILL_SINCE;
+ *           repeatable; the state file is neither read nor written). For a pause still waiting on a PR that ended:
+ *           a hold reads only its OWNER's facts, so post with a key that acts for the owner of the paused work.
+ *           The pod records that person's copy once and wakes what waits on it; a copy they already have changes nothing.
  * Env:  SYNAP_POD_URL, SYNAP_OBS_KEY (never printed), SYNAP_READER_APP_ID + SYNAP_READER_APP_KEY_FILE
  *       (the Reader App's id and private key PEM file; or SYNAP_READER_APP_KEY with the PEM itself),
  *       GAPFILL_SINCE (ISO time, required), GAPFILL_GRACE_MIN (default 10), GAPFILL_LOOKBACK_H (default 72),
@@ -141,6 +145,18 @@ export function parseRepos(argv, env) {
   return list.map((r) => (r.includes("/") ? r : `${ORG}/${r}`));
 }
 
+/** The PRs `--pr owner/name#12` names (a bare repo name is the org's). Throws on another shape. */
+export function parsePrs(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== "--pr") continue;
+    const m = /^(?:([\w.-]+)\/)?([\w.-]+)#(\d+)$/.exec(argv[++i] ?? "");
+    if (!m) throw new Error(`--pr ${argv[i] ?? ""}: expected owner/name#12`);
+    out.push({ repo: `${m[1] ?? ORG}/${m[2]}`, number: Number(m[3]) });
+  }
+  return out;
+}
+
 // ── GitHub (Reader App) ──────────────────────────────────────────────────────
 
 async function gh(path, token, init = {}) {
@@ -229,31 +245,45 @@ async function main(argv = process.argv.slice(2), env = process.env) {
     env.GAPFILL_STATE ??
     join(homedir(), ".local/state/synap/pr-gap-filler.json");
   const state = loadState(stateFile);
-  const posted = new Set(Object.keys(state.posted));
+  const replay = parsePrs(argv);
+  const posted = new Set(replay.length ? [] : Object.keys(state.posted));
   let failed = 0;
   let recorded = 0;
 
-  for (const repo of parseRepos(argv, env)) {
+  const repos = replay.length
+    ? [...new Set(replay.map((p) => p.repo))]
+    : parseRepos(argv, env);
+  for (const repo of repos) {
     let pulls;
     let defaultBranch;
     try {
       defaultBranch = (await gh(`/repos/${repo}`, token)).default_branch;
-      pulls = await gh(
-        `/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=${PER_PAGE}`,
-        token
-      );
+      pulls = replay.length
+        ? await Promise.all(
+            replay
+              .filter((p) => p.repo === repo)
+              .map((p) => gh(`/repos/${repo}/pulls/${p.number}`, token))
+          )
+        : await gh(
+            `/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=${PER_PAGE}`,
+            token
+          );
     } catch (err) {
       console.warn(`${repo}: read failed, skipped this run: ${err.message}`);
+      // A replay was asked for these PRs by name: a skipped one is a failure.
+      if (replay.length) failed++;
       continue;
     }
     const facts = pulls
+      // A replayed PR may still be open: it has no fate to post.
+      .filter((pr) => pr.state === "closed")
       .map((pr) => closedPullObservation(pr, repo, defaultBranch))
       .filter(Boolean);
     for (const obs of selectGaps(facts, {
       since,
       now,
       graceMs,
-      lookbackMs,
+      lookbackMs: replay.length ? Infinity : lookbackMs,
       posted,
     })) {
       if (dry) {
@@ -265,7 +295,7 @@ async function main(argv = process.argv.slice(2), env = process.env) {
         console.warn(
           `The pod refused the key (${error}). Nothing more posted this run.`
         );
-        saveState(stateFile, state, now.getTime());
+        if (!replay.length) saveState(stateFile, state, now.getTime());
         return;
       }
       if (error) {
@@ -277,7 +307,7 @@ async function main(argv = process.argv.slice(2), env = process.env) {
       recorded++;
     }
   }
-  if (!dry) saveState(stateFile, state, now.getTime());
+  if (!dry && !replay.length) saveState(stateFile, state, now.getTime());
   console.log(
     `${dry ? "[dry] " : ""}PR gap-filler: ${recorded} posted (the pod keeps each fact once), ${failed} refused.`
   );

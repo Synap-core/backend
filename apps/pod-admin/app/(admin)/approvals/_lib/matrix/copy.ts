@@ -24,8 +24,6 @@ export const en = {
   "row.writesFailed": "Couldn’t read how its writes land.",
   "row.writesHidden": "Only its owner or a pod admin can see this.",
   "row.computerDecides": "Set by its computer, {computer}",
-  "row.change": "Change",
-  "row.change.aria": "Change how {name}’s writes land",
   "row.why": "Why, per space",
   "row.why.aria": "What {name} may do in each space, and why",
   showAll: "Show all {count} agents",
@@ -76,8 +74,6 @@ export const fr: Catalog<typeof en> = {
   "row.writesHidden":
     "Seul son propriétaire ou un administrateur du pod peut voir ceci.",
   "row.computerDecides": "Réglé par son ordinateur, {computer}",
-  "row.change": "Changer",
-  "row.change.aria": "Changer comment s’appliquent les écritures de {name}",
   "row.why": "Pourquoi, par espace",
   "row.why.aria": "Ce que {name} peut faire dans chaque espace, et pourquoi",
   showAll: "Afficher les {count} agents",

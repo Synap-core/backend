@@ -71,6 +71,7 @@ import {
   templateRulesConverged,
   reconcileBaseDefaults,
   finishBootConvergence,
+  overlayDefinitionForIdentifiedBase,
   type ResolvedWorkspaceTemplate,
   type TemplateCatalogView,
 } from "@synap/api";
@@ -296,11 +297,21 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
 
       // Layer 1, additively, binding the template identity (never the
       // version: this util does not stamp).
+      // An OVERLAY attached to a space that had no identity IS its identity,
+      // but its shell (subtype, visibility) is its BASE's: written here, it
+      // relabelled the space at every boot, and a lookup by subtype could then
+      // pick it as the base. Same shell-less definition as the pack pass.
+      const definition =
+        resolved.workspaceDefinition as unknown as WorkspaceDefinitionInput;
+      const isOverlay = resolved.dependencies.some(
+        (d) => (d.relation ?? "require") === "compose"
+      );
       const report = await reconcileWorkspaceFromDefinition({
         workspaceId: ws.id,
         userId: ws.ownerId,
-        definition:
-          resolved.workspaceDefinition as unknown as WorkspaceDefinitionInput,
+        definition: isOverlay
+          ? overlayDefinitionForIdentifiedBase(definition)
+          : definition,
         packageSlug: templateKey,
       });
       // A template lifecycle layer 1 could not declare (the `campaign` kind

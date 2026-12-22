@@ -85,6 +85,8 @@ export interface ObservationKeyHolder {
   /** NULL: a claim older than 0555, whose principal is unknown. */
   principalUserId: string | null;
   principalAgentUserId: string | null;
+  /** When the key was claimed (the recorded event was written then). */
+  claimedAt: Date;
 }
 
 export type ObservationKeyClaim =
@@ -137,6 +139,7 @@ export async function claimObservationKey(
       trust: observationKeys.trust,
       principalUserId: observationKeys.principalUserId,
       principalAgentUserId: observationKeys.principalAgentUserId,
+      claimedAt: observationKeys.claimedAt,
     })
     .from(observationKeys)
     .where(eq(observationKeys.key, key))
@@ -151,6 +154,7 @@ export async function claimObservationKey(
       trust: held.trust,
       principalUserId: held.principalUserId,
       principalAgentUserId: held.principalAgentUserId,
+      claimedAt: held.claimedAt,
     },
     supersedable:
       eventId !== null &&

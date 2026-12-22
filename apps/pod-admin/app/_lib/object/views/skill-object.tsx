@@ -51,7 +51,7 @@ import { ConfirmModal } from "../../../(admin)/components/confirm-modal";
 import { ProposedObject } from "../../../proposal/[id]/ProposedObject";
 import { objectLayerOf } from "../../../proposal/[id]/proposed-object-model";
 import { TOOLS_CATALOGS } from "../../../(admin)/tools/_lib/copy";
-import { KNOWHOW_CATALOGS } from "../../../(admin)/knowhow/_lib/copy";
+import { KNOWHOW_CATALOGS } from "../../knowhow/copy";
 import {
   RuleBody,
   RuleRail,
@@ -68,8 +68,11 @@ import {
 import { sameWords } from "../../../(admin)/knowhow/_lib/edit-model";
 import {
   ruleFactsOf,
+  skillReach,
   TURN_ON_PARAM,
-} from "../../../(admin)/knowhow/_lib/knowhow-model";
+} from "../../knowhow/knowhow-model";
+import { ruleIsEnded } from "../../knowhow/rules-model";
+import { RenewRuleModal } from "../../knowhow/renew-rule";
 import { useConsoleRole } from "../../../(admin)/components/side-nav-role";
 import { skillRow } from "../../../(admin)/tools/_lib/skills-model";
 import { approvedStatus } from "../../../(admin)/tools/_lib/tool-status";
@@ -106,7 +109,8 @@ export function SkillObject({
   const k = useT(KNOWHOW_CATALOGS);
   const utils = trpc.useUtils();
   const query = trpc.skills.get.useQuery(
-    { id, allSpaces: true },
+    // An expired rule opens too: its page is where it is renewed.
+    { id, allSpaces: true, includeExpired: true },
     { retry: false }
   );
   // The changes waiting on it, drawn and decided on this page; once one
@@ -118,6 +122,7 @@ export function SkillObject({
     },
   });
   const workspaceId = query.data?.skill.workspaceId ?? null;
+  const [renewing, setRenewing] = useState(false);
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     enabled: Boolean(workspaceId),
     retry: false,
@@ -268,12 +273,22 @@ export function SkillObject({
           }).href,
         }
       : undefined;
+  const ended = knowhow === "rule" && ruleIsEnded(ruleFactsOf(skill.metadata));
+  // A space that sends it every turn sets that in the space.
+  const bySpace = skillReach(skill, spaces.data ?? []).bySpace;
   const factDoors: FactDoors | undefined = editable
     ? {
         where: whereMovable ? openEdit("where") : spaceDoor,
         ...(knowhow === "skill"
-          ? { reaches: spaceDoor, agents: openEdit("agents") }
-          : {}),
+          ? {
+              reaches: (bySpace && spaceDoor) || openEdit("reaches"),
+              agents: openEdit("agents"),
+            }
+          : {
+              // A rule known by its slug alone has no strength to set.
+              strength: ruleRead.data ? openEdit("strength") : undefined,
+              until: () => setRenewing(true),
+            }),
       }
     : undefined;
   const instructionsSection = instruction && !wordsAreTitle && (
@@ -312,13 +327,15 @@ export function SkillObject({
           summary: skill.description?.trim() || undefined,
           // Know-how marks the exception only: Off, never On; a rule in
           // effect whose skill is off says so (its cause is atop the body).
-          status: knowhow
-            ? !skill.approved
-              ? approvedStatus(skill)
-              : knowhow === "rule" && factOff
-                ? { kind: "stale" as const, label: k("mark.skillOff") }
-                : null
-            : approvedStatus(skill),
+          status: ended
+            ? { kind: "stale" as const, label: k("mark.ended") }
+            : knowhow
+              ? !skill.approved
+                ? approvedStatus(skill)
+                : knowhow === "rule" && factOff
+                  ? { kind: "stale" as const, label: k("mark.skillOff") }
+                  : null
+              : approvedStatus(skill),
           breadcrumb: frame.breadcrumb?.(skill.name),
           primaryAction,
           ...(editable && knowhow
@@ -379,7 +396,7 @@ export function SkillObject({
           </ProposedChangesDoor>
         ),
         ...(knowhow === "skill"
-          ? { rail: <SkillRail skillId={skill.id} slug={row.slug} /> }
+          ? { rail: <SkillRail skill={skill} /> }
           : knowhow === "rule"
             ? { rail: <RuleRail skillId={skill.id} /> }
             : {}),
@@ -402,6 +419,13 @@ export function SkillObject({
           row={skill}
           focus={editing}
           onClose={() => setEditing(null)}
+        />
+      )}
+      {renewing && (
+        <RenewRuleModal
+          ruleId={skill.id}
+          workspaceId={skill.workspaceId}
+          onClose={() => setRenewing(false)}
         />
       )}
       <ConfirmModal

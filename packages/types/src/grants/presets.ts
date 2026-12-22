@@ -589,7 +589,7 @@ export function matchGrantRole(
 export interface GrantRoleInput {
   name: string;
   description?: string;
-  grant: Omit<GrantMintInput["grant"], "label" | "roleId"> & {
+  grant: Omit<GrantMintInput["grant"], "label" | "roleId" | "presetId"> & {
     /** Omitted → the role sets no lifetime; a number → days; null → never. */
     expiresInDays?: number | null;
   };

@@ -531,7 +531,7 @@ A pathway is not a new object. It is a lens: a goal (`workKind: "pathway"`), a r
 
 **Dates.** `plannedFor` is when a step may start, `dueBy` is its deadline: a month (`2027-03`), a day (`2027-03-14`) or an ISO date-time with its offset. Put a date only where the person gave one, or the thing the step is about has one.
 
-**Every choice is a decision; every branch is one of its options.** A choice the person must make is a `decision` with `decisionStatus: "proposed"`, its `decisionOptions` and one `recommendedOption` (fields: `writes`). A proposed decision that an agent wrote asks the person by itself: it becomes an ask they owe (wait kind `decide`). The `decisions` number in needs-you counts pending proposals, not these asks.
+**Every choice is a decision; every branch is one of its options.** A choice the person must make is a `decision` with `decisionStatus: "proposed"`, its `decisionOptions` and one `recommendedOption` (fields: `writes`). A proposed decision that an agent wrote is the person's to accept or reject on the decision itself (a needs-you row derived from its status); with real alternatives it also becomes an ask they owe (wait kind `decide`). The `decisions` number in needs-you counts pending proposals, not these.
 
 - A step that runs whatever is chosen waits on the decision: accepted clears it, rejected holds it.
 - A step that runs only for ONE option is an arm of the decision. In the plan, its link names the option: `{ "type": "blocked_by", "fromRef": "<step>", "toEntityRef": "<decision>", "option": "angels" }` (the option's `value`, else its `label`). When the person chooses, the arm chosen goes on, every other arm closes as skipped, and a skipped step holds nothing that waits on it. When no arm matches the choice, nothing is skipped and the owner is told. A rejected decision holds every arm. The pod refuses an option the decision does not list.
@@ -1074,7 +1074,8 @@ synap get entity <id> --json
 
 ```bash
 synap create entity --profile=decision --name="Use Typesense for entity search" \
-  --props='{"summary":"Use Typesense for entity search","decisionStatus":"accepted"}' --json
+  --props='{"summary":"Use Typesense for entity search"}' --json
+# Born `proposed`: accepting it is the person's, on the decision itself (an agent's "accepted" is a proposal).
 # Retrieve later with the one read verb: synap ask "Typesense decision"
 ```
 
@@ -1096,8 +1097,9 @@ synap create entity --profile=knowledge --name="Verify library APIs at runtime" 
   --content=$'Validate the installed version before depending on an API.' --json
 
 # A Decision is its own lifecycle entity; link it to the supporting Knowledge.
+# Born `proposed`; the person accepts it on the decision itself.
 synap create entity --profile=decision --name="Use Typesense for entity search" \
-  --props='{"summary":"pgvector deferred to V1; Typesense ships now","decisionStatus":"accepted"}' --json
+  --props='{"summary":"pgvector deferred to V1; Typesense ships now"}' --json
 
 # A Reference is source material, not a Knowledge form. Create/use a source
 # entity or document and link it as evidence; global runbooks remain knowledge_keys.
@@ -1248,15 +1250,13 @@ User: _"I'm trying to figure out whether we should build our own orchestrator or
      } }
    ```
 
-4. When the user picked through an answered `confirm`/`choose` ask, the pod ALREADY filed the decision (`slot.decisionId`) — link that one, never create a twin. Picked in plain chat? Create it yourself, linked to the question:
+4. When the user picked through an answered `confirm`/`choose` ask, the pod ALREADY filed the decision (`slot.decisionId`) — link that one, never create a twin. Picked in plain chat? Relay their words to your ask (`synap_relay_answer`): that files the decision as theirs, accepted. With no ask to relay to, create it yourself, linked to the question; it is born `proposed` and the person accepts it on the decision itself (an agent never writes `accepted`):
 
    ```json
    POST /api/hub/entities
    { "profileSlug": "decision",
      "title": "Use LangGraph orchestrator over OpenClaude native",
      "properties": {
-       "decisionStatus": "accepted",
-       "decidedAt": "2026-04-22",
        "rationale": "Separates Orchestration Brain from UX.",
        "alternatives": "Standardize on OpenClaude's multi-agent logic.",
        "projectId": "ent_project_eve"
@@ -1782,8 +1782,6 @@ POST /api/hub/entities
   "profileSlug": "decision",
   "title": "Use LangGraph orchestrator over OpenClaude native",
   "properties": {
-    "decisionStatus": "accepted",
-    "decidedAt": "2026-04-20",
     "summary": "Dedicated orchestrator service; OpenClaude CLI as UX",
     "rationale": "Separates the Orchestration Brain (LangGraph) from the UX (OpenClaude CLI).",
     "alternatives": "Standardize entirely on OpenClaude's multi-agent logic.",
@@ -1792,9 +1790,9 @@ POST /api/hub/entities
 }
 ```
 
-This creates a first-class decision entity linked to Project Eve. It shows up in traversals, can be superseded later (`supersededBy: newDecisionId`), and survives governance. Memory can't do any of that.
+This creates a first-class decision entity linked to Project Eve, born `proposed`: recording it accepted is the person's answer (on the decision itself, or their words relayed to your ask), never an agent's `"accepted"`, which only files a proposal. It shows up in traversals, can be superseded later (`supersededBy: newDecisionId`), and survives governance. Memory can't do any of that.
 
-**A decision the PERSON must make** — create it with `decisionStatus: "proposed"` and the pod asks them for you: pass `decisionOptions` (≤8 of `{label, value?, description?}`) and `recommendedOption` (an option's `value`, else its `label`); set `sourceSessionId` to keep the question in your session. With no options the person sees its `title` with Accept / Reject, each saying what it does. So give it a short `title` (the decision itself, never "Decide: …") and a `summary` that says what the title does not. Only a decision YOU propose asks: a person's own proposed decision is their note, and the pod never asks them about it. Their answer UPDATES that decision — never create a second one. Every answered `confirm`/`choose` ask already files its decision (`slot.decisionId`): don't create one for it. A person-owned slot blocked on a decision is ANSWERED by them (Yes/No or a choice) — it is never closed by marking it done. **Before you recommend**, recall the user's past decisions (`synap_ask`, or find `decision` entities) so your pick follows their past choices.
+**A decision the PERSON must make** — create it as a `decision`: an agent's decision is born `decisionStatus: "proposed"` (unless you name a status), and accepting or rejecting it is the person's alone, on the decision itself: it shows in their needs-you, its page offers Accept (and Reject), and you cannot accept it. **With real alternatives** it also ASKS them to choose: pass `decisionOptions` (2 to 8 of `{label, value?, description?}`) and `recommendedOption` (an option's `value`, else its `label`), or list the alternatives in `alternatives` (one `- Label — what it does` line each); set `sourceSessionId` to keep that question in your session. With no alternatives no card is filed. So give it a short `title` (the decision itself, never "Decide: …") and a `summary` that says what the title does not. Only a decision YOU propose asks: a person's own proposed decision is their note, and the pod never asks them about it. Their answer UPDATES that decision — never create a second one. Every answered `confirm`/`choose` ask already files its decision (`slot.decisionId`): don't create one for it. A person-owned slot blocked on a decision is ANSWERED by them (Yes/No or a choice) — it is never closed by marking it done. **Before you recommend**, recall the user's past decisions (`synap_ask`, or find `decision` entities) so your pick follows their past choices.
 
 ### Post to the user's personal channel
 
@@ -3437,10 +3435,13 @@ describing it:
   lay them out on a whiteboard with `synap_place_on_board` (Hub
   `POST /api/hub/whiteboards/{viewId}/placements`): `resources` of
   `{kind: entity|view|cellInstance|cellDefinition|html|url|automation|artboard-deck}`,
-  optional `options` `{x, y, frameId, layout}`. New shapes appear at once,
+  optional `options` `{x, y, frameId, frame, layout}`. New shapes appear at once,
   marked pending until the person keeps or rejects them; changing or removing
   shapes (`update`, `remove`) is a proposal. Read the board first with
-  `synap_read_board`.
+  `synap_read_board`. For a conversation, pass `options.frame: {key, title?}`
+  (key = the channel id): the shapes go inside the frame `shape:conv-<key>`,
+  which the call makes when the board has none (a create, like the shapes) and
+  otherwise reuses; use `frameId` only for a frame you read off the board.
 
 **Rules:** show when it genuinely helps the user see or act — not every turn, one
 surface at a time. Lead with the direct answer, THEN open. `focus_surface` only

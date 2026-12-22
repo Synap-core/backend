@@ -9,6 +9,9 @@
  * the first-wins dedupe picks the same row whatever order membership returns.
  * (Which twin SHOULD win is a pending ontology decision — not asserted here
  * beyond "stable".)
+ *
+ * And the label: a row's `workspaceId` is the kind's own home, never the space
+ * it happened to be read through.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -62,7 +65,7 @@ function payloadOf(
   const block = result.content?.[0];
   if (!block || block.type !== "text") throw new Error("expected text");
   return JSON.parse(block.text) as {
-    profiles: Array<{ slug: string; workspaceId?: string }>;
+    profiles: Array<{ id?: string; slug: string; workspaceId?: string | null }>;
     workspacesFailed?: Array<{ workspaceId: string; error: string }>;
   };
 }
@@ -95,6 +98,12 @@ describe("synap_list_profiles — multi-workspace failures + stable order", () =
   });
 
   it("the first-wins row does not depend on membership order", async () => {
+    // Two DIFFERENT rows share the slug: the id says which one won.
+    listProfiles.mockImplementation(
+      async ({ workspaceId }: { workspaceId: string }) => ({
+        profiles: [{ id: `task-of-${workspaceId}`, slug: "task", workspaceId }],
+      })
+    );
     for (const order of [
       ["ws-b", "ws-a"],
       ["ws-a", "ws-b"],
@@ -103,12 +112,33 @@ describe("synap_list_profiles — multi-workspace failures + stable order", () =
       const payload = payloadOf(
         await readHandlers.synap_list_profiles!(makeCtx())
       );
-      expect(payload.profiles.find((p) => p.slug === "task")?.workspaceId).toBe(
-        "ws-a"
-      );
+      expect(payload.profiles.map((p) => p.id)).toEqual(["task-of-ws-a"]);
       expect(payload.workspacesFailed).toBeUndefined();
     }
   });
+
+  it.each([{}, { detail: "full" as const }])(
+    "labels a kind with its real home, or null, not the space it was read through (%o)",
+    async (args) => {
+      // Every space lists both: a pod-wide kind homed in ws-b, a base kind.
+      listProfiles.mockImplementation(async () => ({
+        profiles: [
+          { id: "p1", slug: "recipe", workspaceId: "ws-b" },
+          { id: "p2", slug: "task", workspaceId: null },
+        ],
+      }));
+      getUserMemberWorkspaceIds.mockResolvedValue(["ws-a", "ws-b"]);
+      const payload = payloadOf(
+        await readHandlers.synap_list_profiles!({ ...makeCtx(), args })
+      );
+      expect(
+        payload.profiles.map(({ slug, workspaceId }) => ({ slug, workspaceId }))
+      ).toEqual([
+        { slug: "recipe", workspaceId: "ws-b" },
+        { slug: "task", workspaceId: null },
+      ]);
+    }
+  );
 
   it("gathers only ACTIVE workspaces: an archived one is neither read nor reported", async () => {
     const archived = new Set(["ws-old"]);

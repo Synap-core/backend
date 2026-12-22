@@ -11,11 +11,16 @@
  *   - otherwise ⇒ CREATE a `decision`, link it to what the agent looked at,
  *     and stamp `decisionId` on the slot.
  *
- * A RELAYED answer (an agent carried the person's words, `via: 'relayed'`,
- * not yet confirmed by their tap) files neither: the same create or update is
- * PROPOSED by the relaying agent for the person to confirm (founder, 4 Dec
- * 2026) and returned as `{status: 'proposed'}`, which is success. Nothing is
- * linked or stamped on the slot: no decision exists until they approve it.
+ * AN ANSWER NEVER ASKS TWICE (plan aad5dabc S10, 21 Dec 2026; replaces the
+ * 4 Dec 2026 line that a relayed answer files a proposal): the person's own
+ * answer decides, whether they tapped it or an agent relayed their words
+ * verbatim (`via: 'relayed'`, `quote`). A relay reaches this door only at
+ * ROUTINE stakes: a commitment waits for the person's own tap
+ * (`relaySessionAnswer`). So a relayed answer files the decision as the
+ * person, like a tap, and keeps the relay on the record (`answeredVia`,
+ * `relayedBy`, `relayQuote`); "Not what I said" re-opens it
+ * (`correctRelayedAnswer`). Seven relayed answers on 21 Dec filed seven
+ * proposals for the person to approve again (finding 9281f15f).
  *
  * NOT IN THE ANSWER'S TRANSACTION, deliberately: the decision goes through the
  * canonical entity door (`decision-entity-door.ts`), which owns its own writes
@@ -36,7 +41,6 @@ import {
 } from "./decision-from-answer.js";
 import {
   createDecisionEntity,
-  proposeRelayedDecision,
   updateDecisionEntity,
 } from "./decision-entity-door.js";
 
@@ -45,6 +49,10 @@ const logger = createLogger({ module: "file-answer-decision" });
 export type DecisionFilingOutcome =
   | { status: "filed"; decisionId: string; slotStamped: boolean }
   | { status: "updated"; decisionId: string }
+  /**
+   * No longer produced (S10: a relayed answer files as the person). Kept on
+   * the wire type the apps typecheck against until they stop reading it.
+   */
   | { status: "proposed"; proposalId: string; decisionId?: string }
   | { status: "failed"; reason: string };
 
@@ -101,12 +109,6 @@ export async function fileAnswerDecision(p: {
     workspaceId: p.session.workspaceId,
     sessionId: p.session.id,
   };
-  // An agent relayed it and the person has not confirmed it: a proposal.
-  const relayedBy =
-    p.answer.via === "relayed" && !p.answer.confirmedAt
-      ? (p.answer.relayedBy ?? null)
-      : null;
-
   if (p.slot.decisionId) {
     try {
       // The decision is somebody's record: the answer writes what it decided
@@ -135,19 +137,6 @@ export async function fileAnswerDecision(p: {
         answer: p.answer,
       });
       const deleteProperties = staleRelayFields(existing, p.answer);
-      if (relayedBy) {
-        const proposalId = await proposeRelayedDecision(scope, relayedBy, {
-          op: "update",
-          id: p.slot.decisionId,
-          properties,
-          deleteProperties,
-        });
-        return {
-          status: "proposed",
-          proposalId,
-          decisionId: p.slot.decisionId,
-        };
-      }
       await updateDecisionEntity(
         scope,
         p.slot.decisionId,
@@ -157,20 +146,6 @@ export async function fileAnswerDecision(p: {
       return { status: "updated", decisionId: p.slot.decisionId };
     } catch (err) {
       return failed(err, p, "update");
-    }
-  }
-
-  if (relayedBy) {
-    try {
-      const proposalId = await proposeRelayedDecision(scope, relayedBy, {
-        op: "create",
-        title: draft.title,
-        properties: draft.properties,
-        projectId: p.session.projectId,
-      });
-      return { status: "proposed", proposalId };
-    } catch (err) {
-      return failed(err, p, "create");
     }
   }
 

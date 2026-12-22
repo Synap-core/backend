@@ -99,7 +99,7 @@ describe("a rule's one mark", () => {
         },
       }),
     ]);
-    expect(r?.reviewBy).toBe("2027-01-15T00:00:00.000Z");
+    expect(r?.until).toBe("2027-01-15T00:00:00.000Z");
     expect(r?.factSkillId).toBe("s1");
   });
 

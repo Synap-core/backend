@@ -101,22 +101,34 @@ describe("skillReach — how a skill reaches an agent", () => {
     workspaceId: BRAND,
   });
 
-  it("its own alwaysOn wins: Always", () => {
+  it("says Every turn only for what the turn honours", () => {
+    const every = (over: object) =>
+      skillReach({ ...brandSkill, scope: "pod", ...over }, []).how;
+    expect(every({ metadata: { autoLoad: true } })).toBe("every-turn");
+    expect(every({ slug: "system/core", alwaysOn: true })).toBe("every-turn");
+    // The turn ignores `alwaysOn` on any other row.
+    expect(every({ alwaysOn: true })).toBe("fits");
+    // Too long to ever be sent every turn: it loads when it fits.
     expect(
-      skillReach({ ...brandSkill, alwaysOn: true }, [
-        brandDeclares("on-demand"),
-      ])
-    ).toEqual({ how: "always", when: null });
+      every({ metadata: { autoLoad: true }, body: "x".repeat(24_000) })
+    ).toBe("fits");
   });
 
   it("else its space's declaration, with the space's when line", () => {
     expect(skillReach(brandSkill, [brandDeclares("always")])).toEqual({
-      how: "always",
+      how: "every-turn",
+      bySpace: true,
       when: null,
     });
     expect(
       skillReach(brandSkill, [brandDeclares("on-demand", "drafting a post")])
-    ).toEqual({ how: "fits", when: "drafting a post" });
+    ).toEqual({ how: "fits", bySpace: false, when: "drafting a post" });
+    // Over the space's per-skill budget the turn demotes it.
+    expect(
+      skillReach({ ...brandSkill, body: "x".repeat(9_000) }, [
+        brandDeclares("always"),
+      ]).how
+    ).toBe("fits");
   });
 
   it("reads only the skill's OWN space (wrong rule: any space that names the slug)", () => {
@@ -125,17 +137,18 @@ describe("skillReach — how a skill reaches an agent", () => {
     ]);
     expect(skillReach(brandSkill, [sales])).toEqual({
       how: "fits",
+      bySpace: false,
       when: null,
     });
     // A pod-wide skill is never re-scoped by a space that lists it.
     expect(
       skillReach({ ...brandSkill, scope: "pod", workspaceId: null }, [sales])
-    ).toEqual({ how: "fits", when: null });
+    ).toEqual({ how: "fits", bySpace: false, when: null });
   });
 
   it("resolves a bare ref to the system/ row (the one expansion), never a suffix guess", () => {
     const sys = { ...brandSkill, slug: "system/brand/checklist" };
-    expect(skillReach(sys, [brandDeclares("always")]).how).toBe("always");
+    expect(skillReach(sys, [brandDeclares("always")]).how).toBe("every-turn");
     const nested = { ...brandSkill, slug: "system/x/brand/checklist" };
     expect(skillReach(nested, [brandDeclares("always")]).how).toBe("fits");
   });
@@ -191,7 +204,7 @@ describe("knowhowSkillsOf — the instruction skills, never a rule or code", () 
 });
 
 describe("a rule's facts from its row", () => {
-  it("reads draft, review date and the skill it joins", () => {
+  it("reads draft, end date and the skill it joins", () => {
     expect(
       ruleFactsOf({
         rule: {
@@ -202,7 +215,7 @@ describe("a rule's facts from its row", () => {
       })
     ).toEqual({
       draft: true,
-      reviewBy: "2027-01-15T00:00:00.000Z",
+      until: "2027-01-15T00:00:00.000Z",
       factSkillId: "fact-1",
     });
   });
@@ -210,11 +223,11 @@ describe("a rule's facts from its row", () => {
   it("reads a field of the wrong type as absent, never as a value", () => {
     expect(
       ruleFactsOf({ rule: { draft: "yes", expiresAt: "soon", factSkillId: 4 } })
-    ).toEqual({ draft: false, reviewBy: null, factSkillId: null });
+    ).toEqual({ draft: false, until: null, factSkillId: null });
     // A prose rule has no blob: nothing to mark.
     expect(ruleFactsOf({})).toEqual({
       draft: false,
-      reviewBy: null,
+      until: null,
       factSkillId: null,
     });
   });
@@ -259,12 +272,20 @@ describe("personalities", () => {
       { id: "dev", skills: ["house/writing"] },
     ];
     expect(
-      personalitiesLoading(people, "system/synap/creative-director").map(
-        (p) => p.id
-      )
+      personalitiesLoading(people, {
+        id: "sys",
+        slug: "system/synap/creative-director",
+        name: "Creative director",
+      }).map((p) => p.id)
     ).toEqual(["cto"]);
-    // A skill with no slug is loaded by none (nothing can name it).
-    expect(personalitiesLoading(people, null)).toEqual([]);
+    // A row with no slug is named by its id (a rule the rule loop wrote).
+    expect(
+      personalitiesLoading([{ id: "p", skills: ["r1"] }], {
+        id: "r1",
+        slug: null,
+        name: "Never on Friday",
+      })
+    ).toHaveLength(1);
   });
 });
 

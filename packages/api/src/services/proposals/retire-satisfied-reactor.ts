@@ -31,9 +31,12 @@ import { createLogger } from "@synap-core/core";
 import { registerReactor, type Reactor } from "@synap/events";
 import {
   db,
+  eq,
+  focusSessions,
   resolveStatusMoveTarget,
   retireProposalsSatisfiedBy,
 } from "@synap/database";
+import { deriveSlotKeys } from "@synap-core/types/units";
 import type {
   TransitionCause,
   TransitionSubjectType,
@@ -60,6 +63,38 @@ function causeOf(raw: unknown): TransitionCause | null {
     : null;
 }
 
+/**
+ * A slot's move, as the fact the rule reads: the names that still name a slot
+ * waiting on the person, by the gate's own rule (`humanSlotsNamed`). Read NOW,
+ * not from the move, so a late delivery judges the session as it stands. null
+ * when the session is gone.
+ */
+async function slotsMovedFact(sessionId: string) {
+  const [row] = await db
+    .select({ expectedOutputs: focusSessions.expectedOutputs })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  if (!row) return null;
+  // Lazy: the session update door sits above this module.
+  const { humanSlotsNamed } =
+    await import("../focus-sessions/update-session.js");
+  const slots = Array.isArray(row.expectedOutputs)
+    ? (row.expectedOutputs as Parameters<typeof humanSlotsNamed>[0])
+    : [];
+  const keys = deriveSlotKeys(slots);
+  return {
+    kind: "slots_moved" as const,
+    sessionId,
+    namesWaitingOnPerson: slots
+      .flatMap((slot, i) => [slot.label, keys[i]])
+      .filter(
+        (name): name is string =>
+          typeof name === "string" && humanSlotsNamed(slots, name).length > 0
+      ),
+  };
+}
+
 export const retireSatisfiedProposalsReactor: Reactor = {
   id: "retire-satisfied-proposals",
   match: (payload) => payload.action === "transition",
@@ -70,7 +105,7 @@ export const retireSatisfiedProposalsReactor: Reactor = {
       typeof d.subjectId === "string" ? d.subjectId : payload.subjectId;
     const to = d.to;
     // Which subject types have a retire rule is the rule's to say (entity
-    // only today): every transition is handed over.
+    // and slot today): every transition is handed over.
     if (
       typeof subjectType !== "string" ||
       typeof subjectId !== "string" ||
@@ -79,6 +114,13 @@ export const retireSatisfiedProposalsReactor: Reactor = {
       return;
     }
     try {
+      const move = {
+        proposalId: typeof d.proposalId === "string" ? d.proposalId : null,
+        // Recorded on each expiry as its cause: which move retired it.
+        transitionId:
+          typeof d.transitionId === "string" ? d.transitionId : null,
+        cause: causeOf(d.cause),
+      };
       // A request that still applies forward from here is not stale: its
       // lifecycle decides. A thing with no resolvable lifecycle spares none.
       const facetId = typeof d.facetId === "string" ? d.facetId : null;
@@ -89,21 +131,26 @@ export const retireSatisfiedProposalsReactor: Reactor = {
               facetId,
             }).then((r) => (r.ok ? r.target.lifecycle : null))
           : null;
-      const expired = await retireProposalsSatisfiedBy({
-        kind: "status_move",
-        lifecycle,
-        transition: {
-          subjectType: subjectType as TransitionSubjectType,
-          subjectId,
-          facetId,
-          to,
-          proposalId: typeof d.proposalId === "string" ? d.proposalId : null,
-          // Recorded on each expiry as its cause: which move retired it.
-          transitionId:
-            typeof d.transitionId === "string" ? d.transitionId : null,
-          cause: causeOf(d.cause),
-        },
-      });
+      // A slot's subject id is `<session id>/<slot key>`.
+      const slots =
+        subjectType === "slot"
+          ? await slotsMovedFact(subjectId.split("/", 1)[0]!)
+          : null;
+      const expired = await retireProposalsSatisfiedBy(
+        slots
+          ? { ...slots, transition: move }
+          : {
+              kind: "status_move",
+              lifecycle,
+              transition: {
+                subjectType: subjectType as TransitionSubjectType,
+                subjectId,
+                facetId,
+                to,
+                ...move,
+              },
+            }
+      );
       if (expired.length > 0) {
         markProposalNotificationsActioned(expired);
         logger.info(

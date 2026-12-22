@@ -38,7 +38,11 @@ import {
 const RoleInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   description: z.string().max(400).optional(),
-  grant: GrantInputSchema.omit({ label: true, roleId: true }).extend({
+  grant: GrantInputSchema.omit({
+    label: true,
+    roleId: true,
+    presetId: true,
+  }).extend({
     /** A number of days, null = never, omitted = the role sets no lifetime. */
     expiresInDays: ExpiresInDaysSchema,
   }),

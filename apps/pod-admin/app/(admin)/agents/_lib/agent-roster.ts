@@ -4,7 +4,7 @@
  * It composes the shared rules in `@synap-core/types/agents` (the ONE agent
  * mark, the ONE whose-agent direction, host humanizing) — the same ones the
  * browser and relay Settings › Agents read — and adds only what the console
- * needs on top: the status pill tone, one plain sentence per row, the join
+ * needs on top: one plain sentence per row, the join
  * with `diagnose.agents` standings, and the roster order.
  */
 
@@ -42,8 +42,6 @@ import {
   wakeFixDoor,
   type WakeFixDoorKind,
 } from "../../../_lib/object/agent-runs";
-import type { StatusKind } from "../../components/status-pill";
-import { AGENT_MARK_STATUS } from "../../components/status-tone";
 
 /** The slice of an `agentUsers.list` row this page reads. */
 export interface AgentRosterRowLike
@@ -85,7 +83,6 @@ export interface AgentRowView<
 > {
   row: R;
   mark: AgentMark;
-  status: { kind: StatusKind; label: string };
   /** One plain sentence: where the agent stands, in words. */
   sentence: string;
   direction: AgentDirection;
@@ -96,18 +93,6 @@ export interface AgentRowView<
   /** Lifetime approve / refuse standing, when the viewer may see it. */
   standing: AgentStandingLike | null;
 }
-
-/** Short pill words per mark — the sentence carries the detail. */
-const PILL_LABEL: Record<AgentMark["kind"], string> = {
-  builtIn: "Built-in",
-  seen: "Active",
-  stale: "Quiet",
-  approve: "Needs approval",
-  waiting: "Not called yet",
-  disconnected: "Disconnected",
-  noKey: "No key",
-  unmeasured: "Unknown",
-};
 
 /**
  * It reaches the pod through the person's Synap account (mcp.synap.live): its
@@ -224,24 +209,12 @@ export function buildAgentRoster<R extends AgentRosterRowLike>(
     const mark = resolveAgentMark(row, now);
     const needsReview = agentNeedsReview(row);
     const paused = isAgentPaused(row);
-    // A waiting key still outranks a pause: it is the row's one action.
-    const status =
-      needsReview && mark.kind !== "approve"
-        ? { kind: "stale" as const, label: PILL_LABEL.approve }
-        : paused
-          ? { kind: "stale" as const, label: resolveStatusLabel("paused") }
-          : {
-              kind:
-                mark.kind === "stale" ? "stale" : AGENT_MARK_STATUS[mark.tone],
-              label: PILL_LABEL[mark.kind],
-            };
     const base = viaSynapAccount(row)
       ? `${agentStatusSentence(row, mark, relative)} Through your Synap account.`
       : agentStatusSentence(row, mark, relative);
     return {
       row,
       mark,
-      status,
       sentence: paused ? `Paused: it takes no work. ${base}` : base,
       direction: agentDirectionOf(row),
       needsReview,

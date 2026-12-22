@@ -31,13 +31,15 @@
  *    with its reason (`fenceCaptureGraphOperations`'s arms).
  *
  * Refused for a fenced key: inline role `facets` (the attach door's shared-role
- * rules do not map here), channel `bindings`, a new space, project or goal,
- * and every skill or automation, created or changed, and every new playbook
- * (founder default, 14 Dec 2026, decision proposal 95ba16f9; decision
- * 15d8816a): its instructions, flow or stages run later AS the person, and
- * what they do is not checked against the key's spaces. The refusal is the
- * gate's own rung 0 (`FENCED_KEY_NEVER_FILES`, the one rule the direct doors
- * read). A playbook's change is checked like its direct door:
+ * rules do not map here), channel `bindings`, a new space, project or goal.
+ * Refused for a key LIMITED TO SPACES (decision 15d8816a): every skill or
+ * automation, created or changed, and every new playbook: its instructions,
+ * flow or stages run later AS the person, and what they do is not checked
+ * against the key's spaces. The refusal is the gate's own rung 0
+ * (`FENCED_KEY_NEVER_FILES`, the one rule the direct doors read), so a key not
+ * limited to spaces (the AI preset's shape) files them here exactly when its
+ * direct door would (founder, 22 Dec 2026; the plan-only refusal of 14 Dec,
+ * decision proposal 95ba16f9, is gone). A playbook's change is checked like its direct door:
  * `playbook.update` where the playbook lives. A graph with no space after
  * placement, from a key whose grant is not limited to spaces (the AI preset's
  * shape), lands in the person's default space (`fencedCaptureDefaultSpace`: on
@@ -71,7 +73,6 @@ import { spacesOfScopeRows } from "@synap-core/types/grants";
 import { compositeOpEventKeys } from "./capture-graph-policy.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import {
-  FENCED_KEY_NEVER_FILES,
   grantWriteDenial,
   recordGrantDenial,
   type GrantWriteInput,
@@ -461,21 +462,13 @@ export async function fenceCaptureGraphOperations(
       case "update_automation":
       case "create_playbook":
         // The gate's own rung 0 refuses these for a key limited to spaces, on
-        // every door (`FENCED_KEY_NEVER_FILES`): one rule, never a copy.
+        // every door (`FENCED_KEY_NEVER_FILES`): one rule, never a copy. A key
+        // not limited to spaces (the AI preset's shape) passes it here as on
+        // the direct door, and governance decides apply or propose (founder,
+        // 22 Dec 2026, replacing the plan-only refusal of 14 Dec: a plan
+        // refused what `synap_create_playbook` filed, in words naming a limit
+        // the key did not have).
         await check(space);
-        // A key not limited to spaces (the AI preset's shape) passes rung 0
-        // on the direct door, but a plan has always refused these steps for
-        // any fenced key (founder default, 14 Dec 2026): kept, in the same
-        // words.
-        fail(
-          FENCED_KEY_NEVER_FILES[
-            op.op.endsWith("skill")
-              ? "skill"
-              : op.op.endsWith("automation")
-                ? "automation"
-                : "playbook"
-          ]
-        );
         break;
       case "update_playbook": {
         // A change to a playbook where it lives, as its direct door

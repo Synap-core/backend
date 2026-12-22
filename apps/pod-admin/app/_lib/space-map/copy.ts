@@ -37,7 +37,7 @@ export const en = {
   // The page's own mark (archived, or updated in the last 7 days, or not):
   // not the pod's space status, so not the status vocabulary's words.
   "space.mark.archived": "Archived",
-  "space.mark.active": "Active",
+  "space.mark.active": "Used this week",
   "space.mark.idle": "Idle",
   "space.updated": "updated {when}",
   "space.notFound": "This space couldn’t be found.",
@@ -73,7 +73,7 @@ export const fr: Catalog<typeof en> = {
   "space.door.keys": "Clés",
   "space.tab.governance": "Gouvernance",
   "space.mark.archived": "Archivé",
-  "space.mark.active": "Actif",
+  "space.mark.active": "Utilisé cette semaine",
   "space.mark.idle": "Inactif",
   "space.updated": "mis à jour {when}",
   "space.notFound": "Cet espace est introuvable.",

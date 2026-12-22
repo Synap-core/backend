@@ -120,7 +120,7 @@ describe("Know-how draws an agent with the one agent mark", () => {
     expect(html).toContain("Too long to send");
     expect(html).toContain("Not sent to this agent");
     // How it reaches them is said once, not on every row.
-    expect(html.split("Always").length - 1).toBe(1);
+    expect(html.split("Every turn").length - 1).toBe(1);
   });
 });
 

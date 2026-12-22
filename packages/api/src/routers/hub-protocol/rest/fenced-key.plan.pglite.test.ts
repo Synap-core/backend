@@ -265,6 +265,7 @@ import {
   ProfileResolutionService,
   db,
   findUserDefaultWorkspaceId,
+  runWithGrant,
 } from "@synap/database";
 // Registers the grant read provider the database floors call (as the API does
 // at load) — otherwise a scoped grant reads deny-all, not narrowed.
@@ -801,6 +802,75 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
     ]);
   });
 
+  // Founder, 22 Dec 2026: a key NOT limited to spaces (the AI preset's shape)
+  // files these steps in a plan exactly when its direct door would. Before,
+  // the plan refused them for any fenced key ("A key limited to spaces cannot
+  // file a playbook") while `synap_create_playbook` filed the same playbook.
+  it("a key not limited to spaces files them as its direct door does (pod-wide grant)", async () => {
+    const pbBrand = randomUUID();
+    await q(
+      `insert into playbooks (id, created_by, workspace_id, name, goal_template) values ($1, $2, $3, 'Brand review', 'Brand review')`,
+      [pbBrand, OWNER, BRAND]
+    );
+    const grant = {
+      scopes: [
+        {
+          permissions: [
+            "skill.create",
+            "skill.update",
+            "automation.create",
+            "automation.update",
+            "playbook.create",
+            "playbook.update",
+          ],
+          workspaceIds: null,
+        },
+      ],
+      clientId: null,
+    } as unknown as Parameters<typeof fenceCaptureGraphOperations>[2];
+    const { grantWriteDenial } =
+      await import("../../../utils/grant-write-check.js");
+    const acts = [
+      { op: "create_skill", subjectType: "skill", action: "create" },
+      {
+        op: "update_skill",
+        subjectType: "skill",
+        action: "update",
+        skillId: randomUUID(),
+      },
+      { op: "create_automation", subjectType: "automation", action: "create" },
+      {
+        op: "update_automation",
+        subjectType: "automation",
+        action: "update",
+        automationId: randomUUID(),
+      },
+      { op: "create_playbook", subjectType: "playbook", action: "create" },
+      {
+        op: "update_playbook",
+        subjectType: "playbook",
+        action: "update",
+        playbookId: pbBrand,
+      },
+    ] as const;
+    for (const { subjectType, action, ...step } of acts) {
+      const door =
+        (await grantWriteDenial(
+          { subjectType, action, workspaceId: CRM },
+          grant as never
+        )) === null;
+      expect(door, `${step.op}: its direct door files it`).toBe(true);
+      await expect(
+        fenceCaptureGraphOperations(
+          [{ ...step, ref: "x", patch: { name: "Renamed" } } as never],
+          { workspaceId: CRM, bindingCount: 0 },
+          grant
+        ),
+        step.op
+      ).resolves.toBeUndefined();
+    }
+  });
+
   it("a session the key's grant does not allow, in CRM", async () => {
     const out = await expectRefused(
       "crmRecords",
@@ -808,6 +878,64 @@ describe("a step outside CRM is refused at filing, named, with its class", () =>
       "create_session"
     );
     expect(String(out.error)).toContain("session.create");
+  });
+});
+
+describe("the dry run runs the fence filing runs (22 Dec 2026)", () => {
+  // Before, `validate: true` answered `valid` for a plan whose real send was
+  // refused by the fence: the dry run never ran it.
+  const skillPlan = {
+    skills: [
+      {
+        ref: "style",
+        name: "Call style",
+        slug: "crm/call-style",
+        body: "Keep calls short.",
+        scope: "workspace",
+      },
+    ],
+  };
+  it("names the step a key limited to spaces may not file", async () => {
+    const grant = {
+      scopes: [{ permissions: ["*"], workspaceIds: [CRM] }],
+      clientId: null,
+    } as never;
+    const checked = await runWithGrant(grant, () =>
+      dryRunCaptureGraph(db as never, {
+        userId: OWNER,
+        workspaceId: CRM,
+        entities: [],
+        relations: [],
+        plan: skillPlan as never,
+      })
+    );
+    expect(checked.planProblems).toEqual([
+      expect.objectContaining({
+        op: "create_skill",
+        ref: "style",
+        message: expect.stringContaining("cannot file a skill"),
+      }),
+    ]);
+  });
+
+  it("finds nothing to refuse for a key not limited to spaces", async () => {
+    const grant = {
+      scopes: [{ permissions: ["skill.create"], workspaceIds: null }],
+      clientId: null,
+    } as never;
+    const checked = await runWithGrant(grant, () =>
+      dryRunCaptureGraph(db as never, {
+        userId: OWNER,
+        workspaceId: CRM,
+        entities: [],
+        relations: [],
+        plan: skillPlan as never,
+      })
+    );
+    expect(
+      checked.planProblems.filter((p) => /limited to spaces/.test(p.message))
+    ).toEqual([]);
+    expect(checked.fenceRefusal).toBeUndefined();
   });
 });
 

@@ -4696,6 +4696,11 @@
             "type": ["array", "null"],
             "items": { "type": "string" },
             "description": "For role profiles, the primary-kind slugs this facet may attach to."
+          },
+          "relevance": {
+            "type": "string",
+            "enum": ["own", "used", "other"],
+            "description": "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
           }
         },
         "required": ["id", "slug", "displayName"]
@@ -4728,6 +4733,11 @@
             "type": ["array", "null"],
             "items": { "type": "string" },
             "description": "For role profiles, the primary-kind slugs this facet may attach to."
+          },
+          "relevance": {
+            "type": "string",
+            "enum": ["own", "used", "other"],
+            "description": "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
           },
           "createdAt": {
             "anyOf": [
@@ -5745,6 +5755,15 @@
               "w": { "type": "number" },
               "h": { "type": "number" },
               "frameId": { "type": "string" },
+              "frame": {
+                "type": "object",
+                "properties": {
+                  "key": { "type": "string" },
+                  "title": { "type": "string" }
+                },
+                "required": ["key"],
+                "description": "A conversation's frame `shape:conv-<key>`: made when the board has none, reused (and its lastActiveAt moved) when it exists; the shapes go inside it. `frameId` wins when both are given."
+              },
               "layout": {
                 "type": "string",
                 "enum": ["stack", "grid", "flow", "freeform"]
@@ -7290,6 +7309,10 @@
               "type": "object",
               "properties": {
                 "id": { "type": "string" },
+                "connectionIds": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
                 "store": {
                   "type": "string",
                   "enum": [
@@ -9201,6 +9224,11 @@
                   "items": { "type": "string" },
                   "description": "For profileKind='role': the kind slugs this role may attach to (null/absent = any kind)."
                 },
+                "relevance": {
+                  "type": "string",
+                  "enum": ["own", "used", "other"],
+                  "description": "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
+                },
                 "properties": {
                   "type": "array",
                   "items": {
@@ -9349,6 +9377,7 @@
             }
           },
           "linksError": { "type": "string" },
+          "relevanceError": { "type": "string" },
           "commands": {
             "type": "object",
             "additionalProperties": { "type": "string" }
@@ -34139,7 +34168,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds). `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
+            "description": "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds, relevance). Order: the space's own kinds, then the ones it uses, then every other. `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
             "content": {
               "application/json": {
                 "schema": {
@@ -66298,8 +66327,21 @@
       "get": {
         "tags": ["Runs"],
         "summary": "List runs across flows (unified feed)",
-        "description": "Newest-first run feed across automation / playbook / capture / capability / session / chat. Filter to one ledger with flowType, or one flow with flowId. This is the AI/CLI diagnose door: a capture run's activity (via GET /runs/{id}) is its correlationId-keyed decision + trace events — what happened and why.",
+        "description": "Newest-first run feed across automation / playbook / capture / capability / session / chat. Filter to one ledger with flowType, or one flow with flowId. This is the AI/CLI diagnose door: a capture run's activity (via GET /runs/{id}) is its correlationId-keyed decision + trace events — what happened and why. HORIZON: the events-backed runs (capability, refused agent writes) show the last 30 days unless `since` is given (an ISO instant, at most 365 days back; a future value is allowed); the table ledgers (automation, playbook, capture, session, chat, box, hosted verbs) ignore `since`.",
         "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Oldest instant the events-backed runs (capability, refused writes) read; default the last 30 days; at most 365 days back. The table ledgers ignore it."
+            },
+            "required": false,
+            "description": "Oldest instant the events-backed runs (capability, refused writes) read; default the last 30 days; at most 365 days back. The table ledgers ignore it.",
+            "name": "since",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Run feed",
@@ -66310,6 +66352,14 @@
                   "properties": { "runs": { "type": "array", "items": {} } },
                   "required": ["runs"]
                 }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           },
@@ -66328,7 +66378,7 @@
       "get": {
         "tags": ["Runs"],
         "summary": "Get one run + its activity timeline",
-        "description": "Returns the run and its flow-agnostic activity: automation steps, or a capture's decision/trace events (component/reason/fixHint — the diagnose story). Requires flowType (the id space differs per ledger).",
+        "description": "Returns the run and its flow-agnostic activity: automation steps, or a capture's decision/trace events (component/reason/fixHint — the diagnose story). Requires flowType (the id space differs per ledger). Pass startedAt (the feed row's start, ISO) to bound the events read of a capability or refused-write run to a day before it.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -66351,6 +66401,12 @@
             },
             "required": true,
             "name": "flowType",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "startedAt",
             "in": "query"
           }
         ],

@@ -38,9 +38,19 @@ const isRec = (v: unknown): v is Rec =>
 /** The most a single record may serialize to once patched (chars). */
 export const BOARD_RECORD_MAX_CHARS = 100_000;
 
+/**
+ * A patch as the realtime server applies it: a `BoardShapeUpdate` plus `meta`,
+ * merged key by key into the shape's meta. Only the place door's own writes
+ * carry `meta` (touching a conversation frame's `lastActiveAt`); the
+ * agent-facing `BoardShapeUpdateSchema` has no such field.
+ */
+export type BoardShapePatch = BoardShapeUpdate & {
+  meta?: Record<string, unknown>;
+};
+
 export interface BoardApplyOps {
   create?: readonly BoardRecord[];
-  patch?: readonly BoardShapeUpdate[];
+  patch?: readonly BoardShapePatch[];
   /** Shape ids; their children and bindings go with them. */
   remove?: readonly string[];
 }
@@ -97,7 +107,7 @@ function replaceable(existing: unknown, created: BoardRecord): boolean {
   );
 }
 
-function patchRecord(current: Rec, u: BoardShapeUpdate): BoardRecord {
+function patchRecord(current: Rec, u: BoardShapePatch): BoardRecord {
   const props = isRec(current.props) ? current.props : {};
   const nextProps: Rec = { ...props };
   const set = (key: string, value: unknown) => {
@@ -136,6 +146,9 @@ function patchRecord(current: Rec, u: BoardShapeUpdate): BoardRecord {
     ...(u.x !== undefined ? { x: u.x } : {}),
     ...(u.y !== undefined ? { y: u.y } : {}),
     props: nextProps,
+    ...(u.meta
+      ? { meta: { ...(isRec(current.meta) ? current.meta : {}), ...u.meta } }
+      : {}),
   } as unknown as BoardRecord;
   if (JSON.stringify(next).length > BOARD_RECORD_MAX_CHARS) {
     throw new BoardApplyError(

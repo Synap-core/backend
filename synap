@@ -4493,13 +4493,86 @@ _ue_min_from_check() {
         return 0
     fi
     _ue_err "release ${UE_TO} requires a pod that already ran migration ${min_from}: ${why}."
+    UE_HOP_WHY=""
+    # The engine takes the hop itself (never returns when it does); it returns
+    # here only when the hop is not allowed, with UE_HOP_WHY saying why.
+    [ -n "$min_rel" ] && _ue_take_hop "$min_rel"
     if [ -n "$min_rel" ]; then
         _ue_err "Update to ${min_rel} first (synap update --release ${min_rel}), then to ${UE_TO}. Nothing was changed."
     else
         _ue_err "Update to an intermediate release first. Nothing was changed."
     fi
-    _ue_record aborted "$UE_FROM" "$UE_TO" "below minFrom ${min_from}${min_rel:+: update to ${min_rel} first}" false
+    _ue_record aborted "$UE_FROM" "$UE_TO" "below minFrom ${min_from}${min_rel:+: update to ${min_rel} first}${UE_HOP_WHY:+ (${UE_HOP_WHY})}" false
     return 1
+}
+
+# A pod too far behind the target takes the manifest's minFromRelease ITSELF:
+# nobody should have to type two commands on a server (and the timer and
+# pod-agent requests could never). The hop is a full update of its own (its
+# checks, pre-update dump, rollback), run as a CHILD through the normal
+# `--release <minFromRelease>` entry, which does its own handoff to that
+# release's engine. Only if it applied, this command line is re-run (exec, same
+# pid) so the target is decided afresh by the host as it now is, with every
+# check again. The update lock covers the chain: the child is let in by
+# SYNAP_LOCK_HOP_PARENT (deploy/update-lock.sh), the re-run by SYNAP_LOCK_HELD_BY.
+# Bounded: SYNAP_UE_HOPS counts hops taken along the chain (limit
+# SYNAP_UPDATE_MAX_HOPS, default 3); a hop may itself hop within the bound.
+# SYNAP_UPDATE_NO_HOP=1 (env or .env) turns it off. Never a downgrade: a hop
+# release older than the running one, or the running/target release itself, is
+# refused as before. Returns 1 (UE_HOP_WHY set when relevant) = not hopping.
+_ue_take_hop() { # <minFromRelease> — cwd = deploy dir, update lock held, nothing changed yet
+    local via="$1" max="${SYNAP_UPDATE_MAX_HOPS:-3}" depth="${SYNAP_UE_HOPS:-0}" entry host hop rc="" cst="" cto="" crs=""
+    case "${SYNAP_UPDATE_NO_HOP:-$(_ue_env_get SYNAP_UPDATE_NO_HOP)}" in 1|true) return 1 ;; esac
+    [[ "$max" =~ ^[0-9]+$ ]] || max=3
+    [[ "$depth" =~ ^[0-9]+$ ]] || depth=0
+    if [ "$via" = "$UE_TO" ] || [ "$via" = "$UE_FROM" ]; then return 1; fi
+    if _ue_release_older "$via" "$UE_FROM" "" state/current-release.json; then
+        _ue_err "${via} is older than the running ${UE_FROM}: not taking it as a hop (that would be a downgrade)."
+        return 1
+    fi
+    if [ "$depth" -ge "$max" ]; then
+        UE_HOP_WHY="hop limit of ${max} reached"
+        _ue_err "Already took ${depth} hop(s) towards ${UE_TO}: not taking another (limit ${max}, SYNAP_UPDATE_MAX_HOPS)."
+        return 1
+    fi
+    if [ -n "${UE_HOP:-}" ]; then
+        hop="$(jq -c --arg v "$via" '.via += [$v]' <<<"$UE_HOP")" || return 1
+    else
+        hop="$(jq -cn --arg f "$UE_FROM" --arg v "$via" --arg t "$UE_TO" '{from:$f, via:[$v], to:$t}')" || return 1
+    fi
+    if [ -n "$UE_BUNDLE_DIR" ] && [ -f "$UE_BUNDLE_DIR/synap" ]; then
+        # The child runs a COPY of this engine: its own staging replaces state/update/bundle.
+        rm -rf state/update/hop-entry
+        cp -a "$UE_BUNDLE_DIR" state/update/hop-entry || { UE_HOP_WHY="could not stage the hop engine"; return 1; }
+        entry="$(pwd)/state/update/hop-entry/synap"
+    else
+        entry="$SYNAP_SELF"
+    fi
+    host="$SYNAP_SELF"
+    if [ "$(basename "$(pwd)")" = deploy ] && [ -f ../synap ]; then host="$(cd .. && pwd)/synap"; fi
+    _ue_log "Taking ${via} first (this pod is too far behind ${UE_TO}); then ${UE_TO}."
+    _synap_event "$(jq -cn --arg f "$UE_FROM" --arg v "$via" --arg t "$UE_TO" --argjson hop "$hop" \
+        '{kind:"pod.update.hop", status:"hopping", from:$f, via:$v, to:$t, hop:$hop}')" 0
+    env -u SYNAP_UE_HANDOFF -u SYNAP_UE_HOP_JSON -u SYNAP_UPDATE_SYNCED \
+        SYNAP_LOCK_HOP_PARENT="$$" SYNAP_UE_HOPS="$((depth + 1))" \
+        bash "$entry" update --release "$via"
+    rc=$?
+    cst="$(jq -r '.status // empty' state/last-update.json 2>/dev/null || true)"
+    cto="$(jq -r '.to // empty' state/last-update.json 2>/dev/null || true)"
+    crs="$(jq -r '.reason // empty' state/last-update.json 2>/dev/null || true)"
+    if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && [ "$cst" = succeeded ] && [ "$cto" = "$via" ]; then
+        _ue_ok "${via} applied; continuing to ${UE_TO}."
+        exec env -u SYNAP_UE_HANDOFF SYNAP_LOCK_HELD_BY="$$" SYNAP_UE_HOPS="$((depth + 1))" SYNAP_UE_HOP_JSON="$hop" \
+            SYNAP_DEPLOY_DIR="$(pwd)" bash "$host" update ${UE_ARGV[@]+"${UE_ARGV[@]}"}
+        _ue_err "could not re-run the update after the hop (${host})."
+        UE_HOP="$(jq -c '. + {failed:true}' <<<"$hop")"
+        _ue_record aborted "$(_ue_current_release_id)" "$UE_TO" "hop to ${via} applied, but the update to ${UE_TO} could not be restarted" false
+        exit 1
+    fi
+    UE_HOP="$(jq -c '. + {failed:true}' <<<"$hop")"
+    _ue_err "The hop to ${via} did not apply (exit ${rc}${cst:+, ${cst}}${crs:+: ${crs}}). Stopping: ${UE_TO} was not attempted, the pod stays on $(_ue_current_release_id)."
+    _ue_record aborted "$(_ue_current_release_id)" "$UE_TO" "hop to ${via} did not apply (${cst:-no outcome}${crs:+: ${crs}}): ${UE_TO} not attempted" false
+    exit 1
 }
 
 # ── TimescaleDB: the extension a database runs vs the postgres image ─────────
@@ -4712,9 +4785,10 @@ _ue_backend_healthy() { # waits up to SYNAP_UPDATE_HEALTH_TRIES × SYNAP_HEALTH_
 _ue_record() { # <status> <from> <to> <reason> <dbRestored true|false> [backup] [schema]
     local ev
     ev="$(jq -cn --arg status "$1" --arg from "$2" --arg to "$3" \
-        --arg reason "$4" --argjson db "${5:-false}" --arg backup "${6:-}" --arg schema "${7:-}" --arg req "${UE_REQUEST_ID:-}" \
+        --arg reason "$4" --argjson db "${5:-false}" --arg backup "${6:-}" --arg schema "${7:-}" --arg req "${UE_REQUEST_ID:-}" --arg hop "${UE_HOP:-}" \
         '{kind:"pod.update", status:$status, from:$from, to:$to, reason:$reason, dbRestored:$db, backup:$backup}
          + (if $schema == "" then {} else {schema:$schema} end)
+         + (if $hop == "" then {} else {hop:($hop|fromjson)} end)
          + (if $req == "" then {} else {request:$req} end)')"
     rm -f state/update-run   # an outcome is recorded: this run is over
     _synap_event "$ev" 1 state/last-update.json
@@ -5769,6 +5843,7 @@ synap_update_engine() {
     local mode="$1" ref="$2" force="${3:-0}" m errors level_before level_after rc
     mkdir -p state/update
     m="$(pwd)/state/update/manifest.json"
+    UE_HOP="${SYNAP_UE_HOP_JSON:-}"   # set by a re-run after a hop: names it in every record
     # Every exit records an outcome (B3): pod-agent waits for the record of the
     # request it queued, and without one it reports UPDATE_NO_OUTCOME 3 h later.
     # jq is the one exception: it writes the record (and reads the request).
@@ -8713,7 +8788,7 @@ _res_sample() {
 #
 # CLEAN REQUEST CONTRACT (version 1, deploy/schemas/clean-request.v1.schema.json),
 # written atomically (tmp + rename inside state/clean/) to state/clean/request.json:
-#   {"id":"<uuid>", "action":"prune-build-cache"|"prune-old-images"|"restart-service",
+#   {"id":"<uuid>", "action":"prune-build-cache"|"prune-old-images"|"restart-service"|"update-now",
 #    "service":"<name>" (restart-service only), "requestedBy":"<user id>", "requestedAt":"<ISO>"}
 # Taken (renamed request.taken.json) before anything else, then run under the
 # update lock (waited for up to SYNAP_CLEAN_LOCK_WAIT seconds, 120). The result
@@ -8728,6 +8803,20 @@ _res_sample() {
 #   restart-service    `docker compose restart <service>` for a service of
 #                      _CLEAN_RESTARTABLE only. Never postgres (a restart
 #                      mid-write risks the data) nor postgres-backup.
+#   update-now         pod admin's "Update now" (founder, 21 Dec 2026: nobody
+#                      types a command on the server). The request names NO
+#                      release: the host writes the update request itself
+#                      (state/requests/update.json, the REQUEST CONTRACT above
+#                      _ue_unattended_plan) for the channel ITS policy resolves
+#                      (_ue_policy_effective: the operator's, else the pod's
+#                      chosen one, else .env, else stable). So the backend can
+#                      ask for "the latest release of this pod's channel" and
+#                      nothing else, never a release id of its choosing.
+#                      Refused, nothing written: a pod the operator pinned, a
+#                      channel other than stable|fast (a "source" dev host), an
+#                      update request already waiting. synap-update.path then
+#                      runs it like any request (signature enforced, rollback,
+#                      state/last-update.json with `request: <this id>`).
 # Anything else is refused and runs nothing. Never a volume, a backup or a dump.
 # freedBytes: the free space gained on Docker's data root (df), when measured.
 _CLEAN_RESTARTABLE=" backend backend-worker pod-admin realtime typesense minio redis kratos "
@@ -8787,7 +8876,7 @@ cmd_clean_request() {
         echo -e "${RED}❌ invalid clean request — nothing was run${NC}" >&2; exit 1
     fi
     case "$action" in
-        prune-build-cache|prune-old-images) svc="" ;;
+        prune-build-cache|prune-old-images|update-now) svc="" ;;
         restart-service)
             case "$svc" in postgres|postgres-backup)
                 _clean_record "$id" "$action" refused "${svc} is never restarted from a request: a restart mid-write risks the data" "" "$svc" "$by"
@@ -8798,7 +8887,7 @@ cmd_clean_request() {
                 echo -e "${RED}❌ clean request ${id}: '${svc}' is not a service a request may restart — nothing was run${NC}" >&2; exit 1
             fi ;;
         *)
-            _clean_record "$id" "${action:0:64}" refused "unknown action '${action:0:64}': a clean request is prune-build-cache, prune-old-images or restart-service — nothing was run" "" "" "$by"
+            _clean_record "$id" "${action:0:64}" refused "unknown action '${action:0:64}': a clean request is prune-build-cache, prune-old-images, restart-service or update-now — nothing was run" "" "" "$by"
             echo -e "${RED}❌ clean request ${id}: unknown action '${action}' — nothing was run${NC}" >&2; exit 1 ;;
     esac
     wait="${SYNAP_CLEAN_LOCK_WAIT:-120}"; [[ "$wait" =~ ^[0-9]+$ ]] || wait=120
@@ -8821,8 +8910,36 @@ cmd_clean_request() {
         restart-service)
             out="$(docker compose restart "$svc" 2>&1 </dev/null)" || rc=$?
             if [ "$rc" = 0 ]; then out="${svc} was restarted"; else out="docker compose restart ${svc} failed: $(printf '%s' "$out" | tail -1 | cut -c1-300)"; fi ;;
+        update-now)
+            local ch ureq
+            _ue_policy_effective
+            ch="$UEP_CHANNEL"
+            if [ "$UEP_OPERATOR" = invalid ]; then
+                _clean_record "$id" "$action" refused "this server's update policy (${_UE_POLICY_FILE}) is not valid, so no update starts from here" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (invalid ${_UE_POLICY_FILE})${NC}" >&2; exit 1
+            fi
+            if [ "$UEP_PINNED" = true ]; then
+                _clean_record "$id" "$action" refused "this server's operator has pinned its release (${_UE_POLICY_FILE}): no update starts from here" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (pinned)${NC}" >&2; exit 1
+            fi
+            case "$ch" in stable|fast) ;; *)
+                _clean_record "$id" "$action" refused "this server follows the '${ch:0:32}' channel, which is not updated from pod admin" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (channel ${ch})${NC}" >&2; exit 1 ;;
+            esac
+            if [ -e state/requests/update.json ]; then
+                _clean_record "$id" "$action" refused "an update is already waiting to start" "" "" "$by"
+                echo -e "${RED}❌ clean request ${id}: update-now refused (an update request waits)${NC}" >&2; exit 1
+            fi
+            mkdir -p state/requests
+            ureq="$(jq -cn --arg rel "$ch" --arg id "$id" --arg by "pod admin (${by:-unknown})" --arg at "$(_res_now)" \
+                '{schema: 1, release: $rel, requestedBy: $by, requestedAt: $at, id: $id}')"
+            if (umask 077 && printf '%s\n' "$ureq" > state/requests/.update.json.tmp && mv -f state/requests/.update.json.tmp state/requests/update.json); then
+                out="update to the latest ${ch} release requested: it starts now and its outcome shows as the last update"
+            else
+                rc=1; out="could not write the update request (state/requests/update.json)"
+            fi ;;
     esac
-    if [ "$action" != restart-service ]; then
+    if [ "$action" != restart-service ] && [ "$action" != update-now ]; then
         after="$(_clean_avail "$root")"
         if [ -n "$before" ] && [ -n "$after" ]; then freed=$(( after > before ? after - before : 0 )); fi
     fi

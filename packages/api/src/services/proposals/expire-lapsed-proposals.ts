@@ -49,6 +49,7 @@ import {
   expireOrphanedStageGates,
   UNDECIDED_PROPOSAL_STATUSES,
   endedByNoPersonSet,
+  NOT_KEPT_BY_A_PERSON,
   NOT_PARTLY_APPLIED,
   retireProposalsSatisfiedBy,
 } from "@synap/database";
@@ -563,7 +564,8 @@ export const UNANSWERED_PAGE = 500;
  * the page's ids only (`newestSetAsideUntil`, the read the doors share), and
  * no payload read (the verb, the slot keys a waiting job reads, the last
  * revision's time). A request something waits on (a slot a job owes, a
- * paused run; `resolveProposalWaits`) is never ended (decision 15d8816a).
+ * paused run; `resolveProposalWaits`) is never ended (decision 15d8816a), nor
+ * one a person reopened after the reconciler closed it.
  * The write re-asserts `pending`, that nobody set it aside since the
  * read, and that the row did not change since the read (a revision or a
  * decision in between always wins). Returns the ids it moved.
@@ -605,6 +607,7 @@ export async function expireUnansweredRequests(
           notInArray(proposals.proposalType, [...GATE_PROPOSAL_TYPES]),
           objectWorkProposalSql(),
           drizzleSql`NOT ${isGuestSubmissionSql}`,
+          NOT_KEPT_BY_A_PERSON,
           after
             ? drizzleSql`(${proposals.createdAt}, ${proposals.id}) > (${after.at}::timestamptz, ${after.id}::uuid)`
             : undefined
@@ -638,6 +641,7 @@ export async function expireUnansweredRequests(
               proposals.id,
               ending.map((r) => r.id)
             ),
+            NOT_KEPT_BY_A_PERSON,
             // Unchanged since the read: a revision restarts its clock.
             drizzleSql`(${proposals.id}::text || '|' || coalesce(${proposals.updatedAt}::text, '')) IN (${drizzleSql.join(
               ending.map((r) => drizzleSql`${`${r.id}|${r.updatedAt}`}`),
@@ -911,7 +915,9 @@ export async function retireNoOpEntityUpdates(): Promise<string[]> {
         inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
         eq(proposals.targetType, "entity"),
         eq(proposals.proposalType, "update"),
-        isNotNull(proposals.agentUserId)
+        isNotNull(proposals.agentUserId),
+        // Never retired, so it must not take one of the run's places.
+        NOT_KEPT_BY_A_PERSON
       )
     )
     .groupBy(proposals.targetId)
