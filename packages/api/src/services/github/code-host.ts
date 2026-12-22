@@ -24,6 +24,7 @@
  */
 
 import { z } from "zod";
+import { readPodEnrollment } from "@synap/database";
 
 import {
   cpRefusalStatus,
@@ -96,6 +97,19 @@ const connectAnswerSchema = z.object({
 
 const removeAnswerSchema = z.object({ removed: z.number().int().min(0) });
 
+/**
+ * No code host is CONFIGURED for this pod (no secure Control Plane, or the pod
+ * was never enrolled): there is nothing to read, which is not a failed read.
+ * GITHUB_POD_NOT_ENROLLED is also what a broken signing key answers
+ * (`githubControlPlane`), so an enrollment record that EXISTS keeps it a
+ * failure; an unreadable record throws here and stays one too.
+ */
+export function isCodeHostNotConfigured(err: unknown): boolean {
+  if (!(err instanceof GithubPassError)) return false;
+  if (err.code === "GITHUB_NO_CONTROL_PLANE") return true;
+  return err.code === "GITHUB_POD_NOT_ENROLLED" && !readPodEnrollment();
+}
+
 /** One pod-signed call to the CP's code-host doors; refusals keep their code. */
 async function callCodeHost<T>(
   p: {
@@ -103,6 +117,7 @@ async function callCodeHost<T>(
     path: string;
     query?: Record<string, string>;
     body?: unknown;
+    timeoutMs?: number;
   },
   schema: z.ZodType<T>
 ): Promise<T> {
@@ -122,7 +137,7 @@ async function callCodeHost<T>(
           ? cp.headers
           : { ...cp.headers, "content-type": "application/json" },
       body: p.body === undefined ? undefined : JSON.stringify(p.body),
-      signal: AbortSignal.timeout(CP_TIMEOUT_MS),
+      signal: AbortSignal.timeout(p.timeoutMs ?? CP_TIMEOUT_MS),
     });
   } catch {
     throw new CodeHostError(
@@ -174,13 +189,24 @@ export async function startCodeHostConnect(p: { podUserId: string }) {
   );
 }
 
-/** The person's connections, with the repositories each one covers. */
-export async function readCodeHostConnections(p: { podUserId: string }) {
+/**
+ * The person's connections, with the repositories each one covers unless
+ * `repositories: false` (listing them costs the CP one token per installation).
+ */
+export async function readCodeHostConnections(p: {
+  podUserId: string;
+  repositories?: boolean;
+  timeoutMs?: number;
+}) {
   return callCodeHost(
     {
       method: "GET",
       path: "connections",
-      query: { podUserId: p.podUserId, include: "repositories" },
+      query: {
+        podUserId: p.podUserId,
+        ...(p.repositories === false ? {} : { include: "repositories" }),
+      },
+      timeoutMs: p.timeoutMs,
     },
     codeHostConnectionsSchema
   );

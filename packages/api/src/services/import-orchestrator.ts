@@ -69,6 +69,7 @@ import {
   readImportSourceLinks,
 } from "./import/import-source-links.js";
 import { aiEnrichImportItems } from "../import/import-ai.js";
+import { applyGraphDispositions } from "../routers/proposals/graph-dispositions.js";
 import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
@@ -178,7 +179,9 @@ interface SupersededPending {
 async function planRunIdentities(
   ctx: Parameters<typeof lookupImportIdentityCandidates>[0],
   operations: CompositeProposalOperation[],
-  sourceByRef: ReadonlyMap<string, string>
+  sourceByRef: ReadonlyMap<string, string>,
+  /** The run's file hashes, when it names a source root (a moved file). */
+  fileHashByPath: ReadonlyMap<string, string> | undefined
 ) {
   const lookup = await lookupImportIdentityCandidates(ctx, operations);
   const plan = planImportIdentities({
@@ -186,6 +189,7 @@ async function planRunIdentities(
     // Each row's source file, for rows read one per file: two same-name rows
     // from different files are two things, never folded by name (rule 4).
     sourceByRef,
+    fileHashByPath,
     ...lookup,
   });
   const keptRefs = new Set(
@@ -1108,7 +1112,8 @@ export class ImportOrchestrator {
               items.flatMap((it, i) =>
                 it.sourceFile ? [[`src${i}`, it.sourceFile] as const] : []
               )
-            )
+            ),
+            root ? fileHashesOf(input.items) : undefined
           );
           identities = summarizeIdentities(ids.plan);
           proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
@@ -1137,11 +1142,6 @@ export class ImportOrchestrator {
           aiTyped = deep.stats.entityCount;
           mode = "deep";
           stats = { ...deep.stats, corpusMap: corpusMapSummary };
-          summary = buildImportSummary(
-            operations,
-            input.items.map((i) => i.path),
-            { matchedByName: identities.matchedByName }
-          );
         }
       } catch (e) {
         logger.warn(
@@ -1222,7 +1222,12 @@ export class ImportOrchestrator {
       // a distinct subject (`separate`). Otherwise one same-name row refuses
       // the whole approval at the weak same-name gate.
       // Rows of a table or export carry no source file and fold as before.
-      const runIds = await planRunIdentities(this.ctx, graphOps, fileByRef);
+      const runIds = await planRunIdentities(
+        this.ctx,
+        graphOps,
+        fileByRef,
+        root ? fileHashesOf(input.items) : undefined
+      );
       const { plan: identityPlan, foldedInto } = runIds;
       identities = summarizeIdentities(identityPlan);
       proposedIdentityResolutionByRef = identityPlan.identityResolutionByRef;
@@ -1252,13 +1257,6 @@ export class ImportOrchestrator {
           : {}),
         corpusMap: corpusMapSummary,
       };
-      summary = buildImportSummary(
-        operations,
-        input.items.map((i) => i.path),
-        { matchedByName: identities?.matchedByName ?? 0 }
-      );
-      const reimportLine = reimport ? describeReimport(reimport.summary) : "";
-      if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
 
     // The AI path keys the notes of the new files it read (`src<i>`), and a
@@ -1285,8 +1283,6 @@ export class ImportOrchestrator {
         DEEP_CHANGED_REASON
       );
       operations = reimport.operations;
-      const reimportLine = describeReimport(reimport.summary);
-      if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
     // Whatever stage made an edge (the items' links, folders), it is settled
     // against the re-run: none to a deleted entity, none re-filed from an
@@ -1320,8 +1316,6 @@ export class ImportOrchestrator {
       : null;
     if (nameText && nameText.operations.length > 0) {
       operations = [...(operations ?? []), ...nameText.operations];
-      const line = describeNameMatchedText(nameText);
-      if (line) summary = `${summary}, ${line}`;
     }
     if (identities && nameText) {
       identities = withTextUpdates(identities, nameText.rows);
@@ -1330,6 +1324,18 @@ export class ImportOrchestrator {
       ...vault.dispositions,
       ...(nameText?.dispositions ?? {}),
     };
+    // The title says what approving as filed would create.
+    summary = [
+      buildImportSummary(
+        applyGraphDispositions(operations ?? [], dispositions),
+        input.items.map((i) => i.path),
+        { matchedByName: identities?.matchedByName ?? 0 }
+      ),
+      reimport ? describeReimport(reimport.summary) : "",
+      nameText ? describeNameMatchedText(nameText) : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
     // A re-run in which every file is unchanged, or changed only where it
     // cannot be written (a conflict, a document body), has nothing to file:
     // like a preview, no proposal, no session, nothing staged, no operation.
@@ -2275,6 +2281,7 @@ export class ImportOrchestrator {
     let entityCount = 0;
     let relationCount = 0;
     let duplicatesMerged = 0;
+    let aiLinksDropped = 0;
     let linkedToExisting = 0;
     let documentCount = 0;
     let degradedToNote = 0;
@@ -2386,6 +2393,7 @@ export class ImportOrchestrator {
       entityCount += deep.stats.entityCount;
       relationCount += deep.stats.relationCount;
       duplicatesMerged += deep.stats.duplicatesMerged;
+      aiLinksDropped += deep.stats.aiLinksDropped;
       linkedToExisting += deep.stats.linkedToExisting;
       documentCount += deep.stats.documentCount;
       degradedToNote += deep.stats.degradedToNote;
@@ -2454,7 +2462,8 @@ export class ImportOrchestrator {
               ]
             : []
         )
-      )
+      ),
+      root ? fileHashesOf(input.items) : undefined
     );
     const baseIdentities = summarizeIdentities(ids.plan);
     const proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
@@ -2552,7 +2561,7 @@ export class ImportOrchestrator {
     });
     const summary =
       buildImportSummary(
-        operations,
+        applyGraphDispositions(operations, dispositions),
         input.items.map((i) => i.path),
         { matchedByName: identities.matchedByName }
       ) +
@@ -2567,6 +2576,7 @@ export class ImportOrchestrator {
       entityCount,
       relationCount,
       duplicatesMerged,
+      aiLinksDropped,
       linkedToExisting,
       documentCount,
       degradedToNote,

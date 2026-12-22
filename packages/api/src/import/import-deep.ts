@@ -8,8 +8,9 @@
  * 1-file→1-typed-entity classification (correct for csv/bookmark rows), this
  * runs each prose note through the Intelligence Service's multi-entity
  * `structure` extraction and MERGES the per-note results into one deduplicated
- * graph: N notes → M typed entities (project/task/company/decision/…) + their
- * relations, with cross-note duplicates collapsed.
+ * graph: N notes → M typed entities (project/task/company/decision/…), with
+ * cross-note duplicates collapsed. The links are the ones the import states
+ * (each record's note, the notes' own wikilinks), never the model's.
  *
  * Output is composite operations, directly consumable as a `data.operations`
  * payload for an `import.graph` proposal.
@@ -167,6 +168,8 @@ export interface DeepStructureStats {
   entityCount: number;
   relationCount: number;
   duplicatesMerged: number;
+  /** Links the model proposed between two records: never filed. */
+  aiLinksDropped: number;
   /** Entities linked to a pre-existing graph entity instead of created. */
   linkedToExisting: number;
   documentCount: number;
@@ -754,6 +757,8 @@ export async function deepStructureImportItems(
   const operations: CompositeProposalOperation[] = [];
   const byType: Record<string, number> = {};
   let refCounter = 0;
+  // Pairs of records the model linked (read from either end), counted only.
+  const aiLinkedPairs = new Set<string>();
   let duplicatesMerged = 0;
   let linkedToExisting = 0;
   let documentCount = 0;
@@ -953,6 +958,12 @@ export async function deepStructureImportItems(
           ...(opts.kindShapes ? { kinds: opts.kindShapes } : {}),
           linkedToRecord: (linksByTempId.get(e.tempId) ?? 0) > 0,
           linkedToPerson: personLinked.has(e.tempId),
+          // Rule 8 reads the whole note, its frontmatter included.
+          noteHeader: [
+            items[i].title,
+            ...(items[i].tags ?? []),
+            JSON.stringify(items[i].metadata ?? {}),
+          ].join("\n"),
           // Rule 6 needs the note it restates: only a note made here.
           ...(srcRef
             ? {
@@ -985,8 +996,6 @@ export async function deepStructureImportItems(
             ? "over-note-cap"
             : (verdict.dropReason ?? "no-own-content")
         ]++;
-        // Its links (the model's relations) land on its source note.
-        if (srcRef) localToRef.set(e.tempId, srcRef);
         // A stand-in for the note (rule 6): its own description goes to the
         // note, added to any it has (finding e05f534c).
         if (
@@ -1181,8 +1190,6 @@ export async function deepStructureImportItems(
     // therefore links back to EVERY note it appeared in.
     if (srcRef) {
       for (const entRef of new Set(localToRef.values())) {
-        // A record not made points at the note itself: no self-link.
-        if (entRef === srcRef) continue;
         operations.push({
           op: "create_relation",
           type: DRAWN_FROM_NOTE_RELATION,
@@ -1196,12 +1203,9 @@ export async function deepStructureImportItems(
       const sourceRef = localToRef.get(rel.sourceTempId);
       const targetRef = localToRef.get(rel.targetTempId);
       if (!sourceRef || !targetRef || sourceRef === targetRef) continue;
-      operations.push({
-        op: "create_relation",
-        type: rel.relationType || "relates_to",
-        sourceRef,
-        targetRef,
-      });
+      // Not filed (decision 7bb56f4d): the model ties unrelated topics of one
+      // note together. It is still read above as evidence of a record's kind.
+      aiLinkedPairs.add([sourceRef, targetRef].sort().join("|"));
     }
   }
 
@@ -1319,6 +1323,7 @@ export async function deepStructureImportItems(
       relationCount: operations.filter((o) => o.op === "create_relation")
         .length,
       duplicatesMerged,
+      aiLinksDropped: aiLinkedPairs.size,
       linkedToExisting,
       documentCount,
       degradedToNote,

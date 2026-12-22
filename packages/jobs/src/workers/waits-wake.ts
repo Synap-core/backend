@@ -62,6 +62,12 @@ export type WaitsJobData =
       cause?: TransitionCause | null;
       /** Why it is evaluated now (logged; `lapse` may lapse it). */
       why: "event" | "birth" | "due" | "lapse" | "sweep";
+      /**
+       * The due-time job's own time (ISO): the queue released it by the
+       * DATABASE clock, so the worker judges the date with max(now, dueAt),
+       * never a clock a few ms behind.
+       */
+      dueAt?: string;
     }
   | { backfill: true }
   /** The cron's `{}`: the sweeper's tick. */

@@ -158,13 +158,9 @@ export function TimePanel({ documentId }: { documentId: string }) {
 
   const viewerId = me.data?.id ?? null;
   const versions = useDocumentVersions(documentId, viewerId);
-  // Whoever may edit is offered Make release; the pod says who may release.
-  // The page's own read (same input): one cache answers both.
-  const doc = trpc.documents.get.useQuery(
-    { documentId, format: "raw" },
-    { retry: false, staleTime: 30_000 }
-  );
-  const canRelease = doc.data?.canEdit === true;
+  // Make release is offered only to who the pod lets release (an owner or
+  // admin of the space), never to every editor: it comes with the list read.
+  const canRelease = versions.canRelease;
   const t = useT(TIME_CATALOGS);
   const locale = useConsoleLocale();
   const { address, go } = useVersionAddress();

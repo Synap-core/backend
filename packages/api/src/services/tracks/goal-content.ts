@@ -33,6 +33,7 @@ import {
   links,
   sessionEvaluations,
   type TrackGoalPatch,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   PROJECT_TRACK_UNCERTAINTY_LEVELS,
@@ -1013,10 +1014,11 @@ async function readCriterionServers(
       status: focusSessions.status,
     })
     .from(links)
-    // `links.from_id` is text, a session id a uuid: compare as text.
+    // `links.from_id` is text, a session id a uuid: probe the key with the
+    // text read as a uuid (a cast key would scan every session).
     .innerJoin(
       focusSessions,
-      drizzleSql`${focusSessions.id}::text = ${links.fromId}`
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
     )
     .where(
       and(

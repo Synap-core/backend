@@ -26,6 +26,8 @@ const pod = vi.hoisted(() => ({
   /** What the pod answers `profiles.list` with, by space. */
   inSpace: {} as Record<string, unknown>,
   asked: [] as Array<{ input: unknown; workspaceId: unknown }>,
+  /** Whether the pod's health check names a kind to tidy. */
+  tidy: false,
 }));
 
 const profile = (slug: string) => ({
@@ -43,7 +45,16 @@ vi.mock("../../../../lib/trpc", () => {
   const answers: Record<string, unknown> = {
     "profiles.list": () => ({ profiles: SLUGS.map(profile) }),
     "entities.adminListProfiles": () => [],
-    "diagnose.global": () => ({ sections: [] }),
+    "diagnose.global": () => ({
+      sections: pod.tidy
+        ? [
+            {
+              key: "schema_hygiene",
+              detail: { zeroEntityKinds: [{ profileId: "recipe" }] },
+            },
+          ]
+        : [],
+    }),
     "workspaces.adminListAll": () => [],
     "profiles.adminKindsOverview": () => [],
   };
@@ -57,7 +68,8 @@ vi.mock("../../../../lib/trpc", () => {
           if (prop === "useQuery")
             return () => {
               const key = path.join(".");
-              if (!cache.has(key))
+              // The health check is asked fresh: a test sets what it names.
+              if (!cache.has(key) || key === "diagnose.global")
                 cache.set(key, (answers[key] as () => unknown)());
               return {
                 data: cache.get(key),
@@ -149,6 +161,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => {
+  pod.tidy = false;
   act(() => root?.unmount());
   root = null;
   client.clear();
@@ -253,4 +266,25 @@ describe("the Kinds page elsewhere", () => {
       expect(pod.asked).toEqual([]);
     }
   );
+});
+
+describe("Needs tidying sits beside the kinds", () => {
+  // Founder, 22 Dec 2026: the tidying block above the list took too much room.
+  it("is a side panel next to the list, not a block over it", async () => {
+    pod.tidy = true;
+    await open("");
+    const aside = document.querySelector('aside[aria-label="Needs tidying"]');
+    expect(aside).not.toBeNull();
+    expect(aside!.textContent).toContain("RECIPE");
+    const list = document.querySelector('section[aria-label="Every kind"]')!;
+    expect(aside!.contains(list)).toBe(false);
+    expect(list.contains(aside)).toBe(false);
+  });
+
+  it("is omitted when nothing needs tidying", async () => {
+    await open("");
+    expect(
+      document.querySelector('aside[aria-label="Needs tidying"]')
+    ).toBeNull();
+  });
 });

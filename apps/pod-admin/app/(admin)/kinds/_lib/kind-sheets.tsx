@@ -15,7 +15,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { personError } from "../../../_lib/person-error";
-import { SEARCH_DESTINATION } from "../../../../lib/console-nav";
+import { openPath } from "../../../open/open-shell";
 import { FormModal } from "../../components/form-modal";
 import {
   ResourceRowEmpty,
@@ -48,7 +48,7 @@ export function NewRecordSheet({
       void utils.lifecycle.board.invalidate();
       onClose();
       const id = (out as { entity?: { id?: string } | null }).entity?.id;
-      if (id) router.push(SEARCH_DESTINATION.entity.href(id));
+      if (id) router.push(openPath("entity", id));
       else addToast({ title: t("new.proposed", { name }), color: "default" });
     },
     onError: (err) => setError(t("new.failed", { reason: personError(err) })),

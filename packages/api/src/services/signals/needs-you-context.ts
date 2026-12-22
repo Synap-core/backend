@@ -37,6 +37,7 @@ import {
   liveLinkWhere,
   proposals,
   drizzleSql,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   automations,
@@ -461,7 +462,10 @@ export async function readNeedsYouContext(
               .from(links)
               .innerJoin(
                 focusSessions,
-                eq(drizzleSql`${focusSessions.id}::text`, links.fromId)
+                eq(
+                  focusSessions.id,
+                  uuidFromTextSql(drizzleSql`${links.fromId}`)
+                )
               )
               .where(
                 and(
