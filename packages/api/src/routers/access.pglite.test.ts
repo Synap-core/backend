@@ -21,7 +21,9 @@
  *     (a `where` is refused); a built-in one stamps `preset_id`; every key
  *     it holds that is not revoked is written; an AI held by its
  *     capabilities goes through the governance check (`proposed` passes
- *     through); Full access is refused; the lineage survives an area change
+ *     through) and its approval gives exactly the role, its spaces and
+ *     lineage included; Full access is refused on every door to an AI (a
+ *     role, kind by kind, its own key); the lineage survives an area change
  *     and its computer's clip.
  */
 
@@ -36,6 +38,8 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   admins: new Set<string>(),
   perm: { granted: true } as Record<string, unknown>,
+  /** What the governance check was asked to file (its `data`). */
+  filed: [] as Array<Record<string, unknown>>,
   applied: [] as Array<{ agentUserId: string; capabilities: string[] }>,
 }));
 
@@ -74,7 +78,10 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
 }));
 vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  checkPermissionOrPropose: async () => h.perm,
+  checkPermissionOrPropose: async (args: { data: Record<string, unknown> }) => {
+    h.filed.push(args.data);
+    return h.perm;
+  },
 }));
 vi.mock("../services/agent-identity-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -97,6 +104,8 @@ import {
   GRANT_PRESETS,
 } from "@synap-core/types/grants";
 import { accessRouter } from "./access.js";
+import { registerAgentExecutors } from "./proposals/executors/agent.js";
+import { proposalExecRegistry } from "./proposals/execution-registry.js";
 
 const OWNER = "owner-access";
 const ADMIN = "admin-access";
@@ -236,10 +245,12 @@ beforeAll(async () => {
   await addUser(ADMIN);
   await addUser(OTHER);
   h.admins.add(ADMIN);
+  registerAgentExecutors();
 });
 
 beforeEach(() => {
   h.perm = { granted: true };
+  h.filed = [];
   h.applied = [];
 });
 
@@ -567,6 +578,76 @@ describe("access.change {kind:'role'}: give an AI a role", () => {
     );
   });
 
+  // Rules out: the approval of a role filed as a proposal giving something
+  // else (review of #2358): the proposal carried capabilities only, and
+  // approving intersected them with each key's old grant, keeping the old
+  // keys' places, so a role limited to Sales acted wherever the old key
+  // reached, with no lineage. Dropping `grant` from the filed data (or the
+  // executor's grant branch) leaves the keys on their old grant here.
+  it("an AI held by its capabilities: approving the proposed role gives exactly the role, its spaces and lineage", async () => {
+    const a = await soloAgent();
+    const sales = randomUUID();
+    const role = await savedRole(["entity.*.read", "document.read"], [sales]);
+    h.perm = { granted: false, proposalId: "prop-spaced" };
+    const res = await as(OWNER).change({
+      holder: { kind: "agent", id: a.agent },
+      change: { kind: "role", roleId: role },
+    });
+    expect(res.status).toBe("proposed");
+    expect(h.filed).toHaveLength(1);
+    const data = h.filed[0]!;
+
+    const id = randomUUID();
+    await h.client!.query(
+      `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by)
+       values ($1, 'agent', $2, 'updateCapabilities', $3::jsonb, 'pending', $4)`,
+      [id, a.agent, JSON.stringify(data), OWNER]
+    );
+    const approve = (payload: unknown) =>
+      proposalExecRegistry.resolveExact("agent/updateCapabilities")!.execute({
+        proposal: {
+          id,
+          targetType: "agent",
+          targetId: a.agent,
+          proposalType: "updateCapabilities",
+          workspaceId: null,
+          sessionId: null,
+          projectId: null,
+          agentUserId: null,
+          sourceMessageId: null,
+          data: payload,
+        },
+        payload: null,
+        userId: OWNER,
+        input: { proposalId: id },
+        ctx: {} as never,
+        deps: {
+          emitProposalReviewed: () => {},
+          reportProposalOutcome: () => {},
+        } as never,
+      } as never);
+
+    // A grant revised away from the limits that were judged is refused.
+    const grant = data.grant as { permissions: string[] };
+    await expect(
+      approve({ ...data, grant: { ...grant, permissions: ["entity.*.read"] } })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await liveRows(a.live))[0]!.workspace_ids).toBeNull();
+
+    expect((await approve(data)).success).toBe(true);
+    for (const key of [a.live, a.off]) {
+      const rows = await liveRows(key);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.workspace_ids).toEqual([sales]);
+      expect(rows[0]!.role_id).toBe(role);
+      expect([...rows[0]!.permissions].sort()).toEqual(
+        ["document.read", "entity.*.read"].sort()
+      );
+    }
+    expect(h.applied).toHaveLength(1);
+    expect(h.applied[0]!.agentUserId).toBe(a.agent);
+  });
+
   // Rules out: Full access reaching an AI through a role (decision 1 of
   // 19 Dec 2026), built-in or saved. Reverting the `*` refusal applies both.
   it("Full access is never given to an AI, built-in or saved", async () => {
@@ -581,6 +662,45 @@ describe("access.change {kind:'role'}: give an AI a role", () => {
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(await livePerms(a.live)).not.toContain("*");
     expect(h.applied).toEqual([]);
+  });
+
+  // Rules out: Full access reaching an AI by another door than a role (review
+  // of #2358): kind by kind on the AI, pinned to a space or not, and on its
+  // own key. A person's own key still takes it. Reverting
+  // `refuseFullAccessForAI` in the agent branch (or the key branch) writes `*`.
+  it("Full access is never given to an AI kind by kind either, nor to its own key", async () => {
+    const a = await soloAgent();
+    const ops = randomUUID();
+    for (const grants of [
+      [{ permissions: ["*"] }],
+      [{ permissions: ["*"], workspaceIds: [ops] }],
+      [{ permissions: ["entity.read"] }, { permissions: ["*"] }],
+    ])
+      await expect(
+        as(OWNER).change({
+          holder: { kind: "agent", id: a.agent },
+          change: { kind: "grants", grants },
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("Full access is never given to an AI"),
+      });
+    await expect(
+      as(OWNER).change({
+        holder: { kind: "key", id: a.live },
+        change: { kind: "grants", grants: [{ permissions: ["*"] }] },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await livePerms(a.live)).not.toContain("*");
+
+    const own = await addKey(OWNER, "owner's CLI");
+    await grant(own, OWNER, ["entity.read"]);
+    const res = await as(OWNER).change({
+      holder: { kind: "key", id: own },
+      change: { kind: "grants", grants: [{ permissions: ["*"] }] },
+    });
+    expect(res.status).toBe("applied");
+    expect(await livePerms(own)).toContain("*");
   });
 
   it("one role, named once; given to an AI only", async () => {
