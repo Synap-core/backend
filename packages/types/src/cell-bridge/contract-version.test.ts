@@ -195,8 +195,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 54: recorded from CI's first run (the Mac runs no tests): replace with the
   // hash the shape test prints.
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
-  // 55: recorded from the devbox run (the Mac runs no tests).
-  55: "PENDING",
+  // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
+  55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
 };
 
 describe("the frame contract's version", () => {
