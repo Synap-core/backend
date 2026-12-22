@@ -89,6 +89,12 @@ export const DURATIONS = {
    * this long (pollers plan b14ac588, step 6, D5).
    */
   jobIdleFallbackPoll: { seconds: 30 },
+  /**
+   * How old an owed fact must be before the push listener delivers it (the
+   * door's own inline dispatch, in owe order, normally wins in this time).
+   * Well under the sweeper's 30 s grace, so the push still beats it.
+   */
+  freshOwedMinAge: { seconds: 2 },
   /** A conversation wait's floor poll (the bridge's push channel), same net. */
   conversationWaitFallbackPoll: { seconds: 60 },
 } as const satisfies Record<string, Duration>;
