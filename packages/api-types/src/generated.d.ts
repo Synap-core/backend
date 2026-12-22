@@ -37006,6 +37006,8 @@ export type ImportQualityReport = {
 		extracted?: number;
 		/** Of those: nothing of their own (no body, description or field). */
 		extractedEmpty?: number;
+		/** Of those: a passage was quoted but did not pass the check. */
+		extractedExcerptRejected?: number;
 		/** Of those: no body and no description. */
 		extractedWithoutBody?: number;
 		/** Of those: no passage of their note was quoted and found in it (hollow). */
