@@ -52,8 +52,9 @@ export function foldTypes<T>(
 ): FoldedTypes<T> {
   const { relevances, searching, idOf, selectedId = null } = opts;
   const whole = { shown: [...items], folded: [] };
-  if (!relevances || searching) return whole;
-  if (![...relevances.values()].some((r) => r !== null)) return whole;
+  if (!relevances) return { shown: [], folded: [...items] };
+  if (searching) return whole;
+  if (![...relevances.values()].some((r) => r !== null)) return { shown: [], folded: [...items] };
 
   const isFolded = (item: T): boolean => {
     const relevance = relevances.get(idOf(item));
