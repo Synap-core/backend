@@ -153,6 +153,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "governance/governance.widen_lane": FIELD_DIFF,
   "governance/governance.work_guideline": OWN_CARD,
   "installation/request": FIELD_DIFF,
+  "observation/observation.accept": FIELD_DIFF,
   "knowledgeKey/create": FIELD_DIFF,
   "library/organize": FIELD_DIFF,
   "link/create": FIELD_DIFF,
@@ -248,11 +249,15 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
  * removal, read exactly like its sibling `entity/delete` (`review.removal`),
  * which is generic for the same reason; no reading kind fits a removal yet.
  * Lower it back when removals get their shared reading (plan 3.6, delete).
- * A second named exception: 160 (was 159) for `document/delete`, the governed
- * document delete (founder decisions D1-D9, 20 Dec 2026), a removal read like
- * `entity/delete`, generic for the same reason.
+ * A second, named exception: 160 (was 159) for `observation/observation.accept`
+ * ("an unverified source says X: accept it?"), founder-approved on 21 Dec 2026
+ * (decision recorded in the slice 2 session d819687b). Its own display reading
+ * comes later in the UI lane, which then lowers the cap.
+ * A third: 161 (was 160) for `document/delete`, the governed document delete
+ * (founder decisions D1-D9, 20 Dec 2026), a removal read like `entity/delete`,
+ * generic for the same reason.
  */
-const GENERIC_CEILING = 160;
+const GENERIC_CEILING = 161;
 
 const LEFT: string[] = [
   ...Object.keys(GOVERNED_WRITE_DOORS),

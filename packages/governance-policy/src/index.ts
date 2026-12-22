@@ -3800,6 +3800,13 @@ export const DIRECT_PROPOSAL_DOORS = {
   // back to active — APPROVAL RESUMES, IT NEVER RUNS.
   "track/playbook.stage_gate": "direct",
   "focus_session/dev.plan_approval": "direct",
+  // "An unverified source says X: accept it?" (connected sources, wave 1
+  // slice 2; decision bc17d17f). Filed by the pod itself when a fact from a
+  // source with only a shared secret is one a reaction would have acted on
+  // (`services/observations/accept-unverified-fact.ts`); approved by
+  // `routers/proposals/executors/observation-accept.ts`, which records the
+  // same fact again as a verified one for the person and acts on nothing else.
+  "observation/observation.accept": "direct",
   // The automation-health WARDEN's finding (`services/proposals/automation-health.ts`).
   // Filed under `governance` — same targetType as its three recommender siblings,
   // with the OWNING HUMAN as targetId, because it is a calibration finding about

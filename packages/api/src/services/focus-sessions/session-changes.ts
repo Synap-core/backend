@@ -259,6 +259,11 @@ interface EventBase {
   id: string;
   /** Millisecond ISO; the cursor axis (except the pre-0382 `stage_moved` fallback). */
   at: string;
+  /**
+   * Present (`asserted`) on a fact from a source that proved only a shared
+   * secret: the agent sees it as unverified, and it never wakes (`isWakeWorthy`).
+   */
+  trust?: "asserted";
 }
 
 /** An event as each kind's read builds it, before the pod's `wake` verdict. */
@@ -610,6 +615,18 @@ export const OUTCOME_FACT_KINDS = [
 ] as const satisfies readonly SessionChangeKind[];
 
 /**
+ * What an outcome fact says of its trust: a row with no stamp (written before
+ * it existed) or a level a hold acts on (`keyed`, `system`) says nothing; any
+ * other level, one this code does not know included, is shown as `asserted`
+ * (an allow-list: unknown fails CLOSED).
+ */
+function unverifiedMark(trust: string | null): { trust?: "asserted" } {
+  return trust === null || trust === "keyed" || trust === "system"
+    ? {}
+    : { trust: "asserted" };
+}
+
+/**
  * The dev-fact events (`pr_merged`, `pr_closed`, `checks_finished`) of one or
  * MANY sessions, in ONE read: what `listSessionChanges` reports for its
  * session, and what the conversation feed reports for its whole set. Each
@@ -704,6 +721,8 @@ export async function readSessionOutcomeFacts(p: {
           data: e.data,
           at: heardAt,
           sessionId: owner,
+          // The pod's own stamp on how the fact arrived (`data.trust`).
+          trust: drizzleSql<string | null>`${e.data}->>'trust'`,
         })
         .from(ev.from)
         .where(
@@ -744,6 +763,7 @@ export async function readSessionOutcomeFacts(p: {
             kind: "checks_finished",
             id: `event:${r.id}`,
             at: r.at,
+            ...unverifiedMark(r.trust),
             checks,
             ...(checks.early
               ? {
@@ -776,6 +796,7 @@ export async function readSessionOutcomeFacts(p: {
           r.type === DEV_LOOP_EVENT_TYPES.prMerged ? "pr_merged" : "pr_closed",
         id: `event:${r.id}`,
         at: r.at,
+        ...unverifiedMark(r.trust),
         untrusted: true,
         fenced: title
           ? fenceUntrustedData(title, "github pull request title")
