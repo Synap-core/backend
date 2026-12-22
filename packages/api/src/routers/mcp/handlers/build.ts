@@ -1463,15 +1463,16 @@ export const buildHandlers = {
       keyWorkspaceId,
     } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    const { PlaceOnBoardRequestSchema, BoardPlaceSchema } =
-      await import("@synap-core/types/whiteboard");
+    const {
+      PlaceOnBoardRequestSchema,
+      BoardPlaceSchema,
+      BOARD_NAMED_TWICE_MESSAGE,
+    } = await import("@synap-core/types/whiteboard");
     // The board: by its id, or by the place it belongs to (made by the first
     // placement). Exactly one; a blank viewId counts as none.
     const viewId = args.viewId?.trim() || undefined;
     if (viewId && args.place !== undefined)
-      return toolError(
-        `Tool '${toolName}': name the board once: viewId or place, not both.`
-      );
+      return toolError(`Tool '${toolName}': ${BOARD_NAMED_TWICE_MESSAGE}`);
     let place: import("@synap-core/types/whiteboard").BoardPlace | undefined;
     if (viewId) {
       const badId = fullUuidError(toolName, "viewId", viewId);

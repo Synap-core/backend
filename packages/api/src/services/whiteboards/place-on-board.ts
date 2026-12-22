@@ -50,6 +50,7 @@ import {
 import { readHtmlPage } from "../document-patch/html-page-check.js";
 import {
   AUTOMATION_CELL_BY_MODE,
+  BOARD_NAMED_TWICE_MESSAGE,
   BOARD_PLACE_FAILURES,
   BOARD_PROPS_MAX_CHARS,
   BoardApplyError,
@@ -915,10 +916,7 @@ function deniedError(perm: Gate): BoardPlaceError | null {
  */
 async function boardViewIdOf(input: PlaceOnBoardInput): Promise<string> {
   if (input.viewId && input.place) {
-    throw new BoardPlaceError(
-      "bad_request",
-      "Name the board once: viewId or place, not both."
-    );
+    throw new BoardPlaceError("bad_request", BOARD_NAMED_TWICE_MESSAGE);
   }
   if (input.viewId) return input.viewId;
   if (!input.place) {

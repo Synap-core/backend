@@ -63,13 +63,25 @@ export type BoardResolveRequest = z.infer<typeof BoardResolveRequestSchema>;
 
 /**
  * The reply: the board's view id, or null when the place has none and
- * `create` was false. `created` is true only when this call made it.
+ * `create` was false. `created` is true only when this call made it. `title`
+ * is the board's own name (`views.name`; a board made by the resolver is
+ * named after its type, "whiteboard", until someone renames it), null when
+ * there is no board.
  */
 export interface BoardResolveReply {
   viewId: string | null;
+  title: string | null;
   created: boolean;
   place: BoardPlace;
 }
+
+/**
+ * A place-door request names its board ONCE: by view id (in the URL, or the
+ * body's `viewId`) or by `place`, never both. The doors refuse both with
+ * this reason (400 `bad_request`).
+ */
+export const BOARD_NAMED_TWICE_MESSAGE =
+  "Name the board once: a viewId or a place, not both.";
 
 /** The two scope columns a place sets on its board's row. */
 export function boardPlaceScope(place: BoardPlace): {

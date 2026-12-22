@@ -24,17 +24,18 @@ import {
   requireUuidParam,
 } from "./_shared.js";
 import {
+  BOARD_NAMED_TWICE_MESSAGE,
   BOARD_PLACE_FAILURES,
   BOARD_PLACE_MAX_BODY_BYTES,
   BoardPlaceSchema,
   BoardResolveRequestSchema,
   PlaceOnBoardRequestSchema,
   type BoardPlace,
-  type BoardResolveReply,
   type PlaceOnBoardRequest,
 } from "@synap-core/types/whiteboard";
 import {
   ScopedBoardError,
+  boardResolveReply,
   resolveScopedSurface,
 } from "../../../services/whiteboards/scoped-board.js";
 import {
@@ -273,6 +274,7 @@ const BoardResolveRequestDoc = zOpenapi
 const BoardResolveReplyDoc = zOpenapi
   .object({
     viewId: zOpenapi.string().nullable(),
+    title: zOpenapi.string().nullable(),
     created: zOpenapi.boolean(),
     place: BoardPlaceDoc,
   })
@@ -402,7 +404,7 @@ export function registerWhiteboardsRoutes(app: HubHono) {
     tags: ["Views"],
     summary: "Place things on a whiteboard, or change what it holds",
     description:
-      "The ONE governed place door (`placeOnBoard`, the same function as MCP `synap_place_on_board`). `resources` CREATES shapes: entity cards, live views, cells, html (an html-embed cell), urls (an iframe-embed cell), automations, and artboard decks (one artboard per slide). By default they appear at once; an agent's are marked `meta.pending` (with `meta.placedBy` / `meta.placedAt`) until the person keeps or rejects them on the board. `update` (position, size, props) and `remove` change shapes already there and are proposals by default. Written into the open board (every viewer sees it) or, when nobody has it open, into its saved file. Shape ids are fixed by `idempotencyKey` (else by the request), so a retry replaces what the first call placed. Needs edit access to the board; a board of another space than `workspaceId` is not found. A refusal is an error with a `reason`; a refused call wrote nothing to the board, and everything granted lands in one write.",
+      "The ONE governed place door (`placeOnBoard`, the same function as MCP `synap_place_on_board`). `resources` CREATES shapes: entity cards, live views, cells, html (an html-embed cell), urls (an iframe-embed cell), automations, and artboard decks (one artboard per slide). By default they appear at once; an agent's are marked `meta.pending` (with `meta.placedBy` / `meta.placedAt`) until the person keeps or rejects them on the board. `update` (position, size, props) and `remove` change shapes already there and are proposals by default. Written into the open board (every viewer sees it) or, when nobody has it open, into its saved file. Shape ids are fixed by `idempotencyKey` (else by the request), so a retry replaces what the first call placed. Needs edit access to the board; a board of another space than `workspaceId` is not found. A body that also names a `place` is refused (400): a request names its board once (use `POST /whiteboards/placements` to name it by place). A refusal is an error with a `reason`; a refused call wrote nothing to the board, and everything granted lands in one write.",
     request: {
       params: zOpenapi.object({ viewId: uuidParam }),
       body: PlacementRequestDoc,
@@ -480,6 +482,9 @@ export function registerWhiteboardsRoutes(app: HubHono) {
       const raw = (await c.req.json().catch(() => null)) as unknown;
       if (raw === null)
         return c.json({ error: "Invalid JSON in request body" }, 400);
+      // The URL names the board: a body `place` too is refused, never
+      // silently dropped (no "which wins").
+      if (namesKey(raw, "place")) return namedTwice(c);
       const request = parsePlaceRequest(c, raw);
       if (request instanceof Response) return request;
       const actor = await placeActor(c);
@@ -499,7 +504,7 @@ export function registerWhiteboardsRoutes(app: HubHono) {
     summary:
       "Place things on the board of a place, made by the first placement",
     description:
-      "The same governed place door as `POST /whiteboards/{viewId}/placements` (`placeOnBoard`, MCP `synap_place_on_board` with `place`), naming the board by its PLACE instead of its id: your pod, a space, a project, or a space within a project. When the place has no board yet, the first call that creates shapes makes it (an empty board is infrastructure; what goes on it is governed as usual: an agent's shapes stay pending until the person keeps them). A call that only updates or removes never makes one. Reading the place follows its own access: the space must be readable, the project visible, and a key reaches only the places its binding and grant name. The result's `viewId` is the board.",
+      "The same governed place door as `POST /whiteboards/{viewId}/placements` (`placeOnBoard`, MCP `synap_place_on_board` with `place`), naming the board by its PLACE instead of its id: your pod, a space, a project, or a space within a project. A body that also names a `viewId` is refused (400): a request names its board once. When the place has no board yet, the first call that creates shapes makes it (an empty board is infrastructure; what goes on it is governed as usual: an agent's shapes stay pending until the person keeps them). A call that only updates or removes never makes one. Reading the place follows its own access: the space must be readable, the project visible, and a key reaches only the places its binding and grant name. The result's `viewId` is the board.",
     request: { body: PlacementByPlaceRequestDoc },
     responses: {
       200: {
@@ -561,6 +566,9 @@ export function registerWhiteboardsRoutes(app: HubHono) {
       if (raw === null || typeof raw !== "object" || Array.isArray(raw))
         return c.json({ error: "Invalid JSON in request body" }, 400);
       const { place: rawPlace, ...rest } = raw as Record<string, unknown>;
+      // `place` names the board: a body `viewId` too is refused, never
+      // silently dropped (no "which wins").
+      if (namesKey(rest, "viewId")) return namedTwice(c);
       const place = BoardPlaceSchema.safeParse(rawPlace);
       if (!place.success) {
         return c.json(
@@ -657,12 +665,7 @@ export function registerWhiteboardsRoutes(app: HubHono) {
         confinedWorkspaceId:
           (c.get("keyWorkspaceId") as string | null | undefined) ?? null,
       });
-      const reply: BoardResolveReply = {
-        viewId: found.view?.id ?? null,
-        created: found.status === "created",
-        place,
-      };
-      return c.json(reply);
+      return c.json(boardResolveReply(found, place));
     } catch (err) {
       if (err instanceof ScopedBoardError) {
         return c.json({ error: err.message, reason: err.reason }, err.status);
@@ -725,6 +728,23 @@ export function registerWhiteboardsRoutes(app: HubHono) {
 }
 
 type HubContext = Context<{ Variables: HubVariables }>;
+
+/** Does a JSON body carry this key (any value but undefined)? */
+function namesKey(raw: unknown, key: string): boolean {
+  return (
+    typeof raw === "object" &&
+    raw !== null &&
+    (raw as Record<string, unknown>)[key] !== undefined
+  );
+}
+
+/** A request that names its board twice (a viewId AND a place). */
+function namedTwice(c: HubContext): Response {
+  return c.json(
+    { error: BOARD_NAMED_TWICE_MESSAGE, reason: "bad_request" },
+    400
+  );
+}
 
 /** The place door's request, or the 400 that refuses it. */
 function parsePlaceRequest(

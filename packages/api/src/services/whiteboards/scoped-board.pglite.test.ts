@@ -270,6 +270,7 @@ describe("the board of a place: one resolver", () => {
     });
     expect(aliceAgain).toEqual({
       viewId: alicePod.viewId,
+      title: "whiteboard",
       created: false,
       place: { kind: "pod" },
     });
@@ -283,6 +284,7 @@ describe("the board of a place: one resolver", () => {
     expect(aliceSpace.created).toBe(true);
     expect(bobSpace).toEqual({
       viewId: aliceSpace.viewId,
+      title: "whiteboard",
       created: false,
       place: space,
     });
@@ -307,7 +309,12 @@ describe("the board of a place: one resolver", () => {
       place: junction,
       create: false,
     });
-    expect(look).toEqual({ viewId: null, created: false, place: junction });
+    expect(look).toEqual({
+      viewId: null,
+      title: null,
+      created: false,
+      place: junction,
+    });
     expect(await boardCount()).toBe(before);
     // The same place with create (the default) makes it; a look then finds it.
     const made = await resolveBoardOfPlace({ userId: ALICE, place: junction });
@@ -320,6 +327,7 @@ describe("the board of a place: one resolver", () => {
     });
     expect(found).toEqual({
       viewId: made.viewId,
+      title: "whiteboard",
       created: false,
       place: junction,
     });
@@ -385,7 +393,12 @@ describe("the board of a place: one resolver", () => {
     const alice = await resolveBoardOfPlace({ userId: ALICE, place });
     const bob = await resolveBoardOfPlace({ userId: BOB, place });
     expect(alice.created).toBe(true);
-    expect(bob).toEqual({ viewId: alice.viewId, created: false, place });
+    expect(bob).toEqual({
+      viewId: alice.viewId,
+      title: "whiteboard",
+      created: false,
+      place,
+    });
     const row = await q<{ exposed_at: unknown; project_id: string }>(
       `select exposed_at, project_id from views where id = $1`,
       [alice.viewId]

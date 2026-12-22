@@ -371,9 +371,18 @@ export async function resolveBoardOfPlace(input: {
     create: input.create ?? true,
     confinedWorkspaceId: input.confinedWorkspaceId,
   });
+  return boardResolveReply(found, input.place);
+}
+
+/** A lookup as the resolve door answers it (`BoardResolveReply`). */
+export function boardResolveReply(
+  found: ScopedSurfaceLookup,
+  place: BoardPlace
+): BoardResolveReply {
   return {
     viewId: found.view?.id ?? null,
+    title: found.view?.name ?? null,
     created: found.status === "created",
-    place: input.place,
+    place,
   };
 }

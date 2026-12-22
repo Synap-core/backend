@@ -131,7 +131,8 @@ describe("migration 0566 — one pod board per person, one board per other place
   });
 
   it("the owner joins the key only for the pod place", async () => {
-    const def = await indexDef(pg);
+    // pg_indexes lays a CASE out over several lines: read it as one.
+    const def = (await indexDef(pg))?.replace(/\s+/g, " ");
     expect(def).toMatch(
       /CASE WHEN .*workspace_id IS NULL.*project_id IS NULL.*THEN user_id ELSE ''::text END/
     );
