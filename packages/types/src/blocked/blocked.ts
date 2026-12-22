@@ -84,19 +84,22 @@ const DOOR_FIXES: Record<
   },
 };
 
-/** The block a cannot-run code makes; null for a transient code (no block). */
+/**
+ * The block a cannot-run code makes; null for a transient code (no block).
+ * `what` is the caller's: the same code can end a run (`run_refused`) or
+ * refuse an access (`access_refused`); only a worker's protocol refusal is
+ * always `protocol_not_taken`.
+ */
 export function blockOfCannotRun(
   code: CannotRunCode,
+  what: BlockedWhat,
   locale: Locale = "en"
 ): SessionBlock | null {
   const door = cannotRunDoor(code);
   if (!door) return null;
   const fix = DOOR_FIXES[door];
   return {
-    what:
-      code === "WORKER_PROTOCOL_NOT_TAKEN"
-        ? "protocol_not_taken"
-        : "access_refused",
+    what: code === "WORKER_PROTOCOL_NOT_TAKEN" ? "protocol_not_taken" : what,
     why: { code },
     fix: { door, label: fix[locale] },
     liftedBy: fix.liftedBy,
