@@ -120,6 +120,7 @@ export async function listInboundDeliveries(input: {
       attempts: inboundDeliveries.attempts,
       lastError: inboundDeliveries.lastError,
       claimedUntil: inboundDeliveries.claimedUntil,
+      payload: inboundDeliveries.payload,
       handedToRules: drizzleSql<boolean>`${inboundDeliveries.delivered} @> ARRAY[${AUTOMATION_MATCHER_REACTOR_ID}]::text[]`,
     })
     .from(inboundDeliveries)
@@ -149,6 +150,7 @@ export async function listInboundDeliveries(input: {
         attempts: r.attempts,
         lastError: r.lastError,
         nextTryAt: state === "retrying" ? r.claimedUntil : null,
+        payload: r.payload,
       };
     }),
     nextCursor:
