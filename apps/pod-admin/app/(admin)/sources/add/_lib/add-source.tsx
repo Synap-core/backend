@@ -178,10 +178,10 @@ function StepHead({
   const { n, total } = stepPosition(step, intent);
   return (
     <header className="flex flex-col gap-1">
-      <p className="text-[12px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("title")} · {t("step", { n, total })}
       </p>
-      <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+      <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
         {title}
       </h1>
     </header>
@@ -250,7 +250,7 @@ function IntakeChips({
       {intakes.map((k) => (
         <span
           key={k}
-          className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] text-foreground/75"
+          className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 type-meta text-foreground/75"
         >
           {names[k] ?? resolveObjectNounPlural(k)}
         </span>
@@ -313,7 +313,7 @@ function IntentStep() {
         </li>
       </RowList>
       {rows.length === 0 && (
-        <p className="text-[13px] text-foreground/70">
+        <p className="type-caption text-foreground/70">
           {t("intent.none", { query: query.trim() })}
         </p>
       )}
@@ -419,7 +419,7 @@ function OffersStep({ flow }: { flow: FlowState }) {
       )}
       {view.state === "empty" && (
         <>
-          <p className="text-[13px] text-foreground/70">
+          <p className="type-caption text-foreground/70">
             {t("offers.empty", { plural })}
           </p>
           <RowList>
@@ -483,7 +483,7 @@ function OfferRows({
         <p
           role="status"
           data-offers-unavailable=""
-          className="text-[12.5px] text-status-down"
+          className="type-meta text-status-down"
         >
           {t("offers.unavailable", {
             places: unavailable.map((u) => t(`offers.place.${u}`)).join(", "),
@@ -587,8 +587,8 @@ function useRefusalWords(): (
 function Refusal({ title, detail }: { title: string; detail?: string }) {
   return (
     <div className="flex flex-col gap-0.5" role="alert">
-      <p className="text-[12.5px] text-status-down">{title}</p>
-      {detail && <p className="text-[12px] text-foreground/65">{detail}</p>}
+      <p className="type-meta text-status-down">{title}</p>
+      {detail && <p className="type-meta text-foreground/65">{detail}</p>}
     </div>
   );
 }
@@ -642,7 +642,7 @@ function VaultStep({
       )}
       {view.state === "connected" && (
         <>
-          <p className="text-[13px] text-foreground/70">
+          <p className="type-caption text-foreground/70">
             {t("vault.connected", { service: name })}
           </p>
           <div>
@@ -658,7 +658,7 @@ function VaultStep({
         </>
       )}
       {view.state === "gone" && (
-        <p className="text-[13px] text-foreground/70">
+        <p className="type-caption text-foreground/70">
           {t("vault.gone", { service: name })}
         </p>
       )}
@@ -731,7 +731,7 @@ function VaultKeyForm({
         description={param?.description ?? t("vault.keyWhy")}
       />
       {tried && !call && (
-        <p role="alert" className="text-[12.5px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {t("form.keyMissing", { label })}
         </p>
       )}
@@ -794,7 +794,7 @@ function SpaceField({
   }
   if (spaces.data && list.length === 0) {
     return (
-      <p className="text-[13px] text-foreground/70">{t("webhook.noSpaces")}</p>
+      <p className="type-caption text-foreground/70">{t("webhook.noSpaces")}</p>
     );
   }
   return (
@@ -1058,14 +1058,14 @@ function WebhookStep({
       <SpaceField value={workspaceId} onChange={setWorkspaceId} />
       {refusal && (
         <div className="flex flex-col gap-0.5" role="alert">
-          <p className="text-[12.5px] text-status-down">
+          <p className="type-meta text-status-down">
             {refusal === "forbidden"
               ? t("webhook.failed.forbidden")
               : refusal === "conflict"
                 ? t("webhook.failed.conflict")
                 : t("webhook.failed")}
           </p>
-          {detail && <p className="text-[12px] text-foreground/65">{detail}</p>}
+          {detail && <p className="type-meta text-foreground/65">{detail}</p>}
         </div>
       )}
       <div className="flex items-center gap-2">
@@ -1103,14 +1103,14 @@ function MintedValue({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <p id={id} className="text-[12px] text-foreground/65">
+      <p id={id} className="type-meta text-foreground/65">
         {label}
       </p>
       <div className="flex items-center gap-2">
         <code
           role="group"
           aria-labelledby={id}
-          className="min-w-0 flex-1 break-all rounded-md bg-foreground/[0.05] px-2 py-1.5 font-mono text-[12px]"
+          className="min-w-0 flex-1 break-all rounded-md bg-foreground/[0.05] px-2 py-1.5 font-mono type-meta"
         >
           {value}
         </code>
@@ -1137,7 +1137,7 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
         intent={flow.intent}
         title={t("minted.title", { name: minted.name })}
       />
-      <p className="text-[13px] text-foreground">{t("minted.once")}</p>
+      <p className="type-caption text-foreground">{t("minted.once")}</p>
       <MintedValue
         id="minted-url"
         label={t("minted.url")}
@@ -1156,7 +1156,7 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
       <p
         role="status"
         aria-live="polite"
-        className="min-h-4 text-[12px] text-foreground/70"
+        className="min-h-4 type-meta text-foreground/70"
       >
         {copied === null
           ? ""
@@ -1164,7 +1164,7 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
             ? t("minted.copied")
             : t("minted.copyFailed")}
       </p>
-      <p className="text-[12px] text-foreground/65">{t("minted.how")}</p>
+      <p className="type-meta text-foreground/65">{t("minted.how")}</p>
       <div>
         <Button
           color="primary"
@@ -1211,7 +1211,7 @@ function DoneStep({ flow, service }: { flow: FlowState; service: string }) {
       />
       {declared && entry && (
         <div className="flex flex-col gap-2">
-          <p className="text-[13px] text-foreground/70">{t("done.line")}</p>
+          <p className="type-caption text-foreground/70">{t("done.line")}</p>
           <IntakeChips intakes={entry.intakes} names={names} />
         </div>
       )}

@@ -19,11 +19,11 @@ export function ObtainSteps({
 }) {
   return (
     <div data-setup-obtain="" className="flex flex-col gap-1">
-      <span className="text-[12.5px] font-medium text-foreground/75">
+      <span className="type-meta font-medium text-foreground/75">
         {title}
       </span>
       {obtain.steps.length > 0 && (
-        <ol className="list-decimal pl-5 text-[13px] text-foreground/85">
+        <ol className="list-decimal pl-5 type-caption text-foreground/85">
           {obtain.steps.map((step, i) => (
             <li key={i}>{step}</li>
           ))}
@@ -34,7 +34,7 @@ export function ObtainSteps({
           href={obtain.url}
           target="_blank"
           rel="noreferrer noopener"
-          className="rq-ink inline-flex items-center gap-1 self-start text-[13px] font-medium underline underline-offset-2"
+          className="rq-ink inline-flex items-center gap-1 self-start type-caption font-medium underline underline-offset-2"
         >
           {openPage}
           <ArrowUpRight aria-hidden className="h-3.5 w-3.5" />
