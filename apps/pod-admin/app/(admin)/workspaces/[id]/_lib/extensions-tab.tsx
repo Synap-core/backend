@@ -169,7 +169,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
               (ext.slug in waiting && waiting[ext.slug] !== ext.state)
             }
             onSwitch={(on) =>
-              void switchTo(ext, on)
+              on ? void switchTo(ext, true) : setAsked(ext.slug)
             }
           />
         ))}
@@ -183,7 +183,9 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
       {body}
       <ConfirmModal
         isOpen={confirming !== null}
-        onClose={() => setAsked(null)}
+        onClose={() => {
+          if (confirming) void switchTo(confirming, false);
+        }}
         onConfirm={() => {
           if (confirming) void switchTo(confirming, false);
         }}
