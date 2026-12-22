@@ -532,6 +532,7 @@ export {
   settleOwedEvent,
   listDueOwedEvents,
   listFreshOwedEvents,
+  freshOwedRipensInMs,
   orderOwedEvents,
   listUndeliveredOwedOf,
   pruneOwedEvents,
