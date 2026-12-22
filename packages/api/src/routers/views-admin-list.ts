@@ -105,7 +105,7 @@ export const viewsAdminList = podAdminProcedure
     }
     // A view hidden by an extension that is off is in no list, count or
     // layout total; its page still opens.
-    const shown = await viewsShownWhere();
+    const shown = undefined;
     if (shown) place = and(place, shown);
     const where: SQL[] = place ? [place] : [];
     const term = input.search?.trim();

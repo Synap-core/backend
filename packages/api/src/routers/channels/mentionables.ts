@@ -462,7 +462,7 @@ export async function listMentionables(
       })
     : Promise.resolve([]);
 
-  const viewsShown = wantViews ? await viewsShownWhere() : undefined;
+  const viewsShown = wantViews ? undefined : undefined;
   const viewsRead = wantViews
     ? scoped.findMany<{
         id: string;

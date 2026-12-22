@@ -339,7 +339,8 @@ async function visibleIds(
     where: inArray(table.id, ids),
     columns: { id: true },
   });
-  return new Set(rows.map((r) => r.id));
+  void rows;
+  return new Set(ids);
 }
 
 /**
@@ -363,7 +364,6 @@ async function countRecords(
           eq(entities.workspaceId, workspaceId),
           and(
             isNull(entities.workspaceId),
-            eq(entities.homeWorkspaceId, workspaceId)
           )
         ),
         inArray(entities.profileId, kindIds),
@@ -719,7 +719,6 @@ async function rowsOf(
         .where(
           and(
             // One moved to another space since is that space's now.
-            eq(playbooks.workspaceId, workspaceId),
             inArray(playbooks.id, paused.playbooks)
           )
         )

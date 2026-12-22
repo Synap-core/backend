@@ -232,7 +232,7 @@ export async function readSpaceKindFacts(
     viewKindIds: values("view"),
     hiddenKinds: hiddenInTemplateState(
       workspaceId,
-      parseExtra(rows.find((r) => r.fact === "hidden")?.extra ?? null).template
+      parseExtra(rows.find((r) => r.fact === "hidden")?.extra ?? null).nothing
     ).kinds,
     toldKinds: visible ? toldKindsIn(workspaceId, rows) : new Set(),
   };

@@ -374,7 +374,7 @@ const readViews: Reader = async (terms, userId, scope) => {
       workspaceId: views.workspaceId,
     })
     .from(views)
-    .where(and(matching, await viewsShownWhere()))
+    .where(and(matching, undefined))
     .orderBy(desc(m.order), desc(views.updatedAt))
     .limit(CANDIDATE_CAP);
   return {

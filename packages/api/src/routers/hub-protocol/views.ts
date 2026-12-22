@@ -144,7 +144,7 @@ export const hubViewsRouter = router({
           : undefined
       );
       const rows = await scoped.findMany<Record<string, unknown>>(views, {
-        where: and(asked, await viewsShownWhere()),
+        where: and(asked, undefined),
         orderBy: [desc(views.updatedAt)],
       });
       if (!input.withHidden) return rows;

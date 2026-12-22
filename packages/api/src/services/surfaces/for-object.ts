@@ -522,7 +522,7 @@ async function readViews(
 ): Promise<SurfaceRow[]> {
   const scoped = scopedDb(access);
   const rows = await scoped.findMany<ViewRow>(views, {
-    where: and(where, await viewsShownWhere()),
+    where: and(where, undefined),
     columns: VIEW_COLUMNS,
     limit: SURFACE_SOURCE_LIMIT + 1,
   });

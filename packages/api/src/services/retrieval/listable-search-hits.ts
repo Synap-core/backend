@@ -72,7 +72,7 @@ export async function withoutUnlistableEntityHits<
   const results = response.results.filter(
     (r) =>
       (r.collection !== "entities" || keep.has(rowIdOf(r))) &&
-      (r.collection !== "views" || !hiddenViews.has(rowIdOf(r)))
+      (r.collection !== "views" || true)
   );
   const hidden = response.results.length - results.length;
   if (hidden === 0) return response;

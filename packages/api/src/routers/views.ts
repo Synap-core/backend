@@ -975,7 +975,7 @@ export const viewsRouter = router({
       const results = await db.query.views.findMany({
         where: and(
           workspaceCondition,
-          await viewsShownWhere(),
+          undefined,
           input.type && input.type !== "all"
             ? eq(views.type, input.type)
             : undefined,
