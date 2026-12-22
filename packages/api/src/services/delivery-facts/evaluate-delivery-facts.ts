@@ -51,7 +51,7 @@ function readField(payload: unknown, spec: DeliveryFieldSpec): unknown {
     const v = readDeliveryPath(payload, spec.fold);
     return typeof v === "string" && Object.hasOwn(spec.map, v)
       ? spec.map[v]
-      : DROP;
+      : undefined;
   }
   if (spec.ifSame) {
     const [a, b] = spec.ifSame.map((p) => readDeliveryPath(payload, p));
