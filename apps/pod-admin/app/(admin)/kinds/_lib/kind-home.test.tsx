@@ -26,6 +26,7 @@ vi.mock("../../../../lib/trpc", () => ({
 
 import { en, fr } from "./copy";
 import { KindHomeTab } from "./kind-home";
+import { RecordInspector } from "./kind-rail";
 import type { KindCtx } from "./kind-context";
 import type { KindReads } from "./kind-reads";
 import { stageRows } from "../../../_lib/kind-home/model";
@@ -259,5 +260,27 @@ describe("a role", () => {
 describe("the page's words", () => {
   it("English and French carry the same keys and the same placeholders", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
+  });
+});
+
+describe("a record opens on its own page", () => {
+  // Founder, 22 Dec 2026: "Open record" opened the pod-wide entities table
+  // (`/entities?focus=<id>`), not the record.
+  it("the record inspector's Open record leads to the record page, not the entities list", () => {
+    const out = renderToStaticMarkup(
+      <RecordInspector
+        ctx={ctx()}
+        record={{
+          id: "r1",
+          title: "Crash on save",
+          status: "open",
+          workspaceName: null,
+          createdAt: new Date().toISOString(),
+        }}
+        onClose={() => {}}
+      />
+    );
+    expect(out).toContain('href="/open/entity/r1"');
+    expect(out).not.toMatch(/href="\/entities/);
   });
 });
