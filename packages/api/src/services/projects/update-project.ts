@@ -52,6 +52,7 @@ import {
   resolveProjectHomeChange,
   stampProjectHomeUse,
 } from "./project-home.js";
+import { applyProjectParent, checkProjectParent } from "./project-parent.js";
 import { hostedOnSchema, mergeHostedOn, type HostedOn } from "./hosted-on.js";
 
 type ProjectStatus = "active" | "archived" | "completed";
@@ -84,6 +85,11 @@ export interface ProjectPatch {
    * it; omitted = untouched. Checked before the gate ({@link assertMainGoal}).
    */
   mainGoalId?: string | null;
+  /**
+   * The project this one sits inside (`project-parent.ts`). `null` clears it;
+   * omitted = untouched. Checked before the gate and again on the replay.
+   */
+  parentProjectId?: string | null;
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   /**
@@ -159,6 +165,13 @@ export async function updateProjectGoverned(
   if (input.mainGoalId) {
     await assertMainGoal(id, input.mainGoalId, userId);
   }
+  if (input.parentProjectId) {
+    await checkProjectParent({
+      parentProjectId: input.parentProjectId,
+      projectId: id,
+      userId,
+    });
+  }
 
   const patch = {
     ...(name !== undefined ? { name } : {}),
@@ -198,6 +211,10 @@ export async function updateProjectGoverned(
       // Kept as its own key (not merged into `metadata`): the replay merges it
       // against the project's metadata AT APPROVAL, not at proposal time.
       ...(input.hostedOn !== undefined ? { hostedOn: input.hostedOn } : {}),
+      // A link, not a column: written after the row.
+      ...(input.parentProjectId !== undefined
+        ? { parentProjectId: input.parentProjectId }
+        : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -285,6 +302,16 @@ export async function updateProjectGoverned(
   }
   if (homeWorkspaceId) {
     await stampProjectHomeUse(db, { projectId: id, homeWorkspaceId, userId });
+  }
+
+  // `undefined` = untouched; `null` = no parent.
+  if (input.parentProjectId !== undefined) {
+    await applyProjectParent({
+      projectId: id,
+      parentProjectId: input.parentProjectId,
+      userId,
+      attribution: { agentUserId, sessionId: input.sessionId },
+    });
   }
 
   // `undefined` = untouched; `null` = unbind.

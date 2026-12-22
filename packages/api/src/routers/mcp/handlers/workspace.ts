@@ -587,6 +587,7 @@ export const workspaceHandlers = {
       colorSlot: args.colorSlot,
       icon: args.icon,
       usedWorkspaceIds: args.usedWorkspaceIds,
+      parentProjectId: args.parentProjectId,
     });
     return ok(withNextSurface(result, NEXT_SURFACE.createProject));
   },
@@ -659,6 +660,8 @@ export const workspaceHandlers = {
           hostedOn: readHostedOn(p.metadata),
           homeWorkspaceId: p.workspaceId,
           usedWorkspaceIds: p.usedWorkspaceIds,
+          parent: p.parent,
+          children: p.children,
           subject: p.subject
             ? {
                 entityId: p.subject.entityId,
@@ -790,6 +793,8 @@ export const workspaceHandlers = {
       homeWorkspaceId: args.homeWorkspaceId,
       // The project's main goal (0423): a goal id, or null to clear.
       mainGoalId: args.mainGoalId,
+      // The project it sits inside: an id, or null to clear.
+      parentProjectId: args.parentProjectId,
       // The link to the project in another pod (`metadata.hostedOn`): null
       // removes it, omitted leaves it.
       // Loose on the wire (a lean tool definition); the router's schema is the

@@ -67,6 +67,11 @@ import {
   stampProjectHomeUse,
 } from "./project-home.js";
 import { setProjectWorkspaceMembershipGoverned } from "./project-workspace-membership.js";
+import {
+  applyProjectParent,
+  assertNameFreeUnderParent,
+  checkProjectParent,
+} from "./project-parent.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 type ProjectStatus = "active" | "archived" | "completed";
@@ -88,6 +93,11 @@ export interface CreateProjectGovernedInput {
   homeWorkspaceId?: string;
   /** The spaces the project uses — each linked through the governed door. */
   usedWorkspaceIds?: string[];
+  /**
+   * The project this one sits inside (`project-parent.ts`). Checked before
+   * anything is written, linked once the project exists.
+   */
+  parentProjectId?: string;
   /** Identity-palette slot 1–12 (`isProjectColorSlot`). */
   colorSlot?: number | null;
   /** One emoji or `glyph:<lucide-name>` (`isProjectIcon`). */
@@ -118,6 +128,10 @@ export type UsedWorkspaceOutcome =
   | { workspaceId: string; status: "linked" }
   | { workspaceId: string; status: "proposed"; proposalId: string }
   | { workspaceId: string; status: "failed"; error: string };
+
+/** What became of the requested parent, after the project was created. */
+export type ParentLinkOutcome =
+  { status: "linked" } | { status: "failed"; error: string };
 
 /**
  * The create hit a project the caller ALREADY has (exact-normalized name).
@@ -153,6 +167,8 @@ export type CreateProjectGovernedOutcome =
       subjectBound?: boolean;
       /** Present ONLY when used spaces were requested — one entry each. */
       usedWorkspaces?: UsedWorkspaceOutcome[];
+      /** Present ONLY when a parent was requested. */
+      parentLink?: ParentLinkOutcome;
     };
 
 /**
@@ -230,6 +246,14 @@ export async function createProjectGoverned(
     if (refusal) {
       throw new TRPCError({ code: "FORBIDDEN", message: refusal.error });
     }
+  }
+
+  // The parent: visible, not too deep, and the name not already taken by a
+  // project elsewhere (a same-name create REUSES that one).
+  const parentProjectId = input.parentProjectId;
+  if (parentProjectId) {
+    const parent = await checkProjectParent({ parentProjectId, userId });
+    await assertNameFreeUnderParent({ name, parent, userId });
   }
 
   // 1. Subject — before anything is created.
@@ -336,6 +360,7 @@ export async function createProjectGoverned(
       ...(input.icon !== undefined ? { icon: input.icon } : {}),
       ...(homeWorkspaceId !== undefined ? { homeWorkspaceId } : {}),
       ...(usedWorkspaceIds.length > 0 ? { usedWorkspaceIds } : {}),
+      ...(parentProjectId ? { parentProjectId } : {}),
       ...(isAgent && input.evidenceEntityIds
         ? { evidenceEntityIds: input.evidenceEntityIds }
         : {}),
@@ -379,6 +404,11 @@ export async function createProjectGoverned(
   // A deduped create is somebody's EXISTING project: never re-home it or add
   // spaces to it from this payload (same rule as the subject bind).
   if (written.status === "deduped") {
+    // The same name may have been taken since the check above.
+    if (parentProjectId) {
+      const parent = await checkProjectParent({ parentProjectId, userId });
+      await assertNameFreeUnderParent({ name, parent, userId });
+    }
     return {
       status: "deduped",
       existing: true,
@@ -398,7 +428,26 @@ export async function createProjectGoverned(
       userId,
     });
   }
-  if (usedWorkspaceIds.length === 0) return written;
+  // Reported, never thrown: the project exists and its create event fired.
+  let parentLink: ParentLinkOutcome | undefined;
+  if (parentProjectId) {
+    try {
+      await applyProjectParent({
+        projectId: written.projectId,
+        parentProjectId,
+        userId,
+        attribution: { agentUserId, sessionId: input.sessionId },
+      });
+      parentLink = { status: "linked" };
+    } catch (err) {
+      parentLink = {
+        status: "failed",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+  const created = { ...written, ...(parentLink ? { parentLink } : {}) };
+  if (usedWorkspaceIds.length === 0) return created;
   const usedWorkspaces: UsedWorkspaceOutcome[] = [];
   for (const usedId of usedWorkspaceIds) {
     try {
@@ -427,7 +476,7 @@ export async function createProjectGoverned(
       });
     }
   }
-  return { ...written, usedWorkspaces };
+  return { ...created, usedWorkspaces };
 }
 
 export interface WriteGovernedProjectInput {

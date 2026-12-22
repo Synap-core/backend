@@ -158,6 +158,11 @@ export function registerProjectExecutors(): void {
               ),
             }
           : {}),
+        // Re-checked by the create itself, today: still visible, still room
+        // for a level, the name still free.
+        ...(typeof innerData.parentProjectId === "string"
+          ? { parentProjectId: innerData.parentProjectId }
+          : {}),
       });
       assertApplied(created);
       // The project exists either way; a used space that did not link is a
@@ -166,6 +171,11 @@ export function registerProjectExecutors(): void {
       const refusals = await usedSpaceRefusals(
         "usedWorkspaces" in created ? created.usedWorkspaces : undefined
       );
+      if ("parentLink" in created && created.parentLink?.status === "failed") {
+        refusals.push(
+          `The project was created, but it was not placed inside its parent project: ${created.parentLink.error}`
+        );
+      }
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -363,6 +373,10 @@ export function registerProjectExecutors(): void {
             // (still this project's, still live) in `updateProjectGoverned`.
             ...("mainGoalId" in innerData
               ? { mainGoalId: innerData.mainGoalId as string | null }
+              : {}),
+            // `in`: `null` CLEARS the parent. Re-checked by the update.
+            ...("parentProjectId" in innerData
+              ? { parentProjectId: innerData.parentProjectId as string | null }
               : {}),
             ...("settings" in innerData
               ? { settings: innerData.settings as Record<string, unknown> }

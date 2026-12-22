@@ -47,6 +47,7 @@ import { createProjectGoverned } from "../services/projects/create-project.js";
 import { readAdminProjectList } from "../services/projects/admin-list.js";
 import { updateProjectGoverned } from "../services/projects/update-project.js";
 import { deleteProjectGoverned } from "../services/projects/delete-project.js";
+import { readProjectFamilies } from "../services/projects/project-parent.js";
 import { fileEntitiesGoverned } from "../services/projects/file-entities.js";
 import {
   listProjectOutputs,
@@ -194,8 +195,16 @@ export const projectsRouter = router({
         items.map((p) => p.id),
         ctx.userId
       );
+      const families = await readProjectFamilies(
+        items.map((p) => p.id),
+        ctx.userId
+      );
       const withSubject = items.map((p) => ({
         ...p,
+        // Its parent project and its direct sub-projects, each only when the
+        // reader can see it ({id, name, status}).
+        parent: families.get(p.id)?.parent ?? null,
+        children: families.get(p.id)?.children ?? [],
         subject: subjects.get(p.id) ?? null,
         // Additive: the CLOSED rollup category the free-text `phase` maps onto,
         // resolved from the project's own copied stages. Sent from here so a
@@ -286,8 +295,14 @@ export const projectsRouter = router({
         usedWorkspaceIds,
         ctx.userId
       );
+      const family = (await readProjectFamilies([project.id], ctx.userId)).get(
+        project.id
+      );
       return {
         project,
+        // Same two fields `list` carries.
+        parent: family?.parent ?? null,
+        children: family?.children ?? [],
         subject: subjects.get(project.id) ?? null,
         // Same additive rollup field `list` carries — see there.
         phaseCategory: resolveProjectPhaseCategory(
@@ -530,6 +545,11 @@ export const projectsRouter = router({
          */
         usedWorkspaceIds: z.array(z.string().uuid()).max(50).optional(),
         /**
+         * The project this one sits inside. Must be visible to the caller; at
+         * most 4 levels. The link gives nobody access.
+         */
+        parentProjectId: z.string().uuid().optional(),
+        /**
          * Agent gravity evidence: existing entity ids that would belong to this
          * project. Below the pod's evidence count (`governance.project_evidence_min`,
          * caller-visible ids) an AGENT's create is filed for review, marked;
@@ -569,6 +589,7 @@ export const projectsRouter = router({
         icon: input.icon,
         homeWorkspaceId: input.homeWorkspaceId,
         usedWorkspaceIds: input.usedWorkspaceIds,
+        parentProjectId: input.parentProjectId,
         evidenceEntityIds: input.evidenceEntityIds,
         ...(input.reasoning ? { reasoning: input.reasoning } : {}),
       });
@@ -596,6 +617,9 @@ export const projectsRouter = router({
         ...(outcome.usedWorkspaces
           ? { usedWorkspaces: outcome.usedWorkspaces }
           : {}),
+        // Present ONLY when a parent was requested; `failed` = the project
+        // exists but was not placed under it.
+        ...(outcome.parentLink ? { parentLink: outcome.parentLink } : {}),
         // Present ONLY when a subject was requested. `false` = the project was
         // created but the binding did not land (the entity became unreachable
         // between the pre-check and the write) — the caller should surface that
@@ -674,6 +698,11 @@ export const projectsRouter = router({
          * clears it; omitted = untouched. Governed with the rest of the patch.
          */
         mainGoalId: z.string().uuid().nullable().optional(),
+        /**
+         * The project this one sits inside. `null` clears it; omitted =
+         * untouched. No loops, at most 4 levels; it gives nobody access.
+         */
+        parentProjectId: z.string().uuid().nullable().optional(),
         settings: z.record(z.string(), z.unknown()).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
         /**

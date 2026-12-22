@@ -5700,6 +5700,10 @@ export function toolDefinitions() {
           .describe(
             "Optional: the spaces (workspace ids) this project runs through — its parts of the job. Each is linked like synap_project_use_workspace, once the project exists."
           ),
+        parentProjectId: z
+          .string()
+          .optional()
+          .describe("Project it sits inside (max 4 levels)."),
         colorSlot: z
           .number()
           .min(1)
@@ -5726,7 +5730,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "List the projects (cross-cutting initiatives) you can see, pod-wide, newest first — call this to find a project id before reading, updating or linking it. Each row: id, name, description, status, phase, phaseCategory (legacy label; method position lives on tracks: synap_list_tracks), targetDate, homeWorkspaceId, usedWorkspaceIds (domains it runs through) and its subject. Paginated: { items, pagination: { hasMore, limit, offset } }. Full read: synap_get_project.",
+        "List the projects (cross-cutting initiatives) you can see, pod-wide, newest first — call this to find a project id before reading, updating or linking it. Each row: id, name, description, status, phase, phaseCategory (legacy label; method position lives on tracks: synap_list_tracks), targetDate, homeWorkspaceId, usedWorkspaceIds (domains it runs through), parent, children (sub-projects) and its subject. Paginated: { items, pagination: { hasMore, limit, offset } }. Full read: synap_get_project.",
       input: z.object({
         status: z
           .enum(["active", "archived", "completed"])
@@ -5753,7 +5757,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Read one project: name, description, home workspace, usedWorkspaces (the uses INDEX; not an ACL), mainGoal, and pillars: each used space with its purpose, goals and derived health; rootHealth is the worst. Call after orient.",
+        "Read one project: name, description, home workspace, usedWorkspaces (the uses INDEX; not an ACL), mainGoal, parent, children (sub-projects), and pillars: each used space with its purpose, goals and derived health; rootHealth is the worst. Call after orient.",
       input: z.object({
         projectId: z.string().describe("Project UUID"),
       }),
@@ -6369,6 +6373,11 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe("One of its live goals; null clears it."),
+        parentProjectId: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("Project it sits inside; null clears."),
         hostedOn: z
           .record(z.string(), z.unknown())
           .nullable()

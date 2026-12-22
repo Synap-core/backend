@@ -49,6 +49,10 @@ import {
   type CreateProjectGovernedOutcome,
 } from "../../../services/projects/create-project.js";
 import { updateProjectGoverned } from "../../../services/projects/update-project.js";
+import {
+  readProjectFamilies,
+  removeProjectParentLinks,
+} from "../../../services/projects/project-parent.js";
 import { deleteProjectGoverned } from "../../../services/projects/delete-project.js";
 import { getWorkspaceRole } from "../../../utils/workspace-role.js";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
@@ -97,6 +101,8 @@ const CreateProjectSchema = z.object({
   homeWorkspaceId: z.string().uuid().optional(),
   /** The spaces the project uses — each linked through the governed door. */
   usedWorkspaceIds: z.array(z.string().uuid()).max(50).optional(),
+  /** The project this one sits inside (parity with tRPC). */
+  parentProjectId: z.string().uuid().optional(),
   /**
    * Agent gravity evidence: existing entity ids that would belong to this
    * project. Required (≥5, caller-visible) for AGENT-initiated creates; ignored
@@ -129,6 +135,8 @@ const UpdateProjectSchema = z.object({
   homeWorkspaceId: z.string().uuid().optional(),
   /** The project's main goal (0423): one of its live goals; `null` clears. */
   mainGoalId: z.string().uuid().nullable().optional(),
+  /** The project this one sits inside; `null` clears (parity with tRPC). */
+  parentProjectId: z.string().uuid().nullable().optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   /** Why — shown to the reviewer; never stored on the project. */
@@ -170,9 +178,16 @@ export function registerProjectsRoutes(app: HubHono): void {
       rows.map((r) => r.id),
       userId
     );
+    // Parent and sub-projects, each only when the reader can see it.
+    const families = await readProjectFamilies(
+      rows.map((r) => r.id),
+      userId
+    );
     return c.json(
       rows.map((r) => ({
         ...r,
+        parent: families.get(r.id)?.parent ?? null,
+        children: families.get(r.id)?.children ?? [],
         usedWorkspaceIds: usedByProject.get(r.id) ?? [],
       }))
     );
@@ -663,7 +678,9 @@ export function registerProjectsRoutes(app: HubHono): void {
             )
           );
 
-        // 5) Delete the project row.
+        // 5) Delete the project row, and its links to its parent and its
+        //    sub-projects (which stay, with no parent).
+        const parentLinks = await removeProjectParentLinks(tx, id, { userId });
         await tx.delete(projects).where(eq(projects.id, id));
 
         // 6) The de-index facts of what was removed, owed with the deletes
@@ -692,6 +709,7 @@ export function registerProjectsRoutes(app: HubHono): void {
 
         return {
           owed,
+          parentLinks,
           deleteEntityIds,
           documentIds,
           storageKeys,
@@ -713,6 +731,7 @@ export function registerProjectsRoutes(app: HubHono): void {
       }
       // De-index the removed rows: the owed facts' delivery (never throws).
       await dispatchOwed(result.owed);
+      await result.parentLinks.afterCommit();
 
       logger.warn(
         {
@@ -771,8 +790,12 @@ export function registerProjectsRoutes(app: HubHono): void {
       usedWorkspaceIds,
       userId
     );
+    const family = (await readProjectFamilies([row.id], userId)).get(row.id);
     return c.json({
       ...row,
+      // Parent and sub-projects, each only when the reader can see it.
+      parent: family?.parent ?? null,
+      children: family?.children ?? [],
       // Additive INDEX: workspaces this project uses. Not an ACL.
       usedWorkspaceIds,
       usedWorkspaces,
@@ -912,6 +935,7 @@ export function registerProjectsRoutes(app: HubHono): void {
         icon: body.icon,
         homeWorkspaceId,
         usedWorkspaceIds,
+        parentProjectId: body.parentProjectId,
         evidenceEntityIds: body.evidenceEntityIds,
       });
     } catch (err) {
@@ -955,6 +979,7 @@ export function registerProjectsRoutes(app: HubHono): void {
         ...(outcome.usedWorkspaces
           ? { usedWorkspaces: outcome.usedWorkspaces }
           : {}),
+        ...(outcome.parentLink ? { parentLink: outcome.parentLink } : {}),
       },
       201
     );
