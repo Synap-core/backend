@@ -48,6 +48,13 @@ import { filterBySearch } from "../components/list-search";
 import { ListSearch, useDebouncedQuery } from "../components/list-search-box";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { automationsT } from "./_lib/copy";
+import { CATALOGS as AUTOMATION_CATALOGS } from "../../_lib/object/automation/copy";
+import {
+  startDisplayName,
+  startMark,
+  type StartsProcess,
+} from "../../_lib/object/automation/start-name";
+import { objectPage } from "../../_lib/object/content/markdown-model";
 import { en, fr } from "../components/copy";
 import { ConfirmModal } from "../components/confirm-modal";
 import { StatusPill, type StatusKind } from "../components/status-pill";
@@ -93,6 +100,7 @@ import {
   MoveToSpaceSheet,
   type MovingAutomation,
 } from "./_lib/move-to-space";
+import { personError } from "../../_lib/person-error";
 
 const CATALOGS = { en, fr };
 
@@ -132,6 +140,9 @@ function RulesInner() {
     searchParams.get("process") === "outside" ? "outside" : null;
   const t = useT(CATALOGS);
   const ta = automationsT();
+  // A start's name and mark: one copy message per locale (start-name.ts).
+  const ts = useT(AUTOMATION_CATALOGS);
+  const nameOf = (r: RuleRow) => startDisplayName(ts, r, r.startsProcess);
   const search = useDebouncedQuery();
   const utils = trpc.useUtils();
 
@@ -242,7 +253,7 @@ function RulesInner() {
   const visible = filterBySearch(
     scoped.filter((r) => ruleMatches(filter, r, healthOf(r.id))),
     search.query,
-    (r) => [r.name, spaceName(r.workspaceId)]
+    (r) => [nameOf(r), r.name, spaceName(r.workspaceId)]
   );
   const focusId = useFocusRow({ ready: !loading });
   const [expanded, setExpanded] = useState(false);
@@ -305,13 +316,19 @@ function RulesInner() {
           color: "default",
         });
       }
-      setPending(null);
-      await refresh();
     } catch (err) {
       // The pod's refusal, as it said it — writes to a rule pass only for its
       // creator or a space admin, and guessing that client-side would hide a
       // button the owner may in fact be allowed to press.
-      setActError(err instanceof Error ? err.message : "That didn’t work.");
+      setActError(personError(err, "That didn’t work."));
+      return;
+    }
+    setPending(null);
+    // The write is done: a failed refresh is a notice, never a "failed".
+    try {
+      await refresh();
+    } catch {
+      addToast({ title: ta("list.staleList"), color: "default" });
     }
   }
 
@@ -501,12 +518,37 @@ function RulesInner() {
               name={{
                 header: "Name",
                 width: "minmax(0,2fr)",
-                label: (rule) => rule.name,
-                sub: (rule) => (
-                  <span className="text-[12px] text-foreground/65">
-                    {view(rule).origin}
-                  </span>
-                ),
+                label: (rule) => nameOf(rule),
+                sub: (rule) => {
+                  const mark = startMark(ts, rule.startsProcess);
+                  const markHref = mark
+                    ? objectPage("playbook", mark.processId)
+                    : null;
+                  return (
+                    <span className="text-[12px] text-foreground/65">
+                      {view(rule).origin}
+                      {mark && !markHref && (
+                        <>
+                          {" · "}
+                          {mark.label}
+                        </>
+                      )}
+                      {mark && markHref && (
+                        <>
+                          {" · "}
+                          <Link
+                            href={markHref}
+                            data-starts-process=""
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-medium text-primary underline-offset-4 hover:underline"
+                          >
+                            {mark.label}
+                          </Link>
+                        </>
+                      )}
+                    </span>
+                  );
+                },
               }}
               columns={[
                 {
@@ -552,11 +594,14 @@ function RulesInner() {
                   Icon: podById.has(rule.id) ? Cog : Zap,
                   secondary: [
                     row.origin,
+                    startMark(ts, rule.startsProcess)?.label,
                     row.when,
                     row.space,
                     `Last run ${row.lastRun}`,
                     row.runs ?? runsPhrase(rule),
-                  ].join(" · "),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
                   status: row.pill,
                 };
               }}
@@ -576,24 +621,22 @@ function RulesInner() {
           </>
         )}
         {podRules.isError && !loading && (
-          <div className="flex flex-wrap items-center gap-2 px-1 pt-3">
-            <p className="text-[12px] text-foreground/65">
-              {ta("podRulesFailed")}
-            </p>
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              onPress={() => void podRules.refetch()}
-            >
-              {ta("tryAgain")}
-            </Button>
+          <div className="px-1 pt-3">
+            <ResourceRowError
+              compact
+              message={ta("podRulesFailed")}
+              onRetry={() => void podRules.refetch()}
+            />
           </div>
         )}
         {groups.isError && !loading && (
-          <p className="px-1 pt-3 text-[12px] text-foreground/65">
-            {ta("healthFailed")}
-          </p>
+          <div className="px-1 pt-3">
+            <ResourceRowError
+              compact
+              message={ta("healthFailed")}
+              onRetry={() => void groups.refetch()}
+            />
+          </div>
         )}
         {groupDrain.capped && (
           <p className="px-1 pt-3 text-[12px] text-foreground/65">
@@ -651,6 +694,8 @@ function RulesInner() {
       <MoveToSpaceSheet
         moving={moving}
         spaces={spaces.data ?? []}
+        spacesFailed={spaces.isError}
+        onRetrySpaces={() => void spaces.refetch()}
         onClose={() => setMoving(null)}
         onMoved={refresh}
       />
@@ -661,6 +706,8 @@ function RulesInner() {
 type RuleRow = RuleFacts & {
   workspaceId: string | null;
   triggerConfig: unknown;
+  /** The process it starts (`automations.listPage`); absent on pod rules. */
+  startsProcess?: StartsProcess | null;
 };
 
 interface RuleRowView {

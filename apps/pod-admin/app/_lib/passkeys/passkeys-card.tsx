@@ -71,6 +71,7 @@ import {
   type PasskeyRow,
 } from "./passkeys-model";
 import { signInHref } from "../../../lib/sign-in-href";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -330,27 +331,17 @@ export function PasskeysCard({
         {load.kind === "loading" || devices.isLoading ? (
           <div className="h-12 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
         ) : load.kind === "failed" ? (
-          <div className="flex flex-col items-start gap-2">
-            <p className="flex items-start gap-2 text-[12.5px] text-status-down">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              {t("passkeys.loadFailed")}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="flat"
-                radius="md"
-                onPress={() => void start()}
-              >
-                {t("passkeys.retry")}
-              </Button>
+          <ResourceRowError
+            message={t("passkeys.loadFailed")}
+            hint={
               <CopyButton
                 text={load.detail}
                 label={t("passkeys.copyDetails")}
                 variant="light"
               />
-            </div>
-          </div>
+            }
+            onRetry={() => void start()}
+          />
         ) : !enabled ? (
           <p className="text-[12.5px] text-foreground/65">
             {t("passkeys.disabled")}
@@ -384,6 +375,7 @@ export function PasskeysCard({
                   className="flex items-start gap-2 text-[12.5px] text-status-down"
                 >
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  {/* raw-detail: our own catalog sentence, set above */}
                   {error.message}
                 </p>
                 {error.detail ? (
@@ -465,19 +457,10 @@ export function PasskeysCard({
                 onCancel={() => setLinking(false)}
               />
             ) : step === "devicesFailed" ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <p className="text-[12.5px] text-status-down">
-                  {t("passkeys.devicesFailed")}
-                </p>
-                <Button
-                  size="sm"
-                  variant="flat"
-                  radius="md"
-                  onPress={() => void devices.refetch()}
-                >
-                  {t("passkeys.retry")}
-                </Button>
-              </div>
+              <ResourceRowError
+                message={t("passkeys.devicesFailed")}
+                onRetry={() => void devices.refetch()}
+              />
             ) : step === "relayOnly" ? (
               <div className="flex flex-col items-start gap-2">
                 <p className="text-[12.5px] text-foreground/65">

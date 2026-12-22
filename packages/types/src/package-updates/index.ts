@@ -166,6 +166,8 @@ export interface PackageStanding {
    * Never a defaulted false.
    */
   hasUpdate: boolean | null;
+  /** An extension switched off wherever it is installed: never an update. */
+  off?: true;
   reason?: string;
 }
 

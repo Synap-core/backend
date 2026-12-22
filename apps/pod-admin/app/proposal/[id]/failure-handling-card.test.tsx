@@ -331,7 +331,7 @@ describe("the person's, with one action", () => {
     const html = render();
     const seen = text(html);
     expect(seen).toContain(pageEn["repair.loadFailed"]);
-    expect(buttons(html)).toContain(pageEn["read.retry"]);
+    expect(buttons(html)).toContain("Retry");
     expect(html).toContain('data-failure-action="dismiss"');
   });
 });

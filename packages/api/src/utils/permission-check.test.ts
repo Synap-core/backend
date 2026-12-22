@@ -3164,4 +3164,36 @@ describe("checkPermissionOrPropose — agent receipt names the deciding governan
     expect(result).toMatchObject({ granted: true });
     expect(receiptAutoApprove().governanceRuleId).toBeUndefined();
   });
+
+  // LAB POD (UI loop D1): the same would-be proposal.
+  const proposeRule = {
+    id: "rule-propose-1",
+    principalKind: "any",
+    scopeKind: "workspace",
+    targetKind: "action",
+    targetPattern: "entity.update",
+    targetProfile: null,
+    verdict: "propose",
+    createdAt: new Date(),
+  };
+
+  it("a non-lab pod files the proposal a `propose` rule asks for", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    setupAgentFlow(proposeRule);
+    const result = await agentUpdate();
+    expect(result).not.toMatchObject({ granted: true });
+    expect(
+      insertedRows.find((r) => r.status === "auto_approved")
+    ).toBeUndefined();
+    vi.unstubAllEnvs();
+  });
+
+  it("a lab pod applies it and the receipt says `lab-pod`", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    setupAgentFlow(proposeRule);
+    const result = await agentUpdate();
+    expect(result).toMatchObject({ granted: true });
+    expect(receiptAutoApprove().reason).toBe("lab-pod");
+    vi.unstubAllEnvs();
+  });
 });

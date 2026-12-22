@@ -17,6 +17,7 @@ import { isUnclaimedSeat, seatLine } from "@synap-core/types/agents";
 import { trpc } from "../../../../lib/trpc";
 import { DutyPicker } from "../../duty-picker";
 import { objectViewsT } from "./copy";
+import { personError } from "../../person-error";
 
 export function AgentJob({
   agentUserId,
@@ -83,7 +84,7 @@ export function AgentJob({
       <p className="text-small text-foreground/65">{t("job.same")}</p>
       {save.error && (
         <p role="alert" className="text-small text-danger">
-          {save.error.message}
+          {personError(save.error)}
         </p>
       )}
       <Button

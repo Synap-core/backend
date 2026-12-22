@@ -173,6 +173,40 @@ describe("reconcile: automations (version-aware)", () => {
     );
   });
 
+  it("a created automation says which package installed it; an existing one is not re-stamped", async () => {
+    const run = () =>
+      reconcileWorkspaceFromDefinition({
+        workspaceId: "ws-1",
+        userId: "user-1",
+        definition: { flowAutomations: [AUTO] },
+        installedByPackage: "grants",
+      });
+    await run();
+    expect(captured.inserts[0]!.metadata).toEqual({
+      createdVia: "template",
+      seedVersion: seedHashOf(AUTO),
+      installedByPackage: "grants",
+    });
+
+    existingAutomation = {
+      id: "auto-1",
+      version: 1,
+      metadata: { seedVersion: "old", installedByPackage: "first" },
+    };
+    await run();
+    expect(captured.updates[0]!.metadata).toMatchObject({
+      installedByPackage: "first",
+    });
+
+    // No package named: no stamp.
+    captured.inserts = [];
+    existingAutomation = undefined;
+    await runWith({ flowAutomations: [AUTO] });
+    expect(captured.inserts[0]!.metadata).not.toHaveProperty(
+      "installedByPackage"
+    );
+  });
+
   it("a seeded cron automation with no declared status is born active with its next slot", async () => {
     existingAutomation = undefined;
     captured.inserts = [];

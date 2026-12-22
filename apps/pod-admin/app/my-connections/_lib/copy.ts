@@ -16,7 +16,6 @@ export const en = {
     "Your pod admin approved these apps for everyone. Each connects with no consent screen and works only in your own spaces.",
   "company.empty": "Your pod admin hasn’t approved an app for everyone yet.",
   "company.failed": "Couldn’t load the apps your company uses.",
-  "company.retry": "Retry",
   "company.loading": "Loading the apps your company uses",
   "company.open": "Open",
   "company.synapApp": "Synap app",
@@ -30,7 +29,6 @@ export const fr: Catalog<typeof en> = {
     "L’admin de votre pod n’a pas encore approuvé d’app pour tout le monde.",
   "company.failed":
     "Impossible de charger les apps qu’utilise votre entreprise.",
-  "company.retry": "Réessayer",
   "company.loading": "Chargement des apps qu’utilise votre entreprise",
   "company.open": "Ouvrir",
   "company.synapApp": "App Synap",

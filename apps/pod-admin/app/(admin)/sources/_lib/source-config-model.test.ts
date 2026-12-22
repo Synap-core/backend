@@ -37,10 +37,16 @@ describe("testOutcome", () => {
   });
 
   it("a failed probe is an error carrying the probe's own reason, never a success", () => {
-    expect(testOutcome({ ok: false, error: "HTTP 401" }, t)).toEqual({
-      kind: "error",
-      message: "The source did not answer: HTTP 401",
-    });
+    expect(testOutcome({ ok: false, error: "The key was refused" }, t)).toEqual(
+      {
+        kind: "error",
+        message: "The source did not answer: The key was refused",
+      }
+    );
+    // An HTTP status is not words: it is never drawn.
+    expect(testOutcome({ ok: false, error: "HTTP 401" }, t).message).toBe(
+      "The source did not answer, and gave no reason."
+    );
   });
 
   it("a failed probe with no reason still reads as a failure", () => {
@@ -56,6 +62,12 @@ describe("testOutcome", () => {
       message: "Couldn’t run the test: Network down",
     });
   });
+
+  it("a raw technical message never reaches the sentence", () => {
+    expect(testCouldNotRun('TRPC error {"code":500}', t).message).toBe(
+      "Couldn’t run the test."
+    );
+  });
 });
 
 describe("lastTestLine", () => {
@@ -69,22 +81,26 @@ describe("lastTestLine", () => {
     );
     expect(
       lastTestLine(
-        { ...base, lastTestStatus: "error", lastTestError: "timeout" },
+        {
+          ...base,
+          lastTestStatus: "error",
+          lastTestError: "The provider timed out",
+        },
         "2 h ago",
         t
       )
-    ).toBe("Failed 2 h ago: timeout");
+    ).toBe("Failed 2 h ago: The provider timed out");
   });
 });
 
 describe("scopeLabel", () => {
-  it("pod-wide, or one space by short id", () => {
-    expect(scopeLabel(ROW, t)).toBe("Pod-level");
-    expect(
-      scopeLabel(
-        { ...ROW, workspaceId: "808939d1-86b3-4c52-a153-ae06ece2c54e" },
-        t
-      )
-    ).toBe("Space 808939d1");
+  it("pod-wide, or one space by name, never an id", () => {
+    const inSpace = {
+      ...ROW,
+      workspaceId: "808939d1-86b3-4c52-a153-ae06ece2c54e",
+    };
+    expect(scopeLabel(ROW, null, t)).toBe("Pod-level");
+    expect(scopeLabel(inSpace, "Builder", t)).toBe("Builder");
+    expect(scopeLabel(inSpace, null, t)).not.toContain("808939d1");
   });
 });

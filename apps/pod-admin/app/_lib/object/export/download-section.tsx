@@ -60,6 +60,7 @@ import {
   type PdfEngineRead,
   type PdfExportReceipt,
 } from "./export-model";
+import { personError } from "../../person-error";
 
 /** The section as drawn, from its state: no reads. */
 export function DownloadSection({
@@ -262,9 +263,7 @@ export function useDocumentDownload(documentId: string): DocumentDownload {
     } catch (err) {
       addToast({
         title: t("export.failed.other"),
-        ...(err instanceof Error && err.message
-          ? { description: err.message }
-          : {}),
+        description: personError(err),
         color: "danger",
       });
     }
@@ -286,9 +285,7 @@ export function useDocumentDownload(documentId: string): DocumentDownload {
     } catch (err) {
       addToast({
         title: t("download.markdown.failed"),
-        ...(err instanceof Error && err.message
-          ? { description: err.message }
-          : {}),
+        description: personError(err),
         color: "danger",
       });
     }

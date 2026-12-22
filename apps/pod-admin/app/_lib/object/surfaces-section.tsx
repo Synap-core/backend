@@ -135,20 +135,13 @@ export function SurfacesSection({ anchor }: { anchor: SurfaceAnchor }) {
         </Button>
       )}
       {partial && (
-        <p
-          role="status"
-          className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
-        >
-          <span>{t("surfaces.partial")}</span>
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            onPress={() => void query.refetch()}
-          >
-            {t("surfaces.retry")}
-          </Button>
-        </p>
+        <div className="mt-1">
+          <ResourceRowError
+            compact
+            message={t("surfaces.partial")}
+            onRetry={() => void query.refetch()}
+          />
+        </div>
       )}
       <ConfirmModal
         isOpen={confirming !== null}

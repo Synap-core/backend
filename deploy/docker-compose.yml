@@ -146,6 +146,9 @@ x-backend-env: &backend-env
   # here at it; empty = the engine is off and the pdf.* verbs say so.
   # STIRLING_URL set by hand points at an engine elsewhere (operator config).
   STIRLING_URL: ${STIRLING_URL:-${SYNAP_PDF_ENGINE:+http://stirling-pdf:8080}}
+  # UI lab pod marker (`isLabPod()`): written only by the control plane's lab
+  # provisioning (see env.schema). Empty = a normal pod.
+  SYNAP_LAB_POD: ${SYNAP_LAB_POD:-}
   # Library reads & media copies. Empty = the code's default (shared-utils
   # envInt): video copy 1 GiB, 4 light reads at once, 60-min job expiry,
   # 200 AI / billed reads per person per 24h.

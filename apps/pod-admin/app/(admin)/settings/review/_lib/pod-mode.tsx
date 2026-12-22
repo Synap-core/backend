@@ -25,6 +25,7 @@ import {
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
+import { ResourceRowError } from "../../../components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -64,16 +65,10 @@ export function PodModeCard() {
       hint={current ? words.mode(current).line : undefined}
     >
       {mode.isError ? (
-        <p className="flex items-center gap-2 text-[12px] text-status-down">
-          {t("podMode.failed")}
-          <button
-            type="button"
-            className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-            onClick={() => void mode.refetch()}
-          >
-            {t("retry")}
-          </button>
-        </p>
+        <ResourceRowError
+          message={t("podMode.failed")}
+          onRetry={() => void mode.refetch()}
+        />
       ) : !mode.data ? (
         <div className="h-16 rounded bg-foreground/[0.04] shimmer-pulse" />
       ) : (

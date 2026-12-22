@@ -251,6 +251,27 @@ export function alwaysSkillOverBudget(
   return tokens > cap ? { tokens, cap } : null;
 }
 
+/**
+ * The most an "Every turn" skill (`metadata.autoLoad`) may weigh, in tokens:
+ * the IS's whole skills block (6 000) less the floor its catalog keeps
+ * (1 000). A bigger one is NEVER sent every turn, it loads on demand, so no
+ * door accepts the setting and no screen says "Every turn" for it. Rules and a
+ * space's own skills spend the same block first, so a skill that fits here can
+ * still be squeezed out for one agent (`knowhow.reachesNow` answers that).
+ */
+export const EVERY_TURN_SKILL_MAX_TOKENS = 5_000;
+
+/** Would the IS ever send this skill every turn? Measured as it renders it. */
+export function everyTurnSkillFits(skill: {
+  name: string;
+  description?: string | null;
+  body?: string | null;
+}): boolean {
+  const description = skill.description ? `*${skill.description}*\n\n` : "";
+  const rendered = `## ${skill.name}\n${description}${skill.body ?? ""}`;
+  return estimateSkillTokens(rendered) <= EVERY_TURN_SKILL_MAX_TOKENS;
+}
+
 /** The ONE wording for that warning — pod applier, template health, validator. */
 export function alwaysSkillBudgetWarning(
   skill: string,

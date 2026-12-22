@@ -1,0 +1,315 @@
+/**
+ * `connectors.intakeOffers` through the real procedure on real Postgres
+ * (PGlite): the catalog copy, installed capabilities and the broker's
+ * providers become ONE ordered list per intake type.
+ *
+ * Stubbed: the connection broker (one declared `google` integration) and a
+ * switch that makes the person's catalog read fail.
+ * NOT COVERED: a third-party marketplace source, the agent catalog floor.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  // The catalog rows below are seeded under the official source.
+  process.env.CONTROL_PLANE_URL = "https://cp.test";
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: (sql: string, params?: unknown[]) => Promise<unknown>;
+    },
+    db: null as unknown,
+    catalogFails: false,
+    brokerFails: false,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+  };
+  return state;
+});
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const db = await h.init();
+  return { ...actual, db, getDb: async () => db };
+});
+vi.mock("../connectors/index.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isControlPlaneBrokered: () => false,
+  resolveBroker: async () => ({
+    ok: true,
+    broker: {
+      listIntegrationsResult: async () =>
+        h.brokerFails
+          ? { ok: false, reason: "unreachable", error: "down" }
+          : {
+              ok: true,
+              integrations: [
+                {
+                  uniqueKey: "google",
+                  provider: "google",
+                  displayName: "Google",
+                },
+              ],
+            },
+      listConnectionsResult: async () => ({ ok: true, connections: [] }),
+    },
+  }),
+}));
+vi.mock(
+  "../services/capabilities/catalog-cache-query.js",
+  async (importOriginal) => {
+    const actual = await importOriginal<{
+      queryCatalogCache: (o?: { sources?: string[] }) => Promise<unknown>;
+    }>();
+    return {
+      ...actual,
+      // Only the offers read names its sources.
+      queryCatalogCache: async (o?: { sources?: string[] }) => {
+        if (h.catalogFails && o?.sources) throw new Error("catalog down");
+        return actual.queryCatalogCache(o);
+      },
+    };
+  }
+);
+vi.mock("../middleware/read-only-guard.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { readOnlyGuardMiddleware: t.middleware(({ next }) => next()) };
+});
+vi.mock("../middleware/audit-log.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { auditLogMiddleware: t.middleware(({ next }) => next()) };
+});
+
+import { connectorsRouter } from "./connectors-trpc.js";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import type { Context } from "../types/context.js";
+
+const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
+
+const MEMBER = randomUUID();
+const OTHER = randomUUID();
+const W_OTHER = randomUUID();
+
+const offersOf = (intake: string, userId = MEMBER) =>
+  connectorsRouter
+    .createCaller({ authenticated: true, userId } as unknown as Context)
+    .intakeOffers({ intake });
+
+const catalogRow = (slug: string, name: string, definition: unknown) =>
+  q(
+    `insert into cp_catalog_cache (source, kind, slug, name, definition)
+     values ('https://cp.test','capability',$1,$2,$3::jsonb)`,
+    [slug, name, definition === null ? null : JSON.stringify(definition)]
+  );
+
+/** An installed capability with one tool, optionally holding a stored key. */
+async function install(input: {
+  name: string;
+  templateKey: string;
+  tool: string;
+  kinds: Record<string, unknown> | null;
+  keyOf?: string;
+  workspaceId?: string;
+}) {
+  const [cap, tool, secret] = [randomUUID(), randomUUID(), randomUUID()];
+  if (input.keyOf) {
+    await q(
+      `insert into secrets (id, user_id, name, type) values ($1, $2, 'k', 'api_key')`,
+      [secret, input.keyOf]
+    );
+  }
+  await q(
+    `insert into capabilities (id, created_by, workspace_id, name, metadata)
+     values ($1, $2, $3, $4, $5::jsonb)`,
+    [
+      cap,
+      input.workspaceId ? OTHER : MEMBER,
+      input.workspaceId ?? null,
+      input.name,
+      JSON.stringify({ templateKey: input.templateKey }),
+    ]
+  );
+  await q(
+    `insert into tools (id, name, created_by, credential_ref, metadata)
+     values ($1, $2, $3, $4, $5::jsonb)`,
+    [
+      tool,
+      input.tool,
+      MEMBER,
+      `vault://${secret}`,
+      JSON.stringify(input.kinds ? { sync: { kinds: input.kinds } } : {}),
+    ]
+  );
+  await q(
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type)
+     values (gen_random_uuid(), 'tool', $1, 'capability', $2, 'member_of')`,
+    [tool, cap]
+  );
+  return cap;
+}
+
+beforeAll(async () => {
+  await h.init();
+  await h.client!.exec(pgliteAllTablesDdl());
+  for (const u of [MEMBER, OTHER]) {
+    await q(`insert into users (id, email) values ($1, $1 || '@x.test')`, [u]);
+  }
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'O', $2, '{}'::jsonb)`,
+    [W_OTHER, OTHER]
+  );
+  await catalogRow("cal-com", "Cal.com Scheduling", {
+    key: "cal-com",
+    vault: [{ ref: "calApiKeySecret" }],
+    tools: [
+      {
+        name: "cal_com",
+        credentialRef: "calApiKeySecret",
+        metadata: { sync: { kinds: { booking: { arrival: "push" } } } },
+      },
+    ],
+  });
+  await catalogRow("nango-google", "Google Workspace", {
+    key: "nango-google",
+    tools: [
+      {
+        name: "google",
+        credentialRef: "nango://google",
+        metadata: {
+          sync: {
+            enabled: true,
+            kinds: { "email.thread": { enabled: true, arrival: "pull" } },
+          },
+        },
+      },
+    ],
+  });
+  await catalogRow("ghost", "Ghost Bookings", null);
+});
+
+beforeEach(async () => {
+  h.catalogFails = false;
+  h.brokerFails = false;
+  await q(`delete from capabilities`);
+  await q(`delete from tools`);
+  await q(`delete from links`);
+});
+
+describe("connectors.intakeOffers", () => {
+  it("offers a catalog package that declares the intake as installable", async () => {
+    const res = await offersOf("booking");
+    expect(res.unavailable).toEqual([]);
+    expect(res.offers).toEqual([
+      expect.objectContaining({
+        packageSlug: "cal-com",
+        state: "installable",
+        connect: "vault",
+        arrival: "push",
+      }),
+    ]);
+  });
+
+  it("reads an `email.thread` declaration as mail (broker and catalog, once)", async () => {
+    const res = await offersOf("mail");
+    expect(res.unavailable).toEqual([]);
+    expect(res.offers).toEqual([
+      expect.objectContaining({
+        providerId: "google",
+        packageSlug: "nango-google",
+        state: "installed",
+        connect: "broker",
+        arrival: "pull",
+      }),
+    ]);
+    expect((await offersOf("email.thread")).intake).toBe("mail");
+  });
+
+  it("puts a connected service first", async () => {
+    // Sorts after "Cal.com" by name: only its state can put it first.
+    const cap = await install({
+      name: "Zed Bookings",
+      templateKey: "zed",
+      tool: "zed_book",
+      kinds: { booking: { arrival: "push" } },
+      keyOf: MEMBER,
+    });
+    const res = await offersOf("booking");
+    expect(res.offers.map((o) => [o.packageSlug, o.state])).toEqual([
+      ["zed", "connected"],
+      ["cal-com", "installable"],
+    ]);
+    expect(res.offers[0]).toMatchObject({
+      capabilityId: cap,
+      connect: "vault",
+    });
+  });
+
+  it("never offers an installed package as installable, whatever its tools declare", async () => {
+    const cap = await install({
+      name: "Cal.com Scheduling",
+      templateKey: "cal-com",
+      tool: "cal_com",
+      kinds: null,
+    });
+    const res = await offersOf("booking");
+    expect(res.offers).toEqual([
+      expect.objectContaining({
+        packageSlug: "cal-com",
+        capabilityId: cap,
+        state: "installed",
+      }),
+    ]);
+  });
+
+  it("leaves out a capability in a space the caller cannot see", async () => {
+    await install({
+      name: "Theirs",
+      templateKey: "theirs",
+      tool: "theirs_book",
+      kinds: { booking: { arrival: "push" } },
+      workspaceId: W_OTHER,
+    });
+    const res = await offersOf("booking");
+    expect(res.offers.map((o) => o.packageSlug)).toEqual(["cal-com"]);
+  });
+
+  it("names a failed catalog read and keeps the other offers", async () => {
+    await install({
+      name: "Zed Bookings",
+      templateKey: "zed",
+      tool: "zed_book",
+      kinds: { booking: { arrival: "push" } },
+    });
+    h.catalogFails = true;
+    const res = await offersOf("booking");
+    expect(res.unavailable).toEqual(["catalog"]);
+    expect(res.offers.map((o) => o.packageSlug)).toEqual(["zed"]);
+  });
+
+  it("names a broker fault instead of reading it as no provider", async () => {
+    h.brokerFails = true;
+    const res = await offersOf("mail");
+    expect(res.unavailable).toEqual(["providers"]);
+    expect(res.offers.map((o) => o.packageSlug)).toEqual(["nango-google"]);
+  });
+
+  it("does not list a catalog row with no definition", async () => {
+    const res = await offersOf("booking");
+    expect(res.unavailable).toEqual([]);
+    expect(res.offers.map((o) => o.packageSlug)).not.toContain("ghost");
+  });
+
+  it("refuses an intake type that does not exist", async () => {
+    await expect(offersOf("fax")).rejects.toThrow(/Unknown intake type/);
+  });
+});

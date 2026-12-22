@@ -33,6 +33,10 @@ export const adminProcs = {
         workspaceId: z.union([z.string().uuid(), z.null()]).optional(),
         profileSlug: z.string().optional(),
         search: z.string().optional(),
+        /** Only records in this lifecycle stage (the kind's declared status key). */
+        status: z.string().min(1).optional(),
+        /** `updated` (default) or `created`: a kind's "Came in lately" reads newest created. */
+        sort: z.enum(["updated", "created"]).default("updated"),
         limit: z.number().int().min(1).max(200).default(50),
         offset: z.number().int().min(0).default(0),
       })
@@ -48,6 +52,10 @@ export const adminProcs = {
 
       if (input.profileSlug) {
         conditions.push(eq(entities.type, input.profileSlug));
+      }
+
+      if (input.status) {
+        conditions.push(eq(entities.status, input.status));
       }
 
       if (input.search && input.search.trim().length > 0) {
@@ -69,13 +77,18 @@ export const adminProcs = {
 
       const rows = await db.query.entities.findMany({
         where: and(...conditions),
-        orderBy: [desc(entities.updatedAt)],
+        orderBy: [
+          input.sort === "created"
+            ? desc(entities.createdAt)
+            : desc(entities.updatedAt),
+        ],
         limit: input.limit,
         offset: input.offset,
         columns: {
           id: true,
           title: true,
           preview: true,
+          status: true,
           type: true,
           workspaceId: true,
           userId: true,
@@ -111,6 +124,8 @@ export const adminProcs = {
           id: r.id,
           title: r.title,
           preview: r.preview,
+          /** The record's lifecycle stage key; null when its kind declares none. */
+          status: r.status ?? null,
           profileSlug: r.type,
           workspaceId: r.workspaceId,
           workspaceName: r.workspaceId

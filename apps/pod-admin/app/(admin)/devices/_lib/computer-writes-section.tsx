@@ -22,9 +22,11 @@ import {
   agentPostureOfWriteMode,
   type AgentWriteMode,
 } from "@synap-core/types/agents";
-import { MATRIX_MARKS, matrixVerdictOf } from "@synap-core/types/agent-matrix";
+import {
+  matrixMarkMode,
+  matrixVerdictOf,
+} from "@synap-core/types/agent-matrix";
 import { resolveServiceName } from "@synap-core/types/service-marks";
-import { resolveMatrixMarkLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -37,7 +39,7 @@ import { WriteModeChoice } from "../../../_lib/write-mode-choice";
 import { useSetAgentPosture } from "../../../_lib/presence/use-sensitive-actions";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { SectionCard } from "../../components/section-card";
-import { toneTextClass } from "../../approvals/_lib/matrix/mark-tone";
+import { VerdictMark } from "../../components/verdict-mark";
 import { en, fr } from "./copy";
 import {
   agentsChangedBy,
@@ -49,6 +51,7 @@ import {
   type RuleSource,
 } from "./computer-writes";
 import type { ComputerLike } from "./computer-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -140,19 +143,10 @@ export function ComputerWrites({ computer }: { computer: ComputerLike }) {
         // The door answers NOT_FOUND to anyone the computer does not answer to.
         <p className="text-[12.5px] text-foreground/65">{t("writes.whoMay")}</p>
       ) : gov.isError || !gov.data ? (
-        <div className="flex items-center gap-3">
-          <p className="text-[12.5px] text-status-down">
-            {t("writes.loadFailed")}
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void gov.refetch()}
-          >
-            {t("writes.retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("writes.loadFailed")}
+          onRetry={() => void gov.refetch()}
+        />
       ) : (
         <div className="flex flex-col gap-3">
           <WriteModeChoice
@@ -242,19 +236,10 @@ function ComputerRules({ computer }: { computer: ComputerLike }) {
     );
   if (rules.isError || !rules.data)
     return (
-      <div className="flex items-center gap-3">
-        <p className="text-[12.5px] text-status-down">
-          {t("rules.loadFailed")}
-        </p>
-        <Button
-          size="sm"
-          variant="flat"
-          radius="md"
-          onPress={() => void rules.refetch()}
-        >
-          {t("writes.retry")}
-        </Button>
-      </div>
+      <ResourceRowError
+        message={t("rules.loadFailed")}
+        onRetry={() => void rules.refetch()}
+      />
     );
   const groups = computerRuleGroups(rules.data.rules, {
     computerId: computer.id,
@@ -321,23 +306,12 @@ function RuleGroup({
       <ul className="flex flex-col divide-y divide-foreground/[0.05]">
         {shown.map((r) => {
           const verdict = matrixVerdictOf(r.verdict);
-          const mark = MATRIX_MARKS[verdict];
           return (
             <li key={r.id} className="flex items-center gap-2 py-1.5">
-              <span
-                aria-hidden
-                className={["w-4 text-[13px]", toneTextClass(mark.tone)].join(
-                  " "
-                )}
-              >
-                {mark.glyph}
-              </span>
               <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/85">
                 {what(r)}
               </span>
-              <span className="shrink-0 text-[12px] text-foreground/65">
-                {resolveMatrixMarkLabel(verdict)}
-              </span>
+              <VerdictMark mode={matrixMarkMode(verdict)} />
             </li>
           );
         })}

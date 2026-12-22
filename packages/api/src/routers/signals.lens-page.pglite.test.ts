@@ -37,7 +37,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client) };
+  return {
+    ...actual,
+    // The kind door of the derived decision rows reads `profiles` through the
+    // query builder (`profileSlugRows`).
+    db: drizzle(client, { schema: { profiles: actual.profiles as never } }),
+  };
 });
 
 // The access-request halves (pod admins): pinned by their own PGlite suite
@@ -126,6 +131,12 @@ import {
   automations,
   playbookRuns,
   projectTracks,
+  entities,
+  entityFacets,
+  profiles,
+  relations,
+  spaceAccess,
+  propertyDefs,
 } from "@synap/database";
 import { needsYouFoldOf, needsYouRows } from "@synap-core/types/needs-you";
 import {
@@ -299,6 +310,14 @@ beforeAll(async () => {
     playbookRuns,
     // The goal a needs-you row's session serves (`readSessionGoals`).
     projectTracks,
+    // The cluster title's target read (`readClusterTargets`): the entity read
+    // floor and the property labels it names a property-only update by.
+    entities,
+    entityFacets,
+    profiles,
+    relations,
+    spaceAccess,
+    propertyDefs,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

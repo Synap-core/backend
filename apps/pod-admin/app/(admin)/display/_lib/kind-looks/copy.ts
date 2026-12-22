@@ -35,7 +35,6 @@ export const en = {
   "list.looksFailed": "Couldn't read how some kinds look.",
   "list.empty": "This pod has no kinds yet.",
   "list.noMatch": "No kind matches these filters.",
-  "list.retry": "Try again",
   "defaults.line":
     "{n, plural, one {# kind uses Synap’s default} other {# kinds use Synap’s default}}",
   "list.noneChosen":
@@ -157,7 +156,6 @@ export const fr: Catalog<typeof en> = {
   "list.looksFailed": "Impossible de lire l’apparence de certains types.",
   "list.empty": "Ce pod n’a encore aucun type.",
   "list.noMatch": "Aucun type ne correspond à ces filtres.",
-  "list.retry": "Réessayer",
   "defaults.line":
     "{n, plural, one {# type utilise la vue par défaut de Synap} other {# types utilisent la vue par défaut de Synap}}",
   "list.noneChosen":

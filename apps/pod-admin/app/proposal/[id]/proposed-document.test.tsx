@@ -947,7 +947,7 @@ describe("an Update document request on a Markdown document: the whole document,
     expect(html).toContain("data-text-diff");
     expect(text(html)).not.toContain("LAST-PARAGRAPH");
     // A refusal is not a failure to retry.
-    expect(presses.has("Try again")).toBe(false);
+    expect(presses.has("Retry")).toBe(false);
   });
 
   it("a failed read is said with Try again, never as 'nothing changed'", () => {
@@ -959,7 +959,7 @@ describe("an Update document request on a Markdown document: the whole document,
     });
     const html = render();
     expect(text(html)).toContain("The document couldn’t be read");
-    expect(presses.has("Try again")).toBe(true);
+    expect(presses.has("Retry")).toBe(true);
     expect(html).toMatch(/<ins[^>]*>.*Members/);
     expect(html).not.toContain("boom");
   });

@@ -24,9 +24,7 @@
  *  - The `idempotencyKey` every write tool takes undeclared
  *    (`DOOR_WRITE_KEY_ARG`, define-tool.ts) pins a call for 24 hours; the
  *    same key with other arguments is refused, nothing written.
- * A dry run (`validate` / `dryRun`) writes nothing and is never guarded. The
- * per-door stores (create_entity, create_document, post_message, ...) stay
- * until PR 4 of the plan.
+ * A dry run (`validate` / `dryRun`) writes nothing and is never guarded.
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";

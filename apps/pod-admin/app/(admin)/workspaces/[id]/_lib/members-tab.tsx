@@ -27,6 +27,7 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../../components/resource-row";
+import { personError } from "../../../../_lib/person-error";
 
 type Member = {
   id: string;
@@ -72,7 +73,7 @@ export function MembersTab({ workspaceId }: { workspaceId: string }) {
     onError: (err) =>
       addToast({
         title: "Remove failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       }),
   });
@@ -238,7 +239,7 @@ function InviteMemberModal({
 
   const inviteMutation = trpc.workspaces.createInvite.useMutation({
     onSuccess,
-    onError: (err) => setError(err.message),
+    onError: (err) => setError(personError(err)),
   });
 
   return (
@@ -278,11 +279,7 @@ function InviteMemberModal({
             <SelectItem key="editor">Editor</SelectItem>
             <SelectItem key="viewer">Viewer</SelectItem>
           </Select>
-          {error ? (
-            <div className="rounded-md bg-status-down/10 px-3 py-2 text-[12px] text-status-down ring-1 ring-inset ring-status-down/20">
-              {error}
-            </div>
-          ) : null}
+          {error ? <ResourceRowError message={error} /> : null}
         </ModalBody>
         <ModalFooter className="border-t border-foreground/[0.06] px-6 py-3">
           <Button

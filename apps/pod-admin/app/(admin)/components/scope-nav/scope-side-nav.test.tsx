@@ -203,7 +203,7 @@ describe("the scope's sidebar, by state", () => {
   it("a part that failed says so, with Retry, and the rest still draws", () => {
     const html = draw(ready({ scope, chats: null }));
     expect(html).toContain(en["scope.partial"]);
-    expect(html).toContain(`>${en["scope.retry"]}<`);
+    expect(html).toContain(">Retry<");
     expect(html).toContain(`>${shell["nav.section.data"]}<`);
   });
 
@@ -221,13 +221,11 @@ describe("the scope's sidebar, by state", () => {
     expect(draw({ status: "failed", retry })).toContain(
       en["scope.failed.workspace"]
     );
-    expect(draw({ status: "failed", retry })).toContain(
-      `>${en["scope.retry"]}<`
-    );
+    expect(draw({ status: "failed", retry })).toContain(">Retry<");
     expect(draw({ status: "notFound" })).toContain(
       en["scope.notFound.workspace"]
     );
-    expect(draw({ status: "notFound" })).not.toContain(en["scope.retry"]);
+    expect(draw({ status: "notFound" })).not.toContain(">Retry<");
   });
 
   it("caps a long group, with Show more in place", () => {

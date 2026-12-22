@@ -106,7 +106,7 @@ describe("ComputerWrites", () => {
     const t = text(renderToStaticMarkup(<ComputerWrites computer={MAC} />));
     expect(t).toContain("What agents on this computer may do");
     // The computer's current mode is shown without opening anything.
-    expect(t).toContain("Ask first");
+    expect(t).toContain("Asks first");
     expect(t).toContain("Normal (recommended)");
     expect(t).toContain(
       "Every agent on MacBook does at most this, whatever its own setting allows."

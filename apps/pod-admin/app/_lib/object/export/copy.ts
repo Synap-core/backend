@@ -38,7 +38,6 @@ export const en = {
     "A copy anyone with the link can read; updated when you publish again.",
   "share.public.checking": "Checking whether this can be shared publicly…",
   "share.public.unread": "Couldn’t check whether this can be shared publicly.",
-  "share.public.retry": "Try again",
   "share.public.notAllowed":
     "Only people who can edit this document can share a public copy of it.",
   "share.public.notText":
@@ -202,7 +201,6 @@ export const fr: Catalog<typeof en> = {
     "Vérification : ce document peut-il être partagé publiquement ?",
   "share.public.unread":
     "Impossible de vérifier si ce document peut être partagé publiquement.",
-  "share.public.retry": "Réessayer",
   "share.public.notAllowed":
     "Seules les personnes qui peuvent modifier ce document peuvent en partager une copie publique.",
   "share.public.notText":

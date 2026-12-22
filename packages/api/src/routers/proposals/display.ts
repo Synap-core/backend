@@ -1767,6 +1767,9 @@ export async function enrichProposalsForDisplay(
       (row.targetType === "playbook"
         ? playbookById.get(row.targetId)?.name
         : undefined) ??
+      (row.targetType === "workspace"
+        ? workspaceById.get(row.targetId)?.name
+        : undefined) ??
       entityMeta?.title ??
       entityMeta?.preview ??
       undefined;

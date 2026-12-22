@@ -47,6 +47,11 @@
  *   - `record_landed`: a created record exists; the agent's other undecided
  *     creates of the SAME record (`createdRecordIdentity`, the rule the dedup
  *     hash applies), same owner, are ended `record_landed`.
+ *   - `slots_moved`: a slot of a session changed status (answered, handed
+ *     back, delivered, withdrawn, retired by the session's end). An agent's
+ *     request to withdraw a step waiting on the PERSON (`WITHDRAWS_PERSONS_ASK`)
+ *     that names no slot still waiting on them asks nothing any more: ended
+ *     `lifecycle_move`. Only a request that withdraws and nothing else.
  *   - `agent_attached`: an agent is on a session; the undecided hand-offs of
  *     that (session, agent) pair are ended `agent_attached`.
  *
@@ -95,6 +100,7 @@ import { proposals, ProposalStatus } from "../schema/proposals.js";
 import { createdRecordIdentity } from "./insert-pending-proposal.js";
 import {
   endedByNoPersonSet,
+  NOT_KEPT_BY_A_PERSON,
   NOT_PARTLY_APPLIED,
   transitionProposal,
   UNDECIDED_PROPOSAL_STATUSES,
@@ -103,6 +109,27 @@ import { stableStringify } from "./stable-stringify.js";
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = typeof db | DbTx;
+
+/** What an expiry records of the move that made it moot. */
+interface ExpiringMove {
+  /** The proposal whose approval made this move, when one did. */
+  proposalId?: string | null;
+  transitionId?: string | null;
+  cause?: TransitionCause | null;
+}
+
+/** The expiry's own cause: the move, one step down its chain. */
+function expiryCause(t: ExpiringMove): { cause?: TransitionCause } {
+  return t.transitionId
+    ? {
+        cause: {
+          transitionId: t.transitionId,
+          chainId: t.cause?.chainId ?? t.transitionId,
+          depth: (t.cause?.depth ?? 0) + 1,
+        },
+      }
+    : {};
+}
 
 /** A fact that may have satisfied, or made impossible, undecided proposals. */
 export type SatisfyingFact =
@@ -151,6 +178,18 @@ export type SatisfyingFact =
       landedByProposalId?: string | null;
     }
   | {
+      kind: "slots_moved";
+      sessionId: string;
+      /**
+       * Every name (label or key) that still names a slot waiting on the
+       * person, read NOW from the session: the gate's own rule
+       * (`humanSlotsNamed`, @synap/api), handed in so it has one home.
+       */
+      namesWaitingOnPerson: readonly string[];
+      /** The slot's move, recorded as each expiry's `cause`. */
+      transition: ExpiringMove;
+    }
+  | {
       kind: "agent_attached";
       sessionId: string;
       agentId: string;
@@ -159,7 +198,8 @@ export type SatisfyingFact =
     };
 
 /**
- * Not touched by a person: no reviewer comment, and no revision but the
+ * Not touched by a person: not reopened by one after the reconciler closed it
+ * (`data.keptByPerson`), no reviewer comment, and no revision but the
  * proposal's own agent's. Every revise door records `by` = the HUMAN the call
  * acts for (the key owner) and, for an agent's revision, the agent beside it
  * as `actingAgentUserId` (`mergeProposalRevision`, proposals-service.ts): so a
@@ -168,6 +208,7 @@ export type SatisfyingFact =
  * of the row (bounded by the rows the fact's WHERE already matched).
  */
 export const NOT_TOUCHED_BY_A_PERSON: SQL = sql`(CASE WHEN jsonb_typeof(${proposals.comments}) = 'array' THEN jsonb_array_length(${proposals.comments}) = 0 ELSE true END)
+  AND ${NOT_KEPT_BY_A_PERSON}
   AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${proposals.revisionHistory}) = 'array' THEN ${proposals.revisionHistory} ELSE '[]'::jsonb END) AS rev(entry)
      WHERE rev.entry ->> 'actingAgentUserId' IS DISTINCT FROM ${proposals.agentUserId})`;
@@ -238,15 +279,28 @@ async function planFor(
         ),
         ended: { reason: "lifecycle_move" },
         landedBy: t.proposalId ?? null,
-        ...(t.transitionId
-          ? {
-              cause: {
-                transitionId: t.transitionId,
-                chainId: t.cause?.chainId ?? t.transitionId,
-                depth: (t.cause?.depth ?? 0) + 1,
-              },
-            }
-          : {}),
+        ...expiryCause(t),
+      };
+    }
+    case "slots_moved": {
+      const named = sql`${proposals.data} -> 'data' ->> 'retireOutput'`;
+      return {
+        where: and(
+          eq(proposals.targetType, "focus_session"),
+          eq(proposals.proposalType, "update"),
+          eq(proposals.targetId, fact.sessionId),
+          eq(proposals.governanceReason, "WITHDRAWS_PERSONS_ASK"),
+          isNotNull(proposals.agentUserId),
+          sql`${named} IS NOT NULL`,
+          ...(fact.namesWaitingOnPerson.length > 0
+            ? [notInArray(named, [...fact.namesWaitingOnPerson])]
+            : []),
+          // It withdraws and nothing else: any other field is still a decision.
+          sql`((${proposals.data} -> 'data') - 'id' - 'sessionName' - 'retireOutput' - 'retireReason') = '{}'::jsonb`
+        ),
+        ended: { reason: "lifecycle_move" },
+        landedBy: fact.transition.proposalId ?? null,
+        ...expiryCause(fact.transition),
       };
     }
     case "entity_updated": {

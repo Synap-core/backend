@@ -64,6 +64,7 @@ import { FactsGrid } from "../facts-grid";
 import { OBJECT_TAB_PARAM } from "../object-page";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { CATALOGS as AUTOMATION_CATALOGS } from "../automation/copy";
+import { startDisplayName } from "../automation/start-name";
 import { MAP_TAB, SentenceSection } from "../automation/sentence-section";
 import { RunsColumn } from "../automation/runs-column";
 import type { ProcessNames } from "../automation/sentence-model";
@@ -165,6 +166,8 @@ export function AutomationObject({
         name: rule.compiledStartOf.playbookName,
       }
     : null;
+  // A compiled start is named by its sentence, in the header and breadcrumb too.
+  const headerName = startDisplayName(t, rule, rule.compiledStartOf);
   const canPause = rule.status === "active";
   const when = ruleWhenWords(
     rule.triggerType,
@@ -193,10 +196,10 @@ export function AutomationObject({
       {shown.object({
         header: {
           kind: "automation",
-          title: rule.name,
+          title: headerName,
           summary: automationSummary(rule),
           status: machinePill("automation", rule.status),
-          breadcrumb: frame.breadcrumb?.(rule.name),
+          breadcrumb: frame.breadcrumb?.(headerName),
           primaryAction: canPause ? (
             <Button
               size="sm"
@@ -294,7 +297,7 @@ export function AutomationObject({
                   objectId: id,
                 }}
                 workspaceId={rule.workspaceId ?? null}
-                title={rule.name}
+                title={headerName}
                 hostSelects={stepPanel}
                 fallback={
                   <div className="flex flex-col gap-4">

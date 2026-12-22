@@ -25,6 +25,7 @@ import {
   workspaces,
 } from "../schema/workspaces.js";
 import { livePodMemberWhere } from "../utils/pod-membership.js";
+import { notePodRoleDrift } from "../utils/pod-role.js";
 
 export type PodUserAccess = {
   podRole: "owner" | "admin" | "member";
@@ -156,16 +157,26 @@ export async function readPodUserAccess(
       .leftJoin(workspaces, eq(workspaces.id, projects.workspaceId))
       .where(eq(projectMembers.userId, userId)),
     conn
-      .select({ id: podMembers.id })
+      .select({ id: podMembers.id, podRole: podMembers.podRole })
       .from(podMembers)
       .where(livePodMemberWhere(userId))
       .limit(1),
   ]);
-  return projectPodUserAccess(
+  const access = projectPodUserAccess(
     memberships,
     projectMemberships,
     podMemberRows.length > 0
   );
+  // The pod role answers from the Pod Admin space (R3 W2); the record
+  // (`pod_members`, read just above) is compared in shadow and a
+  // disagreement logged, never acted on.
+  notePodRoleDrift(
+    userId,
+    access.podRole,
+    podMemberRows[0]?.podRole ?? null,
+    "readPodUserAccess"
+  );
+  return access;
 }
 
 /**

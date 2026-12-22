@@ -392,7 +392,7 @@ describe("S1 as rendered", () => {
   it("a failed cloud read shows the warning over cards that stay usable", () => {
     const html = render({ status: "failed", reason: "unreachable" });
     expect(html).toContain("Couldn&#x27;t read your answer from synap.live.");
-    expect(html).toContain("Try again");
+    expect(html).toContain("Retry");
     for (const card of STARTS) {
       expect(html).toContain(`value="${card.slug}"`);
     }

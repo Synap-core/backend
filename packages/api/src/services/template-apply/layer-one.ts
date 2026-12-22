@@ -424,6 +424,7 @@ export async function applyLayerOne(
         workspaceId,
         userId,
         definition: resyncDefinition,
+        installedByPackage: packageSlug,
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),

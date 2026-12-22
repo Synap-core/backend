@@ -20,6 +20,7 @@ import type {
 import { ApprovalLine } from "../../../(admin)/approvals/_lib/approval-line";
 import { isEveryoneValue, type ActionModeChoice } from "../action-mode-model";
 import { objectViewsT } from "./copy";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 /** Every AI's mode at one level, as the page holds it. */
 export type EveryoneRead =
@@ -173,13 +174,11 @@ export function ExceptionList({
 export function ApprovalsReadFailed({ onRetry }: { onRetry: () => void }) {
   const t = objectViewsT();
   return (
-    <div data-approvals-failed="" className="flex flex-wrap items-center gap-3">
-      <p className="text-[12.5px] text-status-down">
-        {t("tool.approvals.failed")}
-      </p>
-      <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-        {t("tool.approvals.retry")}
-      </Button>
+    <div data-approvals-failed="">
+      <ResourceRowError
+        message={t("tool.approvals.failed")}
+        onRetry={onRetry}
+      />
     </div>
   );
 }

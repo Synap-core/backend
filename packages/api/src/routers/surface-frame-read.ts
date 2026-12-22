@@ -115,7 +115,10 @@ export function frameReadTrpcError(err: FrameReadError): TRPCError {
   return new TRPCError({
     code: TRPC_CODE[err.status],
     message: err.message,
-    cause: { reasonCode: err.code },
+    cause: {
+      reasonCode: err.code,
+      ...(err.missing ? { missing: err.missing } : {}),
+    },
   });
 }
 

@@ -58,6 +58,7 @@ import {
 } from "./renderer-switch-model";
 import { rendererSwitchT } from "./renderer-switch-copy";
 import { effectiveRenderersInput } from "./use-object-renderer";
+import { personError } from "../../person-error";
 
 /** A choice's key in the menu. */
 function choiceKey(pick: RendererPick): string {
@@ -425,7 +426,7 @@ export function RendererSwitch({
     } catch (err) {
       addToast({
         title: t("toast.failed", {
-          reason: err instanceof Error ? err.message : String(err),
+          reason: personError(err),
         }),
         color: "danger",
       });

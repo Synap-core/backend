@@ -50,6 +50,9 @@ import { proposalsT } from "./copy.js";
  *   request_changed — the requester no longer asks for it (a scope request
  *                     that changed, a cleanup pack with nothing left in it)
  *   app_revoked     — the app that asked was revoked (`revokeApp`)
+ *   reconciled      — the Waits reconciler found nothing left to decide in it;
+ *                     the stamp names the Wait (`waitId`), and a person may
+ *                     undo it ({@link reconciledWaitId})
  */
 export const PROPOSAL_END_REASONS = [
   "superseded",
@@ -64,6 +67,7 @@ export const PROPOSAL_END_REASONS = [
   "sent_outside",
   "request_changed",
   "app_revoked",
+  "reconciled",
 ] as const;
 export type ProposalEndReason = (typeof PROPOSAL_END_REASONS)[number];
 
@@ -88,6 +92,28 @@ export interface ProposalEndedStamp {
   withdrawReason?: string;
   /** The record that already exists (`record_landed`). */
   landedEntityId?: string;
+  /**
+   * The Wait whose condition closed it: only the reconciler writes it. It is
+   * what makes an expired row reopenable (`transitionProposal`'s guard).
+   */
+  waitId?: string;
+}
+
+/**
+ * The key in `proposals.data` that says a person took back a reconciler's
+ * close: the row stays theirs to decide, no sweep ends it again. Server-owned:
+ * only `proposals.reopen` writes it (a filing drops it, a revise refuses it).
+ */
+export const PROPOSAL_KEPT_KEY = "keptByPerson" as const;
+
+/** The stamp under {@link PROPOSAL_KEPT_KEY}. */
+export interface ProposalKeptStamp {
+  /** The person who reopened it. */
+  by: string;
+  /** ISO time of the reopen. */
+  at: string;
+  /** The Wait whose close they undid. */
+  waitId: string;
 }
 
 /** What a helper hands the door: the door adds `by` and `at`. */
@@ -181,6 +207,20 @@ function legacyReason(
   return "lapsed";
 }
 
+/**
+ * The Wait that closed this row, or null when the reconciler did not: the one
+ * expiry a person may undo. The SQL twin is `transitionProposal`'s guard.
+ */
+export function reconciledWaitId(row: ProposalEndedRow): string | null {
+  if ((row.status ?? "").trim().toLowerCase() !== "expired") return null;
+  return text(record(record(row.data)?.[PROPOSAL_ENDED_KEY])?.waitId) ?? null;
+}
+
+/** Did a person reopen it after the reconciler closed it? */
+export function isKeptByPerson(data: unknown): boolean {
+  return record(record(data)?.[PROPOSAL_KEPT_KEY]) !== null;
+}
+
 /** Words a person or agent wrote, never a helper's stored sentence. */
 function authorWords(value: unknown): string | undefined {
   const words = text(value);
@@ -224,6 +264,7 @@ export function proposalEnded(row: ProposalEndedRow): ProposalEnded | null {
       ...(text(stamp.landedEntityId)
         ? { landedEntityId: text(stamp.landedEntityId) }
         : {}),
+      ...(text(stamp.waitId) ? { waitId: text(stamp.waitId) } : {}),
     };
   }
   const reason = legacyReason(status, data);

@@ -80,6 +80,7 @@ import {
   type SweepMark,
   type SweepRow,
 } from "../../../_lib/object/views/proposed-sweep";
+import { readableError } from "../../../../lib/format";
 
 export { isRemoval };
 
@@ -978,7 +979,7 @@ export function summarizeBatch(
     if (failed) {
       failures.push({
         title: row.title,
-        error: failed.error?.trim() || "It could not be approved.",
+        error: readableError(failed.error) ?? "It could not be approved.",
       });
     } else approved += 1;
   }

@@ -76,6 +76,7 @@ import {
 } from "./markdown-model";
 import { MediaView } from "../../media/media-view";
 import { humanizeBytes } from "../../../../lib/format";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const CHIP =
   "inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
@@ -231,22 +232,11 @@ function EntityCardBody({
   }
   if (read.state === "failed") {
     return (
-      <span className={`${CHIP} flex-wrap`}>
-        <AlertTriangle
-          aria-hidden="true"
-          className="h-3.5 w-3.5 shrink-0 text-danger"
-        />
-        This {nounInSentence(noun)} couldn’t be loaded.
-        {read.retry && (
-          <button
-            type="button"
-            onClick={read.retry}
-            className={`font-medium text-foreground ${DOOR}`}
-          >
-            Try again
-          </button>
-        )}
-      </span>
+      <ResourceRowError
+        compact
+        message={`This ${nounInSentence(noun)} couldn’t be loaded.`}
+        onRetry={read.retry}
+      />
     );
   }
   if (read.state === "loading") {
@@ -400,22 +390,11 @@ function CellHidden({ inline }: { inline: boolean }) {
 
 function CellFailed({ noun, retry }: { noun: string; retry?: () => void }) {
   return (
-    <span className={`${CHIP} flex-wrap`}>
-      <AlertTriangle
-        aria-hidden="true"
-        className="h-3.5 w-3.5 shrink-0 text-danger"
-      />
-      This {noun} couldn’t be loaded.
-      {retry && (
-        <button
-          type="button"
-          onClick={retry}
-          className={`font-medium text-foreground ${DOOR}`}
-        >
-          Try again
-        </button>
-      )}
-    </span>
+    <ResourceRowError
+      compact
+      message={`This ${noun} couldn’t be loaded.`}
+      onRetry={retry}
+    />
   );
 }
 

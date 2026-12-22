@@ -15,7 +15,6 @@ export const en = {
   "done.signIn": "Sign in on the web",
   "done.apps": "Apps your company uses",
   "done.appsFailed": "Couldn’t load the apps your company uses.",
-  "done.appsRetry": "Try again",
   "done.phoneGet": "Get the Synap mobile app",
   "done.phoneHint": "On your phone too: decide requests wherever you are.",
   "done.signInAs":
@@ -36,7 +35,6 @@ export const fr: Catalog<typeof en> = {
   "done.apps": "Les apps qu’utilise votre entreprise",
   "done.appsFailed":
     "Impossible de charger les apps qu’utilise votre entreprise.",
-  "done.appsRetry": "Réessayer",
   "done.phoneGet": "Installer l’application mobile Synap",
   "done.phoneHint":
     "Aussi sur votre téléphone : décidez des demandes où que vous soyez.",

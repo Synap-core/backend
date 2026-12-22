@@ -23,7 +23,7 @@ import { trpc } from "../../../lib/trpc";
 import { PageHeader, PageShell } from "../components/page-header";
 import { useConsoleRole } from "../components/side-nav-role";
 import { useAllSkills } from "../tools/_lib/use-all-skills";
-import { KNOWHOW_CATALOGS } from "./_lib/copy";
+import { KNOWHOW_CATALOGS } from "../../_lib/knowhow/copy";
 import {
   capped,
   knowhowHref,
@@ -31,7 +31,7 @@ import {
   livePersonalities,
   personalityHref,
   type KnowhowSkillSource,
-} from "./_lib/knowhow-model";
+} from "../../_lib/knowhow/knowhow-model";
 import {
   HOME_CAP,
   KnowhowEmpty,
@@ -40,21 +40,21 @@ import {
   RuleLine,
   SkillLine,
   useWhereLabel,
-} from "./_lib/knowhow-parts";
+} from "../../_lib/knowhow/knowhow-parts";
 import { KnowhowNewButton } from "./_lib/new-menu";
 import {
   approvedByIdOf,
   rulesOf,
   ruleScopeKey,
   ruleSkillIsOff,
-} from "./rules/_lib/rules-model";
+} from "../../_lib/knowhow/rules-model";
 
 const READ = { staleTime: 30_000, retry: false } as const;
 
 export default function KnowhowHomePage() {
   const t = useT(KNOWHOW_CATALOGS);
   const role = useConsoleRole();
-  const skills = useAllSkills();
+  const skills = useAllSkills({ includeExpired: true });
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
@@ -162,11 +162,12 @@ export default function KnowhowHomePage() {
               where={where(ruleScopeKey(rule))}
               href={knowhowHref(role, "rule", rule.id)}
               skillOff={ruleSkillIsOff(rule, approvedById)}
+              renewable={role === "admin"}
             />
           ))}
         </KnowhowSection>
 
-        {/* No personality yet: OMIT. Nothing here writes one today. */}
+        {/* No personality yet: OMIT (the header's New writes the first). */}
         {!(personalities.isSuccess && people.total === 0) && (
           <KnowhowSection
             title={t("section.personalities")}

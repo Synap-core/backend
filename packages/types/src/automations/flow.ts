@@ -333,6 +333,10 @@ export interface OutputNodeDef extends AutomationNodeBase {
       | "complete_outcome"
       | "post_evidence"
       | "reevaluate_criterion"
+      // Move the records a text names on its `<lineKey>:` lines (decision
+      // a74280cf). Config: `text`, `lineKey`, `kinds`, `from`, `to`, `max?`,
+      // `appendProperty?`, `appendLine?`. (A line comment: see above.)
+      | "move_named"
       | "set_state";
     config: Record<string, unknown>;
   };

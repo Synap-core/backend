@@ -156,26 +156,25 @@ const MATRIX = matrix([
 ]);
 
 describe("marks", () => {
-  it("draws each mark with its glyph, tone and vocabulary words", () => {
+  it("draws each mark as a run mode with the vocabulary words", () => {
     expect(
       markView({ mark: "auto", split: { auto: 2, ask: 0, off: 0 } })
     ).toEqual({
-      glyph: "✓",
-      tone: "success",
+      mode: "auto",
       label: "Goes ahead",
       splitWords: null,
     });
     expect(
-      markView({ mark: "off", split: { auto: 0, ask: 0, off: 1 } }).glyph
-    ).toBe("—");
+      markView({ mark: "off", split: { auto: 0, ask: 0, off: 1 } }).mode
+    ).toBe("never");
   });
 
-  it("a collapsed group shows ◐ + the split, never one member's verdict", () => {
+  it("a collapsed group shows mixed + the split, never one member's verdict", () => {
     const claude = visibleRows(MATRIX, new Set(), false).rows[0]!;
     const deals = claude.cells["process:pb"]!;
     expect(deals.mark).toBe("mixed");
     const view = markView(deals);
-    expect(view.glyph).toBe("◐");
+    expect(view.mode).toBe("mixed");
     expect(view.splitWords).toBe("3 goes ahead, 1 asks first");
   });
 

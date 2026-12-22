@@ -104,6 +104,21 @@ describe("readableError", () => {
     expect(readableError(undefined)).toBeUndefined();
     expect(readableError("x ".repeat(100))).toBeUndefined();
   });
+
+  it.each([
+    "Error (500)",
+    "Could not sign out (502)",
+    "The pod answered 503.",
+    "404 Not found on this pod",
+  ])("drops a raw HTTP status: %s", (raw) => {
+    expect(readableError(raw)).toBeUndefined();
+  });
+
+  it("keeps a sentence that only counts something", () => {
+    expect(readableError("Pick at most 200 items.")).toBe(
+      "Pick at most 200 items."
+    );
+  });
 });
 
 describe("formatDate", () => {

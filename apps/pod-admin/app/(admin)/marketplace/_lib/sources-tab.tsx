@@ -347,9 +347,9 @@ function SourceDrawer({
               Review new key
             </Button>
           )}
-          {source.message && (
+          {readableError(source.message) && (
             <p className="leading-relaxed text-foreground/65">
-              {source.message}
+              {readableError(source.message)}
             </p>
           )}
 

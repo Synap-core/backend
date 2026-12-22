@@ -19,11 +19,12 @@ import {
   mermaidThemeVariables,
   type ColorReader,
 } from "./mermaid-model";
+import { readableError } from "../../../../lib/format";
 
 type DiagramState =
   | { status: "loading" }
   | { status: "ready"; url: string }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message?: string };
 
 function pageIsDark(): boolean {
   return document.documentElement.classList.contains("dark");
@@ -109,7 +110,10 @@ export function MermaidFence({ source }: { source: string }) {
         if (cancelled) return;
         setState({
           status: "failed",
-          message: error instanceof Error ? error.message : String(error),
+          // The parser's first line when it reads as a sentence, else nothing.
+          message: readableError(
+            (error as Error | null)?.message?.split("\n")[0]
+          ),
         });
       });
     return () => {
@@ -133,8 +137,14 @@ export function MermaidFence({ source }: { source: string }) {
     return (
       <div className="flex flex-col gap-1.5">
         <p className="text-[12.5px] text-foreground/65">
-          This diagram can’t be drawn:{" "}
-          <span className="break-words">{state.message.split("\n")[0]}</span>
+          This diagram can’t be drawn
+          {state.message ? (
+            <>
+              : <span className="break-words">{state.message}</span>
+            </>
+          ) : (
+            "."
+          )}
         </p>
         <DiagramSource source={source} />
       </div>

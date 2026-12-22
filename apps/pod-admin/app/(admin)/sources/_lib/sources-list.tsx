@@ -71,8 +71,8 @@ import {
   type Whose,
 } from "./source-list-model";
 
-/** Until the Add a source flow (slice U3) lands: the page that connects an account. */
-export const ADD_A_SOURCE_HREF = "/accounts";
+/** The Add a source step flow. */
+export const ADD_A_SOURCE_HREF = "/sources/add";
 
 const STATE_MARK: Record<
   CardState,
@@ -286,21 +286,13 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
       )}
 
       {ready && unavailable.length > 0 && cards.length > 0 && (
-        <p
-          role="alert"
-          data-sources-unavailable=""
-          className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
-        >
-          {unavailableLine}
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            onPress={() => void read.refetch()}
-          >
-            {t("retry")}
-          </Button>
-        </p>
+        <div data-sources-unavailable="" className="mb-3">
+          <ResourceRowError
+            compact
+            message={unavailableLine}
+            onRetry={() => void read.refetch()}
+          />
+        </div>
       )}
 
       {loading ? (
@@ -379,7 +371,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   );
 }
 
-/** The empty list: an invitation with the page's one button. */
+/** The empty list: an invitation; the filled button is the header's. */
 function Invitation() {
   const t = useT(SOURCE_LIST_CATALOGS);
   return (
@@ -396,7 +388,7 @@ function Invitation() {
       <Button
         as={Link}
         href={ADD_A_SOURCE_HREF}
-        color="primary"
+        variant="flat"
         radius="md"
         className="mt-2"
       >
@@ -445,7 +437,11 @@ function SourceCardView({
         )}
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1">
-        <StatusPill kind={card.tone} label={t(`state.${card.state}`)} />
+        <StatusPill
+          kind={card.tone}
+          label={t(`state.${card.state}`)}
+          quiet={card.state === "live"}
+        />
         <span className="text-[11.5px] text-foreground/65">{arrival}</span>
       </span>
     </>

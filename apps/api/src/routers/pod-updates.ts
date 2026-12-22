@@ -4,7 +4,7 @@
  * file read are wired in `pod-updates-deps.ts`, so the tests drive the real
  * routes with fake dependencies.
  *
- *   GET /           session            → { settings, lastUpdate, host, canEdit }
+ *   GET /           session            → { settings, lastUpdate, host, canEdit, cpLinked }
  *   PUT /settings   session, pod admin → { auto?, channel? } → same shape
  *
  * A saved setting is also written to the host's setting file
@@ -42,6 +42,11 @@ export interface PodUpdatesDeps {
   writeHostSetting(
     setting: PodUpdateSettings & { explicit: boolean }
   ): Promise<void>;
+  /**
+   * Whether this pod has a Control Plane link (its operator watches its host
+   * through the CP's health poll). Optional: absent or throwing = not linked.
+   */
+  readCpLinked?(): Promise<boolean>;
   warn(obj: Record<string, unknown>, msg: string): void;
   audit(entry: {
     userId: string;
@@ -61,11 +66,14 @@ export function createPodUpdatesRouter(deps: PodUpdatesDeps) {
   }
 
   async function view(userId: string) {
-    const [status, canEdit] = await Promise.all([
+    const [status, canEdit, cpLinked] = await Promise.all([
       buildPodUpdatesStatus(deps),
       deps.isPodAdmin(userId),
+      (deps.readCpLinked?.() ?? Promise.resolve(false)).catch(() => false),
     ]);
-    return { ...status, canEdit };
+    // Pod admin's wording only (not on the CP's status payload): a linked pod's
+    // host faults reach its operator through the CP's poll.
+    return { ...status, canEdit, cpLinked };
   }
 
   router.get("/", async (c) => {
