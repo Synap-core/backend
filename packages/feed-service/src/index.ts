@@ -93,7 +93,15 @@ export {
   HTTPAPIConfigSchema,
   type HTTPAPIConfig,
   readPath,
+  inferMapping,
+  locateItems,
 } from "./providers/HTTPAPIProvider.js";
+export {
+  RSSDirectProvider,
+  RSSDirectConfigSchema,
+  type RSSDirectConfig,
+  parseFeed,
+} from "./providers/RSSDirectProvider.js";
 export {
   CPRelayProvider,
   CPRelayConfigSchema,
@@ -115,9 +123,11 @@ export type { SourceProviderRegistry } from "./providers/SourceProviderRegistry.
 import { sourceProviderRegistry as _registry } from "./providers/SourceProviderRegistry.js";
 import { HTTPAPIProvider as _HTTPAPIProvider } from "./providers/HTTPAPIProvider.js";
 import { CPRelayProvider as _CPRelayProvider } from "./providers/CPRelayProvider.js";
+import { RSSDirectProvider as _RSSDirectProvider } from "./providers/RSSDirectProvider.js";
 
 _registry.register(new _HTTPAPIProvider());
 _registry.register(new _CPRelayProvider());
+_registry.register(new _RSSDirectProvider());
 
 // ============================================================================
 // Classifiers

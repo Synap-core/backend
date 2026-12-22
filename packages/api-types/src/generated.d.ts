@@ -76008,6 +76008,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				enabled?: boolean | undefined;
 				name: string;
 				providerType: string;
+				secrets?: {
+					field: string;
+					value: string;
+				}[] | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
