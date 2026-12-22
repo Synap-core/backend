@@ -64,6 +64,6 @@ export function foldTypes<T>(
   const shown: T[] = [];
   const folded: T[] = [];
   for (const item of items)
-    (isFolded(item) && idOf(item) !== selectedId ? folded : shown).push(item);
+    (isFolded(item) ? folded : shown).push(item);
   return { shown, folded };
 }
