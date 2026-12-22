@@ -154,7 +154,7 @@ export function usePersonShare(
         setEmail("");
         say(t("share.person.sent", { email: outcome.email }));
         // The list is only re-read: a failed re-read shows as its own failure.
-        void listQuery.refetch().catch(() => undefined);
+        void listQuery.refetch();
       } catch (error) {
         const reason = refusalOf(error);
         setSend({ state: "refused", reason });
@@ -181,7 +181,7 @@ export function usePersonShare(
   };
 }
 
-const LINE = "text-[12.5px] leading-relaxed text-foreground/65";
+const LINE = "type-meta leading-relaxed text-foreground/65";
 
 function SendLine({
   send,
@@ -195,7 +195,7 @@ function SendLine({
   switch (send.state) {
     case "invalid":
       return (
-        <p className="text-[12.5px] leading-relaxed text-danger" role="alert">
+        <p className="type-meta leading-relaxed text-danger" role="alert">
           {t("share.person.invalid")}
         </p>
       );
@@ -208,7 +208,7 @@ function SendLine({
     case "refused":
       return (
         <p
-          className="text-[12.5px] leading-relaxed text-danger"
+          className="type-meta leading-relaxed text-danger"
           role="alert"
           data-person-refused={send.reason}
         >
@@ -217,7 +217,7 @@ function SendLine({
       );
     case "failed":
       return (
-        <p className="text-[12.5px] leading-relaxed text-danger" role="alert">
+        <p className="type-meta leading-relaxed text-danger" role="alert">
           {t("share.person.failed")}
         </p>
       );
@@ -322,7 +322,7 @@ function PeopleList({
       {shown.map((p) => (
         <li
           key={p.key}
-          className="flex items-baseline justify-between gap-2 text-[12.5px]"
+          className="flex items-baseline justify-between gap-2 type-meta"
         >
           <span className="min-w-0 truncate text-foreground">{p.name}</span>
           <span className="shrink-0 text-foreground/55">
@@ -351,7 +351,7 @@ export function PersonSection({ person }: { person: PersonShare }) {
       className="flex flex-col items-start gap-2"
       data-person-section={view.kind}
     >
-      <h2 id={headingId} className="text-[13px] font-medium text-foreground">
+      <h2 id={headingId} className="type-caption font-medium text-foreground">
         {t("share.person.title")}
       </h2>
       {view.kind === "checking" && (
@@ -410,7 +410,7 @@ export function PersonSection({ person }: { person: PersonShare }) {
             </Button>
           </form>
           <SendLine send={view.send} person={person} t={t} />
-          <h3 className="pt-1 text-[12.5px] font-medium text-foreground">
+          <h3 className="pt-1 type-meta font-medium text-foreground">
             {t("share.person.list.title")}
           </h3>
           <PeopleList
