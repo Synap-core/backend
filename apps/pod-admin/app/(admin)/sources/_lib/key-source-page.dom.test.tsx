@@ -43,7 +43,10 @@ vi.mock("../../../../lib/trpc", () => {
                 store: "connection",
                 name: "Acme",
                 state: "live",
-                intakes: [{ type: "mail", mode: "push", lastArrivalAt: null }],
+                keyOnly: true,
+                intakes: [
+                  { type: "booking", mode: "push", lastArrivalAt: null },
+                ],
               },
             ],
           }),

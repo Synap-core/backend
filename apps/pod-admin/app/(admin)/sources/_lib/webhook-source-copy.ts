@@ -13,6 +13,7 @@ export const en = {
   "key.comesIn": "What comes in",
   "key.note":
     "Nothing is read from {name} on a schedule: data arrives only when {name} sends it.",
+  "key.notePull": "This key is not read on a schedule yet, so nothing arrives.",
   "notFound.title": "This source is not here",
   "notFound.body": "It was deleted, or it belongs to another member.",
   "notFound.back": "Back to Sources",
@@ -61,6 +62,8 @@ export const fr: Catalog<typeof en> = {
   "key.comesIn": "Ce qui arrive",
   "key.note":
     "Rien n’est lu chez {name} à intervalle régulier : les données n’arrivent que lorsque {name} les envoie.",
+  "key.notePull":
+    "Cette clé n’est pas encore lue à intervalle régulier, rien n’arrive donc.",
   "notFound.title": "Cette source n’est pas ici",
   "notFound.body":
     "Elle a été supprimée, ou elle appartient à un autre membre.",

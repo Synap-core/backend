@@ -817,17 +817,12 @@ export function hasTrail(row: FeedRowInput): boolean {
 }
 
 /**
- * A connection that is only a key: `connectors.sources` marks its intakes
- * `push` (a broker connection's are `pull`), and `connectors.syncStatus` has
- * no row for it.
+ * A connection that is only a key: `connectors.sources` says so (`keyOnly`),
+ * and `connectors.syncStatus` has no row for it.
  */
 export function isKeySource(row: {
   store: string;
-  intakes: readonly { mode: string }[];
+  keyOnly?: boolean;
 }): boolean {
-  return (
-    row.store === "connection" &&
-    row.intakes.length > 0 &&
-    row.intakes.every((i) => i.mode === "push")
-  );
+  return row.store === "connection" && row.keyOnly === true;
 }

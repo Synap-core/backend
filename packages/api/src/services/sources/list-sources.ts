@@ -62,7 +62,6 @@ import {
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { getConnectionSyncStatus } from "../event-sync/connection-sync.js";
-import { getSyncKinds } from "../event-sync/sync-kind-registry.js";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
 
@@ -114,6 +113,8 @@ export const SourceRowSchema = z.object({
   state: z.enum(SOURCE_STATES),
   /** Its page under /sources; null = it has none (a token-URL tool lives on its tool's page). */
   href: z.string().nullable(),
+  /** A connection that is only a key: it has no sync rows of its own. */
+  keyOnly: z.literal(true).optional(),
 });
 
 export const SourcesInputSchema = z.object({
@@ -184,17 +185,32 @@ function runState(run: SyncRun): SourceState {
   return "live";
 }
 
+type KeyTool = {
+  name: string;
+  kinds: Array<{ kind: string; mode: "pull" | "push" }>;
+};
+
 /**
- * For each capability, its member tools that declare sync kinds (they bring
- * data in). A capability with none is absent: its key is not a source.
+ * For each capability, its member tools that declare sync kinds
+ * (`tools.metadata.sync.kinds`, written from the capability's definition):
+ * they bring data in. A capability with none is absent: its key is not a
+ * source. A kind arrives the way it declares (`arrival`); one that does not
+ * say is `push`, since nothing is read with a key.
  */
 async function syncToolsByCapability(
   capabilityIds: string[]
-): Promise<Map<string, Array<{ name: string; kinds: string[] }>>> {
-  const out = new Map<string, Array<{ name: string; kinds: string[] }>>();
+): Promise<Map<string, KeyTool[]>> {
+  const out = new Map<string, KeyTool[]>();
   if (capabilityIds.length === 0) return out;
   const members = await db
-    .select({ capabilityId: links.toId, name: tools.name })
+    .select({
+      capabilityId: links.toId,
+      name: tools.name,
+      kinds: drizzleSql<Record<
+        string,
+        { arrival?: unknown } | null
+      > | null>`${tools.metadata} #> '{sync,kinds}'`,
+    })
     .from(links)
     .innerJoin(tools, eq(drizzleSql`${tools.id}::text`, links.fromId))
     .where(
@@ -207,7 +223,10 @@ async function syncToolsByCapability(
       )
     );
   for (const m of members) {
-    const kinds = getSyncKinds(m.name).map((h) => h.kind);
+    const kinds = Object.entries(m.kinds ?? {}).map(([kind, decl]) => ({
+      kind,
+      mode: decl?.arrival === "pull" ? ("pull" as const) : ("push" as const),
+    }));
     if (kinds.length === 0) continue;
     out.set(m.capabilityId, [
       ...(out.get(m.capabilityId) ?? []),
@@ -312,20 +331,17 @@ export const readConnections: SourceReader = async (scope) => {
         byType.set(type, next);
       }
     }
-    // A key has no sync run (`runnableConnection` needs an account hint), so
-    // nothing is read on a schedule: its intakes are what its capability
-    // syncs, marked `push` (what arrives is what the service sends). `live`
-    // with no last arrival is then what is known. Pod admin tells a key row
-    // from a broker one by that mode. Only `google` and `storybook` declare
-    // sync kinds today, and both connect with a hint.
+    // A key has no sync run (`runnableConnection` needs an account hint): its
+    // intakes are what its capability declares. `live` with no last arrival
+    // is what is known.
     const keyTools =
       head.accountHint === null ? syncTools.get(head.capabilityId!)! : [];
-    for (const kind of keyTools.flatMap((t) => t.kinds)) {
+    for (const { kind, mode } of keyTools.flatMap((t) => t.kinds)) {
       const type = resolveIntakeType(kind) ?? kind;
       if (byType.has(type)) continue;
       byType.set(type, {
         type,
-        mode: "push",
+        mode,
         state: "live",
         lastArrivalAt: null,
       });
@@ -360,6 +376,7 @@ export const readConnections: SourceReader = async (scope) => {
       intakes,
       state,
       href: hrefOf(head.id),
+      ...(head.accountHint === null ? { keyOnly: true as const } : {}),
     };
   });
 };

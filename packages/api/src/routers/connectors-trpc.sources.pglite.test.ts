@@ -73,7 +73,6 @@ import {
 import { connectorsRouter } from "./connectors-trpc.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.js";
-import { getSyncProviders } from "../services/event-sync/sync-kind-registry.js";
 import type { Context } from "../types/context.js";
 
 const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
@@ -337,6 +336,8 @@ describe("connectors.sources — intakes and failures", () => {
 });
 
 describe("connectors.sources: a key with no account hint", () => {
+  // Shaped like the catalog's cal-com package: a vault key and a tool whose
+  // metadata declares `booking`, arriving by push.
   const SYNCS = randomUUID(); // its tool declares sync kinds
   const LLM = randomUUID(); // its tool declares none
   const SYNC_TOOL = randomUUID();
@@ -345,17 +346,17 @@ describe("connectors.sources: a key with no account hint", () => {
   const MINE_SECOND = randomUUID(); // the same capability's second secret
   const THEIRS = randomUUID();
   const LLM_KEY = randomUUID();
-  // A provider that declares sync kinds; the registry's, not a stub.
-  const provider = getSyncProviders()[0]!;
 
   beforeAll(async () => {
     await q(
-      `insert into capabilities (id, created_by, name) values ($1, $3, $4), ($2, $3, 'Some LLM')`,
-      [SYNCS, LLM, MEMBER, provider]
+      `insert into capabilities (id, created_by, name) values ($1, $3, 'Cal.com'), ($2, $3, 'Some LLM')`,
+      [SYNCS, LLM, MEMBER]
     );
     await q(
-      `insert into tools (id, name, created_by, status) values ($1, $3, $5, 'active'), ($2, $4, $5, 'active')`,
-      [SYNC_TOOL, LLM_TOOL, provider, "some_llm", MEMBER]
+      `insert into tools (id, name, created_by, status, metadata) values
+         ($1, 'cal_com', $3, 'active', '{"sync":{"kinds":{"booking":{"arrival":"push"}}}}'::jsonb),
+         ($2, 'some_llm', $3, 'active', '{}'::jsonb)`,
+      [SYNC_TOOL, LLM_TOOL, MEMBER]
     );
     await q(
       `insert into links (id, created_by, from_type, from_id, to_type, to_id, link_type) values
@@ -394,10 +395,27 @@ describe("connectors.sources: a key with no account hint", () => {
       ownerUserId: MEMBER,
       state: "live",
       href: `/sources/${MINE}`,
+      keyOnly: true,
+      provider: "calcom",
+      intakes: [{ type: "booking", mode: "push", lastArrivalAt: null }],
     });
-    expect(row!.intakes.length).toBeGreaterThan(0);
-    for (const intake of row!.intakes) {
-      expect(intake).toMatchObject({ mode: "push", lastArrivalAt: null });
+    expect(res.sources.find((r) => r.id === S1)).not.toHaveProperty("keyOnly");
+  });
+
+  it("arrives the way its tool declares, and by push when it does not say", async () => {
+    const modeOf = async (kinds: string) => {
+      await q(`update tools set metadata = $2::jsonb where id = $1`, [
+        SYNC_TOOL,
+        `{"sync":{"kinds":${kinds}}}`,
+      ]);
+      const res = await caller(MEMBER).sources({});
+      return res.sources.find((r) => r.id === MINE)!.intakes[0]!.mode;
+    };
+    try {
+      expect(await modeOf('{"booking":{"arrival":"pull"}}')).toBe("pull");
+      expect(await modeOf('{"booking":{}}')).toBe("push");
+    } finally {
+      await modeOf('{"booking":{"arrival":"push"}}');
     }
   });
 

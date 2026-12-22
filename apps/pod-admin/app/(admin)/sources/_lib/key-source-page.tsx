@@ -2,7 +2,7 @@
 
 /**
  * The page of a connection that is only a key (`/sources/<id>`): its
- * capability brings data in, but nothing is pulled with the key, so it has no
+ * capability brings data in, but no sync run reads with the key, so it has no
  * sync rows, rules or feed. An Object page: name, one state chip, what comes
  * in, and how it arrives. All of it comes from its `connectors.sources` row.
  */
@@ -23,7 +23,7 @@ export function KeySourcePage({
   row: {
     name: string;
     state: CardState;
-    intakes: readonly { type: string }[];
+    intakes: readonly { type: string; mode: string }[];
   };
 }) {
   const t = useT(WEBHOOK_SOURCE_CATALOGS);
@@ -52,7 +52,9 @@ export function KeySourcePage({
             ))}
           </ul>
           <p className="mt-3 text-[12.5px] text-foreground/65">
-            {t("key.note", { name: row.name })}
+            {row.intakes.every((i) => i.mode === "push")
+              ? t("key.note", { name: row.name })
+              : t("key.notePull")}
           </p>
         </SectionCard>
       </ObjectPage>
