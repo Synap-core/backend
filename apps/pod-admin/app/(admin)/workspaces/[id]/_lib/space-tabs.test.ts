@@ -19,7 +19,6 @@ import {
   spaceHistoryHref,
   spacePageWidth,
   spaceReadMissing,
-  spaceSourcesHref,
   spaceTabHref,
   spaceTabShown,
   movedTabRedirect,

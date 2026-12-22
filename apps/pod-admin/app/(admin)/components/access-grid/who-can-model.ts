@@ -54,7 +54,7 @@ export const FOLDED_AT_START: readonly HolderKind[] = ["key", "member"];
 export function kindWord(
   t: WhoCanT,
   kind: HolderKind,
-  locale?: Locale
+  locale: Locale = "en"
 ): string {
   if (kind === "member") return resolveObjectNounPlural("person", locale);
   if (kind === "app") return resolveObjectNounPlural("application", locale);
