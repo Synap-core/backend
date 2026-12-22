@@ -224,7 +224,7 @@ function ExtensionRow({
           }}
         />
         {ext.refusal && (
-          <p className="px-3 text-[12.5px] leading-relaxed text-foreground/65">
+          <p className="px-3 type-meta leading-relaxed text-foreground/65">
             {ext.refusal}
           </p>
         )}
@@ -274,7 +274,7 @@ function ExtensionRow({
         }
       />
       {open && (
-        <div className="flex flex-col gap-3 pb-4 pl-10 pr-3 text-[12.5px] leading-relaxed text-foreground/65">
+        <div className="flex flex-col gap-3 pb-4 pl-10 pr-3 type-meta leading-relaxed text-foreground/65">
           {groups.length > 0 && (
             <Part title={isOn ? t("part.adds") : t("part.hidden")}>
               <Groups groups={groups} t={t} />
@@ -415,7 +415,7 @@ function Answer({ last, t }: { last: Last; t: T }) {
   return (
     <div role="status">
       {last && answer && (
-        <div className="mb-3 flex flex-col items-start gap-1.5 rounded-medium bg-foreground/[0.04] p-3 text-[13px] text-foreground ring-1 ring-inset ring-foreground/10">
+        <div className="mb-3 flex flex-col items-start gap-1.5 rounded-medium bg-foreground/[0.04] p-3 type-caption text-foreground ring-1 ring-inset ring-foreground/10">
           {answer.status === "proposed" && (
             <p>{t("act.proposed", { name: last.name })}</p>
           )}
