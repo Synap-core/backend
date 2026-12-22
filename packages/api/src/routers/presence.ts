@@ -83,6 +83,7 @@ import {
   notifyFactorChanged,
   presenceFactorCounts,
 } from "../services/presence/factors.js";
+import { readSignInFacts } from "../services/presence/sign-in-facts.js";
 import {
   activeTotpFactor,
   beginTotpEnrolment,
@@ -415,9 +416,10 @@ export const presenceRouter = router({
    */
   factors: protectedProcedure.query(async ({ ctx }) => {
     assertSignedInPerson(ctx, SIGNED_IN);
-    const [counts, mode] = await Promise.all([
+    const [counts, mode, signIn] = await Promise.all([
       countsOf(ctx.userId),
       readPresenceMode(),
+      readSignInFacts(ctx.userId),
     ]);
     return {
       /**
@@ -435,6 +437,13 @@ export const presenceRouter = router({
       recoveryCodes: counts.recoveryCodes,
       /** What "two ways in" counts (`presenceWaysIn`). */
       waysIn: presenceWaysIn(counts),
+      /**
+       * A password the caller set (never the random one a Synap Cloud join
+       * creates). The caller's own fact only; a failed read fails the call.
+       */
+      hasPassword: signIn.hasPassword,
+      /** The caller's account signs in with Synap Cloud. */
+      cloudLinked: signIn.cloudLinked,
     };
   }),
 
