@@ -198,6 +198,7 @@ function VersionUnread({
                 </span>
               ) : null
             }
+            retrying={query.isFetching}
             onRetry={() => void query.refetch()}
           />
         )}

@@ -40,6 +40,7 @@ export function CompanyAppsSection() {
       {apps.isError ? (
         <ResourceRowError
           message={t("company.failed")}
+          retrying={apps.isFetching}
           onRetry={() => void apps.refetch()}
         />
       ) : apps.isLoading ? (

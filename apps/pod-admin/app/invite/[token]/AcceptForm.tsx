@@ -1289,6 +1289,7 @@ function DoneBody({
         <ResourceRowError
           compact
           message={t("done.appsFailed")}
+          retrying={apps.isFetching}
           onRetry={() => void apps.refetch()}
         />
       ) : null}

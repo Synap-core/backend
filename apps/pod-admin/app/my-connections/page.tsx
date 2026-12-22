@@ -295,6 +295,7 @@ export default function MyConnectionsPage() {
       <div className="mx-auto max-w-[900px] px-4 sm:px-6 py-6">
         <ResourceRowError
           message="Couldn't load your connections. Try again."
+          retrying={keys.isFetching}
           onRetry={() => void keys.refetch()}
         />
       </div>

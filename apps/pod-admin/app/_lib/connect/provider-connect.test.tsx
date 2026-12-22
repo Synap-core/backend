@@ -122,7 +122,7 @@ describe("the account section, per state", () => {
     expect(html).toContain('data-provider-connect="failed"');
     const page = text(html);
     expect(page).toContain("Your Google account couldn’t be checked.");
-    expect(page).toContain(">Retry<");
+    expect(page).toContain("Retry");
     expect(page).not.toContain("can’t be connected here yet");
     expect(page).not.toContain("Connect Google");
   });

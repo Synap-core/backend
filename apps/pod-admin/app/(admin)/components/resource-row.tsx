@@ -240,12 +240,15 @@ export function ResourceRowError({
   message,
   hint,
   onRetry,
+  retrying = false,
   compact = false,
 }: {
   message: ReactNode;
   /** Under the message: what failed, in quieter words. */
   hint?: ReactNode;
   onRetry?: () => void;
+  /** The read is running again: Retry shows it. */
+  retrying?: boolean;
   compact?: boolean;
 }) {
   const t = useT(CATALOGS);
@@ -261,6 +264,7 @@ export function ResourceRowError({
             variant="light"
             radius="md"
             className="h-7 min-w-0 px-2"
+            isLoading={retrying}
             onPress={onRetry}
           >
             {t("retry")}
@@ -288,6 +292,7 @@ export function ResourceRowError({
           variant="flat"
           radius="md"
           className="shrink-0"
+          isLoading={retrying}
           onPress={onRetry}
         >
           {t("retry")}

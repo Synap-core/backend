@@ -531,6 +531,7 @@ export function ConsentForm({
             {context.isError &&
               (isTransient(context.error) ? (
                 <OfferUnread
+                  retrying={context.isFetching}
                   onRetry={() => void context.refetch()}
                   onDecline={() => act(false)}
                   busy={busy}
@@ -1654,10 +1655,12 @@ export function ConsentSkeleton() {
  */
 export function OfferUnread({
   onRetry,
+  retrying,
   onDecline,
   busy,
 }: {
   onRetry: () => void;
+  retrying: boolean;
   onDecline: () => void;
   busy: boolean;
 }) {
@@ -1671,6 +1674,7 @@ export function OfferUnread({
             {t("readFailed.hint")}
           </p>
         }
+        retrying={retrying}
         onRetry={onRetry}
       />
       <Button

@@ -209,6 +209,7 @@ export function AppAccessSection({
       {offerQ.isError ? (
         <ResourceRowError
           message={t("page.offerFailed")}
+          retrying={offerQ.isFetching}
           onRetry={() => void offerQ.refetch()}
         />
       ) : null}

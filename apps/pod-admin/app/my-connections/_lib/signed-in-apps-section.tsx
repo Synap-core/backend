@@ -64,6 +64,7 @@ export function SignedInAppsSection() {
       {devices.isError ? (
         <ResourceRowError
           message="Couldn't load your signed-in apps."
+          retrying={devices.isFetching}
           onRetry={() => void devices.refetch()}
         />
       ) : devices.isLoading ? (

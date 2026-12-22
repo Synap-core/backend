@@ -12,9 +12,11 @@ import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 export function RequestUnreadable({
   failure,
+  retrying,
   onRetry,
 }: {
   failure: RequestReadFailure | null;
+  retrying: boolean;
   onRetry: () => void;
 }) {
   if (!failure) return null;
@@ -25,6 +27,7 @@ export function RequestUnreadable({
         hint={
           <p className="text-[12.5px] text-foreground/70">{failure.message}</p>
         }
+        retrying={retrying}
         onRetry={onRetry}
       />
     );

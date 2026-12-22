@@ -130,6 +130,7 @@ export function ProposalReview({
       <CardBody className="gap-4 px-7 py-8">
         <RequestUnreadable
           failure={failure}
+          retrying={query.isFetching}
           onRetry={() => void query.refetch()}
         />
       </CardBody>

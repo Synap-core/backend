@@ -65,6 +65,7 @@ export function BrokerTrustPanel({
     return (
       <ResourceRowError
         message="Connection broker trust could not be read"
+        retrying={query.isFetching}
         onRetry={() => void query.refetch()}
       />
     );

@@ -27,9 +27,7 @@ import { fileURLToPath } from "node:url";
 const APP_ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 
 /** Folders another lane is rewriting, with the reason. */
-const NOT_YET: Readonly<Record<string, string>> = {
-  "app/(admin)/knowhow/": "the Know-how lane owns these pages (UX round 2)",
-};
+const NOT_YET: Readonly<Record<string, string>> = {};
 
 const RAW = [
   // a toast's description / title, or a `message:` field

@@ -122,6 +122,22 @@ describe("the failed read", () => {
     expect(html).toContain("<button");
   });
 
+  it.each([false, true])(
+    "Retry shows the read running again (compact: %s)",
+    (compact) => {
+      const html = renderToStaticMarkup(
+        <ResourceRowError
+          message="No."
+          onRetry={() => undefined}
+          retrying
+          compact={compact}
+        />
+      );
+      expect(html).toContain('data-loading="true"');
+      expect(draw(compact)).not.toContain('data-loading="true"');
+    }
+  );
+
   it("draws no button when there is nothing to press", () => {
     expect(
       renderToStaticMarkup(<ResourceRowError message="No." />)
