@@ -69,6 +69,12 @@ describe("describeAskClosed: what closed it, in plain words", () => {
     expect(say("ai:available", undefined)).toBe(
       "this pod’s AI was back at 13:02"
     );
+    expect(say(`template:${SESSION}`, undefined, { name: "Builder" })).toBe(
+      "“Builder” was up to date at 13:02"
+    );
+    expect(say(`template:${SESSION}`, undefined)).toBe(
+      "the space it waited on was up to date at 13:02"
+    );
     expect(say("date:2026-12-08T13:00:00.000Z", undefined)).toBe(
       "the date it waited for came at 13:02"
     );

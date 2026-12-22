@@ -672,8 +672,9 @@ export interface SecretDetailBundle {
 }
 /**
  * The event that answers a question without the person: EXACTLY a hold's
- * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus one
- * form a hold spells as `until.date`: `date:<ISO>`.
+ * `until.moves` + `until.to` (`HoldUntil`, `../lifecycle/hold.ts`), plus
+ * `date:<ISO>` (a hold spells it `until.date`) and `template:<workspace id>`
+ * (that space is current with its template; no hold takes it).
  */
 export interface AskResolvesWhen {
 	moves: string;
