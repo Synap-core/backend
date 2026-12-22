@@ -28,8 +28,16 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     facts: [] as Array<Record<string, unknown>>,
     /** What the fake IS answers on `/api/judge-criteria`, and how often it was asked. */
-    judge: null as null | (() => Response),
+    judge: null as null | ((keys: string[]) => Response),
     judgeCalls: 0,
+    /** The criterion keys of each judge call. */
+    asked: [] as string[][],
+    /** Per-criterion verdicts; a key not named fails. */
+    verdicts: {} as Record<string, string>,
+    capabilityRuns: 0,
+    /** Runs in place of the evaluation, when set. */
+    evaluate: null as null | (() => Promise<never>),
+    roomPosts: [] as Array<Record<string, unknown>>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -89,6 +97,29 @@ vi.mock("../evaluations/judge-material.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadProducedMaterial: async () => [],
 }));
+// Only the interruption is faked: with no hook set, the real door runs.
+vi.mock("../evaluations/evaluate.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../evaluations/evaluate.js")>();
+  return {
+    ...actual,
+    evaluateSession: (p: Parameters<typeof actual.evaluateSession>[0]) =>
+      h.evaluate ? h.evaluate() : actual.evaluateSession(p),
+  };
+});
+vi.mock("../../capabilities/execute-capability.js", () => ({
+  executeCapability: async () => {
+    h.capabilityRuns++;
+    return { kind: "run", result: { passed: true } };
+  },
+}));
+vi.mock("../../messaging/post-message.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  postChannelMessage: async (p: Record<string, unknown>) => {
+    h.roomPosts.push(p);
+    return { messageId: "m-1", ackState: "acked" };
+  },
+}));
 vi.mock("@synap/intelligence-client", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveIntelligenceService: vi.fn(async () => ({
@@ -101,6 +132,7 @@ import type { ReactorDeps, ReactorPayload } from "@synap/events";
 import { ENDED_RUN_GRADE_QUEUE } from "@synap/jobs/workers/ended-run-grade-worker.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { completeFocusSession } from "../complete-session.js";
+import { evaluateSession } from "../evaluations/evaluate.js";
 import { closeEndedRunSessions } from "../session-lifecycle-sweep.js";
 import { endedRunGradeReactor, gradeEndedRun } from "../grade-ended-run.js";
 
@@ -116,12 +148,24 @@ const CRITERIA = [
   },
 ];
 
-const VERDICT = (verdict: "pass" | "fail") => () =>
-  Response.json({
-    decider: "llm",
-    model: "judge/model-b",
-    verdicts: [{ key: "pairs-only", verdict, rationale: "read the plan" }],
-  });
+const judgeCriterion = (key: string) => ({
+  key,
+  statement: `Criterion ${key}`,
+  check: { kind: "judge" },
+});
+/** Answers as the IS does: 400 past 12 criteria, else one verdict per key. */
+const ANSWER = (keys: string[]) =>
+  keys.length > 12
+    ? Response.json({ error: "Validation error" }, { status: 400 })
+    : Response.json({
+        decider: "llm",
+        model: "judge/model-b",
+        verdicts: keys.map((key) => ({
+          key,
+          verdict: h.verdicts[key] ?? "fail",
+          rationale: "read the plan",
+        })),
+      });
 const QUOTA_429 = () =>
   new Response(
     JSON.stringify({
@@ -138,17 +182,26 @@ const POD: Holder = { kind: "synap_ai", claimed: true };
 async function run(
   runStatus: string,
   holder: Holder = POD,
-  metadata: Record<string, unknown> = {}
+  metadata: Record<string, unknown> = {},
+  more: { criteria?: unknown[]; trackId?: string; channelId?: string } = {}
 ): Promise<string> {
   const id = randomUUID();
   const playbookId = randomUUID();
   const at = new Date().toISOString();
   await q(
     `insert into focus_sessions
-       (id, user_id, title, goal, status, origin, playbook_id, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
+       (id, user_id, title, goal, status, origin, playbook_id, expected_outputs, criteria, metadata, agent_ids, track_id, channel_id, started_at, created_at, updated_at)
      values ($1, $2, 'Plan Next Content', 'Plan it', 'active', 'playbook', $3,
-             '[]'::jsonb, $4::jsonb, $5::jsonb, '{}', now(), now(), now())`,
-    [id, USER, playbookId, JSON.stringify(CRITERIA), JSON.stringify(metadata)]
+             '[]'::jsonb, $4::jsonb, $5::jsonb, '{}', $6, $7, now(), now(), now())`,
+    [
+      id,
+      USER,
+      playbookId,
+      JSON.stringify(more.criteria ?? CRITERIA),
+      JSON.stringify(metadata),
+      more.trackId ?? null,
+      more.channelId ?? null,
+    ]
   );
   await q(
     `insert into playbook_runs (id, playbook_id, session_id, executor, status, holder, created_by, started_at)
@@ -205,6 +258,21 @@ const statusOf = async (id: string) =>
       [id]
     )
   ).rows[0]!.status;
+/** A grade the run already had, given while it was worked. */
+const priorGrade = (id: string, key: string, verdict: string) =>
+  q(
+    `insert into session_evaluations (session_id, user_id, criterion_key, attempt, verdict, evaluator_kind, evaluator_id, evidence)
+     values ($1, $2, $3, 1, $4, 'judge', 'judge/model-a', '{}'::jsonb)`,
+    [id, USER, key, verdict]
+  );
+/** What the row says about its automatic grading. */
+const claimOf = async (id: string) =>
+  (
+    await q<{ g: Record<string, unknown> | null }>(
+      `select metadata -> 'endedRunGrade' as g from focus_sessions where id = $1`,
+      [id]
+    )
+  ).rows[0]!.g;
 const count = async (table: string) =>
   (await q<{ n: number }>(`select count(*)::int as n from ${table}`)).rows[0]!
     .n;
@@ -224,15 +292,25 @@ beforeEach(async () => {
   );
   h.facts.length = 0;
   h.judgeCalls = 0;
-  h.judge = VERDICT("fail");
+  h.judge = ANSWER;
+  h.asked.length = 0;
+  h.verdicts = {};
+  h.capabilityRuns = 0;
+  h.evaluate = null;
+  h.roomPosts.length = 0;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
       if (!String(url).endsWith("/api/judge-criteria") || !h.judge) {
         return new Response("not found", { status: 404 });
       }
       h.judgeCalls++;
-      return h.judge();
+      const body = JSON.parse(String(init?.body)) as {
+        criteria: Array<{ key: string }>;
+      };
+      const keys = body.criteria.map((c) => c.key);
+      h.asked.push(keys);
+      return h.judge(keys);
     })
   );
 });
@@ -249,11 +327,12 @@ describe("an ended playbook run is graded once", () => {
     expect(h.judgeCalls).toBe(0);
 
     const notified = await count("notifications");
-    expect(await gradeEndedRun({ sessionId: id })).toEqual({
+    expect(await gradeEndedRun({ sessionId: id })).toMatchObject({
       status: "graded",
       recorded: 1,
-      notJudged: 0,
+      notJudged: [],
     });
+    expect(await claimOf(id)).toMatchObject({ status: "graded", recorded: 1 });
     expect(await grades(id)).toEqual([
       { criterion_key: "pairs-only", verdict: "fail" },
     ]);
@@ -300,15 +379,247 @@ describe("an ended playbook run is graded once", () => {
   });
 });
 
+describe("which criteria are graded", () => {
+  it("never runs a capability check: it would run with the owner's rights", async () => {
+    const id = await run(
+      "completed",
+      POD,
+      {},
+      {
+        criteria: [
+          ...CRITERIA,
+          {
+            key: "published",
+            statement: "It is published",
+            check: { kind: "capability", capability: "site.publish" },
+          },
+        ],
+      }
+    );
+    await completeFocusSession({ sessionId: id, userId: USER });
+    await gradeEndedRun({ sessionId: id });
+    expect(h.capabilityRuns).toBe(0);
+    expect((await grades(id)).map((g) => g.criterion_key)).toEqual([
+      "pairs-only",
+    ]);
+  });
+
+  it("a run with only capability checks queues no job", async () => {
+    const id = await run(
+      "completed",
+      POD,
+      {},
+      {
+        criteria: [
+          {
+            key: "published",
+            statement: "It is published",
+            check: { kind: "capability", capability: "site.publish" },
+          },
+        ],
+      }
+    );
+    await completeFocusSession({ sessionId: id, userId: USER });
+    expect(await deliverCloses()).toEqual([]);
+  });
+
+  it.each(["fail", "unmeasured", "pass"])(
+    "a criterion already judged %s is not paid for again",
+    async (verdict) => {
+      const id = await run(
+        "completed",
+        POD,
+        {},
+        {
+          criteria: [judgeCriterion("old"), judgeCriterion("new")],
+        }
+      );
+      await priorGrade(id, "old", verdict);
+      await completeFocusSession({ sessionId: id, userId: USER });
+      expect(await gradeEndedRun({ sessionId: id })).toMatchObject({
+        status: "graded",
+        recorded: 1,
+      });
+      expect(h.asked).toEqual([["new"]]);
+    }
+  );
+
+  it("a run whose every judge criterion was graded queues no job", async () => {
+    const id = await run("completed");
+    await priorGrade(id, "pairs-only", "fail");
+    await completeFocusSession({ sessionId: id, userId: USER });
+    expect(await deliverCloses()).toEqual([]);
+    expect(await gradeEndedRun({ sessionId: id })).toEqual({
+      status: "skipped",
+    });
+    expect(h.judgeCalls).toBe(0);
+  });
+
+  it("more than 12 criteria: asked in calls of 12, all graded", async () => {
+    const keys = Array.from({ length: 24 }, (_, i) => `c-${i + 1}`);
+    const id = await run(
+      "completed",
+      POD,
+      {},
+      {
+        criteria: keys.map(judgeCriterion),
+      }
+    );
+    await completeFocusSession({ sessionId: id, userId: USER });
+    expect(await gradeEndedRun({ sessionId: id })).toMatchObject({
+      status: "graded",
+      recorded: 24,
+    });
+    expect(h.asked).toEqual([keys.slice(0, 12), keys.slice(12)]);
+    expect(await grades(id)).toHaveLength(24);
+  });
+});
+
+describe("a run in a goal, with a room", () => {
+  it("its goal hears the pass; the closed room and the person's slots stay as they were", async () => {
+    const projectId = randomUUID();
+    const trackId = randomUUID();
+    await q(
+      `insert into projects (id, user_id, name, status, created_at, updated_at) values ($1, $2, 'P', 'active', now(), now())`,
+      [projectId, USER]
+    );
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status, criteria, definition_snapshot, method_version, params, stage_history, metadata, created_at, updated_at)
+       values ($1, $2, $3, 'Publish weekly', 'active', $4::jsonb, '{}'::jsonb, '1', '{}'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+      [
+        trackId,
+        projectId,
+        USER,
+        JSON.stringify([judgeCriterion("new"), judgeCriterion("old")]),
+      ]
+    );
+    const id = await run(
+      "completed",
+      POD,
+      {},
+      {
+        criteria: [judgeCriterion("old"), judgeCriterion("new")],
+        trackId,
+        channelId: randomUUID(),
+      }
+    );
+    await priorGrade(id, "old", "fail");
+    h.verdicts = { new: "pass" };
+    await completeFocusSession({ sessionId: id, userId: USER });
+    h.roomPosts.length = 0;
+
+    await gradeEndedRun({ sessionId: id });
+
+    expect(h.asked).toEqual([["new"]]);
+    expect(h.roomPosts).toEqual([]);
+    const [row] = (
+      await q<{ status: string; expected_outputs: unknown[] }>(
+        `select status, expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows;
+    expect(row).toEqual({ status: "closed", expected_outputs: [] });
+    // The goal's own claim item, the existing door's: one, for its judge.
+    const told = (
+      await q<{ type: string; source_id: string }>(
+        `select type, source_id from notifications where source_id = $1`,
+        [trackId]
+      )
+    ).rows;
+    expect(told).toEqual([
+      { type: "track.criterion_claimed", source_id: trackId },
+    ]);
+  });
+
+  it("a second failed check posts its news in an open room, never in a closed one", async () => {
+    const open = await run("running", POD, {}, { channelId: randomUUID() });
+    const closed = await run("completed", POD, {}, { channelId: randomUUID() });
+    await completeFocusSession({ sessionId: closed, userId: USER });
+    for (const id of [open, closed]) await priorGrade(id, "pairs-only", "fail");
+    h.roomPosts.length = 0;
+
+    await evaluateSession({ sessionId: closed, userId: USER });
+    expect(await grades(closed)).toHaveLength(2);
+    expect(h.roomPosts).toEqual([]);
+
+    // Non-vacuity: the same second failure is said in a live room.
+    await evaluateSession({ sessionId: open, userId: USER });
+    expect(h.roomPosts).toHaveLength(1);
+  });
+});
+
+describe("a grading that could not be done says so on the session", () => {
+  it("an error after the claim: the reason is kept, and a retry spends nothing", async () => {
+    const id = await run("completed");
+    await completeFocusSession({ sessionId: id, userId: USER });
+    h.evaluate = async () => {
+      throw new Error("connection lost");
+    };
+    await gradeEndedRun({ sessionId: id }).catch(() => undefined);
+    expect(await claimOf(id)).toMatchObject({
+      status: "not_graded",
+      notJudged: ["pairs-only"],
+      reason: "The grading stopped on an error: connection lost",
+    });
+
+    h.evaluate = null;
+    expect(await gradeEndedRun({ sessionId: id })).toEqual({
+      status: "skipped",
+    });
+    expect(h.judgeCalls).toBe(0);
+  });
+
+  it("a process that died after the claim: the claim itself says it did not finish", async () => {
+    const id = await run("completed");
+    await completeFocusSession({ sessionId: id, userId: USER });
+    const reached = new Promise<void>((resolve) => {
+      h.evaluate = () => {
+        resolve();
+        return new Promise<never>(() => {});
+      };
+    });
+    void gradeEndedRun({ sessionId: id });
+    await reached;
+    expect(await claimOf(id)).toMatchObject({
+      status: "not_graded",
+      notJudged: ["pairs-only"],
+      reason: "The grading started and did not finish.",
+    });
+  });
+
+  it("the judge fails on one call of two: what was graded stands, the rest is named", async () => {
+    const keys = Array.from({ length: 13 }, (_, i) => `c-${i + 1}`);
+    const id = await run(
+      "completed",
+      POD,
+      {},
+      {
+        criteria: keys.map(judgeCriterion),
+      }
+    );
+    await completeFocusSession({ sessionId: id, userId: USER });
+    h.judge = (asked) => (asked.includes("c-13") ? QUOTA_429() : ANSWER(asked));
+    await gradeEndedRun({ sessionId: id });
+    expect(await claimOf(id)).toMatchObject({
+      status: "partly_graded",
+      recorded: 12,
+      notJudged: ["c-13"],
+      reason: expect.stringContaining("The AI judge could not run"),
+    });
+  });
+});
+
 describe("a judge that cannot run", () => {
   it("leaves the criterion not judged, never failed, and is not asked again", async () => {
     h.judge = QUOTA_429;
     const id = await run("completed");
     await closeEndedRunSessions();
-    expect(await gradeEndedRun({ sessionId: id })).toEqual({
-      status: "graded",
+    await gradeEndedRun({ sessionId: id });
+    expect(await claimOf(id)).toMatchObject({
+      status: "not_graded",
       recorded: 0,
-      notJudged: 1,
+      notJudged: ["pairs-only"],
+      reason: expect.stringContaining("out of AI credits"),
     });
     expect(await grades(id)).toEqual([]);
     expect(await statusOf(id)).toBe("closed");

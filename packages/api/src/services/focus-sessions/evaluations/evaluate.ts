@@ -134,6 +134,13 @@ export interface EvaluateSessionParams {
   asGateCheck?: boolean;
 }
 
+/**
+ * The most criteria one judge call takes: the IS refuses more (its
+ * `JudgeCriteriaRequestSchema`, `criteria.max(12)`), while a session stores up
+ * to 24 (`MAX_STORED_SESSION_CRITERIA`).
+ */
+export const JUDGE_CRITERIA_PER_CALL = 12;
+
 export interface CriterionRunOutcome {
   key: string;
   /** `recorded` wrote a row; `skipped` wrote nothing and says why. */
@@ -463,7 +470,20 @@ export async function evaluateSession(
         const m = scoped ? material(MATERIAL_MAX, c) : shared;
         groups.set(m, [...(groups.get(m) ?? []), c]);
       }
-      for (const [first, group] of groups) {
+      const calls = [...groups].flatMap(([m, all]) =>
+        Array.from(
+          { length: Math.ceil(all.length / JUDGE_CRITERIA_PER_CALL) },
+          (_, i) =>
+            [
+              m,
+              all.slice(
+                i * JUDGE_CRITERIA_PER_CALL,
+                (i + 1) * JUDGE_CRITERIA_PER_CALL
+              ),
+            ] as const
+        )
+      );
+      for (const [first, group] of calls) {
         try {
           const judge = (m: string) =>
             judgeSessionCriteria(svc.endpoint, svc.serviceApiKey, {
@@ -571,7 +591,12 @@ export async function evaluateSession(
       await escalateFailingCriteria({ sessionId, userId })
     );
     for (const r of results) if (escalated.has(r.key)) r.escalated = true;
-  } else if (exhausted.length > 0 && session.channelId) {
+  } else if (
+    exhausted.length > 0 &&
+    session.channelId &&
+    // The news says the criterion stays with the agent: false once it ended.
+    !isTerminalSessionStatus(session.status)
+  ) {
     await postExhaustedNews(session.channelId, session.userId, exhausted);
   }
 

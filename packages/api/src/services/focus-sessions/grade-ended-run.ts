@@ -19,11 +19,19 @@
  * `evaluate_session` before they close it. The scorecard counts only `closed`
  * runs.
  *
+ * WHICH CRITERIA: only those the AI judge reads, and only the ones nobody
+ * graded yet. NEVER a capability check: this grading has no agent, so the
+ * capability gate would read it as the owner's own run (its owner bypass) and
+ * execute a verb the run's agent may have been refused. A criterion with any
+ * earlier grade keeps it: it is not paid for twice.
+ *
  * ONCE PER RUN: `metadata.endedRunGrade` is claimed by a compare-and-set
  * BEFORE anything is spent, so a retried job, a redelivered event or a second
- * sweep never pays the judge twice. The price: a judge that could not run (no
- * credits, budget spent, no answer) is not asked again by itself. Its criteria
- * stay not judged, never failed, and `evaluate_session` can still grade them.
+ * sweep never pays the judge twice. The claim is born `not_graded` ("did not
+ * finish") and is replaced by the outcome, so a crash, an error or a judge
+ * that could not run reads on the row with its reason. Such a run is not
+ * graded again by itself: its criteria stay not judged, never failed, and
+ * `evaluate_session` can still grade them.
  *
  * Through the ONE evaluation door, with no `escalate`: it hands the person
  * nothing. The run is already closed, so no gate resumes and no step advances.
@@ -49,6 +57,7 @@ import {
   FOCUS_SESSION_SUBJECT_TYPE,
 } from "./close-event.js";
 import { evaluateSession } from "./evaluations/evaluate.js";
+import { listSessionEvaluations } from "./evaluations/record.js";
 import { sessionKindWhere, startedByAutomation } from "./session-kind.js";
 
 const logger = createLogger({ module: "grade-ended-run" });
@@ -56,10 +65,30 @@ const logger = createLogger({ module: "grade-ended-run" });
 /** The claim on `focus_sessions.metadata`: this run's one automatic grading. */
 export const ENDED_RUN_GRADE_METADATA_KEY = "endedRunGrade";
 
+/** What {@link ENDED_RUN_GRADE_METADATA_KEY} holds: how that grading went. */
+export interface EndedRunGrade {
+  /** When the run was claimed (ISO). */
+  at: string;
+  status: "graded" | "partly_graded" | "not_graded";
+  /** Criteria that got a verdict. */
+  recorded: number;
+  /** Criteria that could not be graded, and why. */
+  notJudged: string[];
+  reason?: string;
+}
+
+const UNFINISHED_REASON = "The grading started and did not finish.";
+const REASON_MAX = 500;
+
 const unclaimed = drizzleSql`NOT (coalesce(${focusSessions.metadata}, '{}'::jsonb) ? ${ENDED_RUN_GRADE_METADATA_KEY}::text)`;
 
-/** The session's owner when its run is to be graded now, else null (see WHICH RUNS). */
-async function gradableRun(sessionId: string): Promise<string | null> {
+/**
+ * The session's owner and the criteria to grade now, else null (see WHICH
+ * RUNS and WHICH CRITERIA).
+ */
+async function gradableRun(
+  sessionId: string
+): Promise<{ userId: string; criterionKeys: string[] } | null> {
   const [session] = await db
     .select({
       userId: focusSessions.userId,
@@ -76,12 +105,10 @@ async function gradableRun(sessionId: string): Promise<string | null> {
       )
     )
     .limit(1);
-  // Evidence is posted by whoever works the run and a human check is the
-  // person's: with neither a judge nor a capability to ask, nothing is due.
-  const checkable = readCriteria(session?.criteria).some(
-    (c) => c.check.kind === "judge" || c.check.kind === "capability"
+  const judged = readCriteria(session?.criteria).filter(
+    (c) => c.check.kind === "judge"
   );
-  if (!session || !checkable) return null;
+  if (!session || judged.length === 0) return null;
   const [run] = await db
     .select({ status: playbookRuns.status, holder: playbookRuns.holder })
     .from(playbookRuns)
@@ -96,29 +123,46 @@ async function gradableRun(sessionId: string): Promise<string | null> {
   if (run?.status !== "completed" || !run.holder?.claimedAt) return null;
   const ranByPod =
     run.holder.kind === "synap_ai" || run.holder.kind === "machine";
-  return ranByPod || startedByAutomation(session.metadata)
-    ? session.userId
+  if (!(ranByPod || startedByAutomation(session.metadata))) return null;
+  const graded = new Set(
+    (await listSessionEvaluations({ sessionId, userId: session.userId })).map(
+      (r) => r.criterionKey
+    )
+  );
+  const criterionKeys = judged
+    .map((c) => c.key)
+    .filter((key) => !graded.has(key));
+  return criterionKeys.length > 0
+    ? { userId: session.userId, criterionKeys }
     : null;
 }
 
-export type GradeEndedRunResult =
-  | { status: "skipped" }
-  | { status: "graded"; recorded: number; notJudged: number };
+/** Merge the claim or its outcome into the row's metadata. */
+function gradeMetadataSql(grade: EndedRunGrade) {
+  const patch = JSON.stringify({ [ENDED_RUN_GRADE_METADATA_KEY]: grade });
+  return drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || ${patch}::jsonb`;
+}
+
+export type GradeEndedRunResult = { status: "skipped" } | EndedRunGrade;
 
 /** The `ended-run-grade` job (apps/api fills the @synap/jobs slot with it). */
 export async function gradeEndedRun({
   sessionId,
 }: EndedRunGradeJobData): Promise<GradeEndedRunResult> {
-  const userId = await gradableRun(sessionId);
-  if (!userId) return { status: "skipped" };
-  const claim = JSON.stringify({
-    [ENDED_RUN_GRADE_METADATA_KEY]: { at: new Date().toISOString() },
+  const due = await gradableRun(sessionId);
+  if (!due) return { status: "skipped" };
+  const { userId, criterionKeys } = due;
+  const at = new Date().toISOString();
+  const notGraded = (reason: string): EndedRunGrade => ({
+    at,
+    status: "not_graded",
+    recorded: 0,
+    notJudged: criterionKeys,
+    reason: reason.slice(0, REASON_MAX),
   });
   const [claimed] = await db
     .update(focusSessions)
-    .set({
-      metadata: drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || ${claim}::jsonb`,
-    })
+    .set({ metadata: gradeMetadataSql(notGraded(UNFINISHED_REASON)) })
     .where(
       and(
         eq(focusSessions.id, sessionId),
@@ -129,21 +173,46 @@ export async function gradeEndedRun({
     .returning({ id: focusSessions.id });
   if (!claimed) return { status: "skipped" };
 
-  const out = await evaluateSession({ sessionId, userId });
-  if (out.status !== "evaluated") return { status: "skipped" };
-  const recorded = out.results.filter((r) => r.status === "recorded").length;
-  const unavailable = out.results.filter((r) => r.failureClass);
-  if (unavailable.length > 0) {
-    logger.warn(
-      { sessionId, reason: unavailable[0]!.reason, count: unavailable.length },
-      "ended run: the AI judge could not run; its criteria stay not judged"
+  let grade: EndedRunGrade;
+  try {
+    const out = await evaluateSession({
+      sessionId,
+      userId,
+      kinds: ["judge"],
+      criterionKeys,
+    });
+    const results = out.status === "evaluated" ? out.results : [];
+    const missed = results.filter((r) => r.status === "skipped");
+    const recorded = results.length - missed.length;
+    grade =
+      recorded === 0
+        ? notGraded(missed[0]?.reason ?? "Nothing was left to grade.")
+        : {
+            at,
+            status: missed.length > 0 ? "partly_graded" : "graded",
+            recorded,
+            notJudged: missed.map((r) => r.key),
+            ...(missed[0]?.reason
+              ? { reason: missed[0].reason.slice(0, REASON_MAX) }
+              : {}),
+          };
+  } catch (err) {
+    // Not re-thrown: the run is claimed, so a retry would only skip it.
+    grade = notGraded(
+      `The grading stopped on an error: ${err instanceof Error ? err.message : String(err)}`
     );
   }
-  return {
-    status: "graded",
-    recorded,
-    notJudged: unavailable.length,
-  };
+  if (grade.status !== "graded") {
+    logger.warn(
+      { sessionId, ...grade },
+      "ended run: criteria could not be graded; they stay not judged"
+    );
+  }
+  await db
+    .update(focusSessions)
+    .set({ metadata: gradeMetadataSql(grade) })
+    .where(eq(focusSessions.id, sessionId));
+  return grade;
 }
 
 export const endedRunGradeReactor: Reactor = {
