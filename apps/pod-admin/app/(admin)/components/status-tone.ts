@@ -6,7 +6,6 @@
  *     `@synap-core/types/property-render` (`getEnumTone`, the same rule
  *     app-bases chips paint from), the words from the vocabulary
  *     (`resolveStatusLabel`);
- *   • an agent's mark (`AGENT_MARK_STATUS`, `@synap-core/types/agents`);
  *   • the pod's health roll-up (`HEALTH_PILL`, `diagnose.global`);
  *   • a shared unit tone (`unitTonePill`, `@synap-core/types/units`
  *     `resolveUnitState`: a goal's mark, a process's health).
@@ -14,7 +13,6 @@
  * Never a second status table — only the mapping onto the pill.
  */
 
-import type { AgentMarkTone } from "@synap-core/types/agents";
 import {
   statusMark,
   type StatusMachine,
@@ -86,13 +84,6 @@ export function machinePill(
   const mark = statusMark(machine, status, facts);
   return mark ? statusMarkPill(mark) : null;
 }
-
-export const AGENT_MARK_STATUS: Record<AgentMarkTone, StatusKind> = {
-  success: "healthy",
-  warning: "stale",
-  danger: "down",
-  neutral: "unknown",
-};
 
 /** The status line's pill, and a degraded "Needs you" row's. */
 export const HEALTH_PILL: Record<HealthStatus, PillMark> = {

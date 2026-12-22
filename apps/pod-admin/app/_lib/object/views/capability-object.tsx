@@ -94,6 +94,7 @@ import {
 } from "../../../(admin)/tools/_lib/installed-model";
 import { capabilityStatus } from "../../../(admin)/tools/_lib/tool-status";
 import { toolsT } from "../../../(admin)/tools/_lib/copy";
+import { StatusPill } from "../../../(admin)/components/status-pill";
 import {
   actionLabelFor,
   capabilityFlows,
@@ -950,11 +951,12 @@ function VerbRow({
             }
           />
         ) : (
-          <span
-            className={`shrink-0 text-[12px] ${verb.enabled ? "text-foreground" : "text-foreground/65"}`}
-          >
-            {verb.enabled ? "On" : "Off"}
-          </span>
+          // On is the healthy state (a quiet dot); Off is the word.
+          <StatusPill
+            kind={verb.enabled ? "healthy" : "unknown"}
+            label={toolsT()(verb.enabled ? "status.on" : "status.off")}
+            quiet={verb.enabled}
+          />
         )}
       </div>
       {refusal && (
