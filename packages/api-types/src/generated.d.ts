@@ -42236,6 +42236,14 @@ export interface NeedsYouPaging {
 	offset: number;
 	/** Present ONLY while another page exists. */
 	nextOffset?: number;
+	/**
+	 * The fold's number in `count.folds` (what the badge says), when the page
+	 * holds fewer rows than it: the count is taken in SQL over EVERY owed ask,
+	 * the list is one scan page (`OWED_SCAN_LIMIT`) of them. `total` is what
+	 * can be paged; `unlisted` is the difference, not reachable by `offset`.
+	 */
+	counted?: number;
+	unlisted?: number;
 }
 /** The newest open agent question of one session's room. */
 export interface OpenSessionQuestion {
