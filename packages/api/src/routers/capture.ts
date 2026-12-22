@@ -24,6 +24,11 @@ import { requireUserId } from "../utils/user-scoped.js";
 import { aiRateLimitMiddleware } from "../middleware/ai-rate-limit.js";
 import { resolveVerifiedSessionId } from "./hub-protocol/_middleware/session.js";
 import {
+  IMPORT_ATTACHMENT_KEPT,
+  importAttachmentKeptSaid,
+  isImportRunSession,
+} from "../services/import/import-run-attachment.js";
+import {
   capturePlanKey,
   recordStructureIntake,
   structureSourceKind,
@@ -1551,6 +1556,10 @@ const captureBaseRouter = router({
       // THE one bulk derivation: the caller's flag, or a run already holding a
       // file source. Decides the IS vision spend lane below.
       let visionBulk = input.bulk === true;
+      // A file sent INTO an import run is kept as the run's source and never
+      // read here (`import-run-attachment.ts`, findings 55b7a7b1, 6e48cee9):
+      // the run whose verified session is an import run, else null.
+      let importRunSessionId: string | null = null;
       if (input.file) {
         const fileSha256 = fileSha256Of(
           Buffer.from(
@@ -1559,18 +1568,35 @@ const captureBaseRouter = router({
           )
         );
         const sourceSha256 = input.sourceSha256?.toLowerCase();
+        const runSessionId = await resolveVerifiedSessionId(
+          userId,
+          ctx.sessionId,
+          input.sessionId
+        );
+        if (
+          runSessionId &&
+          (await isImportRunSession(database, userId, runSessionId))
+        ) {
+          importRunSessionId = runSessionId;
+        }
         if (!input.reanalyze) {
           // Scoped: the SAME workspace this capture lands in, and a run whose
           // work still stands. A photo imported into another workspace, or into
-          // a run that was undone (or filed nothing), is analyzed afresh.
+          // a run that was undone (or filed nothing), is analyzed afresh. Into
+          // an import run, a file a live run KEPT (not read) is already
+          // imported too: a re-run of the same bytes creates nothing.
           const known = await findKnownSourceHashes({
             database,
             userId,
             hashes: sourceSha256 ? [fileSha256, sourceSha256] : [fileSha256],
             workspaceId: workspaceId ?? null,
+            ...(importRunSessionId ? { preferInEffect: true } : {}),
           });
           const analyzed = known.find(
-            (k) => k.status === "analyzed" && k.inEffect
+            (k) =>
+              k.inEffect &&
+              (k.status === "analyzed" ||
+                (importRunSessionId !== null && k.status === "kept_unanalyzed"))
           );
           if (analyzed) {
             // Same shape as a plan with nothing in it, plus where it lives.
@@ -1597,11 +1623,6 @@ const captureBaseRouter = router({
             return alreadyImportedAnswer;
           }
         }
-        const runSessionId = await resolveVerifiedSessionId(
-          userId,
-          ctx.sessionId,
-          input.sessionId
-        );
         if (runSessionId) {
           const run = await countRunFileSources({
             database,
@@ -2191,6 +2212,34 @@ const captureBaseRouter = router({
         ...(visionModelId ? { visionModelId } : {}),
         timeoutMs: STRUCTURE_TIMEOUT_MS,
       };
+      // A file sent into an IMPORT run: kept as the run's source, never read
+      // and applied outside the run's one review (findings 55b7a7b1,
+      // 6e48cee9). Whether it was kept is said from the intake's own report.
+      if (importRunSessionId && input.file) {
+        const said = importAttachmentKeptSaid(input.file.filename);
+        const keptUnread = await finishIntake({
+          ...(await degradedWithIdentity(IMPORT_ATTACHMENT_KEPT, {
+            cause: "unknown",
+            attempts: 0,
+            failureClass: "unknown",
+          })),
+          extraction: {
+            kind: input.file.mimeType.startsWith("image/") ? "image" : "file",
+            extractor: "pod",
+            degraded: true,
+            degradedReason: IMPORT_ATTACHMENT_KEPT,
+            warnings: [said],
+          },
+        });
+        const kept = unreadImageKeptSentence(keptUnread.intake);
+        return {
+          ...keptUnread,
+          extraction: {
+            ...keptUnread.extraction,
+            warnings: [kept ? `${said} ${kept}` : said],
+          },
+        };
+      }
       // A photo in a format the image model does not read (AVIF, HEIC) and
       // nothing else to structure: the reading step is skipped and the reason
       // said. The run tries to keep the file as its source (a file not read
