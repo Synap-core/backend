@@ -15,10 +15,6 @@
  *    EQUALS one of those registered URIs.
  *  - An untrusted or unknown client gets nothing back: no message, no
  *    redirect. The person can still decide.
- *  - `state` is the app's one-time value (OAuth's `state`): echoed back as is
- *    in the message and the redirect, so the app's return page can relay the
- *    result to the waiting tab and a link a stranger made cannot pass for it.
- *    It decides nothing here; a malformed one is dropped.
  */
 
 export const SHEET_MESSAGE_TYPE = "synap:proposal-decided" as const;
@@ -28,8 +24,6 @@ export interface SheetMessage {
   type: typeof SHEET_MESSAGE_TYPE;
   id: string;
   status: string;
-  /** The app's `state`, when its link carried one. */
-  state?: string;
 }
 
 export interface SheetParams {
@@ -38,11 +32,7 @@ export interface SheetParams {
   returnTo: string | null;
   /** The revision the app last showed its user; a whole number, else null. */
   expectedRevision: number | null;
-  /** The app's one-time value, echoed back; 16-128 of [A-Za-z0-9_-], else null. */
-  state: string | null;
 }
-
-const STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 /** What `proposals.sheetTarget` answered; `undefined` while it is read. */
 export type SheetTargetRead =
@@ -64,13 +54,11 @@ function one(v: string | string[] | undefined): string | null {
 export function readSheetParams(sp: SearchParams): SheetParams | null {
   if (one(sp.sheet) !== "1") return null;
   const rev = one(sp.expectedRevision);
-  const state = one(sp.state);
   return {
     clientId: one(sp.client_id),
     returnTo: one(sp.return_to),
     expectedRevision:
       rev !== null && /^\d{1,9}$/.test(rev) ? Number(rev) : null,
-    state: state !== null && STATE_RE.test(state) ? state : null,
   };
 }
 
@@ -116,16 +104,10 @@ export function acceptedReturnTo(
 }
 
 /** The registered URI the person comes back to, with the outcome appended. */
-export function returnUrl(
-  uri: string,
-  id: string,
-  status: string,
-  state: string | null = null
-): string {
+export function returnUrl(uri: string, id: string, status: string): string {
   const u = new URL(uri);
   u.searchParams.set("synap_proposal", id);
   u.searchParams.set("status", status);
-  if (state) u.searchParams.set("state", state);
   return u.toString();
 }
 
@@ -133,7 +115,7 @@ export function returnUrl(
 export interface SheetHandoff {
   /** The message and the exact origins it may go to (one post per origin). */
   post: { message: SheetMessage; origins: string[] } | null;
-  /** Where a window with no opener goes back to: a blocked popup, or one a sign-in cut off its opener (the pages on the way send Cross-Origin-Opener-Policy). */
+  /** Where a window with no opener (a blocked popup) goes back to. */
   redirect: string | null;
 }
 
@@ -144,9 +126,7 @@ export function handoffFor(input: {
   status: string;
   target: SheetTargetRead;
   returnTo: string | null;
-  state?: string | null;
 }): SheetHandoff {
-  const state = input.state ?? null;
   const { target } = input;
   if (!target || !target.trusted) return NO_HANDOFF;
   if (!(REPORTED_STATUSES as readonly string[]).includes(input.status))
@@ -161,12 +141,11 @@ export function handoffFor(input: {
               type: SHEET_MESSAGE_TYPE,
               id: input.id,
               status: input.status,
-              ...(state ? { state } : {}),
             },
             origins,
           }
         : null,
-    redirect: back ? returnUrl(back, input.id, input.status, state) : null,
+    redirect: back ? returnUrl(back, input.id, input.status) : null,
   };
 }
 
@@ -189,7 +168,6 @@ export function sheetState(input: {
   hasClient: boolean;
   target: SheetTargetRead;
   returnTo: string | null;
-  state?: string | null;
 }): SheetState {
   const terminal = (REPORTED_STATUSES as readonly string[]).includes(
     input.status
@@ -210,7 +188,7 @@ export interface SheetWindow {
 /**
  * Do the hand-off. With an opener: one post per registered origin (a post to
  * an origin that is not the opener's is dropped by the browser), then close.
- * Without one (a popup the phone blocked, or one a sign-in on the way cut off its opener): the redirect, when `return_to` was
+ * Without one (a popup the phone blocked): the redirect, when `return_to` was
  * a registered URI. Neither: nothing leaves, the person closes the window.
  * Returns what it did.
  */

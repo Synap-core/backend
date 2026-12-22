@@ -40,7 +40,6 @@ export function SheetOutcome({
     hasClient: !!clientId,
     target: read,
     returnTo: sheet.returnTo,
-    state: sheet.state,
   });
   const handedOff = useRef(false);
   useEffect(() => {
