@@ -2,9 +2,11 @@
  * `connectors.sources` through the real procedure on real Postgres (PGlite):
  * one row per store, mine vs everyone (a non-admin is refused `everyone`),
  * `email.thread` read as `mail`, a failing store named in `unavailable`, and
- * a webhook source in a space the caller cannot see staying out of their list.
+ * a webhook source in a space the caller cannot see staying out of their list,
+ * and the GitHub account (`code_host`, mocked at `readCodeHostConnections`).
  *
- * Stubbed: the pod-admin probe (a set of ids), the sync door (returns runs).
+ * Stubbed: the pod-admin probe (a set of ids), the sync door (returns runs),
+ * the CP code-host read and the enrollment record.
  * NOT COVERED: the Hub REST twin (same service), pod-admin rendering.
  */
 import {
@@ -27,6 +29,7 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     admins: new Set<string>(),
+    enrollment: null as null | { podId: string },
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -44,8 +47,17 @@ const h = vi.hoisted(() => {
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, db: await h.init(), getDb: async () => h.init() };
+  return {
+    ...actual,
+    db: await h.init(),
+    getDb: async () => h.init(),
+    readPodEnrollment: () => h.enrollment,
+  };
 });
+vi.mock("../services/github/code-host.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readCodeHostConnections: vi.fn(),
+}));
 vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => h.admins.has(userId),
@@ -73,6 +85,11 @@ import {
 import { connectorsRouter } from "./connectors-trpc.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.js";
+import {
+  CodeHostError,
+  readCodeHostConnections,
+} from "../services/github/code-host.js";
+import { GithubPassError } from "../services/github/github-pass.js";
 import type { Context } from "../types/context.js";
 
 const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
@@ -91,11 +108,13 @@ const SUB_OWN_HIDDEN_SPACE = randomUUID();
 const TOOL = randomUUID();
 const CFG = randomUUID();
 const TOKEN = "SECRET-TOKEN-VALUE";
+const GH_MEMBER = "code_host:inst-acme";
 
 const caller = (userId: string) =>
   connectorsRouter.createCaller({
     authenticated: true,
     userId,
+    session: { id: "s" },
   } as unknown as Context);
 
 beforeAll(async () => {
@@ -161,8 +180,34 @@ beforeAll(async () => {
   );
 }, 120_000);
 
+/** One verified installation per person, as the CP answers it. */
+const LOGINS: Record<string, string> = { [MEMBER]: "acme", [ADMIN]: "boss" };
+
 beforeEach(() => {
   h.admins.clear();
+  h.enrollment = null;
+  vi.mocked(readCodeHostConnections).mockReset();
+  vi.mocked(readCodeHostConnections).mockImplementation((async (p: {
+    podUserId: string;
+  }) => {
+    const login = LOGINS[p.podUserId];
+    return {
+      connected: !!login,
+      connections: login
+        ? [
+            {
+              provider: "github",
+              host: "github.com",
+              installationId: `inst-${login}`,
+              account: { login, type: "Organization" },
+              verifiedAs: "org_admin",
+              connectedAs: login,
+              verifiedAt: "2026-12-20T10:00:00.000Z",
+            },
+          ]
+        : [],
+    };
+  }) as never);
   vi.mocked(getConnectionSyncStatus).mockReset();
   vi.mocked(getConnectionSyncStatus).mockImplementation((async () => [
     {
@@ -232,6 +277,7 @@ describe("listSources — the service refuses `everyone` itself", () => {
     await expect(
       listSources({
         userId: MEMBER,
+        signedInPerson: true,
         access: {} as never,
         whose: "everyone",
       })
@@ -249,7 +295,7 @@ describe("connectors.sources — mine", () => {
   it("lists only the caller's own rows, and none in a space they cannot see", async () => {
     const res = await caller(MEMBER).sources({});
     const ids = res.sources.map((r) => r.id).sort();
-    expect(ids).toEqual([S1, SUB_OWN, TOOL].sort());
+    expect(ids).toEqual([S1, SUB_OWN, TOOL, GH_MEMBER].sort());
     // Another person's hook, and one's own hook in a space no longer visible.
     expect(ids).not.toContain(SUB_OTHER);
     expect(ids).not.toContain(SUB_OWN_HIDDEN_SPACE);
@@ -342,7 +388,9 @@ describe("connectors.sources — intakes and failures", () => {
     try {
       const res = await caller(MEMBER).sources({});
       expect(res.unavailable).toEqual(["webhook_subscription"]);
-      expect(res.sources.map((r) => r.id).sort()).toEqual([S1, TOOL].sort());
+      expect(res.sources.map((r) => r.id).sort()).toEqual(
+        [S1, TOOL, GH_MEMBER].sort()
+      );
     } finally {
       await h.client!.exec(
         `alter table webhook_subscriptions_gone rename to webhook_subscriptions`
@@ -354,7 +402,104 @@ describe("connectors.sources — intakes and failures", () => {
     vi.mocked(getConnectionSyncStatus).mockRejectedValue(new Error("down"));
     const res = await caller(MEMBER).sources({});
     expect(res.unavailable).toEqual(["connection"]);
-    expect(res.sources.map((r) => r.id).sort()).toEqual([SUB_OWN, TOOL].sort());
+    expect(res.sources.map((r) => r.id).sort()).toEqual(
+      [SUB_OWN, TOOL, GH_MEMBER].sort()
+    );
+  });
+});
+
+describe("connectors.sources — the GitHub account (code_host)", () => {
+  const github = async (userId: string) =>
+    (await caller(userId).sources({})).sources.filter(
+      (r) => r.store === "code_host"
+    );
+
+  it("shows a verified installation as a github row bringing code activity", async () => {
+    expect(await github(MEMBER)).toEqual([
+      {
+        id: GH_MEMBER,
+        store: "code_host",
+        provider: "github",
+        name: "GitHub · acme",
+        binding: "acme",
+        workspaceId: null,
+        ownerUserId: MEMBER,
+        intakes: [
+          {
+            type: "code-activity",
+            mode: "push",
+            state: "live",
+            lastArrivalAt: null,
+          },
+        ],
+        state: "live",
+        href: null,
+      },
+    ]);
+  });
+
+  it("is the caller's own only, `everyone` included", async () => {
+    h.admins.add(ADMIN);
+    const res = await caller(ADMIN).sources({ whose: "everyone" });
+    expect(
+      res.sources.filter((r) => r.store === "code_host").map((r) => r.binding)
+    ).toEqual(["boss"]);
+    expect(
+      vi.mocked(readCodeHostConnections).mock.calls.map((c) => c[0].podUserId)
+    ).toEqual([ADMIN]);
+  });
+
+  it("is never read for a key: the code-host doors are the person's", async () => {
+    const res = await connectorsRouter
+      .createCaller({
+        authenticated: true,
+        userId: MEMBER,
+        keyType: "user",
+        session: { id: "s" },
+      } as unknown as Context)
+      .sources({});
+    expect(res.sources.filter((r) => r.store === "code_host")).toEqual([]);
+    expect(res.unavailable).toEqual([]);
+    expect(readCodeHostConnections).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a refusal", new CodeHostError(403, "CODE_HOST_REFUSED", "no")],
+    ["no answer", new CodeHostError(502, "CODE_HOST_FAILED", "down")],
+  ])(
+    "a failed Control Plane read (%s) names code_host unavailable and keeps the rest",
+    async (_name, error) => {
+      vi.mocked(readCodeHostConnections).mockRejectedValue(error);
+      const res = await caller(MEMBER).sources({});
+      expect(res.unavailable).toEqual(["code_host"]);
+      expect(res.sources.map((r) => r.id).sort()).toEqual(
+        [S1, SUB_OWN, TOOL].sort()
+      );
+    }
+  );
+
+  it.each([
+    [503, "GITHUB_NO_CONTROL_PLANE"],
+    [412, "GITHUB_POD_NOT_ENROLLED"],
+  ] as const)(
+    "a pod with no code host (%s %s) adds nothing and is not unavailable",
+    async (status, code) => {
+      vi.mocked(readCodeHostConnections).mockRejectedValue(
+        new GithubPassError(status, code, "not configured")
+      );
+      const res = await caller(MEMBER).sources({});
+      expect(res.unavailable).toEqual([]);
+      expect(res.sources.filter((r) => r.store === "code_host")).toEqual([]);
+    }
+  );
+
+  it("an ENROLLED pod that cannot sign is a failed read, not an unconfigured one", async () => {
+    h.enrollment = { podId: "pod-1" };
+    vi.mocked(readCodeHostConnections).mockRejectedValue(
+      new GithubPassError(412, "GITHUB_POD_NOT_ENROLLED", "key")
+    );
+    const res = await caller(MEMBER).sources({});
+    expect(res.unavailable).toEqual(["code_host"]);
   });
 });
 

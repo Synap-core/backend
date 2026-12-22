@@ -627,6 +627,7 @@ export async function applyOrchestration(p: {
           userId: p.ownerId,
           agentUserId: p.senderAgentId,
           sessionPost: resolved.meta,
+          settleSessionPost: resolved.settle,
           idempotencyKey,
         });
       } else {

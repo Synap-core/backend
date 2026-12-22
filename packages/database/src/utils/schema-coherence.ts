@@ -1208,6 +1208,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "direction",
     addedBy: "0362_webhook_subscriptions_direction.sql",
   },
+  // An inbound source's vault reference (0562). The inbound door selects
+  // every column, so a missing one 401s every source's delivery.
+  {
+    table: "webhook_subscriptions",
+    column: "secret_ref",
+    addedBy: "0562_webhook_subscriptions_secret_ref.sql",
+  },
   // Site collections (0336). Every publish lookup filters on `site_share_id`
   // and the site doors read `site_config`, so without them every publish and
   // every site door 500s. The three member columns are read from C1b on.
@@ -1534,7 +1541,7 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
   {
     table: "grants",
     column: "preset_id",
-    addedBy: "0561_grants_preset_id.sql",
+    addedBy: "0562_grants_preset_id.sql",
   },
   // Where a key made from a role is used (0363); every role read selects it.
   {

@@ -260,11 +260,21 @@ describe("the fixture (non-vacuity)", () => {
       normalizeGrantPermissions([...AI_PRESET_WIDENINGS.at(-1)!]).length
     );
     expect(OLD).not.toContain("entity.*.delete");
-    expect(LAST).not.toContain("share.create");
+    // The 19 Dec preset (the version just before the current one): it holds
+    // the marketplace and the connect, share and member acts, not the
+    // personality asks the 22 Dec widening added (decision 689e87e9).
+    const DEC19 = VERSIONS[VERSIONS.length - 2]!;
+    expect(DEC19).not.toContain("share.create");
+    expect(DEC19).not.toContain("market.install");
+    expect(LAST).toContain("share.create");
+    expect(LAST).toContain("market.install");
+    expect(LAST).not.toContain("personality.create");
+    expect(LAST).not.toContain("personality.update");
     expect(NEW).toContain("share.create");
     expect(NEW).toContain("workspace_member.add");
+    expect(NEW).toContain("personality.create");
+    expect(NEW).toContain("personality.update");
     expect(LAST).toContain("entity.*.delete");
-    expect(LAST).not.toContain("market.install");
     expect(NEW).toContain("entity.*.delete");
     expect(NEW).toContain("workspace.create");
     expect(NEW).toContain("market.install");
@@ -276,6 +286,8 @@ describe("what still carries the untouched previous preset moves to the new one"
     expect(asSet(await capabilitiesOf(AGENT_DEFAULT))).toEqual(asSet(NEW));
     expect(asSet(await capabilitiesOf(COMPUTER))).toEqual(asSet(NEW));
     expect(asSet(await capabilitiesOf(AGENT_LAST))).toEqual(asSet(NEW));
+    // A stored 19 Dec copy gains the personality asks (22 Dec widening).
+    expect(await capabilitiesOf(AGENT_LAST)).toContain("personality.create");
     const { rows } = await q<{ agent_metadata: { keep: string } }>(
       `select agent_metadata from users where id = $1`,
       [AGENT_DEFAULT]
@@ -319,10 +331,15 @@ describe("a person's or an app's key never moves (the new acts would run, not as
       const rows = await liveGrants(key);
       expect(rows).toHaveLength(1);
       expect(asSet(rows[0]!.permissions), key).toEqual(asSet(had));
-      expect(rows[0]!.permissions, key).not.toContain("share.create");
-      expect(rows[0]!.permissions, key).not.toContain("workspace_member.add");
-      expect(rows[0]!.permissions, key).not.toContain("app.connect");
+      // Nothing a later widening added reaches a person's key.
+      const later = NEW.filter((p) => !had.includes(p));
+      expect(later.length, key).toBeGreaterThan(0);
+      for (const act of later)
+        expect(rows[0]!.permissions, `${key} ${act}`).not.toContain(act);
     }
+    expect(NEW.filter((p) => !LAST.includes(p))).toEqual(
+      expect.arrayContaining(["personality.create", "personality.update"])
+    );
   });
 
   it("an app's key on an earlier preset keeps exactly what it had", async () => {

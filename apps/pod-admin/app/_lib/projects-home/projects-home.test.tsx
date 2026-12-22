@@ -288,13 +288,22 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain(`href="/projects/${uuid(2)}"`);
   });
 
-  it("the pill is the doorway to the bar: no attach or microphone of its own, send is the one filled control", async () => {
+  it("the pill is the doorway to the bar: no attach of its own, a microphone when the pod can write speech down, send is the one filled control", async () => {
     pod.voiceShown = true;
     const html = await drawHome();
     expect(html).not.toContain(barEn["attach.add"]);
-    expect(html).not.toContain(barEn["voice.start"]);
+    expect(html).toContain(barEn["voice.start"]);
+    expect(html).toContain('data-voice-control="start"');
+    // HeroUI's filled button is the one whose colour fills it: the microphone
+    // is a light button, so send stays the page's one filled control.
+    expect(html.match(/<button[^>]*\bbg-primary\b/g)).toHaveLength(1);
+  });
+
+  it("the pill draws no microphone while the pod cannot write speech down", async () => {
+    pod.voiceShown = false;
+    const html = await drawHome();
+    expect(html).not.toContain(barEn["attach.add"]);
     expect(html).not.toContain("data-voice-control");
-    // HeroUI's filled button is the one whose colour fills it.
     expect(html.match(/<button[^>]*\bbg-primary\b/g)).toHaveLength(1);
   });
 

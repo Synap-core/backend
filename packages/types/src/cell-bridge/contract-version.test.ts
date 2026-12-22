@@ -195,6 +195,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 54: recorded from CI's first run (the Mac runs no tests): replace with the
   // hash the shape test prints.
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
+  // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
+  55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
 };
 
 describe("the frame contract's version", () => {
@@ -506,5 +508,20 @@ describe("the frame contract at 51", () => {
     expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
     expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
     expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.search"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 55", () => {
+  it("is at least 55 from the view narrow on (views.execute takes search and statuses, lifecycle.board takes search)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
+    expect(CELL_BRIDGE_READ_OPS["views.execute"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+      "search",
+      "statuses",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["lifecycle.board"]).toContain("search");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("statuses")).toBe(true);
   });
 });

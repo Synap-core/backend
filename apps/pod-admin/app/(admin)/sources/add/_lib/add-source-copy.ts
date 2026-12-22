@@ -109,6 +109,19 @@ export const en = {
   "done.title": "{service} is connected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
+
+  // The landing of a followed feed or API: its first sync.
+  "synced.title": "Source added",
+  "synced.checking": "Reading it for the first time…",
+  "synced.ran":
+    "Read for the first time at {time}. What’s new comes in from now on.",
+  "synced.failed": "The first read failed.",
+  "synced.late":
+    "The first read hasn’t started. It will run at the next scheduled check.",
+  "synced.paused": "This source is paused: nothing is read.",
+  "synced.notFollowed": "This source isn’t followed: nothing is read.",
+  "synced.readFailed": "Whether it was read couldn’t be checked.",
+  "synced.open": "Open the source",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -208,6 +221,18 @@ export const fr: Catalog<typeof en> = {
   "done.title": "{service} est connecté",
   "done.line": "Ce qui entre désormais :",
   "done.button": "Terminé",
+
+  "synced.title": "Source ajoutée",
+  "synced.checking": "Première lecture en cours…",
+  "synced.ran":
+    "Lue une première fois à {time}. Ce qui est nouveau entre désormais.",
+  "synced.failed": "La première lecture a échoué.",
+  "synced.late":
+    "La première lecture n’a pas démarré. Elle aura lieu à la prochaine vérification planifiée.",
+  "synced.paused": "Cette source est en pause : rien n’est lu.",
+  "synced.notFollowed": "Cette source n’est pas suivie : rien n’est lu.",
+  "synced.readFailed": "On n’a pas pu vérifier si elle a été lue.",
+  "synced.open": "Ouvrir la source",
 };
 
 export const ADD_SOURCE_CATALOGS = { en, fr };

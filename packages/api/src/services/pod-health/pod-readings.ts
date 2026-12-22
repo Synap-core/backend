@@ -13,8 +13,14 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { db, drizzleSql, readBackupStatus } from "@synap/database";
+import {
+  db,
+  drizzleSql,
+  isServerVaultAvailable,
+  readBackupStatus,
+} from "@synap/database";
 import { checkSearchReadiness, readSearchIndexRejected } from "@synap/search";
+import { countLegacyInboundSecrets } from "../webhooks/move-legacy-inbound-secrets.js";
 import { readConsoleHealth } from "./console-reading.js";
 import type { PodOwnReadings, TimescaleJobReading } from "./evaluate.js";
 import { num, timescaleJobsFromRows } from "./timescale-rows.js";
@@ -254,6 +260,17 @@ export const readScheduledQueues = cachedRead(
   }
 );
 
+/** Counted only without a vault key: with one, the boot move takes them. */
+async function webhookSecrets(): Promise<PodOwnReadings["webhookSecrets"]> {
+  if (isServerVaultAvailable()) return { vaultKey: true, plain: 0 };
+  try {
+    return { vaultKey: false, plain: await countLegacyInboundSecrets() };
+  } catch (err) {
+    logger.warn({ err }, "Could not count the plain webhook secrets");
+    return null;
+  }
+}
+
 function eventLoopP99Ms(): number | null {
   try {
     const v = eventLoopP99Reader?.() ?? null;
@@ -264,7 +281,7 @@ function eventLoopP99Ms(): number | null {
 }
 
 export async function readPodOwnReadings(): Promise<PodOwnReadings> {
-  const [pg, size, bk, sr, cons, jobs, ext, queues] = await Promise.all([
+  const [pg, size, bk, sr, cons, jobs, ext, queues, vault] = await Promise.all([
     postgresConnections(),
     databaseSizeBytes(),
     backup(),
@@ -273,6 +290,7 @@ export async function readPodOwnReadings(): Promise<PodOwnReadings> {
     readTimescaleJobs(),
     readTimescaleExtension(),
     readScheduledQueues(),
+    webhookSecrets(),
   ]);
   return {
     postgresConnections: pg,
@@ -284,5 +302,6 @@ export async function readPodOwnReadings(): Promise<PodOwnReadings> {
     timescaleJobs: jobs,
     timescaleExtension: ext,
     scheduledQueues: queues,
+    webhookSecrets: vault,
   };
 }

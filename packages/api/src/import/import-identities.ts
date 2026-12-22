@@ -33,7 +33,12 @@
  *      connector records) have no file of their own and fold by name as
  *      before. A pod candidate an earlier keyed import read from a DIFFERENT
  *      file (its `sourcePath`, import-stable-identity) is not a name match
- *      either; a pod entity with no `sourcePath` is unchanged.
+ *      either; a pod entity with no `sourcePath` is unchanged. Unless it is
+ *      that file, MOVED (the vault copied or moved, so read under another
+ *      source): one record of that name and one file of this run hold the
+ *      same non-empty `contentHash`, the note has a body, and the record's
+ *      old path is not in this run. The row links to it, and the record
+ *      takes the new path (`movedFilePatch`).
  *   5. a row read from its own file and an EARLIER row of this import with no
  *      file (a record drawn out of another note under the same name, e.g. a
  *      `[[X]]` mention before file X): the earlier row folds into the file's,
@@ -70,6 +75,7 @@ import { isUuid } from "@synap-core/types/property-render";
 import {
   BODY_PENDING,
   IMPORT_PROVENANCE_PROPERTIES,
+  movedFilePatch,
   type ImportedEntityNow,
   type ReimportChangedRow,
 } from "./import-stable-identity.js";
@@ -91,7 +97,7 @@ export interface ImportIdentityDecision {
   matchedBy?: "signal" | "name";
   /** Created as a distinct subject despite a same-name entity. */
   separate?: true;
-  /** Why it was kept separate (the conflicting signal types). */
+  /** Why it was kept separate, or where a linked file moved from. */
   reason?: string;
 }
 
@@ -285,6 +291,12 @@ export function planImportIdentities(args: {
    * row, a connector record) folds by name exactly as before.
    */
   sourceByRef?: ReadonlyMap<string, string>;
+  /**
+   * The run's files, ALL of them: path → `importContentHash` of the text.
+   * Sent by a run that names its source root; without it no file is paired
+   * as moved (rule 4).
+   */
+  fileHashByPath?: ReadonlyMap<string, string>;
 }): ImportIdentityPlan {
   const operations: Array<CompositeProposalOperation | null> = [
     ...args.operations,
@@ -309,6 +321,31 @@ export function planImportIdentities(args: {
       };
   const earlier = new Map<string, Earlier[]>();
   const pairedFile = filePairsByName(args);
+  const filesPerHash = new Map<string, number>();
+  for (const hash of args.fileHashByPath?.values() ?? [])
+    filesPerHash.set(hash, (filesPerHash.get(hash) ?? 0) + 1);
+  /** Rule 4: the one pod record this row's file was before it moved. */
+  const movedFrom = (
+    op: Extract<CompositeProposalOperation, { op: "create_entity" }>,
+    k: string,
+    source: string | undefined
+  ): { pod: PodIdentityCandidate; path: string } | undefined => {
+    if (source === undefined) return;
+    const hash = args.fileHashByPath?.get(source);
+    if (!hash || filesPerHash.get(hash) !== 1) return;
+    // The hash of an empty note is a hash too: only a body pairs.
+    const body = op.content ?? op.properties?.content;
+    if (typeof body !== "string" || !body.trim()) return;
+    const twins = (args.podCandidates.get(k) ?? []).filter(
+      (c) => c.properties.contentHash === hash
+    );
+    if (twins.length !== 1) return;
+    const path = podSourcePath(twins[0]!.properties);
+    // Its file still here: this one is a copy, not a move.
+    if (path === undefined || path === source) return;
+    if (args.fileHashByPath!.has(path)) return;
+    return { pod: twins[0]!, path };
+  };
   const remember = (k: string, e: Earlier) => {
     const list = earlier.get(k) ?? [];
     list.push(e);
@@ -322,6 +359,7 @@ export function planImportIdentities(args: {
     const signals = identitySignalsOf(op.properties, op.profileSlug);
     const source = args.sourceByRef?.get(op.ref)?.normalize("NFC");
     const decision: ImportIdentityDecision = { ref: op.ref, title: op.title };
+    const moved = movedFrom(op, k, source);
     const record = (matchedBy: "signal" | "name", target: string) => {
       decision.target = target;
       decision.matchedBy = matchedBy;
@@ -337,16 +375,33 @@ export function planImportIdentities(args: {
     ) => {
       operations[index] = { ...op, existingEntityId: pod.id };
       record(matchedBy, pod.id);
-      const patch = {
+      let title: string | undefined;
+      let patch: Record<string, unknown> = {
         ...missingProperties(op.properties, pod.properties),
         ...baselineForLinked(op.properties, pod.properties),
       };
-      if (Object.keys(patch).length > 0) {
+      if (moved && moved.pod.id === pod.id) {
+        decision.reason = `moved from ${moved.path}`;
+        // Same text: the body is left out of the comparison.
+        const { content: _body, ...properties } = op.properties ?? {};
+        const next = movedFilePatch(
+          { ...op, content: undefined, properties },
+          { hasBodyDocument: false },
+          pod,
+          source!
+        ).patch;
+        title = next.title;
+        patch = { ...patch, ...next.properties };
+      }
+      if (title !== undefined || Object.keys(patch).length > 0) {
         fills.push({
           op: "update_entity",
           ref: `${op.ref}-fill`,
           entityId: pod.id,
-          patch: { properties: patch },
+          patch: {
+            ...(title !== undefined ? { title } : {}),
+            properties: patch,
+          },
         });
       }
       remember(k, { pod, signals, source });
@@ -437,7 +492,10 @@ export function planImportIdentities(args: {
         pairedFile.get(e.pod.id) !== op.ref;
       const otherSource =
         pairedElsewhere ||
-        (source !== undefined && theirs !== undefined && theirs !== source);
+        (source !== undefined &&
+          theirs !== undefined &&
+          theirs !== source &&
+          !("pod" in e && e.pod.id === moved?.pod.id));
       return {
         e,
         verdict:
@@ -449,6 +507,13 @@ export function planImportIdentities(args: {
 
     const pick =
       candidates.find((c) => c.verdict === "same") ??
+      // The record this file was beats any other of its name.
+      candidates.find(
+        (c) =>
+          c.verdict === "compatible" &&
+          "pod" in c.e &&
+          c.e.pod.id === moved?.pod.id
+      ) ??
       candidates.find((c) => c.verdict === "compatible");
     if (pick) {
       const matchedBy = pick.verdict === "same" ? "signal" : "name";

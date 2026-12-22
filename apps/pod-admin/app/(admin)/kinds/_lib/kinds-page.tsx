@@ -203,117 +203,131 @@ export function KindsPage() {
     },
   });
 
+  // Needs tidying sits BESIDE the kinds, never over them (founder, 22 Dec
+  // 2026: it took too much room above the list). The side panel is OMITTED
+  // when nothing needs tidying; loading and a failed read keep it, so a
+  // failure is never shown as "nothing to tidy".
+  const tidyShown = diagnose.isLoading || diagnose.isError || items.length > 0;
+
   return (
-    <PageShell>
+    <PageShell width={tidyShown ? "wide" : undefined}>
       <PageHeader title={KINDS_TITLE} description={KINDS_DESCRIPTION} />
 
-      <div className="flex flex-col gap-4">
-        <TidySection
-          loading={diagnose.isLoading}
-          failed={diagnose.isError}
-          onRetry={() => void diagnose.refetch()}
-          items={items}
-          outcomes={outcomes}
-          onRetire={setConfirming}
-        />
-
-        <section aria-label="Every kind" className="flex flex-col gap-3">
-          <FilterRow
-            className="mb-0"
-            // The map draws every kind: search and Where narrow the cards only.
-            search={
-              view === "map" ? undefined : (
-                <Input
-                  aria-label={t("search.aria")}
-                  placeholder={t("search.placeholder")}
-                  value={search}
-                  onValueChange={setSearch}
-                  size="sm"
-                  radius="md"
-                  variant="bordered"
-                  startContent={
-                    <Search size={14} className="text-foreground/40" />
-                  }
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
+          <section aria-label="Every kind" className="flex flex-col gap-3">
+            <FilterRow
+              className="mb-0"
+              // The map draws every kind: search and Where narrow the cards only.
+              search={
+                view === "map" ? undefined : (
+                  <Input
+                    aria-label={t("search.aria")}
+                    placeholder={t("search.placeholder")}
+                    value={search}
+                    onValueChange={setSearch}
+                    size="sm"
+                    radius="md"
+                    variant="bordered"
+                    startContent={
+                      <Search size={14} className="text-foreground/40" />
+                    }
+                  />
+                )
+              }
+              filters={
+                view !== "map" && scopes.length > 1 ? (
+                  <FilterChip
+                    label={t("filter.scope")}
+                    allLabel={t("filter.all")}
+                    allCount={cards.length}
+                    value={scope}
+                    onChange={setScope}
+                    options={scopes.map((s) => ({
+                      id: s.scope,
+                      label: s.scope,
+                      count: s.count,
+                    }))}
+                  />
+                ) : undefined
+              }
+              // Cards or Map (mockup 1d50c9d5, "Kinds"): the map is the
+              // bundle's `kinds-map` cell, kept in the address (`?view=map`).
+              tabs={
+                <ViewSwitch<KindsView>
+                  view={view}
+                  onChange={setView}
+                  layouts={KINDS_VIEWS}
+                  labels={{
+                    aria: t("view.aria"),
+                    gallery: t("view.gallery"),
+                    map: t("view.map"),
+                  }}
                 />
-              )
-            }
-            filters={
-              view !== "map" && scopes.length > 1 ? (
-                <FilterChip
-                  label={t("filter.scope")}
-                  allLabel={t("filter.all")}
-                  allCount={cards.length}
-                  value={scope}
-                  onChange={setScope}
-                  options={scopes.map((s) => ({
-                    id: s.scope,
-                    label: s.scope,
-                    count: s.count,
-                  }))}
-                />
-              ) : undefined
-            }
-            // Cards or Map (mockup 1d50c9d5, "Kinds"): the map is the
-            // bundle's `kinds-map` cell, kept in the address (`?view=map`).
-            tabs={
-              <ViewSwitch<KindsView>
-                view={view}
-                onChange={setView}
-                layouts={KINDS_VIEWS}
-                labels={{
-                  aria: t("view.aria"),
-                  gallery: t("view.gallery"),
-                  map: t("view.map"),
-                }}
-              />
-            }
-          />
-          {view === "map" ? (
-            <GraphMap map="kinds-map" />
-          ) : (
-            <>
-              {overview.isError && (
-                <ResourceRowError
-                  message={t("grid.overviewFailed")}
-                  onRetry={() => void overview.refetch()}
-                />
-              )}
-              {inSpace.isError && (
-                <ResourceRowError
-                  message={tTypes("fold.failed")}
-                  onRetry={inSpace.retry}
-                />
-              )}
-              {profiles.isLoading || inSpace.isLoading ? (
-                <ResourceRowSkeleton count={6} />
-              ) : profiles.isError ? (
-                <ResourceRowError
-                  message={t("grid.failed")}
-                  onRetry={() => void profiles.refetch()}
-                />
-              ) : rows.length === 0 ? (
-                <ResourceRowEmpty message={t("grid.none")} />
-              ) : shown.length === 0 ? (
-                <ResourceRowEmpty message={t("grid.noneHere")} />
-              ) : (
-                <>
-                  {grid(first)}
-                  {folded.length > 0 && (
-                    <AllTypesFold key={spaceId} total={shown.length}>
-                      {grid(folded)}
-                    </AllTypesFold>
-                  )}
-                </>
-              )}
-            </>
+              }
+            />
+            {view === "map" ? (
+              <GraphMap map="kinds-map" />
+            ) : (
+              <>
+                {overview.isError && (
+                  <ResourceRowError
+                    message={t("grid.overviewFailed")}
+                    onRetry={() => void overview.refetch()}
+                  />
+                )}
+                {inSpace.isError && (
+                  <ResourceRowError
+                    message={tTypes("fold.failed")}
+                    onRetry={inSpace.retry}
+                  />
+                )}
+                {profiles.isLoading || inSpace.isLoading ? (
+                  <ResourceRowSkeleton count={6} />
+                ) : profiles.isError ? (
+                  <ResourceRowError
+                    message={t("grid.failed")}
+                    onRetry={() => void profiles.refetch()}
+                  />
+                ) : rows.length === 0 ? (
+                  <ResourceRowEmpty message={t("grid.none")} />
+                ) : shown.length === 0 ? (
+                  <ResourceRowEmpty message={t("grid.noneHere")} />
+                ) : (
+                  <>
+                    {grid(first)}
+                    {folded.length > 0 && (
+                      <AllTypesFold key={spaceId} total={shown.length}>
+                        {grid(folded)}
+                      </AllTypesFold>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </section>
+          {counts.isError && (
+            <ResourceRowError
+              compact
+              message={t("grid.countsFailed")}
+              onRetry={() => void counts.refetch()}
+            />
           )}
-        </section>
-        {counts.isError && (
-          <ResourceRowError
-            compact
-            message={t("grid.countsFailed")}
-            onRetry={() => void counts.refetch()}
-          />
+        </div>
+        {tidyShown && (
+          <aside
+            aria-label={t("tidy.title")}
+            className="order-first flex w-full min-w-0 flex-col gap-4 lg:order-none lg:w-[320px] lg:shrink-0"
+          >
+            <TidySection
+              loading={diagnose.isLoading}
+              failed={diagnose.isError}
+              onRetry={() => void diagnose.refetch()}
+              items={items}
+              outcomes={outcomes}
+              onRetire={setConfirming}
+            />
+          </aside>
         )}
       </div>
 
@@ -477,7 +491,7 @@ function TidySection({
           return (
             <li
               key={item.key}
-              className="flex flex-col gap-2 border-b border-foreground/[0.05] px-2 py-3 last:border-b-0 sm:flex-row sm:items-start sm:justify-between"
+              className="flex flex-col gap-2 border-b border-foreground/[0.05] px-2 py-3 last:border-b-0"
             >
               <div className="flex min-w-0 flex-col gap-0.5">
                 <span className="text-[13px] font-medium text-foreground">

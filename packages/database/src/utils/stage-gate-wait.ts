@@ -27,6 +27,7 @@ import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import type { db } from "../client-pg.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { proposals, ProposalStatus } from "../schema/proposals.js";
+import { uuidFromTextSql } from "./uuid-from-text.js";
 import {
   endedByNoPersonSet,
   NOT_PARTLY_APPLIED,
@@ -113,7 +114,7 @@ export async function expireOrphanedStageGates(
     .from(proposals)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, proposals.targetId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${proposals.targetId}`))
     )
     .where(
       and(

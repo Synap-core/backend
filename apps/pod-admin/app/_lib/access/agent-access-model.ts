@@ -230,12 +230,13 @@ export function chooserWrites(
 // ─── What always asks you ───────────────────────────────────────────────
 
 /** The kinds of act an AI holds only to ask, as the chooser names them. */
-export type AlwaysAskKind = "connect" | "sharing" | "members";
+export type AlwaysAskKind = "connect" | "sharing" | "members" | "personalities";
 
 /**
  * Which kind an always-ask act is (`AI_PRESET_ALWAYS_ASKS`, keyed
  * `<subject>.<action>`): connecting the pod to an app or a service, sharing a
- * record or a kind, or a membership. Null for an act no kind names: a test
+ * record or a kind, a membership, or a personality (how an agent behaves,
+ * decision 689e87e9). Null for an act no kind names: a test
  * fails on it, so a new always-ask act gets its words before it ships.
  */
 export function alwaysAskKindOf(act: string): AlwaysAskKind | null {
@@ -244,6 +245,7 @@ export function alwaysAskKindOf(act: string): AlwaysAskKind | null {
   if (subject === "share" || subject === "relation" || subject === "profile")
     return "sharing";
   if (subject.endsWith("_member")) return "members";
+  if (subject === "personality") return "personalities";
   return null;
 }
 
