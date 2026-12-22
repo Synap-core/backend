@@ -518,7 +518,7 @@ async function homeViewOf(
 async function named<
   V extends { id: string },
   P extends { id: string },
-  A extends P,
+  A extends { id: string },
 >(
   userId: string,
   r: {
@@ -526,7 +526,7 @@ async function named<
     playbooks: P[];
     automations: A[];
     item: (row: V) => ExtensionItem;
-    process: (row: P) => ExtensionItem & { willPause: boolean };
+    process: (row: P | A) => ExtensionItem & { willPause: boolean };
   }
 ) {
   const ids = (rows: Array<{ id: string }>) => rows.map((row) => row.id);

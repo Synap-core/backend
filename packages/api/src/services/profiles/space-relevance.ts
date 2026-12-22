@@ -17,11 +17,11 @@
  *   record    the kinds of the records homed here, by `workspace_id` or, for a
  *             shared row, the space it was filed for (`home_workspace_id`);
  *   view      the kinds the space's views are scoped to;
+ *   hidden    the kinds an extension that is switched off here hides
+ *             (`hiddenInTemplateState`, the one reader of the packs);
  *   withheld  a playbook shared with the space that the reader may not read: a
  *             key pinned to this space reads the playbooks homed in it, not the
  *             ones another space lent it.
- * One more, read beside it: `hiddenByExtensions`, the kinds an extension that
- * is switched off here hides.
  * Playbooks, records and views read on the reader's floor AND its key's grant
  * (`scopedDb`). What the grant withholds is said in `toldKinds`, so a kind is
  * never called "other" for want of a fact.
@@ -68,7 +68,7 @@ import {
   spacesWithinRequestGrant,
 } from "../../utils/grant-spaces.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
-import { hiddenByExtensions } from "../extensions/hidden.js";
+import { hiddenInTemplateState } from "../extensions/hidden.js";
 import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
 import { subjectProfileSlug } from "../playbooks/pinned-subject.js";
 import { isMadeRecordKind } from "../space-contract/made-record-kind.js";
@@ -220,15 +220,12 @@ export async function readSpaceKindFacts(
   const visible = spacesWithinRequestGrant(
     await getUserWorkspaceIds(reader.userId)
   ).includes(workspaceId);
-  const [rows, hidden] = visible
-    ? await Promise.all([
-        readFacts([
-          ...kindDeclarationBranches(reader, workspaceId),
-          ...kindEvidenceBranches(reader, workspaceId),
-        ]),
-        hiddenByExtensions([workspaceId]),
+  const rows = visible
+    ? await readFacts([
+        ...kindDeclarationBranches(reader, workspaceId),
+        ...kindEvidenceBranches(reader, workspaceId),
       ])
-    : [[], null];
+    : [];
   const values = (fact: string) =>
     new Set(rows.flatMap((r) => (r.fact === fact && r.value ? [r.value] : [])));
   return {
@@ -238,7 +235,10 @@ export async function readSpaceKindFacts(
     overlaidKindIds: values("overlaid"),
     recordKinds: values("record"),
     viewKindIds: values("view"),
-    hiddenKinds: hidden?.get(workspaceId)?.kinds ?? new Set(),
+    hiddenKinds: hiddenInTemplateState(
+      workspaceId,
+      parseExtra(rows.find((r) => r.fact === "hidden")?.extra ?? null).template
+    ).kinds,
     toldKinds: visible ? toldKindsIn(workspaceId, rows) : new Set(),
   };
 }
@@ -251,6 +251,18 @@ function kindEvidenceBranches(
   // names the space itself.
   const scoped = scopedDb(AccessContext.from(reader));
   return [
+    db
+      .select({
+        fact: factName("hidden"),
+        value: noFactValue(),
+        extra: drizzleSql<
+          string | null
+        >`jsonb_build_object('template', ${workspaces.settings} -> 'template')::text`.as(
+          "extra"
+        ),
+      })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId)),
     db
       .select({
         fact: factName("granted"),

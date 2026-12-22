@@ -40,6 +40,34 @@ export interface HiddenHere {
 /** Said once per process and extension: every list of views reads this. */
 const saidUnreadable = new Set<string>();
 
+/** What one space's `settings.template` says its off extensions hide. */
+export function hiddenInTemplateState(
+  workspaceId: string,
+  template: unknown
+): HiddenHere {
+  const state = readTemplateState({ template });
+  const kinds = new Set<string>();
+  const viewIds = new Set<string>();
+  for (const pack of state?.packs ?? []) {
+    // The space's own template is not an extension of it.
+    if (!isPackOff(pack) || pack.slug === state?.slug) continue;
+    if (!pack.off || "unreadable" in pack.off) {
+      const key = `${workspaceId}:${pack.slug}`;
+      if (!saidUnreadable.has(key)) {
+        saidUnreadable.add(key);
+        logger.warn(
+          { workspaceId, extension: pack.slug },
+          "an extension is off but its record cannot be read: nothing it brought is hidden"
+        );
+      }
+      continue;
+    }
+    for (const slug of pack.off.hidden.kinds) kinds.add(slug);
+    for (const id of pack.off.hidden.views) viewIds.add(id);
+  }
+  return { kinds, views: viewIds };
+}
+
 /**
  * What is hidden, by space: of the spaces named, or of every space. A space
  * where nothing is off has no entry.
@@ -52,7 +80,6 @@ export async function hiddenByExtensions(
   const rows = await db
     .select({
       id: workspaces.id,
-      packageSlug: workspaces.packageSlug,
       template: drizzleSql<unknown>`${workspaces.settings} -> 'template'`,
     })
     .from(workspaces)
@@ -63,28 +90,8 @@ export async function hiddenByExtensions(
       )
     );
   for (const row of rows) {
-    const state = readTemplateState({ template: row.template }, row);
-    const kinds = new Set<string>();
-    const viewIds = new Set<string>();
-    for (const pack of state?.packs ?? []) {
-      // The space's own template is not an extension of it.
-      if (!isPackOff(pack) || pack.slug === state?.slug) continue;
-      if (!pack.off || "unreadable" in pack.off) {
-        const key = `${row.id}:${pack.slug}`;
-        if (!saidUnreadable.has(key)) {
-          saidUnreadable.add(key);
-          logger.warn(
-            { workspaceId: row.id, extension: pack.slug },
-            "an extension is off but its record cannot be read: nothing it brought is hidden"
-          );
-        }
-        continue;
-      }
-      for (const slug of pack.off.hidden.kinds) kinds.add(slug);
-      for (const id of pack.off.hidden.views) viewIds.add(id);
-    }
-    if (kinds.size > 0 || viewIds.size > 0)
-      out.set(row.id, { kinds, views: viewIds });
+    const here = hiddenInTemplateState(row.id, row.template);
+    if (here.kinds.size > 0 || here.views.size > 0) out.set(row.id, here);
   }
   return out;
 }
