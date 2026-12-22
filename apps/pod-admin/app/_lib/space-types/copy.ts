@@ -12,7 +12,7 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "fold.all": "Tous les types ({n})",
+  "fold.all": "Tous les types",
   "fold.failed":
     "Impossible de lire les types utilisés par cet espace : tous les types sont affichés.",
 };
