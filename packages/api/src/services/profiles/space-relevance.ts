@@ -11,7 +11,8 @@
  * The facts are ONE statement (UNION ALL, one branch per fact):
  *   intent    `settings.intent.produces` (THE reader `readStoredIntent`);
  *   playbook  subject and output slots of the space's playbooks
- *             (`spacePlaybooksWhere`), pod-wide ones left out in the fold;
+ *             (`spacePlaybooksWhere`): homed in it or shared with it. The
+ *             space lens leaves out a pod-wide one shared with no space;
  *   granted   the kinds shared with the space (`space_access`);
  *   overlaid  the kinds the space adds a property to;
  *   record    the kinds of the records homed here, by `workspace_id` or, for a
@@ -146,12 +147,7 @@ export function kindDeclarationBranches(
     db
       .select({
         fact: factName("playbook"),
-        // Runs in every space and was shared with none: says nothing of this one.
-        value: drizzleSql<
-          string | null
-        >`case when ${playbooks.workspaceId} is null and ${playbooks.id} not in ${sharedWithSpace("playbook", workspaceId)} then 'pod-wide' end`.as(
-          "value"
-        ),
+        value: noFactValue(),
         extra: drizzleSql<
           string | null
         >`jsonb_build_object('subjectProfile', ${playbooks.subjectProfile}, 'expectedOutputs', ${playbooks.expectedOutputs}, 'stages', ${playbookStageOutputSlotsSql()})::text`.as(
@@ -170,8 +166,7 @@ function parseExtra(text: string | null): Record<string, unknown> {
 }
 
 /**
- * The slugs those branches declare. A pod-wide playbook declares none, and an
- * artifact word (`document`, `view`) is no kind (`isMadeRecordKind`).
+ * The slugs those branches declare. An artifact word (`document`, `view`) is no kind (`isMadeRecordKind`).
  */
 export function foldKindDeclarations(
   rows: readonly FactRow[]
@@ -182,7 +177,7 @@ export function foldKindDeclarations(
     if (r.fact === "intent") {
       for (const slug of readStoredIntent(parseExtra(r.extra))?.produces ?? [])
         if (isMadeRecordKind(slug)) producedKinds.add(slug);
-    } else if (r.fact === "playbook" && r.value !== "pod-wide") {
+    } else if (r.fact === "playbook") {
       const p = parseExtra(r.extra);
       const subject = subjectProfileSlug(p.subjectProfile);
       if (subject) playbookKinds.add(subject);
