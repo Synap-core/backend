@@ -99,6 +99,7 @@ import {
   gt,
   inArray,
   lockHeldSubject,
+  proposalMootReason,
   type SQL,
   lapseWait,
   lifecycleTransitionOutbox,
@@ -359,6 +360,19 @@ async function tick(now: Date): Promise<{ sent: number }> {
     drizzleSql`${waits.untilAt} IS NULL`,
     "sweep"
   );
+  // The coverage pass: open things of a kind that is not off get their Wait.
+  // Backfilled Waits only close or log, they never wake anyone.
+  if (coveragePass) {
+    try {
+      const covered = await coveragePass(now);
+      logger.info({ covered }, "waits tick: the coverage pass ran");
+    } catch (err) {
+      logger.warn(
+        { err },
+        "waits tick: the coverage pass failed — the next tick runs it"
+      );
+    }
+  }
   // THE LOOK-AHEAD: the queue's wake timer covers only a job due within 5
   // minutes (`DELAYED_WAKE_HORIZON_MS`), and a Wait's date is hours to months
   // out when it is created. So every tick queues the exact-time job (the same
@@ -512,6 +526,8 @@ async function readWaitFacts(
         })),
       };
     }
+    case "moot":
+      return { now, moot: await proposalMootReason(target.proposalId, db) };
     case "wait": {
       if (target.ref.kind === "answer") {
         const [session] = await db
@@ -567,6 +583,8 @@ function resumeReason(wait: WaitRecord, met: WaitMet): string {
       return `What it waited on (${ref}) ended without an answer.`;
     case "decided":
       return `What it waited on (${ref}) was decided.`;
+    case "moot":
+      return `Nothing was left to decide in what it waited on (${ref}): ${met.reason}.`;
   }
 }
 
@@ -673,7 +691,15 @@ export type WaitEffectResult =
    * and nothing runs it again). Anything durable belongs inside `apply`;
    * `afterCommit` is for a delivery or a notice whose loss is acceptable.
    */
-  | { status: "applied"; afterCommit?: () => Promise<void> }
+  | {
+      status: "applied";
+      afterCommit?: () => Promise<void>;
+      /**
+       * Ends the Wait `fired` with this code instead of `met`: a SHADOW pass
+       * (the reconciler recorded what it would do and did nothing) says so.
+       */
+      outcomeCode?: string;
+    }
   /**
    * The effect will NEVER apply to this Wait: its target moved first, is
    * gone, or its door refused it. Nothing written; the Wait ends
@@ -730,8 +756,8 @@ export interface WaitEffectInTransaction extends WaitEffectBase {
 
 /** What an effect run outside a transaction answers. */
 export type WaitRunResult =
-  /** It did its work: the Wait fires (or lapses). */
-  | { status: "applied" }
+  /** It did its work: the Wait fires (or lapses), with `outcomeCode` when given. */
+  | { status: "applied"; outcomeCode?: string }
   /** Its target moved first: the Wait ends `superseded` with `outcomeCode`. */
   | { status: "lost"; outcomeCode?: string }
   /**
@@ -810,6 +836,20 @@ export function registerWaitEffect(
   }
   if (handler) registeredEffects.set(kind, handler);
   else registeredEffects.delete(kind);
+}
+
+/**
+ * THE COVERAGE PASS SLOT (reconciler slice 3): the api fills it at boot with
+ * the bounded pass that gives each open thing of a kind in `shadow` or `on`
+ * its Wait (`coverMootWaits`; jobs cannot import api). Run by every tick,
+ * after the sweep; a failure never stops the tick. Unfilled, nothing is
+ * covered.
+ */
+export type WaitCoveragePass = (now: Date) => Promise<unknown>;
+let coveragePass: WaitCoveragePass | null = null;
+
+export function registerWaitCoveragePass(pass: WaitCoveragePass | null): void {
+  coveragePass = pass;
 }
 
 /** The handler a Wait of this origin runs for this kind, or null. */
@@ -1021,8 +1061,16 @@ export async function evaluateWait(
       if (done.status === "lost") throw new EffectLost(done.outcomeCode);
       if (done.status === "not_yet") throw new EffectNotYet(done.outcomeCode);
       const ended = met
-        ? await fireWait(tx, { id: wait.id, settledEventId }, now)
-        : await lapseWait(tx, { id: wait.id }, now);
+        ? await fireWait(
+            tx,
+            { id: wait.id, settledEventId, outcomeCode: done.outcomeCode },
+            now
+          )
+        : await lapseWait(
+            tx,
+            { id: wait.id, outcomeCode: done.outcomeCode },
+            now
+          );
       if (ended.status !== "settled") {
         throw new WaitEndedMeanwhile(
           ended.status === "conflict" ? ended.state : ended.status
@@ -1147,8 +1195,16 @@ async function runOutside(
     });
   }
   const ended = met
-    ? await fireWait(db, { id: wait.id, settledEventId }, now)
-    : await lapseWait(db, { id: wait.id }, now);
+    ? await fireWait(
+        db,
+        { id: wait.id, settledEventId, outcomeCode: result.outcomeCode },
+        now
+      )
+    : await lapseWait(
+        db,
+        { id: wait.id, outcomeCode: result.outcomeCode },
+        now
+      );
   if (ended.status !== "settled") return log("ended");
   return log(met ? "fired" : "lapsed", {
     effect: effectInput.effect.kind,
@@ -1270,6 +1326,8 @@ function metTo(met: WaitMet, facts: WaitFacts): string | undefined {
       if (s.by === "main_green") return undefined;
       return s.by;
     }
+    case "moot":
+      return met.reason;
     case "date":
     case "ai":
       return undefined;
@@ -1315,6 +1373,7 @@ async function askFactOf(
     case "date":
       return { eventId: null, at: met.at };
     case "ai":
+    case "moot":
       return { eventId: id(sourceEventId), at: null };
     case "fact": {
       const row = met.eventId
