@@ -27,6 +27,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const h = vi.hoisted(() => ({
   href: "",
@@ -159,9 +160,13 @@ function mount(door: ReactElement) {
   root = createRoot(host);
   act(() =>
     root!.render(
-      <BesideHost email={EMAIL} canSwitchOff win={fakeWindow()}>
-        {door}
-      </BesideHost>
+      // The command bar's dictation reads through TanStack Query, as in the
+      // app (no MediaRecorder here, so it never asks).
+      <QueryClientProvider client={new QueryClient()}>
+        <BesideHost email={EMAIL} canSwitchOff win={fakeWindow()}>
+          {door}
+        </BesideHost>
+      </QueryClientProvider>
     )
   );
 }
