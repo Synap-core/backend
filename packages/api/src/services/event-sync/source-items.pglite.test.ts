@@ -96,6 +96,11 @@ const ents: Record<string, string> = {};
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The access floor's pod-level branch admits a row with no workspace only
+  // to a pod READER (a `users` row): without them, owner-private rows hide.
+  for (const user of [OWNER, OTHER]) {
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [user]);
+  }
   for (const [sid, user, name, type] of [
     [SRC_A, OWNER, "Source A", "rss-direct"],
     [SRC_B, OWNER, "Source B", "rss-direct"],
