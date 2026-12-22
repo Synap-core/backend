@@ -107,7 +107,7 @@ export interface RecordedHold extends Hold {
  * shape, so the agent can fix the call in one try.
  */
 export const HOLD_REQUIRED_MESSAGE =
-  'A pause must say what it waits on: pass `hold` with the move, e.g. { "on": "person" | "agent" | "external" | "thing" | "decision" | "date" | "nobody", "ref": "<who or what>", "reason": "<why>", "until": { "date": "<ISO date>" } or { "moves": "<entity|track|focus_session|playbook_run>:<id>" | "slot:<session id>/<slot key>", "to": "<status>" } or { "moves": "pr:<owner/name>#<n>" | "main:<owner/name>" | "job:<devbox job name>" | "ai:available" } or { "moves": "answer:<session id>/<slot key or label>" | "proposal:<proposal id>" } }. An agent cannot pause without one. Retry the same move with `hold` added.';
+  'A pause must say what it waits on: pass `hold` with the move, e.g. { "on": "person" | "agent" | "external" | "thing" | "decision" | "date" | "nobody", "ref": "<who or what>", "reason": "<why>", "until": { "date": "<ISO date>" } or { "moves": "<entity|track|focus_session|playbook_run>:<id>" | "slot:<session id>/<slot key>", "to": "<status>" } or { "moves": "pr:<owner/name>#<n>" | "main:<owner/name>" | "job:<devbox job name>" | "host:<host name>" | "ai:available" } or { "moves": "answer:<session id>/<slot key or label>" | "proposal:<proposal id>" } }. An agent cannot pause without one. Retry the same move with `hold` added.';
 
 /**
  * The dev-fact forms of `until.moves`, in one line: what an agent reads in a
@@ -118,7 +118,7 @@ export const HOLD_REQUIRED_MESSAGE =
  * another member's recorded `dev.pr_merged` must not resume it.
  */
 export const HOLD_DEV_MOVES_HELP =
-  "'pr:<owner/name>#<n>' resumes when that pull request merges (to: 'closed' = when it is closed without merging; 'checks_failed' | 'checks_green' = when its required checks end red | green; 'settles' = the first of checks red, merged or closed); 'main:<owner/name>' when that repo's main is green again; 'job:<devbox job name>' when that devbox job finishes (to: 'passed' | 'failed' = only that verdict)";
+  "'pr:<owner/name>#<n>' resumes when that pull request merges (to: 'closed' = when it is closed without merging; 'checks_failed' | 'checks_green' = when its required checks end red | green; 'settles' = the first of checks red, merged or closed); 'main:<owner/name>' when that repo's main is green again; 'job:<devbox job name>' when that devbox job finishes (to: 'passed' | 'failed' = only that verdict); 'host:<host name>' when that server reports healthy again (to: 'healthy')";
 
 /**
  * The AI form of `until.moves`, said only when a pause is refused (and in
@@ -202,13 +202,16 @@ const MOVES_SUBJECTS: readonly TransitionSubjectType[] = [
  *  - `job:<name>`: the devbox job ended — its `ci.finished` (workflow
  *    `devbox <name>`) after the pause began; with `to: "passed" | "failed"`
  *    only that verdict.
+ *  - `host:<name>`: the server is healthy — a `host.health` for that host
+ *    name, observed after the pause began, whose payload says `healthy: true`
+ *    (a `healthy: false` one resumes nothing); `to` is only `healthy`.
  *  - `ai:available`: this pod's AI is available — the pod's latest pull of
  *    its AI availability from the Control Plane reads it available, checked
  *    after the pause began (`aiHoldMet`). The one spelling: AI has
  *    no name and no verdict. A check gate whose AI judge could not run for a
  *    payer state writes it; its resume re-grades the gate, never only
  *    un-pauses it.
- * Whether the fact is in is decided by `holdSettled` (pr / main / job,
+ * Whether the fact is in is decided by `holdSettled` (pr / main / job / host,
  * over dev events) and `aiHoldMet` (ai, over the pod's availability), both
  * in `events/dev-hold.ts`.
  */
@@ -216,6 +219,7 @@ export type HoldDevRef =
   | { kind: "pr"; repo: string; number: number }
   | { kind: "main"; repo: string }
   | { kind: "job"; name: string }
+  | { kind: "host"; name: string }
   | { kind: "ai" };
 
 /** The one `until.moves` an AI hold is written with. */
@@ -226,13 +230,15 @@ export const HOLD_DEV_TO = {
   pr: ["merged", "closed", "checks_failed", "checks_green", "settles"],
   main: [],
   job: ["passed", "failed"],
+  host: ["healthy"],
   ai: [],
 } as const satisfies Record<HoldDevRef["kind"], readonly string[]>;
 
 const DEV_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DEV_JOB_RE = /^[A-Za-z0-9_.-]{1,200}$/;
+const DEV_HOST_RE = DEV_JOB_RE;
 
-/** `pr:<owner/name>#<n>` / `main:<owner/name>` / `job:<name>` / `ai:available` → its parts, else null. */
+/** `pr:<owner/name>#<n>` / `main:<owner/name>` / `job:<name>` / `host:<name>` / `ai:available` → its parts, else null. */
 export function parseHoldDevRef(ref: string): HoldDevRef | null {
   const i = ref.indexOf(":");
   if (i <= 0) return null;
@@ -253,6 +259,8 @@ export function parseHoldDevRef(ref: string): HoldDevRef | null {
     return DEV_REPO_RE.test(rest) ? { kind, repo: rest } : null;
   if (kind === "job")
     return DEV_JOB_RE.test(rest) ? { kind, name: rest } : null;
+  if (kind === "host")
+    return DEV_HOST_RE.test(rest) ? { kind, name: rest } : null;
   if (kind === "ai") return rest === "available" ? { kind } : null;
   return null;
 }
@@ -270,6 +278,8 @@ export function holdDevMovesRef(ref: HoldDevRef): string {
       return `main:${ref.repo.toLowerCase()}`;
     case "job":
       return `job:${ref.name}`;
+    case "host":
+      return `host:${ref.name}`;
     case "ai":
       return HOLD_AI_MOVES;
   }
@@ -277,7 +287,7 @@ export function holdDevMovesRef(ref: HoldDevRef): string {
 
 /**
  * THE name of a dev fact, as a person reads it: `backend#539`, `backend main`,
- * `job kit-h` (the repo's name without its owner), `AI availability`. Every reader that names
+ * `job kit-h`, `host devbox` (the repo's name without its owner), `AI availability`. Every reader that names
  * what a dev hold waits on says these words: the hold line (`holdLine`,
  * `goal/marks.ts`), the waiting-on ref (`holdWaitingOnRef`, api) and the
  * watcher's dev signals.
@@ -290,6 +300,8 @@ export function untilFactLabel(ref: HoldDevRef): string {
       return `${repoName(ref.repo)} main`;
     case "job":
       return `job ${ref.name}`;
+    case "host":
+      return `host ${ref.name}`;
     case "ai":
       return "AI availability";
   }

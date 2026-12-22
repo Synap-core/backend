@@ -16,6 +16,7 @@ import {
   holdWaitSlotMatches,
   holdWokenBy,
   parseHoldDevRef,
+  untilFactLabel,
   HOLD_AI_MOVES,
   parseHoldWaitRef,
   repairHoldUntil,
@@ -520,6 +521,47 @@ describe("a hold on a DEV FACT (pr: / main: / job:)", () => {
 
 // Plan 07f8a997 "Agents wait on anything", W1 part C: sleep until the person
 // answers or decides.
+describe("a hold on a HOST (host:<name>)", () => {
+  const pauseOn = (until: { moves: string; to?: string }) =>
+    decideMoveHold({
+      ...pause,
+      actorKind: "agent",
+      given: { on: "external", until },
+    });
+
+  it("parses a host name, and nothing malformed", () => {
+    expect(parseHoldDevRef("host:devbox")).toEqual({
+      kind: "host",
+      name: "devbox",
+    });
+    for (const bad of ["host:", "host:has space", "host:a/b", "hosts:devbox"]) {
+      expect(parseHoldDevRef(bad), bad).toBeNull();
+    }
+  });
+
+  it("is recorded as host:<name>, labelled `host <name>`", () => {
+    const d = pauseOn({ moves: "host:devbox" });
+    expect(d.ok && d.hold?.until).toEqual({ moves: "host:devbox" });
+    expect(untilFactLabel({ kind: "host", name: "devbox" })).toBe(
+      "host devbox"
+    );
+  });
+
+  it("accepts only to: healthy, and says so in its help", () => {
+    expect(pauseOn({ moves: "host:devbox", to: "healthy" })).toMatchObject({
+      ok: true,
+    });
+    for (const to of ["down", "passed", "ok"]) {
+      expect(pauseOn({ moves: "host:devbox", to })).toMatchObject({
+        ok: false,
+        code: "HOLD_INVALID",
+      });
+    }
+    expect(HOLD_DEV_MOVES_HELP).toContain("host:<host name>");
+    expect(HOLD_REQUIRED_MESSAGE).toContain("host:<host name>");
+  });
+});
+
 describe("a hold that waits on the person (answer: / proposal:)", () => {
   const SID = "8E0B6F2A-1C3D-4E5F-8A9B-0C1D2E3F4A5B";
   const PID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";

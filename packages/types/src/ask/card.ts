@@ -476,6 +476,8 @@ export function describeResolvesWhen(
         job: label,
         verdict: target.to ?? "any",
       });
+    if (ref.kind === "host")
+      return t("ask.resolvesWhen.hostHealthy", { host: label });
     if (ref.kind === "ai") return t("ask.resolvesWhen.aiBack");
     if (target.to === "closed")
       return t("ask.resolvesWhen.changeClosed", { pr: label });
@@ -606,6 +608,8 @@ export function describeAskClosed(
         return t("ask.closedBy.mainGreen", { repo: label, time });
       if (ref.kind === "job")
         return t("ask.closedBy.job", { job: label, to, time });
+      if (ref.kind === "host")
+        return t("ask.closedBy.hostHealthy", { host: label, time });
       return t("ask.closedBy.pr", { pr: label, to, time });
     }
     case "subject": {

@@ -124,6 +124,8 @@ export const en = {
   "ask.resolvesWhen.mainGreen": "Closes by itself when {repo} is green again",
   "ask.resolvesWhen.jobEnds":
     "{verdict, select, passed {Closes by itself when {job} passes} failed {Closes by itself when {job} fails} other {Closes by itself when {job} finishes}}",
+  "ask.resolvesWhen.hostHealthy":
+    "Closes by itself when {host} is healthy again",
   "ask.resolvesWhen.aiBack": "Closes by itself when this pod’s AI is back",
   "ask.resolvesWhen.answered":
     "{named, select, yes {Closes by itself when “{name}” is answered} other {Closes by itself when the other question is answered}}",
@@ -166,6 +168,7 @@ export const en = {
   "ask.closedBy.mainGreen": "{repo} was green again at {time}",
   "ask.closedBy.job":
     "{job} {to, select, passed {passed} failed {failed} other {finished}} at {time}",
+  "ask.closedBy.hostHealthy": "{host} was healthy again at {time}",
   "ask.closedBy.aiBack": "this pod’s AI was back at {time}",
   "ask.closedBy.answered":
     "{named, select, yes {“{name}”} other {the other question}} {to, select, ended {ended without an answer} other {was answered}} at {time}",
@@ -275,6 +278,8 @@ export const fr: Catalog<typeof en> = {
   "ask.resolvesWhen.mainGreen": "Se ferme seule quand {repo} repasse au vert",
   "ask.resolvesWhen.jobEnds":
     "{verdict, select, passed {Se ferme seule quand {job} réussit} failed {Se ferme seule quand {job} échoue} other {Se ferme seule quand {job} se termine}}",
+  "ask.resolvesWhen.hostHealthy":
+    "Se ferme seule quand {host} est de nouveau en bonne santé",
   "ask.resolvesWhen.aiBack":
     "Se ferme seule quand l’IA de ce pod est de retour",
   "ask.resolvesWhen.answered":
@@ -305,6 +310,7 @@ export const fr: Catalog<typeof en> = {
   "ask.closedBy.mainGreen": "{repo} est repassé au vert à {time}",
   "ask.closedBy.job":
     "{job} {to, select, passed {a réussi} failed {a échoué} other {s’est terminé}} à {time}",
+  "ask.closedBy.hostHealthy": "{host} est de nouveau en bonne santé à {time}",
   "ask.closedBy.aiBack": "l’IA de ce pod est revenue à {time}",
   "ask.closedBy.answered":
     "{named, select, yes {« {name} »} other {l’autre question}} {to, select, ended {s’est terminée sans réponse} other {a eu sa réponse}} à {time}",

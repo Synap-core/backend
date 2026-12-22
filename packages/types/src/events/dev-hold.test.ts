@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { DEV_LOOP_EVENT_TYPES as T } from "./dev-loop.js";
 import {
+  HOST_HEALTH_EVENT_TYPE,
   aiHoldMet,
   holdDevFactOf,
   holdDevRefNamed,
@@ -469,6 +470,59 @@ describe("the ended fact names its event", () => {
     expect(holdEndedNote({ ref: PR, settled: { by: "merged" } })).toEqual({
       line: "backend#47 merged.",
       untrusted: null,
+    });
+  });
+});
+
+describe("a hold on a host (host:<name>)", () => {
+  const HOST = { kind: "host" as const, name: "devbox" };
+  const health = (min: number, healthy: boolean, host = "devbox") => ({
+    type: HOST_HEALTH_EVENT_TYPE,
+    timestamp: at(min),
+    data: { host, healthy, rootWritable: healthy, diskFreeGb: 40 },
+  });
+
+  it("holdDevFactOf: only a healthy host.health keys the hold", () => {
+    expect(holdDevFactOf(HOST_HEALTH_EVENT_TYPE, health(0, true).data)).toBe(
+      "host:devbox"
+    );
+    expect(holdDevFactOf(HOST_HEALTH_EVENT_TYPE, health(0, false).data)).toBe(
+      null
+    );
+    expect(holdDevFactOf(HOST_HEALTH_EVENT_TYPE, { healthy: true })).toBe(null);
+    expect(
+      holdDevFactOf(HOST_HEALTH_EVENT_TYPE, { host: "bad name", healthy: true })
+    ).toBe(null);
+    // Another type naming a host is no host fact.
+    expect(holdDevFactOf("dev.repo_snapshot", health(0, true).data)).toBe(null);
+  });
+
+  it("holdSettled: healthy after the pause, for that host, and nothing else", () => {
+    expect(met(HOST, { to: "healthy" }, SINCE, [health(3, true)])).toBe(true);
+    expect(met(HOST, {}, SINCE, [health(3, true)])).toBe(true);
+    // Negative cases: unhealthy, before the pause, another host.
+    expect(met(HOST, {}, SINCE, [health(3, false)])).toBe(false);
+    expect(met(HOST, {}, SINCE, [health(-5, true)])).toBe(false);
+    expect(met(HOST, {}, SINCE, [health(3, true, "other")])).toBe(false);
+    // The newest reading decides: sick again since.
+    expect(met(HOST, {}, SINCE, [health(3, true), health(5, false)])).toBe(
+      false
+    );
+    expect(met(HOST, {}, SINCE, [])).toBe(false);
+  });
+
+  it("names the row that ended it, and says so in a note", () => {
+    const settled = holdSettled(HOST, {}, SINCE, [
+      { ...health(3, true), id: "ev-host" },
+    ]);
+    expect(settled).toEqual({ by: "host_healthy", eventId: "ev-host" });
+    expect(holdEndedNote({ ref: HOST, settled: settled! })).toEqual({
+      line: "host devbox is healthy. Event: ev-host.",
+      untrusted: null,
+    });
+    expect(holdDevRefNamed("host:devbox")).toMatchObject({
+      label: "host devbox",
+      url: null,
     });
   });
 });

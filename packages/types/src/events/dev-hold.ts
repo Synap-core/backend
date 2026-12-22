@@ -1,6 +1,6 @@
 /**
  * IS THE DEV FACT IN? — whether the fact a hold waits on has been posted: a
- * pause whose `until.moves` names a dev fact (`pr:` / `main:` / `job:` /
+ * pause whose `until.moves` names a dev fact (`pr:` / `main:` / `job:` / `host:` /
  * `ai:`, `HoldDevRef` in `lifecycle/hold.ts`) resumes when this says yes.
  *
  * PURE: the hold-resume worker reads the rows (`@synap/jobs`
@@ -24,6 +24,9 @@
  *            `devbox <name>`, what the devbox producer posts) that ended after
  *            the pause began; with `to`, only that verdict. Job names are
  *            reused, so an earlier run of the same name says nothing.
+ *  - `host:` the newest `host.health` of that host name (`data.host`) observed
+ *            after the pause began says `healthy: true`. One saying `false`
+ *            resumes nothing; a server that never recovers never wakes it.
  *  - `ai:`   no dev event: the pod's own pull of its AI availability
  *            (`aiHoldMet`) reads AI available, checked after the pause began.
  */
@@ -52,6 +55,9 @@ import {
   type DevLoopEventRowLike,
 } from "./pr-state.js";
 
+/** The observation type a host posts for its health (catalogued by lane A, `host.health`). */
+export const HOST_HEALTH_EVENT_TYPE = "host.health";
+
 /**
  * The hold ref (`until.moves`, in its stored spelling) a just-recorded fact may
  * resume: a PR's merge or close, a snapshot whose main is green, a devbox
@@ -75,6 +81,14 @@ export function holdDevFactOf(type: string, data: unknown): string | null {
     record(d.main).health === "ok"
   ) {
     return holdDevMovesRef({ kind: "main", repo });
+  }
+  if (
+    type === HOST_HEALTH_EVENT_TYPE &&
+    typeof d.host === "string" &&
+    d.healthy === true
+  ) {
+    const host = parseHoldDevRef(`host:${d.host}`);
+    return host ? holdDevMovesRef(host) : null;
   }
   const job =
     type === DEV_LOOP_EVENT_TYPES.ciFinished ? devboxJobOf(d.workflow) : null;
@@ -138,6 +152,7 @@ export type HoldDevSettled = (
   | { by: "checks"; verdict: "red" | "green"; run: HoldDevRun }
   | { by: "main_green" }
   | { by: "job"; verdict: "passed" | "failed"; run: HoldDevRun }
+  | { by: "host_healthy" }
 ) & { eventId?: string };
 
 /** The `eventId` a settled fact carries: its row's id, when the row has one. */
@@ -207,7 +222,7 @@ function checksRun(
 }
 
 /**
- * What a hold on a dev fact NAMES (`until.moves` = `pr:` / `main:` / `job:` /
+ * What a hold on a dev fact NAMES (`until.moves` = `pr:` / `main:` / `job:` / `host:` /
  * `ai:`): its words (`holdDevRefLabel`: `backend#539`, `backend main`,
  * `job kit-h`, `AI availability`) and, for a PR, its page on GitHub. A repo's
  * main, a devbox job and the AI have no page the pod knows, so they are named
@@ -352,6 +367,21 @@ export function holdSettled(
       if (until.to != null && verdict !== until.to) return null;
       return { by: "job", verdict, run: runOf(run.data), ...factOf(run.row) };
     }
+    case "host": {
+      const seen = newest(
+        rows,
+        (row, data) =>
+          row.type === HOST_HEALTH_EVENT_TYPE &&
+          data.host === ref.name &&
+          new Date(row.timestamp).getTime() > sinceMs,
+        (row) => new Date(row.timestamp).getTime()
+      );
+      // The newest reading decides: a host that fell sick again since says
+      // nothing a waiter means (the reader hands only the healthy ones).
+      return seen?.data.healthy === true
+        ? { by: "host_healthy", ...factOf(seen.row) }
+        : null;
+    }
   }
 }
 
@@ -398,6 +428,8 @@ function endedNote(
           : `The checks of ${name} passed.`,
         settled.run
       );
+    case "host_healthy":
+      return { line: `${name} is healthy.`, untrusted: null };
     case "job":
       return runNote(
         settled.verdict === "failed"

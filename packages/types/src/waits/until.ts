@@ -181,7 +181,7 @@ type FactLookBack = {
  *  - `wait.proposal`: no longer pending, whenever;
  *  - `fact.pr`: merged or closed, whenever; its checks: a run that ended
  *    after `since`; `settles`: merged or closed whenever, or a red run after;
- *  - `fact.main`, `fact.job`, `fact.ai`: a reading made after `since`.
+ *  - `fact.main`, `fact.job`, `fact.host`, `fact.ai`: a reading made after `since`.
  */
 export const WAIT_LOOK_BACK = {
   date: "state",
@@ -199,6 +199,7 @@ export const WAIT_LOOK_BACK = {
     },
     main: { default: "edge" },
     job: { default: "edge", passed: "edge", failed: "edge" },
+    host: { default: "edge", healthy: "edge" },
     ai: { default: "edge" },
   },
 } as const satisfies {

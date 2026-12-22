@@ -126,6 +126,7 @@ import {
 } from "@synap-core/types/waits";
 import {
   DEV_LOOP_EVENT_TYPES,
+  HOST_HEALTH_EVENT_TYPE,
   aiHoldMet,
   devboxJobWorkflow,
   holdReadsChecks,
@@ -358,6 +359,9 @@ export async function readFactRows(
         ]
       : []
   );
+  const hosts = holds.flatMap(({ ref, userId, since }) =>
+    ref.kind === "host" ? [{ user: userId, host: ref.name, since }] : []
+  );
   const earliest = (xs: ReadonlyArray<{ since: string }>) =>
     new Date(Math.min(...xs.map((x) => Date.parse(x.since))));
   const tuples = (rows: ReadonlyArray<ReadonlyArray<string>>) =>
@@ -378,7 +382,7 @@ export async function readFactRows(
     types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
     since: earliest(mains),
   });
-  const [prRows, mainRows, jobRows, prCheckRows] = await Promise.all([
+  const [prRows, mainRows, jobRows, prCheckRows, hostRows] = await Promise.all([
     prs.length
       ? db
           .select(select)
@@ -499,6 +503,33 @@ export async function readFactRows(
             )
           )
       : Promise.resolve([] as Row[]),
+    // A host: the newest HEALTHY reading per owner and host since the earliest
+    // pause. Only healthy rows: a host that fell sick again before the sweep
+    // ran must not hide the recovery a waiter wants.
+    hosts.length
+      ? db
+          .selectDistinctOn(
+            [events.userId, drizzleSql`${events.data}->>'host'`],
+            select
+          )
+          .from(events)
+          .where(
+            and(
+              eq(events.type, HOST_HEALTH_EVENT_TYPE),
+              drizzleSql`(${events.userId}, ${events.data}->>'host') in (${tuples(
+                hosts.map((h) => [h.user, h.host])
+              )})`,
+              drizzleSql`${events.data}->>'healthy' = 'true'`,
+              gt(events.timestamp, earliest(hosts)),
+              trusted(events.data)
+            )
+          )
+          .orderBy(
+            events.userId,
+            drizzleSql`${events.data}->>'host'`,
+            desc(events.timestamp)
+          )
+      : Promise.resolve([] as Row[]),
   ]);
   const data = (r: Row) => (r.data ?? {}) as Record<string, unknown>;
   const after = (r: Row, since: string) =>
@@ -542,6 +573,10 @@ export async function readFactRows(
           (r) => mine(r) && data(r).workflow === workflow && after(r, h.since)
         );
       }
+      case "host":
+        return (hostRows as Row[]).filter(
+          (r) => mine(r) && data(r).host === ref.name && after(r, h.since)
+        );
     }
   });
 }

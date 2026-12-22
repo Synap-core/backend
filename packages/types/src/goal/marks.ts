@@ -371,6 +371,8 @@ function devHoldResumes(
         : to === "failed"
           ? "resumes when the tests fail"
           : "resumes when the tests finish";
+    case "host":
+      return `resumes when ${name} is healthy again`;
     case "ai":
       return "resumes when AI is available again";
   }
