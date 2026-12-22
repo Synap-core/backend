@@ -73847,6 +73847,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				flowType: "agent_write" | "automation" | "capability" | "capture" | "chat" | "playbook" | "session";
 				id: string;
+				startedAt?: string | undefined;
 			};
 			meta: object;
 			output: UnifiedRunDetail | null;
@@ -73878,6 +73879,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					subjectEntityId?: string | undefined;
 					workspaceId?: string | undefined;
 				} | undefined;
+				since?: string | undefined;
 				status?: "blocked" | "blocked_by_policy" | "cancelled" | "completed" | "failed" | "paused" | "proposed" | "queued" | "running" | "skipped" | "waiting_on_you" | undefined;
 			};
 			meta: object;

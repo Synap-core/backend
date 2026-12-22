@@ -14,9 +14,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../../services/runs/index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   listRuns: vi.fn(async () => []),
+  getRun: vi.fn(async () => null),
 }));
 
-import { listRuns } from "../../../services/runs/index.js";
+import { listRuns, getRun } from "../../../services/runs/index.js";
 import { registerRunsRoutes } from "./runs.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
@@ -37,6 +38,7 @@ function buildApp(): HubHono {
 
 beforeEach(() => {
   vi.mocked(listRuns).mockClear();
+  vi.mocked(getRun).mockClear();
 });
 
 describe("GET /runs scope", () => {
@@ -61,5 +63,61 @@ describe("GET /runs scope", () => {
     const res = await buildApp().request("/runs?workspaceId=not-a-uuid");
     expect(res.status).toBe(400);
     expect(listRuns).not.toHaveBeenCalled();
+  });
+
+  it("forwards `since` as a Date to listRuns", async () => {
+    const since = new Date(Date.now() - 60 * 86_400_000).toISOString();
+    const res = await buildApp().request(`/runs?since=${since}`);
+    expect(res.status).toBe(200);
+    expect(vi.mocked(listRuns).mock.calls[0]![0]).toMatchObject({
+      since: new Date(since),
+    });
+  });
+
+  it("a malformed `since` is a 400", async () => {
+    const res = await buildApp().request("/runs?since=yesterday");
+    expect(res.status).toBe(400);
+    expect(listRuns).not.toHaveBeenCalled();
+  });
+
+  it("a `since` more than 365 days back is a 400", async () => {
+    const old = new Date(Date.now() - 400 * 86_400_000).toISOString();
+    const res = await buildApp().request(`/runs?since=${old}`);
+    expect(res.status).toBe(400);
+    expect(listRuns).not.toHaveBeenCalled();
+  });
+
+  it("a future `since` is allowed", async () => {
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    const res = await buildApp().request(`/runs?since=${future}`);
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("GET /runs/:id startedAt hint", () => {
+  const RUN = "55555555-5555-4555-8555-555555555555";
+
+  it("forwards `startedAt` as a Date to getRun", async () => {
+    const at = "2026-12-01T10:00:00.000Z";
+    await buildApp().request(
+      `/runs/${RUN}?flowType=capability&startedAt=${at}`
+    );
+    expect(vi.mocked(getRun).mock.calls[0]![0]).toMatchObject({
+      id: RUN,
+      startedAt: new Date(at),
+    });
+  });
+
+  it("no hint ⇒ no startedAt key (the epoch read-guard stays)", async () => {
+    await buildApp().request(`/runs/${RUN}?flowType=capability`);
+    expect(vi.mocked(getRun).mock.calls[0]![0]).not.toHaveProperty("startedAt");
+  });
+
+  it("a malformed hint is a 400", async () => {
+    const res = await buildApp().request(
+      `/runs/${RUN}?flowType=capability&startedAt=nope`
+    );
+    expect(res.status).toBe(400);
+    expect(getRun).not.toHaveBeenCalled();
   });
 });
