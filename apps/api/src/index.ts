@@ -57,6 +57,7 @@ import {
   refuseGuestSession,
   podAccessOf,
   appSessionMiddleware,
+  mcpToolTimings,
 } from "@synap/api";
 import { serve } from "@hono/node-server";
 import { parseProcessRole, stopBoss, stopLocalSyncDriver } from "@synap/jobs";
@@ -1781,6 +1782,12 @@ process.on("uncaughtException", (error) => {
       await usageTelemetry.flushNow();
     } catch (err) {
       apiLogger.error({ err }, "Error flushing usage telemetry");
+    }
+    try {
+      mcpToolTimings.stop();
+      await mcpToolTimings.flushNow();
+    } catch (err) {
+      apiLogger.error({ err }, "Error flushing MCP tool timings");
     }
     try {
       await stopBoss();

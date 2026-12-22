@@ -264,6 +264,9 @@ describe("W6 read/resolve verbs — registry", () => {
       // the pod's own engine's report; it creates nothing. The other pdf.*
       // verbs make a new file and stay gated.
       "pdf.info",
+      // perf.report (0563): pod-wide statement and tool timings; writes
+      // nothing, and gates itself (owner or admin with full access).
+      "perf.report",
       // pod_health.read_section (pod health W2, lane G): one health section
       // through the diagnose read (`readHealthSection`); writes nothing, and
       // gates itself on the diagnose rule (owner or admin with full access;

@@ -111,6 +111,12 @@ import {
   handleFrameReadLogRetention,
 } from "./frame-read-log-retention.js";
 import {
+  PERF_RETENTION_QUEUE,
+  PERF_SNAPSHOT_QUEUE,
+  handlePerfRetention,
+  handlePerfSnapshot,
+} from "./perf-snapshot.js";
+import {
   WRITE_RECEIPTS_RETENTION_QUEUE,
   handleWriteReceiptsRetention,
 } from "./write-receipts-retention.js";
@@ -438,6 +444,9 @@ const ALL_QUEUES = [
   API_USAGE_RETENTION_QUEUE,
   // Frame read log: 30-day retention of frame_read_log (0456).
   FRAME_READ_LOG_RETENTION_QUEUE,
+  // Perf report (0563): the 10-minute statement snapshot + 30-day retention.
+  PERF_SNAPSHOT_QUEUE,
+  PERF_RETENTION_QUEUE,
   // Write receipts: 24-hour retention of write_receipts (0531).
   WRITE_RECEIPTS_RETENTION_QUEUE,
   // Phone push hygiene: Expo receipts per send + the daily unused-phone sweep.
@@ -1034,6 +1043,16 @@ export async function registerAllWorkers(): Promise<void> {
     await handleFrameReadLogRetention();
   });
   logger.info("Registered worker: frame-read-log-retention");
+
+  // Perf report (0563): statement snapshot (every 10 min) + retention (daily)
+  await boss.work(PERF_SNAPSHOT_QUEUE, async () => {
+    await handlePerfSnapshot();
+  });
+  logger.info("Registered worker: perf-snapshot");
+  await boss.work(PERF_RETENTION_QUEUE, async () => {
+    await handlePerfRetention();
+  });
+  logger.info("Registered worker: perf-retention");
 
   // Write receipts retention (cron: hourly at :43)
   await boss.work(WRITE_RECEIPTS_RETENTION_QUEUE, async () => {

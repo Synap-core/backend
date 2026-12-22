@@ -3896,6 +3896,29 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "causes",
     addedBy: "0392_server_faults.sql",
   },
+  // Perf report (0563): the 10-minute statement snapshot writes the baseline
+  // and intervals, every API process flushes MCP tool timings, and
+  // `perf.report` reads all four. Absence fails each of them (42P01).
+  {
+    table: "perf_statement_baseline",
+    column: "counters",
+    addedBy: "0563_perf_report.sql",
+  },
+  {
+    table: "perf_intervals",
+    column: "total_exec_ms",
+    addedBy: "0563_perf_report.sql",
+  },
+  {
+    table: "perf_interval_statements",
+    column: "exec_ms",
+    addedBy: "0563_perf_report.sql",
+  },
+  {
+    table: "perf_tool_buckets",
+    column: "max_ms",
+    addedBy: "0563_perf_report.sql",
+  },
 ];
 
 /**

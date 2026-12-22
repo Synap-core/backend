@@ -7593,3 +7593,45 @@ BEGIN
       WHERE "semantic_role" IS NOT NULL;
   END IF;
 END $$;
+
+-- 0563: perf report — Postgres statement intervals and MCP tool timings the
+-- pod measures itself (perf.report). Mirrors 0563_perf_report.sql.
+CREATE TABLE IF NOT EXISTS "perf_statement_baseline" (
+  "id"          smallint    PRIMARY KEY DEFAULT 1 CHECK ("id" = 1),
+  "taken_at"    timestamptz NOT NULL,
+  "stats_reset" timestamptz,
+  "counters"    jsonb       NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "perf_intervals" (
+  "id"               uuid             PRIMARY KEY DEFAULT gen_random_uuid(),
+  "started_at"       timestamptz      NOT NULL,
+  "ended_at"         timestamptz      NOT NULL,
+  "status"           text             NOT NULL CHECK ("status" IN ('measured', 'unavailable')),
+  "reason"           text,
+  "total_exec_ms"    double precision,
+  "total_calls"      bigint,
+  "statements"       integer,
+  "reset_statements" integer
+);
+
+CREATE INDEX IF NOT EXISTS "perf_intervals_ended_at_idx"
+  ON "perf_intervals" ("ended_at");
+
+CREATE TABLE IF NOT EXISTS "perf_interval_statements" (
+  "interval_id" uuid             NOT NULL REFERENCES "perf_intervals"("id") ON DELETE CASCADE,
+  "queryid"     text             NOT NULL,
+  "calls"       bigint           NOT NULL,
+  "exec_ms"     double precision NOT NULL,
+  CONSTRAINT "perf_interval_statements_pk" PRIMARY KEY ("interval_id", "queryid")
+);
+
+CREATE TABLE IF NOT EXISTS "perf_tool_buckets" (
+  "bucket_start" timestamptz NOT NULL,
+  "tool"         text        NOT NULL,
+  "calls"        integer     NOT NULL DEFAULT 0,
+  "failures"     integer     NOT NULL DEFAULT 0,
+  "total_ms"     bigint      NOT NULL DEFAULT 0,
+  "max_ms"       integer     NOT NULL DEFAULT 0,
+  CONSTRAINT "perf_tool_buckets_pk" PRIMARY KEY ("bucket_start", "tool")
+);

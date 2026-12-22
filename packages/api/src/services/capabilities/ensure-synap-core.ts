@@ -1636,6 +1636,31 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "perf.report",
+      kind: "builtin",
+      scope: "pod",
+      // No intent fits a pod-internal load read: reached by name, from a
+      // playbook stage's tools, an automation or synap_run_capability
+      // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire). Not
+      // admitted for a limited key (FENCED_RAW_VERB_PERMISSIONS omits it).
+      description:
+        "Read what the pod measured of its own load over a window (default: the last hour): Postgres statement time from pg_stat_statements, snapshotted every 10 minutes (total time and calls over every statement, and the top statements with calls, time, mean, share of the total and their normalized SQL text), and MCP tool timings (calls, failures, total, mean and max ms per tool), each with the same-length window just before for deltas. Use when: the pod is slow or its database is busy and you need which statements or tools cost. statements.status is 'measured', 'unavailable' (pg_stat_statements could not be read: reason says why; totals are null, never zero) or 'not_measured_yet'. Only the pod owner or an admin, or an agent or the pod's AI acting for one, with a full-access key; anyone else is refused. Args: since, until (ISO times). Read-only.",
+      parameters: {
+        type: "object",
+        properties: {
+          since: {
+            type: "string",
+            description:
+              "Window start, ISO time (default: one hour before until).",
+          },
+          until: {
+            type: "string",
+            description: "Window end, ISO time (default: now).",
+          },
+        },
+      },
+    },
+    {
       name: "governance.recommend_tighten_posture",
       kind: "builtin",
       scope: "pod",

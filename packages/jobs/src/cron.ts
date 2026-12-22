@@ -133,6 +133,12 @@ import {
   FRAME_READ_LOG_RETENTION_QUEUE,
 } from "./workers/frame-read-log-retention.js";
 import {
+  PERF_RETENTION_CRON,
+  PERF_RETENTION_QUEUE,
+  PERF_SNAPSHOT_CRON,
+  PERF_SNAPSHOT_QUEUE,
+} from "./workers/perf-snapshot.js";
+import {
   WRITE_RECEIPTS_RETENTION_CRON,
   WRITE_RECEIPTS_RETENTION_QUEUE,
 } from "./workers/write-receipts-retention.js";
@@ -578,6 +584,14 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info(
     "Registered cron: frame-read-log-retention (daily at 2:35 AM UTC)"
   );
+
+  // Perf report (0563): the pod measures its own statements every 10 min
+  // (22 Dec 2026: finding why Postgres ran at 4/4 cores took root SSH), and
+  // keeps 30 days of intervals and MCP tool buckets.
+  await scheduleSafe(boss, PERF_SNAPSHOT_QUEUE, PERF_SNAPSHOT_CRON, {});
+  logger.info("Registered cron: perf-snapshot (every 10 min)");
+  await scheduleSafe(boss, PERF_RETENTION_QUEUE, PERF_RETENTION_CRON, {});
+  logger.info("Registered cron: perf-retention (daily at 2:45 AM UTC)");
 
   // Write receipts keep 24 hours (write_receipts, 0531): hourly, in batches.
   await scheduleSafe(
