@@ -333,6 +333,51 @@ describe("code-host://github: which pass a call asks", () => {
     expect(checks!.body.purpose).toBe("read");
   });
 
+  it("an issue write asks push with exactly issues: write; a review comment keeps pull_requests: write", async () => {
+    // One mint per call: the cache would otherwise serve the second issue
+    // write with the first one's token (same person, permission, repository).
+    const permissionsOf = async (method: string, path: string) => {
+      __resetCodeHostTokenCacheForTests();
+      cpCalls = [];
+      const r = await call({ method, path });
+      expect(r.success, path).toBe(true);
+      expect(mints(), path).toHaveLength(1);
+      expect(mints()[0]!.body.purpose, path).toBeUndefined();
+      return mints()[0]!.body.permissions;
+    };
+    // Creating an issue.
+    expect(
+      await permissionsOf("POST", "/repos/Synap-core/app-bases/issues")
+    ).toEqual({ issues: "write" });
+    // A comment on an issue (a plain issue or a pull request's conversation).
+    expect(
+      await permissionsOf(
+        "POST",
+        "/repos/Synap-core/app-bases/issues/12/comments"
+      )
+    ).toEqual({ issues: "write" });
+    // Its labels and assignees.
+    expect(
+      await permissionsOf(
+        "POST",
+        "/repos/Synap-core/app-bases/issues/12/labels"
+      )
+    ).toEqual({ issues: "write" });
+    expect(
+      await permissionsOf(
+        "POST",
+        "/repos/Synap-core/app-bases/issues/12/assignees"
+      )
+    ).toEqual({ issues: "write" });
+    // A pull request review comment stays a pull request write.
+    expect(
+      await permissionsOf(
+        "POST",
+        "/repos/Synap-core/app-bases/pulls/9/comments"
+      )
+    ).toEqual({ pull_requests: "write" });
+  });
+
   it("a write whose permission this pod does not know is refused, never sent with a wider token", async () => {
     const r = await call({
       method: "DELETE",

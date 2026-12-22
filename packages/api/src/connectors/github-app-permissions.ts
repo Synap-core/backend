@@ -32,13 +32,14 @@ export const GITHUB_READ_PASS_PERMISSIONS = {
  * it: the call is then refused, never sent with a wider token.
  *
  *   PUT  /repos/o/r/pulls/n/merge        contents: write
- *   ...  /repos/o/r/pulls[/...]          pull_requests: write
- *   POST /repos/o/r/issues/n/comments    pull_requests: write (GitHub takes
- *        issues OR pull requests write; a push pass may name only the latter,
- *        so a comment on an issue that is not a pull request is refused by
- *        GitHub until the CP lets a push name `issues`)
- *   ...  /repos/o/r/issues[/...]         issues: write (the CP refuses it on a
- *        push today: GITHUB_MINT_INVALID, surfaced as such)
+ *   ...  /repos/o/r/pulls[/...]          pull_requests: write (a review
+ *        comment, /pulls/n/comments, included)
+ *   ...  /repos/o/r/issues[/...]         issues: write: creating an issue,
+ *        its comments (/issues/n/comments, which GitHub also uses for a pull
+ *        request's conversation; issues write serves both, so a comment on a
+ *        plain issue works), its labels and assignees. Needs the CP's push to
+ *        allow `issues` (CP3 follow-up); until then it is refused there
+ *        (GITHUB_MINT_INVALID), surfaced as such.
  *   ...  /repos/o/r/contents|git/...     contents: write
  *   POST /graphql                        pull_requests: write (the one GraphQL
  *        write the catalog makes: mark a pull request ready for review)
@@ -52,9 +53,6 @@ export function githubWritePermissions(
   if (rest === null) return null;
   if (/^\/pulls\/[^/]+\/merge$/.test(rest)) return { contents: "write" };
   if (/^\/pulls(\/|$)/.test(rest)) return { pull_requests: "write" };
-  if (/^\/issues\/[^/]+\/comments$/.test(rest)) {
-    return { pull_requests: "write" };
-  }
   if (/^\/issues(\/|$)/.test(rest)) return { issues: "write" };
   if (/^\/(contents|git)(\/|$)/.test(rest)) return { contents: "write" };
   return null;
