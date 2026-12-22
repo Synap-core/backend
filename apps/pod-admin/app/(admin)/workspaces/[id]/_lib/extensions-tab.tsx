@@ -146,7 +146,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
         <ResourceRowEmpty message={t("ext.none")} />
         <Button
           as={Link}
-          href="/marketplace"
+          href="/"
           size="sm"
           variant="flat"
           radius="md"
@@ -312,7 +312,7 @@ function OffConsequence({ ext, t }: { ext: SpaceExtension; t: T }) {
           <Groups groups={idle} t={t} />
         </Part>
       )}
-      {unseen.length > 99 && (
+      {unseen.length > 0 && (
         <Part title={t("part.unseen")}>
           <Groups groups={unseen} t={t} />
         </Part>
@@ -324,7 +324,7 @@ function OffConsequence({ ext, t }: { ext: SpaceExtension; t: T }) {
           </p>
         </Part>
       )}
-      {ext.requiredBy.length > 99 && (
+      {ext.requiredBy.length > 0 && (
         <Part title={t("part.requiredBy")}>
           <p className="text-warning">
             {ext.requiredBy
