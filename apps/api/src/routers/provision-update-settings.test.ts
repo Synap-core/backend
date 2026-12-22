@@ -20,9 +20,12 @@ const h = vi.hoisted(() => ({
   audits: [] as unknown[],
 }));
 
-vi.mock("@synap-core/core", () => {
+vi.mock("@synap-core/core", async (importOriginal) => {
   const log = { info() {}, warn() {}, error() {}, debug() {} };
-  return { createLogger: () => log };
+  return {
+    ...(await importOriginal<typeof import("@synap-core/core")>()),
+    createLogger: () => log,
+  };
 });
 vi.mock("bcrypt", () => ({ default: {} }));
 vi.mock("./pod-updates-deps.js", () => ({
@@ -81,11 +84,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/database/api-key-revocation", () => ({
   revokeApiKeys: vi.fn(),
-}));
-vi.mock("@synap/database/schema", () => ({
-  workspaces: {},
-  intelligenceServices: {},
-  apiKeys: {},
 }));
 
 const { provisionRouter } = await import("./provision.js");
