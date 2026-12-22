@@ -1439,7 +1439,7 @@ describe("early: GitHub decides the post, the verdict file is untrusted", () => 
         {
           file: "d.test.ts",
           kind: "stale",
-          reason: "r\u202eversed\u0007",
+          reason: "\u202ereversed\u0007",
           hint: "h\u200bint",
         },
       ],
