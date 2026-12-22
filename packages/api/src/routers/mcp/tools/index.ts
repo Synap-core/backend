@@ -473,7 +473,7 @@ const PLAYBOOK_PROCESS_INPUT = {
   ),
   activators: withoutAdvertisedBounds(
     playbookActivatorsSchema.describe(
-      "Workers: when the process starts on its subject (`run_ended` = a link: when a run of `playbook` ends). Mode 'propose' (default) or 'run' (only when cheap and safe). Grammar: skill system/synap/processes. Needs subjectProfileSlug (a schedule may run without); each compiles to a governed rule the owner can pause."
+      "Workers, when it starts: skill system/synap/processes (grammar, modes, params)."
     )
   ),
   humanOnlyStatuses: humanOnlyStatusesSchema.describe(

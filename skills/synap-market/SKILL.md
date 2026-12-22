@@ -733,7 +733,7 @@ Write it by hand from this example (trimmed from the catalog's `notion`):
 {
   "key": "acme-notion",
   "name": "Acme Notion",
-  "description": "Searches Notion. PRECONDITION: a Nango integration with providerConfigKey 'notion' must exist in the Nango account this pod uses, and each person must connect their Notion account in Settings → Connectors before install.",
+  "description": "Searches Notion. PRECONDITION: a Nango integration with providerConfigKey 'notion' must exist in the Nango account this pod uses, and each person must connect their Notion account (Sources › Add a source) before install.",
   "tools": [
     {
       "name": "notion",
@@ -783,7 +783,7 @@ Write it by hand from this example (trimmed from the catalog's `notion`):
 
 - `credentialRef` is `nango://<providerConfigKey>` and `config.providerConfigKey` repeats it. No `vault`, no key param.
 - **Write the precondition in the capability's `description`:** a Nango integration with that `providerConfigKey` (and the scopes the verbs need) must exist in the Nango account the pod uses, and each person connects their account BEFORE install.
-- **Bring your own Nango key.** A customer cannot add integrations to Synap's managed broker. They create the integration in their OWN Nango account, and the pod admin saves that Nango secret key in the pod's vault (Settings → Connectors). On a pod managed by the control plane that save is refused until the pod runs with `SYNAP_CONNECTOR_BROKER=local`: "This pod's connections are brokered by its control plane, so a local Nango key would bypass the broker. To self-host connectors instead, set SYNAP_CONNECTOR_BROKER=local on the pod." Tell the person that; never promise an integration on the managed broker.
+- **Bring your own Nango key.** A customer cannot add integrations to Synap's managed broker. They create the integration in their OWN Nango account, and the pod admin saves that Nango secret key in the pod's vault (Security). On a pod managed by the control plane that save is refused until the pod runs with `SYNAP_CONNECTOR_BROKER=local`: "This pod's connections are brokered by its control plane, so a local Nango key would bypass the broker. To self-host connectors instead, set SYNAP_CONNECTOR_BROKER=local on the pod." Tell the person that; never promise an integration on the managed broker.
 - No broker at all: the pod has no OAuth of its own yet. Offer an API key (A) when the service has one, or an MCP server (C).
 
 ## C. An MCP server
@@ -805,8 +805,8 @@ Both are optional fields of a `tools[]` entry.
 | Author            | `market.scaffold`, edit the draft, run the checklist below                   | nothing                                                                                                                                                                                                   |
 | Publish           | `market_publish` (call 1 returns `confirm_url`)                              | opens `confirm_url` and confirms; you cannot confirm for them                                                                                                                                             |
 | Install           | `run_capability market.install {slug, kind: "capability"}`: files a proposal | approves it, and types the key in the install form, OR answers your `provide {kind: "secret"}` ask: pass the `vault://<id>` it gives you as the key param (the pod links that secret, it never copies it) |
-| Connect OAuth     | an ask `provide {kind: "connection", service}`                               | signs in to the provider in Settings → Connectors, before install                                                                                                                                         |
-| Bring a Nango key | say what is needed                                                           | the pod admin saves the key in Settings → Connectors                                                                                                                                                      |
+| Connect OAuth     | an ask `provide {kind: "connection", service}`                               | signs in to the provider through the connect link (Sources › Add a source), before install                                                                                                                                         |
+| Bring a Nango key | say what is needed                                                           | the pod admin saves the key in Security                                                                                                                                                      |
 
 Never ask for a key in chat or in a `form` ask.
 
@@ -832,7 +832,7 @@ At the first call (the pod):
 - "Unsupported provider scheme. Supported: nango://, vault://, mcp://. Got: <ref>" The install now refuses such a ref, so this comes from a tool installed before that check or made another way: fix the definition and install it again.
 - "Tool kind "<kind>" is not executable for <scheme>://. Expected one of: ..." The tool's `kind` does not fit its scheme (table above).
 - "No connection broker is configured on this pod" No Nango key: the customer brings their own (B).
-- "No connection found for provider "<key>". Ask the user to connect it in Settings → Connectors."
+- "No connection found for provider "<key>". Ask the user to connect it here: <connect link>" (the pod admin's `/accounts/connect?service=<key>`), or "Sources › Add a source" when the pod has no public URL.
 - "Your "<key>" connection needs to be reconnected — its credential could not be refreshed (...)." The person signs in again.
 - "Vault secret "<id>" could not be resolved (missing or deleted)." The key was deleted: get a new one and run `capability.rotate_key`.
 - "Vault grant check failed: ..." An agent used a key that is not the capability's own and holds no grant for it.

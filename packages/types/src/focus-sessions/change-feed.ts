@@ -88,6 +88,12 @@ export interface WakeViewer {
  */
 export interface WakeRuleEvent {
   kind: string;
+  /**
+   * `asserted`: the fact came from a source that proved only a shared secret
+   * (the pod's own stamp on it). Such an event is news to show, never a
+   * doorbell: only a person's accept, or a verified copy, rings.
+   */
+  trust?: unknown;
   /** `session_message`: the pod's verdict at the post (false once read). */
   wake?: unknown;
   answer?: { relayedBy?: string | null } | null;
@@ -126,6 +132,9 @@ export function isWakeWorthy(
   viewer: WakeViewer = { agentUserId: null }
 ): boolean {
   if (!Object.hasOwn(SESSION_CHANGE_WAKE, event.kind)) return false;
+  // An unverified fact wakes nothing, whatever its kind's rule: acting on what
+  // a shared-secret source said is a proposal for a person, not a wake.
+  if (event.trust === "asserted") return false;
   const rule = SESSION_CHANGE_WAKE[event.kind as SessionChangeKind];
   if (rule !== "when") return rule === "always";
   const self = viewer.agentUserId;

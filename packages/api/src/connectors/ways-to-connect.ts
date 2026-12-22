@@ -168,5 +168,5 @@ export function noWayConnectedMessage(args: {
   const needs = args.verb
     ? `"${args.verb}" needs ${tool} connected with ${how}.`
     : `${tool} needs connecting with ${how}.`;
-  return `${needs} Nothing ran. Ask the user to connect it on the capability's page (Settings → Connectors).`;
+  return `${needs} Nothing ran. Ask the user to connect it in Sources › Add a source.`;
 }

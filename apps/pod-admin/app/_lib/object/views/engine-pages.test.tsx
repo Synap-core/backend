@@ -19,6 +19,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { ruleWhenWords } from "@synap-core/types/automations";
 import type { ProcessNeed, ProcessRead } from "@synap-core/types/processes";
 
 const PLAYBOOK = "11111111-1111-4111-8111-111111111111";
@@ -420,6 +421,20 @@ describe("an automation's page", () => {
     expect(header).not.toContain("Open in app");
   });
 
+  it("a start a process compiled is read-only: its owner is named and linked, and Pause stays", () => {
+    h.rule = {
+      ...(h.rule as object),
+      compiledStartOf: { playbookId: PLAYBOOK, playbookName: "Weekly review" },
+    };
+    const html = renderAutomation();
+    const page = text(html);
+    expect(page).toContain(
+      "This is how Weekly review starts. Change it on the process."
+    );
+    expect(html).toContain(`/${PLAYBOOK}`);
+    expect(text(headerOf(html))).toContain("Pause");
+  });
+
   it('names it by the vocabulary\'s noun, never "Rule"', () => {
     const html = renderAutomation();
     const header = text(headerOf(html));
@@ -430,6 +445,43 @@ describe("an automation's page", () => {
     const page = text(html);
     expect(page).not.toContain("Rule id");
     expect(page).not.toContain("Pause rule");
+  });
+});
+
+describe("a process page's When block", () => {
+  const start = (over: Record<string, unknown>) => ({
+    id: RULE,
+    name: "Compiled rule name",
+    role: "activator",
+    triggerType: "cron",
+    triggerConfig: { expression: "0 9 * * 1", timezone: "UTC" },
+    status: "active",
+    sortOrder: null,
+    nextRunAt: null,
+    ...over,
+  });
+
+  it("draws a start as its sentence with its on/off state, never the automation's name", () => {
+    h.process = processRead({
+      when: { automations: [start({})], workers: [], manualStart: true },
+    });
+    const page = text(renderProcess());
+    expect(page).toContain(
+      ruleWhenWords("cron", { expression: "0 9 * * 1", timezone: "UTC" }).text
+    );
+    expect(page).not.toContain("Compiled rule name");
+    expect(page).toContain("Active");
+  });
+
+  it("an automation that is not a start keeps its name", () => {
+    h.process = processRead({
+      when: {
+        automations: [start({ role: "member", name: "Weekly digest" })],
+        workers: [],
+        manualStart: false,
+      },
+    });
+    expect(text(renderProcess())).toContain("Weekly digest");
   });
 });
 

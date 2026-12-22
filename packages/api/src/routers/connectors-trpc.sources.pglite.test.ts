@@ -1,0 +1,351 @@
+/**
+ * `connectors.sources` through the real procedure on real Postgres (PGlite):
+ * one row per store, mine vs everyone (a non-admin is refused `everyone`),
+ * `email.thread` read as `mail`, a failing store named in `unavailable`, and
+ * a webhook source in a space the caller cannot see staying out of their list.
+ *
+ * Stubbed: the pod-admin probe (a set of ids), the sync door (returns runs).
+ * NOT COVERED: the Hub REST twin (same service), pod-admin rendering.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }>;
+    },
+    db: null as unknown,
+    admins: new Set<string>(),
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+  };
+  return state;
+});
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, db: await h.init(), getDb: async () => h.init() };
+});
+vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (userId: string) => h.admins.has(userId),
+}));
+vi.mock(
+  "../services/event-sync/connection-sync.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    getConnectionSyncStatus: vi.fn(async () => []),
+  })
+);
+vi.mock("../middleware/read-only-guard.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { readOnlyGuardMiddleware: t.middleware(({ next }) => next()) };
+});
+vi.mock("../middleware/audit-log.js", async () => {
+  const { t } = await import("../init-trpc.js");
+  return { auditLogMiddleware: t.middleware(({ next }) => next()) };
+});
+
+import {
+  listSources,
+  SourcesForbiddenError,
+} from "../services/sources/list-sources.js";
+import { connectorsRouter } from "./connectors-trpc.js";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.js";
+import type { Context } from "../types/context.js";
+
+const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
+
+const MEMBER = randomUUID();
+const ADMIN = randomUUID();
+const OTHER = randomUUID();
+const W1 = randomUUID(); // MEMBER's space
+const W2 = randomUUID(); // OTHER's space: MEMBER cannot see it
+const S1 = randomUUID();
+const S2 = randomUUID();
+const CAP = randomUUID();
+const SUB_OWN = randomUUID();
+const SUB_OTHER = randomUUID();
+const SUB_OWN_HIDDEN_SPACE = randomUUID();
+const TOOL = randomUUID();
+const CFG = randomUUID();
+const TOKEN = "SECRET-TOKEN-VALUE";
+
+const caller = (userId: string) =>
+  connectorsRouter.createCaller({
+    authenticated: true,
+    userId,
+  } as unknown as Context);
+
+beforeAll(async () => {
+  await h.init();
+  await h.client!.exec(pgliteAllTablesDdl());
+  for (const u of [MEMBER, ADMIN, OTHER]) {
+    await q(`insert into users (id, email) values ($1, $1 || '@x.test')`, [u]);
+  }
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values
+       ($1, 'W1', $3, '{}'::jsonb), ($2, 'W2', $4, '{}'::jsonb)`,
+    [W1, W2, MEMBER, OTHER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values
+       (gen_random_uuid(), $1, $2, 'owner'), (gen_random_uuid(), $3, $4, 'owner')`,
+    [W1, MEMBER, W2, OTHER]
+  );
+  await q(
+    `insert into capabilities (id, created_by, name) values ($1, $2, 'GitHub')`,
+    [CAP, MEMBER]
+  );
+  await q(
+    `insert into secrets (id, user_id, name, type, capability_id, account_hint, workspace_id) values
+       ($1, $3, 'conn', 'api_key', $5, 'acc-1', $4),
+       ($2, $6, 'conn', 'api_key', $5, 'acc-2', null)`,
+    [S1, S2, MEMBER, W1, CAP, OTHER]
+  );
+  await q(
+    `insert into webhook_subscriptions (id, user_id, workspace_id, name, direction, event_types, secret, active, last_triggered_at) values
+       ($1, $4, $5, 'Own hook', 'inbound', '{}', 'sek', true, '2026-12-19T10:00:00Z'),
+       ($2, $6, $7, 'Other hook', 'inbound', '{}', 'sek', true, null),
+       ($3, $4, $7, 'Own hook in a space not visible', 'inbound', '{}', 'sek', false, null)`,
+    [SUB_OWN, SUB_OTHER, SUB_OWN_HIDDEN_SPACE, MEMBER, W1, OTHER, W2]
+  );
+  await q(
+    `insert into tools (id, name, created_by, workspace_id, status, metadata) values ($1, 'cal_com', $2, $3, 'active', $4::jsonb)`,
+    [
+      TOOL,
+      MEMBER,
+      W1,
+      JSON.stringify({
+        calcom: {
+          webhook: {
+            token: TOKEN,
+            secretVaultRef: "vault://x",
+            workspaceId: W1,
+            ownerUserId: MEMBER,
+          },
+        },
+        sync: { kinds: { booking: { arrival: "push" } } },
+      }),
+    ]
+  );
+  await q(
+    `insert into source_configs (id, user_id, workspace_id, provider_type, name, config, enabled, metadata) values
+       ($1, $2, null, 'rss-direct', 'A feed', $3::jsonb, true, '{}'::jsonb)`,
+    [
+      CFG,
+      ADMIN,
+      JSON.stringify({ url: "https://u:pw@example.com/feed.xml?token=abc" }),
+    ]
+  );
+}, 120_000);
+
+beforeEach(() => {
+  h.admins.clear();
+  vi.mocked(getConnectionSyncStatus).mockReset();
+  vi.mocked(getConnectionSyncStatus).mockImplementation((async () => [
+    {
+      provider: "github",
+      connectionId: S1,
+      kind: "email.thread",
+      enabled: true,
+      phase: "synced",
+      lastRunAt: "2026-12-20T10:00:00.000Z",
+    },
+    {
+      provider: "github",
+      connectionId: S1,
+      kind: "mail",
+      enabled: true,
+      phase: "synced",
+      lastRunAt: "2026-12-18T10:00:00.000Z",
+    },
+  ]) as never);
+});
+
+describe("connectors.sources — everyone (pod admin)", () => {
+  it("returns one row per store, each with its own mode and no secret", async () => {
+    h.admins.add(ADMIN);
+    const res = await caller(ADMIN).sources({ whose: "everyone" });
+    expect(res.unavailable).toEqual([]);
+    const byStore = (s: string) => res.sources.filter((r) => r.store === s);
+    expect(
+      byStore("connection")
+        .map((r) => r.id)
+        .sort()
+    ).toEqual([S1, S2].sort());
+    expect(byStore("webhook_subscription")).toHaveLength(3);
+    expect(byStore("tool_webhook")).toHaveLength(1);
+    expect(byStore("source_config")).toHaveLength(1);
+
+    expect(byStore("connection").find((r) => r.id === S1)).toMatchObject({
+      provider: "github",
+      ownerUserId: MEMBER,
+      workspaceId: W1,
+      href: `/sources/${S1}`,
+    });
+    expect(byStore("webhook_subscription")[0]!.intakes[0]!.mode).toBe("push");
+    expect(byStore("tool_webhook")[0]).toMatchObject({
+      ownerUserId: MEMBER,
+      workspaceId: W1,
+      binding: null,
+      // No /sources page: its page is the tool's.
+      href: null,
+      intakes: [{ type: "booking", mode: "push" }],
+    });
+    expect(byStore("source_config")[0]).toMatchObject({
+      intakes: [{ mode: "feed" }],
+      state: "needs_moving",
+      binding: "https://example.com/feed.xml",
+    });
+    // Neither the token nor a webhook secret ever leaves.
+    const wire = JSON.stringify(res);
+    expect(wire).not.toContain(TOKEN);
+    expect(wire).not.toContain("sek");
+    expect(wire).not.toContain("vault://");
+  });
+});
+
+describe("listSources — the service refuses `everyone` itself", () => {
+  it("throws for a non-admin, whatever door called it", async () => {
+    await expect(
+      listSources({
+        userId: MEMBER,
+        access: {} as never,
+        whose: "everyone",
+      })
+    ).rejects.toBeInstanceOf(SourcesForbiddenError);
+  });
+});
+
+describe("connectors.sources — mine", () => {
+  it("refuses `everyone` to a non-admin", async () => {
+    await expect(
+      caller(MEMBER).sources({ whose: "everyone" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("lists only the caller's own rows, and none in a space they cannot see", async () => {
+    const res = await caller(MEMBER).sources({});
+    const ids = res.sources.map((r) => r.id).sort();
+    expect(ids).toEqual([S1, SUB_OWN, TOOL].sort());
+    // Another person's hook, and one's own hook in a space no longer visible.
+    expect(ids).not.toContain(SUB_OTHER);
+    expect(ids).not.toContain(SUB_OWN_HIDDEN_SPACE);
+    // A member holds no feed pollers (pod admin's), and that is not a failure.
+    expect(res.unavailable).toEqual([]);
+    expect(getConnectionSyncStatus).toHaveBeenCalledWith({ userId: MEMBER });
+  });
+
+  it("filters by workspace", async () => {
+    h.admins.add(ADMIN);
+    const res = await caller(ADMIN).sources({
+      whose: "everyone",
+      workspaceId: W2,
+    });
+    expect(res.sources.map((r) => r.id)).toEqual(
+      expect.arrayContaining([SUB_OTHER, SUB_OWN_HIDDEN_SPACE])
+    );
+    expect(res.sources.every((r) => r.workspaceId === W2)).toBe(true);
+  });
+});
+
+describe("connectors.sources — intakes and failures", () => {
+  it.each([
+    ["rate_limit", "live"],
+    ["temporary", "live"],
+    ["our_bug", "failing"],
+  ])("a run failed with %s reads %s", async (remedy, state) => {
+    vi.mocked(getConnectionSyncStatus).mockImplementation((async () => [
+      {
+        provider: "github",
+        connectionId: S1,
+        kind: "mail",
+        enabled: true,
+        phase: "failed",
+        error: "boom",
+        failure: { errorClass: "unknown", remedy },
+      },
+    ]) as never);
+    const res = await caller(MEMBER).sources({});
+    expect(res.sources.find((r) => r.id === S1)!.state).toBe(state);
+  });
+
+  it("reads the old email.thread key as the one type `mail`, once", async () => {
+    const res = await caller(MEMBER).sources({});
+    const conn = res.sources.find((r) => r.id === S1)!;
+    expect(conn.intakes).toEqual([
+      {
+        type: "mail",
+        mode: "pull",
+        state: "live",
+        lastArrivalAt: "2026-12-20T10:00:00.000Z",
+      },
+    ]);
+  });
+
+  it("two services on one account hint are two rows, one service under two capabilities is one", async () => {
+    const CAP2 = randomUUID();
+    const CAP3 = randomUUID();
+    const SX = randomUUID();
+    const SY = randomUUID();
+    await q(
+      `insert into capabilities (id, created_by, name) values ($1, $3, 'Slack'), ($2, $3, 'GitHub')`,
+      [CAP2, CAP3, MEMBER]
+    );
+    await q(
+      `insert into secrets (id, user_id, name, type, capability_id, account_hint, workspace_id) values
+         ($1, $3, 'conn', 'api_key', $4, 'acc-1', $5),
+         ($2, $3, 'conn', 'api_key', $6, 'acc-1', $5)`,
+      [SX, SY, MEMBER, CAP2, W1, CAP3]
+    );
+    try {
+      const res = await caller(MEMBER).sources({});
+      const conns = res.sources.filter((r) => r.store === "connection");
+      // S1 + SY (both GitHub, hint acc-1) are ONE row; SX (Slack) is another.
+      expect(conns).toHaveLength(2);
+      expect(conns.map((c) => c.provider).sort()).toEqual(["github", "slack"]);
+      // The merged row is findable by either of its registry ids.
+      const github = conns.find((c) => c.provider === "github")!;
+      expect([...github.connectionIds!].sort()).toEqual([S1, SY].sort());
+    } finally {
+      await q(`delete from secrets where id in ($1, $2)`, [SX, SY]);
+      await q(`delete from capabilities where id in ($1, $2)`, [CAP2, CAP3]);
+    }
+  });
+
+  it("names a store whose read failed instead of listing it empty", async () => {
+    await h.client!.exec(
+      `alter table webhook_subscriptions rename to webhook_subscriptions_gone`
+    );
+    try {
+      const res = await caller(MEMBER).sources({});
+      expect(res.unavailable).toEqual(["webhook_subscription"]);
+      expect(res.sources.map((r) => r.id).sort()).toEqual([S1, TOOL].sort());
+    } finally {
+      await h.client!.exec(
+        `alter table webhook_subscriptions_gone rename to webhook_subscriptions`
+      );
+    }
+  });
+
+  it("a sync door that throws reports `connection` unavailable", async () => {
+    vi.mocked(getConnectionSyncStatus).mockRejectedValue(new Error("down"));
+    const res = await caller(MEMBER).sources({});
+    expect(res.unavailable).toEqual(["connection"]);
+    expect(res.sources.map((r) => r.id).sort()).toEqual([SUB_OWN, TOOL].sort());
+  });
+});

@@ -9,9 +9,9 @@
 
 import Link from "next/link";
 import { ArrowUpRight, Globe } from "lucide-react";
-import { Suspense, useEffect } from "react";
+import { Suspense } from "react";
 import { trpc } from "../../../lib/trpc";
-import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
+import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import { PageFallback } from "../components/page-header";
@@ -21,15 +21,21 @@ import {
   ResourceRowSkeleton,
 } from "../components/resource-row";
 import { SectionCard } from "../components/section-card";
+import { useConsoleRole } from "../components/side-nav-role";
 import { REACH_CATALOGS } from "./_lib/reach-copy";
 import { SourcesList } from "./_lib/sources-list";
 
 export default function SourcesPage() {
+  // "Where the pod may call" reads admin doors (`govConfig.*`): a member's
+  // page is their own sources only.
+  const isAdmin = useConsoleRole() === "admin";
   // The list reads its filters from the address (`useSearchParams`): wrap in
   // Suspense per Next 16's App Router contract.
   return (
     <Suspense fallback={<PageFallback />}>
-      <SourcesList footer={<WhereThePodMayCallSection />} />
+      <SourcesList
+        footer={isAdmin ? <WhereThePodMayCallSection /> : undefined}
+      />
     </Suspense>
   );
 }
@@ -53,9 +59,7 @@ function WhereThePodMayCallSection() {
     retry: false,
   });
 
-  useEffect(() => {
-    if (podWide.isError) redirectToLoginIfUnauthorized(podWide.error);
-  }, [podWide.isError, podWide.error]);
+  useReauthOnUnauthorized(podWide.error, bySkill.error);
 
   const podHosts = (podWide.data?.hosts ?? []).map((h) => h.host);
   const skills = bySkill.data?.skills ?? [];

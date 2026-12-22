@@ -39,13 +39,16 @@ import {
   resolveObjectNounPlural,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
-import { resolveServiceName } from "@synap-core/types/service-marks";
 import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
 import type { SourceRemedy } from "@synap-core/types/failures";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navLabel } from "../../../../lib/console-nav";
-import { formatDate, formatRelative } from "../../../../lib/format";
+import {
+  formatDate,
+  formatRelative,
+  readableError,
+} from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
 import { useConsoleRole } from "../../components/side-nav-role";
@@ -90,10 +93,15 @@ import {
   type SourceStateView,
   type SyncRowInput,
 } from "./source-page-model";
+import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
+import { cardStateOfPhase } from "./source-list-model";
 import { SourceRulesPanel } from "./source-rules-panel";
 import { SourceTrailPanel } from "./source-trail-panel";
 import { DisconnectModal } from "./disconnect-connection";
-import { useConnectionFacts } from "./use-source-name";
+import {
+  useConnectionFacts,
+  type SourceConnectionFacts,
+} from "./use-source-name";
 
 const FEED_PAGE = 30;
 const OUTCOMES = [
@@ -221,6 +229,7 @@ function SourceBody({
 }) {
   const t = useT(SOURCE_CATALOGS);
   const tReach = useT(REACH_CATALOGS);
+  const tList = useT(SOURCE_LIST_CATALOGS);
   const intake = trpc.connectors.intakeRules.useQuery(
     { connectionId },
     { staleTime: 30_000, retry: false }
@@ -247,10 +256,24 @@ function SourceBody({
     rulesOffered: !!intake.data && rulesOffered(intakeKinds),
   });
 
-  const connection = facts.factsOf(connectionId);
   // The ONE name of the source: the service, never the broker (defect 6).
   const name = rows[0]!.sourceName;
   const isAdmin = useConsoleRole() === "admin";
+  // An admin reads the pod's registry row (reach, tool, owner). A member's
+  // page holds only their own rows, so the connection is theirs by
+  // construction and no reach or tool is drawn.
+  const connection: SourceConnectionFacts | null = isAdmin
+    ? facts.factsOf(connectionId)
+    : {
+        connectionId,
+        ownedByCaller: true,
+        orphan: false,
+        sourceName: name,
+        capabilityId: null,
+        capabilityName: null,
+        workspaceId: null,
+        createdAt: "",
+      };
   const spaceName = (id: string | null) =>
     id
       ? ((spaces.data ?? []).find((s) => s.id === id)?.name ??
@@ -269,6 +292,7 @@ function SourceBody({
             color: "default",
           });
           void utils.connectors.syncStatus.invalidate();
+          void utils.connectors.sources.invalidate();
         },
         onError: () => addToast({ title: t("sync.failed"), color: "danger" }),
       }
@@ -299,29 +323,31 @@ function SourceBody({
       />
     ) : (
       <div className="flex flex-col gap-5">
-        <section className="flex flex-col gap-1.5">
-          <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
-            {tReach("reach.fact")}
-          </h3>
-          {facts.query.isLoading ? (
-            <ResourceRowSkeleton count={1} />
-          ) : facts.query.isError ? (
-            <ResourceRowError
-              message={t("read.failed")}
-              onRetry={() => void facts.query.refetch()}
-            />
-          ) : connection ? (
-            <ReachDetail row={connection} />
-          ) : (
-            <span className="text-[12.5px] text-foreground/65">
-              {tReach("reach.notRead")}
-            </span>
-          )}
-        </section>
+        {isAdmin && (
+          <section className="flex flex-col gap-1.5">
+            <h3 className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+              {tReach("reach.fact")}
+            </h3>
+            {facts.query.isLoading ? (
+              <ResourceRowSkeleton count={1} />
+            ) : facts.query.isError ? (
+              <ResourceRowError
+                message={t("read.failed")}
+                onRetry={() => void facts.query.refetch()}
+              />
+            ) : connection ? (
+              <ReachDetail row={connection} />
+            ) : (
+              <span className="text-[12.5px] text-foreground/65">
+                {tReach("reach.notRead")}
+              </span>
+            )}
+          </section>
+        )}
         <FactsGrid
           columns={2}
           facts={[
-            ...(connection
+            ...(isAdmin && connection
               ? [
                   {
                     label: t("rail.connected"),
@@ -352,7 +378,8 @@ function SourceBody({
           summary: stateSummary(state, t, { service: name, isAdmin }),
           status: {
             kind: state.tone,
-            label: resolveStatusLabel(state.phase),
+            // The list's word for the same connection (one state vocabulary).
+            label: tList(`state.${cardStateOfPhase(state.phase)}`),
           },
           primaryAction: (
             <PrimaryMove
@@ -698,13 +725,13 @@ function RemedyAction({
     case "sync": {
       // A rate limit: the provider named when; the button waits until then.
       const waits = !!a.notBefore && Date.parse(a.notBefore) > Date.now();
-      return (
+      // While it waits the move cannot apply: absent, not disabled.
+      return waits ? null : (
         <Button
           size="sm"
           radius="md"
           color="primary"
           isLoading={syncing}
-          isDisabled={waits}
           onPress={onSync}
         >
           {t("primary.syncAgain")}
@@ -807,9 +834,14 @@ function IntakeSection({
               <span className="text-foreground/65">{t("in.noRulesWhy")}</span>
             </span>
           ) : kindIntake.error ? (
-            <p role="alert" className="text-status-down">
-              {t("in.rulesFailed", { error: kindIntake.error })}
-            </p>
+            <div role="alert" className="text-status-down">
+              <p>{t("in.rulesFailed")}</p>
+              {readableError(kindIntake.error) && (
+                <p className="text-foreground/65">
+                  {readableError(kindIntake.error)}
+                </p>
+              )}
+            </div>
           ) : exclude.length > 0 ? (
             <span className="flex flex-wrap gap-1.5">
               {exclude.map((r) => (
@@ -940,7 +972,11 @@ function RereadModal({
       submitLabel={t("reread.submit")}
       isPending={reread.isPending}
       canSubmit={since !== null}
-      error={reread.error?.message ?? null}
+      error={
+        reread.error
+          ? (readableError(reread.error.message) ?? t("reread.failed"))
+          : null
+      }
       onClose={onClose}
       onSubmit={() => {
         if (!since) return;
@@ -1158,20 +1194,6 @@ function FeedRowLine({
       <span>
         {row.reason ? `${skipWhyWords(skipReason(row.reason), t)} · ` : ""}
         {label.from && `${t("feed.from", { sender: label.from })} · `}
-        {label.id && (
-          <>
-            <code
-              title={t("feed.itemId", {
-                service: resolveServiceName(row.item.provider),
-                id: label.id,
-              })}
-              className="rounded bg-foreground/[0.06] px-1 font-mono text-[11px]"
-            >
-              {label.id.slice(0, 10)}
-            </code>
-            {" · "}
-          </>
-        )}
         {when}
       </span>
     );

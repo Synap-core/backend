@@ -96,7 +96,12 @@ import {
   notInArray,
   drizzleSql,
 } from "@synap/database";
-import type { PlaybookActivator } from "@synap/playbooks";
+import {
+  checkActivatorParams,
+  readPlaybookParams,
+  type PlaybookActivator,
+  type PlaybookParam,
+} from "@synap/playbooks";
 import {
   readSubjectProfile,
   type SubjectLifecycle,
@@ -374,6 +379,11 @@ export function activatorRuleDecl(input: {
   ownerUserId?: string;
   /** The zone a `schedule` that names none is read in: its owner's. */
   defaultTimezone?: string;
+  /**
+   * The playbook's declared params: what an activator's `params` is checked
+   * against. Left out = not checked (a pure caller with no playbook row).
+   */
+  declaredParams?: readonly PlaybookParam[];
 }):
   | TemplateRuleDecl
   | { key: string; error: string }
@@ -381,6 +391,11 @@ export function activatorRuleDecl(input: {
   const { activator: a, playbookId, profileSlug, subject } = input;
   const key = activatorKey(a);
   if (a.on === "manual") return { key, manual: true };
+  if (a.params && input.declaredParams) {
+    const bad = checkActivatorParams(input.declaredParams, a.params);
+    if (bad) return { key, error: `params: ${bad}` };
+  }
+  const params = a.params && Object.keys(a.params).length ? a.params : null;
   const clock =
     a.on === "schedule"
       ? {
@@ -417,6 +432,7 @@ export function activatorRuleDecl(input: {
         mode: a.mode,
         ...scopeNode(input.scope),
         ...clock,
+        ...(params ? { params } : {}),
       }),
     };
   }
@@ -453,6 +469,7 @@ export function activatorRuleDecl(input: {
     mode: perMoment ? ("run" as const) : (a.mode as "run" | "propose"),
     worker,
     ...scopeNode(input.scope),
+    ...(params ? { params } : {}),
   };
   const where = scopeWords(input.scope);
   const batch = perMoment ? "on them" : "on it";
@@ -736,6 +753,7 @@ async function applyOnce(input: {
       metadata: playbooks.metadata,
       createdBy: playbooks.createdBy,
       schedule: playbooks.schedule,
+      params: playbooks.params,
     })
     .from(playbooks)
     .where(eq(playbooks.id, input.playbookId))
@@ -760,6 +778,7 @@ async function applyOnce(input: {
   // ONLY A LIVE PLAYBOOK DECLARES (header).
   const declared = pb.status === "active" ? process.activators : [];
 
+  const declaredParams = readPlaybookParams(pb.params);
   const template = activatorSeedTemplate(pb.id);
   const memory = readActivatorMemory(pb.metadata, template);
   const memoryBefore = JSON.stringify(memory);
@@ -843,6 +862,7 @@ async function applyOnce(input: {
       statusProperty: process.statusProperty,
       subject,
       defaultTimezone,
+      declaredParams,
       ...(activator.on === "run_ended"
         ? {
             linked: linkedOf(activator),
@@ -1095,6 +1115,7 @@ async function applyOnce(input: {
               profileSlug: process.profileSlug,
               statusProperty: process.statusProperty,
               subject,
+              declaredParams,
               defaultTimezone: await personTimeZone(db, pb.createdBy),
               scope: {
                 projectId: parsed.projectId,

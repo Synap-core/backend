@@ -13,6 +13,15 @@
  * whatever `status` it requested; a person's approval keeps the stated status
  * and activates one that stated none (`automationStatusAtCreate`).
  */
+// No compiled start owns the automation under test: this file is not about the
+// process-owns-starts guard (`automations.compiled-start-guard.pglite.test.ts`).
+vi.mock("../services/playbooks/playbook-automation-links.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../services/playbooks/playbook-automation-links.js")
+  >()),
+  readCompiledStartOwner: async () => null,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // A body agentUserId from a key that is not an agent is attributed only to an

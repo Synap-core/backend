@@ -49,7 +49,7 @@ import {
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
-import type { AutomationChainCause } from "@synap-core/types/lifecycle";
+import type { AutomationChainHop } from "@synap-core/types/lifecycle";
 import type {
   FocusSession,
   PlaybookRun,
@@ -170,7 +170,7 @@ const logger = createLogger({ module: "run-playbook" });
  * in the trigger matcher, closing the depth-guard hole across the agent boundary.
  * Only the scheduled (automation) path supplies it.
  */
-export type RunChainContext = Required<AutomationChainCause> & {
+export type RunChainContext = AutomationChainHop & {
   /**
    * The `events` row that fired the automation whose run spawned this session
    * (`automation_runs.trigger_event_id`, 0256). Absent for a cron, manual or

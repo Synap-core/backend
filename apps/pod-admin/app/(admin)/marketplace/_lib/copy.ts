@@ -12,7 +12,7 @@ import {
 export const en = {
   "search.aria": "Search the catalog",
   "search.placeholder": "Search the catalog…",
-  "filter.source": "Source",
+  "filter.source": "Catalog",
   "filter.kind": "Kind",
   failed: "The pod couldn't read its catalog.",
   "noSource.body": "No catalog is on, so there is nothing to browse.",
@@ -33,7 +33,7 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "search.aria": "Rechercher dans le catalogue",
   "search.placeholder": "Rechercher dans le catalogue…",
-  "filter.source": "Source",
+  "filter.source": "Catalogue",
   "filter.kind": "Type",
   failed: "Le pod n’a pas pu lire son catalogue.",
   "noSource.body": "Aucun catalogue n’est actif : il n’y a rien à parcourir.",

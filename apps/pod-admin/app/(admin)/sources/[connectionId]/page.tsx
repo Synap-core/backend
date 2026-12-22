@@ -1,24 +1,126 @@
 "use client";
 
 /**
- * `/sources/[connectionId]` — one of the caller's connected sources (Sources
- * design be766def §4, slice S5): what it brings in, the rules that steer it,
- * and what it brought. `connectionId` is the registry row id (the id
- * `connectors.syncStatus` rows carry). The page is `SourcePage`; this route
- * only reads the id. Reached from Sources › Your sources.
+ * `/sources/[id]`: ONE source. The id is a registry connection (the page of
+ * `SourcePage`) or an inbound webhook source (`WebhookSourcePage`), told apart
+ * by the `store` of its row in `connectors.sources` (slice U2). A read that
+ * fails, or an id the list does not hold, falls to the connection page, which
+ * has its own failed and not-yours answers.
  */
 
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense } from "react";
+import { Plug } from "lucide-react";
+import { trpc } from "../../../../lib/trpc";
+import { navHref, navLabel } from "../../../../lib/console-nav";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { ObjectPage } from "../../../_lib/object/object-page";
+import { StopNote } from "../../components/stop-note";
+import { PageShell } from "../../components/page-header";
+import { ResourceRowError } from "../../components/resource-row";
+import { WEBHOOK_SOURCE_CATALOGS } from "../_lib/webhook-source-copy";
+import { useConsoleRole } from "../../components/side-nav-role";
 import { PageFallback } from "../../components/page-header";
 import { SourcePage } from "../_lib/source-page";
+import { WebhookSourcePage } from "../_lib/webhook-source-page";
+
+/** A malformed `%` in the address is an id like any other, never a crash. */
+function decodeId(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
 
 export default function SourceRoute() {
   const { connectionId } = useParams<{ connectionId: string }>();
   return (
     // The feed's filter chip reads the address (`useSearchParams`).
     <Suspense fallback={<PageFallback />}>
-      <SourcePage connectionId={decodeURIComponent(connectionId)} />
+      <SourceRouteBody id={decodeId(connectionId)} />
     </Suspense>
   );
+}
+
+function SourceRouteBody({ id }: { id: string }) {
+  const isAdmin = useConsoleRole() === "admin";
+  // An admin reads every member's webhook source; a member, their own.
+  const list = trpc.connectors.sources.useQuery(
+    { whose: isAdmin ? "everyone" : "mine" },
+    { staleTime: 30_000, retry: false }
+  );
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: false,
+  });
+  const t = useT(WEBHOOK_SOURCE_CATALOGS);
+  if (list.isLoading) return <PageFallback />;
+  if (list.isError) {
+    return (
+      <PageShell width="wide">
+        <ObjectPage
+          header={{
+            kind: "source",
+            title: t("read.failed"),
+            breadcrumb: [
+              { label: navLabel("sources"), href: navHref("sources") },
+              { label: t("read.failed") },
+            ],
+          }}
+        >
+          <ResourceRowError
+            message={t("read.failed")}
+            onRetry={() => void list.refetch()}
+          />
+        </ObjectPage>
+      </PageShell>
+    );
+  }
+  const row = list.data?.sources.find(
+    (s) => s.id === id || s.connectionIds?.includes(id)
+  );
+  // Absent from a list that was read in full: there is no such source for this
+  // reader. A store that could not be read leaves the answer to the page.
+  if (!row && list.data && list.data.unavailable.length === 0) {
+    return (
+      <PageShell width="wide">
+        <ObjectPage
+          header={{
+            kind: "source",
+            title: t("notFound.title"),
+            breadcrumb: [
+              { label: navLabel("sources"), href: navHref("sources") },
+              { label: t("notFound.title") },
+            ],
+          }}
+        >
+          <StopNote
+            icon={Plug}
+            title={t("notFound.title")}
+            body={t("notFound.body")}
+          />
+          <Link
+            href={navHref("sources")}
+            className="self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+          >
+            {t("notFound.back")}
+          </Link>
+        </ObjectPage>
+      </PageShell>
+    );
+  }
+  if (row?.store === "webhook_subscription") {
+    return (
+      <WebhookSourcePage
+        row={row}
+        spaceName={
+          (spaces.data ?? []).find((s) => s.id === row.workspaceId)?.name ??
+          null
+        }
+      />
+    );
+  }
+  return <SourcePage connectionId={id} />;
 }

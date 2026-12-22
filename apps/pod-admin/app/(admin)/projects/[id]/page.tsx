@@ -32,6 +32,7 @@ import {
   PageShell,
 } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
+import { FrameProjectProvider } from "../../../_lib/lens/frame-project";
 import { EditableIdentityMark } from "../../../_lib/identity-mark/editable-identity-mark";
 import { SpaceMap } from "../../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
@@ -126,7 +127,9 @@ function ProjectPageInner() {
         }
       />
       <div className="flex flex-col gap-6">
-        <ScopeHome scope={homeScope} control={homeControl} />
+        <FrameProjectProvider projectId={project.id}>
+          <ScopeHome scope={homeScope} control={homeControl} />
+        </FrameProjectProvider>
         <section
           aria-labelledby="scope-home-map"
           className="flex flex-col gap-2"

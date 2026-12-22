@@ -365,6 +365,12 @@ async function syncOneRendererBundle(
     await patchState(slug, { installedRetired: false, ...NOTHING_WAITS });
     return { kind: "current", version: installed };
   }
+  // A lab preview (`lab-preview-<hash12>`, the hub door's `labPreviewVersion`)
+  // is no official version: the next sync replaces it with the official bundle
+  // at once (no soak, whatever pause or auto-update say), and the control plane
+  // is never asked about it. Only a lab ever holds one (the installer refuses
+  // it elsewhere).
+  const previewInstalled = !!installed?.startsWith("lab-preview-");
 
   const waits = async (
     reason: RendererBundleWaitReason,
@@ -380,7 +386,7 @@ async function syncOneRendererBundle(
   // Was the installed version retired? A failed read is "not known to be",
   // so the update keeps its soak (logged, never a skipped wait).
   let retired = false;
-  if (installed) {
+  if (installed && !previewInstalled) {
     try {
       retired = (
         await fetchOfficialRendererBundleMeta({ slug, version: installed })
@@ -398,7 +404,7 @@ async function syncOneRendererBundle(
   if (held) return waits("held", { hold: held });
   const since = waitingSince(state, meta);
   // Pause and the auto setting govern UPDATES; a first install is presence.
-  if (installed) {
+  if (installed && !previewInstalled) {
     // Recorded through every wait below: the pod waits on this version.
     await patchState(slug, {
       waitingSinceVersion: since.version,
@@ -409,7 +415,7 @@ async function syncOneRendererBundle(
     if (!input.settings.auto) return waits("auto_off");
   }
   if ((await officialCatalogStandingNow(now)).blocked) return waits("frozen");
-  if (installed && input.settings) {
+  if (installed && !previewInstalled && input.settings) {
     const applyAfter = retired
       ? now
       : new Date(

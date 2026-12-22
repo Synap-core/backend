@@ -40,7 +40,9 @@ import { proposalsT } from "./copy.js";
  *                     agent, an automation, a hold resume, a reaction), made it
  *                     moot: its effect is there or passed, or its from-status
  *                     no longer holds (`retireProposalsSatisfiedBy`, fact
- *                     `status_move`, from the one transition reactor)
+ *                     `status_move`, from the one transition reactor); or
+ *                     the entity it would update already holds every proposed
+ *                     value (fact `entity_updated`)
  *   agent_attached  — the agent it hands work to is already on the job
  *                     (`retireProposalsSatisfiedBy`, fact `agent_attached`)
  *   cleanup_pack    — a cleanup pack the person approved expired it

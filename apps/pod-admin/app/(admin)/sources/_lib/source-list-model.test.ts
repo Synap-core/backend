@@ -1,152 +1,144 @@
 import { describe, expect, it } from "vitest";
+import { catalogProblems } from "@synap-core/types/i18n";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
   buildCards,
   filterCards,
   filterValues,
   needsYou,
+  cardStateOfPhase,
   pickParam,
-  type AllConnectionInput,
+  type CardState,
+  type SourceRowInput,
 } from "./source-list-model";
-import type { SyncRowInput } from "./source-page-model";
+import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
 
-const row = (over: Partial<SyncRowInput>): SyncRowInput => ({
+/** A row of `connectors.sources`, as the server returns it. */
+const row = (over: Partial<SourceRowInput>): SourceRowInput => ({
+  id: "c1",
+  store: "connection",
   provider: "google-mail",
-  sourceName: "Gmail",
-  kind: "email",
-  enabled: true,
+  name: "Gmail",
   workspaceId: null,
-  connectionId: "c1",
-  phase: "synced",
-  keepSyncing: { enabled: false, available: false },
-  ...over,
-});
-
-const other = (over: Partial<AllConnectionInput>): AllConnectionInput => ({
-  registryConnectionId: "r9",
-  registryConnectionIds: ["r9"],
-  sourceName: "GitHub",
-  orphan: false,
-  ownedByCaller: false,
-  status: "active",
-  failure: null,
-  providerId: "github",
-  workspaceId: null,
-  workspaceName: null,
-  lastSyncedAt: null,
+  intakes: [{ type: "mail", lastArrivalAt: null }],
+  state: "live",
+  href: "/sources/c1",
   ...over,
 });
 
 const base = {
-  all: null,
-  configs: [],
-  whose: "mine" as const,
+  mineIds: new Set<string>(),
   spaceNames: new Map<string, string>(),
 };
+const cardsOf = (sources: SourceRowInput[], over = {}) =>
+  buildCards({ ...base, sources, ...over });
 
-describe("a card's one state, from the caller's own rows", () => {
-  const stateOf = (rows: SyncRowInput[]) =>
-    buildCards({ ...base, mine: rows })[0]!.state;
-
-  it("a dead sign-in needs you", () => {
-    expect(stateOf([row({ connectionState: "needs_reauth" })])).toBe(
-      "needs_you"
-    );
-  });
-  it("an import waiting for a decision needs you", () => {
-    expect(stateOf([row({ phase: "review_ready", proposalId: "p1" })])).toBe(
-      "needs_you"
-    );
-  });
-  it("a failure someone must act on is failing", () => {
-    expect(
-      stateOf([
-        row({ phase: "failed", failure: { remedy: "our_bug" }, error: "boom" }),
-      ])
-    ).toBe("failing");
-  });
-  it("a failure that clears by itself is waiting, never failing", () => {
-    expect(
-      stateOf([row({ phase: "failed", failure: { remedy: "rate_limit" } })])
-    ).toBe("waiting");
-  });
-  it("every kind off is paused; a synced one is live", () => {
-    expect(stateOf([row({ enabled: false, phase: undefined })])).toBe("paused");
-    expect(stateOf([row({})])).toBe("live");
-  });
-  it("one connection is ONE card with its kinds, and its last run", () => {
-    const cards = buildCards({
-      ...base,
-      mine: [
-        row({ kind: "email", lastRunAt: "2026-12-20T10:00:00Z" }),
-        row({ kind: "event", lastRunAt: "2026-12-21T10:00:00Z" }),
+describe("a row becomes ONE card", () => {
+  it("keeps its state, name, space and page; the kinds are its intakes", () => {
+    const [card] = cardsOf(
+      [
+        row({
+          workspaceId: "w1",
+          state: "needs_you",
+          intakes: [
+            { type: "mail", lastArrivalAt: "2026-12-20T10:00:00Z" },
+            { type: "event", lastArrivalAt: "2026-12-21T10:00:00Z" },
+            { type: "mail", lastArrivalAt: null },
+          ],
+        }),
       ],
+      { spaceNames: new Map([["w1", "Work"]]) }
+    );
+    expect(card).toMatchObject({
+      id: "c1",
+      name: "Gmail",
+      state: "needs_you",
+      kinds: ["mail", "event"],
+      workspaceName: "Work",
+      href: "/sources/c1",
+      lastArrival: "2026-12-21T10:00:00Z",
     });
-    expect(cards).toHaveLength(1);
-    expect(cards[0]!.kinds).toEqual(["email", "event"]);
-    expect(cards[0]!.lastArrival).toBe("2026-12-21T10:00:00Z");
-    expect(cards[0]!.href).toBe("/sources/c1");
+    expect(needsYou(card!)).toBe(true);
+  });
+  it("a row nothing has arrived on has no last arrival", () => {
+    expect(cardsOf([row({})])[0]!.lastArrival).toBeNull();
+  });
+  it("every state of the server reaches a card with its own word", () => {
+    const states: CardState[] = [
+      "needs_you",
+      "failing",
+      "needs_moving",
+      "live",
+      "paused",
+    ];
+    const cards = cardsOf(
+      states.map((state, i) => row({ id: `r${i}`, name: state, state }))
+    );
+    expect(cards.map((c) => c.state).sort()).toEqual([...states].sort());
   });
 });
 
-describe("Everyone", () => {
-  it("a member's connection is derived from the pod's state token", () => {
-    const cards = buildCards({
-      ...base,
-      whose: "everyone",
-      mine: [],
-      all: [
-        other({
-          registryConnectionId: "a",
-          status: "error",
-          failure: { remedy: "our_bug" },
-        }),
-        other({
-          registryConnectionId: "b",
-          status: "error",
-          failure: { remedy: "rate_limit" },
-        }),
-        other({ registryConnectionId: "c", status: "paused" }),
-        other({ registryConnectionId: "d", orphan: true, ownedByCaller: true }),
-      ],
-    });
-    const by = Object.fromEntries(cards.map((c) => [c.id, c.state]));
-    expect(by).toEqual({
-      a: "failing",
-      b: "waiting",
-      c: "paused",
-      d: "needs_you",
-    });
-    expect(cards.every((c) => c.kinds.length === 0)).toBe(true);
-  });
-  it("one of the caller's own sources keeps its kinds and richer state", () => {
-    const [card] = buildCards({
-      ...base,
-      whose: "everyone",
-      mine: [row({ connectionId: "r1", kind: "email" })],
-      all: [
-        other({
-          registryConnectionId: "r1",
-          registryConnectionIds: ["r1"],
-          ownedByCaller: true,
+describe("others' connections bring their chips too", () => {
+  it("an Everyone row of another member has its kinds and is not mine", () => {
+    const cards = cardsOf(
+      [
+        row({ id: "mine1", name: "Calendar" }),
+        row({
+          id: "x9",
+          name: "GitHub",
+          provider: "github",
+          intakes: [{ type: "code", lastArrivalAt: null }],
         }),
       ],
-    });
-    expect(card!.kinds).toEqual(["email"]);
-    expect(card!.mine).toBe(true);
+      { mineIds: new Set(["mine1"]) }
+    );
+    const by = Object.fromEntries(cards.map((c) => [c.id, c]));
+    expect(by.x9!.kinds).toEqual(["code"]);
+    expect(by.x9!.mine).toBe(false);
+    expect(by.mine1!.mine).toBe(true);
   });
-  it("Mine never lists another member's connection", () => {
-    const cards = buildCards({ ...base, mine: [], all: [other({})] });
-    expect(cards).toEqual([]);
+});
+
+describe("webhook and tool webhook rows are cards like the others", () => {
+  it("a webhook source shows as Anything sent, with its page", () => {
+    const [card] = cardsOf([
+      row({
+        id: "wh1",
+        store: "webhook_subscription",
+        provider: "generic",
+        name: "GitHub org",
+        intakes: [{ type: "raw", lastArrivalAt: "2026-12-21T09:00:00Z" }],
+        href: "/sources/wh1",
+      }),
+    ]);
+    expect(card).toMatchObject({
+      store: "webhook_subscription",
+      kinds: ["raw"],
+      href: "/sources/wh1",
+    });
+    expect(SOURCE_LIST_CATALOGS.en["kind.raw"]).toBe("Anything sent");
+  });
+  it("a tool webhook opens its tool's own page, never a /sources page", () => {
+    const id = "6f1c2a3b-0000-4000-8000-000000000001";
+    const [card] = cardsOf([row({ id, store: "tool_webhook", href: null })]);
+    expect(card!.href).toBe(`/open/tool/${id}`);
   });
 });
 
 describe("pod-level pollers", () => {
   it("show as cards that need moving, with no page of their own", () => {
-    const [card] = buildCards({
-      ...base,
-      mine: [],
-      configs: [{ id: "k1", providerType: "rss", name: "Feed", enabled: true }],
-    });
+    const [card] = cardsOf([
+      row({
+        id: "k1",
+        store: "source_config",
+        provider: "rss",
+        name: "Feed",
+        state: "needs_moving",
+        intakes: [{ type: "raw", lastArrivalAt: null }],
+        href: "/sources/k1",
+      }),
+    ]);
     expect(card).toMatchObject({
       state: "needs_moving",
       href: null,
@@ -156,30 +148,52 @@ describe("pod-level pollers", () => {
   });
 });
 
+describe("a store that could not be read is said, never silent", () => {
+  const src = readFileSync(
+    fileURLToPath(new URL("./sources-list.tsx", import.meta.url)),
+    "utf8"
+  );
+  it("the list names the unavailable stores above the cards, with Retry", () => {
+    expect(src).toContain("read.data?.unavailable ?? []");
+    expect(src).toContain("data-sources-unavailable");
+    expect(src).toContain("t(`store.${u}`)");
+    expect(src).toContain("void read.refetch()");
+  });
+  it("the page reads connectors.sources for both lenses, not the old doors", () => {
+    expect(src).toContain('{ whose: "mine" }');
+    expect(src).toContain('{ whose: "everyone" }');
+    expect(src).not.toContain("connectors.syncStatus");
+    expect(src).not.toContain("connectors.allConnections");
+  });
+  it("has the words, in both languages, for every store", () => {
+    expect(catalogProblems(SOURCE_LIST_CATALOGS)).toEqual([]);
+    for (const k of [
+      "store.connection",
+      "store.webhook_subscription",
+      "store.tool_webhook",
+      "store.source_config",
+      "unavailable",
+    ]) {
+      expect(SOURCE_LIST_CATALOGS.en).toHaveProperty(k);
+      expect(SOURCE_LIST_CATALOGS.fr).toHaveProperty(k);
+    }
+  });
+});
+
 describe("order and filters", () => {
-  const cards = buildCards({
-    ...base,
-    spaceNames: new Map([["w1", "Work"]]),
-    mine: [
+  const cards = cardsOf(
+    [
       row({
-        connectionId: "live",
-        sourceName: "Calendar",
-        kind: "event",
+        id: "live",
+        name: "Calendar",
+        intakes: [{ type: "event", lastArrivalAt: null }],
         workspaceId: "w1",
       }),
-      row({
-        connectionId: "bad",
-        sourceName: "Zoho",
-        phase: "failed",
-        failure: { remedy: "our_bug" },
-      }),
-      row({
-        connectionId: "reauth",
-        sourceName: "Proton",
-        connectionState: "needs_reauth",
-      }),
+      row({ id: "bad", name: "Zoho", state: "failing" }),
+      row({ id: "reauth", name: "Proton", state: "needs_you" }),
     ],
-  });
+    { spaceNames: new Map([["w1", "Work"]]) }
+  );
 
   it("sorts needs-you first, then failing, then live", () => {
     expect(cards.map((c) => c.id)).toEqual(["reauth", "bad", "live"]);
@@ -210,11 +224,42 @@ describe("order and filters", () => {
       ["live", 1],
     ]);
     expect(v.spaces).toEqual([["w1", "Work", 1]]);
-    expect(v.kinds.map(([k]) => k).sort()).toEqual(["email", "event"]);
+    expect(v.kinds.map(([k]) => k).sort()).toEqual(["event", "mail"]);
   });
   it("keeps only an address value that names a real value", () => {
     expect(pickParam("failing", ["failing", "live"])).toBe("failing");
     expect(pickParam("nope", ["failing", "live"])).toBeNull();
     expect(pickParam(null, ["failing"])).toBeNull();
+  });
+});
+
+describe("one state word for one connection", () => {
+  it("a page phase reads as the card state the list shows", () => {
+    expect(cardStateOfPhase("needs_reauth")).toBe("needs_you");
+    expect(cardStateOfPhase("review_ready")).toBe("needs_you");
+    expect(cardStateOfPhase("failed")).toBe("failing");
+    // A wait clears by itself: the page's sentence carries it, not the chip.
+    expect(cardStateOfPhase("waiting")).toBe("live");
+    expect(cardStateOfPhase("not_connected")).toBe("needs_you");
+    expect(cardStateOfPhase("paused")).toBe("paused");
+    expect(cardStateOfPhase("synced")).toBe("live");
+    expect(cardStateOfPhase("not_started")).toBe("live");
+  });
+});
+
+describe("the list never invites when a store could not be read", () => {
+  const src = readFileSync(
+    fileURLToPath(new URL("./sources-list.tsx", import.meta.url)),
+    "utf8"
+  );
+  it("an empty list with an unreadable store is the failed state with Retry", () => {
+    const failed = src.indexOf("cards.length === 0 && unavailable.length > 0");
+    const invite = src.indexOf("<Invitation />");
+    expect(failed).toBeGreaterThan(-1);
+    expect(failed).toBeLessThan(invite);
+  });
+  it("a filtered-empty list has one Clear filters button; a space link is kept", () => {
+    expect(src).toContain("data-clear-filters");
+    expect(src).toContain('params.get("space") || null');
   });
 });

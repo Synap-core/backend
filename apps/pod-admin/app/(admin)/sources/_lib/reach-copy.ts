@@ -37,12 +37,12 @@ export const fr: Catalog<typeof en> = {
     "Le service n’a pas indiqué les autorisations qu’il a accordées. Synap n’affiche jamais à leur place celles qu’il a demandées.",
   "reach.notRead": "Pas encore lu",
   "reach.notReadWhy":
-    "Le serveur lit ce qu’un service peut atteindre lorsqu’il est connecté ou reconnecté.",
+    "Le pod lit ce qu’un service peut atteindre lorsqu’il est connecté ou reconnecté.",
   "reach.readAt": "Lu {when}",
-  "hosts.title": "Où le serveur peut appeler",
-  "hosts.hint": "Les hôtes hors du serveur que les outils peuvent atteindre.",
-  "hosts.podWide": "Tout le serveur",
-  "hosts.podWideFailed": "Impossible de charger les hôtes de tout le serveur.",
+  "hosts.title": "Où le pod peut appeler",
+  "hosts.hint": "Les hôtes hors du pod que les outils peuvent atteindre.",
+  "hosts.podWide": "Tout le pod",
+  "hosts.podWideFailed": "Impossible de charger les hôtes de tout le pod.",
   "hosts.podWideEmpty": "Aucun hôte extérieur pour l’instant.",
   "hosts.manage": "Ouvrir Sécurité › Réseau",
   "hosts.skillsFailed":
