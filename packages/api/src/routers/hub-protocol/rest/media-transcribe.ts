@@ -1,9 +1,11 @@
 /**
  * Hub Protocol REST: dictation for a Hub API key (an app's ⌘K bar).
  *
- * GET / POST `/media/transcribe`: the SAME answers and refusals as the
- * person's `/api/media/transcribe`, from the one core
- * (`services/dictation/transcribe-request.ts`). Stores nothing.
+ * GET / POST `/media/transcribe`: the answers and refusals of the person's
+ * `/api/media/transcribe`, from the one core
+ * (`services/dictation/transcribe-request.ts`). Stores nothing. ONE difference:
+ * the GET drops `engines` and `defaultEngineId`, which name the person's
+ * computers: an app's server must not learn them ({@link forApp}).
  *
  * ACCESS. A recording spends the person's AI and no object's read grant could
  * bound it, so a key needs what an app's chat turn and AI command run need:
@@ -37,8 +39,6 @@ const StatusSchema = z.object({
   model: z.string().nullable(),
   provider: z.string().nullable(),
   reason: z.string().optional(),
-  engines: z.array(z.record(z.string(), z.unknown())).nullable(),
-  defaultEngineId: z.string().nullable(),
 });
 
 const TranscriptSchema = z.object({
@@ -48,6 +48,18 @@ const TranscriptSchema = z.object({
   model: z.string(),
   provider: z.string(),
 });
+
+/**
+ * The status an app may read: what it needs to draw a mic, picked by name so a
+ * field added to the person's answer never reaches an app unasked. A refusal or
+ * failure passes as it is.
+ */
+async function forApp(c: Context, answer: Response): Promise<Response> {
+  if (!answer.ok) return answer;
+  const { available, model, provider, reason } =
+    (await answer.json()) as z.infer<typeof StatusSchema>;
+  return c.json({ available, model, provider, ...(reason ? { reason } : {}) });
+}
 
 /** The person to transcribe for, or the refusal. */
 async function admit(
@@ -110,7 +122,7 @@ export function registerMediaTranscribeRoutes(app: HubHono): void {
   app.get("/media/transcribe", async (c) => {
     const admitted = await admit(c);
     if (admitted instanceof Response) return admitted;
-    return answerTranscriptionStatus(c, admitted.userId);
+    return forApp(c, await answerTranscriptionStatus(c, admitted.userId));
   });
 
   registerOpenApi(app, {

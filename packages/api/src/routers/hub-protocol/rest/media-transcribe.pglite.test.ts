@@ -241,13 +241,24 @@ describe("/api/hub/media/transcribe", () => {
     const res = await get("chat");
     const body = (await res.json()) as Body;
     expect(res.status, JSON.stringify(body)).toBe(200);
-    expect(body).toMatchObject({
-      available: true,
-      provider: "groq",
-      engines: expect.any(Array),
-    });
+    expect(body).toMatchObject({ available: true, provider: "groq" });
     // Asked as the key's person, not as the key's principal.
     expect(h.sources).toHaveBeenLastCalledWith(OWNER);
+  });
+
+  it("GET never names the person's engines or computers to an app", async () => {
+    h.sources.mockResolvedValue({
+      providers: [],
+      transcribingTools: [{ slug: "whisper-local", name: "Whisper" }],
+      installs: [],
+      settings: { order: [], allowCloud: true },
+    });
+    const body = (await (await get("chat")).json()) as Body;
+    expect(Object.keys(body).sort()).toEqual([
+      "available",
+      "model",
+      "provider",
+    ]);
   });
 
   it("POST returns the transcript", async () => {
