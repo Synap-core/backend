@@ -146,7 +146,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
         <ResourceRowEmpty message={t("ext.none")} />
         <Button
           as={Link}
-          href="/marketplace"
+          href="/"
           size="sm"
           variant="flat"
           radius="md"
@@ -169,7 +169,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
               (ext.slug in waiting && waiting[ext.slug] !== ext.state)
             }
             onSwitch={(on) =>
-              on ? void switchTo(ext, true) : setAsked(ext.slug)
+              void switchTo(ext, on)
             }
           />
         ))}
@@ -223,7 +223,7 @@ function ExtensionRow({
             label: isOn ? t("state.on") : t("state.off"),
           }}
         />
-        {ext.refusal && (
+        {ext.refusal === "" && (
           <p className="px-3 text-[12.5px] leading-relaxed text-foreground/65">
             {ext.refusal}
           </p>
