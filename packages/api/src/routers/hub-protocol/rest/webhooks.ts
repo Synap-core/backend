@@ -44,6 +44,7 @@ import {
 import { randomBytes } from "crypto";
 import { z } from "zod";
 import { podAppWebhookOrigin } from "../../../services/app-agent-floor.js";
+import { deleteWebhookSubscriptions } from "../../../services/webhooks/webhook-secret-vault.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import {
@@ -278,17 +279,14 @@ export function registerWebhooksRoutes(app: HubHono) {
     const id = requireUuidParam(c, "id");
     if (id instanceof Response) return id;
     try {
-      const result = await db
-        .delete(webhookSubscriptions)
-        .where(
-          and(
-            eq(webhookSubscriptions.id, id),
-            ownSubscriptions(userId, c.get("apiKeyId"))
-          )
-        )
-        .returning();
+      const deleted = await deleteWebhookSubscriptions(
+        and(
+          eq(webhookSubscriptions.id, id),
+          ownSubscriptions(userId, c.get("apiKeyId"))
+        )!
+      );
 
-      if (result.length === 0) {
+      if (deleted === 0) {
         return c.json({ error: "Webhook subscription not found" }, 404);
       }
 
