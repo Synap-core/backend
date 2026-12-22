@@ -5,13 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { CopyButton } from "../../_lib/copy-button";
 import { Button, CardBody, Input, Tab, Tabs } from "@heroui/react";
-import {
-  AlertCircle,
-  CheckCircle2,
-  Cloud,
-  KeyRound,
-  UserPlus,
-} from "lucide-react";
+import { AlertCircle, CheckCircle2, Cloud, UserPlus } from "lucide-react";
 import {
   resolveSignInWayLabel,
   type SignInWay,
@@ -46,13 +40,14 @@ import {
 } from "./join-ways";
 import { trpc } from "../../../lib/trpc";
 import { podUrl, podUrlOrNull } from "../../../lib/pod-address";
+import { finishSetupHref } from "./finish-setup-door";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import {
   joinedDoors,
   MOBILE_FALLBACK,
   type JoinedDoor,
 } from "../../../lib/open-in";
-import { ExitLink, externalProps, useIsPhone } from "../../../lib/exit-link";
+import { ExitLink, useIsPhone } from "../../../lib/exit-link";
 import { inviteT } from "./copy";
 import {
   acceptInviteRefusal,
@@ -1166,10 +1161,10 @@ function ExpiredBody() {
 /**
  * Joined (`joinedDoors`). On a phone the mobile app leads (`pairLink`: it
  * opens THIS pod's sign-in with the email filled in; a hint, never a secret),
- * with its install page beside it. Then the apps the company uses
- * (approved for everyone), the mobile app's install page off a phone, and last
- * the console. Focus moves to the headline so a screen reader hears the
- * outcome.
+ * with its install page beside it. The one primary door is "Finish setting
+ * up" (`/welcome`: the member's setup, which also holds the company's apps);
+ * the mobile install page off a phone and the console follow. Focus moves to
+ * the headline so a screen reader hears the outcome.
  */
 function DoneBody({
   subject,
@@ -1185,28 +1180,23 @@ function DoneBody({
   const t = inviteT();
   const onPhone = useIsPhone();
   const host = podApiHost();
-  /* "Apps your company uses": the apps a pod admin approved for everyone
-     (`apps.podApproved`), which every member reads, nobody's connections.
-     A failed read says so, with Try again. */
-  const apps = trpc.apps.podApproved.useQuery(undefined, {
-    enabled: signedIn,
-    retry: false,
-    staleTime: 60_000,
-  });
-  const appsFailed = apps.isError;
+  /* The company's apps are NOT drawn here any more: they are step 2 of
+     `/welcome` ("The apps your admin trusts"), one place, no duplicate. */
   const doors = joinedDoors({
     podUrl: podUrlOrNull() ?? "",
     email,
     signedIn,
     onPhone,
-    apps: apps.data ?? [],
   });
   const relay = doors.find(
     (d): d is Extract<JoinedDoor, { kind: "relay" }> => d.kind === "relay"
   );
-  const appDoors = doors.filter(
-    (d): d is Extract<JoinedDoor, { kind: "app" }> => d.kind === "app"
-  );
+  /* ONE primary door: "Finish setting up". An ownership invite goes to the
+     admin's own setup (`/start`), not the member's, so it has none. */
+  const finishHref = finishSetupHref({
+    ownership: isOwnershipSubject(subject),
+    signedIn,
+  });
   const phone = doors.find(
     (d): d is Extract<JoinedDoor, { kind: "phone" }> => d.kind === "phone"
   );
@@ -1243,12 +1233,25 @@ function DoneBody({
         </p>
       </div>
       {way === "synap_cloud" ? <LinkCloudStep /> : null}
+      {finishHref ? (
+        <Button
+          as="a"
+          href={finishHref}
+          color="primary"
+          radius="md"
+          size="md"
+          className="self-start"
+        >
+          {t("done.finish")}
+        </Button>
+      ) : null}
       {relay ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button
             as="a"
             href={relay.href}
-            color="primary"
+            color={finishHref ? "default" : "primary"}
+            variant={finishHref ? "flat" : "solid"}
             radius="md"
             size="md"
           >
@@ -1260,35 +1263,6 @@ function DoneBody({
           />
         </div>
       ) : null}
-      {appDoors.length > 0 ? (
-        <div className="flex flex-col gap-1.5">
-          <p className="text-[12.5px] font-medium text-foreground/75">
-            {t("done.apps")}
-          </p>
-          <ul className="flex flex-col gap-1">
-            {appDoors.map((door) => (
-              <li key={door.href}>
-                <a
-                  href={door.href}
-                  {...externalProps(door.href)}
-                  className="inline-flex min-h-10 items-center text-[13px] text-primary underline-offset-2 hover:underline"
-                >
-                  {door.name}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {appsFailed ? (
-        <ResourceRowError
-          compact
-          message={t("done.appsFailed")}
-          retrying={apps.isFetching}
-          onRetry={() => void apps.refetch()}
-        />
-      ) : null}
-      {way === "synap_cloud" ? <AddPasskeyInvite /> : null}
       {phone ? (
         <div className="flex flex-col gap-1">
           <p className="text-[12.5px] text-foreground/65">
@@ -1333,31 +1307,6 @@ function LinkCloudStep() {
         variant="flat"
       >
         Link {cloud}
-      </Button>
-    </div>
-  );
-}
-
-/**
- * An INVITE, never a requirement: a person who joined with Synap Cloud only
- * has no way into this pod without it (and cannot confirm a sensitive change
- * with it, B1 step-up). Settings › Security › Passkeys makes one.
- */
-function AddPasskeyInvite() {
-  return (
-    <div className="flex flex-col items-start gap-2 rounded-medium p-3 ring-1 ring-inset ring-foreground/10">
-      <p className="flex items-start gap-2 text-[13px] leading-relaxed text-foreground/75">
-        <KeyRound aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-        Add a passkey to this pod, so you can sign in here without Synap Cloud.
-      </p>
-      <Button
-        as="a"
-        href="/settings/security#passkeys"
-        size="sm"
-        radius="md"
-        variant="flat"
-      >
-        Add a passkey to this pod
       </Button>
     </div>
   );
