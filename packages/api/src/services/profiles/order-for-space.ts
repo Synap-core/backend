@@ -1,6 +1,8 @@
 /**
- * THE order of a kind list read through ONE space: the kinds homed in that
- * space first, then every other listed kind, by display name inside each group.
+ * THE order of a kind list read through ONE space: the space's own kinds, then
+ * the ones it uses, then every other, by display name inside each group
+ * (`kindRelevanceIn`, the one rule). Each row carries its `relevance` when it
+ * can be told.
  *
  * Why: a pod-wide kind is listed in EVERY space (`kindVisibleWhere`) and the
  * read returns rows by id, so a space's own kinds could land on page 3 of a
@@ -8,17 +10,41 @@
  * about which kinds the space may read or write.
  *
  * Call it BEFORE paging. Both listing doors (MCP `synap_list_profiles`, Hub
- * REST `GET /profiles`) come through here, so a richer rule replaces this body
- * and no caller. Not `rankProfilesByUsage` (discover, orient): that one reads
- * the usage aggregate and orders by use, not by home.
+ * REST `GET /profiles`) come through here. Not `rankProfilesByUsage` (discover,
+ * orient): that one reads the usage aggregate and orders by use.
  */
-export function orderProfilesForSpace<
+import {
+  KIND_RELEVANCES,
+  type KindRelevance,
+} from "@synap-core/types/profiles/space-relevance";
+import {
+  withKindRelevance,
+  type KindRelevanceReader,
+} from "./space-relevance.js";
+
+export async function orderProfilesForSpace<
   P extends { workspaceId?: unknown; displayName?: unknown; slug?: unknown },
->(profiles: readonly P[], workspaceId: string): P[] {
-  const group = (p: P) => (p.workspaceId === workspaceId ? 0 : 1);
+>(
+  reader: KindRelevanceReader,
+  workspaceId: string,
+  profiles: readonly P[]
+): Promise<{
+  profiles: Array<P & { relevance?: KindRelevance }>;
+  relevanceError?: string;
+}> {
+  const read = await withKindRelevance(reader, workspaceId, profiles);
+  // Untold rows sort with "other". A home is on the row itself, so the space's
+  // own kinds still lead when the facts could not be read.
+  const group = (p: P & { relevance?: KindRelevance }) =>
+    p.workspaceId === workspaceId
+      ? 0
+      : KIND_RELEVANCES.indexOf(p.relevance ?? "other");
   const name = (p: P) => String(p.displayName ?? p.slug ?? "");
-  // `sort` is stable: equal names keep the read's own (id) order.
-  return [...profiles].sort(
-    (a, b) => group(a) - group(b) || name(a).localeCompare(name(b))
-  );
+  return {
+    ...read,
+    // `sort` is stable: equal names keep the read's own (id) order.
+    profiles: [...read.profiles].sort(
+      (a, b) => group(a) - group(b) || name(a).localeCompare(name(b))
+    ),
+  };
 }

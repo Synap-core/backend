@@ -22,6 +22,7 @@ import {
   resolveProfileIcon,
 } from "../../../utils/profile-presentation.js";
 
+import type { KindRelevance } from "@synap-core/types/profiles/space-relevance";
 import { orderProfilesForSpace } from "../../../services/profiles/order-for-space.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { defineProfile } from "../define-profile.js";
@@ -62,7 +63,7 @@ export function registerProfilesRoutes(app: HubHono): void {
     responses: {
       200: {
         description:
-          "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds). `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
+          "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds, relevance). Order: the space's own kinds, then the ones it uses, then every other. `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
         schema: z.union([
           z.array(WireProfileDigestSchema),
           z.array(WireProfileSchema),
@@ -161,7 +162,7 @@ export function registerProfilesRoutes(app: HubHono): void {
    *
    * Default (no `detail` param): lightweight digest per profile —
    *   { id, slug, displayName, entityScope, scope, description, icon,
-   *     profileKind, applicableKinds }
+   *     profileKind, applicableKinds, relevance? }
    * Pass `?detail=full` to receive the complete profile row.
    */
   app.get("/profiles", async (c) => {
@@ -183,10 +184,19 @@ export function registerProfilesRoutes(app: HubHono): void {
         userId,
         workspaceId,
       });
-      // This space's own kinds first; same rows, same order in both shapes.
-      const profiles = orderProfilesForSpace(result.profiles, workspaceId);
+      // The space's own kinds, then the ones it uses, then every other; same
+      // rows, same order in both shapes.
+      const { profiles, relevanceError } = await orderProfilesForSpace(
+        { userId: c.get("userId") as string },
+        workspaceId,
+        result.profiles
+      );
       if (detail === "full") {
-        return c.json({ ...result, profiles });
+        return c.json({
+          ...result,
+          profiles,
+          ...(relevanceError ? { relevanceError } : {}),
+        });
       }
       // Default: lightweight digest — strip heavy JSONB renderer/hint columns
       const digests = (
@@ -201,6 +211,7 @@ export function registerProfilesRoutes(app: HubHono): void {
           uiHints?: unknown;
           profileKind?: "kind" | "role";
           applicableKinds?: string[] | null;
+          relevance?: KindRelevance;
         }>
       ).map((p) => ({
         id: p.id,
@@ -215,6 +226,7 @@ export function registerProfilesRoutes(app: HubHono): void {
         // An omitted discriminator is a legacy primary kind, never a role.
         profileKind: p.profileKind ?? "kind",
         applicableKinds: p.applicableKinds ?? null,
+        ...(p.relevance ? { relevance: p.relevance } : {}),
       }));
       return c.json(digests);
     } catch (err) {

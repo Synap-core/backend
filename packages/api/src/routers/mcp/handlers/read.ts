@@ -20,6 +20,7 @@ import {
   toProfileDigest,
   compactRelationTypes,
   PROFILES_DIGEST_NOTE,
+  PROFILES_RELEVANCE_NOTE,
 } from "./read-lean.js";
 import {
   ENTITIES_LEAN_NOTE,
@@ -1502,14 +1503,17 @@ export const readHandlers = {
       // group claimed all 24 globals as its own — live on Brand Library,
       // 2026-09-28, against this tool's own note that null = valid everywhere.
       const relationTypes = await relationTypesFor([null, wsId]);
-      // This space's own kinds first, ordered BEFORE the page is cut.
-      const profiles = orderProfilesForSpace(
+      // The space's own kinds, then the ones it uses, then every other:
+      // ordered BEFORE the page is cut.
+      const { profiles, relevanceError } = await orderProfilesForSpace(
+        { userId },
+        wsId,
         (Array.isArray(result)
           ? result
           : ((result as unknown as { profiles?: unknown[] }).profiles ??
-            [])) as Array<Record<string, unknown>>,
-        wsId
+            [])) as Array<Record<string, unknown>>
       );
+      const unread = relevanceError ? { relevanceError } : {};
       const { page, paging } = pageSlice(
         profiles,
         args,
@@ -1518,13 +1522,15 @@ export const readHandlers = {
       );
       // The vocabulary rides the first page only: it does not change per page.
       const rel = paging.offset === 0 ? relationTypes : {};
-      if (wantFull) return ok({ ...result, profiles: page, ...paging, ...rel });
+      if (wantFull)
+        return ok({ ...result, profiles: page, ...paging, ...unread, ...rel });
       return ok({
         profiles: page.map((p) => toDigest(p)),
         ...paging,
+        ...unread,
         ...(paging.offset === 0 ? toDigestRelations(relationTypes) : {}),
         detail: "digest",
-        note: PROFILES_DIGEST_NOTE,
+        note: `${PROFILES_DIGEST_NOTE} ${PROFILES_RELEVANCE_NOTE}`,
       });
     }
     // Sorted by id: a STABILITY floor so the first-wins dedupe below picks the

@@ -4696,6 +4696,11 @@
             "type": ["array", "null"],
             "items": { "type": "string" },
             "description": "For role profiles, the primary-kind slugs this facet may attach to."
+          },
+          "relevance": {
+            "type": "string",
+            "enum": ["own", "used", "other"],
+            "description": "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
           }
         },
         "required": ["id", "slug", "displayName"]
@@ -4728,6 +4733,11 @@
             "type": ["array", "null"],
             "items": { "type": "string" },
             "description": "For role profiles, the primary-kind slugs this facet may attach to."
+          },
+          "relevance": {
+            "type": "string",
+            "enum": ["own", "used", "other"],
+            "description": "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
           },
           "createdAt": {
             "anyOf": [
@@ -9201,6 +9211,11 @@
                   "items": { "type": "string" },
                   "description": "For profileKind='role': the kind slugs this role may attach to (null/absent = any kind)."
                 },
+                "relevance": {
+                  "type": "string",
+                  "enum": ["own", "used", "other"],
+                  "description": "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
+                },
                 "properties": {
                   "type": "array",
                   "items": {
@@ -9349,6 +9364,7 @@
             }
           },
           "linksError": { "type": "string" },
+          "relevanceError": { "type": "string" },
           "commands": {
             "type": "object",
             "additionalProperties": { "type": "string" }
@@ -34111,7 +34127,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds). `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
+            "description": "Array of profiles. Default: lightweight digest (id, slug, displayName, entityScope, scope, description, icon, profileKind, applicableKinds, relevance). Order: the space's own kinds, then the ones it uses, then every other. `scope` = visibility (who can use the type); `entityScope` = placement (where its entities live). Pass ?detail=full for the complete row.",
             "content": {
               "application/json": {
                 "schema": {

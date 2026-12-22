@@ -70612,6 +70612,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				creatableOnly?: boolean | undefined;
 				profileSlugs?: string[] | undefined;
+				relevance?: boolean | undefined;
 			} | undefined;
 			meta: object;
 			output: {
@@ -70635,6 +70636,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					parentProfileId: string | null;
 					plural: string | null;
 					profileKind: "kind" | "role";
+					relevance?: "other" | "own" | "used" | undefined;
 					roleCategory: string | null;
 					scope: ProfileScope;
 					semanticSlug: string | null;
