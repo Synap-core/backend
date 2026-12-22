@@ -19,9 +19,12 @@
  * Mocked (each the input, not the subject): the agent roster floor
  * (`queryAgentUsers`, its own suites), the turn's personality resolution
  * (`resolveTurnPersonality`: the seam lane W5a widens), the agent's focus
- * space, and the hub key context (as `prose-rule.pglite.test.ts`). Not
- * covered here: a space's brief (`buildSpaceBrief` has its own suites; the
- * mirror's space tier is pinned in `turn-tiers.is-mirror.tripwire.test.ts`).
+ * space, the hub key context (as `prose-rule.pglite.test.ts`), a space's brief
+ * (`buildSpaceBrief` has its own suites; here only the `always` refs it
+ * serves) and the space read door (the person owns the one space).
+ *
+ * The same fixtures then drive `readKnowhowOverview`: it must name, for every
+ * item, the agents "Reaches now" names.
  */
 
 import { describe, it, expect, vi, beforeAll } from "vitest";
@@ -35,6 +38,8 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   roster: [] as Array<Record<string, unknown>>,
   personality: null as null | { slug: string; name: string; skills: string[] },
+  listed: [] as Array<{ slug: string; name: string; skills: string[] }>,
+  alwaysRefs: {} as Record<string, string[]>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -77,6 +82,7 @@ vi.mock("../../routers/agent-users.js", () => ({
   queryAgentUsers: async () => h.roster,
 }));
 vi.mock("../personalities/personalities.js", () => ({
+  listPersonalities: async () => h.listed,
   resolveTurnPersonality: async () => ({
     ok: true,
     personality: h.personality
@@ -90,19 +96,47 @@ vi.mock("../personalities/personalities.js", () => ({
       : null,
   }),
 }));
+// A space's brief (its own suites): here only the `always` refs it serves.
+vi.mock("../discover/space-brief.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  buildSpaceBrief: async ({ workspaceId }: { workspaceId: string }) => ({
+    skills: (h.alwaysRefs[workspaceId] ?? []).map((slug) => ({
+      slug,
+      mode: "always",
+    })),
+  }),
+}));
+vi.mock("../../access/door.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  canRead: async () => true,
+  userPrincipal: (userId: string) => ({ userId }),
+}));
 vi.mock("../agent-identity-service.js", () => ({
   getAgentFocusWorkspaceId: async () => null,
 }));
 
-import { links, skills } from "@synap/database/schema";
+import {
+  apiKeys,
+  governanceRules,
+  links,
+  podMembers,
+  projectMembers,
+  skills,
+  spaceAccess,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "@synap/database/schema";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const { readAgentReach, readReachesNow } = await import("./agent-reach.js");
+const { readKnowhowOverview } = await import("./overview.js");
 // The read imports the hub skills router on first use (the whole skills
 // router behind it): load it at collection, so a cold import under a busy
 // runner never spends the first test's 30 s (measured: 5 s idle, 30 s on a
 // loaded devbox).
 await import("../../routers/hub-protocol/skills.js");
+await import("../../routers/hub-protocol/index.js");
 
 const PERSON = "person-1";
 const OTHER = "person-2";
@@ -120,13 +154,15 @@ type Seed = {
   category?: string | null;
   metadata?: unknown;
   agentTypes?: string[] | null;
+  workspaceId?: string;
+  description?: string;
 };
 
 async function seed(s: Seed): Promise<string> {
   const id = randomUUID();
   await h.client!.query(
-    `insert into skills (id, user_id, slug, kind, scope, name, body, status, approved, category, metadata, agent_types)
-     values ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11)`,
+    `insert into skills (id, user_id, slug, kind, scope, name, body, status, approved, category, metadata, agent_types, workspace_id, description)
+     values ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11,$12,$13)`,
     [
       id,
       s.userId ?? PERSON,
@@ -139,6 +175,8 @@ async function seed(s: Seed): Promise<string> {
       s.category ?? null,
       s.metadata === undefined ? null : JSON.stringify(s.metadata),
       s.agentTypes ? JSON.stringify(s.agentTypes) : null,
+      s.workspaceId ?? null,
+      s.description ?? null,
     ]
   );
   return id;
@@ -405,5 +443,166 @@ describe("Reaches now: the agents one rule reaches", () => {
     });
     const runs = now.agents.find((a) => a.agentUserId === RUNS);
     expect(runs).toMatchObject({ skipped: "too-long" });
+  });
+});
+
+describe("Know-how overview", () => {
+  const SPACE = randomUUID();
+  const extra: Record<string, string> = {};
+  const overview = () =>
+    readKnowhowOverview({ viewerUserId: PERSON, access: {} as never });
+
+  beforeAll(async () => {
+    for (const table of [
+      workspaces,
+      workspaceMembers,
+      users,
+      apiKeys,
+      podMembers,
+      projectMembers,
+      spaceAccess,
+      governanceRules,
+    ]) {
+      await h.client!.exec(pgliteTableDdl(table));
+    }
+    await h.client!.query(
+      `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Builder','{}')`,
+      [SPACE, PERSON]
+    );
+    for (const [revoked, expires] of [
+      [null, null],
+      [null, null],
+      ["2026-01-01", null],
+      [null, "2026-01-01"],
+    ]) {
+      await h.client!.query(
+        `insert into governance_rules (id, scope_kind, workspace_id, revoked_at, expires_at) values ($1,'pod',null,$2,$3)`,
+        [randomUUID(), revoked, expires]
+      );
+    }
+    extra.ended = await seed({
+      name: "Offer the launch discount",
+      slug: "rules/discount",
+      category: "rule",
+      metadata: {
+        rule: {
+          v: 1,
+          intent: "Offer the launch discount.",
+          scope: { kind: "pod" },
+          behaviours: [],
+          createdAt: "2026-01-01T00:00:00.000Z",
+          expiresAt: "2026-02-01T00:00:00.000Z",
+        },
+      },
+    });
+    extra.spaceRule = await seed({
+      name: "Never push to main",
+      slug: "rules/no-push",
+      category: "rule",
+      scope: "workspace",
+      workspaceId: SPACE,
+    });
+    extra.spaceAlways = await seed({
+      name: "Brand voice",
+      slug: "brand-voice",
+      description: "When writing in public",
+    });
+    h.alwaysRefs[SPACE] = ["brand-voice"];
+    h.listed = [{ slug: "dev", name: "Dev", skills: ["Brand checklist"] }];
+  });
+
+  it("names the same agents as Reaches now, for every item", async () => {
+    h.personality = null;
+    const o = await overview();
+    expect(o.items.length).toBeGreaterThan(8);
+    for (const item of o.items) {
+      const now = await readReachesNow({
+        viewerUserId: PERSON,
+        skillId: item.id,
+      });
+      expect([item.name, item.reach.map((a) => a.agentUserId)]).toEqual([
+        item.name,
+        now.agents.map((a) => a.agentUserId),
+      ]);
+      expect(item.reachCount).toBe(now.agents.length);
+    }
+    expect(o.unreadAgents).toBe(0);
+  });
+
+  it("says how each is delivered, and why", async () => {
+    h.personality = null;
+    const o = await overview();
+    const get = (id: string) => o.items.find((i) => i.id === id)!;
+
+    expect(get(ids.mustProse)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "pod" }],
+      strength: "must",
+    });
+    expect(get(ids.mustProse).reach).toEqual([
+      { agentUserId: RUNS, delivery: "pushed" },
+      { agentUserId: OUTSIDE, delivery: "on-request" },
+    ]);
+    expect(get(extra.spaceRule)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "space", workspaceId: SPACE }],
+      appliesIn: { kind: "space", workspaceId: SPACE },
+    });
+    // Declared "always" by a space, though it applies everywhere.
+    expect(get(extra.spaceAlways)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "space", workspaceId: SPACE }],
+      when: "When writing in public",
+    });
+    // Named by a personality, by its display name.
+    expect(get(ids.persona)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "personality", slug: "dev", name: "Dev" }],
+    });
+    expect(get(ids.persona).noTrigger).toBe(true);
+    expect(get(extra.spaceAlways).noTrigger).toBeUndefined();
+    expect(get(ids.mustProse).noTrigger).toBeUndefined();
+  });
+
+  it("an ended rule, an off skill, a skipped rule, a rule whose skill is off", async () => {
+    const o = await overview();
+    const get = (id: string) => o.items.find((i) => i.id === id)!;
+
+    expect(get(extra.ended)).toMatchObject({
+      delivery: "ended",
+      expiresAt: "2026-02-01T00:00:00.000Z",
+      everyTurnBecause: [],
+      reachCount: 0,
+    });
+    expect(get(ids.unapproved)).toMatchObject({
+      delivery: "off",
+      reachCount: 0,
+    });
+    expect(get(ids.hugeRule)).toMatchObject({
+      delivery: "when-it-fits",
+      skipped: "too-long",
+    });
+    expect(
+      get(ids.hugeRule).reach.find((a) => a.agentUserId === RUNS)?.delivery
+    ).toBe("not-sent");
+    expect(get(ids.chase)).toMatchObject({
+      blockedBy: "skill-off",
+      factSkillId: ids.offFact,
+    });
+    // Another person's own rows are not listed.
+    expect(o.items.some((i) => i.id === ids.othersOwn)).toBe(false);
+  });
+
+  it("room per lens is a ratio, exceptions are the live ones, no size leaves", async () => {
+    const o = await overview();
+    const room = new Map(o.lenses.map((l) => [l.workspaceId, l.roomUsed]));
+    expect([...room.keys()]).toEqual([null, SPACE]);
+    for (const used of room.values()) {
+      expect(used).toBeGreaterThan(0);
+      expect(used).toBeLessThanOrEqual(1);
+    }
+    expect(room.get(SPACE)!).toBeGreaterThanOrEqual(room.get(null)!);
+    expect(o.exceptions).toEqual({ total: 2 });
+    expect(JSON.stringify(o)).not.toMatch(/token/i);
   });
 });

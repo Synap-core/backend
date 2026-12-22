@@ -172,6 +172,10 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // memberships. The page makes no write; a row opens `/open/<kind>/<id>`,
   // which re-checks. So it grants no reach.
   "/tools",
+  // Know-how also reads `knowhow.overview`: rows floored by
+  // `visibleSkillsWhere`, agents by the roster floor (`queryAgentUsers`),
+  // personal rows named to their person only, exceptions counted through
+  // `userVisibleWhere` (what `governanceRules.listAll` lists). No write.
   // Know-how › Skills, read-only: the instruction skills they can see, the
   // reads Tools makes (`skills.list {allSpaces}`, floored by
   // `visibleSkillsWhere`; `workspaces.list`, their memberships). The page
