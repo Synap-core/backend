@@ -770,6 +770,8 @@ export const sessionHandlers = {
         ...stepTimeArgs(args),
         ...(targetsArg ? { targets: targetsArg } : {}),
         forceCreate: args.forceCreate === true,
+        // Born open unless the agent asked to keep it the person's draft.
+        ...(args.draft === true ? { draft: true } : {}),
       });
     } catch (err) {
       // An agent's new session that declares no criterion: a refusal the

@@ -205,7 +205,10 @@ import {
   findLiveRunOfSubject,
   type AlreadyRunningReason,
 } from "../services/playbooks/live-run-of-subject.js";
-import { PRE_APPROVAL_HELD_LINE } from "../services/playbooks/pre-approved-run.js";
+import {
+  PRE_APPROVAL_HELD_LINE,
+  isSafeAgentRun,
+} from "../services/playbooks/pre-approved-run.js";
 import { readPlaybookRunChoice } from "../services/playbooks/run-choice.js";
 import {
   declaresStepTools,
@@ -3500,6 +3503,12 @@ export const playbooksRouter = router({
          */
         startAnother: z.boolean().optional(),
         /**
+         * An agent's run stays the person's DRAFT until they accept it, even
+         * one that would start at once (a safe run, or one a rule of theirs
+         * allows). A person's run is never a draft.
+         */
+        draft: z.boolean().optional(),
+        /**
          * The FRAMED VIEW asking (frame contract 24: a command bar drawn by a
          * renderer cell runs a playbook), as pod admin's frame host stamps
          * it: an IDENTITY, never a trust claim. Its trust is resolved below
@@ -3825,6 +3834,36 @@ export const playbooksRouter = router({
         !!input.agentUserId &&
         !approvedReplay &&
         playbook.executor !== "generate";
+      // SAFE RUN (founder decision 6207d8da, 22 Dec 2026): an agent's run on
+      // the pod's own data and AI, with no outside tool, no hand-off and no
+      // nested playbook, starts at once (`isSafeAgentRun`). Decided HERE,
+      // before the check: a safe run is not held whole, so the agent's "asks
+      // before every change" (rung 5) still proposes it; `runPlaybook` asks
+      // again and holds it if it is no longer safe. `draft` keeps the hold.
+      const safeRun =
+        heldWhole && !input.draft && !input.trial
+          ? await (async () => {
+              try {
+                const choice = await resolveRunChoice({
+                  userId: ctx.userId,
+                  workspaceId: runWorkspaceId,
+                  agentUserId: input.agentUserId,
+                  handToAgentId: input.handToAgentId,
+                  runOn: input.runOn,
+                  playbook,
+                });
+                return await isSafeAgentRun({
+                  db: database,
+                  playbook,
+                  userId: ctx.userId,
+                  handedOff: choice.handOff !== null,
+                });
+              } catch {
+                // Unknown → held, as before.
+                return false;
+              }
+            })()
+          : false;
       // A framed view's run: its trust from the pod's own rows, never from
       // the call (an approved replay's decision was the approver's).
       const viewIssuer =
@@ -3853,7 +3892,8 @@ export const playbooksRouter = router({
         // Held WHOLE only when `runPlaybook` holds it: a one-shot
         // (`executor: "generate"`) makes its model call at once, so an agent
         // whose writes need approval must still be asked (rung 5).
-        ...(heldWhole ? { heldBeforeAnyEffect: true } : {}),
+        // A safe run starts at once: not held whole (see `safeRun`).
+        ...(heldWhole && !safeRun ? { heldBeforeAnyEffect: true } : {}),
         // Pre-approval (founder, 10 Nov 2026): a rule a person made for THIS
         // playbook at THIS version may lift that hold; the grant then says so
         // (`preApprovedByRuleId`). A broad rule never does.
@@ -3981,9 +4021,11 @@ export const playbooksRouter = router({
         ...(input.runOn ? { runOn: input.runOn } : {}),
         ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
         ...(input.trial ? { trial: input.trial } : {}),
-        ...(input.agentUserId && "preApprovedByRuleId" in perm
+        // A run asked to stay a draft is held, whatever rule allows it.
+        ...(input.agentUserId && !input.draft && "preApprovedByRuleId" in perm
           ? { preApprovedByRuleId: perm.preApprovedByRuleId }
           : {}),
+        ...(safeRun ? { safeRun: true } : {}),
         // One live run per object: this door's person run holds the slot
         // (see `oneLivePerSubject` above). Only this door sets it.
         ...(oneLivePerSubject ? { oneLivePerSubject: true } : {}),

@@ -172,6 +172,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
   "synap_start_session.properties.role": HAND_ROLE,
+  "synap_start_session.properties.draft":
+    "an agent's session is born open; draft: true keeps it (or a launch) the person's draft (founder decision 6207d8da, 22 Dec 2026), after the manifest was frozen",
   "synap_update_session.properties.role": HAND_ROLE,
   "synap_relay_answer.properties.messageId.description": RELAY_ANY_OWNER,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
