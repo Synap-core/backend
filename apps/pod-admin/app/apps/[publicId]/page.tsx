@@ -63,6 +63,7 @@ import {
   type PodAppInfo,
 } from "../_lib/pod-app-view";
 import { AppAccessSection } from "../_lib/app-access-section";
+import { hereNow, signInHref } from "../../../lib/sign-in-href";
 
 type LoadState = "loading" | "ready" | "missing" | "error";
 
@@ -111,9 +112,7 @@ export default function AppDetailPage() {
       }
       if (res.status === 401) {
         // Expired session — send to login and come straight back.
-        window.location.assign(
-          `/login?return=${encodeURIComponent(window.location.pathname)}`
-        );
+        window.location.assign(signInHref(hereNow()));
         return;
       }
       if (!res.ok) {

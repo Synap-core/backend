@@ -43,6 +43,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       schema: {
         focusSessions: actual.focusSessions as never,
         playbookRuns: actual.playbookRuns as never,
+        // `sessions.ask` names a slot's ref through the entity rule (`scopedDb`).
+        entities: actual.entities as never,
       },
     }),
     getDb: async () =>
@@ -574,6 +576,43 @@ describe("shared sessions — owner + human roster read, owner-only write", () =
       caller(MEMBER, AGENT).askSlot({ id: S, slot: "Stripe key" })
     );
     await expectNotFound(caller(OWNER).askSlot({ id: S, slot: "Nope" }));
+  });
+
+  it("sessions.ask names what the ask is about (its ref) on the reader's floor, never to someone who cannot open it (finding 38e385c9)", async () => {
+    // The owner's pod-personal record: only the owner may open it.
+    const E = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, title, created_at, updated_at)
+       values ($1, $2, null, 'Q3 carousel', now(), now())`,
+      [E, OWNER]
+    );
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [
+        S,
+        JSON.stringify([
+          OWED,
+          {
+            kind: "decision",
+            label: "Post it",
+            owner: "human",
+            blockedReason: "decision",
+            why: "the carousel goes live",
+            ref: { kind: "entity", id: E },
+          },
+        ]),
+      ]
+    );
+    const refOf = async (userId: string) =>
+      (await caller(userId).askSlot({ id: S, slot: "Post it" }))
+        .expectedOutputs[0].ref;
+    expect(await refOf(OWNER)).toEqual({
+      kind: "entity",
+      id: E,
+      title: "Q3 carousel",
+    });
+    // The member reads the question, not the owner's private record's name.
+    expect(await refOf(MEMBER)).toEqual({ kind: "entity", id: E });
   });
 
   it("answer-ask: answered once; the same card answering again is refused as stale, and the first answer stands", async () => {

@@ -206,6 +206,8 @@ export const RECEIPTS_INPUT = {
   limit: 10,
   agentOnly: true,
   excludeBookkeeping: true,
+  // History's rows: a heading, never a body (`history-list.tsx`).
+  detail: "summary",
 } as const;
 
 /** Where "See all" goes: History, the one home of receipts. */

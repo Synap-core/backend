@@ -86,8 +86,10 @@ import { TwoFactorCard } from "./two-factor-card";
 import { WaysInHeader } from "../../_lib/presence/ways-in/ways-in-header";
 import { DeviceKeysCard } from "../../_lib/presence/ways-in/device-keys-card";
 import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRequests";
+import { signInHref } from "../../../lib/sign-in-href";
+import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
 
-const REAUTH_HREF = `/login?refresh=1&return=${encodeURIComponent("/settings/security")}`;
+const SECURITY_PATH = "/settings/security";
 /** Kratos v1.3.1 `text.NewRecoverySuccessful` (InfoSelfServiceSettingsRecoverySuccessful). */
 const KRATOS_RECOVERY_SUCCESSFUL = 1060001;
 const PASSWORD_GROUPS = ["password"] as const;
@@ -118,7 +120,7 @@ export function SecurityView({
   email: string | null;
 }) {
   const { status, setStatus, loadStatus } =
-    useAccountRecoveryStatus("/settings/security");
+    useAccountRecoveryStatus(SECURITY_PATH);
   const [recovered, setRecovered] = useState(false);
 
   const s = status.kind === "ready" ? status.data : null;
@@ -187,7 +189,7 @@ export function SecurityView({
           ) : (
             <WaysInSection
               key="ways-in"
-              returnTo="/settings/security"
+              returnTo={SECURITY_PATH}
               status={status}
               onCodesChanged={loadStatus}
               email={email}
@@ -228,7 +230,7 @@ export function useAccountRecoveryStatus(returnTo: string) {
     setStatus({ kind: "loading" });
     const r = await recoveryApi.status();
     if (!r.ok && r.status === 401) {
-      window.location.assign(`/login?return=${encodeURIComponent(returnTo)}`);
+      window.location.assign(signInHref(returnTo));
       return;
     }
     setStatus(
@@ -247,7 +249,7 @@ export function useAccountRecoveryStatus(returnTo: string) {
  * "Ways to confirm it's you": the count, then each way with its own Add and
  * Remove. The person's Security page and the onboarding step
  * (`/start/access`) draw this same section; `returnTo` is where a sign-in
- * brings them back.
+ * brings them back, from EVERY card in it (each to its own anchor).
  */
 export function WaysInSection({
   returnTo,
@@ -265,8 +267,9 @@ export function WaysInSection({
       <WaysInHeader />
       <PasskeysCard returnTo={`${returnTo}#passkeys`} />
       <DeviceKeysCard />
-      <TwoFactorCard />
+      <TwoFactorCard returnTo={`${returnTo}#${TWO_FACTOR_ANCHOR}`} />
       <RecoveryCodesCard
+        returnTo={`${returnTo}#${RECOVERY_CODES_ANCHOR}`}
         status={status}
         onChanged={onCodesChanged}
         email={email}
@@ -304,6 +307,8 @@ function LoadFailed({
 
 type RefusalView = { error: string; detail?: string };
 
+const RECOVERY_CODES_ANCHOR = "recovery-codes";
+
 /** One fixed sentence per refusal code — the pod's own message is detail only. */
 function refusalSentence(error: string): string {
   switch (error) {
@@ -322,8 +327,15 @@ function refusalSentence(error: string): string {
   }
 }
 
-/** A refusal the reader can act on: sign in again, or (Cloud-only) use the pod's own sign-in. */
-function Refusal({ error, detail }: RefusalView) {
+/**
+ * A refusal the reader can act on: sign in again, or (Cloud-only) use the
+ * pod's own sign-in, then come back to `returnTo`.
+ */
+function Refusal({
+  error,
+  detail,
+  returnTo,
+}: RefusalView & { returnTo: string }) {
   const reauth =
     error === "reauth_required" || error === "cloud_session_not_allowed";
   return (
@@ -339,7 +351,7 @@ function Refusal({ error, detail }: RefusalView) {
         {reauth ? (
           <Button
             as="a"
-            href={REAUTH_HREF}
+            href={signInHref(returnTo, { refresh: true })}
             size="sm"
             variant="flat"
             radius="md"
@@ -364,10 +376,13 @@ function refusalOf(r: RecoveryCall<unknown>): RefusalView | null {
 // ─── 1. Recovery codes ───────────────────────────────────────────────────
 
 function RecoveryCodesCard({
+  returnTo,
   status,
   onChanged,
   email,
 }: {
+  /** Where "Sign in again" brings the person back. */
+  returnTo: string;
   status: Load<AccountRecoveryStatus>;
   onChanged: () => Promise<void>;
   email: string | null;
@@ -414,7 +429,7 @@ function RecoveryCodesCard({
   const mark = codes ? recoveryCodesMark(codes) : null;
 
   return (
-    <div id="recovery-codes">
+    <div id={RECOVERY_CODES_ANCHOR}>
       <SectionCard
         title="Recovery codes"
         hint="One-time codes that get you back in without email, Synap Cloud or the server, and confirm it’s you when an approval needs you in person"
@@ -443,7 +458,7 @@ function RecoveryCodesCard({
           />
         ) : (
           <div className="flex flex-col items-start gap-3">
-            {refusal ? <Refusal {...refusal} /> : null}
+            {refusal ? <Refusal {...refusal} returnTo={returnTo} /> : null}
             {codes?.set ? (
               <Button
                 size="sm"
@@ -616,10 +631,7 @@ function PasswordCard({
       }
       const r = await createBrowserFlow("settings");
       if ("flow" in r) show(r.flow);
-      else
-        window.location.assign(
-          `/login?return=${encodeURIComponent("/settings/security")}`
-        );
+      else window.location.assign(signInHref(SECURITY_PATH));
     } catch (err) {
       setLoad({ kind: "failed", detail: errorDetail(err) });
     }
@@ -673,7 +685,9 @@ function PasswordCard({
         </p>
       ) : (
         <div className="flex flex-col gap-3">
-          {needsReauth ? <Refusal error="reauth_required" /> : null}
+          {needsReauth ? (
+            <Refusal error="reauth_required" returnTo={SECURITY_PATH} />
+          ) : null}
           <KratosFields
             flow={load.flow}
             groups={PASSWORD_GROUPS}
@@ -847,7 +861,7 @@ function CloudTrustCard({
     >
       {status.cloud.canEdit ? (
         <div className="flex flex-col gap-3">
-          {refusal ? <Refusal {...refusal} /> : null}
+          {refusal ? <Refusal {...refusal} returnTo={SECURITY_PATH} /> : null}
           <RadioGroup
             aria-label="Synap Cloud access"
             value={current}

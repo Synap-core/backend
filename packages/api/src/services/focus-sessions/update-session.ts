@@ -16,12 +16,14 @@
 
 import type { ClaimHeldByCriterion } from "./satisfy-expected-output.js";
 import type { PlaybookRunner } from "@synap/playbooks";
+import type { WorkProtocol } from "@synap-core/types/agents";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, type OwedEvent } from "@synap/events";
+import { oweOwnAskWithdrawn } from "./own-ask-withdrawn.js";
 import {
   db,
   focusSessions,
@@ -170,7 +172,10 @@ import {
   type BlockGuidance,
   type BlockedSlotRef,
 } from "./block-guidelines.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import {
+  notifySessionNeedsYou,
+  settleSessionNeedsYou,
+} from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
@@ -192,6 +197,7 @@ import {
 } from "./hand-role.js";
 import {
   oweSlotsAsked,
+  newQuestionIds,
   posedBy,
   newlyAskedSlots,
   slotsMissingUnblocks,
@@ -205,6 +211,8 @@ import {
   parkedBeforeFiling,
   parkedMessage,
   foldedBeforeFiling,
+  mergedIntoAccessRequestBeforeFiling,
+  mergedIntoAccessRequestMessage,
   foldedMessage,
   fieldsOnFileMessage,
   formFieldsOnFile,
@@ -313,6 +321,14 @@ export interface UpdateFocusSessionParams {
    * removal verb: an agent's `expectedOutputs` list adds and updates only.
    */
   retireOutput?: string;
+  /**
+   * WHY the agent withdraws it (with `retireOutput` only): agent-written text a
+   * person reads, so it is UNTRUSTED. It rides the proposal's `data` (the card
+   * shows it) and the room line of a withdrawal that applies at once. It never
+   * changes which withdrawals apply at once, and never the proposal's dedup
+   * key (`VOLATILE_DEDUP_KEYS`).
+   */
+  retireReason?: string;
   /**
    * APPEND one agent to the session roster. Mirrors `addOutput`: incremental
    * and idempotent, as against the wholesale `agentIds` assignment the tRPC and
@@ -519,6 +535,11 @@ export type UpdateFocusSessionResult =
       subSessionsFiled?: string[];
       /** The criteria change, filed on its own beside this proposal. */
       criteriaChange?: CriteriaChangeOutcome;
+      /**
+       * When this proposal IS an agent's hand-off: the work type the agent
+       * will be handed (`AgentHandOffDecision.work`).
+       */
+      work?: WorkProtocol;
       /**
        * Parts of the patch the pod did not keep, while the rest was proposed:
        * today the questions the escalation stop took out (P11).
@@ -2385,9 +2406,34 @@ function retireChangedMeanwhile(label: string): RetireOutputOutcome {
   };
 }
 
-/** The room line for an agent withdrawing its own question. Pure. */
-export function ownAskWithdrawnLine(label: string): string {
-  return `The agent withdrew its own question "${label}": it no longer needs your answer, so it left your list. Nothing else changed.`;
+/** Longest `retireReason` kept; a longer one is clipped, never refused here. */
+export const RETIRE_REASON_MAX = 500;
+
+/**
+ * An agent's reason for a withdrawal, made safe to show: one line (control
+ * characters and line breaks become single spaces), trimmed, clipped to
+ * {@link RETIRE_REASON_MAX}; blank or not a string means none. Pure.
+ */
+export function boundRetireReason(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const t = value
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t) return undefined;
+  return t.length > RETIRE_REASON_MAX ? t.slice(0, RETIRE_REASON_MAX) : t;
+}
+
+/**
+ * The room line for an agent withdrawing its own question. Pure. The agent's
+ * reason, when it gave one, is quoted as its words (never as the pod speaking).
+ */
+export function ownAskWithdrawnLine(label: string, reason?: string): string {
+  const why = boundRetireReason(reason);
+  return `The agent withdrew its own question "${label}": it no longer needs your answer, so it left your list.${
+    why ? ` The agent says: \u201c${why}\u201d` : ""
+  } Nothing else changed.`;
 }
 
 /** The retired reason the `retireOutput` verb stamps. */
@@ -3611,6 +3657,7 @@ export async function updateFocusSession(
             summary: handOff.summary,
             reviewPath: handOff.reviewPath,
             reviewUrl: handOff.reviewUrl,
+            ...(handOff.work ? { work: handOff.work } : {}),
             ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
           };
         }
@@ -3831,6 +3878,10 @@ export async function updateFocusSession(
   // person may take: that applies, with a line in the room below. Decided on
   // the list as THIS call's own outcomes leave it (a rename in the same call
   // must not hide the slot it withdraws), and checked again in the row lock.
+  const retireReason =
+    typeof params.retireOutput === "string"
+      ? boundRetireReason(params.retireReason)
+      : undefined;
   const namedHumanSlots =
     agentUserId && typeof params.retireOutput === "string"
       ? humanSlotsNamed(
@@ -3952,6 +4003,9 @@ export async function updateFocusSession(
           ...(params.retireOutput !== undefined
             ? { retireOutput: params.retireOutput }
             : {}),
+          // WHY it withdraws (untrusted, bounded): the card shows it; the
+          // executor replays `retireOutput` alone and ignores it.
+          ...(retireReason ? { retireReason } : {}),
           // Carried so the PROPOSED path is not a silent no-op: the
           // `focus_session/update` executor re-applies it through the same append
           // door on approval.
@@ -4093,6 +4147,9 @@ export async function updateFocusSession(
   let outputsAfter: OutputItem[] = [];
   // The `slot_asked` facts this patch (and its grade slots) owed.
   let askedOwed: OwedEvent[] = [];
+  // The agent's own question withdrawn (`retireOutput`): its fact, owed with
+  // the slot write, its room question closed in the same transaction.
+  let ownAskWithdrawnOwed: OwedEvent | undefined;
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -4185,6 +4242,26 @@ export async function updateFocusSession(
           changedMeanwhile && typeof params.retireOutput === "string"
             ? retireChangedMeanwhile(params.retireOutput)
             : applied.retireOutput;
+        // Its own question withdrawn: the room question on that slot closes
+        // and the withdrawal is recorded, with the slot or not at all.
+        if (
+          ownAskRetired &&
+          agentUserId &&
+          !changedMeanwhile &&
+          applied.retireOutput?.result === "retired"
+        ) {
+          ownAskWithdrawnOwed = (
+            await oweOwnAskWithdrawn(tx, {
+              sessionId,
+              userId,
+              workspaceId: existing.workspaceId ?? null,
+              channelId: existing.channelId ?? null,
+              agentUserId,
+              label: ownAskRetired,
+              now: new Date(),
+            })
+          ).event;
+        }
         dedupedQuestions = applied.deduped ?? [];
         blockedByThisPatch = newlyBlockedSlots(current, applied.outputs);
         outputsBefore = current;
@@ -4315,6 +4392,14 @@ export async function updateFocusSession(
     }
   }
 
+  // Its record, owed with the withdrawal: delivered now (never throws; the
+  // sweeper retries what fails). The session's pointer rows leave the bell
+  // once nothing waits on the person any more (its room question closed).
+  if (ownAskWithdrawnOwed) {
+    await dispatchOwed(ownAskWithdrawnOwed);
+    await settleSessionNeedsYou(sessionId);
+  }
+
   // The agent took back its own question (applied, not proposed): the room
   // says so, so the person sees why it left their list and who withdrew it.
   if (ownAskRetired && retireOutputOutcome?.result === "retired") {
@@ -4323,7 +4408,7 @@ export async function updateFocusSession(
       await import("../agent-dispatch/binding-call.js");
     await postSessionNotice(
       sessionId,
-      ownAskWithdrawnLine(ownAskRetired),
+      ownAskWithdrawnLine(ownAskRetired, retireReason),
       `own-ask-withdrawn:${sessionId}:${ownAskRetired}:${updated?.updatedAt ? new Date(updated.updatedAt).toISOString() : ""}`
     ).catch((err: unknown) =>
       logger.warn({ err, sessionId }, "own-ask withdrawn room line not posted")
@@ -4580,6 +4665,9 @@ export async function updateFocusSession(
         ...onFile.map((f) => fieldsOnFileMessage(f.label, f.fields, f.skipped)),
         ...parkedBeforeFiling(outputsBefore, outputsAfter).map(parkedMessage),
         ...foldedBeforeFiling(outputsBefore, outputsAfter).map(foldedMessage),
+        ...mergedIntoAccessRequestBeforeFiling(outputsBefore, outputsAfter).map(
+          mergedIntoAccessRequestMessage
+        ),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>
@@ -4607,7 +4695,7 @@ export async function updateFocusSession(
       ? await readAskCost({
           agentUserId,
           outputs: outputsAfter,
-          owedAskIds: askedOwed.map((o) => o.id),
+          owedAskIds: newQuestionIds(askedOwed),
           // Read once per asking write (F6): the count the fold read before
           // the lock, plus this write's own asks.
           askedTodayBefore: askContext?.askedTodayByAgent,

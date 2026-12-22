@@ -580,6 +580,28 @@
       "capability": null
     }
   },
+  "synap/backbone": {
+    "teachesTools": [],
+    "skillGroup": "build",
+    "alwaysOn": false,
+    "summary": "Build a feature on the backbone: one door per need. Record a fact (oweEvent in the write's transaction, catalogued), wait (createWait + registerWaitEffect), react (a built-in rule), ask the person (fileAsk), relate things (the links door).",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
+  "synap/event-backbone": {
+    "teachesTools": [],
+    "skillGroup": "core",
+    "alwaysOn": false,
+    "summary": "The event backbone for any agent: one log, facts owed in the write, pushed reactions, waking instead of polling, reading the log with a time bound, source trust. Not for changing code (that is backbone).",
+    "delivery": {
+      "autoSeed": true,
+      "cliBundle": true,
+      "capability": null
+    }
+  },
   "synap/scope": {
     "teachesTools": [],
     "skillGroup": "core",

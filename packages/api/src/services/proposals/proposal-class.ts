@@ -220,6 +220,9 @@ export const DURABLE_OBJECT_VERBS: ReadonlySet<string> = new Set([
   "skill.update_rule",
   "profile.propose_retire",
   "property_def.propose_retire",
+  // Closing the AI report behind a finding: the request names the finding,
+  // and a merged PR stays merged, so it is as reviewable next week.
+  "agent_report.mark_fixed",
 ]);
 
 /**
@@ -240,6 +243,8 @@ export const DURABLE_OBJECT_ID_PARAMS: readonly string[] = [
   "ruleId",
   "profileId",
   "propertyDefId",
+  // A finding (an entity) whose AI report `agent_report.mark_fixed` closes.
+  "findingId",
 ];
 
 /**

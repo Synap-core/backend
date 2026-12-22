@@ -38,6 +38,46 @@ export interface BesideTarget {
   id: string;
 }
 
+/**
+ * The kinds that are a conversation (a room): every door that opens one
+ * opens it beside the page first, whatever drew the door (a console link, a
+ * chip in prose, a frame's link or open, the command bar), founder 19 Dec
+ * 2026: "I asked to be opened as side panel at first!". Full screen stays
+ * one step away (the panel's "Open as a page", a modifier click, a copied
+ * link). The room-door guard (`room-doors.tripwire.test.ts`) holds it.
+ */
+export const ROOM_KINDS = ["channel"] as const;
+
+export function isRoomKind(kind: string): boolean {
+  return (ROOM_KINDS as readonly string[]).includes(kind.trim().toLowerCase());
+}
+
+/**
+ * The room a console address opens (`/open/channel/<uuid>`, a path or an
+ * absolute address), or null for any other address. Read by the doors that
+ * only hold an address (a frame's link, `html-frame-links.ts`).
+ */
+export function roomOfPath(href: string): BesideTarget | null {
+  let path: string;
+  try {
+    path = new URL(href, "http://console.invalid").pathname;
+  } catch {
+    return null;
+  }
+  const m = /^\/open\/([^/]+)\/([^/]+)\/?$/.exec(path);
+  if (!m) return null;
+  let kind: string;
+  let id: string;
+  try {
+    kind = decodeURIComponent(m[1]!);
+    id = decodeURIComponent(m[2]!);
+  } catch {
+    return null;
+  }
+  if (!isRoomKind(kind)) return null;
+  return besideTarget(kind, id);
+}
+
 /** The address parameter the open object lives in. */
 export const BESIDE_PARAM = "beside";
 
@@ -106,6 +146,31 @@ export function withBeside(href: string, target: BesideTarget | null): string {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+/** The slice of a click the decision reads (a DOM or React event is one). */
+export interface DoorClick {
+  button: number;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  defaultPrevented: boolean;
+}
+
+/**
+ * Whether a click on a door may open its object beside instead of following
+ * the link: a plain primary click nobody handled yet. Pure.
+ */
+export function opensBesideOnClick(click: DoorClick): boolean {
+  return (
+    click.button === 0 &&
+    !click.metaKey &&
+    !click.ctrlKey &&
+    !click.shiftKey &&
+    !click.altKey &&
+    !click.defaultPrevented
+  );
+}
+
 // ─── The off switch ─────────────────────────────────────────────────
 
 const KEY_PREFIX = "pod-console.open-beside";
@@ -158,7 +223,8 @@ export function writeBesideOn(
 
 /**
  * Whether an open asked for by a page goes beside: the person lets it, the
- * window is wide enough for a page and a panel (`wide`: at least 1024 px),
+ * window fits a panel (`wide`: at least 640 px; under 1024 px the panel lies
+ * over the page, founder 18 Dec 2026: side panel by default, always),
  * and the kind opens beside. Otherwise the caller opens the page, as before.
  */
 export function opensBeside(

@@ -406,8 +406,8 @@ describe("synap_capture: a twin sent while the first still writes", () => {
 
     // 4. The first answer was delivered: the same capture again is a new
     // call ("no answer delivered means not done yet", plan 7684aee5 A), and
-    // the capture door's own dedup (kept until that plan's PR 4) still files
-    // nothing new.
+    // the graph's prior-proposal lookup (shared with the callers no wrapper
+    // covers: webhooks, imports, backfills) still files nothing new.
     const retry = await capture();
     expect(retry.result.isError).toBeFalsy();
     expect(retry.payload.writeAck).not.toBe("duplicate-ignored");

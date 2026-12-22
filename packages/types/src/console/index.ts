@@ -105,7 +105,12 @@ export const CONSOLE_PAGES = {
     focus: true,
     verb: "manage",
   },
-  sources: { path: "/sources", audience: "admin", focus: true, verb: "manage" },
+  sources: {
+    path: "/sources",
+    audience: "member",
+    focus: true,
+    verb: "manage",
+  },
   // What is ON the pod: capabilities, their actions, skills (`?tab=` installed
   // · actions · skills; `?focus=<capabilityId>` on installed and actions).
   tools: { path: "/tools", audience: "member", focus: true, verb: "manage" },

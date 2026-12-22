@@ -70,8 +70,18 @@ import {
   permits,
   type GrantRequest,
 } from "@synap/governance-policy/grants";
-import { covers, placeBeyondPodWideReads } from "@synap-core/types/grants";
+import {
+  covers,
+  placeBeyondPodWideReads,
+  spacesOfScopeRows,
+} from "@synap-core/types/grants";
 import { noteAccessRefusal } from "../services/access-requests/refusals.js";
+import {
+  filedRequestSentence,
+  refusalRequestOf,
+  type RefusalRequest,
+} from "../services/access-requests/refusal-envelope.js";
+import { isFencedGrant } from "../access/grant-door-fence.js";
 
 export interface GrantWriteInput {
   subjectType: string;
@@ -87,6 +97,12 @@ export interface GrantWriteInput {
    */
   namedPermission?: NamedGrantPermission;
   /**
+   * This write only STOPS something that runs (pausing an automation). It
+   * files nothing, so {@link FENCED_KEY_NEVER_FILES} does not apply; the
+   * grant still bounds it.
+   */
+  stopsOnly?: boolean;
+  /**
    * This write FILES a row into a project, or takes it out of one (a
    * session's `projectId`, a record's `belongs_to_project` edge). It is
    * checked where the row lives now with NO project: a scope pinned to
@@ -101,6 +117,14 @@ export interface GrantWriteInput {
    * it from the row: a lens, a header or a provenance tag is never a place.
    */
   storedProjectIds?: readonly string[] | null;
+  /**
+   * The door files THIS write as a proposal when the grant refuses it (an
+   * agent on a `proposeBeyondGrant` door: a delete for good, a template
+   * update, a history import). The proposal IS the ask, so no access
+   * request is filed to widen the key: approving one would put the act
+   * (a purge, `workspace.update`) into the AI's one limit for good.
+   */
+  proposedBeyondGrant?: boolean;
 }
 
 /** A door's named permission (`<subject>.<action>`) and the space it lands in. */
@@ -160,6 +184,13 @@ export interface GrantDenialRecord {
   workspaceId?: string | null;
   /** The app the refused key's grant names (`KeyGrant.clientId`), if any. */
   clientId?: string | null;
+  /**
+   * The access request this refusal filed (or merged into) for the key: the
+   * refusal carries it (Approvals v2 wave 1, "every refusal carries the
+   * request it filed"). Absent when nothing was filed (no key, an app's key,
+   * a place refusal, "Not now") or the filing failed (logged).
+   */
+  request?: RefusalRequest | null;
 }
 
 const denialSink = new AsyncLocalStorage<GrantDenialRecord[]>();
@@ -183,13 +214,18 @@ export function runCollectingGrantDenials<T>(
 export function recordGrantDenial(
   message: string,
   action?: string,
-  where?: { workspaceId?: string | null; clientId?: string | null }
+  where?: {
+    workspaceId?: string | null;
+    clientId?: string | null;
+    request?: RefusalRequest | null;
+  }
 ): void {
   denialSink.getStore()?.push({
     message,
     ...(action ? { action } : {}),
     ...(where?.workspaceId ? { workspaceId: where.workspaceId } : {}),
     ...(where?.clientId ? { clientId: where.clientId } : {}),
+    ...(where?.request ? { request: where.request } : {}),
   });
 }
 
@@ -414,6 +450,61 @@ export async function grantDeniedKey(
 }
 
 /**
+ * What a key limited to spaces may never file, whatever its grant holds
+ * (decision 15d8816a): a skill, an automation or a playbook. Its
+ * instructions, flow or stages run later AS the person, and what they do is
+ * not checked against the key's spaces. Keyed by the grant grammar's subject;
+ * the capture plan refuses the same steps in the same words, a playbook's
+ * change included (`fenceCaptureGraphOperations`).
+ */
+export const FENCED_KEY_NEVER_FILES = {
+  skill:
+    "A key limited to spaces cannot file a skill: an agent would follow it as you, beyond those spaces.",
+  automation:
+    "A key limited to spaces cannot file an automation: it would run as you, beyond those spaces.",
+  playbook:
+    "A key limited to spaces cannot file a playbook: its steps would run as you, beyond those spaces.",
+} as const;
+
+/**
+ * The acts that FILE one ({@link FENCED_KEY_NEVER_FILES}): a create, or a
+ * change of a skill or an automation. A change of a playbook stays with the
+ * grant: a pod app edits a step of a playbook in its own space with the
+ * `playbook.update` the person gave it by name (site-crm, site-content-studio
+ * "edit a step of one of your processes"), and a new playbook is refused.
+ */
+const FILING_ACTIONS: Readonly<
+  Record<keyof typeof FENCED_KEY_NEVER_FILES, ReadonlySet<string>>
+> = {
+  skill: new Set(["create", "update"]),
+  automation: new Set(["create", "update"]),
+  playbook: new Set(["create"]),
+};
+
+/**
+ * The refusal of a fenced key filing a skill, an automation or a playbook
+ * ({@link FENCED_KEY_NEVER_FILES}), on every door that passes the gate's rung
+ * 0; null otherwise (a key not limited to spaces included). Before the grant's own patterns and its named
+ * permissions: no pattern a fenced key holds lets it through.
+ */
+function fencedFilingDenial(
+  input: GrantWriteInput,
+  grant: KeyGrant
+): { key: string; message: string } | null {
+  if (!isFencedGrant(grant) || input.stopsOnly) return null;
+  // Limited to spaces only: a scope with no space, project or object pin (the
+  // AI preset's shape) holds these inside the pod, where governance decides
+  // apply or ask (founder, 17 Dec 2026; `ai-preset.tripwire`).
+  if (grant.scopes.some((scope) => spacesOfScopeRows(scope) === "anywhere"))
+    return null;
+  const { subject, action } = grantRequestKey(input.subjectType, input.action);
+  if (!Object.hasOwn(FENCED_KEY_NEVER_FILES, subject)) return null;
+  const kind = subject as keyof typeof FENCED_KEY_NEVER_FILES;
+  if (!FILING_ACTIONS[kind].has(action)) return null;
+  return { key: `${subject}.${action}`, message: FENCED_KEY_NEVER_FILES[kind] };
+}
+
+/**
  * null when the write may proceed (no grant, or the grant permits it); a
  * denial reason otherwise. `grant` defaults to the request's ambient grant.
  */
@@ -422,27 +513,47 @@ export async function grantWriteDenial(
   grant: KeyGrant | undefined = getRequestGrant()
 ): Promise<string | null> {
   if (!grant) return null;
+  // Never widenable, so no access request is filed for it.
+  const fenced = fencedFilingDenial(input, grant);
+  if (fenced) {
+    recordGrantDenial(fenced.message, fenced.key, {
+      workspaceId: input.workspaceId ?? null,
+      clientId: grant.clientId ?? null,
+    });
+    return fenced.message;
+  }
   const denied = await grantDeniedKey(input, grant);
   if (!denied) return null;
-  const message = `This key's grant does not allow "${denied.key}"${
+  const base = `This key's grant does not allow "${denied.key}"${
     denied.workspaceId ? ` in workspace ${denied.workspaceId}` : ""
   }.`;
-  recordGrantDenial(message, denied.key, {
-    workspaceId: denied.workspaceId,
-    clientId: grant.clientId ?? null,
-  });
   // Access P3 (founder decision 3): a permission this key holds NOWHERE is
   // recorded and files the key's ONE request to widen it. A key that holds it
   // in other places was refused where, not what: no request (places are the
-  // key's page). Best-effort and never awaited: the refusal is the answer.
-  if (!grantHoldsAnywhere(grant, denied.key))
-    void noteAccessRefusal({
-      // The calling key, read inside (`getRequestApiKeyId`).
-      keyId: undefined,
-      permissions: [denied.key],
-      door: "write",
-      app: !!grant.clientId,
-    });
+  // key's page). The refusal AWAITS the filing, so it always CARRIES the
+  // request when filing succeeds (Approvals v2 wave 1: the agent hands the
+  // person a link instead of "I can't"; one shape, whatever the load, no
+  // timer). A failed filing never fails the refusal: it resolves null (logged
+  // in `noteAccessRefusal`), and the sentence still names the permission.
+  // A write the door files as a proposal instead files no request: the
+  // proposal is the ask (`proposedBeyondGrant`).
+  const requestId =
+    input.proposedBeyondGrant || grantHoldsAnywhere(grant, denied.key)
+      ? null
+      : await noteAccessRefusal({
+          // The calling key, read inside (`getRequestApiKeyId`).
+          keyId: undefined,
+          permissions: [denied.key],
+          door: "write",
+          app: !!grant.clientId,
+        });
+  const request = requestId ? refusalRequestOf(requestId) : null;
+  const message = request ? `${base} ${filedRequestSentence(request)}` : base;
+  recordGrantDenial(message, denied.key, {
+    workspaceId: denied.workspaceId,
+    clientId: grant.clientId ?? null,
+    request,
+  });
   return message;
 }
 

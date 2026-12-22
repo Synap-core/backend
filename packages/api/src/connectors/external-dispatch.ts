@@ -213,6 +213,11 @@ async function mirrorConnectionAuthOutcome(
  */
 export type { FailureErrorClass } from "@synap-core/types/failures";
 import type { FailureErrorClass } from "@synap-core/types/failures";
+import {
+  PROVIDER_SETUP_MESSAGE,
+  dispatchFailureDetail,
+} from "./dispatch-failure-detail.js";
+export { dispatchFailureDetail } from "./dispatch-failure-detail.js";
 
 /**
  * SINGLE CLASSIFIER — map an already-known dispatch failure ({status, message,
@@ -249,9 +254,22 @@ export function classifyDispatchFailure(args: {
     return "permission";
   }
 
-  // transient — timeout / rate-limit / upstream server error → retryable. Outranks
-  // auth so a 5xx/429 with an incidental credential word is not mis-read as reconnect.
-  if (status === 408 || status === 429 || status >= 500) return "transient";
+  // rate_limited — the provider asked to wait (a 429). Retryable after the time
+  // it named (`dispatchFailureDetail().retryAt`); outranks auth for the same
+  // reason as transient below.
+  if (status === 429) return "rate_limited";
+
+  // provider_setup — the provider refuses because something is not switched
+  // on ON ITS SIDE (Google: "… API has not been used in project … or it is
+  // disabled. Enable it by visiting https://console.developers.google.com/…").
+  // A 403, distinct from a credential refusal: reconnecting never clears it.
+  if (status === 403 && PROVIDER_SETUP_MESSAGE.test(message)) {
+    return "provider_setup";
+  }
+
+  // transient — timeout / upstream server error → retryable. Outranks auth so
+  // a 5xx with an incidental credential word is not mis-read as reconnect.
+  if (status === 408 || status >= 500) return "transient";
 
   // auth — credential/token failure. THE auth decision = isConnectionAuthError
   // (message-driven, status-agnostic by design — the live dead-connection shapes
@@ -267,19 +285,23 @@ export function classifyDispatchFailure(args: {
 
 /**
  * Teach-in-response affordance for the no-credential/no-connection error
- * family below. No stable deep link to Settings → Connectors exists yet
- * (verified: `synap-app/packages/headless/src/deep-link-constants` has no
- * `settings/connectors` path) — point the agent at the user instead of
- * fabricating a URL.
+ * family below: the connect link for the service (pod admin's one landing,
+ * `/accounts/connect?service=`), or the place to start when the pod has no
+ * public URL.
  */
-const CONNECT_AFFORDANCE =
-  " Ask the user to connect it in Settings → Connectors.";
+function connectAffordance(service?: string): string {
+  const link = service ? accountsConnectUrl({ service }) : null;
+  return link
+    ? ` Ask the user to connect it here: ${link}`
+    : " Ask the user to connect it in Sources › Add a source.";
+}
 
 // Re-exported so existing importers of `EXTERNAL_DISPATCH_SOURCE` from this
 // module keep working; the canonical definition lives in the dependency-free
 // leaf module below (see its docstring for why it's split out).
 export { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { refuseWorkerSendPastCeiling } from "../services/playbooks/worker-send-ceiling.js";
+import { accountsConnectUrl } from "../utils/pod-admin-origin.js";
 import {
   doNotContactRefusal,
   readRecipientDoNotContact,
@@ -456,7 +478,7 @@ export async function resolveNangoCall(
           errorCode: "bad_request",
           errorClass: "auth",
           connectionId: accountHint,
-          error: `Your "${providerConfigKey}" connection needs to be reconnected — its credential could not be refreshed (${byId.error}).${CONNECT_AFFORDANCE}`,
+          error: `Your "${providerConfigKey}" connection needs to be reconnected — its credential could not be refreshed (${byId.error}).${connectAffordance(providerConfigKey)}`,
         },
       };
     }
@@ -501,8 +523,8 @@ export async function resolveNangoCall(
         errorCode: "not_found",
         error:
           pick.reason === "hint_mismatch"
-            ? `The selected "${providerConfigKey}" account is not among your live connections — it may have been disconnected. Pick another account or reconnect it.${CONNECT_AFFORDANCE}`
-            : `No connection found for provider "${providerConfigKey}".${CONNECT_AFFORDANCE}`,
+            ? `The selected "${providerConfigKey}" account is not among your live connections — it may have been disconnected. Pick another account or reconnect it.${connectAffordance(providerConfigKey)}`
+            : `No connection found for provider "${providerConfigKey}".${connectAffordance(providerConfigKey)}`,
       },
     };
   }
@@ -625,7 +647,7 @@ async function resolveBoundCredentialRef(
         .limit(1);
       if (!row || !serves(row)) {
         throw new NoBoundCredential(
-          `Connection "${selector.connectionId}" is not a valid connection for "${tool.name}".${CONNECT_AFFORDANCE}`
+          `Connection "${selector.connectionId}" is not a valid connection for "${tool.name}".${connectAffordance()}`
         );
       }
       // A nango:// tool's connection is a Nango ACCOUNT: keep the tool's own
@@ -2172,6 +2194,16 @@ export interface TriggerProviderActionResult {
    */
   providerRef?: string;
   /**
+   * A `rate_limited` failure: when the provider said to try again (its
+   * `Retry-After`, ISO). Absent when it named no time.
+   */
+  retryAt?: string;
+  /**
+   * A `provider_setup` failure: the link the provider named to turn the
+   * missing thing on, kept only on the provider's own domain.
+   */
+  setupUrl?: string;
+  /**
    * The connection (Nango connectionId) this call actually used. Set by the
    * nango handler so the dispatcher can mirror the call's auth outcome onto the
    * connection-health store (`secrets.connection_state` by `accountHint`): an
@@ -3363,6 +3395,16 @@ const SCHEME_HANDLERS: Record<CredentialRefScheme, SchemeHandler> = {
 };
 
 /**
+ * The credential schemes a connection BROKER holds (their handler is
+ * `brokerHandler`), derived from the table above: a broker is never a
+ * source's name (`CONNECTION_BROKERS`, Sources wave 9783abbc, defect 6; held
+ * by `sources-honour-the-source-contract.tripwire.test.ts`).
+ */
+export const BROKER_SCHEMES: readonly CredentialRefScheme[] = (
+  Object.keys(SCHEME_HANDLERS) as CredentialRefScheme[]
+).filter((scheme) => SCHEME_HANDLERS[scheme] === brokerHandler);
+
+/**
  * Execute an agnostic provider tool, dispatching by the tool's credentialRef
  * SCHEME (`scheme://rest`):
  *   - `vault://` → injects the decrypted API key into a config-driven HTTP call.
@@ -3920,6 +3962,20 @@ export async function triggerProviderAction(
         typeof cfgKey === "string" && cfgKey
           ? cfgKey
           : credentialRef.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "") || undefined;
+    }
+    // When to retry a rate limit, and a provider-side setup's own fix link:
+    // read here, where the response's headers and message still are.
+    const detail = dispatchFailureDetail({
+      errorClass: result.errorClass,
+      message: result.error,
+      headers: result.headers,
+      provider: result.providerRef ?? provider,
+    });
+    if (detail.retryAt && result.retryAt === undefined) {
+      result.retryAt = detail.retryAt;
+    }
+    if (detail.setupUrl && result.setupUrl === undefined) {
+      result.setupUrl = detail.setupUrl;
     }
   }
 

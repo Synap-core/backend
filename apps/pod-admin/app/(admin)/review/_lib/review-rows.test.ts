@@ -30,6 +30,11 @@ import {
   type ProposalFacts,
   type ReviewSignal,
 } from "./review-rows";
+import {
+  requestReading,
+  sweepPlan,
+  type SweepRow,
+} from "../../../_lib/object/views/proposed-sweep";
 
 function sig(
   over: Partial<ReviewSignal> & { id: string; kind: string }
@@ -58,6 +63,11 @@ function cluster(id: string, over: Partial<ReviewSignal> = {}): ReviewSignal {
   });
 }
 
+/**
+ * One pending proposal as `proposals.list` serves it: named (`targetName`),
+ * its revision read, ordinary work that can be undone — what the ONE sweep
+ * rule (`sweepEligibility`) takes.
+ */
 function facts(
   id: string,
   over: Partial<ProposalFacts> = {}
@@ -68,9 +78,13 @@ function facts(
       id,
       proposalType: "create",
       targetType: "track",
+      targetName: `Goal ${id}`,
       viewerCanReview: true,
       agentName: "Claude",
       workspaceName: "Synap",
+      revisionHistory: [],
+      class: "objectWork",
+      revertable: true,
       ...over,
     },
   ];
@@ -229,7 +243,7 @@ describe("reviewRows", () => {
     });
   });
 
-  it("a change that ends unanswered says when: the pod's end time, the first member's", () => {
+  it("a change that ends unanswered says when: the pod's end time, the first member's, never as expired", () => {
     const two = cluster("c8", { proposalIds: ["c8-p1", "c8-p2"], count: 2 });
     const [row] = reviewRows(
       [two],
@@ -244,15 +258,31 @@ describe("reviewRows", () => {
       Date.parse("2026-10-13T10:00:00.000Z")
     );
     expect(row).toMatchObject({
-      expiresAt: "2026-10-24T10:00:00.000Z",
+      endsAt: "2026-10-24T10:00:00.000Z",
+      // Told, never read as a lapse: only a lifetime marks a row expired.
+      expiresAt: null,
       expired: false,
     });
+    // Past its end, the row still offers its verbs until the pod ends it.
+    const [late] = reviewRows(
+      [two],
+      new Map([
+        facts("c8-p1", {
+          fate: { kind: "until_decided", endsAt: "2026-10-26T10:00:00.000Z" },
+        }),
+        facts("c8-p2", {
+          fate: { kind: "until_decided", endsAt: "2026-10-24T10:00:00.000Z" },
+        }),
+      ]),
+      Date.parse("2026-11-13T10:00:00.000Z")
+    );
+    expect(late).toMatchObject({ expired: false, inlineApprove: true });
     // A gate (no end time) still waits with none.
     const [gate] = reviewRows(
       [cluster("c7")],
       new Map([facts("c7-p1", { fate: { kind: "until_decided" } })])
     );
-    expect(gate!.expiresAt).toBeNull();
+    expect(gate!.endsAt).toBeNull();
   });
 
   it("a change the viewer may approve: names who and where, approves inline, batches", () => {
@@ -321,6 +351,10 @@ describe("reviewRows", () => {
     );
     expect(row!.inlineApprove).toBe(false);
     expect(row!.batchIds).toEqual(["c1-p1"]);
+    // Taken by Approve all (decision d3bf0b7b), marked in the session
+    // page's words.
+    expect(row).toMatchObject({ sweep: true, hold: null, mark: "high_risk" });
+    expect(keepAllOf([row!]).proposalIds).toEqual(["c1-p1"]);
   });
 
   it("a create whose twin is a record is decided on its page, never inline or batched", () => {
@@ -742,7 +776,7 @@ describe("isRemoval", () => {
 });
 
 describe("exitOf — an ask's door opens the object's page here", () => {
-  it("a capture's Intake Room door opens the session's page (the row keeps the view it named)", () => {
+  it("a capture's room door opens the session's page asking for its room (finding fe236a17)", () => {
     const [row] = reviewRows(
       [
         sig({
@@ -763,7 +797,16 @@ describe("exitOf — an ask's door opens the object's page here", () => {
         kind: "open",
         door: { kind: "session", id: "s9", view: "room" },
       }).href
-    ).toBe("/open/session/s9");
+    ).toBe("/open/session/s9?view=room");
+  });
+
+  it("a view that does not apply to the kind is dropped (only a session has a room)", () => {
+    expect(
+      exitOf({
+        kind: "open",
+        door: { kind: "entity", id: "e1", view: "room" },
+      }).href
+    ).toBe("/open/entity/e1");
   });
 
   it("a session door with no view stays on the web page", () => {
@@ -1083,5 +1126,147 @@ describe("expectedRevisionsOf — a batch is bound to the revision the list read
         ])
       )
     ).toEqual({ a: 0, b: 2 });
+  });
+});
+
+/* Review round 2 (8a3cf0d7), must-fix 1 and 2: Review approved what its row
+   did not show ("Update", with its own Approve and "Approve all 1"), and its
+   groups decided three requests by a rule of their own, under another name
+   ("Create Surface" there, "Create Document" on the session page). One rule
+   (decision d3bf0b7b: everything but an answer or a blind row), one title,
+   one "Can't be undone", both pages. */
+describe("Review reads the session page's sweep rule and title", () => {
+  /** A pending request as `proposals.list` serves it to both pages. */
+  function listed(id: string, over: Partial<SweepRow> = {}): SweepRow {
+    return {
+      id,
+      proposalType: "create",
+      targetType: "surface",
+      targetName: `Work board ${id}`,
+      // An HTML page: the reader gets a Document, never a "Surface".
+      data: { name: `Work board ${id}`, body: "html" },
+      request: { data: { name: `Work board ${id}`, body: "html" } },
+      createdAt: "2026-12-15T10:00:00.000Z",
+      viewerCanReview: true,
+      revisionHistory: [],
+      class: "objectWork",
+      revertable: true,
+      ...over,
+    };
+  }
+  /** The same request as Review's page hands it to `reviewRows`. */
+  function asFacts(p: SweepRow): [string, ProposalFacts] {
+    return facts(p.id, {
+      proposalType: p.proposalType,
+      targetType: p.targetType,
+      targetName: p.targetName ?? null,
+      viewerCanReview: p.viewerCanReview === true,
+      data: p.data,
+      requestData: p.request?.data,
+      revisionHistory: p.revisionHistory,
+      class: p.class ?? null,
+      revertable: p.revertable,
+    });
+  }
+  function rowsOf(items: SweepRow[]) {
+    return reviewRows(
+      items.map((p) =>
+        cluster(p.id, {
+          title: "Create Surface",
+          target: { kind: "proposal", id: p.id },
+          proposalIds: [p.id],
+          groupKey: "session:783d7cf5",
+        })
+      ),
+      new Map(items.map(asFacts))
+    );
+  }
+
+  it("three requests that can't be undone: both pages take all three, each marked the same way", () => {
+    const items = ["a", "b", "c"].map((id) =>
+      listed(id, { revertable: false })
+    );
+    const plan = sweepPlan(items, null);
+    const rows = rowsOf(items);
+    // The session page: all three swept, none apart.
+    expect(plan.sweep.map((r) => r.id).sort()).toEqual(["a", "b", "c"]);
+    expect(plan.apart).toEqual([]);
+    // Review: the same three in its group's Approve all, "Can't be undone".
+    expect(keepAllOf(rows).proposalIds.sort()).toEqual(["a", "b", "c"]);
+    for (const r of rows) {
+      expect(r).toMatchObject({
+        sweep: true,
+        hold: null,
+        mark: "irreversible",
+      });
+    }
+    // The same title on both pages: the one title reader's.
+    expect(rows.map((r) => r.title)).toEqual(
+      items.map((p) => requestReading(p).heading)
+    );
+    expect(rows[0]!.title).not.toContain("Surface");
+    expect(rows[0]!.title).toContain("Document");
+  });
+
+  it("an Approve all over a group takes exactly what the session page's sweeps", () => {
+    const items = [
+      listed("plain"),
+      listed("once", { revertable: false }),
+      listed("removal", { proposalType: "delete", targetType: "track" }),
+      listed("theirs", { viewerCanReview: false }),
+      listed("unnamed", {
+        proposalType: "update",
+        targetType: "entity",
+        targetName: null,
+        data: { data: { properties: { session: "c70a1d86" } } },
+        request: { data: { properties: { session: "c70a1d86" } } },
+      }),
+    ];
+    const swept = sweepPlan(items, null)
+      .sweep.map((r) => r.id)
+      .sort();
+    expect(swept).toEqual(["once", "plain", "removal"]);
+    expect(keepAllOf(rowsOf(items)).proposalIds.sort()).toEqual(swept);
+  });
+
+  it("a row titled only by its verb is never approved from the row, nor picked", () => {
+    const update = listed("u", {
+      proposalType: "update",
+      targetType: "entity",
+      targetName: null,
+      data: { data: { properties: { session: "c70a1d86" } } },
+      request: { data: { properties: { session: "c70a1d86" } } },
+    });
+    const [blind] = reviewRows(
+      [
+        cluster("u", {
+          title: "Update",
+          target: { kind: "proposal", id: "u" },
+          proposalIds: ["u"],
+        }),
+      ],
+      new Map([asFacts(update)])
+    );
+    expect(blind).toMatchObject({
+      title: "Update",
+      inlineApprove: false,
+      batchIds: null,
+      sweep: false,
+      // Opened to be seen, said in the session page's words.
+      hold: "unnamed",
+    });
+    // Anti-vacuity: the same change naming its object is approved from the row.
+    const [seen] = reviewRows(
+      [
+        cluster("u", {
+          title: "Update",
+          target: { kind: "proposal", id: "u" },
+          proposalIds: ["u"],
+        }),
+      ],
+      new Map([asFacts({ ...update, targetName: "backend#1950" })])
+    );
+    expect(seen).toMatchObject({ inlineApprove: true, batchIds: ["u"] });
+    expect(seen!.title).toContain("backend#1950");
   });
 });

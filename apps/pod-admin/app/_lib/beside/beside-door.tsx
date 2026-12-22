@@ -5,42 +5,27 @@
  * a door that opens an object which reads beside a page (a conversation)
  * asks the beside door FIRST (`useBeside().open`), and opens the object's
  * page only when it answers false (the person switched it off, a window
- * under 1024 px, no beside host on this page).
+ * under 640 px, no beside host on this page). From 640 to 1024 px the panel
+ * lies over the page (founder, 18 Dec 2026: side panel by default, always).
  *
  * A door stays a real link to the page (`href`): a copied link, a middle
  * click, ⌘/Ctrl-click or Shift-click open the page as any link does; only a
  * plain click goes beside (`opensBesideOnClick`).
  */
 
-import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  type AnchorHTMLAttributes,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useBeside } from "./beside-host";
+import { opensBesideOnClick, roomOfPath } from "./beside-model";
 
-/** The slice of a click the decision reads (a DOM or React event is one). */
-export interface DoorClick {
-  button: number;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-  defaultPrevented: boolean;
-}
-
-/**
- * Whether a click on a door may open its object beside instead of following
- * the link: a plain primary click nobody handled yet. Pure.
- */
-export function opensBesideOnClick(click: DoorClick): boolean {
-  return (
-    click.button === 0 &&
-    !click.metaKey &&
-    !click.ctrlKey &&
-    !click.shiftKey &&
-    !click.altKey &&
-    !click.defaultPrevented
-  );
-}
+export { opensBesideOnClick, type DoorClick } from "./beside-model";
 
 /**
  * The act behind a button-shaped door: beside first, else the page at
@@ -57,6 +42,31 @@ export function useOpenBesideFirst(): (
     if (beside?.open(kind, id)) return;
     router.push(href);
   };
+}
+
+/**
+ * A page that was ASKED to show an object beside it on arrival (a session
+ * page reached by a door with `view: "room"`, finding fe236a17): opens it
+ * once, when its id is known, beside first; where nothing opens beside (the
+ * person switched it off, a narrow window) the object's page REPLACES this
+ * one, so Back leads where the door was, never into a loop. Nothing happens
+ * when it was not asked or the id is still unknown.
+ */
+export function useOpenBesideOnArrival(
+  asked: boolean,
+  kind: string,
+  id: string | null,
+  href: string | null
+): void {
+  const beside = useBeside();
+  const router = useRouter();
+  const done = useRef(false);
+  useEffect(() => {
+    if (!asked || done.current || !id || !href) return;
+    done.current = true;
+    if (beside?.open(kind, id)) return;
+    router.replace(href);
+  }, [asked, kind, id, href, beside, router]);
 }
 
 /**
@@ -87,6 +97,36 @@ export function BesideFirstLink({
   };
   return (
     <Link href={href} onClick={onClick} {...anchor}>
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * A link to an object's console page where what it opens is known only at
+ * run time (a chip in prose, a made object, a connection, a hand-back, a
+ * next step): a room's page (`roomOfPath`, a conversation) opens beside
+ * first (`BesideFirstLink`); any other page is a plain link, as before.
+ */
+export function ObjectPageLink({
+  href,
+  children,
+  ...anchor
+}: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "onClick"> & {
+  /** The object's page (`objectPage`, `openIn`). */
+  href: string;
+  children: ReactNode;
+}) {
+  const room = roomOfPath(href);
+  if (room) {
+    return (
+      <BesideFirstLink kind={room.kind} id={room.id} href={href} {...anchor}>
+        {children}
+      </BesideFirstLink>
+    );
+  }
+  return (
+    <Link href={href} {...anchor}>
       {children}
     </Link>
   );

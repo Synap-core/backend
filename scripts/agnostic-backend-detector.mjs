@@ -170,6 +170,12 @@ export const DOMAIN_POSITIONAL = [
 export const ALLOWLIST = {
   "packages/types/src/vocabulary/object-kinds.ts":
     "the ONE noun door (rules/vocabulary): it must name the kinds it labels, catalog or not",
+  "packages/types/src/events/streams.ts":
+    "the event-log routing table (design 4bf699b6, L1): it must name every subject type the log holds, dev ones included, so a stream read finds historic rows",
+  "packages/api/src/services/capabilities/agent-report-mark-fixed.ts":
+    "the pod side of the Control Plane's close-a-report door, which takes the merged PR number ({pr}); a builtin verb because it needs a pod-signed CP token, so it cannot be catalog config (founder, 21 Dec 2026)",
+  "packages/api/src/services/capabilities/ensure-synap-core.ts":
+    "declares the agent_report.mark_fixed builtin verb (its description names the PR number the CP door takes); the other verbs carry no dev token (founder, 21 Dec 2026)",
 };
 
 /** Split an identifier or text into lowercase words. */

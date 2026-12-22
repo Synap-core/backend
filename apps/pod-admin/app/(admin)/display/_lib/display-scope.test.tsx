@@ -1,19 +1,17 @@
 /**
  * Display opened inside a space or a project filters to it (founder, 15 Dec
- * 2026): every place, every read and every count goes through ONE rule
- * (`console/display-where.ts`). Measured live before this: Views and boards
- * ignored a space; a project was ignored by every place; the sidebar's counts
- * and "N views are not drawn here" were the whole pod's everywhere.
+ * 2026): every place and every read goes through ONE rule
+ * (`console/display-where.ts`). Measured live before this: Views ignored a
+ * space; a project was ignored by every place; "N views are not drawn here"
+ * was the whole pod's everywhere.
  *
  * Drawn through the real places and hooks, with a tRPC stand-in that records
  * what each read is asked and answers per input: a place asks the pod for its
  * scope (`workspaceId` / `projectId`), the lists the page filters itself
- * (Looks, Cells) keep what lives in the scope's spaces, and the counts follow
- * the scope.
+ * (Looks, Cells) keep what lives in the scope's spaces.
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
 
 const A = "aaaaaaaa-0000-4000-8000-000000000001";
 const B = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -99,23 +97,17 @@ const h = vi.hoisted(() => {
 
 vi.mock("next/navigation", () => ({
   redirect: vi.fn(),
-  usePathname: () => "/display/views",
+  usePathname: () => "/views",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("../../../../lib/trpc", () => ({ trpc: h.trpc }));
 
 import { useCells } from "../blocks/cells/_lib/use-cells";
-import { usePages } from "../pages/_lib/use-pages";
 import { AttachedSurfacesTab } from "./attached/attached-tab";
 import { useKindLooks } from "./kind-looks/use-kind-looks";
-import { useDisplayCounts } from "./use-display-counts";
 import { ViewsTab } from "../views/_lib/views-tab";
 import { useUndrawnViews } from "../views/_lib/use-views-attention";
-import type { CountRead } from "./display-counts";
-import type { DisplayTabKey } from "./display-tabs";
-
-const builtIns = WIDGET_DEFINITIONS.filter((d) => !d.aliasOf).length;
 
 function answer(path: string, a: Answer) {
   h.answers[path] = a;
@@ -157,10 +149,6 @@ beforeEach(() => {
   h.projectUnread = false;
   answer("views.adminList", viewsAnswer);
   answer("renderers.status", { installed: [] });
-  answer("documents.adminListPages", (input: unknown) => ({
-    items: [],
-    total: (input as { projectId?: string }).projectId ? 4 : 9,
-  }));
   answer("workspaces.adminListAll", [
     { id: A, name: "Sales" },
     { id: B, name: "Ops" },
@@ -237,26 +225,6 @@ describe("Views and boards follows the scope", () => {
   });
 });
 
-describe("Pages follows the scope", () => {
-  it("asks for the space, the project, or one of the project's spaces", () => {
-    h.search = `scope=workspace:${A}&space=${A}`;
-    probe(() => usePages());
-    expect(place(asked("documents.adminListPages").at(-1)!)).toEqual({
-      workspaceId: A,
-    });
-    h.search = `scope=project:${P}`;
-    probe(() => usePages());
-    expect(place(asked("documents.adminListPages").at(-1)!)).toEqual({
-      projectId: P,
-    });
-    h.search = `scope=project:${P}&space=${B}`;
-    probe(() => usePages());
-    expect(place(asked("documents.adminListPages").at(-1)!)).toEqual({
-      workspaceId: B,
-    });
-  });
-});
-
 describe("Single objects follows the scope", () => {
   it("asks for the space or the project", () => {
     h.search = `scope=workspace:${A}`;
@@ -312,49 +280,5 @@ describe("Looks and Cells keep what lives in the scope", () => {
     const failed = probe(useKindLooks);
     expect(failed.shown).toEqual([]);
     expect(failed.whereState).toBe("failed");
-  });
-});
-
-describe("the sidebar's counts follow the scope", () => {
-  const counts = (): Record<DisplayTabKey, CountRead> =>
-    probe(useDisplayCounts);
-
-  it("in a space: the space's views, pages and cells", () => {
-    h.search = `scope=workspace:${A}&space=${A}`;
-    const read = counts();
-    expect(read.views).toEqual({ state: "counted", n: 3 });
-    expect(place(asked("documents.adminListPages").at(-1)!)).toEqual({
-      workspaceId: A,
-    });
-    // One custom cell lives in Sales; built-ins are pod-wide.
-    expect(read.blocks).toEqual({ state: "counted", n: 1 });
-  });
-
-  it("in a project: the project's", () => {
-    h.search = `scope=project:${P}`;
-    const read = counts();
-    expect(read.views).toEqual({ state: "counted", n: 7 });
-    expect(read.pages).toEqual({ state: "counted", n: 4 });
-    expect(read.blocks).toEqual({ state: "counted", n: 2 });
-  });
-
-  it("the chip never moves a count: a project narrowed to one space still counts the project", () => {
-    h.search = `scope=project:${P}&space=${B}`;
-    const read = counts();
-    expect(read.views).toEqual({ state: "counted", n: 7 });
-    expect(read.blocks).toEqual({ state: "counted", n: 2 });
-  });
-
-  it("on the whole pod: every view, page and cell", () => {
-    const read = counts();
-    expect(read.views).toEqual({ state: "counted", n: 20 });
-    expect(read.pages).toEqual({ state: "counted", n: 9 });
-    expect(read.blocks).toEqual({ state: "counted", n: builtIns + 4 });
-  });
-
-  it("a project whose spaces are not read keeps the cells count loading, never 0", () => {
-    h.projectUnread = true;
-    h.search = `scope=project:${P}`;
-    expect(counts().blocks).toEqual({ state: "loading" });
   });
 });

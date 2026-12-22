@@ -13,32 +13,41 @@
  *     the cell's type, stamped with the page's lens (never the cell's), and
  *     writes through the governed doors (`synap:mutate`).
  *   - Shown or hidden, it is told so with the page's context and, on a show,
- *     the words the opening was handed (`synap:command-bar`, its `query`); it
+ *     the words the opening was handed (`synap:command-bar`, its `query`) and
+ *     pod admin's own pages the viewer may open (its `pages`, frame contract
+ *     41, `host-pages.ts`); it
  *     asks to close with `synap:command-bar:dismiss`, and ⌘K inside it
  *     closes it too. An object it opens (`synap:navigate`,
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
  *   - It reports `ready` once the cell says so, and `failed` when the cell
- *     cannot run (no source, no host modules, refused, an error, or no word
- *     in time): the host then opens pod admin's own bar instead. A failed
- *     boot is never shown as an empty bar.
+ *     cannot START (no source, no host modules, refused, an error before it
+ *     is ready, or no word in time): the host then opens pod admin's own bar
+ *     instead. A failed boot is never shown as an empty bar. An error the
+ *     cell reports once it is ready stays inside it (it draws its own failed
+ *     rows): the bar it started stays the bar.
  */
 
 import {
   buildCellModuleFrameSrcdoc,
+  commandBarDictatedMessage,
   commandBarMessage,
   isCommandBarDismiss,
+  parseCommandBarDictate,
   parseFrameHotkey,
   postToFrame,
   FRAME_NAVIGATE_TYPE,
   FRAME_SURFACE_OPEN_TYPE,
   type CellBridgeTarget,
   type CommandBarContext,
+  type CommandBarDictatedReason,
+  type CommandBarPage,
 } from "@synap-core/types/cell-bridge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
+import { personThemeFrameCss } from "../../../lib/theme-frame";
 import { moduleCellSource } from "../object/content/markdown-model";
 import { useHostModules } from "../object/content/use-host-modules";
 import {
@@ -51,6 +60,16 @@ import {
 import { useFrameLinkDoor } from "../object/content/frame-link-door";
 import { useFrameModuleDoor } from "../object/content/frame-module-door";
 import { frameT } from "../object/content/frame-copy";
+import { useDictation } from "./input-extras";
+
+/**
+ * Where the bar sits, open: the overlay over the page and the box the cell
+ * draws in. Shared with the field drawn while the cell starts
+ * (`CommandBarStarting`), so the hand-over to the cell does not move.
+ */
+export const COMMAND_BAR_OVERLAY_CLASS =
+  "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]";
+export const COMMAND_BAR_BOX_CLASS = "relative w-[min(760px,92vw)]";
 
 /** The bar's height until the cell says its own, and the most it takes. */
 export const COMMAND_BAR_INITIAL_HEIGHT = 440;
@@ -78,10 +97,24 @@ export function closesCommandBar(
   return type === FRAME_NAVIGATE_TYPE || type === FRAME_SURFACE_OPEN_TYPE;
 }
 
+/** The short code the cell is told when dictation fails (it draws its own words). */
+export function dictationReason(
+  problem: { key: string } | null
+): CommandBarDictatedReason {
+  if (problem?.key === "voice.denied") return "denied";
+  if (
+    problem?.key === "voice.noMicrophone" ||
+    problem?.key === "voice.refused.notConfigured"
+  )
+    return "unavailable";
+  return "failed";
+}
+
 export function CommandBarFrame({
   cellKey,
   open,
   query: handedQuery = "",
+  pages,
   context,
   onClose,
   onState,
@@ -95,6 +128,12 @@ export function CommandBarFrame({
    * them typed. Empty: it opens empty.
    */
   query?: string;
+  /**
+   * Pod admin's own pages the viewer may open from this page (`hostPages`),
+   * told to the cell with the show (`synap:command-bar` `pages`, frame
+   * contract 41).
+   */
+  pages?: readonly CommandBarPage[];
   /** The page the person is on: told to the cell, and the lens of its reads. */
   context: CommandBarContext;
   onClose: () => void;
@@ -105,6 +144,8 @@ export function CommandBarFrame({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [status, setStatus] = useState<CommandBarFrameState>("starting");
   const [height, setHeight] = useState(COMMAND_BAR_INITIAL_HEIGHT);
+  const dictated = useRef<string | null>(null);
+  const dictating = useRef(false);
   const { resolvedTheme } = useTheme();
   const theme: "light" | "dark" = resolvedTheme === "dark" ? "dark" : "light";
   const themeRef = useRef(theme);
@@ -116,6 +157,31 @@ export function CommandBarFrame({
   openRef.current = open;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  // Dictation (frame contract 52): the cell's sandbox cannot record, so the
+  // host does, through the same hook as the host bar and the pod's one door.
+  // The door is asked once the cell is warm (kept 10 minutes), so a show can
+  // say whether the mic is there. Only the open bar records.
+  const voice = useDictation({
+    onText: (said) => {
+      dictated.current = said;
+    },
+    active: status === "ready",
+  });
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+  const dictationAvailable = voice.shown;
+  const dictationAvailableRef = useRef(dictationAvailable);
+  dictationAvailableRef.current = dictationAvailable;
+  const tell = (
+    state: "idle" | "listening" | "transcribing" | "error",
+    extra?: { text?: string; reason?: CommandBarDictatedReason }
+  ) => {
+    const frame = frameRef.current?.contentWindow;
+    if (frame) postToFrame(frame, commandBarDictatedMessage(state, extra));
+  };
+  const tellRef = useRef(tell);
+  tellRef.current = tell;
 
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey },
@@ -151,6 +217,8 @@ export function CommandBarFrame({
             theme: themeRef.current,
             externalHosts: source.externalHosts ?? [],
             hostModules: ready.modules,
+            // The person's theme over the host's tokens (`frameTokensWithBrand`).
+            themeCss: personThemeFrameCss(),
             // Its ⌘K closes the bar (`closesCommandBar`).
             hotkeys: true,
           })
@@ -183,8 +251,14 @@ export function CommandBarFrame({
       podLens: true,
       theme: () => themeRef.current,
       locale: () => localeRef.current,
+      // Only a failed START falls back: once ready, an error the cell
+      // reports (a read it could not make) is its own to draw.
       onStatus: (s) =>
-        setStatus(moduleFrameStatusOf(s) === "ready" ? "ready" : "failed"),
+        setStatus((current) =>
+          moduleFrameStatusOf(s) === "ready" || current === "ready"
+            ? "ready"
+            : "failed"
+        ),
       onResize: (h) =>
         setHeight(
           Math.max(
@@ -202,6 +276,26 @@ export function CommandBarFrame({
         null) as CellBridgeTarget | null;
       if (openRef.current && closesCommandBar(event, frame))
         onCloseRef.current();
+      // Its dictate request: this frame's window only, and only while the
+      // bar is open (a hidden bar never records).
+      if (frame && event.source === frame && event.origin === "null") {
+        const ask = parseCommandBarDictate(event.data);
+        if (!ask || !openRef.current) return;
+        if (ask.action === "start") {
+          if (!dictationAvailableRef.current) {
+            tellRef.current("error", { reason: "unavailable" });
+            return;
+          }
+          dictating.current = true;
+          dictated.current = null;
+          voiceRef.current.start();
+        } else if (ask.action === "stop") voiceRef.current.stop();
+        else {
+          dictating.current = false;
+          voiceRef.current.cancel();
+          tellRef.current("idle");
+        }
+      }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -222,19 +316,53 @@ export function CommandBarFrame({
   const linkDoor = useFrameLinkDoor(frameRef, live, 0);
   useFrameModuleDoor(frameRef, live, 0);
 
+  // The dictation's phases, told to the cell as they happen; at the end the
+  // words (idle + text) or a reason code (error). A recording nobody asked
+  // for is never reported.
+  const { phase: voicePhase, problem: voiceProblem } = voice;
+  useEffect(() => {
+    if (!dictating.current) return;
+    if (voicePhase === "listening") tellRef.current("listening");
+    else if (voicePhase === "writing") tellRef.current("transcribing");
+    else if (voicePhase === "idle") {
+      dictating.current = false;
+      const text = dictated.current;
+      dictated.current = null;
+      if (text) tellRef.current("idle", { text });
+      else if (voiceProblem)
+        tellRef.current("error", { reason: dictationReason(voiceProblem) });
+      else tellRef.current("idle");
+    }
+  }, [voicePhase, voiceProblem]);
+
+  // Hidden or dismissed: the microphone stops and nothing is sent.
+  useEffect(() => {
+    if (open) return;
+    dictating.current = false;
+    dictated.current = null;
+    voiceRef.current.cancel();
+  }, [open]);
+
   // Shown or hidden: the cell is told, with the page it is on and, on a
-  // show, the words it was handed.
+  // show, the words it was handed and the host's pages.
   const contextKey = JSON.stringify(context);
+  const pagesKey = JSON.stringify(pages ?? []);
   useEffect(() => {
     if (status !== "ready") return;
     const frame = frameRef.current?.contentWindow;
     if (!frame) return;
     postToFrame(
       frame,
-      commandBarMessage(open, JSON.parse(contextKey), handedQuery)
+      commandBarMessage(
+        open,
+        JSON.parse(contextKey),
+        handedQuery,
+        JSON.parse(pagesKey),
+        dictationAvailableRef.current ? "available" : "unavailable"
+      )
     );
     if (open) frameRef.current?.focus({ preventScroll: true });
-  }, [open, status, contextKey, handedQuery]);
+  }, [open, status, contextKey, handedQuery, pagesKey]);
 
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;
@@ -278,7 +406,7 @@ export function CommandBarFrame({
         aria-hidden={open ? undefined : true}
         className={
           open
-            ? "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]"
+            ? COMMAND_BAR_OVERLAY_CLASS
             : "pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-0"
         }
         onMouseDown={(e) => {
@@ -292,7 +420,7 @@ export function CommandBarFrame({
           // Placement only: the cell draws its own surface (field, list,
           // card). A card here too drew a box around the palette's own
           // (founder, 11 Dec 2026). Width for a one-list palette.
-          className="relative w-[min(760px,92vw)]"
+          className={COMMAND_BAR_BOX_CLASS}
         >
           {guard("start")}
           {srcDoc && (

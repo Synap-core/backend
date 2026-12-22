@@ -10,9 +10,12 @@
  * `POST /frame/read`): a read outside the declaration is refused there
  * (`FRAME_READ_UNDECLARED`), whatever the host did.
  *
- *   - `null` / absent: the surface declares nothing. The door answers every
- *     ceiling op (backward compatible while hosts and authors migrate) and
- *     logs the call `declared: false`.
+ *   - `null` / absent: the surface declares nothing. A CELL that declares
+ *     nothing reads nothing (every read refused, logged `declared: false`):
+ *     each cell write stores a declaration (`readsNamedInSource` when the
+ *     writer states none), so NULL is only a row written before that. An
+ *     HTML PAGE that declares nothing is still answered every ceiling op
+ *     (finding 39e50788, to be closed the same way).
  *   - `[]`: it declares that it reads nothing. Every read is refused.
  *   - An entry `{ op, params? }`: the op is allowed. Each NAMED param must
  *     hold exactly that value (`"*"` = any value, or none); a param the entry
@@ -66,6 +69,22 @@ export type CellBridgeDeclaredWrites = CellBridgeDeclaredWrite[];
 /** The most entries one declaration may hold. */
 export const CELL_BRIDGE_DECLARED_MAX = 50;
 
+/**
+ * The most reads a RENDERER BUNDLE's cells declare: the size of the read
+ * ceiling (`CELL_BRIDGE_READ_OPS`), derived, never a literal. A bundle's
+ * declaration is the set of read ops its cells and kit call
+ * (`bundleDeclaredReads`: each op once, each checked against the ceiling),
+ * so it can never hold more than the ceiling does; the 50 of
+ * `CELL_BRIDGE_DECLARED_MAX` bounds a declaration a person or an agent
+ * writes by hand (finding cc552a04: Synap's own bundle reached 62 read ops
+ * and every pod refused it). Only the renderer-bundle install passes it
+ * (`DefineCellInput.bundleReads`), and the frame read door reads a stored
+ * declaration with it (`storedDeclaredReads`): every hand-written one was
+ * already held to 50 when it was written.
+ */
+export const RENDERER_BUNDLE_DECLARED_READS_MAX =
+  Object.keys(CELL_BRIDGE_READ_OPS).length;
+
 /** Machine code of a read the server refuses because it was not declared. */
 export const FRAME_READ_UNDECLARED = "FRAME_READ_UNDECLARED" as const;
 
@@ -77,19 +96,23 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 /**
  * A caller's declared reads, checked against the ceiling: every op in
  * `CELL_BRIDGE_READ_OPS`, every param in that op's list, every value a
- * non-empty string of at most 200 characters (or `"*"`). The first problem
- * is the error; nothing is dropped silently.
+ * non-empty string of at most 200 characters (or `"*"`), and at most `max`
+ * entries (`CELL_BRIDGE_DECLARED_MAX` by default; a renderer bundle's
+ * install passes `RENDERER_BUNDLE_DECLARED_READS_MAX`). The first problem is
+ * the error; nothing is dropped silently.
  */
 export function parseDeclaredReads(
-  raw: unknown
+  raw: unknown,
+  options: { max?: number } = {}
 ): Parsed<CellBridgeDeclaredReads> {
+  const max = options.max ?? CELL_BRIDGE_DECLARED_MAX;
   if (!Array.isArray(raw)) {
     return { ok: false, error: "`reads` must be a list of { op, params? }." };
   }
-  if (raw.length > CELL_BRIDGE_DECLARED_MAX) {
+  if (raw.length > max) {
     return {
       ok: false,
-      error: `\`reads\` holds at most ${CELL_BRIDGE_DECLARED_MAX} entries.`,
+      error: `\`reads\` holds at most ${max} entries.`,
     };
   }
   const out: CellBridgeDeclaredReads = [];
@@ -202,8 +225,64 @@ export function storedDeclaredReads(
   stored: unknown
 ): CellBridgeDeclaredReads | null {
   if (stored === null || stored === undefined) return null;
-  const parsed = parseDeclaredReads(stored);
+  // A stored list is read with the larger cap: a renderer bundle's cells are
+  // stored with up to `RENDERER_BUNDLE_DECLARED_READS_MAX`, and every other
+  // declaration was held to `CELL_BRIDGE_DECLARED_MAX` when it was written.
+  const parsed = parseDeclaredReads(stored, {
+    max: RENDERER_BUNDLE_DECLARED_READS_MAX,
+  });
   return parsed.ok ? parsed.value : [];
+}
+
+/**
+ * The bridge ops a frame's SOURCE names (`query("op"` / `mutate("op"`), each
+ * once, first appearance first: what a reviewer is told a cell reads and
+ * writes, and what a cell that states no `reads` is stored with
+ * (`readsNamedInSource`). A text read: an op name built at run time is not
+ * seen (that cell states its `reads`).
+ */
+export function cellBridgeOpsNamedIn(source: string): {
+  reads: string[];
+  writes: string[];
+} {
+  const reads: string[] = [];
+  const writes: string[] = [];
+  for (const m of source.matchAll(
+    /\b(query|mutate)\(\s*(["'`])([\w.:-]+)\2/g
+  )) {
+    const list = m[1] === "query" ? reads : writes;
+    if (!list.includes(m[3]!)) list.push(m[3]!);
+  }
+  return { reads, writes };
+}
+
+/**
+ * The declaration of a cell whose writer states none: the frame reads its
+ * source names that are in the ceiling, each once, sorted, no params. A
+ * name outside the ceiling is dropped (the door would refuse it anyway);
+ * `[]` when the source names none.
+ */
+export function readsNamedInSource(source: string): CellBridgeDeclaredReads {
+  const ops = cellBridgeOpsNamedIn(source).reads.filter(isCellBridgeReadOp);
+  return [...new Set(ops)].sort().map((op) => ({ op }));
+}
+
+/**
+ * What a cell write that states no `reads` leaves on the row: the stored
+ * declaration kept whole (its entries, their pinned params), plus each op
+ * the new source names that it does not already name (the person writing,
+ * or approving, the source is shown those ops: `cellBridgeOpsNamedIn`). A
+ * row that declares nothing gets the source's ops. Never a NULL.
+ */
+export function withReadsNamedInSource(
+  stored: unknown,
+  source: string
+): CellBridgeDeclaredReads {
+  const kept = storedDeclaredReads(stored);
+  const named = readsNamedInSource(source);
+  if (kept === null) return named;
+  const have = new Set(kept.map((entry) => entry.op));
+  return [...kept, ...named.filter((entry) => !have.has(entry.op))];
 }
 
 /**

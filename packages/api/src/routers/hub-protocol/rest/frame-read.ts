@@ -4,6 +4,7 @@
  * POST /frame/read  { surface: {kind:"cell", typeKey} | {kind:"document", id}
  *                              | {kind:"draft", draftId}
  *                              | {kind:"board", documentId}
+ *                              | {kind:"room", channelId}
  *                              | {kind:"proposal", proposalId}
  *                              | {kind:"cell-version", cellId, version},
  *                     op, params?, workspaceId?, projectId?, projectFilter?,
@@ -18,7 +19,8 @@
  *   400 an op outside `CELL_BRIDGE_READ_OPS` (`FRAME_READ_UNKNOWN_OP`), a
  *       malformed body, or a refusal of the read itself (a missing param)
  *   403 the surface does not declare this read (`FRAME_READ_UNDECLARED`;
- *       a proposed cell that declares no reads reads nothing), a proposal
+ *       a cell or a proposed cell that declares no reads reads nothing),
+ *       a proposal
  *       read without `withMyData: true` (`FRAME_READ_REVIEW_SAMPLE_ONLY`: a
  *       review frame runs on the host's sample data until the viewer chose
  *       "Run with my data"; the same for a cell version), `withMyData: true`
@@ -28,7 +30,8 @@
  *       the draft is another person's (`FRAME_DRAFT_NOT_YOURS`), the caller
  *       cannot read the space it names, or the page is in another space than
  *       the one the caller's key is bound to (`FRAME_SPACE_FORBIDDEN`)
- *   404 the cell type, html page, board, pending cell proposal or cell
+ *   404 the cell type, html page, board, room (a channel the caller cannot
+ *       read), pending cell proposal or cell
  *       version is not found for this caller (a version of a cell in a space
  *       the person cannot read, a draft included, is the same 404)
  *   5xx a failed read, never an empty answer
@@ -44,6 +47,8 @@ import {
   frameRead,
   FrameReadError,
 } from "../../../services/surfaces/frame-read.js";
+import { getRequestGrant } from "@synap/database";
+import { frameRoomOnlyRefusal } from "../../../services/surfaces/frame-room-grant.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -66,6 +71,9 @@ const FrameReadBodySchema = z.object({
     // A pod app's board (`<SynapBoard>`): the whiteboard view on this
     // document, read as the caller, answering only the board's read set.
     z.object({ kind: z.literal("board"), documentId: z.string().uuid() }),
+    // A pod app's room: ONE conversation, read as the caller, answering only
+    // the room's read set (each channel read pinned to this channel).
+    z.object({ kind: z.literal("room"), channelId: z.string().uuid() }),
     // A cell someone proposed, run in review: only the reads its pending
     // `cell/define` proposal declares, as the caller, who may see it.
     z.object({ kind: z.literal("proposal"), proposalId: z.string().uuid() }),
@@ -99,6 +107,8 @@ const FrameReadBodySchema = z.object({
 const FrameReadErrorSchema = z.object({
   error: z.string(),
   code: z.string().optional(),
+  // The permissions a key lacks, when permissions would open the read.
+  missing: z.array(z.string()).optional(),
 });
 
 export function registerFrameReadRoutes(app: HubHono): void {
@@ -108,11 +118,12 @@ export function registerFrameReadRoutes(app: HubHono): void {
     tags: ["Surfaces"],
     summary: "A framed surface's read, checked against what it declares",
     description:
-      'The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:"cell", typeKey}`, `{kind:"document", id}` for an html page, or `{kind:"draft", draftId}` for the caller\'s own unsaved draft, or `{kind:"board", documentId}` for a pod app\'s board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board\'s read set `BOARD_FRAME_READS`, or `{kind:"proposal", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal\'s own space, and only when the body carries `withMyData: true` (the viewer chose "Run with my data"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:"cell-version", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell\'s own space (a pod-wide cell in the host\'s lens), visible to whoever may read the cell\'s space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service\'s key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). ' +
+      'The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:"cell", typeKey}`, `{kind:"document", id}` for an html page, or `{kind:"draft", draftId}` for the caller\'s own unsaved draft, or `{kind:"board", documentId}` for a pod app\'s board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board\'s read set `BOARD_FRAME_READS`, or `{kind:"room", channelId}` for a pod app\'s room of ONE conversation: the channel, which the caller must read (the person\'s channel rule, the key\'s binding and grant; else 404), in the channel\'s own space, answering only the room\'s read set `roomFrameReads(channelId)` (chat.channel, chat.messages, chat.members, chat.mentionables, chat.proposals and sessions.room pinned to THIS channel; sessions.ask, proposals.get and users.me on the caller\'s floor; any other op or channel: 403 `code: FRAME_READ_UNDECLARED`; a key pinned to spaces holds each op\'s permissions, `ROOM_SURFACE_GRANT` (channel.read, plus proposal.read or session.read for the ops that read those): a missing one is 403 `code: FRAME_ROOM_PERMISSION` with `missing`, never an empty list; `proposals.get` and `sessions.ask` also name an object tied to THIS room (a request filed from it; a session of it or asked in it), else 404), or `{kind:"proposal", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal\'s own space, and only when the body carries `withMyData: true` (the viewer chose "Run with my data"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:"cell-version", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell\'s own space (a pod-wide cell in the host\'s lens), visible to whoever may read the cell\'s space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service\'s key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). ' +
       "A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). " +
       "A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). " +
-      "The command bar's host may name `podWide: true` (frame contract 39) on `find.things` or `search.records`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). " +
-      "The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). " +
+      "The command bar's host may name `podWide: true` (frame contract 39) on `find.things`, `search.records` or `palette.search`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). " +
+      "The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a cell that declares no reads reads nothing (403, `code: FRAME_READ_UNDECLARED`); a page that declares none is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). " +
+      "A key that does not read the whole floor (a pod app's key, pinned to spaces, holding `channel.read`) is admitted here to read a ROOM only: any other surface is 403 `code: FRAME_ROOM_ONLY` with `missing`. " +
       `Surface kinds: ${FRAME_SURFACE_KINDS.join(", ")}.`,
     request: { body: FrameReadBodySchema },
     responses: {
@@ -168,6 +179,27 @@ export function registerFrameReadRoutes(app: HubHono): void {
     const keyType = (c.get("keyType") as string | undefined) ?? null;
     const keyWorkspaceId =
       (c.get("keyWorkspaceId") as string | null | undefined) ?? null;
+    // A key that does not read the whole frame floor (a pod app's key, pinned
+    // to spaces) is admitted by the fence on `channel.read` and reads a ROOM
+    // only: every other surface is refused here, FIRST, before anything is
+    // loaded or logged (`FRAME_READ`, `frame-room-grant.ts`). This is the one
+    // door the fence widened; in-process callers of `frameRead` (the published
+    // page) are not judged here.
+    // Only a caller the fence admitted through the room arm is judged: every
+    // other caller reads as it always did (`frameRoomAdmission`).
+    if (c.get("frameRoomAdmitted") && parsed.data.surface.kind !== "room") {
+      const roomOnly = frameRoomOnlyRefusal(getRequestGrant());
+      if (roomOnly) {
+        return c.json(
+          {
+            error: roomOnly.message,
+            code: "FRAME_ROOM_ONLY",
+            missing: roomOnly.missing,
+          },
+          403
+        );
+      }
+    }
     try {
       const ctx = await createHubProtocolCallerContext(
         userId,
@@ -206,7 +238,14 @@ export function registerFrameReadRoutes(app: HubHono): void {
       return c.json(answer as never);
     } catch (err) {
       if (err instanceof FrameReadError) {
-        return c.json({ error: err.message, code: err.code }, err.status);
+        return c.json(
+          {
+            error: err.message,
+            code: err.code,
+            ...(err.missing ? { missing: err.missing } : {}),
+          },
+          err.status
+        );
       }
       logger.error({ err, userId }, "frame read failed");
       return c.json(

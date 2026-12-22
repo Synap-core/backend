@@ -9,22 +9,23 @@
  * desk's and the phone's): the header facts, the "Done when" rows and count,
  * which verbs this viewer has (the judge's Accept / Send back, Declare done,
  * the status moves), the verdict choice and how a write answered. This file
- * only lays them out (skills `ui-surface-design`, `lens-page`): Done when
- * first, then Drop it if, Who's on it, the goal's sessions.
+ * only lays them out (skills `ui-surface-design`, `lens-page`) in the order
+ * of a promise and its progress (design note 94361622 §6, founder 21 Dec
+ * 2026): Done when, Drop it if, Who's on it, where it sits (the rollup
+ * line), Needs you (only this goal's asks), Moving (its open sessions
+ * grouped by what they wait on, `goal-work.tsx`), then what it Produced
+ * (`GoalGallery`). It is drawn in two frames: the `/open/track/:id` receiver
+ * card (a link from outside) and the project's own page
+ * `/projects/<p>/goals/<id>` (the project's sidebar kept).
  *
  * Reads: `tracks.get` (floored on the goal's project), `users.me` (who is
  * looking — no identity, no judge verb), `projects.get` (the project's name),
- * `focusSessions.list({ trackId })`. Writes: `tracks.acceptCriterion`,
- * `tracks.setStatus` (with `expectedStatus`), `tracks.reopen`. Editing the
- * goal, staffing it and its loop are not on this page.
- *
- * Where it sits (founder, 9 Dec 2026; `goal-standing.tsx`): the goal it is
- * part of and its pillars as doors, its KPI ("stated by <who>, not
- * measured") among the facts, and the rollup line (stuck, waiting on) above
- * "Done when". Its work is THE WORK MAP (`WorkMap`, the bundle's `work-map`
- * cell reading this goal's sessions); the session list is what is drawn when
- * the pod's bundle has no such cell (an older bundle: the page as it was),
- * and under a failed renderer read.
+ * `focusSessions.list({ trackId, nextMove })` (in `GoalWork`). Writes:
+ * `tracks.acceptCriterion`, `tracks.setStatus` (with `expectedStatus`),
+ * `tracks.reopen`. Editing the goal, staffing it and its loop are not on
+ * this page. Its pillars and KPI sit among the header facts
+ * (`goal-standing.tsx`, founder 9 Dec 2026). The goals MAP is the project's
+ * Goals page, not this one.
  */
 
 import {
@@ -39,7 +40,6 @@ import {
   RadioGroup,
   Textarea,
 } from "@heroui/react";
-import { MessageSquare } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -60,26 +60,14 @@ import {
 import type { TrackVerdict } from "@synap-core/types/units";
 import { trpc } from "../../../../lib/trpc";
 import { openIn } from "../../../../lib/open-in";
-import {
-  ResourceRow,
-  ResourceRowEmpty,
-  ResourceRowError,
-  ResourceRowSkeleton,
-} from "../../../(admin)/components/resource-row";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { CopyButton } from "../../copy-button";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
-import {
-  GOAL_SESSIONS_CAP,
-  goalPill,
-  goalSessionRows,
-  goalSummaryText,
-  goalWriteNotice,
-} from "../goal-page-model";
-import { RendererSkeleton } from "../content/module-frame";
-import { WorkMap } from "../../work-map/work-map";
+import { goalPill, goalSummaryText, goalWriteNotice } from "../goal-page-model";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
+import { GoalWork } from "./goal-work";
+import { GoalGallery } from "./goal-gallery";
 import type { ObjectFrame } from "./object-frame";
 
 export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
@@ -92,15 +80,11 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     { id: projectId ?? "" },
     { enabled: Boolean(projectId), retry: false, staleTime: 60_000 }
   );
-  const sessions = trpc.focusSessions.list.useQuery(
-    { trackId: id, order: "open_first", limit: GOAL_SESSIONS_CAP + 1 },
-    { enabled: query.isSuccess, retry: false }
-  );
   const acceptCriterion = trpc.tracks.acceptCriterion.useMutation();
   const setStatus = trpc.tracks.setStatus.useMutation();
   const reopen = trpc.tracks.reopen.useMutation();
   const [declaring, setDeclaring] = useState(false);
-  useReauthOnUnauthorized(query.error, sessions.error);
+  useReauthOnUnauthorized(query.error);
 
   const goal = query.data;
   const viewerId = me.data?.id ?? null;
@@ -210,21 +194,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   );
   const reopenMove = view.moves.find((m) => m.kind === "reopen");
   const moving = setStatus.isPending;
-  // The goal's sessions as a list: the page before the map, drawn when the
-  // pod's bundle has no `work-map` cell and under a failed renderer read.
-  const sessionList = sessions.isLoading ? (
-    <ResourceRowSkeleton count={2} />
-  ) : sessions.isError ? (
-    <ResourceRowError
-      message="Its sessions couldn’t be loaded."
-      onRetry={() => void sessions.refetch()}
-    />
-  ) : (
-    <GoalSessions
-      rows={goalSessionRows(sessions.data ?? [])}
-      onOpen={openSession}
-    />
-  );
   const reopening = reopen.isPending;
 
   return (
@@ -321,7 +290,6 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 ))}
               </div>
             )}
-            <GoalRollup standing={sits.standing} onRetry={sits.retry} />
             <DoneWhen view={view} onJudge={judge} onOpenSession={openSession} />
             {view.dropConditions && (
               <section className="flex flex-col gap-2">
@@ -336,25 +304,13 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
               </section>
             )}
             <WhoIsOnIt view={view} />
-            <section className="flex flex-col gap-2">
-              <h2 className="text-[13px] font-medium text-foreground">
-                Sessions
-              </h2>
-              {project.isLoading ? (
-                // The map's lens starts from the project's space: wait for it.
-                <RendererSkeleton subject="cell" />
-              ) : (
-                <WorkMap
-                  scope={{
-                    projectId: goal.projectId,
-                    workspaceId: project.data?.project.workspaceId ?? null,
-                    goalId: id,
-                    name: goal.name,
-                  }}
-                  fallback={sessionList}
-                />
-              )}
-            </section>
+            <GoalRollup standing={sits.standing} onRetry={sits.retry} />
+            <GoalWork
+              goalId={id}
+              enabled={query.isSuccess}
+              onOpen={openSession}
+            />
+            <GoalGallery projectId={goal.projectId} goalId={id} />
             <div>
               <CopyButton
                 text={goalSummaryText(goal.name, view)}
@@ -660,43 +616,6 @@ function WhoIsOnIt({ view }: { view: GoalView }) {
         ))}
       </ul>
     </section>
-  );
-}
-
-// ── Sessions ────────────────────────────────────────────────────────────────
-
-function GoalSessions({
-  rows,
-  onOpen,
-}: {
-  rows: ReturnType<typeof goalSessionRows>;
-  onOpen: (id: string) => void;
-}) {
-  if (rows.length === 0) {
-    return <ResourceRowEmpty message="No session is filed in this goal yet." />;
-  }
-  const shown = rows.slice(0, GOAL_SESSIONS_CAP);
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="-mx-2 divide-y divide-foreground/[0.05]">
-        {shown.map((s) => (
-          <ResourceRow
-            key={s.id}
-            Icon={MessageSquare}
-            primary={s.title}
-            status={s.status}
-            onSelect={() => onOpen(s.id)}
-            wrap
-          />
-        ))}
-      </div>
-      {rows.length > GOAL_SESSIONS_CAP && (
-        <p className="text-[12.5px] text-foreground/65">
-          This goal holds more sessions than the {GOAL_SESSIONS_CAP} listed
-          here.
-        </p>
-      )}
-    </div>
   );
 }
 

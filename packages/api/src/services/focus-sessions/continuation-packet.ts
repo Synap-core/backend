@@ -97,7 +97,10 @@ import {
   type PullRequestRef,
   type PullRequestStateFacts,
 } from "@synap-core/types";
-import type { OpenBlocker } from "@synap-core/types/connections";
+import {
+  releaseOnWords,
+  type OpenBlocker,
+} from "@synap-core/types/connections";
 import type { RecordedHold } from "@synap-core/types/lifecycle";
 import { readDependencyState } from "../links/dependency-links.js";
 import { holdNextMove } from "../status/next-move.js";
@@ -556,6 +559,17 @@ export interface PacketWorkUnitItem extends PacketKindIdentity {
   url: string | null;
   state: "met" | "claimed" | "open" | "retired";
   prState?: PacketPullRequestState;
+}
+
+/**
+ * A work unit's recorded change state, named generically for a reader that
+ * shows a unit's state without knowing what kind of change it is (the session
+ * room's result card, `changeState`). Absent when none was recorded. The one
+ * place a generic reader learns which field holds it: a new reader calls this,
+ * never the field (tripwire `agnostic-backend`).
+ */
+export function workUnitChangeState(unit: PacketWorkUnitItem) {
+  return unit.prState;
 }
 
 /** A capture clarification question still waiting for the user's answer. */
@@ -2167,17 +2181,21 @@ export async function withPullRequestStatesFor(
       { err },
       "continuation packet: the pull request states could not be read"
     );
-    const prState: PacketPullRequestState = {
-      status: "unavailable",
-      reason:
-        "What the pod recorded about this pull request could not be read.",
-    };
     return sections.map((units, s) =>
       units.status === "ok"
         ? {
             ...units,
             items: units.items.map((item, i) =>
-              refsOf[s]!.has(i) ? { ...item, prState } : item
+              refsOf[s]!.has(i)
+                ? {
+                    ...item,
+                    prState: {
+                      status: "unavailable" as const,
+                      reason:
+                        "What the pod recorded about this pull request could not be read.",
+                    },
+                  }
+                : item
             ),
           }
         : units
@@ -2979,11 +2997,15 @@ export function deriveNextMove(input: {
         dropped.length > 1
           ? ` (and ${dropped.length - 1} more dropped blocker(s))`
           : "";
+      // Released by a PR's merge: the PR was closed without merging.
+      const ended = gone.releaseOn
+        ? `, and ${releaseOnWords(gone.releaseOn, true)}`
+        : `, which ended without delivering${how}`;
       return {
         kind: "blocker_dropped",
         actor: "ai",
         label: `Re-plan without ${name}`,
-        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: let that dependency go if the work no longer needs it (it is released and kept as history, never deleted), or wait on the session that retries it instead.`,
+        reason: `This session waited on ${name}${ended}${others}. Its work cannot go ahead as planned: let that dependency go if the work no longer needs it (it is released and kept as history, never deleted), or wait on the session that retries it instead.`,
         ...(gone.kind === "session" ? { sessionId: gone.id } : {}),
       };
     }
@@ -2996,11 +3018,15 @@ export function deriveNextMove(input: {
       const state = first.status
         ? `still ${resolveStatusLabel(first.status).toLowerCase()}`
         : "not finished";
+      // Released by a PR's merge, not by the session ending.
+      const why = first.releaseOn
+        ? `, and ${releaseOnWords(first.releaseOn)}`
+        : `, which is ${state}`;
       return {
         kind: "waiting_on_session",
         actor: "none",
         label: `Waiting on ${name}`,
-        reason: `This session is blocked by ${name}, which is ${state}${others}; its work waits until that settles.`,
+        reason: `This session is blocked by ${name}${why}${others}; its work waits until that settles.`,
         sessionId: first.id,
       };
     }
@@ -3980,7 +4006,7 @@ async function packetHolder(
         await withNobodyRunning(
           new Map([[row.id, derived]]),
           new Map([[row.id, row.userId]]),
-          { now: new Date(s.now) }
+          { now: new Date(s.now), runners: new Map([[row.id, s.runners]]) }
         )
       ).get(row.id) ?? derived;
     const agents = verdict.agentUserId

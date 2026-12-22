@@ -152,6 +152,31 @@ describe("path language", () => {
 
 // ── The reader ──────────────────────────────────────────────────────────────────
 
+describe("an event mapping may declare a series (Sources wave 9783abbc, defect 9)", () => {
+  it("accepts series {id, rule?}, refuses an unknown key in it; Google declares recurringEventId", () => {
+    const parsed = syncKindMappingSchema.parse(GOOGLE_EVENT_MAPPING) as {
+      record: { series?: { id: string; rule?: string } };
+    };
+    expect(parsed.record.series).toEqual({ id: "recurringEventId" });
+    const withRule = {
+      ...GOOGLE_EVENT_MAPPING,
+      record: {
+        ...(GOOGLE_EVENT_MAPPING as { record: object }).record,
+        series: { id: "seriesId", rule: "rrule" },
+      },
+    };
+    expect(syncKindMappingSchema.safeParse(withRule).success).toBe(true);
+    const bad = {
+      ...GOOGLE_EVENT_MAPPING,
+      record: {
+        ...(GOOGLE_EVENT_MAPPING as { record: object }).record,
+        series: { id: "seriesId", every: "week" },
+      },
+    };
+    expect(syncKindMappingSchema.safeParse(bad).success).toBe(false);
+  });
+});
+
 describe("readKindMapping", () => {
   it("runs the built-in mapping when the row declares none (the old metadata.sync shape)", () => {
     const read = readKindMapping("google", "email.thread", {
@@ -177,6 +202,30 @@ describe("readKindMapping", () => {
     });
     expect(read.status).toBe("declared");
     expect(read.status === "declared" && read.mapping.read.pageMax).toBe(10);
+  });
+
+  it("reads the same type under `mail` and `email.thread` (an intake type has one name, the old key an alias)", () => {
+    const builtIn = {
+      status: "built-in",
+      mapping: syncKindMappingSchema.parse(GOOGLE_THREAD_MAPPING),
+      exclude: [],
+    };
+    // Stored `connection_sync_state` rows keep the old key; a row may declare either.
+    expect(readKindMapping("google", "mail", {})).toEqual(builtIn);
+    const declared = {
+      ...GOOGLE_THREAD_MAPPING,
+      read: { ...GOOGLE_THREAD_MAPPING.read, pageMax: 7 },
+    };
+    for (const [asked, declaredUnder] of [
+      ["email.thread", "mail"],
+      ["mail", "email.thread"],
+    ] as const) {
+      const read = readKindMapping("google", asked, {
+        sync: { kinds: { [declaredUnder]: { mapping: declared } } },
+      });
+      expect(read.status).toBe("declared");
+      expect(read.status === "declared" && read.mapping.read.pageMax).toBe(7);
+    }
   });
 
   it("says invalid, never built-in, for a declaration that does not validate", () => {
@@ -281,7 +330,11 @@ describe("google kinds with no declared mapping (built-in)", () => {
       handler("event").openableProfileSlugs,
     ]).toEqual([["event", "person", "company"], ["event"]]);
     expect(handler("contact").openableProfileSlugs).toEqual([]);
-    expect(handler("email.thread").profileSlugs).toEqual(["person", "company"]);
+    expect(handler("email.thread").profileSlugs).toEqual([
+      "mail",
+      "person",
+      "company",
+    ]);
   });
 });
 
@@ -347,7 +400,7 @@ describe("one chain per item: its own record, then what is extracted from it", (
 });
 
 describe("every skip is counted by its rule or its cause", () => {
-  it("names the author's rule, a missing id or start, and a thread the owner did not write in", () => {
+  it("names the author's rule and a missing id or start; a thread the owner did not write in is still its own record", () => {
     const events = handler("event").mapItems(
       [
         {
@@ -389,10 +442,10 @@ describe("every skip is counted by its rule or its cause", () => {
       ],
       ctxFor("email.thread")
     );
-    expect(threads.skippedBy).toEqual({
-      not_a_participant: 1,
-      "skip_when:error": 1,
-    });
+    expect(threads.skippedBy).toEqual({ "skip_when:error": 1 });
+    // The mail lands as a channel; no one is extracted from it.
+    expect(threads.graph.records?.map((r) => r.externalId)).toEqual(["t-1"]);
+    expect(threads.graph.entities).toEqual([]);
   });
 });
 

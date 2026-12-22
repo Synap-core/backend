@@ -109,6 +109,7 @@ import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { readStatusOf, type StatusOf } from "../status-read.js";
 import { lastTransitionAt, movedWithinDaysSql } from "../status-facts.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { LIFECYCLE_CATEGORY_TONE } from "@synap-core/types/lifecycle";
 import {
   STATUS_HISTORY_EVENT_KINDS,
@@ -200,6 +201,9 @@ beforeAll(async () => {
   );
   expect(tables.length).toBeGreaterThan(50);
   for (const t of tables) await client.exec(ddlFor(t));
+  // The event projections, as on a pod: `lastTransitionAt` reads
+  // `subject_entered_status` (0556), kept by its trigger on `events`.
+  await installEventProjections((sql) => client.exec(sql));
   holder.db = drizzle(client, { schema });
 
   await q(
@@ -1343,6 +1347,60 @@ describe('include: ["signals"] — only the episodes still open', () => {
       signals: [],
     });
     expect(await statusOf(E_STUCK)).not.toHaveProperty("signals");
+  });
+
+  it("a re-held pause keeps its review signal open; one that resumed and was paused again does not (founder D3)", async () => {
+    const days = (n: number) =>
+      new Date(Date.now() - n * 86_400_000).toISOString();
+    const pause = (subjectId: string, transitionId: string, daysAgo: number) =>
+      outbox({
+        transitionId,
+        subjectType: "entity",
+        subjectId,
+        to: "on_hold",
+        category: "paused",
+        recordedAt: days(daysAgo),
+        hold: {
+          on: "person",
+          resumeTo: "sent",
+          since: days(daysAgo),
+          reviewBy: "2026-01-01",
+        },
+      });
+    const held = async (id: string, title: string) =>
+      q(
+        `insert into entities (id, user_id, workspace_id, profile_id, title, status, status_category, properties, created_at, updated_at)
+         values ($1, $2, null, $3, $4, 'on_hold', 'paused', '{}'::jsonb, now(), now())`,
+        [id, ME, DEAL, title]
+      );
+    // Re-held: told once on the first hold, then held again (a new transition).
+    const E_REHELD = randomUUID();
+    const T1 = randomUUID();
+    await held(E_REHELD, "Re-held");
+    await pause(E_REHELD, T1, 6);
+    await raised(E_REHELD, "hold_review_due", `${T1}:2026-01-01`, 5);
+    await pause(E_REHELD, randomUUID(), 3);
+    expect(
+      (await statusOf(E_REHELD, { include: ["signals"] })).signals
+    ).toEqual([
+      { signal: "hold_review_due", role: null, raisedAt: expect.any(String) },
+    ]);
+    // Resumed after the notice, then paused again: that claim is closed.
+    const E_BACK = randomUUID();
+    await held(E_BACK, "Resumed then held");
+    await pause(E_BACK, randomUUID(), 10);
+    await raised(E_BACK, "hold_review_due", `${randomUUID()}:2026-01-01`, 9);
+    await outbox({
+      subjectType: "entity",
+      subjectId: E_BACK,
+      to: "sent",
+      category: "active",
+      recordedAt: days(8),
+    });
+    await pause(E_BACK, randomUUID(), 2);
+    expect((await statusOf(E_BACK, { include: ["signals"] })).signals).toEqual(
+      []
+    );
   });
 });
 

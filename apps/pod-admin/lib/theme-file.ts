@@ -34,6 +34,7 @@ import {
   type ThemeMode,
   type Tokens,
 } from "./ochre-theme";
+import { COMPILED_THEME_SELECTORS } from "./theme-frame";
 
 /** The most a theme file may weigh. */
 export const MAX_THEME_BYTES = 32 * 1024;
@@ -74,6 +75,18 @@ export const PA_TOKENS = {
 } as const;
 
 type PaToken = keyof typeof PA_TOKENS;
+
+/**
+ * Look tokens that existed and were removed. A theme saved while they were valid
+ * (the pod keeps the admin's text as written) must keep compiling after an
+ * upgrade, so they are accepted and ignored, never an error: a removed token
+ * silently dropping a whole theme to the default look is the worst way to
+ * deprecate. Add a name here when you remove a token from PA_TOKENS.
+ */
+export const REMOVED_PA_TOKENS: ReadonlySet<string> = new Set([
+  "--pa-glass-fill", // removed with the glass-as-backdrop-only change (#2078 follow-up)
+  "--pa-glass-edge",
+]);
 
 type Decls = Record<string, string>;
 export type ThemeFile = { root: Decls; light: Decls; dark: Decls };
@@ -206,11 +219,10 @@ export function parseThemeFile(
           continue;
         }
       } else if (name.startsWith("--pa-")) {
+        if (REMOVED_PA_TOKENS.has(name)) continue; // valid once: accepted, ignored
         if (!(name.slice(2) in PA_TOKENS)) {
           errors.push(
-            `${name} is not a console look token (${Object.keys(PA_TOKENS)
-              .map((t) => `--${t}`)
-              .join(", ")})`
+            `${name} is not a console look token (see themes/README.md for the list)`
           );
           continue;
         }
@@ -235,7 +247,7 @@ export function parseThemeFile(
       file[target][name] = value;
     }
   }
-  return { file, errors };
+  return { file, errors: [...new Set(errors)] };
 }
 
 const synapOnly = (decls: Decls): Tokens => {
@@ -376,8 +388,18 @@ export function compileTheme(themeCss: string, mirrorCss: string): ThemeResult {
 
   const css =
     `/* pod-admin theme file, compiled: do not edit */\n` +
-    serialise(":root:root", { ...file.root, ...radii, ...fonts }) +
-    serialise(":root.light", { ...file.light, ...colorBlocks.light }) +
-    serialise(":root.dark", { ...file.dark, ...colorBlocks.dark });
+    serialise(COMPILED_THEME_SELECTORS.root, {
+      ...file.root,
+      ...radii,
+      ...fonts,
+    }) +
+    serialise(COMPILED_THEME_SELECTORS.light, {
+      ...file.light,
+      ...colorBlocks.light,
+    }) +
+    serialise(COMPILED_THEME_SELECTORS.dark, {
+      ...file.dark,
+      ...colorBlocks.dark,
+    });
   return { ok: true, css, warnings: [] };
 }

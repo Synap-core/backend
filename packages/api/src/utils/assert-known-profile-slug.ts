@@ -1,5 +1,10 @@
 import { TRPCError } from "@trpc/server";
 import { profileSlugRows } from "@synap/database";
+import {
+  enhanceFor,
+  recordLimit,
+  type LimitEnhance,
+} from "../services/access-requests/limit-enhance.js";
 
 /** The db handle `profileSlugRows` takes — kept in lockstep with it. */
 type ProfileSlugDb = Parameters<typeof profileSlugRows>[0];
@@ -11,16 +16,26 @@ type ProfileSlugDb = Parameters<typeof profileSlugRows>[0];
  */
 export class UnknownProfileSlugError extends TRPCError {
   readonly profileSlug: string;
+  /**
+   * A LIMIT: the pod has no kind by this slug. The marketplace offer rides the
+   * error (`limit-enhance.ts`), so every door can say it, and is recorded for
+   * the Hub REST body (`recordLimit`).
+   */
+  readonly enhance: LimitEnhance | null;
   constructor(profileSlug: string) {
-    super({
-      code: "NOT_FOUND",
-      message:
-        `Unknown profile: "${profileSlug}". No profile with this slug exists in ` +
-        `this pod, so this query can never match. List the available vocabulary ` +
-        `(profiles.list / list_profiles) and use a slug from it.`,
-    });
+    const enhance = enhanceFor("domain", profileSlug);
+    const message =
+      `Unknown profile: "${profileSlug}". No profile with this slug exists in ` +
+      `this pod, so this query can never match. List the available vocabulary ` +
+      `(profiles.list / list_profiles) and use a slug from it.` +
+      (enhance
+        ? ` If the pod truly has no such kind and the task needs one: ${enhance.suggestion}`
+        : "");
+    super({ code: "NOT_FOUND", message });
     this.name = "UnknownProfileSlugError";
     this.profileSlug = profileSlug;
+    this.enhance = enhance;
+    if (enhance) recordLimit(message, enhance);
   }
 }
 

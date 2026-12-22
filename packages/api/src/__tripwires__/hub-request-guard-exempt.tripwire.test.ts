@@ -6,9 +6,9 @@
  * The scanned sets are DERIVED from the source, never hand-listed:
  *  - Hub REST: every route handler in `routers/hub-protocol/rest/*.ts` whose
  *    body streams (`streamSSE(` / `text/event-stream`), waits
- *    (`waitForSession…(` / `waitForConversation…(`) or reads a multipart body
- *    (`parseBody(` / `formData()` / `multipart/form-data`) must be exempt with
- *    the matching kind.
+ *    (`waitForSession…(` / `waitForConversation…(` / `waitForComputer…(`) or
+ *    reads a multipart body (`parseBody(` / `formData()` /
+ *    `multipart/form-data`) must be exempt with the matching kind.
  *  - MCP: every tool handler that waits is a long poll; every tool that
  *    declares `openWorldHint: true` is never timed; the guard runs only in the
  *    POST door, never on the GET SSE stream.
@@ -92,7 +92,7 @@ const routes = restFiles.flatMap(routesOf);
 
 const MARKERS: Array<[HubGuardExemption, RegExp]> = [
   ["stream", /streamSSE\(|text\/event-stream/],
-  ["long_poll", /\bwaitFor(?:Session|Conversation)\w*\(/],
+  ["long_poll", /\bwaitFor(?:Session|Conversation|Computer)\w*\(/],
   ["upload", /\.parseBody\(|\.formData\(\)|multipart\/form-data/],
 ];
 
@@ -191,7 +191,7 @@ describe("tripwire: the Hub request guard never times out a long route", () => {
     expect(calls[0]).toBeLessThan(del);
   });
 
-  it("Hub REST mounts the guard after auth, before session and idempotency", () => {
+  it("Hub REST mounts the guard after auth, before session; the write wrapper before the slices", () => {
     const src = code(
       readFileSync(join(SRC, "routers/hub-protocol-rest.ts"), "utf8")
     );
@@ -203,7 +203,11 @@ describe("tripwire: the Hub request guard never times out a long route", () => {
     const guard = at('app.use("/*", hubRequestGuardMiddleware)');
     expect(guard).toBeGreaterThan(at('app.use("/*", hubAuthMiddleware)'));
     expect(guard).toBeLessThan(at('app.use("*", sessionMiddleware)'));
-    expect(guard).toBeLessThan(at("idempotencyMiddleware({"));
+    // The write wrapper (`guardHubWrites`) wraps the handlers of the routes
+    // registered after it, so it is installed before the first slice.
+    expect(at("guardHubWrites(app)")).toBeLessThan(
+      at("registerAuthRoutes(app)")
+    );
     expect(guard).toBeLessThan(at("registerAuthRoutes(app)"));
   });
 

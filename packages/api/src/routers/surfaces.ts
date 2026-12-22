@@ -276,7 +276,7 @@ export const surfacesRouter = router({
    * object's and the surface's names read in one grouped read per table, all
    * through the access layer (`scopedDb`): the caller's spaces and pod-wide
    * rows, not the whole pod (finding 3dfff220: no pod-admin read mode yet).
-   * Pod admin's Display › Attached surfaces. `forObject` stays the door for
+   * Pod admin's Building blocks › In use › Single objects. `forObject` stays the door for
    * ONE object.
    */
   listAttached: podAdminProcedure

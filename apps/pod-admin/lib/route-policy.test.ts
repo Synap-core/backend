@@ -74,6 +74,8 @@ describe("isSelfService (moved verbatim from proxy.ts)", () => {
     "/apps/app_123",
     "/my-vault",
     "/my-vault/6f1c2a3b-0000-4000-8000-000000000001",
+    "/accounts",
+    "/accounts/connect",
     "/my-devices",
     "/my-devices/c1",
     "/my-notifications",
@@ -103,6 +105,7 @@ describe("isSelfService (moved verbatim from proxy.ts)", () => {
     "/apps",
     "/my-connections/x",
     "/my-notifications/x",
+    "/accounts/x",
     "/settings",
     "/link-cloud/x",
     "/device/x",
@@ -140,6 +143,10 @@ describe("member console", () => {
     "/automations",
     "/members",
     "/marketplace",
+    // Data › Documents: the member's own floor (founder, plan v4 D5).
+    "/documents",
+    // Data › Pages: the same floored door with an html preset.
+    "/pages",
     // One catalog package's page: a member's install there is a request.
     "/marketplace/linear",
     "/marketplace/crm-pack",
@@ -178,14 +185,18 @@ describe("member console", () => {
     "/marketplace/linear/x",
     "/marketplacex",
     "/display",
+    // The old Display's two parts stay admin (pod admin reads).
+    "/views",
+    "/building-blocks",
+    "/building-blocks/cells",
     "/data",
     "/kinds",
     "/entities",
     "/engine",
     "/applications",
     "/devices",
-    "/sources",
     "/people",
+    "/sources/x/y",
     "/agents",
     "/governance",
     "/pod",
@@ -204,6 +215,16 @@ describe("member console", () => {
     expect(routeAccess("/login")).toBe("public");
     expect(routeAccess("/api/health")).toBe("public");
   });
+});
+
+describe("Sources is a member page: their own list, one page per source", () => {
+  it.each(["/sources", "/sources/c1", "/sources/add"])(
+    "%s is a signed-in page",
+    (path) => {
+      expect(isMemberConsolePath(path)).toBe(true);
+      expect(routeAccess(path)).toBe("signed-in");
+    }
+  );
 });
 
 describe("isBannedAdminPath", () => {

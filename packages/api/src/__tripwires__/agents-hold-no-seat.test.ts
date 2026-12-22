@@ -127,6 +127,9 @@ const SEAT_WRITERS: Record<string, number> = {
   // owner is the pod's owner). Upserts the repositories cannot express.
   "database/src/services/pod-ownership-handover.ts": 2,
   "database/src/services/user-provisioning.ts": 3,
+  // A fresh pod's general space seats its OWNER (the pod owner, a person:
+  // `resolvePodOwnerUserId`, or the owner's own seed).
+  "database/src/utils/ensure-general-space.ts": 1,
   "jobs/src/workers/materializer.ts": 1,
 };
 

@@ -101,6 +101,11 @@ export interface KratosFlow {
   state?: string;
   ui: KratosUi;
   return_to?: string;
+  /**
+   * A login flow that re-authenticates a signed-in person (Kratos v1.3.1
+   * `login.Flow.Refresh`, `json:"refresh"`).
+   */
+  refresh?: boolean;
 }
 
 export interface KratosSession {
@@ -244,6 +249,33 @@ function recheckDelayMs(failure: WhoamiFailure): number | null {
   return failure.retryAfterSeconds <= WHOAMI_RECHECK_MAX_S
     ? failure.retryAfterSeconds * 1000
     : null;
+}
+
+/**
+ * The `return_to` a login flow started on `/login` carries: where Kratos
+ * sends the browser after a federated (Synap Cloud) round trip.
+ *
+ *  - A first sign-in returns HERE (the page's own address): the server sees
+ *    the new session and sends the person on (`app/login/page.tsx`).
+ *  - A re-authentication (`refresh`) returns to the DESTINATION. Returning
+ *    here looped: `/login?refresh=1` never leaves on an active session (it
+ *    asks the person to confirm it's them), so every Synap Cloud round trip
+ *    landed on the same form again (investigation R1, 17 Dec 2026).
+ *
+ * `returnTo` is always a path on this origin (`lib/safe-return-to.ts`), so
+ * the absolute URL stays on the console origin that the pod's kratos.yml
+ * `allowed_return_urls` admits.
+ */
+export function loginFlowReturnTo(args: {
+  /** The page's own address (`window.location.href`). */
+  href: string;
+  /** The console origin (`window.location.origin`). */
+  origin: string;
+  /** The destination, a same-origin path (`safeReturnTo`). */
+  returnTo: string;
+  refresh: boolean;
+}): string {
+  return args.refresh ? new URL(args.returnTo, args.origin).href : args.href;
 }
 
 export function createLoginFlow(

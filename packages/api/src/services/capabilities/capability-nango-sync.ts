@@ -839,8 +839,8 @@ export async function disconnectOwnedConnection(input: {
 
 /**
  * What a gone connection leaves behind besides its registry rows: its
- * governance rules (no longer able to govern anything) and its run state on the
- * provider tools. Cleared BEFORE the rows are soft-deleted, so a failure leaves
+ * governance rules (no longer able to govern anything) and its sync run state
+ * (`connection_sync_state`; the person's intake rules stay). Cleared BEFORE the rows are soft-deleted, so a failure leaves
  * the rows live and a retry finds them again.
  */
 async function retireConnectionRows(rowIds: string[]): Promise<void> {

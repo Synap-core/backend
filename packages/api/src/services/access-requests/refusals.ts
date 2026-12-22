@@ -4,8 +4,10 @@
  * widens the holder's EXISTING key).
  *
  *  - `noteAccessRefusal`: called at the refusal points (the MCP grant fence,
- *    the write gate's grant rung). Best-effort and cheap: it never throws,
- *    never fails or slows the refused request beyond an optional short wait,
+ *    the write gate's grant rung, the health withheld). Best-effort: it never
+ *    throws, and resolves to the key's open request id, which the refusal
+ *    AWAITS and carries (no timer, Approvals v2 wave 1); a failure resolves
+ *    null and is logged,
  *    and writes at most one upsert per key and permission set per
  *    {@link REFUSAL_WINDOW_MS} (refusals in between are counted in memory and
  *    added on the next write; one made in another run's session still marks
@@ -50,6 +52,12 @@ import {
   requestPermissionsKey,
 } from "@synap-core/types/grants";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  readAgentLimit,
+  readAgentLimitFold,
+  type AgentLimitFoldMark,
+  type AgentLimitSource,
+} from "@synap/database/agent-governance";
 // No logger import: the write gate (`grant-write-check.ts`) imports this
 // module, and realtime bundles that gate without `@synap-core/core`.
 
@@ -57,8 +65,6 @@ import { isUuid } from "@synap-core/types/property-render";
 export const REFUSAL_WINDOW_MS = 10_000;
 /** A dismissed request is not re-filed by a refusal for a week ("Not now"). */
 export const NOT_NOW_HOLD_MS = 7 * 24 * 3_600_000;
-/** How long the MCP door waits for the request id before answering without it. */
-export const REFUSAL_WAIT_MS = 400;
 /** The in-memory window's size before it forgets its oldest entries. */
 const WINDOW_ENTRIES_MAX = 5_000;
 
@@ -118,8 +124,11 @@ export function noteAccessRefusal(
       // second run refused the same set inside the window must read its own
       // refusal at its turn end (it would end `completed` otherwise). Once
       // per session per window, after the window's own write.
+      // Waits for the window's own write: a refusal made while it is still
+      // in flight answers with the same request, never null (one shape,
+      // whatever the load: Approvals v2 wave 1).
       if (!sessionId || seen.marked.has(sessionId))
-        return Promise.resolve(seen.requestId);
+        return seen.written.then(() => seen.requestId);
       seen.marked.add(sessionId);
       return seen.written
         .then(() =>
@@ -165,26 +174,31 @@ export function noteAccessRefusal(
         return id;
       })
       // A record that could not be written is the next refusal's to write
-      // (the window entry is dropped); the refusal itself is the answer.
-      .catch(() => {
+      // (the window entry is dropped); the refusal is still the answer, named
+      // with its permission and no link, and the failure is logged.
+      .catch((err: unknown) => {
         windowByKeySet.delete(slot);
+        logFilingFailure(err, input.door);
         return null;
       });
     entry.written = written;
     return written;
-  } catch {
+  } catch (err) {
+    logFilingFailure(err, input.door);
     return Promise.resolve(null);
   }
 }
 
-/** Wait at most `ms` for a promise; null past it (the promise keeps running). */
-export function withinMs<T>(p: Promise<T>, ms: number): Promise<T | null> {
-  return Promise.race([
-    p,
-    new Promise<null>((resolve) =>
-      setTimeout(() => resolve(null), ms).unref?.()
-    ),
-  ]);
+/**
+ * A refusal whose request could not be recorded or filed. Logged to the
+ * console: this module carries no logger (see the import note above).
+ */
+function logFilingFailure(err: unknown, door: string): void {
+  console.warn(
+    `[access-refusal] the refusal at ${door} could not file its request: ${
+      err instanceof Error ? err.message : String(err)
+    }`
+  );
 }
 
 async function recordRefusal(args: {
@@ -285,11 +299,11 @@ async function markRefusalSession(args: {
 
 /**
  * The writes an agent's LIMIT does not allow, of these permissions. The limit
- * is `users.agent_metadata.capabilities`, read at the governance gate's rung
- * 1 (`agentHasCapability`), a second gate after the key's grant: a key
- * widened past its agent's limit is still refused there (ticket 3b7d2b). The
- * limit reads as `agentKeyGrantPermissions` (full stays `*`); a read is never
- * bounded there (the gate exempts reads), so a read is never missing.
+ * is what the governance gate's rung 1 reads (`readAgentLimit`, decision 5:
+ * the agent's key grant; its `agent_metadata.capabilities` only where it is
+ * still held by them). Read as `agentKeyGrantPermissions` (full stays `*`); a
+ * read is never bounded there (the gate exempts reads), so a read is never
+ * missing.
  */
 export function limitMissing(
   asked: readonly string[],
@@ -305,14 +319,24 @@ export function limitMissing(
 export interface KeyAccessGap {
   /** What the key's grant lacks. */
   readonly key: string[];
-  /** The key's holder, when it is an agent (or a computer): its limit's gap. */
+  /**
+   * The key's holder, when it is an agent still limited by its stored
+   * capabilities: their gap. null when its limit IS its key grant (decision
+   * 5: the key's own gap says it all).
+   */
   readonly limit: {
     readonly userId: string;
+    readonly source: AgentLimitSource;
     readonly missing: string[];
   } | null;
-  /** The computer an agent runs on: its limit is judged too (the host pass). */
+  /**
+   * The computer an agent runs on: its limit is judged too (the host pass).
+   * `source: "grant"` = the computer's own keys, raised with `raiseComputer`
+   * by the key change itself (the ceiling); "capabilities" = its stored list.
+   */
   readonly hostLimit: {
     readonly userId: string;
+    readonly source: AgentLimitSource;
     readonly missing: string[];
   } | null;
   /** Every permission one of the gates still refuses (key, then limits). */
@@ -324,6 +348,29 @@ const capabilitiesOf = (meta: unknown): string[] | null => {
   return Array.isArray(caps) ? (caps as string[]) : null;
 };
 
+/** A principal's rung-1 limit as a gate: the same read the gate makes. */
+async function limitGate(
+  userId: string,
+  agentMetadata: unknown,
+  mark: AgentLimitFoldMark | null
+): Promise<{
+  userId: string;
+  source: AgentLimitSource;
+  capabilities: readonly string[] | null;
+}> {
+  const limit = await readAgentLimit(
+    db,
+    userId,
+    { capabilities: capabilitiesOf(agentMetadata) ?? undefined },
+    mark
+  );
+  return {
+    userId,
+    source: limit.source,
+    capabilities: limit.permissions ?? null,
+  };
+}
+
 /**
  * What a key's gates hold, read once: its grant, its agent's limit and, for
  * an agent on a computer, the computer's limit (the gate judges both). null =
@@ -332,13 +379,17 @@ const capabilitiesOf = (meta: unknown): string[] | null => {
  */
 export interface KeyGates {
   readonly held: readonly string[];
+  /** The holder's rung-1 limit (`readAgentLimit`) when it is not its key grant. */
   readonly limit: {
     readonly userId: string;
-    readonly capabilities: string[] | null;
+    readonly source: AgentLimitSource;
+    readonly capabilities: readonly string[] | null;
   } | null;
+  /** Its computer's rung-1 limit (`readAgentLimit`): its keys, or its list. */
   readonly hostLimit: {
     readonly userId: string;
-    readonly capabilities: string[] | null;
+    readonly source: AgentLimitSource;
+    readonly capabilities: readonly string[] | null;
   } | null;
 }
 
@@ -393,6 +444,16 @@ export async function loadKeyGatesMany(
           .where(inArray(users.id, hostIds));
   const hostById = new Map(hosts.map((h) => [h.id, h]));
   const holderByKey = new Map(holders.map((k) => [k.keyId, k]));
+  // Rung 1's limit, read once per principal (the fold's stamp once).
+  const mark = await readAgentLimitFold(db);
+  const limits = new Map<string, Awaited<ReturnType<typeof limitGate>>>();
+  const limitOf = async (userId: string, meta: unknown) => {
+    const known = limits.get(userId);
+    if (known) return known;
+    const read = await limitGate(userId, meta, mark);
+    limits.set(userId, read);
+    return read;
+  };
   for (const id of ids) {
     const r = reach.get(id);
     // [] for a key that holds no grant yet; null for one whose grant ended.
@@ -412,20 +473,14 @@ export async function loadKeyGatesMany(
       agent?.hostUserId && agent.hostUserId !== agent.userId
         ? hostById.get(agent.hostUserId)
         : undefined;
+    const own = agent ? await limitOf(agent.userId, agent.agentMetadata) : null;
     out.set(id, {
       held,
-      limit: agent
-        ? {
-            userId: agent.userId,
-            capabilities: capabilitiesOf(agent.agentMetadata),
-          }
-        : null,
+      // Its limit IS its key grant (decision 5): the key's own gap says it.
+      limit: own && own.source === "capabilities" ? own : null,
       hostLimit:
         host?.userType === "agent"
-          ? {
-              userId: host.id,
-              capabilities: capabilitiesOf(host.agentMetadata),
-            }
+          ? await limitOf(host.id, host.agentMetadata)
           : null,
     });
   }
@@ -441,12 +496,14 @@ export function accessGapOf(
   const limit = gates.limit
     ? {
         userId: gates.limit.userId,
+        source: gates.limit.source,
         missing: limitMissing(asked, gates.limit.capabilities),
       }
     : null;
   const hostLimit = gates.hostLimit
     ? {
         userId: gates.hostLimit.userId,
+        source: gates.hostLimit.source,
         missing: limitMissing(asked, gates.hostLimit.capabilities),
       }
     : null;

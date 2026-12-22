@@ -88,7 +88,13 @@ export { apiKeysRouter } from "./routers/api-keys.js";
 export { ensureSynapCoreCapability } from "./services/capabilities/ensure-synap-core.js";
 export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills.js";
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
-export { backfillManagedPodSynapAiReach } from "./services/synap-ai-ceiling.js";
+export {
+  backfillManagedPodSynapAiReach,
+  grantOwnerSynapAiDefaultReach,
+  grantPodOwnerSynapAiReachIfNeverSet,
+} from "./services/synap-ai-ceiling.js";
+export { upgradeUntouchedAiPreset } from "./services/ai-preset-upgrade.js";
+export { ensurePodGeneralSpace } from "./services/pod-general-space.js";
 export {
   ensureCoreRenderers,
   CORE_MCP_RENDERERS,
@@ -603,9 +609,17 @@ export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/re
 // An import run whose every proposal was declined closes on the decision
 // (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
 export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
+// An observation's follow-ups (plan c9b5b7ac D5a): its automation trigger and
+// the pod's own sweep, run from its owed delivery (record-observation.ts).
+export { registerObservationReactors } from "./services/observations/record-observation.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
+// THE wake door as a Wait's effect (`wake_session`), registered at boot.
+export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
+// Its producers for news (a lane's run ended or closed, a blocked run's
+// answer): the reactor that binds those wake Waits, registered at boot.
+export { registerSessionWakeReactor } from "./services/focus-sessions/session-wake-waits.js";
 // A decision's timeout as a Wait's effect (W5c), registered at boot.
 export { decisionTimeoutWaitEffect } from "./services/decisions/decision-timeout.js";
 // Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check

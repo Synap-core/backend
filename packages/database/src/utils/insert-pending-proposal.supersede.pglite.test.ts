@@ -210,6 +210,44 @@ describe("supersede — an agent's newer version replaces its older pending one"
     expect(ids(b)).toEqual([]);
     expect((await statusOf(a.proposal.id)).status).toBe("pending");
   });
+
+  it("a document release: the agent's ask for another version replaces its older one; the same ask is the same row", async () => {
+    // As `proposeDocumentRelease` files it (versions plan b24e4f1a): every
+    // key always present, so a newer ask carries every field of the older.
+    const releaseOf = (versionId: string, label: string | null) => ({
+      targetType: "document",
+      targetId: "doc-r",
+      proposalType: "release",
+      data: {
+        changeType: "release",
+        release: { versionId, savedAt: null, label },
+        summary: `Release ${versionId}`,
+      },
+    });
+    const first = await file(releaseOf("ver-1", null));
+    // The same ask again (another summary is prose): the first row, deduped.
+    const same = await file({
+      ...releaseOf("ver-1", null),
+      data: { ...releaseOf("ver-1", null).data, summary: "again" },
+    });
+    expect(same.deduped).toBe(true);
+    expect(same.proposal.id).toBe(first.proposal.id);
+    // Another version, the same agent and session: it replaces the first.
+    const second = await file(releaseOf("ver-2", "Pricing agreed"));
+    expect(ids(second)).toEqual([first.proposal.id]);
+    expect((await statusOf(first.proposal.id)).status).toBe("withdrawn");
+    expect((await statusOf(first.proposal.id)).data[SUPERSEDED_BY_KEY]).toBe(
+      second.proposal.id
+    );
+    // Another agent's ask for the same document stands beside it.
+    const theirs = await file({
+      ...releaseOf("ver-3", null),
+      agentUserId: OTHER_AGENT,
+      createdBy: OTHER_AGENT,
+    });
+    expect(ids(theirs)).toEqual([]);
+    expect((await statusOf(second.proposal.id)).status).toBe("pending");
+  });
 });
 
 describe("supersede — only a newer version that carries every older change", () => {

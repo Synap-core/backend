@@ -107,6 +107,8 @@ const OP_PROFILE_SLUGS: {
   retireProjectTwins: () => reservedProfileSlugs(),
   // Writes links and cell instances, no kind's records.
   foldAnchorsIntoAttachments: () => [],
+  // Writes cell types' declarations, no kind's records.
+  declareCellReads: () => [],
 };
 
 export function opProfileSlugs(op: ConversionOp): OpProfileSlugs {
@@ -176,6 +178,7 @@ const CHANGED_COUNTERS = [
   "entityVectorsDropped",
   "attachmentsCreated",
   "cellInstancesCreated",
+  "cellReadsDeclared",
 ] as const satisfies ReadonlyArray<keyof OpCounts>;
 
 const _LEFT_ALONE_COUNTERS = [
@@ -317,6 +320,8 @@ export function describeConversionOp(
       return "Retire the leftover copies of your projects stored as things, keeping everything filed into each project.";
     case "foldAnchorsIntoAttachments":
       return "Show each screen put on one record, playbook or space in that object's Surfaces list, keeping where it was stored before.";
+    case "declareCellReads":
+      return "Let each custom cell read what it already reads and what its code names, and nothing else.";
     default: {
       const unhandled: never = op;
       return unhandled;

@@ -13,7 +13,7 @@
  *   • Update now     — the exact host command. The console cannot run host
  *                      commands (the engine runs on the machine hosting the
  *                      pod), so it says so and offers the command to copy.
- *   • Renderers      — a door to Display › Renderers, where Synap's
+ *   • Renderers      — a door to Building blocks › Renderers, where Synap's
  *                      renderers and their updates are handled (one door:
  *                      this page never draws a second copy). That card
  *                      links back to Auto-update and Update now here.
@@ -365,9 +365,6 @@ function AutoUpdateCard({ view }: { view: PodUpdatesView }) {
                   )}
                 </p>
               </div>
-              {host.installCommand && (
-                <CommandLine command="sudo synap units install" />
-              )}
               {host.door === "update-now" && (
                 <Link
                   href={`#${UPDATE_NOW_ANCHOR}`}

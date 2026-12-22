@@ -17,7 +17,8 @@ import { createLogger } from "@synap-core/core";
 
 import { hubAuthMiddleware } from "./hub-protocol/_middleware/auth.js";
 import { grantDenialCodeMiddleware } from "./hub-protocol/_middleware/grant-denial-code.js";
-import { idempotencyMiddleware } from "./hub-protocol/_middleware/idempotency.js";
+import { guardHubWrites } from "./hub-protocol/_middleware/guarded-write.js";
+import { limitEnhanceMiddleware } from "./hub-protocol/_middleware/limit-enhance.js";
 import { sessionMiddleware } from "./hub-protocol/_middleware/session.js";
 import { supersedesMiddleware } from "./hub-protocol/_middleware/supersedes.js";
 import { supersedesDoors } from "./mcp/define-tool.js";
@@ -117,6 +118,8 @@ import {
   registerDiscoverRoutes,
   registerOrientRoutes,
   registerPodConfigRoutes,
+  registerPodPurposeRoutes,
+  registerRendererBundlesRoutes,
   registerPodAdoptRoutes,
   registerFederationRoutes,
   registerKeysRoutes,
@@ -222,6 +225,12 @@ registerHealthRoutes(app);
 // grant gains `code`/`reasonCode` "GRANT_DENIED" and the refused `action`
 // (`./hub-protocol/_middleware/grant-denial-code.ts`).
 app.use("/*", grantDenialCodeMiddleware);
+// ── Limit enhance ──────────────────────────────────────────────────────────
+//
+// OUTSIDE auth too: a 4xx answering a LIMIT (no such capability or kind here)
+// gains `enhance`, the marketplace offer, so any AI grows the pod instead of
+// stopping (`./hub-protocol/_middleware/limit-enhance.ts`).
+app.use("/*", limitEnhanceMiddleware);
 app.use("/*", hubAuthMiddleware);
 
 // ── Request guard: timeout + per-key in-flight limit ───────────────────────
@@ -247,83 +256,30 @@ app.use("/*", hubRequestGuardMiddleware);
 // resolving a session for it would be a wasted round-trip.
 app.use("*", sessionMiddleware);
 
-// ── Idempotency middleware ─────────────────────────────────────────────────
+// ── Guarded writes: every write route, at registration ───────────────────
 //
-// Opt-in HTTP `Idempotency-Key` support for all hub-protocol writes. Read more
-// in `./hub-protocol/_middleware/idempotency.ts`. Summary:
-//   - Header is OPT-IN. No header => pass-through. GET/HEAD/OPTIONS => pass-through.
-//   - Cache key = (userId, idempotencyKey, sha256(body)). Same key + different
-//     body => different entry, so a buggy retry can't be served a stale 200.
-//   - 24h TTL. Only 2xx responses are cached (never 4xx/5xx).
-//   - Replays come back with `X-Idempotent-Replay: true`.
-//   - Durable: claimed in `write_receipts` BEFORE the handler runs, so a retry
-//     sent while the first request still runs gets 409 IN_PROGRESS.
-//   - Fails OPEN on cache errors — never breaks the request.
-//
-// Skip list (E1.1 — must stay aligned with `HUB_AUTH_SKIP_PATHS` above):
-//   - `/setup/agent` returns a one-shot `hubApiKey`. With no auth running
-//     before idempotency, two operators replaying the same body + key would
-//     receive the same cached secret. NEVER cache.
-//   - `/entity-share/deliver` is authed via CP JWT (also HUB_AUTH_SKIP_PATHS) and
-//     would fall back to `userId = "anonymous"` for the cache key — same
-//     cross-tenant replay risk. NEVER cache.
-//
-// Belt & suspenders: the middleware also tests every 2xx response body
-// against `secretBodyPattern` (default covers `hubApiKey`, `apiKey`,
-// `subToken`, etc.) and skips caching when it matches.
-//
-// Mounted AFTER auth (needs `userId`) and BEFORE route slices.
-app.use(
-  "/*",
-  idempotencyMiddleware({
-    skipPaths: [
-      "/setup/agent",
-      // /setup/service returns a one-shot `serviceKey` secret — same
-      // replay-a-cached-secret hazard as /setup/agent. NEVER cache.
-      "/setup/service",
-      "/entity-share/deliver",
-      // ── Unauthenticated setup/auth-bootstrap doors ───────────────────────
-      // These fall to `userId = "anonymous"` (they are in `HUB_AUTH_SKIP_PATHS`), so
-      // the cache key is NOT partitioned by a real user — a replayed
-      // Idempotency-Key would serve one caller another caller's response.
-      // `/setup/magic-link` is the sharpest: it returns `{ token, url }` where
-      // `token` is a signed setup JWT (rest/setup.ts:1471), and the default
-      // `secretBodyPattern` matches neither `token` nor `url`, so the
-      // belt-and-suspenders body check does NOT save it either. `/mcp/redeem`
-      // returns `apiKey` and is caught by that pattern — but one layer is not
-      // a design. NEVER cache any of these.
-      "/setup/magic-link",
-      "/setup/first-admin",
-      "/setup/accept-invite",
-      "/federation/oidc-config",
-      "/mcp/redeem",
-      "/mcp/revoke",
-      // Device door: unauthenticated (userId "anonymous") and the token
-      // route returns one-shot keys — never cache either.
-      "/setup/device",
-      "/setup/device/token",
-      // Key requests: the token route returns a one-shot key — never cache.
-      // The request route returns the poll secret (`request_code`) — never
-      // cache it either.
-      "/keys/requests",
-      "/keys/requests/token",
-      // Mint/rotate return the plaintext feed URL once — never cache.
-      "/calendar/feed",
-      "/calendar/feed/rotate",
-      // Returns a fresh IS delegation token — a credential, never cached.
-      "/delegation/refresh",
-    ],
-    // secretBodyPattern uses the default — see middleware source.
-  })
-);
+// Every write route registered below runs its own handler through the one
+// write wrapper (`./hub-protocol/_middleware/guarded-write.ts`,
+// `services/write-receipts/write-requests.ts`, plan 7684aee5 A): a twin sent
+// while the first runs gets 409 IN_PROGRESS, a write still running at the end
+// of the request's budget answers 202 `pending` with an operation id, the
+// retry of a write whose answer was never delivered gets that answer, and an
+// `Idempotency-Key` header replays for 24 h. Installed BEFORE the route
+// slices (it wraps what they register). Routes that run before auth or
+// answer a one-shot secret are left out (allowlisted in
+// `__tripwires__/write-request-doors.allowlist.json`). It replaces the opt-in
+// Idempotency-Key middleware, which read the guard's 503 as the handler's
+// answer and released its claim (finding 31a0529b).
+guardHubWrites(app);
 
 // ── `supersedes` on the filing doors (plan 8032a127 D3) ────────────────────
 //
 // The routes that file the same requests as the MCP tools taking
 // `supersedes` (`supersedes` on each tool's definition) accept it too,
 // through the one function MCP calls (`./hub-protocol/_middleware/
-// supersedes.ts`). AFTER idempotency, so a replay serves the answer that
-// already says what became of the failed proposal; before the routes.
+// supersedes.ts`). A middleware, so it runs before the route's own handler,
+// inside the write wrapper's run: a replay serves the answer that already
+// says what became of the failed proposal.
 for (const door of supersedesDoors()) {
   app.use(door.route, supersedesMiddleware(door.method));
 }
@@ -423,6 +379,8 @@ registerManifestRoutes(app); // /manifest
 registerDiscoverRoutes(app); // /discover
 registerOrientRoutes(app); // /orient
 registerPodConfigRoutes(app); // /pod/config
+registerPodPurposeRoutes(app); // /pod/purpose — what the pod is for (R4)
+registerRendererBundlesRoutes(app); // POST /renderer-bundles/lab-preview — lab pods only (UI loop D1)
 registerPodAdoptRoutes(app); // /pod/adopt
 registerFederationRoutes(app); // /federation/oidc-config — CP→pod OIDC federation push
 registerKeysRoutes(app); // /keys/rotate-cli + key requests (/keys/templates, /keys/requests[/token], /keys/requested[/:keyId])

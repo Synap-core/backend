@@ -10,7 +10,7 @@
  * card of the first one asked, and the answer applies to all of them. The
  * card chooses who runs it:
  *   - the same runner again, Synap AI's: taken back `queued` with a fresh
- *     window and dispatched again (`redispatchRun`) — unless a turn for its
+ *     window and dispatched again (`dispatchPlanned`) — unless a turn for its
  *     session still waits in pg-boss, which will claim it: then it only waits;
  *   - the same runner again, an agent's: taken back `queued`, fresh window;
  *   - another runner (Synap AI when the playbook allows it, or another awake
@@ -20,7 +20,9 @@
  * runner, no = stop.
  * The take-back is a compare-and-set from `blocked`, so a second answer or a
  * redelivered fact dispatches nothing. A run that moved meanwhile (claimed
- * after all) is left as it is.
+ * after all) is left as it is. What a dispatch reads is read BEFORE the
+ * take-back (`planRedispatch`), so a passing fault in a read leaves the run
+ * `blocked` and the answer router's retry takes it back and dispatches it.
  */
 import { createLogger } from "@synap-core/core";
 import {
@@ -276,7 +278,15 @@ async function applyToRun(
   if (choice.kind === "synap_ai" && !(await synapAiMayRun(run.playbookId))) {
     return "refused";
   }
+  const { planRedispatch, dispatchPlanned } =
+    await import("../agent-dispatch/redispatch-on-choice.js");
   if (choice.kind === "agent") {
+    const input = {
+      ...((run.input as Record<string, unknown> | null) ?? {}),
+      agentUserId: choice.agentUserId,
+    };
+    // Read first (see the header): a fault here leaves the run `blocked`.
+    const plan = await planRedispatch({ ...run, input }, "external-agent");
     const {
       rows: [taken],
     } = await setRunStatus(db, {
@@ -288,16 +298,11 @@ async function applyToRun(
       set: {
         holder: runHolder("agent", choice.agentUserId),
         executor: "external-agent",
-        input: {
-          ...((run.input as Record<string, unknown> | null) ?? {}),
-          agentUserId: choice.agentUserId,
-        },
+        input,
       },
     });
     if (!taken) return "nothing";
-    const { redispatchRun } =
-      await import("../agent-dispatch/redispatch-on-choice.js");
-    await redispatchRun(taken, "external-agent");
+    await dispatchPlanned(taken.id, plan);
     return "restarted";
   }
   const holder =
@@ -305,6 +310,21 @@ async function applyToRun(
       ? runHolder("synap_ai", null)
       : (run.holder ?? runHolder("synap_ai", null));
   const synapAi = holder.kind === "synap_ai";
+  // Read first (see the header). A turn still queued for the session claims
+  // the run when it starts: a second dispatch would be a second turn on the
+  // same run, so then it only waits.
+  const pending =
+    synapAi && run.sessionId
+      ? rowsOf<{ pending: boolean }>(
+          await db.execute(
+            drizzleSql`SELECT ${a2aiTurnPendingIn(drizzleSql`${run.sessionId}`)} AS pending`
+          )
+        )[0]?.pending === true
+      : false;
+  const plan =
+    synapAi && run.sessionId && !pending
+      ? await planRedispatch(run, "is-agent")
+      : null;
   const {
     rows: [taken],
   } = await setRunStatus(db, {
@@ -324,18 +344,8 @@ async function applyToRun(
     },
   });
   if (!taken) return "nothing";
-  if (!synapAi || !taken.sessionId) return "waiting";
-  // A turn still queued for the session claims the run when it starts: a
-  // second dispatch would be a second turn on the same run.
-  const pending = rowsOf<{ pending: boolean }>(
-    await db.execute(
-      drizzleSql`SELECT ${a2aiTurnPendingIn(drizzleSql`${taken.sessionId}`)} AS pending`
-    )
-  )[0]?.pending;
-  if (pending) return "waiting";
-  const { redispatchRun } =
-    await import("../agent-dispatch/redispatch-on-choice.js");
-  await redispatchRun(taken, "is-agent");
+  if (!plan) return "waiting";
+  await dispatchPlanned(taken.id, plan);
   return "restarted";
 }
 

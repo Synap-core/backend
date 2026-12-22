@@ -111,6 +111,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/merge-bot.mjs
+            scripts/ci/queue-verdict.mjs
             scripts/ci/release-gate-wait.mjs
             scripts/layout/hold.mjs
             scripts/layout/layout.mjs

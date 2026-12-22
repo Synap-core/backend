@@ -51,6 +51,8 @@ export interface RequestWriteContext {
   readonly delegatedTurnAgent?: DelegatedTurnAgent;
   /** The channel a pod-signed IS delegation was signed for (its turn's conversation). */
   readonly turnChannelId?: string;
+  /** The OUTSIDE AI that started this IS turn (`caller_agent`, decision 4). */
+  readonly turnCallerAgentUserId?: string;
   /** A1 — the session id the MCP door derived (guessed, not named). */
   readonly derivedSessionId?: string;
   /** The session the caller NAMED at the door (MCP `sessionId`, Hub `X-Session-Id`). */
@@ -315,6 +317,29 @@ export function getTurnChannelId(): string | undefined {
   return storage.getStore()?.turnChannelId;
 }
 
+// ═══ Concern: TURN CALLER (decision 4) ════════════════════════════════════════
+//
+// The OUTSIDE AI that started this AI-service turn (an agent key on the Hub
+// `/chat/turns` door), read from the pod-signed delegation's `caller_agent`.
+// Governance inside the turn judges Synap AI; the write gate reads this to
+// apply the outside AI's own write mode too, the stricter of the two
+// (`outside-agent-write-mode.ts`). Entered only by `authenticateIsDelegation`.
+
+/** Run `fn` with the turn's outside AI recorded; none enters no scope. */
+export function runWithTurnCallerAgent<T>(
+  agentUserId: string | null | undefined,
+  fn: () => T
+): T {
+  return agentUserId
+    ? runWithPatch({ turnCallerAgentUserId: agentUserId }, fn)
+    : fn();
+}
+
+/** The outside AI that started this request's AI-service turn, if any. */
+export function getTurnCallerAgentUserId(): string | undefined {
+  return storage.getStore()?.turnCallerAgentUserId;
+}
+
 // ═══ Concern: KEY GRANT (W1) ══════════════════════════════════════════════════
 //
 // The grant bounding the calling API key. Read by the write gate
@@ -436,7 +461,8 @@ export function callingKeyAttribution(): { apiKeyId?: string } {
 /**
  * HOW a write's `sessionId` was arrived at.
  * - `"explicit"`: the caller NAMED it (an ownership-checked handle, a proposal's
- *   own session, a parent session). It may place the write into its project.
+ *   own session, a parent session, or the ONE open session this MCP client
+ *   started itself). It may place the write into its project.
  * - `"derived"`: a door PICKED it — the MCP adapter's newest-session guess, or a
  *   session the permission gate minted/reused. It groups the write, and
  *   contributes NOTHING to project placement.
@@ -879,6 +905,8 @@ export function reportedModelColumns(own: {
 //   X-Synap-Running      the worker's poll: every live run's X-Synap-Process
 //   X-Synap-Run-Exit     the run's exit code, or its signal name (with `ended`)
 //   X-Synap-Run-Verdict  done | blocked | failed (with `ended`)
+//   X-Synap-Run-Reason   why, with the verdict: percent-encoded UTF-8, one
+//                        line, at most 300 characters once decoded (0537)
 //   X-Synap-Runner       `<program>/<version>`: which program launched it
 //   X-Synap-Runner-Mode  `once`: a one-shot worker, which never stamps the
 //                        agent's served time
@@ -887,6 +915,7 @@ export const SESSION_HEADER = "x-synap-session";
 export const RUNNING_HEADER = "x-synap-running";
 export const RUN_EXIT_HEADER = "x-synap-run-exit";
 export const RUN_VERDICT_HEADER = "x-synap-run-verdict";
+export const RUN_REASON_HEADER = "x-synap-run-reason";
 export const RUNNER_PROGRAM_HEADER = "x-synap-runner";
 export const RUNNER_MODE_HEADER = "x-synap-runner-mode";
 
@@ -900,6 +929,36 @@ const LAUNCHER_OF: Readonly<Record<string, RunLauncher>> = {
   "synap-bridge": "bridge",
 };
 
+/** The longest run reason kept, in characters (the CLI sends at most this). */
+export const RUN_REASON_MAX = 300;
+
+/**
+ * A run's reason as the pod keeps it: the header value percent-decoded (UTF-8),
+ * control characters and runs of whitespace made one space, cut to
+ * {@link RUN_REASON_MAX} characters (whole code points). `undefined` for an
+ * empty value or one that does not decode (a lone `%`, bytes that are not UTF-8).
+ */
+export function parseRunReason(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+  const line = decoded
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1F\x7F-\x9F\u2028\u2029]+/g, " ")
+    // Invisible marks that could reorder or hide what a person reads (bidi
+    // overrides and isolates, zero-width space, direction marks, BOM). The
+    // joiners U+200C/U+200D stay: scripts and emoji sequences need them.
+    .replace(/[\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const cut = Array.from(line).slice(0, RUN_REASON_MAX).join("").trim();
+  return cut || undefined;
+}
+
 /** An exit code (`0`, `137`, `-1`) or a signal name (`SIGTERM`). */
 const EXIT_RE = /^(?:-?\d{1,5}|SIG[A-Z0-9]{2,12})$/;
 
@@ -912,6 +971,8 @@ export interface RunReport {
   exitCode?: string;
   /** The run's verdict (`X-Synap-Run-Verdict`). */
   verdict?: RunVerdict;
+  /** Why, with the verdict (`X-Synap-Run-Reason`, 0537): kept only with a verdict. */
+  reason?: string;
   /** The program that launched it (`X-Synap-Runner`). */
   launchedBy?: RunLauncher;
   /** A one-shot worker (`X-Synap-Runner-Mode: once`). */
@@ -944,6 +1005,7 @@ export function parseRunReport(
   const verdict = RUN_VERDICTS.find(
     (v) => v === clean(RUN_VERDICT_HEADER).toLowerCase()
   );
+  const reason = verdict ? parseRunReason(clean(RUN_REASON_HEADER)) : undefined;
   const program = clean(RUNNER_PROGRAM_HEADER).split("/")[0] ?? "";
   const launchedBy = Object.hasOwn(LAUNCHER_OF, program)
     ? LAUNCHER_OF[program]
@@ -954,6 +1016,7 @@ export function parseRunReport(
     ...(running.length > 0 ? { running } : {}),
     ...(EXIT_RE.test(exit) ? { exitCode: exit } : {}),
     ...(verdict ? { verdict } : {}),
+    ...(reason ? { reason } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     ...(once ? { once: true } : {}),
   };

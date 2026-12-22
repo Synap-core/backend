@@ -37,6 +37,10 @@ export const SEARCH_INDEX_VERSIONS: Readonly<Record<string, number>> = {
   //    longer indexed as documents (`indexableDocumentWhere`). The reindex
   //    prunes the rows an older indexer wrote.
   documents: 1,
+  // 1: a message landed through the message-fact door (room posts, agent
+  //    replies, hub channel and thread writes) is indexed (finding
+  //    ff0173a7): none of them were before, so the reindex backfills them.
+  messages: 1,
 };
 
 /** The collections whose stamped version is below `SEARCH_INDEX_VERSIONS`. */

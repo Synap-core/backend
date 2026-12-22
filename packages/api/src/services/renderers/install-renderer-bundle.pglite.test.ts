@@ -142,8 +142,12 @@ import {
 } from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import {
+  CELL_BRIDGE_DECLARED_MAX,
+  CELL_BRIDGE_READ_OPS,
+  RENDERER_BUNDLE_DECLARED_READS_MAX,
   cellDeclaresInput,
   cellPresentation,
+  storedDeclaredReads,
 } from "@synap-core/types/cell-bridge";
 import {
   installRendererBundle,
@@ -151,6 +155,7 @@ import {
   RENDERER_BUNDLE_HASH_MISMATCH,
   RENDERER_BUNDLE_INSTALL_RACED,
   RENDERER_BUNDLE_INVALID,
+  RENDERER_BUNDLE_LAB_ONLY,
   RENDERER_BUNDLE_REQUIRES_UNMET,
   RENDERER_BUNDLE_ROOM_NOT_SYNAP,
   installedRendererBundlePart,
@@ -803,6 +808,48 @@ describe("kept versions (D7) and requirements", () => {
       installRendererBundle(met, opts("v-z"))
     ).resolves.toMatchObject({ version: "v-z" });
   });
+
+  it("a bundle whose read ops are over a hand-written declaration's 50 and within the read ceiling installs, every cell declaring them all (finding cc552a04)", async () => {
+    // Synap's own bundle reached 62 read ops; every pod refused it with
+    // "`reads` holds at most 50 entries." A bundle's declaration is the set
+    // of read ops it calls: it is held to the read ceiling's size instead.
+    const readOps = Object.keys(CELL_BRIDGE_READ_OPS);
+    expect(RENDERER_BUNDLE_DECLARED_READS_MAX).toBe(readOps.length);
+    expect(readOps.length).toBeGreaterThan(CELL_BRIDGE_DECLARED_MAX + 5);
+    const many = readOps.slice(0, CELL_BRIDGE_DECLARED_MAX + 5);
+    const def = { ...bundle(), requires: { bridgeOps: many } };
+    await expect(
+      installRendererBundle(def, opts("v-many"))
+    ).resolves.toMatchObject({ version: "v-many" });
+    const rows = (
+      await h.client!.query<{ reads: unknown }>(
+        `select reads from widget_definitions`
+      )
+    ).rows;
+    expect(rows.length).toBe(def.cells.length);
+    for (const row of rows) {
+      // Stored whole, and the frame read door reads every one of them back
+      // (a list it could not parse would refuse every read).
+      const declared = storedDeclaredReads(row.reads) ?? [];
+      expect(declared.map((r) => r.op).sort()).toEqual([...many].sort());
+    }
+
+    // The whole ceiling installs too; an op outside it is still refused.
+    await expect(
+      installRendererBundle(
+        { ...bundle(), requires: { bridgeOps: readOps } },
+        opts("v-all")
+      )
+    ).resolves.toMatchObject({ version: "v-all" });
+    expect(
+      reasonOf(
+        await installRendererBundle(
+          { ...bundle(), requires: { bridgeOps: [...many, "pods.teleport"] } },
+          opts("v-out")
+        ).catch((e) => e)
+      )
+    ).toBe(RENDERER_BUNDLE_REQUIRES_UNMET);
+  });
 });
 
 describe("the reads", () => {
@@ -1047,6 +1094,35 @@ describe("kit layers and the live room (frame contract v6)", () => {
         (r) => r.type_key === "cell:synap-renderers:document"
       )?.writes
     ).toEqual([{ op: "document.room" }, { op: "act" }]);
+  });
+
+  it("off a lab a preview declaring a room or person-acting cell is refused as a lab preview, nothing written", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    for (const op of ["document.room", "chat.send", "act"]) {
+      const err = await installRendererBundle(layered([{ op }]), {
+        userId: "user-1",
+        source: "lab-preview",
+        version: "lab-preview-abc123",
+        labPreview: true,
+      }).catch((e) => e);
+      expect((err as { code?: string }).code).toBe("FORBIDDEN");
+      expect(reasonOf(err)).toBe(RENDERER_BUNDLE_LAB_ONLY);
+    }
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    vi.unstubAllEnvs();
+  });
+
+  it("a forged lab-preview source without the lab flag cannot join a room, even on a lab", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const err = await installRendererBundle(layered([{ op: "chat.send" }]), {
+      userId: "user-1",
+      source: "lab-preview",
+      version: "lab-preview-abc123",
+    }).catch((e: unknown) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    vi.unstubAllEnvs();
   });
 
   it("a channel's send (chat.send, frame contract 34) is stored from Synap and refused from any other source, nothing written", async () => {
@@ -1925,5 +2001,81 @@ describe("a cell made for the command bar keeps its kind", () => {
         host: { localFallback: () => fallback },
       })
     ).toMatchObject({ ref: { cellKey: BUNDLE_BAR }, via: "host-fallback" });
+  });
+});
+
+describe("installRendererBundle as a lab preview (UI loop D1)", () => {
+  const preview = (def: unknown) =>
+    installRendererBundle(def, {
+      userId: "user-1",
+      source: "lab-preview",
+      version: "lab-preview-abc123",
+      labPreview: true,
+    });
+
+  it("is refused on a pod that is not a lab, nothing written", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    const err = await preview(bundle()).catch((e) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_LAB_ONLY);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    vi.unstubAllEnvs();
+  });
+
+  it("on a lab installs the bundle, marked lab-preview", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const out = await preview(bundle());
+    expect(out.version).toBe("lab-preview-abc123");
+    const row = await h.client!.query<{ source: string; version: string }>(
+      `select source, version from renderer_bundles where slug = 'synap-renderers'`
+    );
+    expect(row.rows[0]).toEqual({
+      source: "lab-preview",
+      version: "lab-preview-abc123",
+    });
+    vi.unstubAllEnvs();
+  });
+
+  it("on a lab still refuses a source that does not match its sha256", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const def = bundle();
+    def.hostModules.kit = {
+      ...def.hostModules.kit,
+      source: "export const Card = () => 1; export const Board = () => null;",
+    };
+    const err = await preview(def).catch((e) => e);
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_HASH_MISMATCH);
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    const cellDef = bundle();
+    cellDef.cells[0] = {
+      ...cellDef.cells[0]!,
+      code: cellDef.cells[0]!.code + "\n// x",
+    };
+    const err2 = await preview(cellDef).catch((e) => e);
+    expect(reasonOf(err2)).toBe(RENDERER_BUNDLE_HASH_MISMATCH);
+    vi.unstubAllEnvs();
+  });
+
+  it("a later official install replaces the preview (the normal sync's path)", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    await preview(bundle());
+    const out = await installRendererBundle(bundle(), {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    expect(out.previousVersion).toBe("lab-preview-abc123");
+    const row = await h.client!.query<{ source: string; version: string }>(
+      `select source, version from renderer_bundles where slug = 'synap-renderers'`
+    );
+    expect(row.rows[0]).toEqual({ source: "synap", version: "1.0.0" });
+    vi.unstubAllEnvs();
   });
 });

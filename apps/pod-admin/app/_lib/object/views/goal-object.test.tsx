@@ -24,6 +24,12 @@ const h = vi.hoisted(() => ({
   /** `renderers.status`: what the pod's bundle installs. */
   installed: [] as unknown[],
   cellAsked: [] as unknown[],
+  /** `projects.outputs({ trackId })`: the goal's sessions' outputs. */
+  outputs: [] as unknown[],
+  outputsAsked: [] as unknown[],
+  /** `focusSessions.list({ trackId, nextMove })`: the goal's sessions. */
+  sessions: [] as unknown[],
+  sessionsAsked: [] as unknown[],
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -55,6 +61,17 @@ vi.mock("../../../../lib/trpc", () => {
           project: { id: PROJECT, name: "Synap", workspaceId: null },
           pillars: h.pillars,
         })),
+        outputs: {
+          useQuery: (input: unknown) => {
+            h.outputsAsked.push(input);
+            return {
+              data: { items: h.outputs, nextCursor: null, truncated: false },
+              isLoading: false,
+              error: null,
+              refetch: () => undefined,
+            };
+          },
+        },
       },
       lifecycle: {
         statusOf: {
@@ -102,14 +119,19 @@ vi.mock("../../../../lib/trpc", () => {
         },
       },
       focusSessions: {
-        list: query(() => [
-          {
-            id: "s-1",
-            status: "active",
-            title: "Resolver learns goals",
-            goal: null,
+        list: {
+          useQuery: (input: unknown) => {
+            h.sessionsAsked.push(input);
+            return {
+              data: h.sessions,
+              isLoading: false,
+              isSuccess: true,
+              isError: false,
+              error: null,
+              refetch: () => undefined,
+            };
           },
-        ]),
+        },
       },
     },
   };
@@ -123,6 +145,16 @@ vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
 }));
 vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
+// The media door signs through react-query: drawn as a marker here.
+vi.mock("../../media/media-view", () => ({
+  MediaView: ({
+    media,
+    alt,
+  }: {
+    media: { documentId?: string };
+    alt: string;
+  }) => <img data-media={media.documentId} alt={alt} />,
+}));
 
 import { goalCriteriaCount, type GoalLike } from "@synap-core/types/goal";
 import { ObjectPage } from "../object-page";
@@ -249,6 +281,16 @@ beforeEach(() => {
   h.pillars = [];
   h.installed = [];
   h.cellAsked = [];
+  h.outputs = [];
+  h.sessionsAsked = [];
+  h.sessions = [
+    {
+      id: "s-1",
+      status: "active",
+      title: "Resolver learns goals",
+      goal: null,
+    },
+  ];
 });
 
 describe("GoalObject — what a goal link lands on", () => {
@@ -294,26 +336,72 @@ describe("GoalObject — what a goal link lands on", () => {
   });
 });
 
-describe("GoalObject — where the goal sits, and its work as a map", () => {
-  it("an older bundle (no work-map cell): the session list, the page as it was", () => {
+describe("GoalObject — a promise and its progress, in order", () => {
+  it("reads the goal's sessions with the needs-you facts, and draws no work map", () => {
+    h.installed = [{ key: WORK_MAP, runtime: "frame" }];
     h.goal = goalWith(OPEN_CRITERIA);
     const out = render();
-    expect(out).toContain("Resolver learns goals");
+    expect(h.sessionsAsked).toEqual([
+      expect.objectContaining({ trackId: GOAL, nextMove: true }),
+    ]);
+    // The cell is the project's Goals page's, never this page's.
     expect(h.cellAsked).toEqual([]);
     expect(out).not.toContain('data-testid="work-map-frame"');
+    expect(out).toContain("Resolver learns goals");
     // A quiet root goal says nothing more: no empty fact, no empty line.
     expect(out).not.toContain(WORK_MAP_EN["goal.parent"]);
     expect(out).not.toContain(WORK_MAP_EN["goal.pillars"]);
     expect(out).not.toContain('data-testid="goal-rollup"');
+    // No wait-type chip row at rest.
+    expect(out).not.toContain("Your answer");
   });
 
-  it("with the cell: this goal's sessions are the map, and the list is not drawn", () => {
-    h.installed = [{ key: WORK_MAP, runtime: "frame" }];
+  it("orders Done when, Needs you, Moving; only this goal's asks, never twice", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.sessions = [
+      {
+        id: "s-ask",
+        status: "active",
+        title: "Pick the pricing",
+        unitFacts: { owedFromYou: 1, pendingDecisions: 0 },
+        holder: { status: "ok", holder: { waitKind: "answer" } },
+      },
+      {
+        id: "s-ci",
+        status: "active",
+        title: "Land the resolver",
+        unitFacts: { owedFromYou: 0, pendingDecisions: 0 },
+        holder: { status: "ok", holder: { waitKind: "ci" } },
+      },
+      {
+        id: "s-done",
+        status: "done",
+        title: "Old closed work",
+        unitFacts: { owedFromYou: 0, pendingDecisions: 0 },
+      },
+    ];
+    const out = render();
+    const done = out.indexOf("Done when");
+    const needs = out.indexOf('data-testid="goal-needs-you"');
+    const moving = out.indexOf('data-testid="goal-moving"');
+    expect(done).toBeGreaterThan(-1);
+    expect(needs).toBeGreaterThan(done);
+    expect(moving).toBeGreaterThan(needs);
+    // The ask is under Needs you only; the CI one is Moving, under its wait.
+    expect(out.indexOf("Pick the pricing")).toBeGreaterThan(needs);
+    expect(out.indexOf("Pick the pricing")).toBeLessThan(moving);
+    expect(out.split("Pick the pricing").length - 1).toBe(1);
+    expect(out.indexOf("Land the resolver")).toBeGreaterThan(moving);
+    expect(out).toContain(resolveWaitKindLabel("ci"));
+    // A closed session is neither.
+    expect(out).not.toContain("Old closed work");
+  });
+
+  it("omits Needs you when nothing waits on the person", () => {
     h.goal = goalWith(OPEN_CRITERIA);
     const out = render();
-    expect(h.cellAsked).toEqual([{ typeKey: WORK_MAP }]);
-    expect(out).toContain('data-testid="work-map-frame"');
-    expect(out).not.toContain("Resolver learns goals");
+    expect(out).not.toContain('data-testid="goal-needs-you"');
+    expect(out).toContain('data-testid="goal-moving"');
   });
 
   it("shows its KPI as stated, the goal it is part of and its pillars as doors, and the rollup line", () => {
@@ -371,5 +459,57 @@ describe("GoalObject — where the goal sits, and its work as a map", () => {
     const out = render();
     expect(out).toContain(WORK_MAP_EN["goal.pillars"]);
     expect(out).toContain(WORK_MAP_EN["goal.pillars.failed"]);
+  });
+});
+
+describe("GoalObject — its versions side by side (decision 79eb0b7b, L3)", () => {
+  const image = (
+    sessionId: string,
+    sessionTitle: string,
+    documentId: string,
+    createdAt: string
+  ) => ({
+    id: `${sessionId}|entity:${documentId}`,
+    kind: "entity",
+    title: `${sessionTitle} sheet`,
+    ref: { kind: "entity", id: `e-${documentId}` },
+    sessionId,
+    sessionTitle,
+    createdAt,
+    media: { mimeType: "image/png", documentId },
+  });
+
+  it("draws the newest image of each session, newest session first, read for this goal", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.outputs = [
+      image("s-3d", "Minerve v4", "doc-v4-old", "2026-12-16T10:00:00.000Z"),
+      image("s-3d", "Minerve v4", "doc-v4", "2026-12-16T16:00:00.000Z"),
+      image("s-2d", "Minerve 2D", "doc-2d", "2026-12-17T02:00:00.000Z"),
+      {
+        ...image(
+          "s-zip",
+          "Lottie export",
+          "doc-zip",
+          "2026-12-17T03:00:00.000Z"
+        ),
+        media: { mimeType: "application/zip", documentId: "doc-zip" },
+      },
+    ];
+    h.outputsAsked = [];
+    const out = render();
+    expect(h.outputsAsked).toContainEqual(
+      expect.objectContaining({ projectId: PROJECT, trackId: GOAL })
+    );
+    expect(out).toContain("data-goal-gallery");
+    const drawn = [...out.matchAll(/data-media="([^"]+)"/g)].map((m) => m[1]);
+    expect(drawn).toEqual(["doc-2d", "doc-v4"]);
+    expect(out).toContain("Minerve 2D");
+    expect(out).not.toContain("Lottie export");
+  });
+
+  it("is omitted when no session made an image", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.outputs = [];
+    expect(render()).not.toContain("data-goal-gallery");
   });
 });

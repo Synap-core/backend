@@ -47,6 +47,7 @@ import {
 import { resolvePackageNoun } from "@synap-core/types/vocabulary";
 import type { DependencySeedOutcome } from "../../../services/package-dependency-resolver.js";
 import { resolvePreflightComposeTarget } from "../../../services/preflight-compose-target.js";
+import { resolveDependencyProfiles } from "../../../services/dependency-profiles.js";
 import {
   ProjectResolveError,
   resolveProjectForPackInstall,
@@ -709,6 +710,7 @@ export function registerPackagesRoutes(app: HubHono): void {
       definition: body as unknown as WorkspaceDefinitionInput,
       userId,
       composeTarget,
+      dependencyProfiles: await resolveDependencyProfiles(body),
     });
     // What an apply would DO — the same lookup and plan `/apply` runs
     // (`previewTemplateApply`), with no lock and no write.

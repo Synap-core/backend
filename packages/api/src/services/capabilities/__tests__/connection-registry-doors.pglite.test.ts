@@ -99,6 +99,7 @@ import {
   tools,
   links,
   users,
+  connectionSyncState,
 } from "@synap/database/schema";
 import {
   detachNangoConnectionRegistry,
@@ -132,7 +133,14 @@ function ddlFor(table: PgTable): string {
   return `create table "${cfg.name}" (${columns.join(", ")});`;
 }
 
-const TABLES = [secrets, entityExternalLinks, tools, links, users] as const;
+const TABLES = [
+  secrets,
+  entityExternalLinks,
+  tools,
+  links,
+  users,
+  connectionSyncState,
+] as const;
 
 // ONE PGlite for the file, emptied before every case: a fresh instance per case
 // (never closed) piled up WASM databases and stalled late cases in a loaded run.
@@ -176,6 +184,46 @@ async function toolMetadata(id: string): Promise<any> {
     [id]
   );
   return r.rows[0]!.metadata;
+}
+
+/** One connection's private sync record (`connection_sync_state`). */
+async function syncRecord(
+  toolId: string,
+  kind: string,
+  connectionId: string,
+  record: { state?: unknown; intake?: unknown }
+): Promise<void> {
+  await client.query(
+    `insert into connection_sync_state (tool_id, kind, connection_id, state, intake)
+     values ($1, $2, $3, $4::jsonb, $5::jsonb)`,
+    [
+      toolId,
+      kind,
+      connectionId,
+      record.state === undefined ? null : JSON.stringify(record.state),
+      record.intake === undefined ? null : JSON.stringify(record.intake),
+    ]
+  );
+}
+
+async function syncRecords(): Promise<
+  Array<{
+    kind: string;
+    connection_id: string;
+    state: unknown;
+    intake: unknown;
+  }>
+> {
+  const r = await client.query<{
+    kind: string;
+    connection_id: string;
+    state: unknown;
+    intake: unknown;
+  }>(
+    `select kind, connection_id, state, intake from connection_sync_state
+     order by connection_id, kind`
+  );
+  return r.rows;
 }
 
 async function isDeleted(id: string): Promise<boolean> {
@@ -254,7 +302,7 @@ describe("disconnect marks the connection's links disconnected — by row id AND
 });
 
 describe("disconnect leaves nothing governing or tracking the connection", () => {
-  it("retires the connection's rules and removes its run state from every kind; config and other connections stay", async () => {
+  it("retires the connection's rules and removes its run state from every kind; its intake rules, config and other connections stay", async () => {
     const rowId = await pointerRow({
       userId: "user-1",
       accountHint: "nango-abc",
@@ -263,36 +311,43 @@ describe("disconnect leaves nothing governing or tracking the connection", () =>
       userId: "user-1",
       accountHint: "nango-other",
     });
-    const toolId = await syncTool({
+    const config = {
       sync: {
         enabled: true,
         kinds: {
-          event: {
-            enabled: true,
-            windowDays: 30,
-            connections: {
-              [rowId]: { phase: "synced", cursor: "2026-09-01" },
-              [otherRow]: { phase: "synced" },
-            },
-          },
-          contact: { connections: { [rowId]: { phase: "failed" } } },
+          event: { enabled: true, windowDays: 30 },
           "email.thread": { enabled: false },
         },
       },
+    };
+    const toolId = await syncTool(config);
+    const RULES = { exclude: [{ key: "promos", label: "P", when: [] }] };
+    await syncRecord(toolId, "event", rowId, {
+      state: { phase: "synced", cursor: "2026-09-01" },
+      intake: RULES,
     });
+    await syncRecord(toolId, "event", otherRow, {
+      state: { phase: "synced" },
+    });
+    await syncRecord(toolId, "contact", rowId, { state: { phase: "failed" } });
 
     await detachNangoConnectionRegistry("nango-abc");
 
     expect(holder.retired).toEqual([rowId]);
-    const meta = await toolMetadata(toolId);
-    expect(meta.sync.enabled).toBe(true);
-    expect(meta.sync.kinds.event).toEqual({
-      enabled: true,
-      windowDays: 30,
-      connections: { [otherRow]: { phase: "synced" } },
-    });
-    expect(meta.sync.kinds.contact).toEqual({ connections: {} });
-    expect(meta.sync.kinds["email.thread"]).toEqual({ enabled: false });
+    expect(await toolMetadata(toolId)).toEqual(config);
+    expect(await syncRecords()).toEqual(
+      [
+        // The run state is gone; the person's rules stay for a reconnect.
+        { kind: "event", connection_id: rowId, state: null, intake: RULES },
+        {
+          kind: "event",
+          connection_id: otherRow,
+          state: { phase: "synced" },
+          intake: null,
+        },
+        // A record left with neither is deleted (contact × rowId).
+      ].sort((a, b) => (a.connection_id < b.connection_id ? -1 : 1))
+    );
     expect(await isDeleted(rowId)).toBe(true);
     expect(await isDeleted(otherRow)).toBe(false);
   });

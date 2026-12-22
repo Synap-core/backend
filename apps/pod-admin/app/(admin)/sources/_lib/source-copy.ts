@@ -1,0 +1,373 @@
+/**
+ * The Source page's words (`/sources/<connectionId>`, Sources design be766def
+ * §4, slice S5), as catalogs (`@synap-core/types/i18n`): English is the source
+ * and the type. DRAFT French ("vous"), awaiting the founder's review. Kind
+ * nouns, outcome and phase words come from the vocabulary door, never from
+ * here; rule labels, tool names and record titles are content, shown as
+ * written.
+ */
+import type { Catalog } from "@synap-core/types/i18n";
+
+export const en = {
+  // Header: one sentence on the state (the chip is the phase's own word).
+  "summary.not_started": "Nothing has come in yet.",
+  "summary.fetching": "Bringing in what changed.",
+  "summary.review_ready":
+    "What it found waits for your review before anything lands.",
+  "summary.synced": "Up to date. Last brought in {when}.",
+  "summary.synced.never": "Up to date.",
+  "summary.paused": "It brings nothing in while paused.",
+  // A failure: ONE sentence per remedy, never the raw error (Sources wave
+  // 9783abbc, defect 5); the raw text is only behind "Details".
+  "failure.reconnect":
+    "Its sign-in to {service} no longer works: connect it again.",
+  "failure.provider_setup":
+    "{service} refuses until something is turned on in its own settings.",
+  "failure.provider_setup.member":
+    "{service} refuses until something is turned on in its own settings. Ask your pod admin to turn it on.",
+  "failure.permission":
+    "It needs a permission you can grant: its request waits for you.",
+  "failure.rate_limit":
+    "{service} asked to wait. Synap tries again on its own.",
+  "failure.rate_limit.until":
+    "{service} asked to wait. Synap tries again {when}.",
+  "failure.temporary":
+    "A temporary problem stopped its last run. Synap tries again on its own.",
+  "failure.our_bug":
+    "Its last run failed on our side, not yours. Synap tries again on its own.",
+  "failure.details": "Details",
+  "action.reconnect": "Connect again",
+  "action.provider_setup": "Open {service} setup",
+  "action.permission": "Review the request",
+  // A failure in a list: a few words.
+  "remedy.reconnect": "Sign-in no longer works",
+  "remedy.provider_setup": "Needs a setting turned on at {service}",
+  "remedy.permission": "Needs a permission",
+  "remedy.rate_limit": "{service} asked to wait",
+  "remedy.temporary": "A temporary problem",
+  "remedy.our_bug": "Failed on our side",
+  "primary.choose": "Choose what comes in",
+  "primary.reviewOne": "Review what waits",
+  "primary.reviewMany": "Review {n} waiting",
+  "primary.syncAgain": "Sync again",
+  "more.label": "More",
+  "more.syncNow": "Sync now",
+  "more.openTool": "Open its tool",
+  "sync.queued": "A sync is on its way.",
+  "sync.debounced": "A sync is already on its way.",
+  "sync.failed": "Couldn’t start a sync.",
+  // Not one of yours (or it brings nothing): the doors are the owner's.
+  "notYours.title": "Not one of your sources",
+  "notYours.body":
+    "This page shows a source you connected yourself. This connection is another member’s, or it brings nothing into the pod.",
+  "notYours.back": "Back to Sources",
+  "read.failed": "Couldn’t read this source.",
+  // Kind switch.
+  "kinds.label": "What it brings",
+  // What comes in.
+  "in.title": "What comes in: {kind}",
+  "in.skips": "Skips",
+  "in.skipsNone": "Nothing: everything comes in",
+  "in.landsIn": "Lands in",
+  "in.pod": "Your pod: {kinds} belong to the whole pod, every space sees them",
+  "in.channel": "Your pod, as conversations: each one keeps its messages",
+  "in.unknown": "A space this page cannot read",
+  "space.pod": "your pod",
+  "in.more": "More about what comes in",
+  "in.lastImportDeclined":
+    "You declined what its last import found: none of it landed.",
+  "in.lastImportOpen": "See what you declined",
+  "in.truncated":
+    "Its first import stopped at {itemLimit} {kinds}: older ones of the last {windowDays} days were not brought in.",
+  "in.rateLimited":
+    "{service} stopped its last run early: some items may have been passed by.",
+  // Bring in again from a date (connectors.rereadKind).
+  "reread.open": "Bring in again from…",
+  "reread.title": "Bring {kinds} in again",
+  "reread.body":
+    "From the day you pick, it reads {kinds} again. What is already in the pod is matched, never duplicated; your rules still apply.",
+  "reread.date": "From",
+  "reread.submit": "Bring in again",
+  "reread.done": "It brings {kinds} in again from {date}.",
+  "in.asks": "Asks first",
+  "in.asks.yes": "Asks you first",
+  "in.asks.no": "Lands without asking",
+  "in.edit": "Edit what it skips",
+  "in.try": "Try these rules",
+  "in.tryFailed": "Couldn’t try the rules: {error}",
+  "in.noRules": "Rules can’t filter this kind yet.",
+  "in.noRulesWhy":
+    "Its tool brings it without a mapping rules can read. Everything of this kind comes in.",
+  "in.invite":
+    "{tool} suggests skipping: {rules}. Nothing is skipped until you choose.",
+  "in.rulesFailed": "Couldn’t read the rules of this kind: {error}",
+  "in.rulesReadFailed": "Couldn’t read what this source skips.",
+  // The dry run's line.
+  "trial.line":
+    "Tried on the last {read}: {comeIn} come in · {skipped} skipped",
+  "trial.byMapping": "its tool’s own rules",
+  // The feed.
+  "feed.title": "What came in",
+  "feed.hint": "Newest first, the last {days} days",
+  "feed.outcome": "Outcome",
+  "feed.failed": "Couldn’t read what came in.",
+  "feed.nextFailed": "Couldn’t read older items.",
+  "feed.empty": "Nothing came in during the last {days} days.",
+  "feed.emptyWaiting":
+    "Nothing yet. What it found waits for your review; once you approve it, each item shows here with what it became.",
+  "feed.emptyFiltered": "Nothing with this outcome in the last {days} days.",
+  "feed.lastRunSkipped":
+    "{n, plural, one {Its last run skipped # item: {parts}} other {Its last run skipped # items: {parts}}}",
+  // One part of that line: a record its provider could not read is not a rule.
+  "feed.skipPart.unreadable": "{n} couldn’t be read",
+  "feed.skipPart.rule": "{n} by {rule}",
+  "feed.unchanged": "Checked {n}, nothing changed",
+  "feed.repeats": "Repeats · next {date}",
+  "feed.repeatsNoNext": "Repeats",
+  "feed.landedIn": "{noun} in {space}",
+  "feed.waitingItems":
+    "{n, plural, one {# item waits} other {# items wait}} for your review",
+  "feed.byRule": "by {rule}",
+  "feed.unreadable": "couldn’t be read",
+  "feed.anItem": "An item",
+  "feed.itemId": "Its id in {service}: {id}",
+  "feed.from": "from {sender}",
+  "feed.extracted": "taken from an item not kept",
+  "feed.gone": "no longer in the pod",
+  // The trail (rail).
+  "trail.title": "Its trail",
+  "trail.close": "Close its trail",
+  "trail.cameIn": "Came in",
+  "trail.via.sync": "by a sync run",
+  "trail.via.first_import": "with the first import you approved",
+  "trail.via.review": "with a run that waits for your review",
+  "trail.via.intake": "and a rule skipped it",
+  "trail.openIn": "Open in {service}",
+  "trail.review": "Review it",
+  "trail.extracted": "Also made from it",
+  "trail.links": "{n, plural, one {# link} other {# links}} drawn between them",
+  "trail.truncated": "More were made than one trail shows.",
+  "trail.failed": "Couldn’t read its trail.",
+  "trail.nothingMore": "Nothing else was made from it.",
+  // The rail at rest.
+  "rail.reach": "May reach",
+  "rail.rules": "Rules",
+  "rail.rulesCount": "{n, plural, one {# rule} other {# rules}}",
+  "rail.rulesNone": "No rule",
+  "rail.connected": "Connected",
+  // The rules panel.
+  "rules.title": "{kind}: what it skips",
+  "rules.suggested": "suggested by its tool",
+  "rules.yours": "your rule",
+  "rules.edit": "Edit",
+  "rules.add": "Add a rule",
+  "rules.cancel": "Cancel",
+  "rules.save": "Save rules",
+  "rules.saved": "Rules saved. The next run applies them.",
+  "rules.saveFailed": "Couldn’t save the rules: {error}",
+  "rules.empty":
+    "Its tool suggests no rule for this kind, and you have none yet.",
+  "rules.form.title.new": "New rule",
+  "rules.form.title.edit": "Edit rule",
+  "rules.form.like": "Works like",
+  "rules.form.name": "Name",
+  "rules.form.matches": "Matches, one per line (* stands for anything)",
+  "rules.form.equals": "Is exactly",
+  "rules.form.contains": "Holds",
+  "rules.form.present": "Applies whenever it holds a value it tests",
+  "rules.form.done": "Keep this rule",
+  "rules.form.remove": "Remove",
+  "rules.form.needsName": "Give it a name.",
+  "rules.form.needsValue": "Fill every value.",
+  "rules.noTemplate":
+    "None of these rules tests a value you can change, so a new rule can’t start from one.",
+  // Disconnect, from the connection's own page.
+  "disconnect.item": "Disconnect",
+  "disconnect.title": "Disconnect {name}",
+  "disconnect.consequence":
+    "Synap stops reading from this account. What it already brought stays in the pod.",
+  "disconnect.confirm": "Disconnect",
+  "disconnect.done": "Disconnected.",
+  "disconnect.failed": "Couldn’t disconnect it",
+  "disconnect.orphanConsequence":
+    "Its tool was removed, so this connection brings nothing in. Removing it disconnects the account; what it already brought stays in the pod.",
+  "disconnect.orphanItem": "Remove connection",
+} as const;
+
+export const fr: Catalog<typeof en> = {
+  "summary.not_started": "Rien n’est encore arrivé.",
+  "summary.fetching": "Apporte ce qui a changé.",
+  "summary.review_ready":
+    "Ce qu’elle a trouvé attend votre revue avant que rien n’arrive.",
+  "summary.synced": "À jour. Dernier apport {when}.",
+  "summary.synced.never": "À jour.",
+  "summary.paused": "Elle n’apporte rien tant qu’elle est en pause.",
+  "failure.reconnect":
+    "Sa connexion à {service} ne fonctionne plus : connectez-la à nouveau.",
+  "failure.provider_setup":
+    "{service} refuse tant qu’un réglage n’est pas activé de son côté.",
+  "failure.provider_setup.member":
+    "{service} refuse tant qu’un réglage n’est pas activé de son côté. Demandez à l’admin de votre serveur de l’activer.",
+  "failure.permission":
+    "Il lui faut une permission que vous pouvez accorder : sa demande vous attend.",
+  "failure.rate_limit":
+    "{service} a demandé d’attendre. Synap réessaie de lui-même.",
+  "failure.rate_limit.until":
+    "{service} a demandé d’attendre. Synap réessaie {when}.",
+  "failure.temporary":
+    "Un problème passager a arrêté son dernier passage. Synap réessaie de lui-même.",
+  "failure.our_bug":
+    "Son dernier passage a échoué de notre côté, pas du vôtre. Synap réessaie de lui-même.",
+  "failure.details": "Détails",
+  "action.reconnect": "Connecter à nouveau",
+  "action.provider_setup": "Ouvrir les réglages de {service}",
+  "action.permission": "Revoir la demande",
+  "remedy.reconnect": "La connexion ne fonctionne plus",
+  "remedy.provider_setup": "Un réglage à activer chez {service}",
+  "remedy.permission": "Une permission manque",
+  "remedy.rate_limit": "{service} a demandé d’attendre",
+  "remedy.temporary": "Un problème passager",
+  "remedy.our_bug": "Échec de notre côté",
+  "primary.choose": "Choisir ce qui arrive",
+  "primary.reviewOne": "Revoir ce qui attend",
+  "primary.reviewMany": "Revoir les {n} en attente",
+  "primary.syncAgain": "Synchroniser à nouveau",
+  "more.label": "Plus",
+  "more.syncNow": "Synchroniser maintenant",
+  "more.openTool": "Ouvrir son outil",
+  "sync.queued": "Une synchronisation est en route.",
+  "sync.debounced": "Une synchronisation est déjà en route.",
+  "sync.failed": "Impossible de lancer une synchronisation.",
+  "notYours.title": "Pas une de vos sources",
+  "notYours.body":
+    "Cette page montre une source que vous avez connectée vous-même. Cette connexion est celle d’un autre membre, ou elle n’apporte rien au serveur.",
+  "notYours.back": "Retour aux sources",
+  "read.failed": "Impossible de lire cette source.",
+  "kinds.label": "Ce qu’elle apporte",
+  "in.title": "Ce qui arrive : {kind}",
+  "in.skips": "Ignore",
+  "in.skipsNone": "Rien : tout arrive",
+  "in.landsIn": "Arrive dans",
+  "in.pod":
+    "Votre serveur : les {kinds} appartiennent à tout le serveur, chaque espace les voit",
+  "in.channel": "Votre serveur, en conversations : chacune garde ses messages",
+  "in.unknown": "Un espace que cette page ne peut pas lire",
+  "space.pod": "votre serveur",
+  "in.more": "Plus sur ce qui arrive",
+  "in.lastImportDeclined":
+    "Vous avez refusé ce que son dernier import a trouvé : rien n’en est arrivé.",
+  "in.lastImportOpen": "Voir ce que vous avez refusé",
+  "in.truncated":
+    "Son premier import s’est arrêté à {itemLimit} {kinds} : les plus anciens des {windowDays} derniers jours n’ont pas été apportés.",
+  "in.rateLimited":
+    "{service} a arrêté son dernier passage plus tôt : des éléments ont pu être sautés.",
+  "reread.open": "Apporter à nouveau depuis…",
+  "reread.title": "Apporter à nouveau les {kinds}",
+  "reread.body":
+    "À partir du jour choisi, elle relit les {kinds}. Ce qui est déjà dans le serveur est rapproché, jamais dupliqué ; vos règles s’appliquent toujours.",
+  "reread.date": "Depuis",
+  "reread.submit": "Apporter à nouveau",
+  "reread.done": "Elle apporte à nouveau les {kinds} depuis le {date}.",
+  "in.asks": "Demande d’abord",
+  "in.asks.yes": "Vous demande d’abord",
+  "in.asks.no": "Arrive sans demander",
+  "in.edit": "Modifier ce qu’elle ignore",
+  "in.try": "Essayer ces règles",
+  "in.tryFailed": "Impossible d’essayer les règles : {error}",
+  "in.noRules": "Les règles ne peuvent pas encore filtrer ce type.",
+  "in.noRulesWhy":
+    "Son outil l’apporte sans correspondance que les règles savent lire. Tout ce type arrive.",
+  "in.invite":
+    "{tool} suggère d’ignorer : {rules}. Rien n’est ignoré tant que vous ne choisissez pas.",
+  "in.rulesFailed": "Impossible de lire les règles de ce type : {error}",
+  "in.rulesReadFailed": "Impossible de lire ce que cette source ignore.",
+  "trial.line":
+    "Essayé sur les {read} derniers : {comeIn} arrivent · {skipped} ignorés",
+  "trial.byMapping": "les règles de son outil",
+  "feed.title": "Ce qui est arrivé",
+  "feed.hint": "Les plus récents d’abord, sur {days} jours",
+  "feed.outcome": "Résultat",
+  "feed.failed": "Impossible de lire ce qui est arrivé.",
+  "feed.nextFailed": "Impossible de lire les éléments plus anciens.",
+  "feed.empty": "Rien n’est arrivé ces {days} derniers jours.",
+  "feed.emptyWaiting":
+    "Rien pour l’instant. Ce qu’elle a trouvé attend votre revue ; une fois approuvé, chaque élément s’affiche ici avec ce qu’il est devenu.",
+  "feed.emptyFiltered": "Rien avec ce résultat ces {days} derniers jours.",
+  "feed.lastRunSkipped":
+    "{n, plural, one {Son dernier passage a ignoré # élément : {parts}} other {Son dernier passage a ignoré # éléments : {parts}}}",
+  "feed.skipPart.unreadable":
+    "{n, plural, one {# illisible} other {# illisibles}}",
+  "feed.skipPart.rule": "{n} par {rule}",
+  "feed.unchanged": "{n} relus, rien n’a changé",
+  "feed.repeats": "Se répète · prochaine le {date}",
+  "feed.repeatsNoNext": "Se répète",
+  "feed.landedIn": "{noun} dans {space}",
+  "feed.waitingItems":
+    "{n, plural, one {# élément attend} other {# éléments attendent}} votre revue",
+  "feed.byRule": "par {rule}",
+  "feed.unreadable": "illisible",
+  "feed.anItem": "Un élément",
+  "feed.itemId": "Son identifiant dans {service} : {id}",
+  "feed.from": "de {sender}",
+  "feed.extracted": "tiré d’un élément non gardé",
+  "feed.gone": "n’est plus dans le serveur",
+  "trail.title": "Son parcours",
+  "trail.close": "Fermer son parcours",
+  "trail.cameIn": "Arrivé",
+  "trail.via.sync": "par une synchronisation",
+  "trail.via.first_import": "avec le premier import que vous avez approuvé",
+  "trail.via.review": "avec un passage qui attend votre revue",
+  "trail.via.intake": "et une règle l’a ignoré",
+  "trail.openIn": "Ouvrir dans {service}",
+  "trail.review": "Le revoir",
+  "trail.extracted": "Aussi tiré de lui",
+  "trail.links":
+    "{n, plural, one {# lien tracé} other {# liens tracés}} entre eux",
+  "trail.truncated":
+    "Plus d’éléments ont été créés qu’un parcours n’en montre.",
+  "trail.failed": "Impossible de lire son parcours.",
+  "trail.nothingMore": "Rien d’autre n’en a été tiré.",
+  "rail.reach": "Peut atteindre",
+  "rail.rules": "Règles",
+  "rail.rulesCount": "{n, plural, one {# règle} other {# règles}}",
+  "rail.rulesNone": "Aucune règle",
+  "rail.connected": "Connectée",
+  "rules.title": "{kind} : ce qu’elle ignore",
+  "rules.suggested": "suggérée par son outil",
+  "rules.yours": "votre règle",
+  "rules.edit": "Modifier",
+  "rules.add": "Ajouter une règle",
+  "rules.cancel": "Annuler",
+  "rules.save": "Enregistrer les règles",
+  "rules.saved": "Règles enregistrées. Le prochain passage les applique.",
+  "rules.saveFailed": "Impossible d’enregistrer les règles : {error}",
+  "rules.empty":
+    "Son outil ne suggère aucune règle pour ce type, et vous n’en avez pas encore.",
+  "rules.form.title.new": "Nouvelle règle",
+  "rules.form.title.edit": "Modifier la règle",
+  "rules.form.like": "Fonctionne comme",
+  "rules.form.name": "Nom",
+  "rules.form.matches":
+    "Correspond à, un par ligne (* remplace n’importe quoi)",
+  "rules.form.equals": "Est exactement",
+  "rules.form.contains": "Contient",
+  "rules.form.present": "S’applique dès qu’il porte une valeur qu’elle teste",
+  "rules.form.done": "Garder cette règle",
+  "rules.form.remove": "Retirer",
+  "rules.form.needsName": "Donnez-lui un nom.",
+  "rules.form.needsValue": "Remplissez chaque valeur.",
+  "rules.noTemplate":
+    "Aucune de ces règles ne teste une valeur modifiable : une nouvelle règle ne peut partir d’aucune.",
+  "disconnect.item": "Déconnecter",
+  "disconnect.title": "Déconnecter {name}",
+  "disconnect.consequence":
+    "Synap cesse de lire ce compte. Ce qu’il a déjà apporté reste dans le serveur.",
+  "disconnect.confirm": "Déconnecter",
+  "disconnect.done": "Déconnectée.",
+  "disconnect.failed": "Impossible de la déconnecter",
+  "disconnect.orphanConsequence":
+    "Son outil a été retiré : cette connexion n’apporte plus rien. La retirer déconnecte le compte ; ce qu’elle a déjà apporté reste dans le serveur.",
+  "disconnect.orphanItem": "Retirer la connexion",
+};
+
+export const SOURCE_CATALOGS = { en, fr };

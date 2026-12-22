@@ -63,6 +63,26 @@ export interface UpdateChannelData {
   mergedAt?: Date;
 }
 
+/** What a channel write tells a listener (`onChannelWrite`). */
+export interface ChannelWrite {
+  action: "create" | "update" | "delete";
+  channelId: string;
+}
+type ChannelWriteListener = (write: ChannelWrite) => void | Promise<void>;
+const channelWriteListeners: ChannelWriteListener[] = [];
+
+/**
+ * Hear every channel write the repository makes (create, update, archive,
+ * merge). The repository's own event bus is hookless on purpose (its
+ * `channels.*.completed` rows must not reach peer sync or the SSE stream), so
+ * a post-write effect that needs the write, such as search indexing
+ * (finding f038f9b1), registers here once at startup. A listener that throws
+ * is logged and never fails the write.
+ */
+export function onChannelWrite(listener: ChannelWriteListener): void {
+  channelWriteListeners.push(listener);
+}
+
 export class ChannelRepository {
   private eventRepo: EventRepository;
 
@@ -436,7 +456,15 @@ export class ChannelRepository {
   /**
    * Get or create the RUN channel for a process instance (capture, import, …).
    * Keyed on contextObjectType=flowType + contextObjectId=flowId.
-   * Requires an active orchestrator agent so free-text can flip to an agent turn.
+   *
+   * Assigned to the pod's orchestrator (Synap AI's registry row, `agents`
+   * slug `orchestrator`) when it exists, so free text can flip to an agent
+   * turn. That row is written only by the intelligence service's roster sync
+   * (`POST /api/hub/agents/sync`), so a fresh pod whose AI has not synced yet
+   * has none: the channel then opens with no agent and narrates the process
+   * (finding 86b0b2c3: every text capture on a fresh pod failed here, "no
+   * active orchestrator agent", though nothing it does needs an agent). A
+   * channel opened before the sync stays agent-less; the next one is assigned.
    */
   async ensureRunChannel(
     flowType: string,
@@ -457,12 +485,6 @@ export class ChannelRepository {
       .where(and(eq(agents.slug, "orchestrator"), eq(agents.active, true)))
       .limit(1);
 
-    if (!orchestrator?.id) {
-      throw new Error(
-        "ensureRunChannel: no active orchestrator agent — cannot open a process channel"
-      );
-    }
-
     try {
       return await this.create({
         userId: ownerId,
@@ -472,7 +494,7 @@ export class ChannelRepository {
         scope: opts?.workspaceId ? ChannelScope.WORKSPACE : ChannelScope.POD,
         contextObjectType: flowType,
         contextObjectId: flowId,
-        assignedAgentId: orchestrator.id,
+        ...(orchestrator?.id ? { assignedAgentId: orchestrator.id } : {}),
         metadata: {
           purpose: "run",
           flowType,
@@ -660,5 +682,12 @@ export class ChannelRepository {
       timestamp: new Date(),
       metadata: {},
     });
+    for (const listener of channelWriteListeners) {
+      try {
+        await listener({ action, channelId });
+      } catch (err) {
+        console.error("Channel write listener error:", err);
+      }
+    }
   }
 }

@@ -117,7 +117,11 @@ describe("pod-admin exit door", () => {
   it("has no permanently-disabled control standing in for a missing procedure", () => {
     // Five surfaces rendered `isDisabled` buttons whose tooltip named a tRPC
     // procedure nobody had written. Those are handoffs now.
-    const hits = FILES.filter((f) => /Pending:\s*[a-zA-Z]+\./.test(f.body));
+    // `(?<![A-Za-z])`: a tooltip reads "Pending: apps.x"; a field such as
+    // `isPending: mutation.isPending` is not one (use-agent-grants.ts tripped it).
+    const hits = FILES.filter((f) =>
+      /(?<![A-Za-z])Pending:\s*[a-zA-Z]+\./.test(f.body)
+    );
     expect(hits.map((h) => h.path)).toEqual([]);
   });
 

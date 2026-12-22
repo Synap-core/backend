@@ -395,7 +395,8 @@ describe("the update plan", () => {
       }
     }
     expect(planned.size).toBeGreaterThan(0); // non-vacuity
-    // tried and wake are a person's (AGENT_TEMPLATE_PERSON_ONLY_FIELDS).
+    // tried is a person's; so is wake here: this fixture is not an official
+    // template, and the same-program split only frees an official one.
     expect([...held].sort()).toEqual([`${AGT}:tried`, `${AGT}:wake`]);
     expect([...planned].sort()).toEqual([...reconciled, ...held].sort());
   });

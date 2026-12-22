@@ -588,8 +588,11 @@ rmdir "$U"; run_synap units install; rc=$?
 
 # ═══ 6b. heal: the update timer follows the auto-update policy ════════════════
 # Founder, 11 Dec 2026 (A+C): the pod's own setting turns synap-update.timer
-# on or off, ONLY when its owner chose it (explicit); a pod nobody configured
-# keeps the timer as installed. The operator's update-policy.json `auto` wins,
+# on or off when its owner chose it (explicit). Founder, 21 Dec 2026: a pod
+# nobody configured follows the pod's default, auto ON — heal turns its
+# installed-disabled timer on (never off from the default), so an untouched
+# provisioned pod updates itself and nobody has to go on the server. The
+# operator's update-policy.json `auto` wins,
 # but from the operator's file heal only turns the timer OFF (auto:false):
 # its auto:true never turns it on (U1 fix wave default).
 # state/auto-update.json is pinned to deploy/__tests__/fixtures/
@@ -636,26 +639,42 @@ heal_tick
 [ "$(timer_calls)" = 1 ] && grep -qx "disable --now synap-update.timer" "$FAKE/systemctl_log" && [ "$(timer_state)" = disabled ] && [ "$(units_ev auto-update-off)" = 1 ] \
   && ok "timer: the owner chose auto off, timer enabled ⇒ one disable --now (event auto-update-off)" || { bad "timer-off: calls=$(timer_calls) state=$(timer_state)"; show; }
 
-for st in disabled enabled; do
-  heal_units "timer-nofile-$st"; echo "$st" > "$FAKE/unit-synap-update.timer"
-  heal_tick
-  [ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = "$st" ] && [ "$(units_ev auto-update-on)$(units_ev auto-update-off)" = 00 ] \
-    && jq -e '.source.auto == "default" and .pod.read == "absent" and .pod.auto == null' "$DEPLOY/state/auto-update.json" >/dev/null \
-    && ok "timer: no pod setting file, timer $st ⇒ untouched (status: source default, pod absent)" || { bad "timer-nofile-$st: calls=$(timer_calls) state=$(timer_state) $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
-  [ "$st" = disabled ] && status_fixture_check timer-nofile-disabled
-done
+# THE self-update root cause (menteo-fresh, 21 Dec 2026): units installed by
+# provisioning, no pod file yet (or explicit:false), timer disabled. The
+# resolver says auto on (default) and so does the pod; heal left the timer off.
+heal_units timer-nofile-disabled; echo disabled > "$FAKE/unit-synap-update.timer"
+heal_tick
+[ "$(timer_calls)" = 1 ] && grep -qx "enable --now synap-update.timer" "$FAKE/systemctl_log" && [ "$(timer_state)" = enabled ] \
+  && grep '"kind":"pod.units"' "$DEPLOY/state/events.jsonl" | grep '"status":"auto-update-on"' | jq -e '.by == "default"' >/dev/null \
+  && jq -e '.source.auto == "default" and .pod.read == "absent" and .pod.auto == null and .timer == "enabled"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "timer: units installed, no pod setting file (default auto on), timer disabled ⇒ heal turns it on (one enable --now, event by default)" \
+  || { bad "timer-nofile-disabled: calls=$(timer_calls) state=$(timer_state) $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
+grep -q "decided by the pod's default (on; its owner has not chosen)" "$S/out" \
+  && ok "timer: heal says the pod's default decided" || bad "timer-nofile-disabled says: $(grep 'synap heal' "$S/out")"
+status_fixture_check timer-nofile-disabled
+heal_tick
+[ "$(timer_calls)" = 1 ] && [ "$(units_ev auto-update-on)" = 1 ] && ok "timer: default on, a second tick makes no call and records nothing" || bad "timer-nofile tick 2: calls=$(timer_calls) events=$(units_ev auto-update-on)"
+heal_units timer-nofile-enabled; echo enabled > "$FAKE/unit-synap-update.timer"
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = enabled ] && [ "$(units_ev auto-update-on)$(units_ev auto-update-off)" = 00 ] \
+  && ok "timer: no pod setting file, timer enabled ⇒ untouched" || { bad "timer-nofile-enabled: calls=$(timer_calls) state=$(timer_state)"; show; }
+# A masked timer under the default is the operator's hard off: never touched.
+heal_units timer-nofile-masked; echo masked > "$FAKE/unit-synap-update.timer"
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = masked ] && ok "timer: default on, timer masked ⇒ untouched" || { bad "timer-nofile-masked: calls=$(timer_calls) state=$(timer_state)"; show; }
 # heal (and units install) make the backend's folder: no test wrote it here
 [ -d "$DEPLOY/state/update-setting" ] && [ -z "$(ls -A "$DEPLOY/state/update-setting")" ] \
   && ok "layout: heal keeps state/update-setting, the backend's folder (empty until the backend writes)" || bad "layout: no state/update-setting"
 
-# The founder's rule: a pod whose owner never chose (explicit:false) changes
-# nothing, whichever way its default auto points.
-for c in "disabled true" "enabled false" "enabled true" "disabled false"; do
+# A pod whose owner never chose (explicit:false): its file's auto counts for
+# nothing, the default (on) decides — a disabled timer is turned on, an
+# enabled one is never turned off.
+for c in "disabled true enabled 1" "disabled false enabled 1" "enabled false enabled 0" "enabled true enabled 0"; do
   set -- $c
   heal_units "timer-unset-$1-$2"; echo "$1" > "$FAKE/unit-synap-update.timer"; podset "$(podjson "$2" false)"
   heal_tick
-  [ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = "$1" ] \
-    && ok "timer: pod setting never chosen (explicit:false, auto $2), timer $1 ⇒ untouched" || { bad "timer-unset $1 $2: calls=$(timer_calls) state=$(timer_state)"; show; }
+  [ "$(timer_calls)" = "$4" ] && [ "$(timer_state)" = "$3" ] \
+    && ok "timer: pod setting never chosen (explicit:false, auto $2), timer $1 ⇒ $3 ($4 call)" || { bad "timer-unset $1 $2: calls=$(timer_calls) state=$(timer_state)"; show; }
 done
 set --
 heal_units timer-invalid; echo enabled > "$FAKE/unit-synap-update.timer"; podset '{"version":1,"auto":false,"channel":"beta; x","explicit":true}'
@@ -664,6 +683,12 @@ heal_tick
   && ! grep -qF 'beta' "$DEPLOY/state/auto-update.json" \
   && ok "timer: an invalid pod file ⇒ untouched; the status says invalid and carries none of its values" || { bad "timer-invalid: calls=$(timer_calls) $(cat "$DEPLOY/state/auto-update.json" 2>/dev/null)"; show; }
 status_fixture_check timer-invalid
+# …and never turned ON from the default by an invalid file either (the
+# unattended run refuses it: an enabled timer would only record aborts).
+heal_units timer-invalid-off; echo disabled > "$FAKE/unit-synap-update.timer"; podset '{"version":1,"auto":true,"channel":"beta; x","explicit":true}'
+heal_tick
+[ "$(timer_calls)" = 0 ] && [ "$(timer_state)" = disabled ] && jq -e '.pod.read == "invalid" and .source.auto == "default"' "$DEPLOY/state/auto-update.json" >/dev/null \
+  && ok "timer: an invalid pod file, timer disabled ⇒ untouched (the default does not turn it on)" || { bad "timer-invalid-off: calls=$(timer_calls) state=$(timer_state)"; show; }
 
 heal_units timer-operator; echo '{"auto": false}' > "$DEPLOY/state/update-policy.json"; podset "$(podjson true true)"
 heal_tick

@@ -21,6 +21,8 @@ export const en = {
   "status.loadFailed": "Couldn’t read the current theme",
   "status.loadFailedHint": "Nothing changed. Reload to try again.",
   "admin.only": "Your admin chooses the look of this console.",
+  "update.notice": "A newer version of {name} is available for this site.",
+  "update.action": "Update to the latest {name}",
   "examples.title": "Start from an example",
   "examples.use": "Use {name}",
   "starter.download": "Download the starter file",
@@ -60,6 +62,9 @@ export const fr: Catalog<typeof en> = {
   "status.loadFailed": "Impossible de lire le thème actuel",
   "status.loadFailedHint": "Rien n’a changé. Rechargez pour réessayer.",
   "admin.only": "Votre administrateur choisit l’apparence de cette console.",
+  "update.notice":
+    "Une version plus récente de {name} est disponible pour ce site.",
+  "update.action": "Passer à la dernière version de {name}",
   "examples.title": "Partir d’un exemple",
   "examples.use": "Utiliser {name}",
   "starter.download": "Télécharger le fichier de départ",

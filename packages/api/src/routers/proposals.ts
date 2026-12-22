@@ -28,6 +28,7 @@ import {
 } from "../services/governance/verb-allow.js";
 import { reviewLaterProposalWhere } from "../services/proposals/proposal-fate.js";
 import { z } from "zod";
+import { resolveSheetTarget } from "../services/proposal-sheet-target.js";
 import { randomUUID } from "crypto";
 import { router, protectedProcedure, workspaceProcedure } from "../trpc.js";
 import type { Context } from "../context.js";
@@ -59,6 +60,7 @@ import {
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { proposalItemRefs } from "@synap-core/types/whiteboard";
 import type { PlanStepOutcome } from "@synap-core/types/proposals";
+import { readClusterTargets } from "../services/proposals/cluster-targets.js";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
   StoredProposalData,
@@ -84,6 +86,7 @@ import {
   resolveProposalAttention,
 } from "@synap-core/types/proposals/attention";
 import { mergeProposalRevision } from "../services/proposals/proposals-service.js";
+import { withProposalApplyLock } from "../services/proposals/item-pack.js";
 import {
   describeProposalRepair,
   entityProposalInner,
@@ -153,6 +156,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import { documentsRouter } from "./documents.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { dispatchProposalMoves } from "../services/proposals/dispatch-proposal-moves.js";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import {
   collapseProposalsToClusters,
@@ -624,6 +628,7 @@ export async function withdrawOwnProposal(
   // the door's default (the reviewer, else the request's acting agent)
   // then stamped `ended.by: person` for an agent's withdrawal.
   const actor = workUnitActorOf(userId, actingAgentUserId);
+  const movedSince = new Date(Date.now() - 60_000);
   const withdrawn = await transitionProposal(db, {
     to: ProposalStatus.WITHDRAWN,
     // The status it was read and authorized in: a proposal decided, or
@@ -657,6 +662,9 @@ export async function withdrawOwnProposal(
         "This proposal was decided while you were withdrawing it, so it was left as it is.",
     });
   }
+  // Committed (the move ran on the pod's db, outside any transaction): its
+  // owed transition is delivered now, not at the sweeper's next pass.
+  await dispatchProposalMoves([proposalId], movedSince);
 
   // WITHDRAWN is terminal — so no reject can ever follow to clean up
   // after it. A staged source blob left here is orphaned
@@ -1088,9 +1096,12 @@ export const proposalsRouter = router({
          * stored operations and its review graph's links, marked
          * (`listDetail: "lean"`, `listOmitted`): its review reads it whole
          * through `get` (`services/proposals/list-lean.ts`). `full`: every
-         * row whole.
+         * row whole. `summary`: the lean row, and also without any text past
+         * `LIST_SUMMARY_TEXT_MAX` (a document body, a surface's page, a
+         * skill's text), each named in `listOmitted.texts`: for a reader
+         * that draws only a row's heading (pod admin's Requests page).
          */
-        detail: z.enum(["lean", "full"]).optional(),
+        detail: z.enum(["lean", "full", "summary"]).optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1338,7 +1349,10 @@ export const proposalsRouter = router({
         : null;
       const itemsWithPermission = items.map((full) => {
         // A list row leaves out what grows without bound (lean by default).
-        const it = leanListRow(full, { whole: input.detail === "full" });
+        const it = leanListRow(full, {
+          whole: input.detail === "full",
+          texts: input.detail === "summary",
+        });
         const verdict = reviewVerdicts.get(it.id);
         const viewerCanReview = verdict?.viewerCanReview ?? false;
         const viewerCanReviewReason =
@@ -1644,6 +1658,9 @@ export const proposalsRouter = router({
         );
       };
 
+      // The target's name and kind, for the title (an update or a run stores
+      // none in its payload). A failed read fails the read, never a bare title.
+      const clusterTargets = await readClusterTargets(readableRows, userId);
       const clusterRows: ClusterInputRow[] = readableRows.map((r) => {
         const needsYouClass = needsYouClasses?.get(r.id) ?? null;
         return {
@@ -1658,6 +1675,7 @@ export const proposalsRouter = router({
           // What the title reader reads beyond the payload (a capture's
           // records): the row's title, never its fingerprint.
           review: proposalTitleReview(r),
+          resolvedTarget: clusterTargets.get(r.id) ?? null,
           agentUserId: r.agentUserId ?? null,
           sessionId: r.sessionId ?? null,
           automationId: r.stepRunId
@@ -1972,6 +1990,18 @@ export const proposalsRouter = router({
       await assertProposalVisibleTo(input.proposalId, userId, { db });
       return readLatestApprovalRun(input.proposalId);
     }),
+
+  /**
+   * The confirm sheet's one question (`/proposal/<id>?sheet=1&client_id=`):
+   * may the result go back to the app that opened it, and where? Only a
+   * trusted app's registered redirect URIs come back; anyone else gets
+   * `{ trusted: false }` and nothing about the app's registration. A read for
+   * the signed-in person; it never decides anything (`approve`/`reject` are
+   * the only doors, and they run on the person's own session).
+   */
+  sheetTarget: protectedProcedure
+    .input(z.object({ clientId: z.string().min(1).max(2048) }))
+    .query(async ({ input }) => resolveSheetTarget(input.clientId)),
 
   /**
    * What work can start from what this request LANDED (plan 1fb5ec9a §3.3,
@@ -3242,19 +3272,24 @@ export const proposalsRouter = router({
       // both land (a read-modify-write here lost one of them). Pending-only in
       // the WHERE too, so a decision that lands between the check and the write
       // is refused rather than overwritten.
-      const written = await db
-        .update(proposals)
-        .set({
-          data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), '{dispositions}', coalesce(${proposals.data} -> 'dispositions', '{}'::jsonb) || jsonb_build_object(${input.itemRef}::text, ${JSON.stringify(disp)}::jsonb), true)`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(proposals.id, input.proposalId),
-            eq(proposals.status, ProposalStatus.PENDING)
+      // Under the proposal's apply lock, the one an item-pack / board approval
+      // holds from its read of the dispositions to its flip: this write waits
+      // for an approval in flight, then finds the proposal decided.
+      const written = await withProposalApplyLock(input.proposalId, (tx) =>
+        tx
+          .update(proposals)
+          .set({
+            data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), '{dispositions}', coalesce(${proposals.data} -> 'dispositions', '{}'::jsonb) || jsonb_build_object(${input.itemRef}::text, ${JSON.stringify(disp)}::jsonb), true)`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(proposals.id, input.proposalId),
+              eq(proposals.status, ProposalStatus.PENDING)
+            )
           )
-        )
-        .returning({ id: proposals.id });
+          .returning({ id: proposals.id })
+      );
       if (written.length === 0) throw itemDoorRaceConflict();
 
       // Flywheel — the reasoned per-item rejection, emitted immediately (not at
@@ -3323,19 +3358,21 @@ export const proposalsRouter = router({
       assertItemDoorWritable(proposal, input.itemRef);
 
       // ONE statement, pending-only — the same reasons as `rejectItem`.
-      const written = await db
-        .update(proposals)
-        .set({
-          data: drizzleSql`coalesce(${proposals.data}, '{}'::jsonb) #- ARRAY['dispositions', ${input.itemRef}::text]`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(proposals.id, input.proposalId),
-            eq(proposals.status, ProposalStatus.PENDING)
+      const written = await withProposalApplyLock(input.proposalId, (tx) =>
+        tx
+          .update(proposals)
+          .set({
+            data: drizzleSql`coalesce(${proposals.data}, '{}'::jsonb) #- ARRAY['dispositions', ${input.itemRef}::text]`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(proposals.id, input.proposalId),
+              eq(proposals.status, ProposalStatus.PENDING)
+            )
           )
-        )
-        .returning({ id: proposals.id });
+          .returning({ id: proposals.id })
+      );
       if (written.length === 0) throw itemDoorRaceConflict();
       return { success: true };
     }),

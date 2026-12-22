@@ -357,8 +357,9 @@ export async function startOrchestrator(p: {
       agentId: input.agentId,
       agentName,
       // The orchestrator session it is handed runs no playbook
-      // (`applyOrchestration`, `templateId: null`): code work.
-      session: { playbookId: null, playbookWork: null },
+      // (`applyOrchestration`, `templateId: null`) and names no code
+      // deliverable: general work, never code.
+      session: { playbookId: null, playbookWork: null, declaresCode: false },
     });
     if (refused) throw new TRPCError({ code: "BAD_REQUEST", message: refused });
   }

@@ -103,6 +103,23 @@ function patchOf(u: BoardShapeUpdate): Rec | null {
 }
 
 /**
+ * The shape ids a change set names MORE THAN ONCE (each listed once, in order
+ * of first repeat). A board change's items are keyed by shape id: two entries
+ * for one shape make "leave this one out" ambiguous (which entry?), and
+ * `boardChangeItemsOf` keeps only the first, so the second would be silently
+ * dropped. The filing door refuses such a change set with these ids.
+ */
+export function duplicateShapeIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const dup = new Set<string>();
+  for (const id of ids) {
+    if (seen.has(id)) dup.add(id);
+    else seen.add(id);
+  }
+  return [...dup];
+}
+
+/**
  * A board change's shapes, read ONE way for every reader: the approval that
  * applies them (the `whiteboard/*` executors), the per-item doors that check
  * a ref (`proposalItemRefs`), the board that draws them (`boardChangeOf`) and

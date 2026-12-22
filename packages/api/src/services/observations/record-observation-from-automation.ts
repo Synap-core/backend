@@ -56,6 +56,12 @@ export async function recordObservationFromAutomation(
     data: obs.data,
     userId: input.ownerId,
     ...(actorAgentUserId ? { agentUserId: actorAgentUserId } : {}),
+    // A human-owned automation proves nothing about what it was told: its
+    // step has neither a key's grant nor an acting agent. An agent-owned one
+    // acts as that agent (`keyed`), UNLESS its trigger came from a source that
+    // holds only a shared secret (a webhook delivery, or an `asserted` fact):
+    // the agent owning the flow does not vouch for what the sender said.
+    trust: actorAgentUserId && !input.unverifiedSource ? "keyed" : "asserted",
     workspaceId: input.workspaceId,
     ...(obs.occurredAt ? { occurredAt: obs.occurredAt } : {}),
     automationContext: input.automationContext,

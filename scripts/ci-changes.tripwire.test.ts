@@ -31,6 +31,7 @@ import {
   suiteDirs,
 } from "./ci/affected.mjs";
 import {
+  MAIN_SHARDS,
   SELECTION_MAX_SHARDS,
   loadShardPlan,
   ownerDir,
@@ -47,6 +48,7 @@ import {
   TESTED_SCOPE_STEP,
   TESTED_STEP,
   decide,
+  siblingTests,
   queueFull,
   isDocsOnly,
   isImageInput,
@@ -420,6 +422,16 @@ describe("ci-changes: every check runs unless a narrow match says otherwise", ()
       expect(isDocsOnly(f), f).toBe(false);
   });
 
+  it("a changed baseline .sql selects the migrations tests that read it by name (backend#2180)", () => {
+    const got = siblingTests(
+      "packages/database/migrations/0000_baseline_schema.sql"
+    );
+    for (const n of ["0469", "0476", "0506", "0528", "0534"])
+      expect(got, n).toContain(
+        `packages/database/src/migrations-${n}.pglite.test.ts`
+      );
+  });
+
   it("a negctl branch runs only its test files and their siblings", () => {
     const d = decide({
       event: "pull_request",
@@ -563,8 +575,9 @@ describe("ci-changes: the PR tier on the real graph", () => {
       "scripts/ci/affected.mjs",
       "scripts/ci/import-graph.mjs",
       "scripts/strip-comments.mjs",
-      // the shard plan the shard jobs read
+      // the shard plans the shard jobs read
       "scripts/ci/shard-plan.json",
+      "scripts/ci/shard-plan-8.json",
       // the shard jobs: database service, env, migrate step, install layout
       ".github/workflows/ci.yml",
       ".github/actions/monorepo-setup/action.yml",
@@ -607,6 +620,7 @@ describe("ci-changes: the PR tier on the real graph", () => {
       ".github/actions/monorepo-setup/action.yml",
       // what the shard jobs read to place packages
       "scripts/ci/shard-plan.json",
+      "scripts/ci/shard-plan-8.json",
     ]) {
       expect(
         COMMITTED_PLAN.some((re: RegExp) => re.test(f)),
@@ -880,7 +894,8 @@ describe("ci-changes: the PR tier on the real graph", () => {
     }
     expect(shardMatrix(small)).toEqual([1]);
     // A full PR: every test file in up to 8 cost-sized shards. A push to
-    // main keeps the committed 4-shard plan, whatever it changed.
+    // main runs the full mode on its own committed plan (MAIN_SHARDS: 8),
+    // whatever it changed; never a cost-sized selection.
     const full = pr([MIGRATION]);
     expect(full.selection?.tests.length).toBe(
       full.selection!.runs.flatMap((r: { files: string[] }) => r.files).length
@@ -896,7 +911,52 @@ describe("ci-changes: the PR tier on the real graph", () => {
       tier,
     });
     expect([pushed.scope, pushed.selection]).toEqual(["full", null]);
-    expect(shardMatrix(pushed)).toEqual([1, 2, 3, 4]);
+    expect(MAIN_SHARDS).toBe(8);
+    expect(shardMatrix(pushed)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    // Only a push: the fail-safe and a COMMITTED_PLAN change keep 4.
+    expect(shardMatrix({ ...pushed, mainPlan: false })).toEqual([1, 2, 3, 4]);
+  });
+
+  // THE QUEUE VERDICT (founder, 2026-12-18; scripts/ci/queue-verdict.mjs):
+  // a push to main whose sha has an all-green queue run skips only the Full
+  // suite's shards; every other check runs, and no answer runs it in full.
+  it("a push takes the Full suite from the queue only with a queue run id", () => {
+    const push = (queueVerdict: object | null, event = "push") =>
+      decide({
+        event,
+        files: ["package.json"],
+        siblingTests: none,
+        tier,
+        queueVerdict,
+      });
+    const taken = push({ runId: 900, url: "u" });
+    expect([taken.suites, taken.scope, taken.queueVerdict]).toEqual([
+      false,
+      "none",
+      900,
+    ]);
+    expect([taken.gate, taken.image, taken.e2e, taken.hold]).toEqual([
+      true,
+      true,
+      true,
+      "",
+    ]);
+    expect(taken.reason).toContain("merge queue's (run 900");
+    expect(summary(taken, ["package.json"])).toContain(
+      "taken from merge-queue run 900"
+    );
+    for (const v of [null, { why: "no green merge-queue run" }]) {
+      const d = push(v);
+      expect([d.suites, d.scope, d.queueVerdict], JSON.stringify(v)).toEqual([
+        true,
+        "full",
+        undefined,
+      ]);
+    }
+    expect(push({ why: "x" }).reason).toContain("Full suite: x");
+    // Never for a queue entry or a pull request, whatever is passed.
+    for (const event of ["merge_group", "pull_request"])
+      expect(push({ runId: 900 }, event).queueVerdict, event).toBeUndefined();
   });
 });
 
@@ -1350,6 +1410,61 @@ describe("ci-changes: the merge queue", () => {
     expect(blind.reason).toContain("the dependency graph could not be read");
   });
 
+  // THE EXCEPTION (decision D3 of the UI loop, 2026-12-21): a queue entry whose
+  // whole diff is under apps/pod-admin/ runs the PR's selected tier.
+  it("a pod-admin-only queue entry runs the selected tier with every tripwire, no API e2e, and says why", () => {
+    const files = ["apps/pod-admin/app/page.tsx"];
+    const d = queued(null, files, false);
+    expect([d.gate, d.suites, d.scope, d.e2e, d.reuse]).toEqual([
+      true,
+      true,
+      "selected",
+      false,
+      undefined,
+    ]);
+    expect(d.selection.tests).toEqual(expect.arrayContaining(graph.tripwires));
+    expect(d.selection.tests.length).toBeLessThan(allSuiteTests.length);
+    expect(d.reason).toContain("queue entry narrowed");
+    expect(d.reason).toContain("the selected tier");
+    expect(d.reason).toContain("API e2e does not run");
+  });
+
+  it("a pod-admin entry that touches any other path runs the full suite", () => {
+    for (const files of [
+      ["apps/pod-admin/app/page.tsx", "packages/types/src/x.ts"],
+      ["apps/pod-admin/app/page.tsx", "apps/other/x.ts"],
+      ["apps/pod-admin/app/page.tsx", ".github/workflows/ci.yml"],
+      ["apps/pod-admin-extras/x.ts"],
+    ]) {
+      const d = queued(null, files, true);
+      expect(
+        [d.scope, d.reason.includes("queue entry narrowed")],
+        `${files}`
+      ).toEqual(["full", false]);
+      expect(d.selection?.full ?? true).toBe(true);
+    }
+  });
+
+  it("a pod-admin entry whose tier is not a selection keeps the full suite", () => {
+    const d = decide({
+      event: "merge_group",
+      headRef: "",
+      draft: false,
+      files: ["apps/pod-admin/app/page.tsx"],
+      siblingTests: none,
+      tier: (_f: string[], o?: { queue?: boolean }) =>
+        o?.queue ? tier(["pnpm-lock.yaml"], o) : tier(["pnpm-lock.yaml"]),
+      queue: { pr: 471, headSha: "bc328a622", suitesPassed: true, reuse: null },
+    });
+    expect(d.scope).toBe("full");
+    expect(d.reason).not.toContain("queue entry narrowed");
+  });
+
+  it("a docs-only queue entry is unchanged by the pod-admin exception", () => {
+    const d = queued(null, ["docs/guides/x.md"], true);
+    expect([d.suites, d.scope]).toEqual([false, "none"]);
+  });
+
   it("same tree as a FULL-tier all-green PR run: nothing re-runs", () => {
     // The PR's run judged every test file on this very tree: re-running them
     // re-asks the question it answered.
@@ -1627,7 +1742,7 @@ describe("ci-changes: the merge queue", () => {
   it("main moved and the PR's own suites did not both pass: the Release gate, the FULL suite and API e2e, on the combined tree", () => {
     const d = queued(
       { runId: 1, testedCommit: "c", testedTree: T, queueTree: U },
-      ["apps/pod-admin/app/x.tsx"]
+      ["packages/api/src/routers/x.ts"]
     );
     expect(d.reuse).not.toBe(true);
     expect([d.gate, d.suites, d.scope, d.e2e]).toEqual([

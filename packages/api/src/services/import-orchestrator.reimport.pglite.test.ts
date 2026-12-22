@@ -26,7 +26,7 @@
  * run session and intake staging (fake document ids).
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -52,6 +52,22 @@ const h = vi.hoisted(() => ({
   ),
   // The AI path's client resolution: a test makes it fail once.
   resolveIS: vi.fn(),
+  // Body documents' storage, in memory (a file's note is always a document).
+  blobs: new Map<string, string>(),
+}));
+vi.mock("@synap/storage", () => ({
+  storage: {
+    buildPath: (u: string, k: string, id: string, ext: string) =>
+      `${u}/${k}/${id}.${ext}`,
+    upload: async (key: string, body: string | Buffer) => {
+      const text = Buffer.isBuffer(body) ? body.toString("utf-8") : body;
+      h.blobs.set(key, text);
+      const checksum = `sha256:${createHash("sha256").update(text).digest("hex")}`;
+      return { url: key, path: key, size: text.length, checksum };
+    },
+    downloadBuffer: async (key: string) =>
+      Buffer.from(h.blobs.get(key) ?? "", "utf-8"),
+  },
 }));
 
 // The vault import's pod reads (projects, held view keys): none here.
@@ -131,7 +147,11 @@ vi.mock("../utils/audit-log.js", () => ({
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // Not about events: the fact an entity door owes in its write's
+  // transaction is stubbed (durable events E-gamma).
+  ...(await import("../__tests__/owed-facts.js")).stubOwedFacts(),
   emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));
@@ -295,6 +315,23 @@ const notes = async () =>
     )
   ).rows;
 const live = async () => (await notes()).filter((n) => !n.deleted_at);
+// A file's note keeps its text in its body document (never `properties.content`).
+const storageKeyOf = async (entityId: string) =>
+  (
+    await q<{ storage_key: string | null }>(
+      `select d.storage_key from entities e join documents d on d.id = e.document_id where e.id = $1`,
+      [entityId]
+    )
+  ).rows[0]?.storage_key ?? undefined;
+const bodyOf = async (entityId: string) => {
+  const key = await storageKeyOf(entityId);
+  return key === undefined ? undefined : h.blobs.get(key);
+};
+const documentCount = async () =>
+  Number(
+    (await q<{ n: string }>(`select count(*)::text as n from documents`))
+      .rows[0]!.n
+  );
 const byTitle = async (title: string) =>
   (await live()).find((n) => n.title === title)!;
 const proposalCount = async () =>
@@ -331,11 +368,12 @@ describe("a folder imported again", () => {
     expect((await live()).map((n) => n.title)).toEqual(["a", "b", "c", "e"]);
     const a = await byTitle("a");
     expect(a.properties).toMatchObject({
-      content: "Alpha v1",
       stage: "draft",
       sourcePath: "notes/a.md",
       importSourceDocumentId: "doc:notes/a.md",
     });
+    expect(a.properties.content).toBeUndefined();
+    expect(await bodyOf(a.id)).toContain("Alpha v1");
     const c = await byTitle("c");
     const keys = async () =>
       (
@@ -365,10 +403,7 @@ describe("a folder imported again", () => {
       [a.id]
     );
     const b = await byTitle("b");
-    await q(
-      `update entities set properties = properties || '{"content":"Beta edited in pod"}'::jsonb where id = $1`,
-      [b.id]
-    );
+    h.blobs.set((await storageKeyOf(b.id))!, "Beta edited in pod");
     const e = await byTitle("e");
     await q(`update entities set deleted_at = now() where id = $1`, [e.id]);
 
@@ -393,9 +428,9 @@ describe("a folder imported again", () => {
     expect(rowA.fields).toEqual(
       expect.arrayContaining([
         {
-          field: "content",
-          before: "Alpha v1",
-          after: "Alpha v2",
+          field: "body",
+          before: expect.stringContaining("Alpha v1"),
+          after: expect.stringContaining("Alpha v2"),
           status: "update",
         },
         {
@@ -424,11 +459,9 @@ describe("a folder imported again", () => {
     // a: the file's body, the person's stage. b: the person's body.
     const a3 = await byTitle("a");
     expect(a3.id).toBe(a.id);
-    expect(a3.properties).toMatchObject({
-      content: "Alpha v2",
-      stage: "review",
-    });
-    expect((await byTitle("b")).properties.content).toBe("Beta edited in pod");
+    expect(a3.properties).toMatchObject({ stage: "review" });
+    expect(await bodyOf(a.id)).toContain("Alpha v2");
+    expect(await bodyOf(b.id)).toBe("Beta edited in pod");
     // c moved: the same entity, its path and folder follow the file.
     const c3 = await byTitle("c");
     expect(c3.id).toBe(c.id);
@@ -455,6 +488,35 @@ describe("a folder imported again", () => {
       deletedInPod: 1,
       missing: 0,
     });
+  }, 120_000);
+
+  it("a short file note gets a body document, and a re-import updates it: still one document", async () => {
+    const BODY_ROOT = "vault-body";
+    const run = (content: string) =>
+      new ImportOrchestrator(ctx()).analyze({
+        source: "markdown",
+        items: [{ path: "solo/s.md", content }],
+        sourceRootId: BODY_ROOT,
+      }) as Promise<Analyzed>;
+    const docsBefore = await documentCount();
+
+    const first = await run("Short v1");
+    await apply(first.proposalId!);
+    const s1 = await byTitle("s");
+    // The note is far under 600 characters, has no structure: it is a document
+    // all the same, and its text is not left as a property.
+    expect(s1.properties.content).toBeUndefined();
+    expect(await bodyOf(s1.id)).toContain("Short v1");
+    expect(await documentCount()).toBe(docsBefore + 1);
+
+    const second = await run("Short v2");
+    expect(second.reimport).toMatchObject({ changed: 1, updated: 1 });
+    await apply(second.proposalId!);
+    const s2 = await byTitle("s");
+    expect(s2.id).toBe(s1.id);
+    expect(await bodyOf(s2.id)).toContain("Short v2");
+    // Updated in place: no second document.
+    expect(await documentCount()).toBe(docsBefore + 1);
   }, 120_000);
 });
 
@@ -493,7 +555,7 @@ describe("a folder imported again on the AI path (the vault default, founder 14 
     await apply(second.proposalId!);
     const x2 = await byTitle("x");
     expect(x2.id).toBe(x.id);
-    expect(x2.properties.content).toBe("Xray v2");
+    expect(await bodyOf(x2.id)).toContain("Xray v2");
 
     // The same files again: nothing to file.
     const third = await large([
@@ -570,10 +632,13 @@ describe("a folder imported again on the AI path (the vault default, founder 14 
       aiStructure: true,
     }) as Promise<Analyzed & { proposalId: string | null }>;
   const bodiesOf = async (title: string) =>
-    (await live())
-      .filter((n) => n.title === title)
-      .map((n) => n.properties.content)
-      .sort();
+    (
+      await Promise.all(
+        (await live())
+          .filter((n) => n.title === title)
+          .map(async (n) => (await bodyOf(n.id))?.trim())
+      )
+    ).sort();
 
   it("two files with the same name in one run make two notes", async () => {
     const run = await readTwins("vault-twins-1", [

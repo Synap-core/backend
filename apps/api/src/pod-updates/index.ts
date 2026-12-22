@@ -14,9 +14,9 @@
  * setting's job, through whichever caller runs it: the CP rolling update, and
  * the host's own nightly timer (founder, 11 Dec 2026, options A+C). The host
  * reads the setting from a FILE this backend writes in its own folder
- * (`state/update-setting/updates.json`, below), and follows it only when the
- * owner chose it (`explicit`); a pod nobody configured keeps its timer as
- * installed. What the host then does comes back in `state/auto-update.json`
+ * (`state/update-setting/updates.json`, below), and follows it when the
+ * owner chose it (`explicit`); a pod nobody configured follows the default,
+ * auto on (heal turns the timer on; founder, 21 Dec 2026). What the host then does comes back in `state/auto-update.json`
  * (`readHostAutoUpdate`). `SYNAP_UPDATE_CHANNEL` in deploy/.env stays the
  * default for an operator typing a bare `synap update`.
  */

@@ -135,6 +135,14 @@ export interface TransitionCause {
    * named here never fires again in the same chain. Automation hops only.
    */
   seenAutomationIds?: string[];
+  /**
+   * The chain began at, or passed through, a source that proved only a
+   * shared secret (an inbound delivery, an `asserted` fact). Set once and
+   * carried on every later hop, so a fact an automation records further down
+   * the chain is `asserted` too, whoever owns that automation: a hop that is
+   * not itself an observation cannot launder it.
+   */
+  unverified?: true;
 }
 
 /** Whether a reaction fired this move (an absent `by` is a reaction's). */
@@ -161,7 +169,19 @@ export interface AutomationChainCause {
   rootRunId?: TransitionCause["chainId"];
   /** The self-cycle list (`TransitionCause.seenAutomationIds`). */
   chainAutomationIds?: string[];
+  /** The chain passed through an unverified source (`TransitionCause.unverified`). */
+  unverified?: true;
 }
+
+/**
+ * An automation's hop with every field a run reads set, the unverified mark
+ * excepted: it is present only on a chain that passed through an unverified
+ * source. What `Required<AutomationChainCause>` was before the mark existed.
+ */
+export type AutomationChainHop = Required<
+  Omit<AutomationChainCause, "unverified">
+> &
+  Pick<AutomationChainCause, "unverified">;
 
 /**
  * Read an automation's hop as THE cause record. A hop with no root run is
@@ -177,6 +197,7 @@ export function causeOfAutomationChain(
     chainId: hop.rootRunId ?? hop.automationRunId,
     depth: hop.chainDepth,
     seenAutomationIds: hop.chainAutomationIds ?? [],
+    ...(hop.unverified ? { unverified: true as const } : {}),
   };
 }
 
@@ -188,7 +209,7 @@ export function causeOfAutomationChain(
  */
 export function automationChainOfCause(
   cause: TransitionCause
-): Required<AutomationChainCause> | null {
+): AutomationChainHop | null {
   if (cause.by !== "automation" || !cause.automationId) return null;
   return {
     automationRunId: cause.transitionId,
@@ -196,6 +217,7 @@ export function automationChainOfCause(
     chainDepth: cause.depth,
     rootRunId: cause.chainId,
     chainAutomationIds: cause.seenAutomationIds ?? [],
+    ...(cause.unverified ? { unverified: true as const } : {}),
   };
 }
 
@@ -415,6 +437,7 @@ export {
   UNSPECIFIED_HOLD,
   decideMoveHold,
   holdProblem,
+  holdResumesAt,
   holdDevMovesRef,
   holdDevRefLabel,
   untilFactLabel,

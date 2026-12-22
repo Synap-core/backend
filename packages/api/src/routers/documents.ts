@@ -4,8 +4,8 @@
  *
  * Architecture: Synchronous CRUD
  * - All operations are direct DB + storage calls
- * - Audit logging via events table (fire-and-forget)
- * - Side-effects (search indexing, webhooks) via pg-boss queue
+ * - A write's fact is owed in its own transaction (`oweEvent`) and delivered
+ *   after the commit (`dispatchOwed`): search indexing, webhooks, automations
  */
 
 import { z } from "zod";
@@ -19,7 +19,7 @@ import {
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { escapeLikePattern } from "../utils/like-pattern.js";
-import { projectLensSpaceIds } from "../utils/project-lens-spaces.js";
+import { isUuid } from "@synap-core/types/property-render";
 import { storage } from "@synap/storage";
 import {
   db,
@@ -44,14 +44,8 @@ import {
   isHtmlPageBody,
   resolveWorkspacePlacement,
   filedDocumentWhere,
-  exists,
   inArray,
-  not,
   drizzleSql,
-  links,
-  workspaces,
-  uuidFromTextSql,
-  type SQL,
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
@@ -91,7 +85,7 @@ import {
   DOCUMENT_AT_MAX_LENGTH,
   servedRevision,
 } from "../services/document-patch/document-at.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
 import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
@@ -225,160 +219,50 @@ const CreateDocumentSchema = z.object({
 // ROUTER
 // ============================================================================
 
-// ── Pod admin › Display › Pages (`adminListPages`) ─────────────────────────
+// ── `documents.list`: the caller's own documents ────────────────────────────
 //
-// Every page of the pod, for a pod admin: the HTML artifacts
-// (`documents.type = 'html'`) and every document attached to an object as a
-// surface (a `links` edge `<anchor> --attaches--> document`,
-// `services/surfaces/attach.ts`). `documents.list` is the caller's own floor
-// and `listGlobal` is the markdown file browser (no type filter, no surface
-// use, no paging). A raw pod-wide read of scoped tables, so it lives HERE,
-// beside its twin `listGlobal`, in a router the access ledger already lists
-// (eslint.config.mjs "By-construction access enforcement"): `scopedDb` has no
-// pod-admin mode, and a read outside routers/** would hide from the guard.
-// `podAdminProcedure`, read-only, lean rows (no content, no storage keys),
-// paged (offset, at most 100 rows). The page and its total run together, then
-// ONE grouped read counts the objects each page of rows is attached to
-// (bounded by the page, never one query per row).
+// The one list of documents a person can read (their floor,
+// `accessScopeWhere`; filed documents only, `filedDocumentWhere`). Pod admin
+// › Data › Documents reads it with its filters; Home's page picker and the
+// chat's mentions read it with none, and get the same answer as before the
+// filters existed (`total` stays the page's row count, `pagination.total`
+// is added only for `withTotal`).
 //
-// "Attached" is a correlated EXISTS cast on the VALUE side
-// (`documents.id = uuidFromTextSql(to_id)`), so `documents.id` keeps its
-// primary key index. Never `NOT IN (<subquery>)`: `links.to_id` is plain text
-// and a non-canonical one casts to NULL, and one NULL in a NOT IN list makes
-// the predicate NULL for every row (an empty "not attached" answer).
+// An infinite list (`useInfiniteQuery`) pages by KEYSET: its `cursor` is the
+// last row it drew, `<updatedAt as ISO, milliseconds>|<id>`, and the next
+// page is the rows after it in the list's order (`updatedAt` to the
+// millisecond, then `id`, both descending). A document edited between two
+// pages moves to the top: it is never listed twice and never pushes an
+// unchanged row out (an offset would repeat one). It shows on the next
+// first page. The count runs on a FIRST page only (no `cursor`), so it is
+// read once per change of filters, never per page.
+const DOCUMENTS_CURSOR =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\|([0-9a-f-]{36})$/i;
 
-export const DOCUMENTS_ADMIN_PAGES_MAX_LIMIT = 100;
-
-/** A page's type: an HTML artifact, or any other document (attached). */
-export const ADMIN_PAGE_TYPES = ["html", "document"] as const;
-
-export const documentsAdminListPagesInput = z.object({
-  limit: z
-    .number()
-    .int()
-    .min(1)
-    .max(DOCUMENTS_ADMIN_PAGES_MAX_LIMIT)
-    .default(50),
-  offset: z.number().int().min(0).max(100_000).default(0),
-  /** Words in the document's title. */
-  search: z.string().trim().max(200).optional(),
-  /** `html` = HTML artifacts; `document` = any other (attached) document. */
-  type: z.enum(ADMIN_PAGE_TYPES).optional(),
-  /** `true` = attached to at least one object; `false` = attached to none. */
-  attached: z.boolean().optional(),
-  /** One space; `null` = pod-wide documents (no space). Omitted = all. */
-  workspaceId: z.string().uuid().nullable().optional(),
+export const documentsListInput = paginatedInput.extend({
+  type: DocumentTypeSchema.optional(),
   /**
-   * One project: the pages of its spaces, read as Data and Engine read a
-   * project (`projectLensSpaceIds`). Ignored when `workspaceId` is given.
+   * Any of these types (a list that shows "everything but html": Documents
+   * and Pages are two presets of one list). Narrows the floor like `type`;
+   * given with `type`, a document must satisfy both.
    */
-  projectId: z.string().uuid().optional(),
+  types: z.array(DocumentTypeSchema).min(1).max(6).optional(),
+  /** Words in the document's title (wildcards matched as typed). */
+  search: z.string().trim().max(200).optional(),
+  /** One space the caller can read; omitted = every document they can read. */
+  workspaceId: z.string().uuid().optional(),
+  /** Count every match (`pagination.total`) on a first page: one more read, no rows. */
+  withTotal: z.boolean().optional(),
+  /** An infinite list's next page: the last row drawn, `<updatedAt ISO>|<id>`. */
+  cursor: z
+    .string()
+    .regex(DOCUMENTS_CURSOR)
+    .refine((c) => {
+      const [at, id] = c.split("|");
+      return !Number.isNaN(Date.parse(at ?? "")) && isUuid(id);
+    }, "cursor: not a row of this list")
+    .optional(),
 });
-
-export type DocumentsAdminListPagesInput = z.input<
-  typeof documentsAdminListPagesInput
->;
-
-type DocumentsAdminListPagesOutput = z.output<
-  typeof documentsAdminListPagesInput
->;
-
-/** The document of the outer row is attached to at least one object. */
-const isAttachedDocument = () =>
-  exists(
-    db
-      .select({ one: drizzleSql`1` })
-      .from(links)
-      .where(
-        and(
-          eq(links.linkType, "attaches"),
-          eq(links.toType, "document"),
-          eq(documents.id, uuidFromTextSql(drizzleSql`${links.toId}`))
-        )
-      )
-  );
-
-/** One page of the pod's pages, its total, and each row's attachment count. */
-async function listAdminPages(
-  input: DocumentsAdminListPagesOutput,
-  caller: { userId: string; agentUserId?: string | null }
-) {
-  const isHtml = eq(documents.type, "html");
-  const isAttached = isAttachedDocument();
-  // A page is an HTML artifact OR an attached document; the filters narrow.
-  const where: SQL[] = [isNull(documents.deletedAt), or(isHtml, isAttached)!];
-  if (input.type === "html") where.push(isHtml);
-  else if (input.type === "document") where.push(not(isHtml));
-  if (input.attached === true) where.push(isAttached);
-  else if (input.attached === false) where.push(not(isAttached));
-  const term = input.search?.trim();
-  if (term) where.push(ilike(documents.title, `%${escapeLikePattern(term)}%`));
-  if (input.workspaceId === null) where.push(isNull(documents.workspaceId));
-  else if (input.workspaceId)
-    where.push(eq(documents.workspaceId, input.workspaceId));
-  else if (input.projectId) {
-    const spaces = await projectLensSpaceIds(caller, input.projectId);
-    where.push(
-      spaces.length === 0
-        ? drizzleSql`false`
-        : inArray(documents.workspaceId, spaces)
-    );
-  }
-  const filter = and(...where);
-
-  const [rows, [totalRow]] = await Promise.all([
-    db
-      .select({
-        id: documents.id,
-        title: documents.title,
-        type: documents.type,
-        workspaceId: documents.workspaceId,
-        workspaceName: workspaces.name,
-        updatedAt: documents.updatedAt,
-      })
-      .from(documents)
-      .leftJoin(workspaces, eq(workspaces.id, documents.workspaceId))
-      .where(filter)
-      .orderBy(desc(documents.updatedAt), desc(documents.id))
-      .limit(input.limit)
-      .offset(input.offset),
-    db
-      .select({ count: drizzleSql<number>`count(*)::int` })
-      .from(documents)
-      .where(filter),
-  ]);
-
-  const counts =
-    rows.length === 0
-      ? []
-      : await db
-          .select({
-            id: links.toId,
-            count: drizzleSql<number>`count(*)::int`,
-          })
-          .from(links)
-          .where(
-            and(
-              eq(links.linkType, "attaches"),
-              eq(links.toType, "document"),
-              inArray(
-                links.toId,
-                rows.map((r) => r.id)
-              )
-            )
-          )
-          .groupBy(links.toId);
-  const attachedTo = new Map(counts.map((c) => [c.id, Number(c.count)]));
-
-  return {
-    items: rows.map((row) => ({
-      ...row,
-      /** How many objects carry this document as a surface. */
-      attachedCount: attachedTo.get(row.id) ?? 0,
-    })),
-    total: Number(totalRow?.count ?? 0),
-  };
-}
 
 /**
  * `reads` declares what an html page reads: a document that is not a page is
@@ -730,10 +614,10 @@ export const documentsRouter = router({
 
       // 2. Content goes through the ONE content-write door: compare-and-set on
       //    the content revision, author-switch checkpoint, storage upload.
-      let revision = document.contentRevision;
+      let newContent: string | undefined;
       let tookOver: string[] = [];
       if (input.delta) {
-        let newContent = input.delta[0]?.content || "";
+        newContent = input.delta[0]?.content || "";
         // Editing makes it yours: a person's save takes over the AI sections
         // it changed, in the same write (`take-over-edited-sections.ts`).
         // The text before is read only when the new text holds an AI section.
@@ -748,19 +632,6 @@ export const documentsRouter = router({
           newContent = taken.content;
           tookOver = taken.takenOver;
         }
-        const claimed = await db.transaction((tx) =>
-          claimDocumentRevision(
-            tx,
-            input.documentId,
-            input.baseRevision,
-            { authorKind: "user", authorId: userId },
-            {
-              content: newContent,
-              ...(input.collab ? { source: "collab-writeback" as const } : {}),
-            }
-          )
-        );
-        revision = claimed.revision;
       }
 
       // 3. Metadata (title). A same-author save cuts no checkpoint (the
@@ -774,38 +645,68 @@ export const documentsRouter = router({
       }
       Object.assign(updateFields, scoped);
 
-      await db
-        .update(documents)
-        .set(updateFields)
-        .where(eq(documents.id, input.documentId));
+      // THE FACT (durable events E-gamma): the metadata, the content claim
+      // and the owed `document.update.completed` commit together or not at
+      // all (before, the fact followed fire-and-forget). Owed BEFORE the
+      // claim, whose body upload is the transaction's last step, so a
+      // refused owe never leaves a body uploaded under a rolled-back row.
+      const factTitle = input.title || document.title;
+      const { revision, owed } = await db.transaction(async (tx) => {
+        await tx
+          .update(documents)
+          .set(updateFields)
+          .where(eq(documents.id, input.documentId));
+        const owedUpdate = await oweEvent(tx, {
+          subjectType: "document",
+          action: "update",
+          subjectId: input.documentId,
+          userId,
+          workspaceId: document.workspaceId ?? null,
+          // The session the write belongs to (the verified header).
+          sessionId: ctx.sessionId ?? null,
+          data: { id: input.documentId, title: factTitle },
+          delivery: "full",
+        });
+        if (newContent === undefined) {
+          return { revision: document.contentRevision, owed: owedUpdate };
+        }
+        const claimed = await claimDocumentRevision(
+          tx,
+          input.documentId,
+          input.baseRevision,
+          { authorKind: "user", authorId: userId },
+          {
+            content: newContent,
+            ...(input.collab ? { source: "collab-writeback" as const } : {}),
+          }
+        );
+        return { revision: claimed.revision, owed: owedUpdate };
+      });
 
-      // 4. Audit log (fire-and-forget)
-      auditLog({
+      // 4. The fact's one `events` row: the audit row, under the owed id
+      //    (the delivery adopts it), its payload as before.
+      await auditLog({
         subjectType: "document",
         action: "update",
         phase: "completed",
         subjectId: input.documentId,
         userId,
+        // The fact's space (the owe names it): the one row says the same.
+        workspaceId: document.workspaceId ?? null,
+        sessionId: ctx.sessionId ?? null,
         data: {
           id: input.documentId,
-          title: input.title || document.title,
+          title: factTitle,
           message: input.message,
           ...(tookOver.length > 0 ? { tookOver } : {}),
         },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // 5. Side-effects (search indexing, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "document",
-        action: "update",
-        subjectId: input.documentId,
-        userId,
-        workspaceId: document.workspaceId,
-        data: {
-          id: input.documentId,
-          title: input.title || document.title,
-        },
-      });
+      // 5. Deliver it (search indexing, webhooks, automations). A throw before
+      //    this line leaves it owed: the outbox sweeper delivers it.
+      await dispatchOwed(owed);
 
       // 6. Response — `revision` is the editor's next `baseRevision`.
       return { version: document.currentVersion, revision, success: true };
@@ -843,12 +744,44 @@ export const documentsRouter = router({
         where: eq(documentVersions.documentId, input.documentId),
       });
 
-      // 1. Delete from DB
-      await db.delete(documents).where(eq(documents.id, input.documentId));
-      // Its conversation outlives it, archived (Documents v2).
+      // 1. Delete from DB, the fact owed in the same transaction (durable
+      //    events E-gamma): the row and `document.delete.completed` commit
+      //    together or not at all. Pod-wide, as the older emit was.
+      const owed = await db.transaction(async (tx) => {
+        await tx.delete(documents).where(eq(documents.id, input.documentId));
+        return oweEvent(tx, {
+          subjectType: "document",
+          action: "delete",
+          subjectId: input.documentId,
+          userId,
+          workspaceId: null,
+          // The session the write belongs to (the verified header).
+          sessionId: ctx.sessionId ?? null,
+          data: { id: input.documentId },
+          delivery: "full",
+        });
+      });
+
+      // 2. The fact's one `events` row: the audit row under the owed id (the
+      //    delivery adopts it); then the delivery (search de-index, webhooks).
+      //    A throw before it leaves the fact owed: the sweeper delivers it.
+      await auditLog({
+        subjectType: "document",
+        action: "delete",
+        phase: "completed",
+        subjectId: input.documentId,
+        userId,
+        sessionId: ctx.sessionId ?? null,
+        data: { id: input.documentId },
+        id: owed.id,
+        timestamp: owed.at,
+      });
+      await dispatchOwed(owed);
+
+      // 3. Its conversation outlives it, archived (Documents v2).
       await archiveObjectChannels("document", [input.documentId]);
 
-      // 2. Delete from storage
+      // 4. Delete from storage (after the commit: no slow work in the write).
       if (document.storageKey) {
         await storage.delete(document.storageKey);
       }
@@ -858,25 +791,6 @@ export const documentsRouter = router({
           .filter((key): key is string => !!key)
           .map((key) => storage.delete(key))
       );
-
-      // 3. Audit log (fire-and-forget)
-      auditLog({
-        subjectType: "document",
-        action: "delete",
-        phase: "completed",
-        subjectId: input.documentId,
-        userId,
-        data: { id: input.documentId },
-      });
-
-      // 4. Side-effects (search de-index, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "document",
-        action: "delete",
-        subjectId: input.documentId,
-        userId,
-        data: { id: input.documentId },
-      });
 
       return { success: true };
     }),
@@ -1131,14 +1045,13 @@ export const documentsRouter = router({
     }),
 
   /**
-   * List user's documents
+   * The documents the caller can read (their own floor), newest change
+   * first. Filters narrow it (`documentsListInput`); `withTotal` adds how
+   * many match in all (`pagination.total`). Called with none of them it
+   * answers exactly as before (Home's page picker, the chat's mentions).
    */
   list: protectedProcedure
-    .input(
-      paginatedInput.extend({
-        type: DocumentTypeSchema.optional(),
-      })
-    )
+    .input(documentsListInput)
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
 
@@ -1166,16 +1079,56 @@ export const documentsRouter = router({
       if (input.type) {
         conditions.push(eq(documents.type, input.type));
       }
+      if (input.types) {
+        conditions.push(inArray(documents.type, input.types));
+      }
+      // Pod admin › Data › Documents: words in the title, one space. Both
+      // narrow the floor above, never widen it.
+      if (input.search) {
+        conditions.push(
+          ilike(documents.title, `%${escapeLikePattern(input.search)}%`)
+        );
+      }
+      if (input.workspaceId) {
+        conditions.push(eq(documents.workspaceId, input.workspaceId));
+      }
+      const where = and(...conditions);
+      // The list's order, to the millisecond a row carries to the client
+      // (the cursor), then `id`: one total order, so keyset pages tile it.
+      const changedAt = drizzleSql`date_trunc('milliseconds', ${documents.updatedAt})`;
+      const after = input.cursor?.match(DOCUMENTS_CURSOR);
+      const pageWhere = after
+        ? and(
+            where,
+            drizzleSql`(${changedAt}, ${documents.id}) < (${after[1]}::timestamptz, ${after[2]}::uuid)`
+          )
+        : where;
+      const page = { limit: input.limit, offset: after ? 0 : input.offset };
 
-      const docs = await db
-        .select(documentReadColumns)
-        .from(documents)
-        .where(and(...conditions))
-        .orderBy(desc(documents.updatedAt))
-        .limit(input.limit + 1)
-        .offset(input.offset);
+      // The page and, only when asked on a first page, its count run
+      // together: the count reads no row (read-performance "count without
+      // rows").
+      const [docs, counted] = await Promise.all([
+        db
+          .select(documentReadColumns)
+          .from(documents)
+          .where(pageWhere)
+          .orderBy(desc(changedAt), desc(documents.id))
+          .limit(page.limit + 1)
+          .offset(page.offset),
+        input.withTotal && !after
+          ? db
+              .select({ count: drizzleSql<number>`count(*)::int` })
+              .from(documents)
+              .where(where)
+          : Promise.resolve(null),
+      ]);
 
-      const { items, pagination } = buildPaginatedResponse(docs, input);
+      const { items, pagination } = buildPaginatedResponse(
+        docs,
+        page,
+        counted ? Number(counted[0]?.count ?? 0) : undefined
+      );
 
       return {
         // The release pointer (0533) stays out, as in `get`.
@@ -1321,11 +1274,6 @@ export const documentsRouter = router({
         content,
       };
     }),
-
-  /** Pod admin › Display › Pages: HTML pages and attached documents. */
-  adminListPages: podAdminProcedure
-    .input(documentsAdminListPagesInput)
-    .query(({ ctx, input }) => listAdminPages(input, ctx)),
 
   /**
    * Pod-admin document listing across all workspaces.

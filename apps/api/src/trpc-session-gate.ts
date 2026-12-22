@@ -2,7 +2,7 @@
  * The session gate in front of the main `/trpc` mount.
  *
  * Every `/trpc/*` request needs a Kratos session, except calls to the public
- * procedures below (the two health probes, first-admin setup, invite preview).
+ * procedures below (the two health probes, first-admin setup, invite preview, the console theme read).
  *
  * The skip is decided on the procedure list tRPC will EXECUTE, parsed the way
  * `@trpc/server` 11's fetch adapter parses it (`fetchRequestHandler`: the raw,
@@ -33,6 +33,11 @@ export const PUBLIC_TRPC_PROCEDURES: ReadonlySet<string> = new Set([
   "health.alive",
   "health.ready",
   "workspaces.previewInvite",
+  // The Pod Console's theme file: design tokens only, never a secret. pod-admin
+  // reads it WITHOUT a cookie so the sign-in page is themed too; `set` and
+  // `clear` stay session-only (pod admins), and the text is re-validated by
+  // pod-admin on every read before a byte reaches a page.
+  "consoleTheme.get",
 ]);
 
 /** The procedure paths tRPC will run for this URL (batch paths split on ","). */

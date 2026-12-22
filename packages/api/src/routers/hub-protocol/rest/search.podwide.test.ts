@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   callerOptions: [] as unknown[],
   searchInputs: [] as Array<Record<string, unknown>>,
+  hits: [] as unknown[],
   collectionInputs: [] as Array<Record<string, unknown>>,
 }));
 
@@ -27,7 +28,7 @@ vi.mock("./_shared.js", async (orig) => ({
       search: {
         search: async (input: Record<string, unknown>) => {
           h.searchInputs.push(input);
-          return { results: [], found: 0, searchTimeMs: 0 };
+          return { results: h.hits, found: h.hits.length, searchTimeMs: 0 };
         },
         searchCollection: async (input: Record<string, unknown>) => {
           h.collectionInputs.push(input);
@@ -56,6 +57,7 @@ function app() {
 beforeEach(() => {
   h.callerOptions = [];
   h.searchInputs = [];
+  h.hits = [];
   h.collectionInputs = [];
 });
 
@@ -83,5 +85,47 @@ describe("Hub search with no space", () => {
     expect(res.status).toBe(200);
     expect(h.searchInputs[0]!.workspaceId).toBe("ws-1");
     expect(h.callerOptions).toEqual([{ workspaceId: "ws-1" }]);
+  });
+});
+
+/**
+ * Finding 30a2d989: a hit carries the item's whole indexed text (up to 64 KB).
+ * `detail=lean` leaves it out; the DEFAULT stays full (the public SDK and
+ * stored skill code may read `content`).
+ * NEGATIVE CONTROL: always return `result` unchanged in search.ts and the lean
+ * assertion goes red; make lean the default and the default assertion goes red.
+ */
+describe("Hub search detail", () => {
+  const BIG = "x".repeat(64 * 1024);
+  const hit = () => ({
+    collection: "documents",
+    id: "d1",
+    document: { id: "d1", title: "Plan", preview: "short", content: BIG },
+    textMatch: 7,
+    highlights: { title: ["<mark>Plan</mark>"] },
+  });
+
+  it("detail=lean drops document.content and keeps every other field", async () => {
+    h.hits = [hit()];
+    const res = await app().request("/search?query=plan&detail=lean");
+    const body = (await res.json()) as { results: Array<Record<string, any>> };
+    expect(body.results[0]!.document).toEqual({
+      id: "d1",
+      title: "Plan",
+      preview: "short",
+    });
+    expect(body.results[0]).toMatchObject({
+      collection: "documents",
+      id: "d1",
+      textMatch: 7,
+    });
+    expect(JSON.stringify(body).length).toBeLessThan(2000);
+  });
+
+  it("the default keeps the whole indexed text", async () => {
+    h.hits = [hit()];
+    const res = await app().request("/search?query=plan");
+    const body = (await res.json()) as { results: Array<Record<string, any>> };
+    expect(body.results[0]!.document.content).toBe(BIG);
   });
 });

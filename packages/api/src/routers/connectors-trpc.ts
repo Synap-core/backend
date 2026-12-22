@@ -21,7 +21,12 @@ import {
   protectedProcedure,
   podAdminProcedure,
   credentialProcedure,
+  assertPodAdmin,
 } from "../trpc.js";
+import {
+  listSources,
+  SourcesInputSchema,
+} from "../services/sources/list-sources.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import {
@@ -43,6 +48,8 @@ import {
 } from "@synap/database";
 import {
   capabilities,
+  links,
+  liveLinkWhere,
   secrets,
   tools,
   workspaces,
@@ -90,15 +97,32 @@ import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.
 import {
   INTAKE_DRY_RUN_MAX,
   dryRunConnectionIntake,
+  feedVisibility,
+  readConnectionFeed,
+  readConnectionFeedTrail,
   readConnectionIntake,
+  rereadConnectionKind,
   setConnectionIntakeRules,
 } from "../services/capabilities/connection-intake.js";
+import { isAgentCaller } from "../services/library/agent-door.js";
+import {
+  SOURCE_FEED_MAX_LIMIT,
+  SOURCE_FEED_OUTCOMES,
+} from "../services/event-sync/source-feed.js";
+import { AccessContext } from "../access/index.js";
 import { loadProviderSyncKinds } from "../connectors/sync-kinds.js";
 import type { SyncConnectorConnection } from "../connectors/SyncConnector.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
-import { resolveServiceName } from "@synap-core/types/service-marks";
+import {
+  resolveServiceName,
+  sourceDisplayName,
+} from "@synap-core/types/service-marks";
+import {
+  collapseSharedConnections,
+  connectionRowState,
+} from "../services/event-sync/source-connection-rows.js";
 import {
   describeProvideRefusal,
   loadOwedProvideAsk,
@@ -483,6 +507,13 @@ export const connectorsRouter = router({
           id: i.uniqueKey,
           provider: i.provider,
           displayName: i.displayName,
+          // The ONE name a surface shows: the service, never the broker
+          // (Sources wave 9783abbc, defect 6).
+          sourceName: sourceDisplayName({
+            provider: i.uniqueKey,
+            capabilityName: i.displayName,
+            fallback: i.provider,
+          }),
           ...deriveProviderConnection(providerConn, i.uniqueKey),
           syncKinds: syncKindsByProvider.get(i.uniqueKey),
         })),
@@ -1356,6 +1387,28 @@ export const connectorsRouter = router({
   }),
 
   /**
+   * ONE list of the connections the caller may see, over the four stores that
+   * each mean "an outside service sends data in" (broker connections, inbound
+   * webhook sources, token-URL tool webhooks, feed pollers). Each row:
+   * `{id, store, provider, name, binding, workspaceId, ownerUserId,
+   * intakes[{type, mode, state, lastArrivalAt}], state, href}`.
+   * `whose: "mine"` (default) = the caller's own; `"everyone"` = pod admin only
+   * (FORBIDDEN otherwise). A store whose read failed is named in `unavailable`:
+   * its rows are missing, not zero. Additive: the doors above are unchanged.
+   */
+  sources: protectedProcedure
+    .input(SourcesInputSchema)
+    .query(async ({ ctx, input }) => {
+      if (input.whose === "everyone") await assertPodAdmin(ctx.userId);
+      return listSources({
+        userId: ctx.userId,
+        access: AccessContext.from(ctx),
+        whose: input.whose,
+        ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      });
+    }),
+
+  /**
    * "Keep syncing automatically" for one of the caller's connections
    * (`connectionId` = the registry row id). On mints the connection's `auto`
    * rule from its approved first import; off revokes it. NOT_FOUND for another
@@ -1504,6 +1557,131 @@ export const connectorsRouter = router({
     }),
 
   /**
+   * "Bring in again from a date": move one kind of the caller's connection
+   * back to `since` and queue a sync (Sources wave 9783abbc S-B), so items a
+   * run passed by (a rate-limited run, a first import cut at its limit) come
+   * in. Only the run position moves (the store's one door); the person's rules
+   * stay. Safe to repeat: writes match by external link. A PERSON's act: an
+   * agent key is refused (FORBIDDEN). Another user's or a deleted row is
+   * NOT_FOUND; a date outside the kind's window, a kind it does not bring or
+   * that is turned off, or one whose first import never ran is BAD_REQUEST;
+   * a kind whose import waits for review is PRECONDITION_FAILED; a run in
+   * progress is CONFLICT.
+   */
+  rereadKind: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        since: z.string().datetime({ offset: true }),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (isAgentCaller(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can bring a source's items in again: an agent key cannot.",
+        });
+      }
+      const outcome = await rereadConnectionKind({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        since: new Date(input.since),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code:
+            outcome.reason === "not_found"
+              ? "NOT_FOUND"
+              : outcome.reason === "awaiting_review"
+                ? "PRECONDITION_FAILED"
+                : outcome.reason === "busy"
+                  ? "CONFLICT"
+                  : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      return {
+        kind: outcome.kind,
+        since: outcome.since,
+        queued: outcome.queued,
+      };
+    }),
+
+  /**
+   * The feed of one of the caller's connections (Sources design S4): one row
+   * per incoming item, newest first — what it was, what it became (created,
+   * updated, merged, waiting for review, skipped by a rule) and where it
+   * landed — plus, per kind, the last run's skips per rule (counts without
+   * rows). `since` defaults to 7 days back and is clamped to 90; `cursor` is
+   * the previous page's `nextCursor`. Another user's or a deleted row is
+   * NOT_FOUND; a kind the connection does not bring, or a cursor this door
+   * did not write, is BAD_REQUEST.
+   */
+  sourceFeed: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1).optional(),
+        outcome: z.enum(SOURCE_FEED_OUTCOMES).optional(),
+        since: z.string().datetime({ offset: true }).optional(),
+        cursor: z.string().min(1).max(200).optional(),
+        limit: z.number().int().min(1).max(SOURCE_FEED_MAX_LIMIT).optional(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const outcome = await readConnectionFeed({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        visible: feedVisibility(AccessContext.from(ctx)),
+        ...(input.kind !== undefined ? { kind: input.kind } : {}),
+        ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
+        ...(input.since !== undefined ? { since: new Date(input.since) } : {}),
+        ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      const { ok: _ok, ...page } = outcome;
+      return page;
+    }),
+
+  /**
+   * The trail of one `sourceFeed` row a sync run wrote (`via: "sync"`): the
+   * item's own record, then what was extracted from it and the links between
+   * them. `eventId` and `at` are the row's `id` and `at`. NOT_FOUND for
+   * another user's connection or a row that is not in its feed.
+   */
+  sourceFeedTrail: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        eventId: z.string().uuid(),
+        at: z.string().datetime({ offset: true }),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const outcome = await readConnectionFeedTrail({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        eventId: input.eventId,
+        at: new Date(input.at),
+        visible: feedVisibility(AccessContext.from(ctx)),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
+      }
+      const { ok: _ok, ...trail } = outcome;
+      return trail;
+    }),
+
+  /**
    * Get external source links for an entity.
    * This is a local DB query — no CP involved.
    */
@@ -1533,16 +1711,26 @@ export const connectorsRouter = router({
    * identity the sync door and connection governance rules key on.
    * `capabilityName` names the row (the tool it connects); `providerId` is the
    * broker key, null for a connection no broker holds (token, vault key).
+   * `sourceName` is the ONE name a surface shows (`sourceDisplayName`: the
+   * service the person knows, never the broker; Sources wave 9783abbc,
+   * defect 6). `orphan` = its capability row is gone (a connection whose
+   * tool was removed): offer Remove, never delete it here (founder default 8).
+   * `status` is `error` only when an ENABLED kind failed, and then `failure`
+   * says why as ONE remedy (defect 8); `ownedByCaller` = the caller owns it
+   * (its Source page is theirs to open). One broker connection registered
+   * under several capabilities is ONE row (`registryConnectionIds`, `spaces`).
    * `accountEmail` is not stored on the pod — returned `null`.
    *
    * What each connection may reach: `scopes` = the OAuth scopes its provider
    * granted (`null` = not reported, or not read yet: `scopesReadAt` null),
    * `scopesSource` (`granted`), `scopesReadAt`. Never the requested scopes.
    */
-  allConnections: podAdminProcedure.query(async () => {
+  allConnections: podAdminProcedure.query(async ({ ctx }) => {
     const registry = await db
       .select({
         id: secrets.id,
+        userId: secrets.userId,
+        name: secrets.name,
         capabilityId: secrets.capabilityId,
         accountHint: secrets.accountHint,
         workspaceId: secrets.workspaceId,
@@ -1581,9 +1769,45 @@ export const connectorsRouter = router({
           ).map((c) => [c.id, c.name] as const)
     );
     const providerByCapability = new Map<string, string | null>();
-    for (const capabilityId of capabilityIds) {
+    // A removed capability has no tools left to name a provider: only the
+    // capabilities still here are resolved (an orphan is named from its own
+    // credential, below).
+    for (const capabilityId of capabilityIds.filter((id) =>
+      capabilityNames.has(id)
+    )) {
       const keys = await resolveCapabilityNangoProviderKeys(capabilityId);
       providerByCapability.set(capabilityId, keys[0] ?? null);
+    }
+    // The service each capability's tools declare (`metadata.service`), and
+    // their names: what names the source as the person knows it. One read.
+    const toolsByCapability = new Map<
+      string,
+      Array<{ name: string; service: string | null }>
+    >();
+    if (capabilityIds.length > 0) {
+      const memberTools = await db
+        .select({
+          capabilityId: links.toId,
+          name: tools.name,
+          service: drizzleSql<string | null>`${tools.metadata} ->> 'service'`,
+        })
+        .from(links)
+        .innerJoin(tools, eq(drizzleSql`${tools.id}::text`, links.fromId))
+        .where(
+          and(
+            eq(links.fromType, "tool"),
+            eq(links.toType, "capability"),
+            eq(links.linkType, "member_of"),
+            inArray(links.toId, capabilityIds),
+            // A membership that no longer holds names no tool of it.
+            liveLinkWhere()
+          )
+        );
+      for (const t of memberTools) {
+        const list = toolsByCapability.get(t.capabilityId) ?? [];
+        list.push({ name: t.name, service: t.service });
+        toolsByCapability.set(t.capabilityId, list);
+      }
     }
 
     const workspaceIds = [
@@ -1600,31 +1824,57 @@ export const connectorsRouter = router({
       if (ws) workspaceNames.set(workspaceId, ws.name);
     }
 
-    return registry.map((r) => {
+    const rows = registry.map((r) => {
       const runs = statuses.filter((s) => s.connectionId === r.id);
       const lastRunAt = runs
         .map((s) => s.lastRunAt)
         .filter((t): t is string => !!t)
         .sort()
         .pop();
-      const status =
-        r.connectionState === "needs_reauth"
-          ? "needs_reauth"
-          : runs.some((s) => s.phase === "failed")
-            ? "error"
-            : "active";
+      const { status, failure } = connectionRowState(
+        r.connectionState ?? null,
+        runs
+      );
+      const capabilityName = r.capabilityId
+        ? (capabilityNames.get(r.capabilityId) ?? null)
+        : null;
+      const providerId =
+        runs[0]?.provider ??
+        (r.capabilityId ? providerByCapability.get(r.capabilityId) : null) ??
+        null;
+      const tool =
+        (r.capabilityId
+          ? (toolsByCapability.get(r.capabilityId) ?? [])
+          : []
+        ).find((t) => t.service) ??
+        (r.capabilityId
+          ? toolsByCapability.get(r.capabilityId)?.[0]
+          : undefined);
+      const orphan = !!r.capabilityId && !capabilityNames.has(r.capabilityId);
       return {
         connectionId: r.accountHint!,
         registryConnectionId: r.id,
+        ownerId: r.userId,
+        ownedByCaller: r.userId === ctx.userId,
         capabilityId: r.capabilityId,
         /** The tool's name; null only when its capability row is gone. */
-        capabilityName: r.capabilityId
-          ? (capabilityNames.get(r.capabilityId) ?? null)
-          : null,
-        providerId:
-          runs[0]?.provider ??
-          (r.capabilityId ? providerByCapability.get(r.capabilityId) : null) ??
-          null,
+        capabilityName,
+        sourceName: sourceDisplayName({
+          service: tool?.service ?? null,
+          provider: providerId ?? tool?.name ?? null,
+          capabilityName,
+          // A removed capability left only the credential: its own name may
+          // still name the service ("google"), else say what is known.
+          fallback: orphan
+            ? sourceDisplayName({
+                service: r.name,
+                fallback: "A connection whose tool was removed",
+              })
+            : null,
+        }),
+        orphan,
+        failure,
+        providerId,
         workspaceId: r.workspaceId ?? null,
         workspaceName: r.workspaceId
           ? (workspaceNames.get(r.workspaceId) ?? null)
@@ -1641,5 +1891,6 @@ export const connectorsRouter = router({
         createdAt: r.createdAt,
       };
     });
+    return collapseSharedConnections(rows);
   }),
 });

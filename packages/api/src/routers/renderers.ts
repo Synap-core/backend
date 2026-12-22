@@ -113,7 +113,7 @@ export const renderersRouter = router({
     .mutation(async ({ ctx, input }) => {
       refuseAgentCaller(
         ctx as { agentUserId?: string | null },
-        "An agent cannot choose the pod's renderer packs: a person does it on pod admin (Display › Renderers)."
+        "An agent cannot choose the pod's renderer packs: a person does it on pod admin (Building blocks › Renderers)."
       );
       const choices = await updateRendererPackChoices({
         ...(input.default !== undefined ? { default: input.default } : {}),
@@ -137,7 +137,7 @@ export const renderersRouter = router({
     .mutation(async ({ ctx, input }) => {
       refuseAgentCaller(
         ctx as { agentUserId?: string | null },
-        "An agent cannot remove a renderer pack: a person does it on pod admin (Display › Renderers)."
+        "An agent cannot remove a renderer pack: a person does it on pod admin (Building blocks › Renderers)."
       );
       const removed = await removeRendererPack(input.slug);
       // `renderer_pack.delete.completed` (the fact catalog).

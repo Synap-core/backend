@@ -16,8 +16,11 @@
  * RUN channels are live process narration (capture, automation, …): system posts
  * progress; a user free-text flip must still enqueue a real agent turn.
  * Best-effort: the triggering message is already persisted; a failed trigger is
- * logged and swallowed. Returns true iff a job for this message is queued:
- * a send pg-boss deduplicated (`null`) still is, by the earlier send.
+ * logged and swallowed. `triggerAutoRespond` returns true iff a job for this
+ * message is queued: a send pg-boss deduplicated (`null`) still is, by the
+ * earlier send. Its `report` callback says WHY no turn started
+ * (`AutoRespondOutcome`): a caller that answers an agent (the MCP
+ * `synap_post_message` `triggerAI`) reports it instead of a silent success.
  */
 
 import { db, eq, and } from "@synap/database";
@@ -33,7 +36,37 @@ import { resolveTurnPrincipal } from "../services/messaging/turn-principal.js";
 
 const logger = createLogger({ module: "trigger-auto-respond" });
 
-export async function triggerAutoRespond(params: {
+/** Why a user message produced no agent turn (stable keys, never renamed). */
+export type AutoRespondSkip =
+  | "channel_not_found"
+  | "group_room_not_summoned"
+  | "channel_type_not_is_eligible"
+  | "capture_part"
+  | "enqueue_failed";
+
+/** What the door did with a user message: a turn queued, or why not. */
+export type AutoRespondOutcome =
+  { status: "started" } | { status: "skipped"; reason: AutoRespondSkip };
+
+type AutoRespondParams = Parameters<typeof startAutoRespond>[0];
+
+/**
+ * The one door, as a boolean: true iff a turn for this message is queued.
+ * `report` receives the outcome with its reason (`AutoRespondOutcome`), for a
+ * caller that must say why no turn started.
+ */
+export async function triggerAutoRespond(
+  params: AutoRespondParams & {
+    report?: (outcome: AutoRespondOutcome) => void;
+  }
+): Promise<boolean> {
+  const { report, ...door } = params;
+  const outcome = await startAutoRespond(door);
+  report?.(outcome);
+  return outcome.status === "started";
+}
+
+async function startAutoRespond(params: {
   channelId: string;
   userMessageId: string;
   content: string;
@@ -66,7 +99,7 @@ export async function triggerAutoRespond(params: {
    * not a run turn and gets the normal agent.
    */
   run?: RunToolProfile;
-}): Promise<boolean> {
+}): Promise<AutoRespondOutcome> {
   const channel = await db.query.channels.findFirst({
     where: eq(channels.id, params.channelId),
   });
@@ -85,6 +118,11 @@ export async function triggerAutoRespond(params: {
     channel?.channelType === ChannelType.RUN ||
     (channel?.channelType === ChannelType.GROUP && summoned);
   if (!channel || !isEligibleType) {
+    const reason: AutoRespondSkip = !channel
+      ? "channel_not_found"
+      : channel.channelType === ChannelType.GROUP
+        ? "group_room_not_summoned"
+        : "channel_type_not_is_eligible";
     // LOUD ON PURPOSE. This returned a bare `false` with no log at all, and
     // only 2 of the 6 call sites read the return value — so a user message
     // that never became a turn produced NO error row, NO failed chat_turn, NO
@@ -100,15 +138,11 @@ export async function triggerAutoRespond(params: {
         channelId: params.channelId,
         userMessageId: params.userMessageId,
         channelType: channel?.channelType ?? null,
-        reason: !channel
-          ? "channel_not_found"
-          : channel.channelType === ChannelType.GROUP
-            ? "group_room_not_summoned"
-            : "channel_type_not_is_eligible",
+        reason,
       },
       "triggerAutoRespond skipped — user message will never produce an agent turn"
     );
-    return false;
+    return { status: "skipped", reason };
   }
   // A capture clarification part (question / answer) is answered by the
   // capture door, never by an agent turn — whoever posted it. Defense in depth
@@ -129,7 +163,7 @@ export async function triggerAutoRespond(params: {
       },
       "triggerAutoRespond skipped — a capture clarification part never produces an agent turn"
     );
-    return false;
+    return { status: "skipped", reason: "capture_part" };
   }
   try {
     // Resolve active focus session if not provided by the caller — the channel
@@ -204,7 +238,7 @@ export async function triggerAutoRespond(params: {
         "triggerAutoRespond: pg-boss queued no job for this message"
       );
     }
-    return true;
+    return { status: "started" };
   } catch (err) {
     // Same invisibility as the eligibility skip above, but a different cause:
     // the channel WAS eligible and the enqueue itself threw (IS resolution,
@@ -219,6 +253,6 @@ export async function triggerAutoRespond(params: {
       },
       "triggerAutoRespond failed — user message will never produce an agent turn"
     );
-    return false;
+    return { status: "skipped", reason: "enqueue_failed" };
   }
 }

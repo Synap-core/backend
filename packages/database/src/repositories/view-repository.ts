@@ -9,7 +9,7 @@ import { eq, and } from "drizzle-orm";
 import { getViewCategory } from "@synap-core/types/views";
 import type { ViewTypeKey } from "@synap-core/types/renderables";
 import { views } from "../schema/views.js";
-import { BaseRepository } from "./base-repository.js";
+import { BaseRepository, type EchoReceipt } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 import type { View, NewView } from "../schema/views.js";
 
@@ -69,7 +69,11 @@ export class ViewRepository extends BaseRepository<
    * Create a new view
    * Emits: views.create.completed
    */
-  async create(data: CreateViewInput, userId: string): Promise<View> {
+  async create(
+    data: CreateViewInput,
+    userId: string,
+    echo?: EchoReceipt
+  ): Promise<View> {
     // Category comes from the catalog: ONE derivation (getViewCategory)
     const category = getViewCategory(data.type);
 
@@ -109,7 +113,7 @@ export class ViewRepository extends BaseRepository<
       .returning();
 
     // Emit completed event
-    await this.emitCompleted("create", view, userId);
+    await this.emitCompleted("create", view, userId, echo);
 
     return view;
   }
@@ -121,7 +125,8 @@ export class ViewRepository extends BaseRepository<
   async update(
     id: string,
     data: UpdateViewInput,
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<View> {
     const updateData: Partial<NewView> = {
       updatedAt: new Date(),
@@ -175,7 +180,7 @@ export class ViewRepository extends BaseRepository<
     }
 
     // Emit completed event
-    await this.emitCompleted("update", view, userId);
+    await this.emitCompleted("update", view, userId, echo);
 
     return view;
   }
@@ -184,7 +189,7 @@ export class ViewRepository extends BaseRepository<
    * Delete a view
    * Emits: views.delete.completed
    */
-  async delete(id: string, userId: string): Promise<void> {
+  async delete(id: string, userId: string, echo?: EchoReceipt): Promise<void> {
     const result = await this.db
       .delete(views)
       .where(and(eq(views.id, id), eq(views.userId, userId)))
@@ -199,7 +204,8 @@ export class ViewRepository extends BaseRepository<
     await this.emitCompleted(
       "delete",
       { id, workspaceId: result[0]!.workspaceId },
-      userId
+      userId,
+      echo
     );
   }
 }

@@ -371,6 +371,7 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminSetPolicy":
       "FOUNDER: which apps members may connect (decision 15a58e96); each connection is still its member's own act, or an app the admin approved (apps.adminApprovePodApp)",
     "apps.adminRevokePodApproval": "only takes power away",
+    "apps.adminUntrustApp": "only takes power away (ends a trust at once)",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
     "agentUsers.move":
@@ -796,6 +797,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "secretsVaultRouter.create only, in proposals.repair's setup arm (a person storing a key they hold; create is no SENSITIVE_ACTIONS path, and the arm refuses an agent or a key and asks a fresh sign-in itself, assertFreshAuthentication)",
     "services/surfaces/frame-read-ops.ts":
       "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
+    "services/surfaces/frame-room-reads.ts":
+      "intelligenceRouter.listCommands only (the frame read `chat.slashables`, frame contract 50: the commands of the room's `/` menu, a read on the viewer's own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
   };
 
   it("a server-side caller of a sensitive router names the check it rests on (presenceChecked)", () => {

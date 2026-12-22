@@ -6,10 +6,16 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  CELL_BRIDGE_DECLARED_MAX,
+  CELL_BRIDGE_READ_OPS,
+  RENDERER_BUNDLE_DECLARED_READS_MAX,
+  cellBridgeOpsNamedIn,
   isReadDeclared,
   parseDeclaredReads,
   parseDeclaredWrites,
+  readsNamedInSource,
   storedDeclaredReads,
+  withReadsNamedInSource,
 } from "./index.js";
 
 describe("parseDeclaredReads: a subset of the ceiling", () => {
@@ -62,6 +68,22 @@ describe("parseDeclaredReads: a subset of the ceiling", () => {
       ).ok
     ).toBe(false);
   });
+
+  it("a renderer bundle's declaration is held to the read ceiling's size, derived from it (finding cc552a04)", () => {
+    const ops = Object.keys(CELL_BRIDGE_READ_OPS);
+    expect(RENDERER_BUNDLE_DECLARED_READS_MAX).toBe(ops.length);
+    expect(ops.length).toBeGreaterThan(CELL_BRIDGE_DECLARED_MAX);
+    const all = ops.map((op) => ({ op }));
+    // Hand-written (the default cap): refused past 50.
+    expect(parseDeclaredReads(all)).toEqual({
+      ok: false,
+      error: `\`reads\` holds at most ${CELL_BRIDGE_DECLARED_MAX} entries.`,
+    });
+    // A bundle's (the whole ceiling): taken; one more is refused.
+    const bundle = { max: RENDERER_BUNDLE_DECLARED_READS_MAX };
+    expect(parseDeclaredReads(all, bundle)).toEqual({ ok: true, value: all });
+    expect(parseDeclaredReads([...all, { op: ops[0] }], bundle).ok).toBe(false);
+  });
 });
 
 describe("parseDeclaredWrites", () => {
@@ -99,6 +121,57 @@ describe("storedDeclaredReads", () => {
   it("a stored value that does not parse declares nothing allowed, never undeclared", () => {
     expect(storedDeclaredReads([{ op: "users.list" }])).toEqual([]);
     expect(storedDeclaredReads("everything")).toEqual([]);
+  });
+  it("a renderer bundle's stored declaration over 50 is read whole, never as nothing allowed (cc552a04)", () => {
+    const all = Object.keys(CELL_BRIDGE_READ_OPS).map((op) => ({ op }));
+    expect(storedDeclaredReads(all)).toEqual(all);
+  });
+});
+
+/**
+ * What a cell write that states no reads stores (finding e8258461): the read
+ * ops its source names, never NULL. Rules out "a name outside the ceiling
+ * is stored", "a write op is declared as a read", "a pinned param is
+ * widened by a source-only write" and "a stored declaration is dropped".
+ */
+describe("readsNamedInSource / withReadsNamedInSource", () => {
+  const SOURCE = `synap.query("entities.list", {}); window.synap.query('entities.get', { id });
+    query(\`graph.skeleton\`); synap.query("entities.list"); synap.query("users.list");
+    synap.mutate("update_entity", {}); synap.query(opName, {});`;
+
+  it("names the read and write ops a source calls, first appearance first", () => {
+    expect(cellBridgeOpsNamedIn(SOURCE)).toEqual({
+      reads: ["entities.list", "entities.get", "graph.skeleton", "users.list"],
+      writes: ["update_entity"],
+    });
+  });
+
+  it("declares the ceiling reads it names, once, sorted, no params; none named: []", () => {
+    expect(readsNamedInSource(SOURCE)).toEqual([
+      { op: "entities.get" },
+      { op: "entities.list" },
+      { op: "graph.skeleton" },
+    ]);
+    expect(readsNamedInSource("export default () => null")).toEqual([]);
+  });
+
+  it("a row that declares nothing gets the source's reads", () => {
+    expect(withReadsNamedInSource(null, SOURCE)).toEqual(
+      readsNamedInSource(SOURCE)
+    );
+  });
+
+  it("a stored declaration is kept whole, pinned params included, plus the ops it lacks", () => {
+    const stored = [
+      { op: "entities.list", params: { profileSlug: "deal" } },
+      { op: "documents.get" },
+    ];
+    expect(withReadsNamedInSource(stored, SOURCE)).toEqual([
+      ...stored,
+      { op: "entities.get" },
+      { op: "graph.skeleton" },
+    ]);
+    expect(withReadsNamedInSource([], "export default () => null")).toEqual([]);
   });
 });
 

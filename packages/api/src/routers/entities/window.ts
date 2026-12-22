@@ -51,59 +51,70 @@ export const entityWindowInput = z.object({
   detail: z.enum(["lean", "full"]).optional(),
 });
 
+/**
+ * `window`'s read. `inSpaces` narrows it to things homed in these spaces (the
+ * frame door's project lens for a limited key); it can only remove rows.
+ */
+export async function readEntitiesWindow(
+  input: z.infer<typeof entityWindowInput>,
+  ctx: { userId: string },
+  inSpaces?: readonly string[]
+) {
+  if (input.workspaceId) {
+    const allowed = await validateWorkspaceAccess(ctx.userId, [
+      input.workspaceId,
+    ]);
+    if (!allowed.includes(input.workspaceId)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "You cannot read that workspace.",
+      });
+    }
+  }
+  // A key whose grant reads no record there is refused, as the list door
+  // refuses it (`entityListOutsideGrant`): an empty window would read as
+  // "nothing is dated" where the truth is "not allowed".
+  const grant = getRequestGrant();
+  if (isFencedGrant(grant)) {
+    const refusal = entityListOutsideGrant(grant!, {
+      workspaceId: input.workspaceId ?? null,
+    });
+    if (refusal) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: entityListOutsideMessage(refusal),
+      });
+    }
+  }
+  try {
+    return await readTimeWindow({
+      userId: ctx.userId,
+      ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+      ...(inSpaces ? { inSpaces } : {}),
+      from: input.from,
+      to: input.to,
+      ...(input.statusCategory
+        ? {
+            statusCategories: input.statusCategory as Parameters<
+              typeof readTimeWindow
+            >[0]["statusCategories"],
+          }
+        : {}),
+      ...(input.timeZone ? { timeZone: input.timeZone } : {}),
+      ...(input.limit ? { limit: input.limit } : {}),
+      ...(input.detail ? { detail: input.detail } : {}),
+    });
+  } catch (err) {
+    if (err instanceof TimeWindowInputError) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+    }
+    throw err;
+  }
+}
+
 export const windowProcs = {
   window: podProcedure
     .input(entityWindowInput)
-    .query(async ({ input, ctx }) => {
-      if (input.workspaceId) {
-        const allowed = await validateWorkspaceAccess(ctx.userId, [
-          input.workspaceId,
-        ]);
-        if (!allowed.includes(input.workspaceId)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "You cannot read that workspace.",
-          });
-        }
-      }
-      // A key whose grant reads no record there is refused, as the list door
-      // refuses it (`entityListOutsideGrant`): an empty window would read as
-      // "nothing is dated" where the truth is "not allowed".
-      const grant = getRequestGrant();
-      if (isFencedGrant(grant)) {
-        const refusal = entityListOutsideGrant(grant!, {
-          workspaceId: input.workspaceId ?? null,
-        });
-        if (refusal) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: entityListOutsideMessage(refusal),
-          });
-        }
-      }
-      try {
-        return await readTimeWindow({
-          userId: ctx.userId,
-          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
-          ...(input.projectId ? { projectId: input.projectId } : {}),
-          from: input.from,
-          to: input.to,
-          ...(input.statusCategory
-            ? {
-                statusCategories: input.statusCategory as Parameters<
-                  typeof readTimeWindow
-                >[0]["statusCategories"],
-              }
-            : {}),
-          ...(input.timeZone ? { timeZone: input.timeZone } : {}),
-          ...(input.limit ? { limit: input.limit } : {}),
-          ...(input.detail ? { detail: input.detail } : {}),
-        });
-      } catch (err) {
-        if (err instanceof TimeWindowInputError) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
-        }
-        throw err;
-      }
-    }),
+    .query(({ input, ctx }) => readEntitiesWindow(input, ctx)),
 };

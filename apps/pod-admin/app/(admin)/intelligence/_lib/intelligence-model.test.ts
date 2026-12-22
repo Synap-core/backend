@@ -13,6 +13,7 @@ import {
   runsOnLine,
   serviceHealthPill,
   serviceStatePill,
+  transcriptionPatch,
   whatItMayRead,
   withModels,
   yourAiView,
@@ -193,6 +194,29 @@ describe("a check's models: Add to list", () => {
       { id: "a", tier: "free", contextWindow: 8000 },
       { id: "b" },
     ]);
+  });
+});
+
+describe("transcriptionPatch: an edit sends the transcription model only when it changed", () => {
+  it("sends nothing when the field is untouched (blank stays blank, a model stays)", () => {
+    expect(transcriptionPatch(null, "")).toEqual({});
+    expect(transcriptionPatch(undefined, "  ")).toEqual({});
+    expect(transcriptionPatch("whisper-1", " whisper-1 ")).toEqual({});
+  });
+
+  it("sends the typed model, trimmed", () => {
+    expect(transcriptionPatch(null, " whisper-large-v3-turbo ")).toEqual({
+      transcriptionModel: "whisper-large-v3-turbo",
+    });
+    expect(transcriptionPatch("whisper-1", "gpt-4o-transcribe")).toEqual({
+      transcriptionModel: "gpt-4o-transcribe",
+    });
+  });
+
+  it("clearing a stored model sends a blank one: the AI service's default again", () => {
+    expect(transcriptionPatch("whisper-1", "")).toEqual({
+      transcriptionModel: "",
+    });
   });
 });
 

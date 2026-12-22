@@ -175,7 +175,7 @@ describe("cellsListState: a failed read is never shown as an empty list", () => 
 
   it("is what the page draws", () => {
     const page = readFileSync(
-      fileURLToPath(new URL("../page.tsx", import.meta.url)),
+      fileURLToPath(new URL("../cells-page.tsx", import.meta.url)),
       "utf8"
     );
     expect(page).toMatch(/isError=\{failures\.listError\}/);

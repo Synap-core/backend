@@ -16,8 +16,9 @@
  * draws at once; the counts say "…" until both reads are drained, and a pill
  * waits for its health rather than guessing. Each row is identity + one line +
  * one act (`rule-rows.ts` decides which), drawn by the shared
- * `ResponsiveTable`; the row opens `/automations/[id]`. Authoring is not on
- * this page.
+ * `ResponsiveTable`; the row opens `/automations/[id]`. An automation of a
+ * space also has a ⋯ menu with "Move to a space…" (`_lib/move-to-space.tsx`,
+ * the one move door). Authoring is not on this page.
  *
  * Receivers: `?filter=` (active · failing · never-ran · paused · drafts) and
  * `?focus=<automationId>` — Home's "rule never ran" links send both.
@@ -47,6 +48,13 @@ import { filterBySearch } from "../components/list-search";
 import { ListSearch, useDebouncedQuery } from "../components/list-search-box";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { automationsT } from "./_lib/copy";
+import { CATALOGS as AUTOMATION_CATALOGS } from "../../_lib/object/automation/copy";
+import {
+  startDisplayName,
+  startMark,
+  type StartsProcess,
+} from "../../_lib/object/automation/start-name";
+import { objectPage } from "../../_lib/object/content/markdown-model";
 import { en, fr } from "../components/copy";
 import { ConfirmModal } from "../components/confirm-modal";
 import { StatusPill, type StatusKind } from "../components/status-pill";
@@ -87,6 +95,11 @@ import {
   ruleOriginLabel,
   type ReactionRuleWire,
 } from "./_lib/reaction-rule-rows";
+import {
+  AutomationRowMenu,
+  MoveToSpaceSheet,
+  type MovingAutomation,
+} from "./_lib/move-to-space";
 
 const CATALOGS = { en, fr };
 
@@ -126,6 +139,9 @@ function RulesInner() {
     searchParams.get("process") === "outside" ? "outside" : null;
   const t = useT(CATALOGS);
   const ta = automationsT();
+  // A start's name and mark: one copy message per locale (start-name.ts).
+  const ts = useT(AUTOMATION_CATALOGS);
+  const nameOf = (r: RuleRow) => startDisplayName(ts, r, r.startsProcess);
   const search = useDebouncedQuery();
   const utils = trpc.useUtils();
 
@@ -236,7 +252,7 @@ function RulesInner() {
   const visible = filterBySearch(
     scoped.filter((r) => ruleMatches(filter, r, healthOf(r.id))),
     search.query,
-    (r) => [r.name, spaceName(r.workspaceId)]
+    (r) => [nameOf(r), r.name, spaceName(r.workspaceId)]
   );
   const focusId = useFocusRow({ ready: !loading });
   const [expanded, setExpanded] = useState(false);
@@ -249,6 +265,7 @@ function RulesInner() {
   const callout = filter === "never-ran" ? null : neverRanCallout(all);
 
   const [pending, setPending] = useState<PendingAct | null>(null);
+  const [moving, setMoving] = useState<MovingAutomation | null>(null);
   const [actError, setActError] = useState<string | null>(null);
   const refresh = async () => {
     await Promise.all([
@@ -320,6 +337,16 @@ function RulesInner() {
         ? reactionRuleAction(pod)
         : null
       : ruleRowAction(rule, health);
+    // A space's own automation moves; a pod rule or a pod-wide one does not.
+    const homeId = pod ? null : rule.workspaceId;
+    const menu = homeId ? (
+      <AutomationRowMenu
+        name={rule.name}
+        onMove={() =>
+          setMoving({ id: rule.id, name: rule.name, workspaceId: homeId })
+        }
+      />
+    ) : null;
     return {
       when: pod
         ? pod.when
@@ -334,20 +361,26 @@ function RulesInner() {
       space: spaceName(rule.workspaceId),
       lastRun: formatRelative(rule.lastRunAt, { empty: "never" }),
       pill: healthReady ? rulePill(rule, health) : undefined,
-      action: act ? (
-        <RuleActButton
-          act={act}
-          onPress={() => {
-            setActError(null);
-            setPending({
-              kind: act,
-              id: rule.id,
-              name: rule.name,
-              ...(pod ? { pod: true as const } : {}),
-            });
-          }}
-        />
-      ) : undefined,
+      action:
+        act || menu ? (
+          <div className="flex items-center justify-end gap-1">
+            {act && (
+              <RuleActButton
+                act={act}
+                onPress={() => {
+                  setActError(null);
+                  setPending({
+                    kind: act,
+                    id: rule.id,
+                    name: rule.name,
+                    ...(pod ? { pod: true as const } : {}),
+                  });
+                }}
+              />
+            )}
+            {menu}
+          </div>
+        ) : undefined,
     };
   }
 
@@ -478,12 +511,37 @@ function RulesInner() {
               name={{
                 header: "Name",
                 width: "minmax(0,2fr)",
-                label: (rule) => rule.name,
-                sub: (rule) => (
-                  <span className="text-[12px] text-foreground/65">
-                    {view(rule).origin}
-                  </span>
-                ),
+                label: (rule) => nameOf(rule),
+                sub: (rule) => {
+                  const mark = startMark(ts, rule.startsProcess);
+                  const markHref = mark
+                    ? objectPage("playbook", mark.processId)
+                    : null;
+                  return (
+                    <span className="text-[12px] text-foreground/65">
+                      {view(rule).origin}
+                      {mark && !markHref && (
+                        <>
+                          {" · "}
+                          {mark.label}
+                        </>
+                      )}
+                      {mark && markHref && (
+                        <>
+                          {" · "}
+                          <Link
+                            href={markHref}
+                            data-starts-process=""
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-medium text-primary underline-offset-4 hover:underline"
+                          >
+                            {mark.label}
+                          </Link>
+                        </>
+                      )}
+                    </span>
+                  );
+                },
               }}
               columns={[
                 {
@@ -520,7 +578,7 @@ function RulesInner() {
                 },
               ]}
               action={{
-                width: "6.5rem",
+                width: "9rem",
                 cell: (rule) => view(rule).action,
               }}
               phone={(rule) => {
@@ -529,11 +587,14 @@ function RulesInner() {
                   Icon: podById.has(rule.id) ? Cog : Zap,
                   secondary: [
                     row.origin,
+                    startMark(ts, rule.startsProcess)?.label,
                     row.when,
                     row.space,
                     `Last run ${row.lastRun}`,
                     row.runs ?? runsPhrase(rule),
-                  ].join(" · "),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
                   status: row.pill,
                 };
               }}
@@ -625,6 +686,12 @@ function RulesInner() {
           <p className="text-[12.5px] text-status-down">{actError}</p>
         )}
       </ConfirmModal>
+      <MoveToSpaceSheet
+        moving={moving}
+        spaces={spaces.data ?? []}
+        onClose={() => setMoving(null)}
+        onMoved={refresh}
+      />
     </PageShell>
   );
 }
@@ -632,6 +699,8 @@ function RulesInner() {
 type RuleRow = RuleFacts & {
   workspaceId: string | null;
   triggerConfig: unknown;
+  /** The process it starts (`automations.listPage`); absent on pod rules. */
+  startsProcess?: StartsProcess | null;
 };
 
 interface RuleRowView {

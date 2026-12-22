@@ -39,28 +39,33 @@ import {
   events,
   EventRepository,
   focusSessions,
-  gte,
   ilike,
   inArray,
   isNotNull,
   isNull,
   listableEntityWhere,
   listHolds,
+  listSubjectMoves,
   profiles,
   ProfileResolutionService,
   projectTracks,
   relations,
   releaseStatusSignal,
+  repoState,
   sql,
+  statusSignalRaised,
   trackParticipants,
   users,
   type CurrentHold,
   type StatusSignalEpisode,
+  type SubjectMove,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
+import { readEvents } from "@synap/database/read-events";
 import type { SQL } from "drizzle-orm";
 import { emitSideEffects } from "@synap/events";
 import { pushStatusSignal } from "./status-realtime.js";
+import { resumedSince } from "./hold-signal-run.js";
 import { createLogger } from "@synap-core/core";
 import {
   DATE_APPROACHING_DAYS,
@@ -461,7 +466,7 @@ async function holdCandidates(now: Date): Promise<SignalCandidate[]> {
       ))
       listed.add(r.id);
   }
-  return holds
+  const candidates = holds
     .filter(
       (h): h is CurrentHold & { subjectType: SignalSubjectType } =>
         isSignalSubject(h.subjectType) &&
@@ -490,6 +495,88 @@ async function holdCandidates(now: Date): Promise<SignalCandidate[]> {
         holdReason: h.hold.reason ?? null,
       },
     }));
+  // Fail safe: a throw here must never drop the never-told subjects. The
+  // unfiltered candidates are claimed as before, so the worst case is a
+  // repeat notice.
+  return oneNoticePerPause(candidates).catch((err) => {
+    logger.error(
+      { err },
+      "status watcher: one-notice-per-pause could not be read - hold reviews are raised unfiltered this tick"
+    );
+    return candidates;
+  });
+}
+
+/**
+ * ONE notice per held subject until it resumes (founder D3, 21 Dec 2026).
+ * A hold's own key (`transitionId:reviewBy`) is new each time the pause is
+ * re-held or its review date moves, so "paused longer than planned" came back
+ * for the same pause (x30). A subject that already has a `hold_review_due`
+ * claim and has NOT left its pause since (no move to a non-paused status
+ * recorded after the claim) keeps that claim's key, so the claim is already
+ * taken and nothing is raised. A subject that resumed and was paused again
+ * keeps its own new key: a new pause is news.
+ *
+ * A move on another facet of the same entity that is not a pause counts as a
+ * resume here: the cost is one extra notice, never a lost one.
+ */
+async function oneNoticePerPause(
+  cands: SignalCandidate[]
+): Promise<SignalCandidate[]> {
+  if (cands.length === 0) return cands;
+  const subjectKey = (type: string, id: string) => `${type}\u0000${id}`;
+  const prior = new Map<string, { episodeKey: string; raisedAt: Date }>();
+  for (const part of chunks(cands.map((c) => c.facetId ?? c.subjectId))) {
+    for (const r of await db
+      .select({
+        subjectType: statusSignalRaised.subjectType,
+        subjectId: statusSignalRaised.subjectId,
+        episodeKey: statusSignalRaised.episodeKey,
+        raisedAt: statusSignalRaised.raisedAt,
+      })
+      .from(statusSignalRaised)
+      .where(
+        and(
+          eq(statusSignalRaised.signal, "hold_review_due"),
+          inArray(statusSignalRaised.subjectId, part)
+        )
+      )) {
+      const k = subjectKey(r.subjectType, r.subjectId);
+      const seen = prior.get(k);
+      if (!seen || seen.raisedAt < r.raisedAt) prior.set(k, r);
+    }
+  }
+  const told = cands.filter((c) =>
+    prior.has(subjectKey(c.subjectType, c.facetId ?? c.subjectId))
+  );
+  if (told.length === 0) return cands;
+  // Only the moves after the earliest claim can be a resume; one bounded
+  // read per chunk, like every other `IN (...)` here.
+  const floor = Math.min(
+    ...told.map((c) =>
+      prior
+        .get(subjectKey(c.subjectType, c.facetId ?? c.subjectId))!
+        .raisedAt.getTime()
+    )
+  );
+  const moves: SubjectMove[] = [];
+  for (const part of chunks(told)) {
+    for (const m of await listSubjectMoves(
+      db,
+      part.map((c) => ({
+        subjectType: c.subjectType,
+        subjectId: c.subjectId,
+      }))
+    ))
+      if (Date.parse(m.recordedAt) > floor) moves.push(m);
+  }
+  return cands.map((c) => {
+    const p = prior.get(subjectKey(c.subjectType, c.facetId ?? c.subjectId));
+    if (!p) return c;
+    return resumedSince(moves, c, p.raisedAt)
+      ? c
+      : { ...c, episodeKey: p.episodeKey };
+  });
 }
 
 /**
@@ -506,21 +593,32 @@ async function devCandidates(
   now: Date,
   result: { unrouted: number }
 ): Promise<SignalCandidate[]> {
-  const repoOf = drizzleSql`lower(${events.data}->>'repo')`;
-  const rows = await db
-    .selectDistinctOn([repoOf], {
-      id: events.id,
-      data: events.data,
-      userId: events.userId,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, DEV_LOOP_EVENT_TYPES.repoSnapshot),
-        gte(events.timestamp, new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS))
-      )
-    )
-    .orderBy(repoOf, desc(events.timestamp));
+  // The newest snapshot of each repo, off its projection (`repo_state`,
+  // 0548) joined to the event inside the window: the newest per key, then
+  // the newest key per repo, is the newest per repo.
+  const rows = await readEvents(
+    {
+      types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
+      since: new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS),
+    },
+    (ev) =>
+      db
+        .selectDistinctOn([repoState.repo], {
+          id: ev.c.id,
+          data: ev.c.data,
+          userId: ev.c.userId,
+        })
+        .from(repoState)
+        .innerJoin(
+          ev.from,
+          and(
+            eq(ev.c.id, repoState.eventId),
+            eq(ev.c.timestamp, repoState.eventAt)
+          )
+        )
+        .where(ev.where)
+        .orderBy(repoState.repo, desc(ev.c.timestamp))
+  );
   if (rows.length === 0) return [];
   // The owners a snapshot's poster may READ (owner or roster), as its
   // sessions and culprit facts are read: another person's `main red: …`

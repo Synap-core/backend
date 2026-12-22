@@ -107,6 +107,8 @@ export { registerManifestRoutes } from "./manifest.js";
 export { registerDiscoverRoutes } from "./discover.js";
 export { registerOrientRoutes } from "./orient.js";
 export { registerPodConfigRoutes } from "./pod-config.js";
+export { registerPodPurposeRoutes } from "./pod-purpose.js";
+export { registerRendererBundlesRoutes } from "./renderer-bundles.js";
 export { registerPodAdoptRoutes } from "./pod-adopt.js";
 export { registerFederationRoutes } from "./federation.js";
 export { registerKeysRoutes } from "./keys.js";

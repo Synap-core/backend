@@ -136,6 +136,12 @@ export const vocabularySentencesEn = {
   "vocabulary.membersDecide.unnamed": "Item members decide",
   // `resolveHandedToLabel`: a slot handed to an agent (past).
   "vocabulary.handedTo": "Handed to {name}",
+  // `resolveRunEndLabel`: how a session's worker run ended (status
+  // `run_<result>`), with the run's own reason (0537). Without a reason the
+  // status row (`status.run_<result>`) is the words.
+  "vocabulary.runEnded.delivered.reason": "Ended: delivered ({reason})",
+  "vocabulary.runEnded.blocked.reason": "Ended: blocked ({reason})",
+  "vocabulary.runEnded.no_result.reason": "Ended: no result ({reason})",
   // `resolveChildActRoomLine`: the room line of a person's (or their
   // orchestrator's) act on a session's running agent (plan 50e1ee8e W2);
   // a reassign says `vocabulary.handedTo`.
@@ -169,6 +175,13 @@ export const vocabularySentencesEn = {
     "{who} does not take {work}: it takes {takes} only.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} does not take {work}: what its program accepts and what its computer takes have nothing in common.",
+  // `resolveAccessWidenTitle`: the ONE card for a missing permission (an
+  // open access request, plan aad5dabc S1): what was blocked, the key, and
+  // what it needs (`{needs}`: the permissions' own labels, then "and N more").
+  "vocabulary.accessWiden.needs":
+    '{more, plural, =0 {API key "{key}" needs: {needs}} other {API key "{key}" needs: {needs} and # more}}',
+  "vocabulary.accessWiden.needsFor":
+    '{more, plural, =0 {For "{work}", API key "{key}" needs: {needs}} other {For "{work}", API key "{key}" needs: {needs} and # more}}',
   // `resolveOrchestratorHandOffLine`: the person's "my orchestrator may hand
   // work without asking" switch for one space (`governanceRules.
   // orchestratorHandOff`); `{who}` is the orchestrator's name.
@@ -297,6 +310,14 @@ export const vocabularySentencesEn = {
   "vocabulary.place.unbounded.heading": "Anywhere you can reach",
   "vocabulary.place.unbounded.phrase": "anywhere you can reach",
   "vocabulary.place.in": "in {where}",
+  // What a document's format is called (`document-format-words.ts`); html
+  // reads the registry's noun (`kind.html`).
+  "vocabulary.documentFormat.markdown": "Text",
+  "vocabulary.documentFormat.text": "Plain text",
+  "vocabulary.documentFormat.code": "Code",
+  "vocabulary.documentFormat.pdf": "PDF",
+  "vocabulary.documentFormat.docx": "Word document",
+  "vocabulary.documentFormat.other": "File",
   "vocabulary.place.count": "{n} {nouns}",
   "vocabulary.place.projects.someOne": "a {noun}",
   "vocabulary.place.projects.named": "{noun} {names}",

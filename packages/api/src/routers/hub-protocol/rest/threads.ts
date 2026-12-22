@@ -1347,6 +1347,7 @@ export function registerThreadsRoutes(app: HubHono): void {
       if (
         c.get("agentUserId") &&
         body.intent === undefined &&
+        body.cause === undefined &&
         body.kind === "question"
       ) {
         const refusal = roomQuestionSlotRefusal(
@@ -1405,12 +1406,12 @@ export function registerThreadsRoutes(app: HubHono): void {
       // already attributable to the session through the channel.
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
 
-      // A COORDINATION POST (`intent`): an agent's typed message to ANOTHER
-      // session — the one whose room this thread is. The ONE codec the MCP
+      // A COORDINATION POST (`intent`, or a `cause`: a reply): an agent's
+      // typed message to ANOTHER session — the one whose room this thread is. The ONE codec the MCP
       // door uses (`session-post.ts`) derives the sender, the target and the
       // wake; it never notifies the person and never starts a turn.
       let sessionPost: ResolvedSessionPost | undefined;
-      if (body.intent !== undefined) {
+      if (body.intent !== undefined || body.cause !== undefined) {
         if (
           body.kind === "question" ||
           body.slotLabel !== undefined ||
@@ -1442,18 +1443,23 @@ export function registerThreadsRoutes(app: HubHono): void {
       // post gets its kind (+ the slot a question is about) persisted, so the
       // owner's reply can answer it — and, for a coordination post, the stamp
       // the codec built.
-      const clientMetadata = withoutServerOwnedMessageMeta(anchorGate.metadata);
-      const postMetadata = ctxAgentUserId
-        ? {
-            ...(clientMetadata ?? {}),
-            [ROOM_POST_META_KEY]: roomPostMeta(body.kind, body.slotLabel),
-            ...(sessionPost
-              ? { [SESSION_POST_META_KEY]: sessionPost.meta }
-              : {}),
-          }
-        : clientMetadata;
-
       const owed = await db.transaction(async (tx) => {
+        // The wake is decided HERE, in the insert's transaction, under the
+        // pair lock (`ResolvedSessionPost.settle`).
+        if (sessionPost) await sessionPost.settle(tx, msgId);
+        const clientMetadata = withoutServerOwnedMessageMeta(
+          anchorGate.metadata
+        );
+        const postMetadata = ctxAgentUserId
+          ? {
+              ...(clientMetadata ?? {}),
+              [ROOM_POST_META_KEY]: roomPostMeta(body.kind, body.slotLabel),
+              ...(sessionPost
+                ? { [SESSION_POST_META_KEY]: sessionPost.meta }
+                : {}),
+            }
+          : clientMetadata;
+
         await tx.insert(messages).values({
           id: msgId,
           channelId: threadId,

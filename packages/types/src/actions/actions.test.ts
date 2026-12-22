@@ -28,6 +28,7 @@ import {
   type EmbedAskRead,
 } from "../ask/index.js";
 import { CELL_BRIDGE_WRITE_OPS } from "../cell-bridge/index.js";
+import type { RoomChildCard } from "../session-room/index.js";
 import {
   proposalEmbedRead,
   proposalRevisionOf,
@@ -119,6 +120,21 @@ describe("the action table", () => {
       "set-space-icon",
       "approve-proposal",
       "reject-proposal",
+      "stop-session",
+      // Frame contract 50: an act ask's "I did this", the room's actions.
+      "attest-ask",
+      "react-to-message",
+      "pin-message",
+      "unpin-message",
+      "edit-message",
+      "delete-message",
+      "start-thread",
+      "answer-route-choice",
+      "settle-relayed-answer",
+      "trigger-automation",
+      "add-room-member",
+      "remove-room-member",
+      "bind-room",
     ]);
     expect(BLOCK_ACTIONS["answer-ask"].door).toBe("focusSessions.answerOutput");
     expect(BLOCK_ACTION_RESULTS).toEqual([
@@ -174,6 +190,26 @@ describe("blockActions: what a block offers, from its read alone", () => {
     const [action] = blockActions({ kind: "ask", read: readOf(s) });
     expect(action!.fingerprint).toBe(askFingerprint({ mode: "confirm" }));
     expect(action!.fingerprint).not.toBe(askFingerprint(null));
+  });
+
+  it('an open act ask also offers attest-ask ("I did this"), bound to the same slot and ask; a confirm ask does not', () => {
+    const ACT = { mode: "act", steps: ["Open the bank page", "Pay"] } as const;
+    const s = session();
+    (s.expectedOutputs[1] as Record<string, unknown>).ask = ACT;
+    const actions = blockActions({ kind: "ask", read: readOf(s) });
+    expect(actions.map((a) => a.action)).toEqual(["answer-ask", "attest-ask"]);
+    expect(actions[1]).toMatchObject({
+      door: "focusSessions.attestOutput",
+      subject: { kind: "session", id: SESSION },
+      bound: { slot: "budget-2" },
+      canAct: true,
+      fingerprint: askFingerprint(ACT),
+    });
+    expect(
+      blockActions({ kind: "ask", read: readOf(session()) }).map(
+        (a) => a.action
+      )
+    ).toEqual(["answer-ask"]);
   });
 
   it("nothing to do in any other state: loading, failed, hidden, answered, elsewhere", () => {
@@ -499,5 +535,91 @@ describe("the proposal card's actions: approve and reject in place (frame contra
       status: "approved",
       data: { result: "applied" },
     });
+  });
+});
+
+describe("a child card's Stop (frame contract 49)", () => {
+  const CHILD = "55555555-5555-4555-8555-555555555555";
+  const child = (over: Partial<RoomChildCard> = {}): RoomChildCard => ({
+    sessionId: CHILD,
+    title: "Build the door",
+    status: "active",
+    statusLabel: "Active",
+    agent: {
+      state: "working",
+      name: "Claude Code",
+      computer: "MacBook",
+      since: null,
+    },
+    agentUserId: "agent-1",
+    role: null,
+    computer: "MacBook",
+    lastLine: null,
+    question: null,
+    openQuestions: 0,
+    run: null,
+    tookOverFrom: null,
+    ...over,
+  });
+
+  it("names the child-run door: the agent comes off, its run ends now", () => {
+    expect(BLOCK_ACTIONS["stop-session"]).toMatchObject({
+      door: "focusSessions.detachAgent",
+      subjectKind: "session",
+      input: { agentId: "string!" },
+      confirm: true,
+      destructive: true,
+    });
+  });
+
+  it("a child an agent holds: Stop, bound to the agent the card shows", () => {
+    const [stop, ...rest] = blockActions({ kind: "child", read: child() });
+    expect(rest).toEqual([]);
+    expect(stop).toMatchObject({
+      action: "stop-session",
+      subject: { kind: "session", id: CHILD },
+      bound: { agentId: "agent-1" },
+      fingerprint: "agent-1",
+      canAct: true,
+    });
+    // The person never re-targets it: the read's agent wins over the input.
+    expect(blockActPayload(stop!, { agentId: "someone-else" })).toEqual({
+      action: "stop-session",
+      subjectId: CHILD,
+      input: { agentId: "agent-1" },
+      fingerprint: "agent-1",
+    });
+  });
+
+  it("nothing to stop: no agent holds it, or it ended", () => {
+    expect(
+      blockActions({ kind: "child", read: child({ agentUserId: null }) })
+    ).toEqual([]);
+    for (const status of ["closed", "cancelled", "failed"])
+      expect(blockActions({ kind: "child", read: child({ status }) })).toEqual(
+        []
+      );
+  });
+
+  it("a read-only host draws it, not the viewer's to press", () => {
+    const [stop] = blockActions(
+      { kind: "child", read: child() },
+      { readOnly: true }
+    );
+    expect(stop?.canAct).toBe(false);
+  });
+
+  it("its input is the agent alone", () => {
+    expect(
+      pickBlockActionInput("stop-session", {
+        agentId: "agent-1",
+        removeAs: "take_over",
+      })
+    ).toEqual({
+      ok: true,
+      action: "stop-session",
+      input: { agentId: "agent-1" },
+    });
+    expect(pickBlockActionInput("stop-session", {}).ok).toBe(false);
   });
 });

@@ -707,7 +707,6 @@ function ProposalBody({
       sourceExits={sourceExits}
       sourceState={sourceState}
       workspaceName={workspaceName}
-      identity={viewer.identity}
       onDecided={() => {
         afterDecision();
         void query.refetch();

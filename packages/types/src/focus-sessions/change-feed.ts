@@ -17,7 +17,10 @@
  * in the room, a coordination post the pod marked `wake` (blocked_on_you /
  * handoff, inside its loop and rate guards), a decided proposal, a PR merged
  * or closed, checks that finished, a session this one waits on that ended, a
- * "Needs a look" signal, and a pause the pod resumed (a hold's `until` met).
+ * "Needs a look" signal, a pause the pod resumed (a hold's `until` met), and
+ * the pod waking the session (`session_woken`: a `wake_session` Wait on it
+ * fired, e.g. a lane's run ended blocked, so every client hears its lead
+ * woken, not only the CLI's `signalAt`).
  * Not waking: a stage move, any other status move, a hold being set.
  *
  * An event the woken agent caused ITSELF never rings (finding bd970b41): an
@@ -45,6 +48,7 @@ export const SESSION_CHANGE_KINDS = [
   "hold_set",
   "blocker_ended",
   "signal_raised",
+  "session_woken",
 ] as const;
 export type SessionChangeKind = (typeof SESSION_CHANGE_KINDS)[number];
 
@@ -66,6 +70,7 @@ export const SESSION_CHANGE_WAKE = {
   hold_set: "never",
   blocker_ended: "always",
   signal_raised: "always",
+  session_woken: "always",
 } as const satisfies Record<SessionChangeKind, "always" | "never" | "when">;
 
 /** The kinds that wake at least sometimes: what a client asks the feed for. */
@@ -83,6 +88,12 @@ export interface WakeViewer {
  */
 export interface WakeRuleEvent {
   kind: string;
+  /**
+   * `asserted`: the fact came from a source that proved only a shared secret
+   * (the pod's own stamp on it). Such an event is news to show, never a
+   * doorbell: only a person's accept, or a verified copy, rings.
+   */
+  trust?: unknown;
   /** `session_message`: the pod's verdict at the post (false once read). */
   wake?: unknown;
   answer?: { relayedBy?: string | null } | null;
@@ -121,6 +132,9 @@ export function isWakeWorthy(
   viewer: WakeViewer = { agentUserId: null }
 ): boolean {
   if (!Object.hasOwn(SESSION_CHANGE_WAKE, event.kind)) return false;
+  // An unverified fact wakes nothing, whatever its kind's rule: acting on what
+  // a shared-secret source said is a proposal for a person, not a wake.
+  if (event.trust === "asserted") return false;
   const rule = SESSION_CHANGE_WAKE[event.kind as SessionChangeKind];
   if (rule !== "when") return rule === "always";
   const self = viewer.agentUserId;

@@ -28,6 +28,8 @@ const USER_ID = "user-1";
 const OTHER_USER_ID = "user-2";
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const JOB_ID = "22222222-2222-4222-8222-222222222222";
+const AGENT_SESSION_ID = "55555555-5555-4555-8555-555555555555";
+const EXPLICIT_SESSION_ID = "66666666-6666-4666-8666-666666666666";
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
@@ -115,15 +117,19 @@ import {
   type KeyGrant,
 } from "@synap/database";
 import { registerCaptureRoutes } from "./capture.js";
+import { resolveImportSession } from "../../../services/import/session.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 function buildTestApp(
-  scopes: string[] = ["hub-protocol.write", "hub-protocol.read"]
+  scopes: string[] = ["hub-protocol.write", "hub-protocol.read"],
+  headerSessionId?: string
 ): HubHono {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("/*", async (c, next) => {
     c.set("userId", USER_ID);
     c.set("scopes", scopes);
+    // What the X-Session-Id middleware sets once the header verifies.
+    if (headerSessionId) c.set("sessionId", headerSessionId);
     await next();
   });
   registerCaptureRoutes(app);
@@ -317,6 +323,28 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
     expect(((await res.json()) as { output: unknown }).output).toEqual({
       proposalId: "prop-1",
+    });
+  });
+
+  it("a run that filed nothing because the same read waits for review says so (finding 55b4b295)", async () => {
+    readJobMock.mockResolvedValue({
+      state: "completed",
+      userId: USER_ID,
+      createdOn: null,
+      completedOn: null,
+      output: {
+        proposalId: "prop-1",
+        workspaceId: null,
+        findings: [],
+        deduplicated: true,
+      },
+    });
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(((await res.json()) as { output: unknown }).output).toEqual({
+      proposalId: "prop-1",
+      workspaceId: null,
+      findings: [],
+      deduplicated: true,
     });
   });
 
@@ -561,6 +589,33 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
         expireInSeconds: 4 * 60 * 60,
       }
     );
+  });
+
+  it("opens a top-level run when the caller has an open session but sent no explicit one", async () => {
+    // The CLI tags every call with the conversation's session (X-Session-Id);
+    // that implicit handle must not parent the run (finding c56ef9c7).
+    const app = buildTestApp(undefined, AGENT_SESSION_ID);
+    const res = await postEnqueue(app, validBody());
+
+    expect(res.status).toBe(202);
+    const input = vi.mocked(resolveImportSession).mock.calls[0]?.[1] as {
+      sessionId?: string | null;
+    };
+    expect(input.sessionId).toBeNull();
+  });
+
+  it("files the run under an explicit body session (--session)", async () => {
+    const app = buildTestApp(undefined, AGENT_SESSION_ID);
+    const res = await postEnqueue(
+      app,
+      validBody({ sessionId: EXPLICIT_SESSION_ID })
+    );
+
+    expect(res.status).toBe(202);
+    const input = vi.mocked(resolveImportSession).mock.calls[0]?.[1] as {
+      sessionId?: string | null;
+    };
+    expect(input.sessionId).toBe(EXPLICIT_SESSION_ID);
   });
 
   it("sends the job with no retry and its own expiry, so a long analyze is never redelivered while it runs", async () => {

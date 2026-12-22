@@ -65,6 +65,7 @@ vi.mock("../../routers/hub-protocol/playbook-doors.js", () => ({
 import {
   buildSpaceBrief,
   briefBytes,
+  fitBrief,
   BRIEF_BUDGET_BYTES,
   BRIEF_PLAYBOOK_CAP,
   resolveSpacePurpose,
@@ -618,6 +619,127 @@ describe("buildSpaceBrief", () => {
     expect(brief.rules).toEqual(["brand-store-typed"]);
   });
 
+  describe("context anchors with ids, and fetch hints", () => {
+    const uuid = (i: number) =>
+      `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    const withBrief = (onboarding: Record<string, unknown>) =>
+      build({
+        ...brandLibrary,
+        settings: {
+          onboarding: { ...brandLibrary.settings.onboarding, ...onboarding },
+        },
+      });
+
+    it("(a) serves context anchors WITH their entity ids, capped at 8; `context` keeps the kind slugs", async () => {
+      const brief = await withBrief({
+        anchors: [
+          { profileSlug: "brand-identity", role: "root", entityId: "e-root" },
+          ...Array.from({ length: 11 }, (_, i) => ({
+            profileSlug: `ctx-${i}`,
+            role: "context",
+            entityId: uuid(i),
+          })),
+          // No id: only in `context`, never a ref. A repeated id: once.
+          { profileSlug: "no-id", role: "context" },
+          { profileSlug: "ctx-0", role: "context", entityId: uuid(0) },
+        ],
+      });
+      const refs = brief.anchors?.contextRefs ?? [];
+      expect(refs).toHaveLength(8);
+      expect(refs[0]).toEqual({ kind: "ctx-0", entityId: uuid(0) });
+      expect(refs[7]).toEqual({ kind: "ctx-7", entityId: uuid(7) });
+      expect(brief.anchors?.context).toContain("no-id");
+      expect(brief.anchors?.context).toContain("ctx-10");
+      expect(brief.anchors?.root).toEqual({
+        kind: "brand-identity",
+        entityId: "e-root",
+      });
+    });
+
+    it("(b) serves the stored fetch hints, clipped, skipping empty ones", async () => {
+      const brief = await withBrief({
+        fetch: [
+          { profileSlug: "brand-rule", note: "the do's and don'ts" },
+          { query: "brand voice", note: "tone" },
+          { note: "a hint with nothing to fetch" },
+          ...Array.from({ length: 9 }, (_, i) => ({ query: `q${i}` })),
+        ],
+      });
+      expect(brief.fetch).toHaveLength(6);
+      expect(brief.fetch?.[0]).toEqual({
+        kind: "brand-rule",
+        note: "the do's and don'ts",
+      });
+      expect(brief.fetch?.[1]).toEqual({ query: "brand voice", note: "tone" });
+      expect(brief.fetch?.[2]).toEqual({ query: "q0" });
+      const none = await build();
+      expect(none).not.toHaveProperty("fetch");
+      expect(none.anchors?.contextRefs).toBeUndefined();
+    });
+
+    it("(c) many anchors and hints hold 2,048 bytes, and go BEFORE rules", async () => {
+      const prose = (n: number) => "z".repeat(n);
+      h.ranked = Array.from({ length: 8 }, (_, i) =>
+        row(`kind-${i}`, {
+          workspaceId: WS,
+          entityCount: 1,
+          description: prose(80),
+        })
+      );
+      const onboarding = {
+        purpose: prose(230),
+        framing: prose(240),
+        anchors: [
+          { profileSlug: "kind-0", role: "root", entityId: uuid(99) },
+          ...Array.from({ length: 12 }, (_, i) => ({
+            profileSlug: `context-kind-${i}`,
+            role: "context",
+            entityId: uuid(i),
+          })),
+        ],
+        fetch: Array.from({ length: 8 }, (_, i) => ({
+          profileSlug: `kind-${i}`,
+          query: prose(100),
+          note: prose(100),
+        })),
+        rules: Array.from({ length: 5 }, (_, i) => ({ key: `rule-key-${i}` })),
+      };
+      const brief = await build({
+        ...brandLibrary,
+        description: null,
+        settings: { onboarding },
+      });
+      expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+      // Non-vacuity: both new parts really were shed, fetch first.
+      const t = brief.trimmed ?? [];
+      expect(t).toContain("fetch");
+      expect(t).toContain("anchors.contextRefs");
+      expect(t.indexOf("fetch")).toBeLessThan(t.indexOf("anchors.contextRefs"));
+      expect(brief.fetch).toBeUndefined();
+      expect(brief.anchors?.contextRefs).toBeUndefined();
+      // Rules are protected: still all there, and never named in `trimmed`.
+      expect(brief.rules).toHaveLength(5);
+      expect(t.some((n) => n.startsWith("rules"))).toBe(false);
+      expect(brief.anchors?.root).toEqual({
+        kind: "kind-0",
+        entityId: uuid(99),
+      });
+    });
+
+    it("(c2) a brief with a few anchors and hints keeps them all, untrimmed, under budget", async () => {
+      const brief = await withBrief({
+        anchors: [
+          { profileSlug: "brand-rule", role: "context", entityId: uuid(1) },
+        ],
+        fetch: [{ profileSlug: "brand-color", note: "palette" }],
+      });
+      expect(brief.trimmed).toBeUndefined();
+      expect(brief.anchors?.contextRefs).toHaveLength(1);
+      expect(brief.fetch).toHaveLength(1);
+      expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+    });
+  });
+
   it("a small brief is untrimmed, and a name that only restates the slug is omitted", async () => {
     const brief = await build();
     expect(brief.trimmed).toBeUndefined();
@@ -1050,5 +1172,75 @@ describe("declared requests (`intents`) and the 2 KB budget", () => {
     expect(brief.purpose).toBeTruthy();
     expect(brief.persona).toBeTruthy();
     expect(JSON.stringify(brief.skills)).toMatch(/creative-director/);
+  });
+});
+
+describe("fitBrief — the playbook list goes before anchors and fetch, and room is back-filled", () => {
+  const id = (i: number) =>
+    `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+  const kinds = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      slug: `place-${i}`,
+      entityCount: i,
+    }));
+  const builderShaped = (): BuiltSpaceBrief => ({
+    workspaceId: WS,
+    name: "Workshop",
+    purpose: "p".repeat(240),
+    persona: "f".repeat(240),
+    anchors: {
+      root: { kind: "place-0", entityId: id(900) },
+      context: Array.from({ length: 7 }, (_, i) => `place-${i + 1}`),
+      contextRefs: Array.from({ length: 7 }, (_, i) => ({
+        kind: `place-${i + 1}`,
+        entityId: id(i),
+      })),
+    },
+    fetch: [{ kind: "note", query: "latest", note: "Read this first" }],
+    rules: ["rule-a", "rule-b"],
+    keyKinds: kinds(10),
+    playbooks: {
+      items: Array.from({ length: 8 }, (_, i) => ({
+        id: id(100 + i),
+        name: `A playbook name number ${i} for this workshop`,
+      })),
+      total: 37,
+    },
+    more: "More: list_playbooks.",
+  });
+
+  it("(a) a Builder-like brief keeps the anchor refs and fetch, sheds the playbook list", () => {
+    const brief = fitBrief(builderShaped());
+    expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+    expect(brief.anchors?.contextRefs).toHaveLength(7);
+    expect(brief.anchors?.context).toHaveLength(7);
+    expect(brief.anchors?.root?.entityId).toBe(id(900));
+    expect(brief.fetch).toHaveLength(1);
+    expect(brief.trimmed).toContain("playbooks.items");
+    expect(brief.trimmed).not.toContain("fetch");
+    expect(brief.trimmed).not.toContain("anchors.contextRefs");
+    expect(brief.playbooks).toEqual({ items: [], total: 37 });
+  });
+
+  it("(b) back-fill: a rung that freed more than it needed is restored from the input, and `trimmed` stops naming it", () => {
+    // No playbooks: the ladder sheds `fetch` (small), then `anchors.contextRefs`
+    // (large). The second overshoots, so `fetch` fits back.
+    const input: BuiltSpaceBrief = {
+      ...builderShaped(),
+      playbooks: undefined,
+    };
+    const shedBoth = {
+      ...input,
+      fetch: undefined,
+      anchors: { ...input.anchors, contextRefs: undefined },
+      trimmed: ["fetch", "anchors.contextRefs"],
+    };
+    const budget = briefBytes(shedBoth) + 100;
+    expect(briefBytes(input)).toBeGreaterThan(budget);
+    const out = fitBrief(input, budget);
+    expect(briefBytes(out)).toBeLessThanOrEqual(budget);
+    expect(out.fetch).toEqual(input.fetch);
+    expect(out.anchors?.contextRefs).toBeUndefined();
+    expect(out.trimmed).toEqual(["anchors.contextRefs"]);
   });
 });

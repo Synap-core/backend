@@ -74,6 +74,7 @@ import {
   tools,
   links,
   users,
+  connectionSyncState,
 } from "@synap/database/schema";
 import {
   addCredential,
@@ -116,6 +117,9 @@ const TABLES = [
   tools,
   links,
   users,
+  // A gone connection's run state is cleared here (`clearConnectionSyncState`,
+  // migration 0547).
+  connectionSyncState,
 ] as const;
 
 let client: PGlite;

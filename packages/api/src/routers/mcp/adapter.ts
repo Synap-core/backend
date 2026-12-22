@@ -65,6 +65,7 @@ import { accessHandlers } from "./handlers/access.js";
 import { packageUpdateHandlers } from "./handlers/package-updates.js";
 import { fileHandlers } from "./handlers/files.js";
 import { devApprovalHandlers } from "./handlers/dev-approval.js";
+import { documentReleaseHandlers } from "./handlers/document-release.js";
 import { askPersonHandlers } from "./handlers/ask-person.js";
 import { parseJsonObject, withUiStructuredContent } from "./ui-tools.js";
 import { withReviewSet, writeReviewSet } from "./review-set.js";
@@ -101,6 +102,7 @@ export const TOOL_HANDLERS = {
   ...packageUpdateHandlers,
   ...fileHandlers,
   ...devApprovalHandlers,
+  ...documentReleaseHandlers,
   ...askPersonHandlers,
   // `synap_load_skill` and `synap_call_tool` are answered by the door itself
   // (`tools.execute`, `mcp/index.ts`), never dispatched here.
@@ -118,11 +120,12 @@ export function mcpToolHandler(toolName: string): McpToolHandler | undefined {
 
 /**
  * THE dispatcher every MCP tool call goes through (`tools.execute`, and so
- * `synap_call_tool`'s inner call). A write call claims its durable write
- * receipt first (`write-receipt.ts`): a retry of a call that already wrote
- * gets the first reply marked `writeAck: "duplicate-ignored"`, a twin of a
- * call still running gets `outcome: "in_progress"`, and neither runs the
- * handler again.
+ * `synap_call_tool`'s inner call). A write call runs under the one write
+ * wrapper (`write-receipt.ts` → `write-requests.ts`): a twin of a call still
+ * running gets `outcome: "in_progress"`, a retry of a call whose reply was
+ * never delivered gets that reply marked `writeAck: "duplicate-ignored"`
+ * (neither runs the handler again), and a call past its budget answers
+ * `outcome: "pending"` with an `operationId`.
  */
 export async function executeMCPToolViaHubProtocol(
   toolName: string,

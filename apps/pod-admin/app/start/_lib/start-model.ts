@@ -155,6 +155,57 @@ export function stepPageDestination(
   return { kind: "render", state: read.data };
 }
 
+// ── The "Continue setup" line ───────────────────────────────────────────────
+
+/**
+ * Where the line is never drawn: the journey's own pages (they ARE the
+ * setup) and sign-in. The console shell is not mounted on them today; the
+ * model still refuses them, so a shell mounted wider never nags a person
+ * about the step they are on.
+ */
+const NO_SETUP_LINE_PATHS = ["/start", "/login"] as const;
+
+/** The console's "Continue setup" line: the step it names and where it leads. */
+export interface ContinueSetupLine {
+  step: StartStepId;
+  /** "Step n of of", the same count the `/start` trail shows. */
+  n: number;
+  of: number;
+  href: string;
+}
+
+/**
+ * The line every console page shows while onboarding is due for this
+ * person (founder, 19 Dec 2026: "we don't forget the user when they move
+ * away from it"). Only `/` sent a person back to `/start`; a deep link, Home
+ * included, said nothing. It reads the same `onboarding.startState` the root
+ * gate reads, and the same rule: a pod admin, and the pod says `due`.
+ *
+ * `read` is null while the pod has not answered in this page life, and when
+ * the read FAILED: the line is a nudge, never the door, and a failed read is
+ * never drawn as "setup is done" nor guessed as "setup is due" (Home's band
+ * says the failure where the root gate lands). A journey whose next step is
+ * `done` (or none) has nothing left the person can do: no line.
+ */
+export function continueSetupLine(input: {
+  role: ConsoleRole | null;
+  pathname: string;
+  read: Pick<StartState, "due" | "next"> | null;
+}): ContinueSetupLine | null {
+  const { role, pathname, read } = input;
+  if (role !== "admin" || !read || !read.due) return null;
+  if (
+    NO_SETUP_LINE_PATHS.some(
+      (p) => pathname === p || pathname.startsWith(`${p}/`)
+    )
+  ) {
+    return null;
+  }
+  const step = read.next;
+  if (step === null || !STEPS_WITH_PAGE.includes(step)) return null;
+  return { step, ...startStepNumber(step), href: startStepHref(step) };
+}
+
 // ── S1 ──────────────────────────────────────────────────────────────────────
 
 export interface IntentModel {

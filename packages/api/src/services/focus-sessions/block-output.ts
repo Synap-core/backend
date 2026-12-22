@@ -74,6 +74,7 @@ import { archivedAnswerHistory } from "./answer-history.js";
 import { escalationStop } from "./ask-escalation-stop.js";
 import {
   oweSlotsAsked,
+  newQuestionIds,
   posedBy,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
@@ -86,6 +87,8 @@ import {
   parkedMessage,
   foldedBeforeFiling,
   foldedMessage,
+  mergedIntoAccessRequestBeforeFiling,
+  mergedIntoAccessRequestMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
 import {
@@ -361,7 +364,7 @@ export async function blockExpectedOutput(
 
   // ONE door for the ref floor — the same `isOutputRefVisible` the attach-output
   // doors apply. Checked BEFORE the lock: a refusal must change nothing.
-  if (params.ref || params.ask?.lookedAt?.length) {
+  if (params.ref || params.ask?.lookedAt?.length || params.ask?.show?.length) {
     const unreachable = await findUnreachableOutputRefs({
       userId: params.userId,
       outputs: [
@@ -554,7 +557,7 @@ export async function blockExpectedOutput(
       ? await readAskCost({
           agentUserId: params.agentUserId,
           outputs: lockedAfter,
-          owedAskIds: askedOwed.map((o) => o.id),
+          owedAskIds: newQuestionIds(askedOwed),
           askedTodayBefore: askContext.askedTodayByAgent,
         })
       : null;
@@ -568,11 +571,20 @@ export async function blockExpectedOutput(
   const foldedAdvice = foldedBeforeFiling(lockedBefore, lockedAfter).map(
     foldedMessage
   );
+  // Folded into the key's open access request (check 0): its card, not this.
+  const mergedAdvice = mergedIntoAccessRequestBeforeFiling(
+    lockedBefore,
+    lockedAfter
+  ).map(mergedIntoAccessRequestMessage);
 
   // AFTER the stamp: tell the person (once per session window) that an agent
   // handed them this. Diffed on the slot as loaded vs as stamped, so re-blocking
   // a slot that was already theirs is not a second hand-off.
-  if (parkedAdvice.length === 0 && foldedAdvice.length === 0)
+  if (
+    parkedAdvice.length === 0 &&
+    foldedAdvice.length === 0 &&
+    mergedAdvice.length === 0
+  )
     await notifySessionNeedsYou({
       sessionId: params.sessionId,
       byAgent: !!params.agentUserId,
@@ -639,11 +651,13 @@ export async function blockExpectedOutput(
     envelopeAdvice.length > 0 ||
     parkedAdvice.length > 0 ||
     foldedAdvice.length > 0 ||
+    mergedAdvice.length > 0 ||
     costLine
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
             ...(lifeWarning ? [lifeWarning] : []),
+            ...mergedAdvice,
             ...parkedAdvice,
             ...foldedAdvice,
             ...envelopeAdvice,

@@ -30,14 +30,13 @@ import {
   gte,
   isNull,
   drizzleSql,
-  eventRepository,
   isUniqueViolation,
+  CANONICAL_UUID_RE,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { randomUUID } from "crypto";
 import { emitChatEvent } from "../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../realtime/socket-events.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { getNotificationDef } from "./registry.js";
 import { formatMessage, type ParamValue } from "@synap-core/types/i18n";
 import { sendExpoPush } from "./expo-push.js";
@@ -184,6 +183,15 @@ export interface CreateNotificationInput {
   // Override registry defaults (optional)
   groupKey?: string;
   expiresAt?: Date;
+  /**
+   * WHOSE ACTION RAISED THE NOTICE: the `notification.created` fact's actor
+   * and the session it belongs to. The recipient (`userId`) owns the row and
+   * the fact (its read floor) and is named in the fact's data
+   * (`recipientUserId`); it is never the actor of an agent's notice. Absent:
+   * the request's acting agent, no session.
+   */
+  cause?: { agentUserId?: string | null; sessionId?: string | null };
+
   /**
    * The row's level when the PRODUCER derived one (a needs-you ask's P-level,
    * `NEEDS_YOU_PRIORITY_NOTIFICATION_LEVEL`); else the registry's. Stored on
@@ -726,7 +734,7 @@ export const NotificationService = {
         }
       }
 
-      const inserting = db.insert(notifications).values({
+      const values = {
         workspaceId: input.workspaceId,
         userId: input.userId,
         type: input.type,
@@ -746,7 +754,7 @@ export const NotificationService = {
           (def.expiresAfterMs
             ? new Date(Date.now() + def.expiresAfterMs)
             : undefined),
-      });
+      };
       // THE RACE GUARD (migration 0281). The read above collapses a storm; the
       // partial unique index makes the collapse hold under concurrency — at
       // most one OPEN row per (user, dedupeKey). An insert that loses to an
@@ -759,88 +767,104 @@ export const NotificationService = {
       // a database without the index (a harness, a pod mid-migration) still
       // writes the notification instead of failing every windowed type.
       // No Date bind — postgres.js 3.4.8 crashes on it on the pod image.
-      let row: { id: string } | undefined;
-      try {
-        [row] = await inserting.returning({ id: notifications.id });
-      } catch (err) {
-        if (!dedupeKey || !def.dedupeWindowMs || !isUniqueViolation(err))
-          throw err;
-        [row] = await db
-          .update(notifications)
-          .set({
-            title,
-            body,
-            icon: def.icon ?? null,
-            sourceType: input.sourceType,
-            sourceId: input.sourceId ?? null,
-            workspaceUrl: input.workspaceUrl ?? null,
-            actions,
-            createdAt: drizzleSql`now()`,
-            // Re-raised news expires from its new moment, not the old one.
-            ...(def.expiresAfterMs
-              ? {
-                  expiresAt: drizzleSql`now() + (${def.expiresAfterMs}::bigint * interval '1 millisecond')`,
-                }
-              : {}),
-            // New news resurfaces: a snoozed row that is re-raised comes back
-            // unread (the snooze deferred the OLD occurrence, not this one).
-            status: "unread",
-            snoozedUntil: null,
-          })
-          .where(
-            and(
-              eq(notifications.userId, input.userId),
-              eq(notifications.dedupeKey, dedupeKey),
-              drizzleSql`${notifications.status} IN ('unread', 'snoozed')`,
-              drizzleSql`${notifications.createdAt} < now() - (${def.dedupeWindowMs}::bigint * interval '1 millisecond')`
-            )
-          )
-          .returning({ id: notifications.id });
-        if (!row) {
-          logger.debug(
-            { type: input.type, dedupeKey },
-            "Notification suppressed — an open row holds this dedupe key inside the window"
+      //
+      // THE FACT (durable events W-d, E-β2): `notification.created` is OWED
+      // in the same transaction as the row (or its refresh), then delivered
+      // after the commit: the row and its fact commit together. The insert
+      // runs in a savepoint, so the 23505 it may lose with does not abort the
+      // transaction the refresh and the owe run in. Before, the fact was a
+      // fire-and-forget emit beside a second, bare `notification.created`
+      // events row; the delivery now appends the ONE row.
+      const created = await db.transaction(async (tx) => {
+        let written: { id: string } | undefined;
+        try {
+          [written] = await tx.transaction((sp) =>
+            sp
+              .insert(notifications)
+              .values(values)
+              .returning({ id: notifications.id })
           );
+        } catch (err) {
+          if (!dedupeKey || !def.dedupeWindowMs || !isUniqueViolation(err))
+            throw err;
+          [written] = await tx
+            .update(notifications)
+            .set({
+              title,
+              body,
+              icon: def.icon ?? null,
+              sourceType: input.sourceType,
+              sourceId: input.sourceId ?? null,
+              workspaceUrl: input.workspaceUrl ?? null,
+              actions,
+              createdAt: drizzleSql`now()`,
+              // Re-raised news expires from its new moment, not the old one.
+              ...(def.expiresAfterMs
+                ? {
+                    expiresAt: drizzleSql`now() + (${def.expiresAfterMs}::bigint * interval '1 millisecond')`,
+                  }
+                : {}),
+              // New news resurfaces: a snoozed row that is re-raised comes back
+              // unread (the snooze deferred the OLD occurrence, not this one).
+              status: "unread",
+              snoozedUntil: null,
+            })
+            .where(
+              and(
+                eq(notifications.userId, input.userId),
+                eq(notifications.dedupeKey, dedupeKey),
+                drizzleSql`${notifications.status} IN ('unread', 'snoozed')`,
+                drizzleSql`${notifications.createdAt} < now() - (${def.dedupeWindowMs}::bigint * interval '1 millisecond')`
+              )
+            )
+            .returning({ id: notifications.id });
+          if (!written) {
+            logger.debug(
+              { type: input.type, dedupeKey },
+              "Notification suppressed — an open row holds this dedupe key inside the window"
+            );
+          }
         }
-      }
+        if (!written) return null;
+        return {
+          row: written,
+          owed: await oweEvent(tx, {
+            subjectType: "notification",
+            action: "created",
+            subjectId: written.id,
+            userId: input.userId,
+            // The outbox keys a space by uuid (the canonical text, as the
+            // review fact's `uuidFromTextSql` reads it): anything else is no
+            // space, never a reason to lose the notification.
+            workspaceId:
+              input.workspaceId && CANONICAL_UUID_RE.test(input.workspaceId)
+                ? input.workspaceId
+                : null,
+            data: {
+              notificationId: written.id,
+              notificationType: input.type,
+              category: def.category,
+              recipientUserId: input.userId,
+            },
+            // The cause's actor and session (`cause`), never the recipient:
+            // an agent's proposal raised its notice inside the agent's
+            // session, and the fact named the person told, with no session.
+            ...(input.cause?.agentUserId
+              ? { agentUserId: input.cause.agentUserId }
+              : {}),
+            sessionId: input.cause?.sessionId ?? null,
+            source: "system",
+            delivery: "full",
+          }),
+        };
+      });
 
-      if (!row) return undefined;
+      if (!created) return undefined;
+      const { row, owed } = created;
 
-      // Write to event log for audit trail + cross-pod sync
-      eventRepository
-        .append({
-          id: randomUUID(),
-          version: "v1",
-          type: "notification.created",
-          subjectType: "notification",
-          subjectId: row.id,
-          data: {
-            notificationId: row.id,
-            notificationType: input.type,
-            category: def.category,
-            workspaceId: input.workspaceId,
-            sourceType: input.sourceType,
-            sourceId: input.sourceId,
-          },
-          userId: input.userId,
-          source: "system",
-          timestamp: new Date(),
-        })
-        .catch(() => {}); // non-blocking, non-fatal
-
-      // Trigger automation side-effects for notification.created event type
-      emitSideEffects({
-        subjectType: "notification",
-        action: "created",
-        subjectId: row.id,
-        userId: input.userId,
-        workspaceId: input.workspaceId ?? undefined,
-        data: {
-          notificationId: row.id,
-          notificationType: input.type,
-          category: def.category,
-        },
-      }).catch(() => {}); // non-blocking, non-fatal
+      // The automation fan-out and the fact's ONE events row (audit trail,
+      // cross-pod sync): the owed fact's delivery (never throws).
+      await dispatchOwed(owed);
 
       // Emit real-time event to the RECIPIENT's user room
       const payload: NotificationPayload = {
@@ -1209,6 +1233,8 @@ export const NotificationService = {
     proposalType: string;
     description?: string;
     agentUserId?: string;
+    /** The session the proposal was filed in (its cause's). */
+    sessionId?: string | null;
     workspaceUrl?: string;
   }): Promise<void> {
     await NotificationService.create({
@@ -1226,6 +1252,7 @@ export const NotificationService = {
       groupKey: opts.agentUserId
         ? `${opts.workspaceId}:proposal.created:${opts.agentUserId}`
         : undefined,
+      cause: { agentUserId: opts.agentUserId, sessionId: opts.sessionId },
     });
   },
 
@@ -1245,6 +1272,8 @@ export const NotificationService = {
     proposalType: string;
     description?: string;
     agentUserId?: string;
+    /** The session the proposal was filed in (its cause's). */
+    sessionId?: string | null;
   }): Promise<void> {
     for (const userId of opts.recipientUserIds) {
       await NotificationService.create({
@@ -1264,6 +1293,7 @@ export const NotificationService = {
         groupKey: opts.agentUserId
           ? `pod:proposal.created:${opts.agentUserId}`
           : undefined,
+        cause: { agentUserId: opts.agentUserId, sessionId: opts.sessionId },
       });
     }
   },

@@ -118,7 +118,7 @@ describe("the console's own-page door", () => {
     renderToStaticMarkup(
       <ObjectConsole<"preview" | "code">
         back={{
-          href: "/display/blocks/cells",
+          href: "/building-blocks/cells",
           label: "Cells",
           section: "cells",
         }}

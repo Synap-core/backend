@@ -7,6 +7,7 @@ import "./globals.css";
 import { Providers } from "./providers";
 import { navCollapsedScript } from "../lib/nav-collapsed";
 import { themeStylesheet } from "../lib/theme-source";
+import { THEME_STYLE_ID } from "../lib/theme-frame";
 import { serverPodUrl } from "../lib/public-pod-url";
 import { CONSOLE_ROLE_HEADER, parseConsoleRole } from "../lib/route-policy";
 import {
@@ -117,7 +118,10 @@ export default async function RootLayout({
         className="bg-background text-foreground antialiased min-h-screen font-sans"
       >
         {themeCss ? (
-          <style id="pa-theme" dangerouslySetInnerHTML={{ __html: themeCss }} />
+          <style
+            id={THEME_STYLE_ID}
+            dangerouslySetInnerHTML={{ __html: themeCss }}
+          />
         ) : null}
         <script dangerouslySetInnerHTML={{ __html: navCollapsedScript() }} />
         <Providers

@@ -23,6 +23,7 @@ const allConnectionsRow = {
   registryConnectionId: "reg-row-1", // the id rules actually target
   capabilityName: null as string | null,
   providerId: "google-calendar" as string | null,
+  sourceName: "Google calendar",
   workspaceId: null,
   workspaceName: null,
   accountEmail: null,
@@ -53,14 +54,19 @@ describe("humanizeTarget — connection rules key on registryConnectionId", () =
     ).toBe("Keep syncing · Google calendar");
   });
 
-  it("names the connection by its tool, a connection no broker holds included", () => {
+  it("names the connection by the pod's ONE name, never the broker's, a connection no broker holds included", () => {
     const connectionLabel = connectionLabelFrom([
-      { ...allConnectionsRow, capabilityName: "Google" },
+      {
+        ...allConnectionsRow,
+        capabilityName: "Nango — Google Workspace",
+        sourceName: "Google",
+      },
       {
         ...allConnectionsRow,
         registryConnectionId: "reg-row-2",
         capabilityName: "Stripe",
         providerId: null,
+        sourceName: "Stripe",
       },
     ]);
     expect(

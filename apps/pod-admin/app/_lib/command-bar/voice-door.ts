@@ -4,13 +4,21 @@
  * Whether dictation can work here: the pod's transcription door says it is
  * configured (`GET /api/media/transcribe`) and this browser can record. Read
  * once per page and kept: a pod's transcription provider does not change
- * while a page is open.
+ * while a page is open. The same answer carries the dictation engines, in
+ * the pod's order: the setup list and the Dictation section read them here,
+ * never through a second read.
  *
  * Read only while the input that carries the microphone is in view
  * (`active`): the ⌘K bar is mounted, closed, on every page, and asking on
  * every page load cost a pod-to-IS round trip of 0.85 to 6.2 s beside the
  * first hop of every /open page (11 Dec 2026). The answer is kept across
  * opens (`staleTime`), so the second open draws the microphone at once.
+ * Home's pill is always in view, so it asks as soon as it is drawn.
+ *
+ * Neither the microphone nor the setup door is drawn while the answer is
+ * unknown (loading, or a failed read): a failed read is asked once more
+ * before the input gives up, so one slow answer from the AI service does
+ * not leave the input without either.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -35,6 +43,10 @@ export function useVoiceDoor({
   /** This browser can record (known after the first draw). */
   records: boolean;
   status: VoiceDoorStatus;
+  /** A read is in flight (the first, or one asked again). */
+  fetching: boolean;
+  /** Ask again now (the setup list, as it opens: a tool installed since shows). */
+  refetch: () => void;
 } {
   // Known only in the browser, after the first draw (the server has none).
   const [records, setRecords] = useState(false);
@@ -62,7 +74,7 @@ export function useVoiceDoor({
     // A browser that cannot record never asks; a closed input does not yet.
     enabled: records && active,
     staleTime: 10 * 60_000,
-    retry: 0,
+    retry: 1,
   });
   const status: VoiceDoorStatus = read.data ?? {
     state: read.isError ? "failed" : "loading",
@@ -72,5 +84,7 @@ export function useVoiceDoor({
     setup: setupDoorShown(status, records),
     records,
     status,
+    fetching: read.isFetching,
+    refetch: () => void read.refetch(),
   };
 }

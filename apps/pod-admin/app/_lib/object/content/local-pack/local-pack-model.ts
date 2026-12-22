@@ -289,7 +289,7 @@ export function choosableTypes(read: LocalPackRead | null): string[] {
 
 /**
  * The groups the content types are chosen in, in order: the same groups as
- * Display › Renderers' planned "Who draws what" (plan a12d63d3 §5).
+ * Building blocks › Renderers' planned "Who draws what" (plan a12d63d3 §5).
  */
 export const CONTENT_TYPE_GROUPS = [
   "documents",

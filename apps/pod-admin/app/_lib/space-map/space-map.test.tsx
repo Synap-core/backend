@@ -178,7 +178,7 @@ describe("SpaceMap — what the page draws", () => {
     ]);
     const out = map();
     expect(out).toContain("renderers are older than the map");
-    expect(out).toContain("Display &gt; Renderers");
+    expect(out).toContain("Building blocks &gt; Renderers");
     expect(out).not.toContain("comes with a Synap plan");
     expect(out).not.toContain("Retry");
     expect(out).not.toContain("<iframe");

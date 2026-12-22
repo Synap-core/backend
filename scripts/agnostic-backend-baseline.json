@@ -4,7 +4,7 @@
   "groups": {
     "dev": {
       "label": "Remove when the Dev flow pack lands: the dev flow moves to a Builder-space pack (founder decision 27 Nov 2026; task 'Remove the hardcoded dev-flow code once the Dev flow pack matches it', proposal 35f45501). Target total: 0.",
-      "total": 1496,
+      "total": 1495,
       "files": {
         "packages/api/src/routers/devplane.ts": 51,
         "packages/api/src/routers/focus-sessions.ts": 3,
@@ -39,7 +39,7 @@
         "packages/api/src/services/dev-loop/work-release.ts": 63,
         "packages/api/src/services/event-sync/map-storybook-to-graph.ts": 1,
         "packages/api/src/services/focus-sessions/checks-finished.ts": 20,
-        "packages/api/src/services/focus-sessions/continuation-packet.ts": 64,
+        "packages/api/src/services/focus-sessions/continuation-packet.ts": 63,
         "packages/api/src/services/focus-sessions/create-session.ts": 1,
         "packages/api/src/services/focus-sessions/owed-outputs.ts": 1,
         "packages/api/src/services/focus-sessions/resolve-binding-rung.ts": 18,

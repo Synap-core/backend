@@ -21,11 +21,13 @@ import {
 import { parseWaitUntil, type WaitTarget } from "@synap-core/types/waits";
 import {
   posedBy,
+  reposedIn,
   stampAskProvenance,
   type AskProvenance,
 } from "./slot-asked-event.js";
 import { isCommitmentSlot, type PodStakesFacts } from "./ask-stakes.js";
 import { isFoldedHidden, stripMoreLine } from "@synap-core/types/needs-you";
+import { CRITERION_SLOT_KIND } from "@synap-core/types/focus-sessions";
 
 /**
  * Every producer that writes a slot list which can hand a question to the
@@ -117,6 +119,13 @@ export interface FileAskContext {
    * a gate cause) raises its stakes.
    */
   podFacts?: PodStakesFacts;
+  /**
+   * The asking key's ONE open access request (`access_requests`, the one
+   * writer `fileAccessRequest`), read when a posed slot is blocked on a
+   * `permission`: check 0 folds the slot into it. Absent: no key, or no open
+   * request, and the question is filed as asked.
+   */
+  openAccessRequestId?: string;
 }
 
 /**
@@ -302,6 +311,8 @@ function checkOne(
   context: FileAskContext,
   at: string
 ): ExpectedOutput {
+  const folded = foldIntoAccessRequest(slot, context, at);
+  if (folded !== slot) return folded;
   const param = (slot as { paramName?: unknown }).paramName;
   if (
     typeof param === "string" &&
@@ -343,6 +354,78 @@ function checkOne(
   const reused = checkSameSubject(slot, ask, context, at);
   if (reused !== slot) return reused;
   return parkOnMachineFact(slot, context, at);
+}
+
+/** The receipt ref of a question folded into an access request. */
+export const ACCESS_REQUEST_REF_PREFIX = "access_request:";
+
+/**
+ * CHECK 0, ONE CARD PER MISSING PERMISSION (plan aad5dabc S1): a slot handed
+ * to the person because the asking key lacks a permission (`blockedReason:
+ * 'permission'`), while that key already has an open access request, is
+ * folded into the request: retired `merged`, its receipt naming the request
+ * (`resolvedBy.ref` `access_request:<id>`). The request is the person's one
+ * card for it, and its Allow widens the key. Pure.
+ */
+function foldIntoAccessRequest(
+  slot: ExpectedOutput,
+  context: FileAskContext,
+  at: string
+): ExpectedOutput {
+  const id = context.openAccessRequestId;
+  if (!id || slot.blockedReason !== "permission" || slot.owner !== "human")
+    return slot;
+  return {
+    ...slot,
+    retiredAt: at,
+    retiredReason: "merged",
+    resolvedBy: {
+      ref: `${ACCESS_REQUEST_REF_PREFIX}${id}`,
+      eventId: null,
+      at,
+      to: "merged",
+    },
+  };
+}
+
+/** The access request a slot was folded into (check 0), or null. Pure. */
+export function accessRequestFoldedInto(
+  slot: ExpectedOutput | null | undefined
+): string | null {
+  const ref = slot?.resolvedBy?.ref;
+  return slot?.retiredReason === "merged" &&
+    typeof ref === "string" &&
+    ref.startsWith(ACCESS_REQUEST_REF_PREFIX)
+    ? ref.slice(ACCESS_REQUEST_REF_PREFIX.length)
+    : null;
+}
+
+/** The questions this write folded into an access request (check 0). Pure. */
+export function mergedIntoAccessRequestBeforeFiling(
+  before: readonly ExpectedOutput[],
+  after: readonly ExpectedOutput[]
+): Array<{ label: string; requestId: string }> {
+  const was = new Set(
+    before.filter((o) => accessRequestFoldedInto(o)).map((o) => o.label)
+  );
+  return after.flatMap((o) => {
+    const requestId = accessRequestFoldedInto(o);
+    return requestId && !was.has(o.label)
+      ? [{ label: o.label, requestId }]
+      : [];
+  });
+}
+
+/**
+ * What the door says for {@link mergedIntoAccessRequestBeforeFiling}: true for
+ * an unattended run (Allow runs the automation's latest refused run again) and
+ * for an interactive session (nothing wakes it on Allow: it is told to go on).
+ */
+export function mergedIntoAccessRequestMessage(q: {
+  label: string;
+  requestId: string;
+}): string {
+  return `"${q.label}" was not handed to the person: your key already has an open access request (${q.requestId}) for what this session was refused, and that request is their one card for it. Allowing it widens this same key. If this is an automation's run, Allow runs the automation again; an interactive session is not woken, so do not wait on it: go on with other work, and try the refused call again later. Do not ask again.`;
 }
 
 /** One form field the pod already holds (check 2), as the door reports it. */
@@ -487,6 +570,9 @@ function foldOverCaps<T extends ExpectedOutput>(
   at: string
 ): T[] {
   const posedNow = posedBy(before, after);
+  // A re-pose (new words on a question already open) is not a new question:
+  // it costs no unit of the day cap (live 17 Dec 2026, 50 → 51 on a fold).
+  const reposed = reposedIn(before);
   const out = [...after];
   let open = out.filter((o) => visibleOpen(o, out) && !posedNow(o)).length;
   let today = context.askedTodayByAgent;
@@ -495,7 +581,7 @@ function foldOverCaps<T extends ExpectedOutput>(
     const q = out[i]!;
     if (!posedNow(q) || !visibleOpen(q, out)) continue;
     open += 1;
-    if (today !== undefined) today += 1;
+    if (today !== undefined && !reposed(q)) today += 1;
     const over =
       open > ASK_OPEN_PER_SESSION_CAP ||
       (today !== undefined && today > ASK_PER_AGENT_PER_DAY_CAP);
@@ -528,6 +614,87 @@ function foldOverCaps<T extends ExpectedOutput>(
   // The "+N more" line is DERIVED on read (`foldedBehind`, the owed
   // projection), never stored: whichever question is the head now says it.
   void folded;
+  return out;
+}
+
+/** A label's words for "the same question" (L6b): the grade's "Check: " and a closing "?" set aside. */
+function questionWords(text: unknown): string {
+  return norm(text)
+    .replace(/^check:\s*/, "")
+    .replace(/\s+/g, " ")
+    .replace(/[\s?!.]+$/, "");
+}
+
+/** What a slot asks, in words: its label and a confirm's prompt. */
+function wordsOf(o: ExpectedOutput): string[] {
+  const ask = o.ask as Ask | undefined;
+  const prompt = ask?.mode === "confirm" ? ask.prompt : undefined;
+  return [questionWords(o.label), questionWords(prompt)].filter(Boolean);
+}
+
+/**
+ * Does `grade` repeat the open question `q` (L6b)? The same subject key, the
+ * question IS the output the grade checks (`outputKey`), or the same words
+ * (the grade's statement equals the question's label or prompt). Pure.
+ */
+function gradeRepeats(grade: ExpectedOutput, q: ExpectedOutput): boolean {
+  if (
+    typeof grade.subjectKey === "string" &&
+    typeof q.subjectKey === "string" &&
+    normalizeAskSubjectKey(grade.subjectKey) ===
+      normalizeAskSubjectKey(q.subjectKey)
+  )
+    return true;
+  if (typeof grade.outputKey === "string" && grade.outputKey === q.key)
+    return true;
+  const said = new Set(wordsOf(q));
+  return wordsOf(grade).some((w) => said.has(w));
+}
+
+/**
+ * ONE QUESTION, ONE CARD (plan 25a50ba4 L6b, finding 49e4efca): a criterion's
+ * grade newly handed to the person that REPEATS a question they already have
+ * open in this session ({@link gradeRepeats}) is filed FOLDED under that
+ * question, A5's fold: no card of its own while the question is asked, then
+ * its own card once it is answered (never auto-graded: A5, lead decision 14
+ * Dec). Several matches: the oldest open question. A question that is itself
+ * a grade, hidden, parked or keyless is never a head. Pure; runs for every
+ * door, so every producer of a grade gets it.
+ */
+export function foldGradeUnderQuestion<T extends ExpectedOutput>(
+  before: readonly ExpectedOutput[],
+  after: readonly T[],
+  at: string
+): T[] {
+  const posedNow = posedBy(before, after);
+  const out = [...after];
+  for (let i = 0; i < out.length; i++) {
+    const grade = out[i]!;
+    if (
+      grade.kind !== CRITERION_SLOT_KIND ||
+      grade.foldedInto ||
+      !posedNow(grade) ||
+      !visibleOpen(grade, out)
+    )
+      continue;
+    const head = out
+      .filter(
+        (o, j) =>
+          j !== i &&
+          o.kind !== CRITERION_SLOT_KIND &&
+          typeof o.key === "string" &&
+          o.key.length > 0 &&
+          visibleOpen(o, out) &&
+          gradeRepeats(grade, o)
+      )
+      .sort((a, b) => {
+        const sa = typeof a.owedSince === "string" ? a.owedSince : "";
+        const sb = typeof b.owedSince === "string" ? b.owedSince : "";
+        return sa < sb ? -1 : sa > sb ? 1 : 0;
+      })[0];
+    if (!head) continue;
+    out[i] = { ...grade, foldedInto: { key: head.key!, at } } as T;
+  }
   return out;
 }
 
@@ -633,10 +800,17 @@ export function fileAskList<T extends ExpectedOutput>(
   const stamped = opts.provenance
     ? (stampAskProvenance(before, clean, opts.provenance) as T[])
     : clean;
+  // One question, one card (L6b): a grade that repeats an open question
+  // waits behind it. Needs nothing read: every door runs it.
+  const folded = foldGradeUnderQuestion(
+    before,
+    stamped,
+    (opts.context?.now ?? new Date()).toISOString()
+  );
   // The checks before filing (A4), on what the writer read for this write.
   return opts.context
-    ? checkBeforeFiling(before, stamped, opts.context)
-    : stamped;
+    ? checkBeforeFiling(before, folded, opts.context)
+    : folded;
 }
 
 /** One question short of the envelope: its label and what it lacks. */
