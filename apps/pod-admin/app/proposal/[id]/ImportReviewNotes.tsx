@@ -22,7 +22,7 @@ export function ImportQualityLine({ quality }: { quality: ImportQualityView }) {
   const t = proposalPageT();
   if (quality.findings.length === 0) {
     return (
-      <p data-import-quality="" className="text-[12.5px] text-foreground/70">
+      <p data-import-quality="" className="type-meta text-foreground/70">
         {quality.summary}
       </p>
     );
@@ -36,7 +36,7 @@ export function ImportQualityLine({ quality }: { quality: ImportQualityView }) {
           {...DISCLOSURE_INDICATOR_PROPS}
           classNames={TRIGGER}
           title={
-            <span className="text-[12.5px] text-foreground/70">
+            <span className="type-meta text-foreground/70">
               {quality.summary}
               <span className="text-foreground/55">
                 {" · "}
@@ -47,7 +47,7 @@ export function ImportQualityLine({ quality }: { quality: ImportQualityView }) {
         >
           <ul
             data-import-findings=""
-            className="flex flex-col gap-1 text-[12.5px] text-foreground/75"
+            className="flex flex-col gap-1 type-meta text-foreground/75"
           >
             {quality.findings.map((f) => (
               <li key={f.id}>{f.message}</li>
@@ -76,12 +76,12 @@ export function ChangedByNote({
           {...DISCLOSURE_INDICATOR_PROPS}
           classNames={TRIGGER}
           title={
-            <span className="text-[12px] text-foreground/60">
+            <span className="type-meta text-foreground/60">
               {t("import.changedBy")}
             </span>
           }
         >
-          <ul className="flex flex-col gap-1 text-[12.5px] text-foreground/75">
+          <ul className="flex flex-col gap-1 type-meta text-foreground/75">
             {changes.map((c) => (
               <li key={c.rule} data-change-rule={c.rule}>
                 {c.why}
