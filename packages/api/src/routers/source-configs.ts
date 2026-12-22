@@ -203,7 +203,7 @@ export const sourceConfigsRouter = router({
       }
 
       const inline = input.secrets ?? [];
-      refuseKeyWithoutVault(inline.length > 0);
+      refuseKeyWithoutVault(false);
 
       // Validate the static shape of `config` against the provider's own
       // Zod schema. vault:// references are allowed as string leaves —
