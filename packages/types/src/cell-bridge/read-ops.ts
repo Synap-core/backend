@@ -407,7 +407,49 @@ export const CELL_BRIDGE_READ_OPS = {
   // and agents not in it yet), both one object by its id.
   "sessions.outputs": ["id"],
   "chat.memberCandidates": ["channelId"],
+  // What a board places (frame contract 57). `cellInstances.get` is ONE
+  // placed cell by its id (`cellInstanceAnswer`: its type, config, name and
+  // page), on the viewer's own floor. `page.read` is one read of an HTML
+  // page drawn inside a Synap frame: `op` with `params` (a JSON object, always
+  // sent) answered AS the page `documentId`, by the frame read door itself:
+  // the page's own declaration, space and log, never the outer frame's.
+  "cellInstances.get": ["id"],
+  "page.read": ["documentId", "op", "params"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
+
+/**
+ * The longest `params` a `page.read` carries (JSON characters): room for a
+ * list param of `CELL_BRIDGE_BATCH_MAX` ids. Longer is dropped, and the pod
+ * refuses a `page.read` with no `params` (never a read with none).
+ */
+export const PAGE_READ_PARAMS_MAX_CHARS = 4_000;
+
+/** `cellInstances.get`' answer: what draws one placed cell, nothing of who made it. */
+export interface CellInstanceAnswer {
+  id: string;
+  cellType: string;
+  config: Record<string, unknown>;
+  name: string | null;
+  /** The HTML page an html cell places, else null. */
+  sourceDocumentId: string | null;
+}
+
+/** One `cell_instances` row, lean: never its owner, provenance or trust. */
+export function cellInstanceAnswer(row: {
+  id: string;
+  cellType: string;
+  config?: Record<string, unknown> | null;
+  name?: string | null;
+  sourceDocumentId?: string | null;
+}): CellInstanceAnswer {
+  return {
+    id: row.id,
+    cellType: row.cellType,
+    config: row.config ?? {},
+    name: row.name ?? null,
+    sourceDocumentId: row.sourceDocumentId ?? null,
+  };
+}
 
 /** The most messages one `chat.messages` page carries. */
 export const CHAT_MESSAGES_FRAME_MAX_LIMIT = 50;
@@ -468,6 +510,11 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "files.image",
     "sessions.outputs",
     "chat.memberCandidates",
+    // Frame contract 57: a placed cell's config is the space's, and only a
+    // frame of ours may ask as a page it draws. A page or a third-party cell
+    // that could ask as another page would read past its own declaration.
+    "cellInstances.get",
+    "page.read",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -780,6 +827,10 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "files.image": "unaffected",
   "sessions.outputs": "unaffected",
   "chat.memberCandidates": "unaffected",
+  // One placed cell by its id; a page reads in its own space (frame contract
+  // 57): neither is a set of the space's records.
+  "cellInstances.get": "unaffected",
+  "page.read": "unaffected",
 };
 
 /**
@@ -2883,7 +2934,11 @@ export function pickBridgeParams(
       continue;
     }
     if (typeof value === "string") {
-      if (value.length > 0 && value.length <= 200) out[name] = value;
+      const max =
+        op === "page.read" && name === "params"
+          ? PAGE_READ_PARAMS_MAX_CHARS
+          : 200;
+      if (value.length > 0 && value.length <= max) out[name] = value;
     } else if (typeof value === "number") {
       if (Number.isFinite(value)) out[name] = value;
     } else if (typeof value === "boolean") {

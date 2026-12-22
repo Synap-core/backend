@@ -142,6 +142,8 @@ import {
  * a frame's new conversation).
  * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
+ * 56 is held for the command bar's reads at rest (backend#2471).
+ * 57 adds what a board places: the reads `cellInstances.get` and `page.read`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -197,6 +199,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
   // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
   55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
+  57: "0704c785b6538db71a4364b504bbb8607d2d03af591f55dcfe3389d1d73b07bf",
 };
 
 describe("the frame contract's version", () => {
@@ -297,6 +300,16 @@ describe("the frame contract's version", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(54);
     expect(CELL_FRAME_INPUTS).toContain("proposed-edit");
     expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
+  });
+
+  it("is at least 57 from what a board places on (one placed cell, a page's own reads)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(57);
+    expect(CELL_BRIDGE_READ_OPS["cellInstances.get"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["page.read"]).toEqual([
+      "documentId",
+      "op",
+      "params",
+    ]);
   });
 
   it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {

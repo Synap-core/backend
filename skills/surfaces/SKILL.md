@@ -391,6 +391,8 @@ Frame contract 55. Every op a frame may declare in `reads` and ask with `window.
 - `files.image`: `id`
 - `sessions.outputs`: `id`
 - `chat.memberCandidates`: `channelId`
+- `cellInstances.get`: `id`
+- `page.read`: `documentId`, `op`, `params`
 
 <!-- generated:frame-read-ops:end -->
 
