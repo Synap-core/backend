@@ -144,6 +144,16 @@
  *      Synap-only fence (14) admits it: an app reads the one conversation
  *      the person opened in it, never another. Same budget, log and floor
  *      as every frame read.
+ *  16. THE COMMAND BAR FOR A KEY PINNED TO SPACES (plan "one input", lane
+ *      E; `frame-bar-grant.ts`): the Hub REST door admits such a key (the
+ *      fence's room arm) to one more surface, the pod's command bar cell,
+ *      and says so (`frameBarArm`). Then only the bar's pod-wide installed
+ *      row is read (a space's row under its key: 403 `FRAME_ROOM_ONLY`), in
+ *      a space where the key reads every subject of the frame floor whole
+ *      (`barReadsSpace`; else 403 `FRAME_SPACE_FORBIDDEN` with `missing`), a
+ *      project's reads across only those of its spaces, and never pod-wide
+ *      or with no lens (403 `FRAME_SPACE_FORBIDDEN`). Its declared reads,
+ *      the budget, the log and every op's own floor are as for any frame.
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -241,6 +251,7 @@ import {
 } from "./frame-read-ops.js";
 import { shortMemo } from "./short-memo.js";
 import { judgeRoomRead, type RoomVerdict } from "./frame-room-grant.js";
+import { barMissingIn, barReadsSpace } from "./frame-bar-grant.js";
 import { TRPCError } from "@trpc/server";
 import {
   assertUserRateLimit,
@@ -397,7 +408,8 @@ export class FrameReadError extends Error {
       | typeof FRAME_SPACE_NARROW_REFUSED
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN"
-      | "FRAME_ROOM_PERMISSION",
+      | "FRAME_ROOM_PERMISSION"
+      | "FRAME_ROOM_ONLY",
     message: string,
     /** The permissions a refused key lacks, when permissions would open it. */
     readonly missing?: string[]
@@ -1048,6 +1060,13 @@ export async function frameRead(
      * a review surface into real data (12).
      */
     keyHandedToApp?: boolean;
+    /**
+     * Set by the Hub REST door only: a key that does not read the whole frame
+     * floor was admitted to read the pod's command bar cell (16,
+     * `frame-bar-grant.ts`). Its lens is then judged against its grant, space
+     * by space; in-process callers never set it.
+     */
+    frameBarArm?: boolean;
   },
   input: {
     surface: FrameSurface;
@@ -1110,6 +1129,16 @@ export async function frameRead(
     );
   }
   const params = pickBridgeParams(op, input.params ?? {});
+  // Admitted through the command bar arm (16): a cell only (the REST door
+  // decided it is the bar); every lens below is judged against the grant.
+  const barArm = ctx.frameBarArm === true;
+  if (barArm && input.surface.kind !== "cell") {
+    throw new FrameReadError(
+      403,
+      "FRAME_ROOM_ONLY",
+      "This key reads a room or the pod's command bar through this door."
+    );
+  }
   const principal = callerPrincipal({
     userId,
     agentUserId: ctx.agentUserId,
@@ -1229,6 +1258,36 @@ export async function frameRead(
     // Pod-wide: the viewer's whole floor (a key bound to one space does not
     // reach it, `keyBindingReaches`).
     const lens = podWide ? null : (input.workspaceId ?? null);
+    // The command bar for a key pinned to spaces (16): never pod-wide, and
+    // only in a space the key reads whole; with no space, only a project's
+    // reads across its spaces (narrowed to those spaces below).
+    if (barArm) {
+      if (podWide) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "A key pinned to spaces reads no pod-wide floor through the command bar: name one of its spaces."
+        );
+      }
+      if (lens !== null && !barReadsSpace(principal.grant, lens)) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "This key's grant does not let it read the command bar in this space: it reads it only in a space where it reads every kind of the frame floor. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.",
+          barMissingIn(principal.grant, lens)
+        );
+      }
+      if (
+        lens === null &&
+        !(input.projectId && readsAcrossProject(op, params))
+      ) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "A key pinned to spaces reads the command bar in one of its spaces: name it."
+        );
+      }
+    }
     if (!(await callerReadsLens(principal, lens))) {
       throw new FrameReadError(
         403,
@@ -1240,6 +1299,13 @@ export async function frameRead(
     // caller reads. A project the caller cannot see reads nothing.
     if (input.projectId && readsAcrossProject(op, params)) {
       projectSpaces = await callerProjectSpaces(principal, input.projectId);
+      // The command bar's key (16): the project's spaces it reads whole only.
+      if (projectSpaces && barArm) {
+        const ids = projectSpaces.ids.filter((ws) =>
+          barReadsSpace(principal.grant, ws)
+        );
+        projectSpaces = ids.length > 0 ? { ...projectSpaces, ids } : null;
+      }
       if (!projectSpaces) {
         throw new FrameReadError(
           403,
@@ -1289,6 +1355,20 @@ export async function frameRead(
           ? input.workspaceId
           : lens;
       surface = await loadCellSurface(input.surface.typeKey, cellLens);
+      // The command bar's key (16): the bar's own pod-wide installed row,
+      // never a row a space keeps under the same key.
+      if (
+        surface &&
+        barArm &&
+        (surface.cellRow?.workspaceId !== null ||
+          surface.cellRow?.trustLevel !== "installed")
+      ) {
+        throw new FrameReadError(
+          403,
+          "FRAME_ROOM_ONLY",
+          "This key reads the pod's own command bar through this door, never a space's cell under its name."
+        );
+      }
       if (surface && podWide) {
         // Pod-wide is the command bar slot's alone: any other cell is
         // refused, whatever it declares.

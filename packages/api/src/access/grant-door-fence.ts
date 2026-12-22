@@ -251,8 +251,9 @@ export const FRAME_READ_FULL = [
  * `NARROWED` door like {@link DIAGNOSE}. Admitted on `channel.read` (an app's
  * room: pinned or not) or when the key reads all ten of {@link FRAME_READ_FULL}
  * unbounded; the SERVICE then refuses a key that does not read the whole floor
- * every surface but `room` before any load, and bounds each room op by the
- * grant (`frame-room-grant.ts`). The fence sees method, path and grant only,
+ * every surface but `room` and the pod's command bar cell before any load,
+ * bounds each room op by the grant (`frame-room-grant.ts`), and reads the bar
+ * only in a space the key reads whole (`frame-bar-grant.ts`). The fence sees method, path and grant only,
  * never the body, so it cannot decide by surface.
  */
 export const FRAME_READ = NARROWED("channel", [...FRAME_READ_FULL], "read", {
@@ -1943,9 +1944,11 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   //
   // A key that holds `channel.read` (an app's room, pinned to its spaces) is
   // admitted too: the door cannot see the body, so `frameRead` itself refuses
-  // that key every surface but `room` FIRST, before any load or log
-  // (`frameReadsWhole`, `services/surfaces/frame-room-grant.ts`), and judges
-  // each room op against the key's grant. A key that reads all ten pod-wide
+  // that key every surface but `room` and the pod's command bar FIRST,
+  // before any load or log (`frameReadsWhole`,
+  // `services/surfaces/frame-room-grant.ts`), judges each room op against the
+  // key's grant, and reads the bar only in a space the key reads whole
+  // (`services/surfaces/frame-bar-grant.ts`). A key that reads all ten pod-wide
   // passes as it always did ({@link FRAME_READ}).
   [/^\/frame\/read\/?$/, FRAME_READ],
   // A read (no `install`) and a governed install (TEMPLATE-LIFECYCLE B). The
@@ -2431,7 +2434,8 @@ export function ownerWideDoorAllowed(
  * (`channel.read`, `FRAME_READ`)? True for a `POST /frame/read` whose grant
  * does not read the whole floor: before that arm a key like that was refused
  * at the fence, so it can only have passed through the arm. The Hub REST
- * handler refuses such a caller every surface but a room; any other caller
+ * handler refuses such a caller every surface but a room and the pod's
+ * command bar (read only in a space it reads whole); any other caller
  * (a person, an unfenced key, a key reading all ten pod-wide) is judged as it
  * always was. Call only after `restDoorAllowed` passed.
  */
@@ -2628,7 +2632,7 @@ export function restDoorRefusal(
   if (door === FRAME_READ) {
     return {
       error:
-        "This key's grant does not let it read through this door: it reads a room (one conversation) with 'channel.read', or every kind it serves pod-wide. A cell, page or board is read as the person, never by a key pinned to spaces, whatever it holds. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.",
+        "This key's grant does not let it read through this door: it reads a room (one conversation) with 'channel.read', or every kind it serves pod-wide; the pod's command bar in a space where it reads every one of those kinds. Any other cell, page or board is read as the person, never by a key pinned to spaces, whatever it holds. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.",
       missing,
     };
   }
