@@ -73,6 +73,19 @@ describe("the fold list is the rule's own", () => {
   });
 });
 
+describe("pageFold counted", () => {
+  it("states what the badge counts beyond the rows it can page", () => {
+    const list = Array.from({ length: 5 }, (_, i) => row(i));
+    const { paging } = pageFold("needs_you", list, 0, 3, 12);
+    expect(paging.total).toBe(5);
+    expect(paging.counted).toBe(12);
+    expect(paging.unlisted).toBe(7);
+    // Nothing to say when the page holds the whole count.
+    const whole = pageFold("needs_you", list, 0, 3, 5).paging;
+    expect(whole.counted).toBeUndefined();
+  });
+});
+
 describe("pageFold", () => {
   const list = Array.from({ length: 7 }, (_, i) => row(i));
   it("walks the list with no row lost or repeated; nextOffset only while more exists", () => {

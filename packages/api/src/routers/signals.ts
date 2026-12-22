@@ -105,6 +105,7 @@ import {
 import {
   NEEDS_YOU_FOLDS,
   type NeedsYouFold,
+  type NeedsYouFoldCounts,
 } from "@synap-core/types/needs-you/rule";
 import {
   leanSignal,
@@ -1697,6 +1698,24 @@ export function needsYouWithheld(
   );
 }
 
+/** The fold's number in `count.folds` (the headline is `needsYou`). */
+function foldCounted(folds: NeedsYouFoldCounts, fold: NeedsYouFoldKey): number {
+  switch (fold) {
+    case "needs_you":
+      return folds.needsYou;
+    case "working":
+      return folds.working;
+    case "stopped":
+      return folds.stopped;
+    case "review_later":
+      return folds.reviewLater;
+    case "from_system":
+      return folds.fromSystem;
+    case "changes_to_review":
+      return folds.changesToReview;
+  }
+}
+
 /**
  * `signals.needsYou` — one attention read, counted (`countOf`) and listed
  * (`blockingSignals`), the rows split by THE fold rule. One number, one
@@ -1758,7 +1777,8 @@ async function readNeedsYouClassified(
       input.fold,
       all[input.fold],
       input.offset ?? 0,
-      input.limit
+      input.limit,
+      foldCounted(count.folds, input.fold)
     );
     paging = p;
     cut = p.nextOffset !== undefined;
