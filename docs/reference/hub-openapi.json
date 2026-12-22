@@ -7328,7 +7328,8 @@
                     "connection",
                     "webhook_subscription",
                     "tool_webhook",
-                    "source_config"
+                    "source_config",
+                    "code_host"
                   ]
                 },
                 "provider": { "type": "string" },
@@ -7396,7 +7397,8 @@
                 "connection",
                 "webhook_subscription",
                 "tool_webhook",
-                "source_config"
+                "source_config",
+                "code_host"
               ]
             }
           }

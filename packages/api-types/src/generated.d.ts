@@ -52854,10 +52854,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ownerUserId: string | null;
 					provider: string;
 					state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
-					store: "connection" | "source_config" | "tool_webhook" | "webhook_subscription";
+					store: "code_host" | "connection" | "source_config" | "tool_webhook" | "webhook_subscription";
 					workspaceId: string | null;
 				}[];
-				unavailable: ("connection" | "source_config" | "tool_webhook" | "webhook_subscription")[];
+				unavailable: ("code_host" | "connection" | "source_config" | "tool_webhook" | "webhook_subscription")[];
 			};
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{

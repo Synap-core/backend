@@ -1,6 +1,6 @@
 /**
  * The cards of the Sources list, from `connectors.sources` (slice U2): ONE
- * read over the four stores that bring data in (connections, webhook sources,
+ * read over the five stores that bring data in (connections, webhook sources,
  * tool webhooks, older feed pollers). PURE: rows in, cards and filters out,
  * tested at the seam.
  *
@@ -89,11 +89,21 @@ export interface SourceCard {
   href: string | null;
 }
 
+/**
+ * Where a GitHub account is managed until the GitHub provider page (slice BE5):
+ * Settings › Review, the code-host card.
+ */
+export const CODE_HOST_HREF = "/settings/review#code-host";
+
 /** A row of `connectors.sources` (the fields the cards read). */
 export interface SourceRowInput {
   id: string;
   store:
-    "connection" | "webhook_subscription" | "tool_webhook" | "source_config";
+    | "connection"
+    | "webhook_subscription"
+    | "tool_webhook"
+    | "source_config"
+    | "code_host";
   provider: string;
   name: string;
   workspaceId: string | null;
@@ -136,12 +146,15 @@ export function buildCards(input: {
         : null,
       mine: input.mineIds.has(r.id),
       lastArrival: arrivals.at(-1) ?? null,
-      // A poller opens its drawer; a tool webhook opens the tool's own page.
+      // A poller opens its drawer; a tool webhook opens the tool's own page;
+      // a GitHub account opens the code-host card.
       href: poller
         ? null
         : r.store === "tool_webhook"
           ? objectPage("tool", r.id)
-          : r.href,
+          : r.store === "code_host"
+            ? CODE_HOST_HREF
+            : r.href,
     };
   });
   return sortCards(cards);
