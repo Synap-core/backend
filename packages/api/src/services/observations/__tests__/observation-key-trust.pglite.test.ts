@@ -806,7 +806,7 @@ describe("(j) a key older than 0555, whose row names no principal", () => {
         )
       )[0]!.status;
     const [wait] = await q<{ id: string }>(
-      `select id from waits where subject_id = $1 and then->>'kind' = 'resume'`,
+      `select id from waits where subject_id = $1 and "then"->>'kind' = 'resume'`,
       [id]
     );
     const sweep = () =>
