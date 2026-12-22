@@ -618,6 +618,10 @@ describe("content is drawn, never injected", () => {
         // live preview (`HomePicker`): one Home frame at most, none for a
         // role or an empty kind (founder, 22 Dec 2026, Kind Home).
         join("app", "(admin)", "kinds", "_lib", "kind-page.tsx"),
+        // A kind's Records tab draws the kind's saved table, board or grid
+        // (one view frame at a time, the one the view switch shows; founder,
+        // 22 Dec 2026: the renderer's views, never a pod admin copy).
+        join("app", "(admin)", "kinds", "_lib", "kind-records.tsx"),
         // A project's map (design note 39964291 §3): the Map row of its
         // sidebar, the `space-map` cell anchored to the project, one frame.
         join("app", "(admin)", "projects", "[id]", "map", "page.tsx"),
