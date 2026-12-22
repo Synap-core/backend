@@ -47,6 +47,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import { trpc } from "../../../../lib/trpc";
 import { humanizeBytes } from "../../../../lib/format";
@@ -64,6 +65,11 @@ import {
   type FrameSurface,
 } from "./frame-read-door";
 import { frameT } from "./frame-copy";
+import {
+  createKeptPageReads,
+  type KeptPageReads,
+  type KeptPageState,
+} from "./kept-page-reads";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { withWidgetCompat } from "./widget-compat";
@@ -206,6 +212,8 @@ export function createPageFrameHost(options: {
    * in, and then the door reads carry that opt-in (`review-mode.ts`).
    */
   review?: CellFrameReview;
+  /** This load's kept reads (`kept-page-reads.ts`): absent, every read asks the pod. */
+  kept?: KeptPageReads | null;
 }): (event: CellBridgeEventLike) => Promise<void> {
   const review = options.review;
   return createCellBridgeHost({
@@ -214,10 +222,16 @@ export function createPageFrameHost(options: {
     ...(options.surface
       ? { surfaceLabel: frameSurfaceKey(options.surface) }
       : {}),
-    read: frameReadFor(options.client, options.surface, {
-      workspaceId: options.workspaceId,
-      ...reviewLens(review),
-    }),
+    read: frameReadFor(
+      options.client,
+      options.surface,
+      {
+        workspaceId: options.workspaceId,
+        ...reviewLens(review),
+      },
+      null,
+      review ? null : options.kept
+    ),
     ...(options.context ? { context: options.context } : {}),
     ...(review ? { review } : {}),
   });
@@ -310,6 +324,17 @@ export function HtmlFrame({
   const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
+  const queryClient = useQueryClient();
+  // What this load learned from refreshing the answers it drew from memory.
+  const [kept, setKept] = useState<KeptPageState>({ state: "fresh" });
+  // The reader worked in the page (focus went into the frame): a changed
+  // answer then waits for "Show" instead of running the page under them.
+  const touched = useRef(false);
+  // Run the page again (a new frame load, with its own kept reads).
+  const runAgain = useCallback(() => {
+    setKept({ state: "fresh" });
+    setRun((n) => n + 1);
+  }, []);
   const refusal = useMemo(() => frameNetworkCodeRefusal(html), [html]);
   // `links`: a clicked link is handed to this host (below) and never navigates
   // the frame itself, which would load pod admin inside the sandbox.
@@ -409,6 +434,29 @@ export function HtmlFrame({
   useEffect(() => {
     if (!bridge || left || refusal) return;
     const readAs = surfaceKey ? frameSurfaceOfKey(surfaceKey) : null;
+    // A stored page or an HTML cell keeps its answers between visits; a
+    // review never does (`kept-page-reads.ts`).
+    const keptReads =
+      readAs &&
+      (readAs.kind === "document" || readAs.kind === "cell") &&
+      !reviewKey
+        ? createKeptPageReads(queryClient)
+        : null;
+    touched.current = false;
+    // A kept read the pod now refuses: run the page again, so it reads the
+    // refusal instead of the dropped answer. A changed answer: run it again
+    // with the new answers, unless the reader is working in it ("Show").
+    const unsubscribe = keptReads?.subscribe(() => {
+      const next = keptReads.state();
+      if (
+        next.state === "refused" ||
+        (next.state === "changed" && !touched.current)
+      ) {
+        runAgain();
+      } else {
+        setKept(next);
+      }
+    });
     const host = createPageFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
@@ -416,12 +464,18 @@ export function HtmlFrame({
       workspaceId,
       context: answerContext,
       ...(reviewKey && reviewRef.current ? { review: reviewRef.current } : {}),
+      kept: keptReads,
     });
     const onMessage = (event: MessageEvent) => void host(event);
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      unsubscribe?.();
+    };
   }, [
     client,
+    queryClient,
+    runAgain,
     workspaceId,
     surfaceKey,
     bridge,
@@ -432,6 +486,14 @@ export function HtmlFrame({
     reviewKey,
   ]);
 
+  // Focus going into the frame is the reader working in the page.
+  useEffect(() => {
+    const onBlur = () => {
+      if (document.activeElement === frameRef.current) touched.current = true;
+    };
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, []);
   // The link door and the "open this" intent: the page asks, the reader's
   // browser follows (or not; another site only after the console asked,
   // `frame-link-door`). They answer with or without the data bridge: a
@@ -518,7 +580,9 @@ export function HtmlFrame({
       ref={setBox}
       data-frame-fill={fill ? "" : undefined}
       style={fillHeight === undefined ? undefined : { height: fillHeight }}
-      className={filled ? `h-full w-full ${frameBackdrop(themed)}` : undefined}
+      className={
+        filled ? `relative h-full w-full ${frameBackdrop(themed)}` : "relative"
+      }
     >
       <SandboxedFrame
         key={run}
@@ -537,6 +601,62 @@ export function HtmlFrame({
         }}
       />
       {linkDoor}
+      <KeptMark state={kept} quiet={fits} onRun={runAgain} />
+    </div>
+  );
+}
+
+/**
+ * Where a page drawn from kept answers stands, as a mark in the corner of its
+ * box: updating, couldn't refresh (Retry), or newer data waiting (Show).
+ * Nothing when the page is fresh. A fitted card (`quiet`) says only what
+ * needs the reader: its updates are not marked.
+ */
+export function KeptMark({
+  state,
+  quiet = false,
+  onRun,
+}: {
+  state: KeptPageState;
+  quiet?: boolean;
+  onRun: () => void;
+}) {
+  const locale = useConsoleLocale();
+  if (state.state === "fresh" || state.state === "refused") return null;
+  if (state.state === "refreshing" && quiet) return null;
+  const t = frameT();
+  const time =
+    "since" in state
+      ? new Intl.DateTimeFormat(locale, {
+          hour: "2-digit",
+          minute: "2-digit",
+        }).format(state.since)
+      : "";
+  return (
+    <div
+      role="status"
+      data-kept-state={state.state}
+      className="absolute bottom-3 right-3 flex items-center gap-2 rounded-lg bg-content1/95 px-2 py-1 ring-1 ring-foreground/10"
+    >
+      {state.state === "refreshing" && (
+        <StatusPill kind="unknown" label={t("kept.refreshing", { time })} />
+      )}
+      {state.state === "failed" && (
+        <>
+          <StatusPill kind="stale" label={t("kept.failed", { time })} />
+          <Button size="sm" variant="light" onPress={onRun}>
+            {t("kept.retry")}
+          </Button>
+        </>
+      )}
+      {state.state === "changed" && (
+        <>
+          <StatusPill kind="unknown" label={t("kept.changed")} />
+          <Button size="sm" variant="light" onPress={onRun}>
+            {t("kept.show")}
+          </Button>
+        </>
+      )}
     </div>
   );
 }

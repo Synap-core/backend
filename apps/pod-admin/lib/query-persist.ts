@@ -164,12 +164,61 @@ export interface PersistScope {
 /** What `restoreQueryCache` found. Only `unreadable` means the store failed. */
 export type RestoreOutcome = "restored" | "empty" | "discarded" | "unreadable";
 
+/**
+ * The largest frame read answer this browser writes to its stored cache, in
+ * characters of its serialized form. The stored cache is written whole, at
+ * most once a second, so one big answer would be rewritten on every change:
+ * a bigger one is kept in memory only, and a reload asks it again.
+ */
+export const STORED_ANSWER_MAX_CHARS = 256_000;
+
+/** Query hashes of frame read answers too big for the stored cache. */
+const tooBigToStore = new Set<string>();
+
+/**
+ * Note a frame read answer's size as it is fetched
+ * (`kept-page-reads.ts`): one too big is kept off disk; the note clears when
+ * a later answer to the same read is small again.
+ */
+export function noteStoredAnswerSize(queryHash: string, answer: unknown): void {
+  let size: number;
+  try {
+    size = SuperJSON.stringify(answer).length;
+  } catch {
+    size = Number.POSITIVE_INFINITY;
+  }
+  if (size > STORED_ANSWER_MAX_CHARS) tooBigToStore.add(queryHash);
+  else tooBigToStore.delete(queryHash);
+}
+
+/**
+ * May this query go to disk? A persistable key with an answer the pod gave:
+ * a query whose last fetch succeeded, or a frame read whose REFRESH failed
+ * and still holds the answer it had (the page draws it as old; dropping it
+ * from disk would blank the page after a reload on a struggling pod). A
+ * frame read answer noted too big stays in memory.
+ */
+export function mayStoreQuery(query: {
+  queryKey: readonly unknown[];
+  queryHash: string;
+  state: { status: string; data: unknown };
+}): boolean {
+  if (!mayPersistQueryKey(query.queryKey)) return false;
+  const frameRead = trpcPathOf(query.queryKey) === "surfaces.frameRead";
+  if (frameRead && tooBigToStore.has(query.queryHash)) return false;
+  if (query.state.status === "success") return true;
+  return (
+    frameRead &&
+    query.state.status === "error" &&
+    query.state.data !== undefined
+  );
+}
+
 /** What may leave memory: successful, persistable queries, no mutations. */
 export function snapshotQueryCache(client: QueryClient): string {
   return SuperJSON.stringify(
     dehydrate(client, {
-      shouldDehydrateQuery: (query) =>
-        query.state.status === "success" && mayPersistQueryKey(query.queryKey),
+      shouldDehydrateQuery: (query) => mayStoreQuery(query),
       shouldDehydrateMutation: () => false,
     })
   );

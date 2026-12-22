@@ -40,12 +40,24 @@ import {
   type FrameSurface,
 } from "./frame-read-door";
 import type { BridgeClient } from "./html-bridge-reads";
+import {
+  KEPT_ANSWER_FRESH_MS,
+  createKeptPageReads,
+  type KeptPageReads,
+} from "./kept-page-reads";
 
 const DOC = "11111111-1111-4111-8111-111111111111";
 const REFUSED =
   'This page does not declare the read "entities.list" with these params, so the pod refuses it.';
 
-function harness(surface: FrameSurface | null, refuse = false) {
+function harness(
+  surface: FrameSurface | null,
+  refuse = false,
+  /** This load's kept reads (`kept-page-reads.ts`), as `HtmlFrame` hands them. */
+  kept: KeptPageReads | null = null,
+  /** The pod never answers (a stalled pod). */
+  hang = false
+) {
   const posted: Record<string, unknown>[] = [];
   const frame = {
     postMessage: (message: unknown) =>
@@ -56,6 +68,7 @@ function harness(surface: FrameSurface | null, refuse = false) {
     (name: string) =>
     async (input: unknown): Promise<unknown> => {
       calls.push([name, input]);
+      if (hang) return new Promise(() => {});
       if (refuse) throw new Error(REFUSED);
       return { items: [{ id: "e-1" }] };
     };
@@ -73,6 +86,7 @@ function harness(surface: FrameSurface | null, refuse = false) {
     client,
     surface,
     workspaceId: "ws-1",
+    kept,
   });
 
   // The frame's document hands over its reply port first (`frame-channel.ts`
@@ -547,5 +561,51 @@ describe("a map read is kept in the console's cache between visits", () => {
     });
     await readThroughFrameDoor(client, ENGINE, "engine.map", {}, POD, cache);
     expect(asked).toHaveLength(2);
+  });
+});
+
+describe("a page reopened draws what it read last time (kept reads, 22 Dec 2026)", () => {
+  it("through the page host: the second load is answered from the kept answer while the pod has not answered", async () => {
+    const cache = new QueryClient();
+    const first = harness(
+      { kind: "document", id: DOC },
+      false,
+      createKeptPageReads(cache)
+    );
+    await first.read();
+    expect(first.posted).toEqual([
+      {
+        type: "synap:query:result",
+        id: "q1",
+        data: { items: [{ id: "e-1" }] },
+      },
+    ]);
+    // Reopened later, on a pod that does not answer.
+    const later = () => Date.now() + KEPT_ANSWER_FRESH_MS + 60_000;
+    const kept = createKeptPageReads(cache, later);
+    const again = harness({ kind: "document", id: DOC }, false, kept, true);
+    await again.read();
+    expect(again.posted).toEqual([
+      {
+        type: "synap:query:result",
+        id: "q1",
+        data: { items: [{ id: "e-1" }] },
+      },
+    ]);
+    // The pod is asked again behind it, as the door's same read.
+    expect(again.calls.map(([name]) => name)).toEqual(["surfaces.frameRead"]);
+    expect(kept.state().state).toBe("refreshing");
+  });
+
+  it("a review surface never reads kept answers: every read asks the pod", async () => {
+    const cache = new QueryClient();
+    const surface: FrameSurface = {
+      kind: "cell-version",
+      cellId: "c-1",
+      version: 2,
+    };
+    const first = harness(surface, false, createKeptPageReads(cache));
+    await first.read();
+    expect(cache.getQueryCache().getAll()).toHaveLength(0);
   });
 });
