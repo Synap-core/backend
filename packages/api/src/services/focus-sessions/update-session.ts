@@ -211,6 +211,8 @@ import {
   parkedBeforeFiling,
   parkedMessage,
   foldedBeforeFiling,
+  mergedIntoAccessRequestBeforeFiling,
+  mergedIntoAccessRequestMessage,
   foldedMessage,
   fieldsOnFileMessage,
   formFieldsOnFile,
@@ -319,6 +321,14 @@ export interface UpdateFocusSessionParams {
    * removal verb: an agent's `expectedOutputs` list adds and updates only.
    */
   retireOutput?: string;
+  /**
+   * WHY the agent withdraws it (with `retireOutput` only): agent-written text a
+   * person reads, so it is UNTRUSTED. It rides the proposal's `data` (the card
+   * shows it) and the room line of a withdrawal that applies at once. It never
+   * changes which withdrawals apply at once, and never the proposal's dedup
+   * key (`VOLATILE_DEDUP_KEYS`).
+   */
+  retireReason?: string;
   /**
    * APPEND one agent to the session roster. Mirrors `addOutput`: incremental
    * and idempotent, as against the wholesale `agentIds` assignment the tRPC and
@@ -2396,9 +2406,34 @@ function retireChangedMeanwhile(label: string): RetireOutputOutcome {
   };
 }
 
-/** The room line for an agent withdrawing its own question. Pure. */
-export function ownAskWithdrawnLine(label: string): string {
-  return `The agent withdrew its own question "${label}": it no longer needs your answer, so it left your list. Nothing else changed.`;
+/** Longest `retireReason` kept; a longer one is clipped, never refused here. */
+export const RETIRE_REASON_MAX = 500;
+
+/**
+ * An agent's reason for a withdrawal, made safe to show: one line (control
+ * characters and line breaks become single spaces), trimmed, clipped to
+ * {@link RETIRE_REASON_MAX}; blank or not a string means none. Pure.
+ */
+export function boundRetireReason(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const t = value
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t) return undefined;
+  return t.length > RETIRE_REASON_MAX ? t.slice(0, RETIRE_REASON_MAX) : t;
+}
+
+/**
+ * The room line for an agent withdrawing its own question. Pure. The agent's
+ * reason, when it gave one, is quoted as its words (never as the pod speaking).
+ */
+export function ownAskWithdrawnLine(label: string, reason?: string): string {
+  const why = boundRetireReason(reason);
+  return `The agent withdrew its own question "${label}": it no longer needs your answer, so it left your list.${
+    why ? ` The agent says: \u201c${why}\u201d` : ""
+  } Nothing else changed.`;
 }
 
 /** The retired reason the `retireOutput` verb stamps. */
@@ -3843,6 +3878,10 @@ export async function updateFocusSession(
   // person may take: that applies, with a line in the room below. Decided on
   // the list as THIS call's own outcomes leave it (a rename in the same call
   // must not hide the slot it withdraws), and checked again in the row lock.
+  const retireReason =
+    typeof params.retireOutput === "string"
+      ? boundRetireReason(params.retireReason)
+      : undefined;
   const namedHumanSlots =
     agentUserId && typeof params.retireOutput === "string"
       ? humanSlotsNamed(
@@ -3964,6 +4003,9 @@ export async function updateFocusSession(
           ...(params.retireOutput !== undefined
             ? { retireOutput: params.retireOutput }
             : {}),
+          // WHY it withdraws (untrusted, bounded): the card shows it; the
+          // executor replays `retireOutput` alone and ignores it.
+          ...(retireReason ? { retireReason } : {}),
           // Carried so the PROPOSED path is not a silent no-op: the
           // `focus_session/update` executor re-applies it through the same append
           // door on approval.
@@ -4366,7 +4408,7 @@ export async function updateFocusSession(
       await import("../agent-dispatch/binding-call.js");
     await postSessionNotice(
       sessionId,
-      ownAskWithdrawnLine(ownAskRetired),
+      ownAskWithdrawnLine(ownAskRetired, retireReason),
       `own-ask-withdrawn:${sessionId}:${ownAskRetired}:${updated?.updatedAt ? new Date(updated.updatedAt).toISOString() : ""}`
     ).catch((err: unknown) =>
       logger.warn({ err, sessionId }, "own-ask withdrawn room line not posted")
@@ -4623,6 +4665,9 @@ export async function updateFocusSession(
         ...onFile.map((f) => fieldsOnFileMessage(f.label, f.fields, f.skipped)),
         ...parkedBeforeFiling(outputsBefore, outputsAfter).map(parkedMessage),
         ...foldedBeforeFiling(outputsBefore, outputsAfter).map(foldedMessage),
+        ...mergedIntoAccessRequestBeforeFiling(outputsBefore, outputsAfter).map(
+          mergedIntoAccessRequestMessage
+        ),
         ...envelopeAdvisedMessage(
           envelopeShort.filter(
             (s) =>

@@ -811,14 +811,16 @@ export function buildJudgeMaterial(
   // so a long goal can no longer push the produced work and the room out.
   const headParts = [goalPart, outputsPart, reportPart, earlier];
   // Everything but the head's facts and the content's text: headings, item
-  // headers, line breaks, and the blank lines between the seven parts.
+  // headers, line breaks, and the "\n\n" between the body's parts (`assemble`
+  // joins BODY_PARTS of them).
+  const BODY_PARTS = 7;
   const overhead =
     (produced.length ? producedHeading.length : 0) +
     headers.reduce((n, h) => n + h.length + 1, 0) +
     produced.filter((p) => p.text).length +
     (roomHeading ? roomHeading.length + 1 : 0) +
     (evidenceText ? EVIDENCE_HEADING.length + 1 : 0) +
-    2 * 6;
+    "\n\n".length * (BODY_PARTS - 1);
 
   // `reserve` = room kept for the clipped note. Returns the body and how many
   // sections had to be cut (the head counts as one).

@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import {
   boardChangeItemsOf,
+  duplicateShapeIds,
   boardChangeOf,
   keptOfItems,
   proposalItemRefs,
@@ -321,5 +322,17 @@ describe("boardChangeItemsOf: ONE reading of a board change's shapes", () => {
         },
       })
     ).toEqual({ kept: 1, of: 2 });
+  });
+});
+
+describe("duplicateShapeIds", () => {
+  it("names each repeated id once, in order of first repeat", () => {
+    expect(
+      duplicateShapeIds(["shape:a", "shape:b", "shape:a", "shape:b", "shape:a"])
+    ).toEqual(["shape:a", "shape:b"]);
+  });
+  it("is empty when every id is listed once", () => {
+    expect(duplicateShapeIds(["shape:a", "shape:b"])).toEqual([]);
+    expect(duplicateShapeIds([])).toEqual([]);
   });
 });

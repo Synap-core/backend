@@ -785,6 +785,8 @@ const ASK_PERSON_WITHHELD = [
   "addOutput",
   "completeOutput",
   "retireOutput",
+  // Why a step is withdrawn: rides with `retireOutput`, withheld too.
+  "retireReason",
   "addAgentId",
   // The role an added agent wears: rides with `addAgentId`, withheld too.
   "role",

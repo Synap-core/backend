@@ -34,6 +34,7 @@ import {
 import { SM_UP } from "../../../lib/use-media-query";
 import { readBesideOn, writeBesideOn } from "./beside-model";
 import { createBesideActions, type BesideWindow } from "./beside-actions";
+import { useRecordLastPage, useRoomLinksOpenBeside } from "./room-host-hooks";
 
 export interface BesideDoor {
   /** Whether this person lets objects open beside (the off switch). */
@@ -187,6 +188,11 @@ export function BesideHost({
     }),
     [on, setOn, canSwitchOff, actions]
   );
+
+  // A room opens beside from any link, and the page it left is remembered
+  // for the room's full page (`room-arrival.ts`).
+  useRoomLinksOpenBeside(door);
+  useRecordLastPage();
 
   // Told to UI drawn above the page frame (`BesideReport`), while mounted.
   const report = useContext(BesideReportContext);

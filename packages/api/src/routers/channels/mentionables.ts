@@ -37,9 +37,11 @@
  * as a room of that space with no roster (its people, its agents, its
  * things); no space: as a room with no space (`#` on the viewer's floor, no
  * people). A project: the people and agents of the project's spaces the
- * viewer reads, records filed in the project (`projectLensWhere`, on the
- * viewer's floor), views, documents and channels of those spaces, the
- * project first among projects. The tRPC door still needs a channel.
+ * viewer reads, records filed in the project (`recordInScopeWhere`, on the
+ * viewer's floor; a key bound to a space or granted some, `recordsInSpacesOnly`:
+ * also of one of those spaces), views, documents and channels of those
+ * spaces, the project first among projects. The tRPC door still needs a
+ * channel.
  *
  * RANKING: by the query (exact name, then prefix, then a word's prefix, then
  * anywhere; `rankMentionable`), then `@` by tier (room, space, agents) and
@@ -63,7 +65,7 @@ import { TRPCError } from "@trpc/server";
 import { protectedProcedure } from "../../trpc.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { entityLensWhere } from "../../access/entity-read-floor.js";
-import { projectLensWhere } from "../../utils/project-scope.js";
+import { recordInScopeWhere } from "../../services/retrieval/object-scope.js";
 import { escapeLikePattern } from "../../utils/like-pattern.js";
 import {
   db,
@@ -228,12 +230,27 @@ export type MentionablesPlace =
       kind: "project";
       projectId: string;
       workspaceIds: readonly string[];
+      /**
+       * A key bound to a space or granted some: the project's records of
+       * `workspaceIds` only, never one filed in the project from another of
+       * its person's spaces (as `search.records` and `find.things` keep).
+       */
+      recordsInSpacesOnly?: boolean;
     };
 
 type MentionablesQuery = Omit<
   z.infer<typeof listMentionablesInput>,
   "channelId"
->;
+> & {
+  /**
+   * The people and agents of the room's own roster only, never the space's
+   * (a key bounded by a grant: no grant subject bounds who is in a space, so
+   * a key that reads one room reads that room's roster and no more; finding
+   * aaacfde6). The `#` things are read through the grant either way. No
+   * email is used or matched either: a nameless person is "Member".
+   */
+  rosterOnly?: boolean;
+};
 
 /** With a channel (the room's door), or a place (the frame door, no room). */
 export type ListMentionablesInput =
@@ -380,7 +397,7 @@ export async function listMentionables(
   // The space's people, read only by one of its members (the rule of
   // `workspaces.listMembers`); a guest of the room reads the room alone.
   const spacePeopleRead =
-    kinds.has("human") && spaces && spaces.length > 0
+    kinds.has("human") && spaces && spaces.length > 0 && !input.rosterOnly
       ? memberSpacesOf(ctx.userId, spaces).then((readable) =>
           readable.length > 0
             ? db
@@ -420,9 +437,15 @@ export async function listMentionables(
         updatedAt: Date | null;
       }>(entities, {
         where: and(
-          // A project: what is filed in it, on the viewer's floor.
+          // A project: what is filed in it, on the viewer's floor (THE
+          // scope `search.records` and `find.things` keep: a limited caller,
+          // its spaces only).
           place.kind === "project"
-            ? projectLensWhere(entities.id, place.projectId)
+            ? recordInScopeWhere({
+                workspaceIds: place.workspaceIds,
+                projectId: place.projectId,
+                recordsInSpacesOnly: place.recordsInSpacesOnly === true,
+              })
             : entityLensWhere(ctx.userId, ws ?? undefined, {
                 includePodWide: true,
               }),
@@ -518,7 +541,7 @@ export async function listMentionables(
   const spaceAgentsRead: Promise<
     Array<{ id: string; name: string | null; email: string | null }>
   > =
-    kinds.has("ai_agent") && spaces && spaces.length > 0
+    kinds.has("ai_agent") && spaces && spaces.length > 0 && !input.rosterOnly
       ? agentsOfSpaces(ctx.userId, spaces)
       : Promise.resolve([]);
 
@@ -563,7 +586,7 @@ export async function listMentionables(
       row.name?.trim() ||
       (kind === "ai_agent"
         ? UNNAMED_AGENT_NAME
-        : row.email?.trim() || "Member"),
+        : (!input.rosterOnly && row.email?.trim()) || "Member"),
     kind,
     ...(row.avatarUrl ? { avatarUrl: row.avatarUrl } : {}),
   });
@@ -577,7 +600,10 @@ export async function listMentionables(
       item: person(r, kind),
       tier: 0,
       at: 0,
-      also: kind === "human" ? (r.email ?? undefined) : undefined,
+      also:
+        kind === "human" && !input.rosterOnly
+          ? (r.email ?? undefined)
+          : undefined,
     });
   }
   for (const r of spacePeople)

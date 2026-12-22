@@ -13,7 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
-  usePathname: () => "/display/blocks/renderers",
+  usePathname: () => "/building-blocks/renderers",
 }));
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 

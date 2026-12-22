@@ -132,6 +132,8 @@ import {
  * `users.me`, `files.image`, `chat.channel`'s `includeBranches`, the room's
  * block actions and `attest-ask`, the write `attach_file` and the open
  * kinds `run` and `agent`.
+ * 51 adds the palette door, the read `palette.search` (one of the pod-wide
+ * lens ops and of the ops a project's page reads once).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -179,6 +181,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   48: "4595a3daf1e708ef1f0555ce1ebab3e9e991458aa0f5720a0914305cdeedce21",
   49: "119a3d0beea24cb5afba2b5978588bec3805f92a45fc747d217d085d94118795",
   50: "2429a9fd0889b33c9d74d7919e31ee5dcb17020cb19be6161b01e44c629c756f",
+  51: "202c857f930a0e591c7b29a097fd68531456620cbf75461aa1ee9b7b369738a8",
+  52: "10044fa41d0def44ae5e2d0fb33f968c03cfa1271e0b678975638f89ec30e0be",
 };
 
 describe("the frame contract's version", () => {
@@ -373,8 +377,10 @@ describe("the frame contract's version", () => {
       expect.arrayContaining(["channel", "project"])
     );
     expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
+    // 39's two searches; 51 adds `palette.search`.
     expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
       "find.things",
+      "palette.search",
       "search.records",
     ]);
   });
@@ -465,5 +471,20 @@ describe("the frame contract's version", () => {
     ] as const) {
       expect(CELL_BRIDGE_PROJECT_FILTER_OPS[op]).toBe("refused");
     }
+  });
+});
+
+describe("the frame contract at 51", () => {
+  it("is at least 51 from the palette door on (palette.search: one read, kinds and view types as lists, pod-wide for the bar)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(51);
+    expect(CELL_BRIDGE_READ_OPS["palette.search"]).toEqual([
+      "query",
+      "kinds",
+      "viewTypes",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.search"]).toBe("refused");
   });
 });

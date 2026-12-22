@@ -129,6 +129,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "entity/capture.graph": CAPTURE_RECEIPT,
   "entity/create": OWN_CARD,
   "entity/delete": REMOVAL,
+  "entity/purge": REMOVAL,
   "entity/merge": OWN_CARD,
   "entity/renderer.set": FIELD_DIFF,
   "entity/restore": FIELD_DIFF,
@@ -151,6 +152,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "governance/governance.widen_lane": FIELD_DIFF,
   "governance/governance.work_guideline": OWN_CARD,
   "installation/request": FIELD_DIFF,
+  "observation/observation.accept": FIELD_DIFF,
   "knowledgeKey/create": FIELD_DIFF,
   "library/organize": FIELD_DIFF,
   "link/create": FIELD_DIFF,
@@ -239,8 +241,19 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "provider.action": OUTSIDE_PRODUCER,
 };
 
-/** The ratchet: the size of the list above. It may only ever be LOWERED. */
-const GENERIC_CEILING = 158;
+/**
+ * The ratchet: the size of the list above. It may only ever be LOWERED.
+ * One exception, named: 159 (was 158) for `entity/purge`, a NEW door
+ * (founder decision 3, 19 Dec 2026: an AI may ask to delete for good). It is a
+ * removal, read exactly like its sibling `entity/delete` (`review.removal`),
+ * which is generic for the same reason; no reading kind fits a removal yet.
+ * Lower it back when removals get their shared reading (plan 3.6, delete).
+ * A second, named exception: 160 (was 159) for `observation/observation.accept`
+ * ("an unverified source says X: accept it?"), founder-approved on 21 Dec 2026
+ * (decision recorded in the slice 2 session d819687b). Its own display reading
+ * comes later in the UI lane, which then lowers the cap.
+ */
+const GENERIC_CEILING = 160;
 
 const LEFT: string[] = [
   ...Object.keys(GOVERNED_WRITE_DOORS),

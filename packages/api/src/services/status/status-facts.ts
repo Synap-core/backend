@@ -28,7 +28,7 @@ import {
   ProposalStatus,
   type HoldSubjectRef,
 } from "@synap/database";
-import { profiles } from "@synap/database/schema";
+import { profiles, subjectEnteredStatus } from "@synap/database/schema";
 import type { AnyColumn, SQL } from "drizzle-orm";
 import {
   findLifecycleOption,
@@ -85,6 +85,7 @@ import {
   requirementAskKey,
   type RequirementAsk,
 } from "./requirement-sources.js";
+import { DAY_MS } from "@synap-core/types/time";
 
 /** Counts per lifecycle category; a category with none is left out. */
 export type CategoryCounts = Partial<Record<LifecycleCategory, number>>;
@@ -115,6 +116,11 @@ function enteredStatusSql(data: SQL | AnyColumn): SQL {
   return drizzleSql`NOT coalesce((${data}->>'from') = (${data}->>'to'), false)`;
 }
 
+/** `xs` as ONE Postgres array literal: each element quoted, `\` and `"` escaped. */
+function textArrayLiteral(xs: readonly string[]): string {
+  return `{${xs.map((x) => `"${x.replace(/[\\"]/g, "\\$&")}"`).join(",")}}`;
+}
+
 /**
  * When each subject last ENTERED its status: its latest transition event
  * (`<subject>.transition.completed`), an entity's own lifecycle only (a role's
@@ -122,32 +128,38 @@ function enteredStatusSql(data: SQL | AnyColumn): SQL {
  * to a stored date and says the time was not measured. Goal and session
  * events carry their DELIVERY time (the sweeper, up to ~90 s after the move).
  * A re-hold is not an entry ({@link enteredStatusSql}).
+ *
+ * Read from the projection `subject_entered_status` (0556, keyed since 0558
+ * by role and status): the subject's "any status" row (`role_key` '' and
+ * `to_status` ''), kept by a trigger on `events` under this same rule, one key
+ * lookup per subject. Read from the
+ * log, the newest move ever has no time bound, and every call planned every
+ * chunk of the hypertable (about 75 ms of planning, founder's pod, 19 Dec
+ * 2026). The ids go as ONE `text[]` parameter, so no page of subjects can
+ * reach the bind-parameter ceiling.
  */
 export async function lastTransitionAt(
   refs: ReadonlyArray<{ type: TransitionSubjectType; id: string }>
 ): Promise<Map<string, Date>> {
   const out = new Map<string, Date>();
   if (refs.length === 0) return out;
-  const { TRANSITION_EVENT_TYPES } = await import("@synap/events");
+  const types = [...new Set(refs.map((r) => r.type))];
+  const ids = [...new Set(refs.map((r) => r.id))];
   const rows = await db
     .select({
-      subjectType: events.subjectType,
-      subjectId: events.subjectId,
-      at: drizzleSql<Date | string>`max(${events.timestamp})`,
+      subjectType: subjectEnteredStatus.subjectType,
+      subjectId: subjectEnteredStatus.subjectId,
+      at: subjectEnteredStatus.enteredAt,
     })
-    .from(events)
+    .from(subjectEnteredStatus)
     .where(
       and(
-        inArray(events.type, Object.values(TRANSITION_EVENT_TYPES)),
-        // Both key columns, so the (subject_type, subject_id, timestamp)
-        // index answers it: orient must never scan the event log.
-        inArray(events.subjectType, [...new Set(refs.map((r) => r.type))]),
-        inArray(events.subjectId, [...new Set(refs.map((r) => r.id))]),
-        drizzleSql`(${events.subjectType} <> 'entity' OR ${events.data}->>'role' IS NULL)`,
-        enteredStatusSql(events.data)
+        inArray(subjectEnteredStatus.subjectType, types),
+        eq(subjectEnteredStatus.roleKey, ""),
+        eq(subjectEnteredStatus.toStatus, ""),
+        drizzleSql`${subjectEnteredStatus.subjectId} = ANY(${textArrayLiteral(ids)}::text[])`
       )
-    )
-    .groupBy(events.subjectType, events.subjectId);
+    );
   for (const r of rows) {
     out.set(`${r.subjectType}:${r.subjectId}`, new Date(r.at));
   }
@@ -159,7 +171,10 @@ export async function lastTransitionAt(
  * transition event of its type on the same log `lastTransitionAt` reads, on
  * the (subject_type, subject_id, timestamp) index. Any move in the window
  * counts; for a subject whose status is NOW `stale`, its latest move is the one
- * INTO `stale`, so for it this reads "went stale inside the window".
+ * INTO `stale`, so for it this reads "went stale inside the window". The
+ * window starts at an instant computed here, never `now()`: to the planner a
+ * clock bound is no constant, and `events` (a hypertable) then plans every
+ * chunk (176 ms of planning against 1.2 ms, founder's pod, 19 Dec 2026).
  */
 export async function movedWithinDaysSql(
   subjectType: TransitionSubjectType,
@@ -172,7 +187,7 @@ export async function movedWithinDaysSql(
     WHERE mw_e.subject_type = ${subjectType}
       AND mw_e.subject_id = ${subjectId}::text
       AND mw_e.type = ${TRANSITION_EVENT_TYPES[subjectType]}
-      AND mw_e.timestamp >= now() - (${days}::int * interval '1 day')
+      AND mw_e.timestamp >= ${new Date(Date.now() - days * DAY_MS).toISOString()}::timestamptz
       AND ${enteredStatusSql(drizzleSql.raw("mw_e.data"))}
   )`;
 }

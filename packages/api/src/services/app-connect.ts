@@ -18,6 +18,7 @@
  */
 
 import { createHash, randomBytes } from "crypto";
+import { isLabPod, LAB_POD_REASON } from "@synap/shared-utils";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -644,7 +645,7 @@ export async function requestAccess(args: {
   requests: AccessRequestInput[];
   /** The acting agent, when an agent's key files it (else the request ALS). */
   actorAgentUserId?: string | null;
-}): Promise<{ proposalId: string; reviewUrl: string }> {
+}): Promise<{ proposalId: string; reviewUrl: string; applied?: true }> {
   const found = await loadOwnedApp(args.publicId, args.ownerUserId);
   assertNotRevoked(found);
   const requests = await resolveRequests(args.ownerUserId, args.requests);
@@ -668,6 +669,8 @@ export async function requestAccess(args: {
         permission,
         workspaceId,
       })),
+      // A lab pod applies it below; the filed row says why (UI loop D1).
+      ...(isLabPod() ? { labPod: { reason: LAB_POD_REASON } } : {}),
     },
     agentUserId,
     createdBy: agentUserId ?? args.ownerUserId,
@@ -679,7 +682,67 @@ export async function requestAccess(args: {
     requests,
     ...(agentUserId ? { requestedByAgentUserId: agentUserId } : {}),
   });
+  if (isLabPod()) {
+    await applyAtFilingOnLabPod(proposal.id, args.ownerUserId);
+    return {
+      proposalId: proposal.id,
+      reviewUrl: openLink(proposal.id),
+      applied: true,
+    };
+  }
   return { proposalId: proposal.id, reviewUrl: openLink(proposal.id) };
+}
+
+/**
+ * LAB POD (UI loop D1): the `app/connect` request this pod just filed is
+ * applied at once, so a lab's `synap app connect` returns with its key. This
+ * door never reaches the gate ladder (`requestAccess` files its proposal
+ * directly, always), so the lab rule is applied here, once, beside it: the
+ * apply is the approval AFTER its gates (`completeProposalApproval`, the same
+ * call the auto-apply job makes), run as the owner the request names, with
+ * no presence proof asked. The row carries `data.labPod.reason = "lab-pod"`.
+ * Only ever called when `isLabPod()`; it re-checks, so a future caller cannot
+ * apply an approval on a real pod.
+ */
+async function applyAtFilingOnLabPod(
+  proposalId: string,
+  ownerUserId: string
+): Promise<void> {
+  if (!isLabPod()) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "An access request is applied at filing only on a lab pod.",
+    });
+  }
+  const [row] = await db
+    .select()
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  const { completeProposalApproval } =
+    await import("../routers/proposals/apply-approval.js");
+  const result = await completeProposalApproval(
+    {
+      // `completeProposalApproval` takes the full row and a request context;
+      // the narrow shapes here are what it reads (no Hono/session in a door).
+      proposal: row as never,
+      userId: ownerUserId,
+      input: { proposalId },
+      ctx: {
+        db,
+        authenticated: true,
+        userId: ownerUserId,
+        workspaceId: null,
+      } as unknown as Context,
+    },
+    null
+  );
+  if (!result.success) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "The lab pod could not apply the connection request.",
+    });
+  }
 }
 
 const touchesAsked = (fields: unknown): boolean => {
@@ -1961,6 +2024,8 @@ export interface AppOAuthAccessKey {
   /** The app's agent holding the key; null when the PERSON holds it. */
   agentUserId: string | null;
   publicId: string;
+  /** A pod admin marked this app trusted now (`podAppTrusted`); false for a Synap app. */
+  trusted: boolean;
   /**
    * The approved reach the key carries, with space names for the app's UI and
    * the space's template slug (`workspaces.package_slug`) when it was made
@@ -2079,6 +2144,7 @@ async function appOAuthAnswer(
       : []
     ).map((w) => [w.id, w])
   );
+  const { podAppTrusted } = await import("../routers/oauth/app-client.js");
   return {
     accessToken: key.accessToken,
     keyId: key.keyId,
@@ -2086,6 +2152,9 @@ async function appOAuthAnswer(
     actsAs,
     agentUserId: key.agentUserId,
     publicId: conn.app.publicId,
+    trusted: conn.app.oauthClientId
+      ? await podAppTrusted(conn.app.oauthClientId)
+      : false,
     // A pod-wide read answers `workspaceId: null, workspaceName: null`.
     grant: grant.map((r) => {
       const space = r.workspaceId ? spaces.get(r.workspaceId) : undefined;

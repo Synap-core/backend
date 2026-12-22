@@ -14,8 +14,7 @@ import { randomUUID } from "node:crypto";
 import PgBoss from "pg-boss";
 import {
   applyWorkPolicy,
-  DRAINED_QUEUES,
-  DRAINED_POLLING_SECONDS,
+  IDLE_POLLING_SECONDS,
   SCHEDULED_ONLY_QUEUES,
   SCHEDULED_ONLY_POLLING_SECONDS,
 } from "./work-policy.js";
@@ -41,34 +40,32 @@ function bossOverBacklog(backlog: Record<string, number>): PgBoss {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-describe("a drained queue works its backlog without sleeping between jobs", () => {
-  it("drains 5 queued jobs in under its polling interval; a default queue works 1", async () => {
-    const DRAINED = "automation-trigger-match";
-    const DEFAULT = "search-index"; // in neither set: pg-boss defaults (2 s)
-    expect(DRAINED_QUEUES.has(DRAINED)).toBe(true);
-    expect(DRAINED_QUEUES.has(DEFAULT)).toBe(false);
-    expect(SCHEDULED_ONLY_QUEUES.has(DEFAULT)).toBe(false);
+describe("an on-demand queue works its backlog without sleeping between jobs", () => {
+  it("drains 5 queued jobs in far less than its 30 s idle poll; a scheduled-only queue works 1", async () => {
+    const ON_DEMAND = "search-index";
+    const SCHEDULED = "automation-cron-scheduler";
+    expect(SCHEDULED_ONLY_QUEUES.has(ON_DEMAND)).toBe(false);
+    expect(SCHEDULED_ONLY_QUEUES.has(SCHEDULED)).toBe(true);
 
-    const boss = bossOverBacklog({ [DRAINED]: 5, [DEFAULT]: 5 });
+    const boss = bossOverBacklog({ [ON_DEMAND]: 5, [SCHEDULED]: 5 });
     applyWorkPolicy(boss);
-    const done: Record<string, number> = { [DRAINED]: 0, [DEFAULT]: 0 };
+    const done: Record<string, number> = { [ON_DEMAND]: 0, [SCHEDULED]: 0 };
 
-    await boss.work(DRAINED, async () => {
-      done[DRAINED]++;
+    await boss.work(ON_DEMAND, async () => {
+      done[ON_DEMAND]++;
     });
-    await boss.work(DEFAULT, async () => {
-      done[DEFAULT]++;
+    await boss.work(SCHEDULED, async () => {
+      done[SCHEDULED]++;
     });
 
-    // Well under both intervals (1 s drained, 2 s default): only a worker
-    // that skips its sleep after a job can get past the first job.
-    await sleep(DRAINED_POLLING_SECONDS * 1000 * 0.6);
+    // Only a worker that skips its sleep after a job gets past the first one.
+    await sleep(600);
     try {
-      expect(done[DRAINED]).toBe(5);
-      expect(done[DEFAULT]).toBe(1);
+      expect(done[ON_DEMAND]).toBe(5);
+      expect(done[SCHEDULED]).toBe(1);
     } finally {
-      await boss.offWork(DRAINED);
-      await boss.offWork(DEFAULT);
+      await boss.offWork(ON_DEMAND);
+      await boss.offWork(SCHEDULED);
     }
   });
 
@@ -81,7 +78,7 @@ describe("a drained queue works its backlog without sleeping between jobs", () =
       calls++;
       throw new Error("boom");
     });
-    await sleep(DRAINED_POLLING_SECONDS * 1000 * 0.6);
+    await sleep(600);
     try {
       expect(calls).toBe(3);
     } finally {
@@ -100,29 +97,25 @@ describe("the options each queue's work() receives", () => {
     return { boss, work };
   }
 
-  it("every drained queue polls every DRAINED_POLLING_SECONDS", async () => {
+  it("every on-demand queue polls every IDLE_POLLING_SECONDS (a 30 s safety net)", async () => {
     const { boss, work } = captured();
-    expect(DRAINED_QUEUES.size).toBe(5);
-    for (const name of DRAINED_QUEUES) {
+    expect(IDLE_POLLING_SECONDS).toBe(30);
+    const names = [
+      "automation-trigger-match",
+      "webhook-delivery",
+      "hold-resume",
+      "waits",
+      "automation-execute",
+      "search-index",
+    ];
+    for (const name of names) {
       await boss.work(name, async () => undefined);
     }
-    expect(work).toHaveBeenCalledTimes(DRAINED_QUEUES.size);
+    expect(work).toHaveBeenCalledTimes(names.length);
     for (const call of work.mock.calls) {
-      expect(call[1]).toEqual({
-        pollingIntervalSeconds: DRAINED_POLLING_SECONDS,
-      });
+      expect(call[1]).toEqual({ pollingIntervalSeconds: IDLE_POLLING_SECONDS });
       expect(call[1]).not.toHaveProperty("batchSize"); // one job at a time
     }
-    expect(work.mock.calls.map((c) => c[0]).sort()).toEqual(
-      [
-        "automation-execute",
-        "automation-trigger-match",
-        "hold-resume",
-        // A fact's Waits, one job each (Waits plan W2).
-        "waits",
-        "webhook-delivery",
-      ].sort()
-    );
   });
 
   it("a scheduled-only queue polls every SCHEDULED_ONLY_POLLING_SECONDS", async () => {
@@ -133,15 +126,16 @@ describe("the options each queue's work() receives", () => {
     });
   });
 
-  it("any other queue keeps pg-boss's defaults, and a registration's own options are kept", async () => {
+  it("a registration's own options win over the policy", async () => {
     const { boss, work } = captured();
-    await boss.work("search-index", async () => undefined);
     await boss.work(
       "a2ai-response-trigger",
-      { includeMetadata: true },
+      { includeMetadata: true, pollingIntervalSeconds: 2 },
       async () => undefined
     );
-    expect(work.mock.calls[0][1]).toEqual({});
-    expect(work.mock.calls[1][1]).toEqual({ includeMetadata: true });
+    expect(work.mock.calls[0][1]).toEqual({
+      includeMetadata: true,
+      pollingIntervalSeconds: 2,
+    });
   });
 });

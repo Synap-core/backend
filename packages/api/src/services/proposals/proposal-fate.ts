@@ -16,7 +16,15 @@
  * on any row where they disagree.
  */
 
-import { drizzleSql, proposals, type SQL } from "@synap/database";
+import {
+  db,
+  drizzleSql,
+  inArray,
+  proposalSnoozes,
+  proposals,
+  type SQL,
+} from "@synap/database";
+import { isUuid } from "@synap-core/types/property-render";
 import { proposalEnded } from "@synap-core/types/proposals/ended";
 import {
   OUTBOUND_SEND_PROPOSAL_TYPES,
@@ -48,6 +56,8 @@ export interface ProposalFateRow {
   revisionHistory?: unknown;
   /** Something waits on it (`ProposalWaits.waits`), when the reader resolved it. */
   waits?: boolean | null;
+  /** The newest Later of any reader ({@link newestSetAsideUntil}), when the reader read it. */
+  lastSetAsideUntil?: Date | string | null;
 }
 
 /** The newest revision's time (`revision_history[-1].at`), the sweep's own touch. */
@@ -74,7 +84,8 @@ function proposalFateInput(
     proposalType: row.proposalType,
     sessionId: row.sessionId ?? null,
     now,
-    lastTouchedAt: lastRevisedAt(row.revisionHistory),
+    lastRevisedAt: lastRevisedAt(row.revisionHistory),
+    lastSetAsideUntil: row.lastSetAsideUntil ?? null,
     waits: row.waits ?? null,
   };
 }
@@ -97,6 +108,34 @@ export function proposalFateFields(
 ): { fate?: ProposalFate } {
   if (row.status !== "pending") return {};
   return { fate: proposalFate(proposalFateInput(row, now)) };
+}
+
+/**
+ * The newest Later per proposal: the latest `snoozed_until` any reader set
+ * (`proposal_snoozes`). The end clock counts it as a touch (`unansweredEndsAt`),
+ * so the sweep and every read door read it HERE, for their page only: one
+ * grouped read, never per row. Ids that are not uuids are skipped (no read
+ * at all when none is).
+ */
+export async function newestSetAsideUntil(
+  proposalIds: readonly unknown[]
+): Promise<Map<string, string>> {
+  const ids = [
+    ...new Set(
+      proposalIds.filter((id): id is string => typeof id === "string")
+    ),
+  ].filter(isUuid);
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({
+      proposalId: proposalSnoozes.proposalId,
+      // ISO in UTC, the shape every other fate input arrives in.
+      until: drizzleSql<string>`to_char(max(${proposalSnoozes.snoozedUntil}) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
+    })
+    .from(proposalSnoozes)
+    .where(inArray(proposalSnoozes.proposalId, ids))
+    .groupBy(proposalSnoozes.proposalId);
+  return new Map(rows.map((r) => [r.proposalId, r.until]));
 }
 
 /**

@@ -189,7 +189,9 @@ describe("a thread becomes its own record, then its people", () => {
       ctx()
     );
     const from = Object.fromEntries(
-      graph.entities.map((e) => [e.ref, e.extractedFrom])
+      graph.entities
+        .filter((e) => e.profileSlug !== "mail")
+        .map((e) => [e.ref, e.extractedFrom])
     );
     expect(from).toEqual({
       // Ana wrote t1-1 and was written to in t1-2.
@@ -197,6 +199,68 @@ describe("a thread becomes its own record, then its people", () => {
       "company:acme-corp.io": { source: "gmail", externalId: "t1-2" },
       "person:sam@gmail.com": { source: "gmail", externalId: "t1-1" },
     });
+  });
+
+  it("each message whose body was read is also its own mail record, keyed by the provider's message id, extracted from that message", () => {
+    const { graph } = threadHandler().mapItems(
+      [{ ...listed("t1"), detail: full("t1") }],
+      ctx()
+    );
+    const mail = graph.entities.filter((e) => e.profileSlug === "mail");
+    expect(mail).toEqual([
+      {
+        ref: "mail:t1-1",
+        profileSlug: "mail",
+        title: "Proposal",
+        properties: {
+          body: "Here is the proposal.",
+          provider: "gmail",
+          externalId: "t1-1",
+          threadId: "t1",
+          direction: "inbound",
+          from: "ana@acme-corp.io",
+          fromName: "Ana Lima",
+          sentAt: new Date(1784000000000).toISOString(),
+        },
+        identity: { source: "gmail", externalId: "t1-1", url: null },
+        extractedFrom: { source: "gmail", externalId: "t1-1" },
+      },
+      {
+        ref: "mail:t1-2",
+        profileSlug: "mail",
+        title: "Re: Proposal",
+        properties: {
+          // An empty body is a body: it is a record too.
+          body: "",
+          provider: "gmail",
+          externalId: "t1-2",
+          threadId: "t1",
+          direction: "outbound",
+          from: "owner@perso.me",
+          fromName: "Owner",
+          sentAt: new Date(1784000500000).toISOString(),
+        },
+        identity: { source: "gmail", externalId: "t1-2", url: null },
+        extractedFrom: { source: "gmail", externalId: "t1-2" },
+      },
+    ]);
+  });
+
+  it("the same input twice gives the same graph (stable identity, nothing random)", () => {
+    const input = [{ ...listed("t1"), detail: full("t1") }];
+    const once = threadHandler().mapItems(input, ctx()).graph;
+    const twice = threadHandler().mapItems(input, ctx()).graph;
+    expect(twice).toEqual(once);
+    expect(
+      once.entities
+        .filter((e) => e.profileSlug === "mail")
+        .map((e) => e.identity.externalId)
+    ).toEqual(["t1-1", "t1-2"]);
+  });
+
+  it("a message whose body was not read is no mail record yet", () => {
+    const { graph } = threadHandler().mapItems([listed("t1")], ctx());
+    expect(graph.entities.filter((e) => e.profileSlug === "mail")).toEqual([]);
   });
 
   it("with no full-content read, the bodies are unread (null), never empty", () => {

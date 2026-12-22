@@ -17,6 +17,7 @@ import {
   documentsListState,
   hasDocumentsFilters,
   nextDocumentsCursor,
+  presetTypes,
 } from "./documents-model";
 
 const SPACE = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -68,10 +69,26 @@ describe("documentsListState", () => {
 });
 
 describe("documentsFiltersFrom", () => {
-  it("opens on a space id and a type the read takes", () => {
+  it("opens on a space id and a type the read takes (Text or File)", () => {
     expect(
-      documentsFiltersFrom(new URLSearchParams(`space=${SPACE}&type=html`))
-    ).toEqual({ space: SPACE, type: "html" });
+      documentsFiltersFrom(new URLSearchParams(`space=${SPACE}&type=file`))
+    ).toEqual({ space: SPACE, type: "file" });
+    expect(documentsFiltersFrom(new URLSearchParams("type=text"))).toEqual({
+      space: null,
+      type: "text",
+    });
+    // An old link said `markdown` for Text.
+    expect(documentsFiltersFrom(new URLSearchParams("type=markdown"))).toEqual({
+      space: null,
+      type: "text",
+    });
+  });
+
+  it("does not open Documents on html: that is the Pages list's", () => {
+    expect(documentsFiltersFrom(new URLSearchParams("type=html"))).toEqual({
+      space: null,
+      type: null,
+    });
   });
 
   it("ignores anything else", () => {
@@ -83,26 +100,55 @@ describe("documentsFiltersFrom", () => {
 });
 
 describe("documentsPageQuery", () => {
-  it("asks a page and its count, with no filter when none is set", () => {
+  it("asks a page and its count, every format but html when no filter is set", () => {
     expect(documentsPageQuery(NONE)).toEqual({
       limit: DOCUMENTS_LIMIT,
       withTotal: true,
+      types: ["markdown", "text", "code", "pdf", "docx"],
     });
     expect(hasDocumentsFilters(NONE)).toBe(false);
+  });
+
+  it("asks the Pages preset for html alone, whatever the chip says", () => {
+    expect(documentsPageQuery(NONE, "pages")).toEqual({
+      limit: DOCUMENTS_LIMIT,
+      withTotal: true,
+      type: "html",
+    });
+    expect(
+      documentsPageQuery({ ...NONE, type: "file" }, "pages")
+    ).toMatchObject({ type: "html" });
+    expect(
+      documentsPageQuery({ ...NONE, type: "file" }, "pages")
+    ).not.toHaveProperty("types");
+  });
+
+  it("never lets Documents read html, under any chip", () => {
+    for (const type of [null, "text", "file"] as const) {
+      const q = documentsPageQuery({ ...NONE, type });
+      expect(q.types, String(type)).not.toContain("html");
+      expect(q.type, String(type)).toBeUndefined();
+    }
+    expect(presetTypes("documents", "text")).toEqual({
+      types: ["markdown", "text"],
+    });
+    expect(presetTypes("documents", "file")).toEqual({
+      types: ["code", "pdf", "docx"],
+    });
   });
 
   it("passes each filter set, as the door names it", () => {
     const filters = {
       search: "brief",
       space: SPACE,
-      type: "markdown" as const,
+      type: "text" as const,
     };
     expect(documentsPageQuery(filters)).toEqual({
       limit: DOCUMENTS_LIMIT,
       withTotal: true,
       search: "brief",
       workspaceId: SPACE,
-      type: "markdown",
+      types: ["markdown", "text"],
     });
     expect(hasDocumentsFilters(filters)).toBe(true);
     expect(hasDocumentsFilters({ ...NONE, search: "x" })).toBe(true);

@@ -65,6 +65,7 @@ vi.mock("../../routers/hub-protocol/playbook-doors.js", () => ({
 import {
   buildSpaceBrief,
   briefBytes,
+  fitBrief,
   BRIEF_BUDGET_BYTES,
   BRIEF_PLAYBOOK_CAP,
   resolveSpacePurpose,
@@ -1171,5 +1172,75 @@ describe("declared requests (`intents`) and the 2 KB budget", () => {
     expect(brief.purpose).toBeTruthy();
     expect(brief.persona).toBeTruthy();
     expect(JSON.stringify(brief.skills)).toMatch(/creative-director/);
+  });
+});
+
+describe("fitBrief — the playbook list goes before anchors and fetch, and room is back-filled", () => {
+  const id = (i: number) =>
+    `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+  const kinds = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      slug: `place-${i}`,
+      entityCount: i,
+    }));
+  const builderShaped = (): BuiltSpaceBrief => ({
+    workspaceId: WS,
+    name: "Workshop",
+    purpose: "p".repeat(240),
+    persona: "f".repeat(240),
+    anchors: {
+      root: { kind: "place-0", entityId: id(900) },
+      context: Array.from({ length: 7 }, (_, i) => `place-${i + 1}`),
+      contextRefs: Array.from({ length: 7 }, (_, i) => ({
+        kind: `place-${i + 1}`,
+        entityId: id(i),
+      })),
+    },
+    fetch: [{ kind: "note", query: "latest", note: "Read this first" }],
+    rules: ["rule-a", "rule-b"],
+    keyKinds: kinds(10),
+    playbooks: {
+      items: Array.from({ length: 8 }, (_, i) => ({
+        id: id(100 + i),
+        name: `A playbook name number ${i} for this workshop`,
+      })),
+      total: 37,
+    },
+    more: "More: list_playbooks.",
+  });
+
+  it("(a) a Builder-like brief keeps the anchor refs and fetch, sheds the playbook list", () => {
+    const brief = fitBrief(builderShaped());
+    expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+    expect(brief.anchors?.contextRefs).toHaveLength(7);
+    expect(brief.anchors?.context).toHaveLength(7);
+    expect(brief.anchors?.root?.entityId).toBe(id(900));
+    expect(brief.fetch).toHaveLength(1);
+    expect(brief.trimmed).toContain("playbooks.items");
+    expect(brief.trimmed).not.toContain("fetch");
+    expect(brief.trimmed).not.toContain("anchors.contextRefs");
+    expect(brief.playbooks).toEqual({ items: [], total: 37 });
+  });
+
+  it("(b) back-fill: a rung that freed more than it needed is restored from the input, and `trimmed` stops naming it", () => {
+    // No playbooks: the ladder sheds `fetch` (small), then `anchors.contextRefs`
+    // (large). The second overshoots, so `fetch` fits back.
+    const input: BuiltSpaceBrief = {
+      ...builderShaped(),
+      playbooks: undefined,
+    };
+    const shedBoth = {
+      ...input,
+      fetch: undefined,
+      anchors: { ...input.anchors, contextRefs: undefined },
+      trimmed: ["fetch", "anchors.contextRefs"],
+    };
+    const budget = briefBytes(shedBoth) + 100;
+    expect(briefBytes(input)).toBeGreaterThan(budget);
+    const out = fitBrief(input, budget);
+    expect(briefBytes(out)).toBeLessThanOrEqual(budget);
+    expect(out.fetch).toEqual(input.fetch);
+    expect(out.anchors?.contextRefs).toBeUndefined();
+    expect(out.trimmed).toEqual(["anchors.contextRefs"]);
   });
 });

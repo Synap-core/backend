@@ -93,12 +93,16 @@ import type { PlanStepOutcome } from "../proposals/index.js";
 import { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export * from "./object-kinds.js";
+export * from "./object-tones.js";
 
 /** AI tool name → label, in three moods (`resolveToolLabel`). */
 export * from "./tool-labels.js";
 
 /** The shell's destination words and the Inbox's filters (founder 2A / 3A). */
 export * from "./destinations.js";
+
+/** Why an agent's run cannot start: code, held or transient, words, the door that clears it. */
+export * from "./cannot-run-words.js";
 
 /** A document embed's noun and label (`resolveEmbedWords`, over `describeEmbed`). */
 export * from "./embed-words.js";
@@ -126,6 +130,12 @@ export * from "./package-words.js";
 
 /** A draft decided in place: its state from the proposal's status, approve / discard (`./draft-words.ts`). */
 export * from "./draft-words.js";
+
+/** Which words of a search name a kind or a view type, and the words left (`./kind-words.ts`). */
+export * from "./kind-words.js";
+
+/** THE search grammar: scopes, signs, phrases, filters, negation and kind words of a typed query (`./search-grammar.ts`). */
+export * from "./search-grammar.js";
 
 /**
  * Words a sentence-cased token must still spell the way people write them —
@@ -739,6 +749,12 @@ const ACTION_VERB_ROWS = {
   // The design door (`design.apply`, matched on its last segment): an
   // agent's ops applied to a design. Humanized, the receipt said "Apply".
   apply: { imperative: "Apply", past: "Applied" },
+  // A board change (`whiteboard/update_shapes`, `delete_shapes`): without rows
+  // the proposalType humanized to "Update shapes" in every language, composed
+  // `Update shapes Whiteboard "…"`. Like `section_update`, the verb names the
+  // PART it acts on, and `ACTION_OBJECT_PREPOSITIONS` joins it to its board.
+  update_shapes: { imperative: "Update shapes", past: "Updated shapes" },
+  delete_shapes: { imperative: "Delete shapes", past: "Deleted shapes" },
 } satisfies Readonly<Record<string, ActionVerb>>;
 
 export const ACTION_VERBS: Readonly<Record<string, ActionVerb>> =
@@ -770,6 +786,8 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   refresher_section_update: "in",
   widen_scopes: "for",
   wear_role: "for",
+  update_shapes: "in",
+  delete_shapes: "in",
 } satisfies Readonly<Record<string, TitlePreposition>>;
 
 /**
@@ -1047,6 +1065,11 @@ const OBJECT_NOUN_ROWS = {
   // A card bound to a kind's slot (a renderer binding) is a "Display" (N2).
   // Renderer stays an engine word.
   renderer: "Display",
+  // A renderer BUNDLE as a package (`RENDERER_BUNDLE_KIND`, decision
+  // d69849d3: a pod holds several "packs"): what a `market.install` of one
+  // asks the person to install. Humanized it read "Renderer bundle", and its
+  // install request read "Install Tool" (finding bc420849).
+  "renderer-bundle": "Renderer pack",
   // "Room" is the conversation only; the intake review is a "Review" (DP8,
   // plan appendix e7308ad5).
   room: "Room",
@@ -1141,6 +1164,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   connection: "Accounts",
   profile: "Kinds",
   renderer: "Displays",
+  "renderer-bundle": "Renderer packs",
   room: "Rooms",
   review: "Reviews",
   test_run: "Test runs",
@@ -1433,6 +1457,10 @@ export function buildObjectActionTitle(params: {
   // reaching it were written by the pod, in English.
   const verbEn = resolveActionLabel(actionToken, mood, "en");
   const verb = resolveActionLabel(actionToken, mood, locale);
+  // A name that is already the door's sentence for this verb (`Create
+  // Knowledge "X" + 2 more`, a composite plan's summary) is the whole title:
+  // wrapping it again read "Create Create Knowledge …".
+  if (isDoorSentence(objectName, verbEn)) return (objectName ?? "").trim();
   if (actionToken && isTitleLead(actionToken)) {
     const lead = nameSlot(objectName, verbEn, verbEn, "");
     return lead ? t("vocabulary.title.lead", { verb, name: lead }) : verb;
@@ -1583,6 +1611,28 @@ export function isMachineToken(raw: string, noun = ""): boolean {
     SNAKE_TOKEN.test(text) &&
     noun !== "" &&
     noun === resolveObjectNoun("capability")
+  );
+}
+
+/**
+ * `<Verb> [<Noun>] "<name>"[ + N more]`: the shape a title door writes, handed
+ * back as an object's name. Needs the verb, an optional one-or-two-word noun
+ * and a closing quote, so "Create landing page" stays a name.
+ */
+function isDoorSentence(
+  name: string | null | undefined,
+  verbEn: string
+): boolean {
+  const text = (name ?? "").trim();
+  if (!verbEn || !text.toLowerCase().startsWith(`${verbEn.toLowerCase()} `)) {
+    return false;
+  }
+  const quoted = text
+    .slice(verbEn.length + 1)
+    .match(/^(?:[^"\s]+ ){0,2}"(.+)"(?: \+ \d+ more)?$/);
+  // A verb inside the quotes is the nested echo `nameSlot` already unwraps.
+  return (
+    !!quoted && !quoted[1]!.toLowerCase().startsWith(`${verbEn.toLowerCase()} `)
   );
 }
 
@@ -4191,6 +4241,32 @@ export function resolveOrchestratorHandOffLine(p: {
     : t("vocabulary.orchestratorHandOff.off", { who: p.who });
 }
 
+/**
+ * The card of an open access request (plan aad5dabc S1): 'For "<work>", API
+ * key "K" needs: Run tools', or without the lead when no blocked work is on
+ * file. `needs` are the permissions' own labels (`permissionLabel`), shown
+ * as given; `more` counts the ones left out.
+ */
+export function resolveAccessWidenTitle(p: {
+  key: string;
+  work?: string | null;
+  needs: readonly string[];
+  more: number;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  const needs = p.needs.join(", ");
+  const work = p.work?.trim();
+  return work
+    ? t("vocabulary.accessWiden.needsFor", {
+        work,
+        key: p.key,
+        needs,
+        more: p.more,
+      })
+    : t("vocabulary.accessWiden.needs", { key: p.key, needs, more: p.more });
+}
+
 /** Why the switch refused a caller: only the person sets it. */
 export function resolveOrchestratorHandOffPersonOnlyLine(opts?: {
   locale?: Locale;
@@ -4617,6 +4693,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
+    "releases-blocker-not-its-own": "Releasing someone else's wait",
     "criteria-change": "Changing its own criteria",
     "possible-duplicate": "Looks like an existing one",
     "pod-admin-schema-change": "A pod-wide schema change",
@@ -4989,6 +5066,7 @@ export const SESSION_POST_INTENT_LABELS = {
   handoff: "Handoff",
   done: "Done",
   fyi: "FYI",
+  reply: "Reply",
 } as const;
 
 /** An intent's words; an unknown intent humanizes rather than leaks. */

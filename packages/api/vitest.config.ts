@@ -1,6 +1,12 @@
 import { defineConfig } from "vitest/config";
 import { loadEnv } from "vite";
 import path from "path";
+import { readFileSync } from "fs";
+
+// Test files that run without per-file isolation (opt-in): see the file.
+const noIsolate: string[] = JSON.parse(
+  readFileSync(path.resolve(__dirname, "vitest.no-isolate.json"), "utf8")
+).files;
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, path.resolve(__dirname, "../.."), "");
@@ -14,6 +20,9 @@ export default defineConfig(({ mode }) => {
       // this package's root so it's usually out of scope already; exclude it
       // explicitly so the invariant holds no matter where vitest is invoked.
       exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/worktrees/**"],
+      // A bare `new PGlite()` boots from a template data dir, not initdb
+      // (SYNAP_PGLITE_TEMPLATE=0 turns it off): see the file.
+      setupFiles: ["./src/__tests__/pglite-template.setup.ts"],
       env: {
         DATABASE_URL: (
           process.env.DATABASE_URL ||
@@ -29,6 +38,24 @@ export default defineConfig(({ mode }) => {
       },
       testTimeout: 30000,
       hookTimeout: 30000,
+      // Two projects, each file in exactly one (both inherit everything above;
+      // vite concatenates their include/exclude onto it):
+      //   api                   every test file, isolated as always, except
+      //   tripwires-no-isolate  the opt-in list of vitest.no-isolate.json, run
+      //                         with isolate:false (one module registry per
+      //                         worker instead of one per file).
+      // Rollback: revert; one file out: delete its line in the JSON.
+      projects: [
+        { extends: true, test: { name: "api", exclude: noIsolate } },
+        {
+          extends: true,
+          test: {
+            name: "tripwires-no-isolate",
+            include: noIsolate,
+            isolate: false,
+          },
+        },
+      ],
     },
   };
 });

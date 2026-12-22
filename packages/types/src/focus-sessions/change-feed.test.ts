@@ -29,12 +29,20 @@ describe("the change feed's one wake rule (plan 07f8a997 W1)", () => {
         "pr_merged",
         "proposal_decided",
         "session_message",
+        "session_woken",
         "signal_raised",
         "status_moved",
       ].sort()
     );
     expect(isWakeWorthy({ kind: "stage_moved" }, me)).toBe(false);
     expect(isWakeWorthy({ kind: "hold_set", move: resume }, me)).toBe(false);
+  });
+
+  it("an unverified (asserted) fact never wakes, whatever its kind's rule", () => {
+    for (const kind of ["pr_merged", "pr_closed", "checks_finished"]) {
+      expect(isWakeWorthy({ kind }, me)).toBe(true);
+      expect(isWakeWorthy({ kind, trust: "asserted" }, me)).toBe(false);
+    }
   });
 
   it("always-kinds wake for anyone", () => {
@@ -45,6 +53,7 @@ describe("the change feed's one wake rule (plan 07f8a997 W1)", () => {
       "checks_finished",
       "blocker_ended",
       "signal_raised",
+      "session_woken",
     ]) {
       expect(isWakeWorthy({ kind }, me)).toBe(true);
       expect(isWakeWorthy({ kind })).toBe(true);

@@ -58,6 +58,7 @@ import {
   db,
   and,
   eq,
+  users,
   or,
   inArray,
   links,
@@ -104,9 +105,13 @@ import {
   checkLinkEndpointsVisible,
 } from "../../routers/hub-protocol/rest/link-endpoint-visibility.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
+import { isOwnSessionBookkeeping } from "@synap/database/agent-governance";
+import { readEvents } from "@synap/database/read-events";
 import {
   checkPermissionOrPropose,
   type IssuerTrust,
+  type SessionBlockerRelease,
 } from "../../utils/permission-check.js";
 import {
   commitLinkWrite,
@@ -185,7 +190,7 @@ export async function insertDependencyEdge(input: {
     await restampArmOption(edge, input.metadata);
   } else if (releaseOnOf(input.metadata)) {
     // Its BIRTH CHECK: a PR that merged (or closed) before the link was
-    // made is judged now, not at the 10-minute safety net (best-effort,
+    // made is judged now, not at the 5-minute safety net (best-effort,
     // never throws: the net finds it anyway).
     await wakeWaits(
       { subjects: [{ subjectType: "link", subjectId: linkId }] },
@@ -913,6 +918,149 @@ interface GovernedInput {
   issuer?: IssuerTrust;
 }
 
+/**
+ * THE predicate: is this removal a RELEASE of a waiting session's blocker?
+ * Yes when a SESSION's edge of a released type (`RELEASED_LINK_TYPES`:
+ * `blocked_by`, `replaces`) stops holding. Such a removal keeps its row,
+ * with who, when and why (L5), and changes only what that session waits on,
+ * so it is a write of the session (founder, round 2, 18 Dec 2026: an agent
+ * re-plans its own blockers): `checkPermissionOrPropose`
+ * `releasesSessionBlocker` reads it at every rung (the key's grant, the
+ * workspace role, the agent's capability limit and ladder). Any other type
+ * (`serves`, `advances`), or a non-session waiting end, is still a
+ * `link.delete` at every rung. The waiting end was already floored writable
+ * by the caller (`validateDependencyEdge`). Pure: {@link releaseCoverOf}
+ * reads what the cover needs.
+ */
+export function sessionBlockerRelease(
+  edge: Pick<DependencyEdgeInput, "fromType" | "fromId" | "linkType">,
+  action: "create" | "delete"
+): { sessionId: string } | null {
+  return action === "delete" &&
+    edge.fromType === "session" &&
+    RELEASED_LINK_TYPES.has(edge.linkType)
+    ? { sessionId: edge.fromId }
+    : null;
+}
+
+/** How far a link's create fact is looked for around the link's own birth. */
+const CREATE_FACT_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * Was this live edge set by an AGENT of `userId` (the acting one, or another
+ * agent the same person made), and is it NOT armed to release on a pull
+ * request? Read from the pod's records, never the caller: the agent is the
+ * one its `link.create.completed` fact names (the link row's `created_by` is
+ * the person an agent acts for), looked for around the link's own birth. A
+ * person's edge, a PR-armed one, or one whose fact is not found reads as not
+ * the agent's (fail closed: the release asks). No live edge: nothing to
+ * release, so nothing to ask (the door answers `absent`).
+ */
+async function blockerSetByOwnAgent(
+  edge: DependencyEdgeInput,
+  userId: string,
+  agentUserId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({
+      id: links.id,
+      createdAt: links.createdAt,
+      metadata: links.metadata,
+    })
+    .from(links)
+    .where(
+      and(
+        liveLinkWhere(),
+        eq(links.fromType, edge.fromType as never),
+        eq(links.fromId, edge.fromId),
+        eq(links.toType, edge.toType as never),
+        eq(links.toId, edge.toId),
+        eq(links.linkType, edge.linkType as never)
+      )
+    )
+    .limit(1);
+  if (!row) return true;
+  if (releaseOnOf(row.metadata)) return false;
+  const born = new Date(row.createdAt).getTime();
+  // THE events read door: its window is the link's own birth.
+  const [fact] = await readEvents(
+    {
+      types: ["link.create.completed"],
+      since: new Date(born - CREATE_FACT_WINDOW_MS),
+      until: new Date(born + CREATE_FACT_WINDOW_MS),
+    },
+    (ev) =>
+      db
+        .select({ agentUserId: ev.c.agentUserId })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, "link"),
+            eq(ev.c.subjectId, row.id)
+          )
+        )
+        .limit(1)
+  );
+  const setter = fact?.agentUserId ?? null;
+  if (!setter) return false;
+  if (setter === agentUserId) return true;
+  const [agent] = await db
+    .select({ createdBy: users.createdByUserId, userType: users.userType })
+    .from(users)
+    .where(eq(users.id, setter))
+    .limit(1);
+  return agent?.userType === "agent" && agent.createdBy === userId;
+}
+
+/**
+ * The release's cover for `checkPermissionOrPropose`, and whether an agent's
+ * release must ASK. The key's grant is checked where the session update door
+ * checks it (`sessionGrantWorkspaceId`: a project-only session counts in its
+ * project's spaces, else its own space, null, which a pinned key never
+ * covers). An agent applies a release on its own only when it re-plans ITS
+ * OWN blockers (founder, round 2; the lead's default, overridable): it is on
+ * the session's roster and the session is its person's
+ * (`isOwnSessionBookkeeping`), and the edge was set by an agent of that
+ * person, not by a person and not armed on a pull request
+ * ({@link blockerSetByOwnAgent}). Any other agent release is a proposal
+ * (`RELEASES_BLOCKER_NOT_ITS_OWN`), filed as `link/delete` with its reason,
+ * so its approval releases.
+ */
+async function releaseCoverOf(
+  input: GovernedInput,
+  sessionId: string
+): Promise<{ cover: SessionBlockerRelease; notItsOwn: boolean }> {
+  const [session] = await db
+    .select({
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+      metadata: focusSessions.metadata,
+    })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  const grantWorkspaceId = session
+    ? await sessionGrantWorkspaceId(session, {
+        subjectType: "focus_session",
+        action: "update",
+        data: { id: sessionId },
+      })
+    : null;
+  const cover = { sessionId, grantWorkspaceId };
+  const agentUserId = input.agentUserId;
+  if (!agentUserId) return { cover, notItsOwn: false };
+  const own =
+    (await isOwnSessionBookkeeping(db, {
+      userId: input.userId,
+      agentUserId,
+      subjectType: "focus_session",
+      action: "update",
+      subjectId: sessionId,
+    })) && (await blockerSetByOwnAgent(input.edge, input.userId, agentUserId));
+  return { cover, notItsOwn: !own };
+}
+
 async function gate(
   input: GovernedInput,
   action: "create" | "delete",
@@ -921,30 +1069,26 @@ async function gate(
   { go: true; receiptId?: string } | { go: false; result: GovernedLinkResult }
 > {
   if (input.approvedProposalId) return { go: true };
+  // A removal of a session's RELEASED link type is a release of that
+  // session's blocker: every rung judges it as the session's update (the one
+  // predicate). Any other removal is judged as the delete it is.
+  const release = sessionBlockerRelease(input.edge, action);
+  const covered = release
+    ? await releaseCoverOf(input, release.sessionId)
+    : null;
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
     agentUserId: input.agentUserId ?? undefined,
     workspaceId,
     subjectType: "link",
     action,
-    // A removal is a RELEASE (L5: the row stays, with who, when and why), and
-    // what it changes is what the waiting SESSION waits on. So the key's
-    // write grant on sessions also permits it at rung 0 (the key's grant),
-    // as `link.delete` does: an agent key re-plans its own session's
-    // blockers without a delete grant (round 2, 18 Dec 2026). Rung 0 only:
-    // every rung after it runs unchanged. The waiting end was already
-    // floored writable by its caller (`validateDependencyEdge`). ONLY for a
-    // type that is RELEASED (`RELEASED_LINK_TYPES`): any other type (`serves`,
-    // `advances`) is still hard-deleted, which stays a `link.delete` grant.
-    ...(action === "delete" &&
-    input.edge.fromType === "session" &&
-    RELEASED_LINK_TYPES.has(input.edge.linkType)
+    ...(covered ? { releasesSessionBlocker: covered.cover } : {}),
+    // An agent's release of a blocker that is not its own asks (rung 2.1,
+    // its own reason); a person's `deny` rule still refuses it first.
+    ...(covered?.notItsOwn
       ? {
-          grantNamedPermission: {
-            subject: "session",
-            action: "update",
-            workspaceId,
-          },
+          forcePropose: true,
+          forcedForMemberReason: "RELEASES_BLOCKER_NOT_ITS_OWN",
         }
       : {}),
     ...(input.issuer ? { issuer: input.issuer } : {}),

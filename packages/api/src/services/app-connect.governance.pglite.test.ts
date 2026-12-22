@@ -25,7 +25,7 @@
  *    resolved as the human.
  */
 
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -34,6 +34,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   db: null as unknown,
+  /** The apply a lab pod runs at filing (`completeProposalApproval`), recorded. */
+  completed: [] as Array<Record<string, any>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -72,6 +74,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// The lab pod's apply-at-filing is spied; nothing else here reaches it.
+vi.mock("../routers/proposals/apply-approval.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    completeProposalApproval: async (args: Record<string, any>) => {
+      h.completed.push(args);
+      return { success: true };
+    },
+  };
+});
 vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
 // The filing door's insert runs on the postgres-js client this harness has not;
 // the row it files (the payload under test) lands in PGlite unchanged.
@@ -794,5 +807,55 @@ describe("an app approval can only narrow what was asked", () => {
     await expect(
       fileAndRevise("asked-rewritten", { requests: wide, asked: wide })
     ).rejects.toThrow(/asked/);
+  });
+});
+
+/**
+ * LAB POD (UI loop D1): `requestAccess` files its proposal directly (never the
+ * gate ladder), so the lab rule applies here: on a lab pod the request is
+ * applied at filing, as the owner, and the row says `lab-pod`; elsewhere it
+ * stays pending, untouched.
+ */
+describe("requestAccess on a lab pod applies at filing", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    h.completed.length = 0;
+  });
+
+  const file = async (name: string) => {
+    const repo = new AppRepository(h.db as never);
+    const app = await repo.register({ ownerUserId: OWNER, name });
+    return requestAccess({
+      publicId: app.publicId,
+      ownerUserId: OWNER,
+      requests: [{ permission: "entity.note", workspaceId: SALES }],
+    });
+  };
+
+  it("a non-lab pod only files: nothing is applied, no lab mark", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    const out = await file("lab-off");
+    expect(out.applied).toBeUndefined();
+    expect(h.completed).toHaveLength(0);
+    const row = (
+      await q<{ data: Record<string, unknown> }>(
+        `select data from proposals where id = $1`,
+        [out.proposalId]
+      )
+    ).rows[0]!;
+    expect(row.data.labPod).toBeUndefined();
+  });
+
+  it("a lab pod applies the filed request as the owner and marks it lab-pod", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const out = await file("lab-on");
+    expect(out.applied).toBe(true);
+    expect(h.completed).toHaveLength(1);
+    expect(h.completed[0]).toMatchObject({
+      userId: OWNER,
+      input: { proposalId: out.proposalId },
+    });
+    expect(h.completed[0]!.proposal.id).toBe(out.proposalId);
+    expect(h.completed[0]!.proposal.data.labPod).toEqual({ reason: "lab-pod" });
   });
 });

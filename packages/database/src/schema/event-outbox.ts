@@ -64,7 +64,9 @@ export interface OwedEventPayload {
    *
    * `log` (W-b, lead decision 15 Dec): a fact the catalog keeps `reach:
    * "log"`. Its delivery appends the ONE `events` row, retried like any
-   * other, and reaches NO reactor: no automation, webhook or fan-out.
+   * other, and reaches NO reactor: no automation, webhook or fan-out. The
+   * one exception, named in events `owed-events.ts`: a message fact
+   * (`message.sent` / `message.received`) indexes its message for search.
    *
    * `signal` (plan decision E2): a `projection-signal` (sync progress, a
    * refresh hint). No `events` row; the fan-out only. Merged per subject per
@@ -103,7 +105,22 @@ export interface OwedEventPayload {
    */
   grant?: { scopes: unknown[]; clientId: string | null } | null;
   triggerProducerUserId?: string | null;
+  /**
+   * How far the pod trusts the observation (`system` > `keyed` > `asserted`,
+   * 0555), derived by the observation writer: reactors may require a level.
+   */
+  trust?: string | null;
+  /** The observation's fact key (0555): the trigger hop fingerprints on it. */
+  factKey?: string | null;
   waitRef?: string | null;
+  /**
+   * The space the FAN-OUT routes on (workspace-scoped automations) when it
+   * is not the fact's own space (`workspace_id`, the read floor of its
+   * `events` row): an owner-only record written from a space's lens names
+   * no space, and its trigger hop still routes on the lens (#2196). Absent =
+   * the row's `workspace_id`.
+   */
+  routeWorkspaceId?: string | null;
 }
 
 /** An agent run's telemetry columns on its `events` row (0131). */

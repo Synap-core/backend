@@ -50,7 +50,10 @@
  * (`message.received` / `message.sent`) are owed by @synap/database's
  * message writers through `MESSAGE_FACT_DOOR` below, and a Wait's history
  * (`wait.*`) by the Wait door through `WAIT_FACT_DOOR`, both registered at
- * load.
+ * load. ONE exception, named: a message fact also reaches the search-index
+ * reactor ALONE, as its message's `channel_message` created, so a room
+ * message is findable whichever writer landed it
+ * ({@link messageFactSearchIndexing}, finding ff0173a7).
  *
  * SIGNAL (plan decision E2): a `projection-signal` (sync progress) is owed
  * `delivery: "signal"`: no `events` row, the fan-out only, MERGED per subject
@@ -97,6 +100,7 @@ import {
   insertEventOutbox,
   isUniqueViolation,
   listDueOwedEvents,
+  listFreshOwedEvents,
   orderOwedEvents,
   owedEventLogged,
   pruneOwedEvents,
@@ -124,6 +128,9 @@ const logger = createLogger({ module: "owed-events" });
 
 /** The reactor that hands an event to the automation matcher. */
 export const AUTOMATION_MATCHER_REACTOR_ID = "automation-trigger-match";
+
+/** The reactor that indexes a subject for search (side-effects.ts). */
+export const SEARCH_INDEX_REACTOR_ID = "search-index";
 
 /** One fact a door owes. */
 export interface OwedFact {
@@ -177,6 +184,15 @@ export interface OwedFact {
   grant?: OwedEventPayload["grant"];
   triggerProducerUserId?: string | null;
   waitRef?: string | null;
+  /** An observation's trust (`OwedEventPayload.trust`). */
+  trust?: string | null;
+  /** An observation's fact key (`OwedEventPayload.factKey`). */
+  factKey?: string | null;
+  /**
+   * The space the fan-out routes on when it is not the fact's own
+   * (`OwedEventPayload.routeWorkspaceId`): never the read floor.
+   */
+  routeWorkspaceId?: string | null;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -356,6 +372,12 @@ export async function oweEvents(
           ? { triggerProducerUserId: fact.triggerProducerUserId }
           : {}),
         ...(fact.waitRef ? { waitRef: fact.waitRef } : {}),
+        ...(fact.trust ? { trust: fact.trust } : {}),
+        ...(fact.factKey ? { factKey: fact.factKey } : {}),
+        ...(fact.routeWorkspaceId &&
+        fact.routeWorkspaceId !== (fact.workspaceId ?? null)
+          ? { routeWorkspaceId: fact.routeWorkspaceId }
+          : {}),
       },
       userId: fact.userId,
       workspaceId: fact.workspaceId ?? null,
@@ -449,7 +471,9 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     action: p.action,
     subjectId: p.subjectId,
     userId: row.userId,
-    workspaceId: row.workspaceId,
+    // The fan-out's route: the fact's own space, unless it routes elsewhere
+    // (an owner-only record written from a lens, `routeWorkspaceId`).
+    workspaceId: p.routeWorkspaceId ?? row.workspaceId,
     sessionId: p.sessionId ?? null,
     data: p.data,
     // The fact's id, top-level (never in `data`): the matcher's fingerprint.
@@ -470,21 +494,93 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
             triggerProducerUserId: p.triggerProducerUserId ?? null,
             grant: p.grant ?? null,
             waitRef: p.waitRef ?? null,
+            // Named only when the writer stamped one: a row owed before 0555
+            // has none, and a reader treats that as `keyed`.
+            ...(p.trust ? { trust: p.trust } : {}),
+            ...(p.factKey ? { factKey: p.factKey } : {}),
+            occurredAt: row.createdAt.toISOString(),
           },
         }
       : {}),
   };
 }
 
+/** The facts a message writer owes (`MESSAGE_FACT_DOOR`), catalogued `reach: "log"`. */
+const MESSAGE_FACT_TYPES: ReadonlySet<string> = new Set([
+  "message.sent",
+  "message.received",
+]);
+
 /**
- * The reactors a delivery skips: what an earlier attempt delivered, and in
- * shadow every reactor but the matcher (the older emit still reaches them).
+ * The message a logged MESSAGE fact is about, when it should be indexed for
+ * search (finding ff0173a7): `message.sent` / `message.received` with a
+ * message id. The message writers that owe their fact here
+ * (`post-message.ts`, `insertChannelMessage`, `persistAssistantReply`, the
+ * hub-protocol channel and thread doors...) emit nothing else, and a log
+ * fact reaches no reactor, so their messages were never indexed: room
+ * search found nothing. `null`: any other log fact, or a message fact with
+ * no message id (reaches nothing, as before).
+ */
+export function messageFactSearchIndexing(row: EventOutboxRow): string | null {
+  if (!MESSAGE_FACT_TYPES.has(row.type)) return null;
+  const messageId = row.payload.data?.messageId;
+  return typeof messageId === "string" && messageId.length > 0
+    ? messageId
+    : null;
+}
+
+/**
+ * What a delivery fans out: the fact itself, or for a logged message fact
+ * its message's search indexing ({@link messageIndexingSideEffect}).
+ */
+function owedFanOut(row: EventOutboxRow): SideEffectPayload {
+  const messageId =
+    row.payload.delivery === "log" ? messageFactSearchIndexing(row) : null;
+  return messageId
+    ? messageIndexingSideEffect(row, messageId)
+    : owedSideEffect(row);
+}
+
+/**
+ * What the search-index reactor (and no other) is handed for a logged
+ * message fact: the message's `channel_message` created, the subject the
+ * user turn's fact and the edit and delete facts already index by. Its job
+ * is keyed on the fact (a redelivery enqueues nothing new); a failed enqueue
+ * leaves the row owed and the sweeper retries it.
+ */
+function messageIndexingSideEffect(
+  row: EventOutboxRow,
+  messageId: string
+): SideEffectPayload {
+  return {
+    subjectType: "channel_message",
+    action: "created",
+    subjectId: messageId,
+    userId: row.userId,
+    workspaceId: row.workspaceId,
+    data: { channelId: row.payload.data?.channelId ?? row.payload.subjectId },
+    eventId: row.id,
+    durable: true,
+    owedDelivery: "log",
+  };
+}
+
+/**
+ * The reactors a delivery skips: what an earlier attempt delivered, in
+ * shadow every reactor but the matcher (the older emit still reaches them),
+ * and for a logged (message) fact every reactor but search indexing.
  */
 function skippedReactors(row: EventOutboxRow): Set<string> {
   const skip = new Set(row.delivered ?? []);
-  if (row.payload.delivery === "shadow") {
+  const only =
+    row.payload.delivery === "shadow"
+      ? AUTOMATION_MATCHER_REACTOR_ID
+      : row.payload.delivery === "log"
+        ? SEARCH_INDEX_REACTOR_ID
+        : null;
+  if (only) {
     for (const r of getReactors()) {
-      if (r.id !== AUTOMATION_MATCHER_REACTOR_ID) skip.add(r.id);
+      if (r.id !== only) skip.add(r.id);
     }
   }
   return skip;
@@ -576,11 +672,12 @@ export async function emitOwedEvent(
       }
     }
   }
-  // A logged fact: its ONE row is the whole delivery, no reactor (W-b).
-  if (p.delivery === "log") {
+  // A logged fact: its ONE row is the whole delivery, no reactor (W-b),
+  // except a message fact, which indexes its message (`owedFanOut`).
+  if (p.delivery === "log" && !messageFactSearchIndexing(row)) {
     return { eventId, delivered: row.delivered ?? [], complete: true };
   }
-  const r = await fanOutSideEffects(owedSideEffect(row), skippedReactors(row));
+  const r = await fanOutSideEffects(owedFanOut(row), skippedReactors(row));
   const delivered = [...(row.delivered ?? []), ...r.delivered];
   const failures = [...(r.queueDown ? ["queue unavailable"] : []), ...r.failed];
   return failures.length
@@ -684,6 +781,23 @@ export async function dispatchOwed(
 }
 
 /**
+ * The PUSH dispatcher's drain (migration 0553 NOTIFYs at every owe's commit):
+ * deliver the rows owed and never yet tried, at once, `limit` at a time. The
+ * claim is the one `dispatchOwed` and the sweeper use, so a row an inline
+ * dispatch or the sweeper already took is skipped, never delivered twice.
+ * Returns how many it listed and how many it delivered; a full batch means
+ * more may wait (the caller drains again).
+ */
+export async function dispatchFreshOwedEvents(limit = 50): Promise<{
+  listed: number;
+  delivered: number;
+}> {
+  const ids = await listFreshOwedEvents(db, limit);
+  if (ids.length === 0) return { listed: 0, delivered: 0 };
+  return { listed: ids.length, delivered: await dispatchOwed(ids) };
+}
+
+/**
  * The sweeper: deliver every owed event whose backoff lapsed, then prune.
  * `parkedTypes`: the types of the rows that parked in this sweep (each once),
  * for the sweeper's clock to raise. A row parks on its 12th failed try, which
@@ -717,7 +831,9 @@ export async function dispatchDueOwedEvents(limit = 100): Promise<{
  * of @synap/database (`oweMessageEvent`, `utils/emit-message-event.ts`) owes
  * `message.received` / `message.sent` here, in its insert's transaction,
  * `delivery: "log"` (catalogued `reach: "log"`). The type predates the naming
- * grammar (its subject is the channel), so the fact names it outright.
+ * grammar (its subject is the channel), so the fact names it outright. Its
+ * delivery also indexes the message for search, and nothing else
+ * ({@link messageFactSearchIndexing}).
  * Registered at module load below: any process that imports @synap/events
  * owes its message facts.
  */

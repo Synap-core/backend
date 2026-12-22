@@ -773,6 +773,7 @@ export class ImportOrchestrator {
       workspaceId: args.workspaceId,
       existingProjects: context.existingProjects,
       heldViewKeys: context.heldViewKeys,
+      existingViews: context.existingViews,
       kindPlural: (slug) => {
         const noun = resolveObjectNounPlural(slug);
         return noun ? noun.charAt(0).toUpperCase() + noun.slice(1) : slug;
@@ -1735,6 +1736,9 @@ export class ImportOrchestrator {
       workspaceId,
       userId,
       sessionId: this.ctx.sessionId ?? null,
+      // An import files only into the projects its ops name, never into the
+      // run session's (inherited) project (`Context.projectPlacementExplicitOnly`).
+      projectPlacementExplicitOnly: true as const,
       // LINEAGE: the analyze-time proposal authorizes every row this apply
       // writes — `entities.source_proposal_id` / `relations.source_proposal_id`
       // / `events.proposal_id` name it, which is what lets revert tell this
@@ -2280,8 +2284,11 @@ export class ImportOrchestrator {
       "section-copy": 0,
       "no-own-content": 0,
       "over-note-cap": 0,
+      "restates-note": 0,
     };
     let sectionCopiesRemoved = 0;
+    let extractedWithoutExcerpt = 0;
+    let inventedFieldsDropped = 0;
     const kindCorrected: Record<string, number> = {};
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
@@ -2376,6 +2383,8 @@ export class ImportOrchestrator {
       for (const [r, n] of Object.entries(deep.stats.extractedDropped))
         extractedDropped[r as keyof typeof extractedDropped] += n;
       sectionCopiesRemoved += deep.stats.sectionCopiesRemoved;
+      extractedWithoutExcerpt += deep.stats.extractedWithoutExcerpt ?? 0;
+      inventedFieldsDropped += deep.stats.inventedFieldsDropped ?? 0;
       for (const [t, n] of Object.entries(deep.stats.kindCorrected))
         kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
       sourceDocCount += deep.stats.sourceDocCount;
@@ -2549,6 +2558,8 @@ export class ImportOrchestrator {
       degradedByProfile,
       extractedDropped,
       sectionCopiesRemoved,
+      extractedWithoutExcerpt,
+      inventedFieldsDropped,
       kindCorrected,
       sourceDocCount,
       byType,

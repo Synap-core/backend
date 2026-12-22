@@ -63,7 +63,12 @@ const facts = new Map<string, ProposalFacts>(
       id: `${id}-p`,
       proposalType,
       targetType,
+      // Named, its revision read, ordinary and undoable: the sweep takes it.
+      targetName: `Item ${id}`,
       viewerCanReview: true,
+      revisionHistory: [],
+      class: "objectWork",
+      revertable: true,
     },
   ])
 );
@@ -144,7 +149,7 @@ describe("Group by Package", () => {
   });
 
   it("Knowledge is a gallery and Bookkeeping folds per session, each with Keep all", () => {
-    expect(html).toContain("Title know-1");
+    expect(html).toContain('data-row-id="know-1"');
     expect(html).toContain("Keep all 2");
     expect(html).toContain("See them");
     // Folded: the bookkeeping rows themselves are not drawn until opened.
@@ -182,8 +187,73 @@ describe("Group by Work", () => {
   it("each session holds its rows, each naming its package", () => {
     const html = render("work");
     expect(html).toContain(">Session s1<");
-    expect(html).toContain("[bookkeeping] Title book-1");
-    expect(html).toContain("[knowledge] Title know-1");
+    expect(html).toMatch(/data-test-row="book-1">\[bookkeeping\] /);
+    expect(html).toMatch(/data-test-row="know-1">\[knowledge\] /);
     expect(html).toContain("Open session");
+  });
+});
+
+/* Review round 2 (8a3cf0d7) must-fix 2: a group's "Approve all" read a rule
+   of its own, not the session page's; a group of one said "Approve all 1".
+   The one rule (decision d3bf0b7b) takes everything but an answer or a
+   change no row names. */
+describe("a group's Approve all is the session page's sweep", () => {
+  function groupOf(over: Partial<ProposalFacts>, ids = ["w-1", "w-2", "w-3"]) {
+    return reviewRows(
+      ids.map((id) => cluster(id, "s9")),
+      new Map(
+        ids.map((id) => [
+          `${id}-p`,
+          {
+            id: `${id}-p`,
+            proposalType: "create",
+            targetType: "track",
+            targetName: `Goal ${id}`,
+            viewerCanReview: true,
+            revisionHistory: [],
+            class: "objectWork",
+            revertable: true,
+            ...over,
+          } satisfies ProposalFacts,
+        ])
+      )
+    );
+  }
+  const work = (r: ReturnType<typeof groupOf>) =>
+    renderToStaticMarkup(
+      <ReviewGroups
+        rows={r}
+        groupBy="work"
+        layoutOf={defaultReviewLayout}
+        onLayout={() => {}}
+        actions={actions}
+      />
+    );
+
+  it("three ordinary requests: Approve all 3", () => {
+    expect(work(groupOf({}))).toContain("Approve all 3");
+  });
+
+  it("three that can't be undone: Approve all 3, as the session page takes them", () => {
+    expect(work(groupOf({ revertable: false }))).toContain("Approve all 3");
+  });
+
+  it("three whose change no row names: no Approve all", () => {
+    expect(
+      work(
+        groupOf({
+          proposalType: "update",
+          targetType: "entity",
+          targetName: null,
+          data: { data: { properties: { session: "c70a1d86" } } },
+        })
+      )
+    ).not.toContain("Approve");
+  });
+
+  it('a group of one says the verb alone, never "Approve all 1"', () => {
+    const html = work(groupOf({}, ["w-1"]));
+    expect(html).not.toContain("Approve all 1");
+    expect(html).toContain(">Approve<");
   });
 });

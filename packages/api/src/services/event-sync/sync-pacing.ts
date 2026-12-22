@@ -5,7 +5,7 @@
  * every tick, and each run ended at the first 429 after four reads at once.
  *
  *  - a run that ends on the provider's rate limit waits before the next one:
- *    the provider's own time when it named one, else a backoff that doubles
+ *    the provider's own time when it named a later one, else a backoff that doubles
  *    from {@link RATE_LIMIT_BACKOFF_FIRST_MS} per rate-limited run in a row,
  *    up to {@link RATE_LIMIT_BACKOFF_MAX_MS}. Stored as the failure's
  *    `retryAt`: the scheduler waits until then, and the page says when;
@@ -84,7 +84,11 @@ export function rateLimitBackoffMs(streak: number): number {
 
 /**
  * A run ended on the provider's rate limit: the pace it leaves, and when the
- * next run may read (the provider's time when it named one, else the backoff).
+ * next run may read: the later of the provider's time (when it named one) and
+ * the backoff. A run ends on a rate limit only after its reads waited out a
+ * short provider time and were refused again, so a time sooner than the
+ * backoff has already failed (live, 19 Dec 2026, Google connection 8848af0b:
+ * a 429 naming "now" left no wait at all).
  */
 export function paceAfterRateLimit(
   pace: SyncPace,
@@ -95,10 +99,11 @@ export function paceAfterRateLimit(
     rateLimitStreak: pace.rateLimitStreak + 1,
     detailConcurrency: halvedConcurrency(pace.detailConcurrency),
   };
+  const backoff = now + rateLimitBackoffMs(next.rateLimitStreak);
   const named = providerRetryAt ? Date.parse(providerRetryAt) : Number.NaN;
-  const retryAt = Number.isNaN(named)
-    ? new Date(now + rateLimitBackoffMs(next.rateLimitStreak)).toISOString()
-    : new Date(named).toISOString();
+  const retryAt = new Date(
+    Number.isNaN(named) ? backoff : Math.max(named, backoff)
+  ).toISOString();
   return { pace: next, retryAt };
 }
 

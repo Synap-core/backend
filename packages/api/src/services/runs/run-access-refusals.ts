@@ -69,12 +69,19 @@ export async function runRefusedPermissions(run: {
 const midSentence = (s: string) =>
   /^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
 
+/**
+ * How every refused run's failure opens (`playbook_runs.error`): the one
+ * mark the access request's Allow reads to re-run only a run that ended
+ * refused (`rerun-blocked.ts`), never one that failed for another reason.
+ */
+export const REFUSED_RUN_LEAD = `This ${RUN_NOUN} can't go on: its key isn't allowed to`;
+
 /** The run's failure, in words: what its key could not do, and the fix. */
 export function refusedRunWords(permissions: readonly string[]): string {
   if (permissions.length === 0)
-    return `This ${RUN_NOUN} can't go on: its key isn't allowed to do what it needs. Allow it from the access request waiting for you, then run it again.`;
+    return `${REFUSED_RUN_LEAD} do what it needs. Allow it from the access request waiting for you, then run it again.`;
   const what = permissions
     .map((p) => `${midSentence(permissionLabel(p))} (${p})`)
     .join(", ");
-  return `This ${RUN_NOUN} can't go on: its key isn't allowed to ${what}. Allow it from the access request waiting for you, then run it again.`;
+  return `${REFUSED_RUN_LEAD} ${what}. Allow it from the access request waiting for you, then run it again.`;
 }

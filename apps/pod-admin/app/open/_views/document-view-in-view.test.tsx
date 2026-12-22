@@ -607,6 +607,8 @@ describe("the bar sends the changes decided on the document", () => {
               },
             ],
           },
+          // The decision outlives the revision: kept 1 of the request's 2.
+          hunkReview: { kept: 1, of: 2 },
         },
       },
     ]);

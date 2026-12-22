@@ -60,7 +60,7 @@ export const en = {
   "home.pick.why.set": "Anyone who opens {name} sees this first.",
   // What a new choice replaces; a view stays where views are kept.
   "home.pick.why.replace":
-    "{kept, select, display {Replaces {current} for everyone who opens {name}; {current} stays in Display.} other {Replaces {current} for everyone who opens {name}.}}",
+    "{kept, select, views {Replaces {current} for everyone who opens {name}; {current} stays in Views.} other {Replaces {current} for everyone who opens {name}.}}",
   "home.pick.why.isCurrent": "{name} already opens on this.",
   "home.pick.why.ai": "Nothing changes until you approve what the AI makes.",
   "home.pick.whiteboard.name": "New whiteboard",
@@ -165,7 +165,7 @@ export const fr: Catalog<typeof en> = {
   "home.pick.set": "Définir comme accueil",
   "home.pick.why.set": "Toute personne qui ouvre {name} le voit en premier.",
   "home.pick.why.replace":
-    "{kept, select, display {Remplace {current} pour toute personne qui ouvre {name} ; {current} reste dans Affichage.} other {Remplace {current} pour toute personne qui ouvre {name}.}}",
+    "{kept, select, views {Remplace {current} pour toute personne qui ouvre {name} ; {current} reste dans Vues.} other {Remplace {current} pour toute personne qui ouvre {name}.}}",
   "home.pick.why.isCurrent": "{name} s’ouvre déjà sur ce choix.",
   "home.pick.why.ai":
     "Rien ne change tant que vous n’avez pas approuvé ce que l’IA crée.",

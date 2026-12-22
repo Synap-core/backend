@@ -24,8 +24,8 @@ import {
   GATE_PROPOSAL_TYPES,
   UNANSWERED_REQUEST_ENDS_AFTER_DAYS,
   UNANSWERED_REQUEST_ENDS_AFTER_MS,
-  agesOutUnanswered,
   isSessionBoundDraft,
+  unansweredEndsAt,
 } from "@synap-core/types/proposals/fate";
 import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { formatMessage } from "@synap-core/types/i18n";
@@ -50,6 +50,7 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
   endedByNoPersonSet,
   NOT_PARTLY_APPLIED,
+  retireProposalsSatisfiedBy,
 } from "@synap/database";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import { createLogger } from "@synap-core/core";
@@ -62,7 +63,8 @@ import {
   classifyProposal,
   proposalLifetimeHours,
 } from "./proposal-class.js";
-import { objectWorkProposalSql } from "./proposal-fate.js";
+import { newestSetAsideUntil, objectWorkProposalSql } from "./proposal-fate.js";
+import { INSTANT_CURSOR_FORMAT } from "../../utils/keyset-cursor.js";
 import { resolveProposalWaits } from "./proposal-waits.js";
 
 const MIN_LIFETIME_MS =
@@ -461,17 +463,14 @@ export interface UnansweredCandidate {
   lastSetAsideUntil?: Date | string | null;
 }
 
-function timeMs(at: Date | string | null | undefined): number | null {
-  if (at == null) return null;
-  const t = at instanceof Date ? at.getTime() : Date.parse(at);
-  return Number.isFinite(t) ? t : null;
-}
-
 /**
- * Which candidates ended unanswered — pure. Its clock starts at the LAST
- * touch: filing, a revision, or the end of a Later. An unreadable filing time
- * starts no clock (fails toward keeping), and the limit is strict: a request
- * exactly at it is still answerable.
+ * Which candidates ended unanswered — pure. The end clock is
+ * `unansweredEndsAt` (`@synap-core/types/proposals/fate`), the one every read
+ * door stamps as the fate's `endsAt`: last touch (filing, a revision, or the
+ * end of a Later) plus 14 days. An unreadable filing time starts no clock
+ * (fails toward keeping), and the limit is strict: a request exactly at it is
+ * still answerable. What waits on a request is resolved after this, for the
+ * due ones only (`resolveProposalWaits`, pod lens).
  *
  * "Opened" is not a touch: the pod records no opening of a request
  * (`user_entity_state` holds entities, views and inbox items only).
@@ -482,22 +481,18 @@ export function selectUnansweredIds(
 ): string[] {
   const out: string[] = [];
   for (const p of candidates) {
-    const proposalClass = classifyProposal(
-      p.proposalType,
-      p.targetType,
-      p.verbId ?? null
-    );
-    if (!agesOutUnanswered({ proposalClass, proposalType: p.proposalType }))
-      continue;
-    const filed = timeMs(p.createdAt);
-    if (filed === null) continue;
-    const touched = Math.max(
-      filed,
-      timeMs(p.lastRevisedAt) ?? filed,
-      timeMs(p.lastSetAsideUntil) ?? filed
-    );
-    if (now.getTime() - touched > UNANSWERED_REQUEST_ENDS_AFTER_MS)
-      out.push(p.id);
+    const endsAt = unansweredEndsAt({
+      proposalClass: classifyProposal(
+        p.proposalType,
+        p.targetType,
+        p.verbId ?? null
+      ),
+      proposalType: p.proposalType,
+      createdAt: p.createdAt,
+      lastRevisedAt: p.lastRevisedAt,
+      lastSetAsideUntil: p.lastSetAsideUntil,
+    });
+    if (endsAt !== null && now.getTime() > Date.parse(endsAt)) out.push(p.id);
   }
   return out;
 }
@@ -560,12 +555,16 @@ export const UNANSWERED_PAGE = 500;
  * Expire the pending requests that ended unanswered ({@link
  * selectUnansweredIds}). Bounded: pages of {@link UNANSWERED_PAGE} pending
  * rows filed before the limit, oldest first (keyset on filing time and id,
- * the 0490 index), with the class filter in SQL (`objectWork` only, gates and
- * guests' submissions left out), the newest Later joined once per page, and
+ * the 0490 index, the cursor at MICROSECOND precision: `created_at` is a
+ * `defaultNow()` timestamptz and a JS `Date` keeps milliseconds, so a Date
+ * cursor would read the rows of its millisecond again, forever when a whole
+ * page of kept rows shares one), with the class filter in SQL (`objectWork`
+ * only, gates and guests' submissions left out), the newest Later read for
+ * the page's ids only (`newestSetAsideUntil`, the read the doors share), and
  * no payload read (the verb, the slot keys a waiting job reads, the last
  * revision's time). A request something waits on (a slot a job owes, a
- * paused run; `resolveProposalWaits`) is never ended (founder default, 14 Dec
- * 2026). The write re-asserts `pending`, that nobody set it aside since the
+ * paused run; `resolveProposalWaits`) is never ended (decision 15d8816a).
+ * The write re-asserts `pending`, that nobody set it aside since the
  * read, and that the row did not change since the read (a revision or a
  * decision in between always wins). Returns the ids it moved.
  */
@@ -573,29 +572,21 @@ export async function expireUnansweredRequests(
   now: Date = new Date()
 ): Promise<string[]> {
   const cutoff = new Date(now.getTime() - UNANSWERED_REQUEST_ENDS_AFTER_MS);
-  const later = db
-    .select({
-      proposalId: proposalSnoozes.proposalId,
-      until: drizzleSql<
-        Date | string | null
-      >`max(${proposalSnoozes.snoozedUntil})`.as("until"),
-    })
-    .from(proposalSnoozes)
-    .groupBy(proposalSnoozes.proposalId)
-    .as("later");
   const ended: Array<{
     id: string;
     sessionId: string | null;
     sourceFile: unknown;
   }> = [];
-  let after: { createdAt: Date | string; id: string } | null = null;
+  let after: { at: string; id: string } | null = null;
   for (;;) {
-    const page = await db
+    const read = await db
       .select({
         id: proposals.id,
         proposalType: proposals.proposalType,
         targetType: proposals.targetType,
         createdAt: proposals.createdAt,
+        // The keyset cursor, as SQL formats the µs instant (never a Date).
+        cursorAt: drizzleSql<string>`to_char(${proposals.createdAt} at time zone 'UTC', ${INSTANT_CURSOR_FORMAT})`,
         sessionId: proposals.sessionId,
         status: proposals.status,
         updatedAt: drizzleSql<string>`coalesce(${proposals.updatedAt}::text, '')`,
@@ -605,10 +596,8 @@ export async function expireUnansweredRequests(
         lastRevisedAt: drizzleSql<
           string | null
         >`${proposals.revisionHistory} -> -1 ->> 'at'`,
-        lastSetAsideUntil: later.until,
       })
       .from(proposals)
-      .leftJoin(later, eq(later.proposalId, proposals.id))
       .where(
         and(
           eq(proposals.status, ProposalStatus.PENDING),
@@ -617,18 +606,22 @@ export async function expireUnansweredRequests(
           objectWorkProposalSql(),
           drizzleSql`NOT ${isGuestSubmissionSql}`,
           after
-            ? drizzleSql`(${proposals.createdAt}, ${proposals.id}) > (${after.createdAt}::timestamptz, ${after.id}::uuid)`
+            ? drizzleSql`(${proposals.createdAt}, ${proposals.id}) > (${after.at}::timestamptz, ${after.id}::uuid)`
             : undefined
         )
       )
       .orderBy(proposals.createdAt, proposals.id)
       .limit(UNANSWERED_PAGE);
-    if (page.length === 0) break;
-    // Typed apart from `page`: the cursor feeds the next page's read, so an
-    // inferred `last` would make `page` reference itself (TS7022).
-    const last: { createdAt: Date | string; id: string } =
-      page[page.length - 1]!;
-    after = { createdAt: last.createdAt, id: last.id };
+    if (read.length === 0) break;
+    // Typed apart from `read`: the cursor feeds the next page's read, so an
+    // inferred `last` would make `read` reference itself (TS7022).
+    const last: { cursorAt: string; id: string } = read[read.length - 1]!;
+    after = { at: last.cursorAt, id: last.id };
+    const later = await newestSetAsideUntil(read.map((r) => r.id));
+    const page = read.map((r) => ({
+      ...r,
+      lastSetAsideUntil: later.get(r.id) ?? null,
+    }));
     const due = new Set(selectUnansweredIds(page, now));
     const rows = page.filter((r) => due.has(r.id));
     if (rows.length > 0) {
@@ -823,8 +816,22 @@ export async function expireLapsedProposals(
       "expiry: unanswered requests scan failed (retried next run)"
     );
   }
+  // Updates whose target already holds every proposed value (filed after the
+  // entity changed, or before this door existed). Same failure rule.
+  let noOpUpdates: string[] = [];
+  try {
+    noOpUpdates = await retireNoOpEntityUpdates();
+  } catch (err) {
+    logger.warn(
+      { err },
+      "expiry: no-op entity update scan failed (retried next run)"
+    );
+  }
   const endedBefore =
-    orphanedGates.length + endedWithSession.length + unanswered.length;
+    orphanedGates.length +
+    endedWithSession.length +
+    unanswered.length +
+    noOpUpdates.length;
 
   if (lapsed.length === 0) {
     await scrubExpiredGuestPayloadsSafely();
@@ -880,6 +887,65 @@ export async function expireLapsedProposals(
     "expired lapsed proposals (moment passed, never decided)"
   );
   return { scanned: pending.length, expired: expired + endedBefore };
+}
+
+/** Entities one sweep judges: bounded, the rest wait for the next run. */
+const NO_OP_UPDATE_ENTITIES_PER_RUN = 500;
+
+/**
+ * The sweep arm of `retireProposalsSatisfiedBy` (fact `entity_updated`): every
+ * entity carrying an undecided agent `entity/update` proposal is judged by the
+ * ONE rule, so a request filed after its target already held the values leaves
+ * the review queue too (the write-time call only sees writes that happen
+ * later). Returns the expired ids; throws on a failed read or write.
+ */
+export async function retireNoOpEntityUpdates(): Promise<string[]> {
+  // Oldest pending request first, so a run that stops at the cap resumes
+  // where the oldest waiting request is, never on an arbitrary 500.
+  const oldestFirst = drizzleSql`min(${proposals.createdAt})`;
+  const targets = await db
+    .select({ entityId: proposals.targetId })
+    .from(proposals)
+    .where(
+      and(
+        inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
+        eq(proposals.targetType, "entity"),
+        eq(proposals.proposalType, "update"),
+        isNotNull(proposals.agentUserId)
+      )
+    )
+    .groupBy(proposals.targetId)
+    .orderBy(oldestFirst)
+    .limit(NO_OP_UPDATE_ENTITIES_PER_RUN);
+  const expired: string[] = [];
+  let failure: unknown = null;
+  for (const { entityId } of targets) {
+    if (!entityId) continue;
+    // Marked per entity: a throw further on never loses ids already retired.
+    try {
+      const ids = await retireProposalsSatisfiedBy({
+        kind: "entity_updated",
+        entityId,
+      });
+      if (ids.length > 0) {
+        expired.push(...ids);
+        markProposalNotificationsActioned(ids);
+      }
+    } catch (err) {
+      failure ??= err;
+      logger.warn({ err, entityId }, "expiry: no-op update check failed");
+    }
+  }
+  if (expired.length > 0) {
+    logger.info(
+      { expired: expired.length, proposalIds: expired },
+      "expired entity updates whose target already holds every proposed value"
+    );
+  }
+  // A failed read or write is not an empty answer: the run says so (the caller
+  // logs it and retries next run), after every entity was tried.
+  if (failure) throw failure;
+  return expired;
 }
 
 /**

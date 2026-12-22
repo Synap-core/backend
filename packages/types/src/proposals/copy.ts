@@ -72,6 +72,15 @@ export const en = {
   // A lifecycle move: where it goes, in the kind's word for the status. The
   // quotes are the title door's own (`vocabulary.title.verbOnly.named`).
   "proposals.reading.move.heading": '{verb} "{name}" to {status}',
+  // A property-only update names what it sets and on what ("Set session on
+  // "<PR title>""), never a bare "Update".
+  "proposals.reading.setProperty.heading": '{verb} {properties} on "{name}"',
+  // A workspace template's install request (`./readings/market-install.ts`):
+  // the space it makes, by the template's name ("Install the Finance space").
+  "proposals.reading.install.space": "Install the {name} space",
+  // A document release an agent asks for (`document/release`): the version
+  // becomes the document's next release once a person approves.
+  "proposals.reading.release.heading": 'Release a version of "{name}"',
   // MOVED SINCE (founder, 4 Dec 2026): the thing moved after the move was
   // asked. Forward along its steps, approving still moves it, from now;
   // otherwise the line says why it cannot and what the person can do.
@@ -138,6 +147,8 @@ export const en = {
   "proposals.failure.why.unreachable": "{agent} isn’t working on this anymore",
   "proposals.failure.why.unreachableUnnamed":
     "The AI isn’t working on this anymore",
+  "proposals.failure.why.changedSince":
+    "The item changed since: ask for a fresh change",
   "proposals.failure.why.retries_done":
     "Tried {max, plural, one {once} other {# times}} on its own",
   "proposals.failure.why.awaiting_connection":
@@ -226,6 +237,12 @@ export const fr: Catalog<typeof en> = {
     "Une configuration est nécessaire avant de l’appliquer. Ajoutez ce qui est demandé.",
   "proposals.reading.toolRun.heading": "{action} · {tool}",
   "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
+  "proposals.reading.setProperty.heading":
+    "{verb} {properties} sur «\u00a0{name}\u00a0»",
+  "proposals.reading.install.space": "Installer l’espace {name}",
+  // "release" is "version validée" in French (founder decision).
+  "proposals.reading.release.heading":
+    "Valider une version de «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":
@@ -282,6 +299,8 @@ export const fr: Catalog<typeof en> = {
     "L’IA n’a pas réussi à le corriger, deux fois",
   "proposals.failure.why.unreachable": "{agent} ne travaille plus dessus",
   "proposals.failure.why.unreachableUnnamed": "L’IA ne travaille plus dessus",
+  "proposals.failure.why.changedSince":
+    "L’élément a changé depuis\u00a0: demandez une nouvelle modification",
   "proposals.failure.why.retries_done":
     "Essayé {max, plural, one {une fois} other {# fois}} automatiquement",
   "proposals.failure.why.awaiting_connection":

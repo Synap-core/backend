@@ -22,12 +22,15 @@
  *  - nothing saved unseen: every read carries the preview (what Allow
  *    changes, in the editor's change keys, and whether the limit rises);
  *  - one approval widens EVERY gate it crosses (founder, 7 Dec 2026: "an
- *    approval never changes nothing", ticket 3b7d2b): the key's grant, then
- *    its agent's limit (`users.agent_metadata.capabilities`, the governance
- *    gate's rung 1) and, with `raiseComputer`, the limit of the computer the
- *    agent runs on (the gate judges it too), each through the limits writer
- *    the agent editor uses (`widenAgentLimit`). `missing` counts every gate,
- *    so a request is "already allowed" only when nothing refuses it.
+ *    approval never changes nothing", ticket 3b7d2b). One limit per AI
+ *    (founder decision 5, 19 Dec 2026): the gate's rung 1 reads the key
+ *    grant (`readAgentLimit`), so Allow widens ONE thing, the key's grant —
+ *    with `raiseComputer`, the computer's keys too, the ceiling a hosted
+ *    agent's grant is written under. Only an agent the fold left on its
+ *    stored capabilities (`agent_metadata.capabilities`) has that list
+ *    widened as well, through the editor's limits writer (`widenAgentLimit`).
+ *    `missing` counts every gate, so a request is "already allowed" only
+ *    when nothing refuses it.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -36,9 +39,11 @@ import {
   accessRefusals,
   accessRequests,
   apiKeys,
+  focusSessions,
   users,
   type AccessRequestRow,
 } from "@synap/database/schema";
+import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   areaLevelsOfPermissions,
@@ -57,6 +62,7 @@ import {
   type RequestLine,
 } from "@synap-core/types/grants";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { sessionReadableWhere } from "../../access/session-visibility.js";
 import {
   agentLimitVerdict,
   changeHolderAccess,
@@ -438,8 +444,8 @@ async function decide(
   status: "allowed" | "dismissed",
   actorId: string,
   now: number
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  const moved = await db
     .update(accessRequests)
     .set({
       status,
@@ -447,7 +453,10 @@ async function decide(
       decidedAt: new Date(now),
       updatedAt: new Date(now),
     })
-    .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")));
+    .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")))
+    .returning({ id: accessRequests.id });
+  // Compare-and-set: true for the ONE decision that closed it.
+  return moved.length > 0;
 }
 
 function assertOpen(row: AccessRequestRow): void {
@@ -476,10 +485,18 @@ export interface AllowAccessRequestResult {
   readonly request: AccessRequestView;
 }
 
-/** The limits a request crosses that this Allow widens (the computer's only when raised). */
+/**
+ * The STORED limits a request crosses that this Allow widens besides the key
+ * (the computer's only when raised). One limit per AI (decision 5): an agent
+ * or computer whose limit is its key grant has none here — the key's grant,
+ * and the computer's keys raised with it (`changeHolderAccess`, the ceiling),
+ * are the whole Allow. Only an agent still held by its capabilities (the fold
+ * left it there, or it holds no key) has its list widened too.
+ */
 function limitSteps(gap: KeyAccessGap, raiseComputer: boolean | undefined) {
   return [gap.limit, raiseComputer ? gap.hostLimit : null].filter(
-    (l): l is NonNullable<typeof l> => !!l && l.missing.length > 0
+    (l): l is NonNullable<typeof l> =>
+      !!l && l.source === "capabilities" && l.missing.length > 0
   );
 }
 
@@ -553,6 +570,11 @@ export async function allowAccessRequest(args: {
   now?: number;
   /** The actor's language, for the reading the change returns. */
   locale?: Parameters<typeof changeHolderAccess>[0]["locale"];
+  /**
+   * Run once, by the ONE Allow that closed the request (the decision's
+   * compare-and-set): a second, concurrent Allow never runs it again.
+   */
+  onAllowed?: () => Promise<unknown>;
 }): Promise<AllowAccessRequestResult> {
   const now = args.now ?? Date.now();
   const row = await requestRow(args.id);
@@ -595,7 +617,8 @@ export async function allowAccessRequest(args: {
   });
   const levelsChange = !!args.levels && Object.keys(args.levels).length > 0;
   if (!levelsChange && gap.all.length === 0) {
-    await decide(row.id, "allowed", args.actorId, now);
+    if (await decide(row.id, "allowed", args.actorId, now))
+      await args.onAllowed?.();
     return answer("already", null, null);
   }
   const reached = reachedAfter(gap, levelsChange ? args.levels : undefined);
@@ -661,7 +684,8 @@ export async function allowAccessRequest(args: {
     args.raiseComputer
   );
   if (limits) return answer("proposed", change, limits.proposalId);
-  await decide(row.id, "allowed", args.actorId, now);
+  if (await decide(row.id, "allowed", args.actorId, now))
+    await args.onAllowed?.();
   return answer("applied", change, null);
 }
 
@@ -768,6 +792,14 @@ export interface OpenAccessRequestRow {
   readonly keyName: string;
   readonly holderName: string | null;
   readonly updatedAt: Date;
+  /** What it asks (grant-grammar permissions). */
+  readonly permissions: readonly string[];
+  /**
+   * What the refusal blocked: the title of the newest session one of these
+   * permissions was refused in (`access_refusals.last_session_id`); null =
+   * none on file.
+   */
+  readonly blocked: string | null;
 }
 
 /** How many open requests the needs-you read scans before it filters by decider. */
@@ -849,8 +881,80 @@ export async function listOpenAccessRequestRows(args: {
       keyName: k.keyName,
       holderName: k.holderName ?? null,
       updatedAt: r.updatedAt,
+      permissions: r.permissions,
+      blocked: null,
     });
     if (out.length >= args.limit) break;
+  }
+  if (out.length === 0) return out;
+  const blocked = await blockedWorkOf(
+    args.viewerId,
+    out.map((o) => ({
+      id: o.id,
+      apiKeyId: open.find((r) => r.id === o.id)!.apiKeyId,
+      permissions: o.permissions,
+    }))
+  );
+  return out.map((o) => ({ ...o, blocked: blocked.get(o.id) ?? null }));
+}
+
+/**
+ * What each request's refusals blocked, read once for all of them: the title
+ * of the newest session (a run) one of its permissions was refused in, ONLY
+ * a session the viewer may read (`sessionReadableWhere`): an admin deciding
+ * a member's key never reads the title of the member's private run. A failed
+ * read names nothing (the card keeps its key and permissions).
+ */
+async function blockedWorkOf(
+  viewerId: string,
+  requests: ReadonlyArray<{
+    id: string;
+    apiKeyId: string;
+    permissions: readonly string[];
+  }>
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  try {
+    const rows = await db
+      .select({
+        apiKeyId: accessRefusals.apiKeyId,
+        permissions: accessRefusals.permissions,
+        title: focusSessions.title,
+        goal: focusSessions.goal,
+      })
+      .from(accessRefusals)
+      .innerJoin(
+        focusSessions,
+        eq(focusSessions.id, accessRefusals.lastSessionId)
+      )
+      .where(
+        and(
+          inArray(accessRefusals.apiKeyId, [
+            ...new Set(requests.map((r) => r.apiKeyId)),
+          ]),
+          sessionReadableWhere({ userId: viewerId, roster: true })
+        )
+      )
+      .orderBy(desc(accessRefusals.lastSeenAt))
+      .limit(OPEN_SCAN_MAX);
+    for (const r of requests) {
+      const asked = new Set(r.permissions);
+      const hit = rows.find(
+        (x) =>
+          x.apiKeyId === r.apiKeyId && x.permissions.some((p) => asked.has(p))
+      );
+      const words = resolveSessionTitle({
+        title: hit?.title ?? null,
+        goal: hit?.goal ?? null,
+      });
+      if (hit && words) out.set(r.id, words);
+    }
+  } catch (err) {
+    console.warn(
+      `[access-request] what the refusals blocked was not read: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
   }
   return out;
 }

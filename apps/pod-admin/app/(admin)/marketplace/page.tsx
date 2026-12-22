@@ -3,7 +3,8 @@
 /**
  * Marketplace — what the catalog offers, what changed in what you installed,
  * and where the catalog comes from. One page, three views on `?tab=`
- * (UrlTabs): `catalog` (default), `updates` and `sources`.
+ * (UrlTabs): `catalog` (default), `updates` and `catalogs` (where the catalog comes
+ * from; `?tab=sources`, its old name, still lands on it).
  * What is already ON the pod (installed capabilities, their actions, skills)
  * is the Tools page (`/tools`); the old `?tab=installed` and `?tab=tools`
  * links redirect there (`console-nav.ts`).
@@ -26,6 +27,7 @@ import { waitingUpdates } from "./updates/_lib/updates-model";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./updates/_lib/copy";
+import { CATALOGS_TAB_CATALOGS } from "./_lib/sources-copy";
 
 const UPDATES_CATALOGS = { en, fr };
 
@@ -47,6 +49,7 @@ export default function MarketplacePage() {
   const updates = usePackageUpdateList({ enabled: isAdmin });
   const { holds } = useUpdateHolds({ enabled: isAdmin });
   const t = useT(UPDATES_CATALOGS);
+  const tCatalogs = useT(CATALOGS_TAB_CATALOGS);
   const catalog = {
     key: "catalog",
     label: "Catalog",
@@ -61,6 +64,7 @@ export default function MarketplacePage() {
         {isAdmin ? (
           <UrlTabs
             param="tab"
+            aliases={{ sources: "catalogs" }}
             ariaLabel="Marketplace sections"
             tabs={[
               catalog,
@@ -75,8 +79,8 @@ export default function MarketplacePage() {
                 content: <UpdatesTab />,
               },
               {
-                key: "sources",
-                label: tabLabel("Sources", sources.data?.length),
+                key: "catalogs",
+                label: tabLabel(tCatalogs("tab.label"), sources.data?.length),
                 content: <SourcesTab />,
               },
             ]}

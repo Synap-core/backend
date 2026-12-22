@@ -1,6 +1,6 @@
 /**
  * `views.adminList` — every saved view of the pod, for a pod admin (pod
- * admin › Display › Views and boards).
+ * admin › Views).
  *
  * WHY a pod-admin door: `views.list` is the caller's own floor (the spaces
  * they belong to, their own pod-wide views). A pod admin runs the whole pod

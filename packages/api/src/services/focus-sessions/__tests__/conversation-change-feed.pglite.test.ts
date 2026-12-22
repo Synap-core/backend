@@ -270,6 +270,7 @@ beforeAll(async () => {
   await h.client!.exec(migration("0510_session_runners_fence.sql"));
   await h.client!.exec(migration("0537_session_runners_verdict_reason.sql"));
   await h.client!.exec(migration("0538_session_runners_fence_actor.sql"));
+  await h.client!.exec(migration("0557_session_runners_reason_code.sql"));
   await q(
     `insert into users (id, email, name, timezone, user_type, agent_type) values
       ($1, 'o@example.test', 'Owner', 'UTC', 'human', null),
@@ -545,6 +546,7 @@ describe("the conversation change feed", () => {
       // A fact posted without a verdict (the producer computed none): null,
       // never a guessed "green" (finding 1bff8284).
       requiredChecks: null,
+      early: null,
     });
     expect(res.events![1]!.checks).toMatchObject({
       job: "dev-feed-h",

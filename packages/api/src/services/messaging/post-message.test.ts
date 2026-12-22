@@ -28,9 +28,8 @@ vi.mock("../../utils/channel-visibility.js", () => ({
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
-  // Two distinct selects reach this mock: the channel floor
-  // (`from().where().limit()`) and the dedup lookup (which also calls
-  // `orderBy()`). Key off `orderBy` so each resolves its own rows.
+  // Key off `orderBy` so a select that orders resolves `selectRows`, the
+  // channel floor (`from().where().limit()`) `channelRows`.
   const makeSelectChain = () => {
     let ordered = false;
     const chain: Record<string, unknown> = {
@@ -152,43 +151,29 @@ describe("postChannelMessage — ack integrity", () => {
     );
   });
 
-  it("no-key retry: a prior identical (non-triggering) message returns duplicate-ignored, no insert", async () => {
-    state.selectRows = [{ id: "prior-msg" }];
-    // A plain post (no triggerAI) → the short-window content lookup catches the retry.
-    const r = await postChannelMessage({ ...base });
-    expect(r.ackState).toBe("duplicate-ignored");
-    expect(r.messageId).toBe("prior-msg");
-    expect(r.priorMessageId).toBe("prior-msg");
-    // At-most-once: no second row written.
-    expect(state.insertCalls).toBe(0);
-    // …and nobody is notified twice about a replayed post.
-    expect(state.notifyRoomPost).not.toHaveBeenCalled();
-  });
-
-  it("triggerAI post bypasses content-dedup: an identical prior row still inserts a fresh turn", async () => {
-    // A same-text message that turns the AI ON is a DELIBERATE invocation, not an
-    // accidental retry — content-dedup must NOT collapse it (that would silently
-    // drop a distinct agent turn, e.g. two "yes" answers to two questions). Retry
-    // safety for triggerAI lives on the explicit idempotencyKey path instead.
+  it("no content lookup: an identical earlier message never suppresses a post, triggerAI or not", async () => {
+    // A tool call's retry is held by the write wrapper (write-receipt tests),
+    // not by this door: two posts of the same text are two rows.
     state.selectRows = [{ id: "prior-msg" }];
     state.insertRows = [{ id: "fresh-msg" }];
-    // role="assistant" keeps this a pure dedup-bypass assertion: the bypass lives
-    // before the insert (independent of role), and an assistant post never reaches
-    // the USER-gated triggerAutoRespond chain, so no autorespond mocks are needed.
-    const r = await postChannelMessage({
+    // role="assistant" keeps the triggerAI case out of the USER-gated
+    // triggerAutoRespond chain, so no autorespond mocks are needed.
+    const plain = await postChannelMessage({ ...base });
+    expect(plain.ackState).toBe("applied");
+    const turn = await postChannelMessage({
       ...base,
       triggerAI: true,
       role: "assistant",
     });
-    expect(r.ackState).toBe("applied");
-    expect(state.insertCalls).toBe(1);
+    expect(turn.ackState).toBe("applied");
+    expect(state.insertCalls).toBe(2);
   });
 
   it("explicit-key retry: ON CONFLICT no-op returns duplicate-ignored", async () => {
     state.insertRows = []; // conflict → nothing returned
     const r = await postChannelMessage({ ...base, idempotencyKey: "k-1" });
     expect(r.ackState).toBe("duplicate-ignored");
-    // Explicit key skips the content lookup and keys on the derived PK.
+    // An explicit key keys on the derived PK.
     expect(state.insertCalls).toBe(1);
     // The conflict no-op is a replay: nobody is notified again.
     expect(state.notifyRoomPost).not.toHaveBeenCalled();
@@ -205,20 +190,6 @@ describe("postChannelMessage — ack integrity", () => {
 });
 
 describe("postChannelMessage — a replayed slot question still files on its slot", () => {
-  it("content-dedup replay runs the slot filing against the prior message", async () => {
-    state.selectRows = [{ id: "prior-msg" }];
-    const r = await postChannelMessage({
-      ...base,
-      kind: "question",
-      slotLabel: "DF region",
-      agentUserId: "agent-1",
-    });
-    expect(r.ackState).toBe("duplicate-ignored");
-    expect(state.insertCalls).toBe(0);
-    expect(fileRoomQuestionOnSlot).toHaveBeenCalledTimes(1);
-    expect(r.slot).toEqual({ status: "blocked" });
-  });
-
   it("explicit-key replay also files", async () => {
     state.insertRows = [];
     const r = await postChannelMessage({

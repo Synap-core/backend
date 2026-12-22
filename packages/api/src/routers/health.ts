@@ -17,6 +17,7 @@ import {
   getCatalogSyncStamps,
   type CatalogSyncStamp,
 } from "@synap/database";
+import { DAY_MS } from "@synap-core/types/time";
 
 // Soft-degradation thresholds. Crossing these does NOT fail readiness (HTTP
 // stays 200, status is unchanged) — they only populate the `degraded[]` reasons
@@ -419,7 +420,9 @@ export const healthRouter = router({
    */
   metrics: protectedProcedure.query(async () => {
     const [eventCount, entityCount] = await Promise.allSettled([
-      sql`SELECT COUNT(*) as count FROM events WHERE timestamp > NOW() - INTERVAL '24 hours'`,
+      // A constant instant, never the clock: `events` is a hypertable, and a
+      // `now()` bound plans every chunk (rule read-performance).
+      sql`SELECT COUNT(*) as count FROM events WHERE timestamp > ${new Date(Date.now() - DAY_MS).toISOString()}::timestamptz`,
       sql`SELECT COUNT(*) as count FROM entities`,
     ]);
 

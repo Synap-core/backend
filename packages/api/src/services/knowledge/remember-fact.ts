@@ -32,15 +32,11 @@ import {
   and,
   eq,
   desc,
-  drizzleSql,
   isUniqueViolation,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { observationValidatedOnThisPod } from "../pod-purpose/pod-purpose.js";
-import {
-  type WriteAckState,
-  idempotencyWindowSeconds,
-} from "../../utils/write-door-idempotency.js";
+import { type WriteAckState } from "../../utils/write-door-idempotency.js";
 
 const logger = createLogger({ module: "remember-fact" });
 
@@ -113,8 +109,8 @@ export interface RememberFactResult {
   recallIndex: { factId: string | null; indexed: boolean };
   /**
    * applied = the fact was recorded now (or its governed write proposed);
-   * proposed = queued for review; duplicate-ignored = an idempotent replay of a
-   * prior identical fact — no second entity + no second recall row were written.
+   * proposed = queued for review; duplicate-ignored = never set here (a replay is
+   * answered by the write wrapper).
    */
   ackState: WriteAckState;
 }
@@ -145,12 +141,7 @@ export async function rememberFact(params: {
   userStated?: boolean;
   /** The authoring agent — makes governance treat the write as an AI action. */
   agentUserId?: string;
-  /**
-   * Optional caller-supplied idempotency key. Advisory for facts — the content
-   * dedup below keys on the fact TEXT itself (the fact's identity), so a retry of
-   * the same fact is caught whether or not a key is supplied. Accepted for
-   * contract uniformity with the other write doors.
-   */
+  /** Accepted for contract uniformity; the write wrapper reads the key. */
   idempotencyKey?: string;
 }): Promise<RememberFactResult> {
   const { caller, userId, fact } = params;
@@ -165,65 +156,9 @@ export async function rememberFact(params: {
   const validated = (await observationValidatedOnThisPod(stated)) === true;
   const teamPodReview = stated && !validated;
 
-  // 0. ACK INTEGRITY — a retry of the SAME fact must not write a second
-  //    user_observation + a second recall row. The recall row (`knowledge_facts`)
-  //    has no proposal to hash-dedup against, AND `user_observation` carries no
-  //    identity signal (uo_* props), so the entity-layer dedup in `createEntity`
-  //    (which only fires when `extractIdentitySignals` is non-empty) NEVER catches
-  //    a duplicate for THIS profile. This window guard is therefore the ONLY thing
-  //    standing between a client-perceived-failure retry and a duplicate fact.
-  //    Key on the fact TEXT (its identity) within the idempotency window; on a
-  //    hit, return the prior record without re-writing. Best-effort: a lookup
-  //    hiccup degrades to a normal governed write.
-  //
-  //    The prior row's `sourceEntityId` is the discriminator — it distinguishes a
-  //    MATERIALIZED fact (auto-approved → entity exists → non-null) from a still-
-  //    PENDING one (AI-inferred proposal → no entity yet → null):
-  //    - AI-INFERRED (`!validated`): a duplicate of ANY prior of the same text —
-  //      a pending proposal counts, so a retried inference does not queue a SECOND
-  //      proposal.
-  //    - USER-STATED (`validated`, the auto-approve path): a duplicate ONLY of an
-  //      already-MATERIALIZED prior (non-null sourceEntityId). A user-stated fact
-  //      MUST be able to ESCALATE a still-pending AI-inferred row of the same text
-  //      — auto-approving it is the entire point of userStated — so a null-
-  //      sourceEntityId prior must NOT suppress it. But a retry of an ALREADY-
-  //      materialized user-stated fact must still be caught (that is scenario B,
-  //      the common double-write this guard closes).
-  try {
-    const [prior] = await db
-      .select({
-        id: knowledgeFacts.id,
-        sourceEntityId: knowledgeFacts.sourceEntityId,
-      })
-      .from(knowledgeFacts)
-      .where(
-        and(
-          eq(knowledgeFacts.userId, userId),
-          eq(knowledgeFacts.fact, fact),
-          // In-DB cutoff — NOT `gte(createdAt, <jsDate>)`: a bound JS Date
-          // crashes postgres.js 3.4.8 on the pod image, and this lookup is
-          // best-effort so a crash would silently degrade to a duplicate write.
-          drizzleSql`${knowledgeFacts.createdAt} >= now() - (${idempotencyWindowSeconds()}::int * interval '1 second')`
-        )
-      )
-      .orderBy(desc(knowledgeFacts.createdAt))
-      .limit(1);
-    if (prior && (!validated || prior.sourceEntityId != null)) {
-      return {
-        success: true,
-        status: "duplicate-ignored",
-        entityId: prior.sourceEntityId ?? null,
-        message: "Fact already recorded — idempotent replay ignored",
-        validated,
-        category,
-        confidence,
-        recallIndex: { factId: prior.id, indexed: true },
-        ackState: "duplicate-ignored",
-      };
-    }
-  } catch (err) {
-    logger.warn({ err, userId }, "fact dedup lookup failed — writing normally");
-  }
+  // A retry of the same call is held by the write wrapper every MCP tool
+  // passes (`routers/mcp/write-receipt.ts`, write_receipts); this door keeps no
+  // dedup of its own.
 
   // 1. Governed write — the policy rung decides execute vs propose from
   //    `uo_validated`, never from a caller flag or from which door was used.

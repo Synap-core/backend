@@ -568,8 +568,9 @@ describe("an app holding package.install may install a package (Add to my pod)",
 });
 
 // The exception is decided door by door: the template-apply filing, the
-// history import (founder, 2026-11-03), and the installation request (an agent
-// always proposes: reconciliation f75fbb48 §3.4.1, founder 2026-11-07). Derived from the source tree (never a
+// history import (founder, 2026-11-03), the installation request (an agent
+// always proposes: reconciliation f75fbb48 §3.4.1, founder 2026-11-07) and
+// the request to delete for good (founder decision 3, 19 Dec 2026). Derived from the source tree (never a
 // hand list), so another door that starts turning grant denials into
 // proposals goes red here until decided.
 describe("only the decided doors ask to propose beyond the grant", () => {
@@ -596,6 +597,10 @@ describe("only the decided doors ask to propose beyond the grant", () => {
       "routers/hub-protocol/rest/messaging.ts",
       // The installation request's one rule (REST /installations/request
       // and MCP synap_request_installation ask through it).
+      // A request to delete for good (founder decision 3, 19 Dec 2026: "a
+      // key without entity.*.purge still asks, never 'I can't'"): ONE
+      // pending entity/purge proposal, approved only by a pod admin.
+      "services/entities/request-purge.ts",
       "services/installations/request-installation.ts",
       "services/template-apply/propose.ts",
       // The whiteboard place door: an agent's update/remove beyond its grant

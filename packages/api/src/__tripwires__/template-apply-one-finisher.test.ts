@@ -94,9 +94,17 @@ function walk(dir: string): string[] {
   return out;
 }
 
-/** Source with comments blanked, so prose naming a call is never a call. */
+/**
+ * Source with comments blanked, so prose naming a call is never a call. Read
+ * and stripped once per file for the whole suite: the checks below scan the
+ * same corpus seven times, and re-stripping it each time was their cost.
+ */
+const codes = new Map<string, string>();
 function code(path: string): string {
-  return stripComments(readFileSync(path, "utf8"), "ts");
+  let src = codes.get(path);
+  if (src === undefined)
+    codes.set(path, (src = stripComments(readFileSync(path, "utf8"), "ts")));
+  return src;
 }
 
 const CORE_CALL =

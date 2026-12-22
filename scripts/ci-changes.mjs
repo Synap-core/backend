@@ -50,6 +50,12 @@
  * keeps it); otherwise it runs too. A docs-only entry (its whole diff from
  * the base, entries ahead included) runs no suite: no test reads a docs-only
  * path (the guard in ci-changes.tripwire.test.ts).
+ * ONE EXCEPTION (decision D3 of the UI loop, 2026-12-21): an entry whose whole
+ * diff from the base is under apps/pod-admin/ runs the PR's SELECTED tier
+ * (pod admin's tests, every tripwire, what the graph reaches), no API e2e, and
+ * still the Release gate (build, pod-admin render smoke). Its reason line says
+ * so. A push to main never takes the Full suite from such a run
+ * (queue-verdict.mjs: only a run whose `Tested scope` is full or none counts).
  * Why: until 2 Dec 2026 a light entry re-ran only every tripwire and took the
  * rest of the Full suite from its PR's own run, a SELECTED tier against an
  * older main. #1466 and #1460, each green alone, broke main together on a
@@ -395,6 +401,9 @@ export function siblingReaderFiles(dirs, { codeFiles, read }) {
 }
 
 export const isDocsOnly = (path) => DOCS_ONLY.some((re) => re.test(path));
+
+/** A path of the pod admin app (a merge-queue entry made only of these runs the selected tier). */
+export const isPodAdminPath = (path) => path.startsWith("apps/pod-admin/");
 export const isImageInput = (path) => IMAGE_INPUTS.some((re) => re.test(path));
 /** Does this change need the image jobs? `files` null (unknown): yes. */
 export const needsImage = (files) => !files || files.some(isImageInput);
@@ -622,42 +631,66 @@ export function decide({
     why: t.why,
   });
 
-  // THE MERGE QUEUE (header; founder 2026-12-02, option A): every entry runs
-  // the Release gate and the FULL suite on the combined tree, planned by cost
-  // in up to QUEUE_MAX_SHARDS shards (`tier(files, { queue: true })`); a
-  // COMMITTED_PLAN change keeps the committed 4-shard plan. A tier function
-  // that answers anything but the full tier (or no graph) runs the committed
-  // 4-shard full suite: never a selection. API e2e is taken from the PR's own
-  // run only when its Full suite and API e2e both passed (`suitesPassed`); it
-  // passes through its "Not affected" step, which names this reason. Docs only
-  // runs no suite (the whole diff from the base, entries ahead included).
+  // THE MERGE QUEUE (header; founder 2026-12-02, option A; one exception,
+  // 2026-12-21, decision D3 of the UI loop): every entry runs the Release gate
+  // and the FULL suite on the combined tree, planned by cost in up to
+  // QUEUE_MAX_SHARDS shards (`tier(files, { queue: true })`); a COMMITTED_PLAN
+  // change keeps the committed 4-shard plan. A tier function that answers
+  // anything but the full tier (or no graph) runs the committed 4-shard full
+  // suite: never a selection. API e2e is taken from the PR's own run only when
+  // its Full suite and API e2e both passed (`suitesPassed`); it passes through
+  // its "Not affected" step, which names this reason. Docs only runs no suite
+  // (the whole diff from the base, entries ahead included).
+  // THE EXCEPTION: an entry whose whole diff from the base (entries ahead
+  // included) is under apps/pod-admin/ runs the PR's selected tier (pod admin's
+  // tests, every tripwire, anything the import graph reaches), not the full
+  // suite, and no API e2e: pod admin is a leaf app that no package imports.
+  // The Release gate (its build and the pod-admin render smoke) still runs.
+  // A tier that answers anything but "selected" keeps the full suite. A push to
+  // main never takes the Full suite from such an entry (queue-verdict.mjs).
   if (event === "merge_group") {
     const taken = queue?.suitesPassed === true;
-    const planned = docsOnly
-      ? null
-      : (tier?.(
-          files.filter((f) => !isDocsOnly(f)),
-          { queue: true }
-        ) ?? null);
+    const podAdminOnly =
+      !docsOnly && files.length > 0 && files.every(isPodAdminPath);
+    const narrowed = podAdminOnly ? (tier?.(files) ?? null) : null;
+    const narrow = narrowed?.scope === "selected";
+    const planned =
+      docsOnly || narrow
+        ? null
+        : (tier?.(
+            files.filter((f) => !isDocsOnly(f)),
+            { queue: true }
+          ) ?? null);
     const t = docsOnly
       ? pick()
-      : planned?.scope === "full"
-        ? planned
-        : {
-            scope: "full",
-            tests: [],
-            e2e: true,
+      : narrow
+        ? {
+            ...narrowed,
+            e2e: false,
             why: [
-              planned
-                ? `full suite: the tier answered "${planned.scope}" for a queue entry, so the committed plan runs`
-                : "full suite: the dependency graph could not be read",
+              ...(narrowed.why ?? []),
+              `queue entry narrowed: the whole diff is under apps/pod-admin/ (${files.length} file(s)), so the selected tier runs, not the full suite`,
             ],
-          };
-    const e2e = t.scope !== "none" && !taken;
+          }
+        : planned?.scope === "full"
+          ? planned
+          : {
+              scope: "full",
+              tests: [],
+              e2e: true,
+              why: [
+                planned
+                  ? `full suite: the tier answered "${planned.scope}" for a queue entry, so the committed plan runs`
+                  : "full suite: the dependency graph could not be read",
+              ],
+            };
+    const e2e = t.scope !== "none" && !narrow && !taken;
     const suite =
       t.scope === "none"
         ? "no test suite (docs only)"
-        : `the full suite (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "the committed 4-shard plan"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
+        : narrow
+          ? `the selected tier (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "no selection"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`
+          : `the full suite (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "the committed 4-shard plan"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
     return {
       ...all,
       image,
@@ -668,9 +701,11 @@ export function decide({
         `merge queue${queue?.pr ? ` (#${queue.pr})` : ""}: the Release gate, and ${suite} on the combined tree it will land`,
         t.scope === "none"
           ? ""
-          : taken
-            ? `API e2e taken from #${queue.pr}'s own run, where its Full suite and API e2e passed on ${String(queue.headSha).slice(0, 9)}`
-            : "API e2e runs: the PR's own Full suite and API e2e did not both pass",
+          : narrow
+            ? "API e2e does not run: no file outside apps/pod-admin/ changed"
+            : taken
+              ? `API e2e taken from #${queue.pr}'s own run, where its Full suite and API e2e passed on ${String(queue.headSha).slice(0, 9)}`
+              : "API e2e runs: the PR's own Full suite and API e2e did not both pass",
         imageWhy,
       ]
         .filter(Boolean)
@@ -946,6 +981,24 @@ export function sidesOf(base, head, cwd = undefined) {
 // `src/x/foo.ts` → `src/x/foo.test.ts`, `src/x/foo.*.test.ts` that exist
 // (paths relative to the working directory: the repository root).
 export function siblingTests(path) {
+  // A migration's readers cannot be found by import or sibling name: the
+  // migrations-04xx tests exec `BASELINE.slice(marker)` of the .sql they
+  // read(name) by file name (backend#2180: 5 of them red on main's full
+  // suite, none selected). So the tests that NAME the .sql in their text.
+  if (/^packages\/database\/migrations\/[^/]+\.sql$/.test(path)) {
+    const src = "packages/database/src";
+    const walk = (d) =>
+      readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]
+      );
+    return existsSync(src)
+      ? walk(src).filter(
+          (f) =>
+            TEST_FILE.test(f) &&
+            readFileSync(f, "utf8").includes(basename(path))
+        )
+      : [];
+  }
   const dir = dirname(path);
   const stem = basename(path).replace(/\.(ts|tsx|mts|mjs|js)$/, "");
   if (!existsSync(dir)) return [];

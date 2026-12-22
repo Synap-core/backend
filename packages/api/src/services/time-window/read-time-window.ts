@@ -75,6 +75,11 @@ export interface TimeWindowInput {
   userId: string;
   workspaceId?: string;
   projectId?: string;
+  /**
+   * Only things homed in these spaces: the frame door's project lens read by a
+   * key bound to a space or granted some. A pure narrow, ANDed with the floor.
+   */
+  inSpaces?: readonly string[];
   /** Inclusive. */
   from: Date;
   /** Exclusive: consecutive windows tile. */
@@ -280,7 +285,10 @@ const uuidList = (ids: readonly string[]) =>
  * project.
  */
 function entityScopeWhere(
-  input: Pick<TimeWindowInput, "userId" | "workspaceId" | "projectId">,
+  input: Pick<
+    TimeWindowInput,
+    "userId" | "workspaceId" | "projectId" | "inSpaces"
+  >,
   podScopeKindIds: readonly string[]
 ): SQL {
   const parts: SQL[] = [
@@ -305,6 +313,9 @@ function entityScopeWhere(
   }
   if (input.projectId) {
     parts.push(projectLensWhere(entities.id, input.projectId));
+  }
+  if (input.inSpaces) {
+    parts.push(inArray(entities.workspaceId, [...input.inSpaces]) as SQL);
   }
   return and(...parts) as SQL;
 }

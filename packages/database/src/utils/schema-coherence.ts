@@ -2545,6 +2545,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "temporal_role",
     addedBy: "0477_temporal_role.sql",
   },
+  // The property role's semantic half (0551). Absence 500s every
+  // effective-property read (the link is selected whole).
+  {
+    table: "profile_properties",
+    column: "semantic_role",
+    addedBy: "0551_property_semantic_role.sql",
+  },
   // The day of an all-day date (0479): the index trigger writes it on every
   // entity write; absence fails every entity write.
   {
@@ -2589,6 +2596,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "event_id",
     addedBy: "0372_inbound_deliveries_and_observation_keys.sql",
   },
+  // The claim's trust and its principal (0555, connected sources wave 1).
+  // Absence means every fact with a key fails at its claim (the door selects
+  // and writes both), and the observation door refuses the fact.
+  {
+    table: "observation_keys",
+    column: "trust",
+    addedBy: "0555_observation_key_trust.sql",
+  },
+  {
+    table: "observation_keys",
+    column: "legacy_key",
+    addedBy: "0555_observation_key_trust.sql",
+  },
+  {
+    table: "observation_key_copies",
+    column: "trust",
+    addedBy: "0555_observation_key_trust.sql",
+  },
   // The event outbox (0502, durable-events plan E2). Absence means every door
   // that owes its fact (`oweEvent`, in the caller's transaction) fails, and
   // the write it belongs to rolls back with it.
@@ -2629,6 +2654,52 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_activity",
     column: "subject_key",
     addedBy: "0548_event_projections.sql",
+  },
+  // When each subject last entered its status (0556). Absence means every
+  // transition event's insert fails (its trigger writes it).
+  {
+    table: "subject_entered_status",
+    column: "entered_at",
+    addedBy: "0556_subject_entered_status.sql",
+  },
+  // Keyed by role and status, with the latest-move pointer (0558). Absence
+  // means every transition event's insert fails (its trigger writes them) and
+  // the status board's time in column and the touch evidence reads fail.
+  {
+    table: "subject_entered_status",
+    column: "role_key",
+    addedBy: "0558_subject_entered_status_ext.sql",
+  },
+  {
+    table: "subject_entered_status",
+    column: "to_status",
+    addedBy: "0558_subject_entered_status_ext.sql",
+  },
+  {
+    table: "subject_entered_status",
+    column: "move_occurred_at",
+    addedBy: "0558_subject_entered_status_ext.sql",
+  },
+  // The needs-you agent clock's projection (0550). Absence means every insert
+  // into `events` by an agent in a session fails (its trigger writes it), and
+  // the runs feed's and liveness card's agent clock reads fail.
+  {
+    table: "session_agent_clock",
+    column: "work_at",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  // Skill and rule versions (0554). Absence means every skills read that
+  // selects `revision` and every write to `skills` (its trigger writes the
+  // version row) fails (42703 / 42P01).
+  {
+    table: "skills",
+    column: "revision",
+    addedBy: "0554_skill_versions.sql",
+  },
+  {
+    table: "skill_versions",
+    column: "content_hash",
+    addedBy: "0554_skill_versions.sql",
   },
   // The scheduled jobs' run ledger (0532). Absence never fails a job (the
   // write is best-effort and logged), but the pod health tick then cannot
@@ -2742,6 +2813,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_runners",
     column: "verdict_reason",
     addedBy: "0537_session_runners_verdict_reason.sql",
+  },
+  // Why the run cannot run, as a held cannot-run code (0557). Absence means
+  // every runner stamp fails (its insert names `reason_code`).
+  {
+    table: "session_runners",
+    column: "reason_code",
+    addedBy: "0557_session_runners_reason_code.sql",
   },
   // The run fence (0510). Absence means every runner stamp fails (its insert
   // names `run_epoch`), the liveness rule 42703s on `fenced_at`, and a
@@ -2944,6 +3022,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "realtime_room_tickets",
     column: "kind",
     addedBy: "0488_presence_tickets.sql",
+  },
+  // A pod app's presence ticket names its one channel (0552); absence means
+  // every presence ticket mint and claim fails (42703).
+  {
+    table: "realtime_room_tickets",
+    column: "channel_id",
+    addedBy: "0552_app_presence_tickets.sql",
   },
   // Renderer bundles (0436): the install writes both tables and pod admin
   // reads them on every page that draws pod content; absence means every
@@ -3947,9 +4032,10 @@ export async function findMissingIndexes(
 
 /**
  * The triggers on `events` that write its projections (`repo_state`,
- * `session_activity`; design 4bf699b6 L1). Absent, every insert still
- * succeeds and no error says so: the projections stop moving, and the
- * release, watcher and liveness reads that read them answer from stale rows.
+ * `session_activity`, `session_agent_clock`, `subject_entered_status`; design
+ * 4bf699b6 L1). Absent, every insert still succeeds and no error says so: the
+ * projections stop moving, and the release, watcher, liveness, needs-you and
+ * status reads that read them answer from stale rows.
  * The tripwire in `schema-coherence.event-triggers.pglite.test.ts` holds this
  * list equal to the projection triggers the migrations create.
  */
@@ -3968,6 +4054,26 @@ export const REQUIRED_EVENT_TRIGGERS: ReadonlyArray<{
   {
     name: "trg_events_project_session_activity_upd",
     addedBy: "0549_session_activity_on_back_stamp.sql",
+  },
+  {
+    name: "trg_events_project_session_agent_clock",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_session_agent_clock_update",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_session_agent_clock_delete",
+    addedBy: "0550_session_agent_clock.sql",
+  },
+  {
+    name: "trg_events_project_subject_entered_status",
+    addedBy: "0556_subject_entered_status.sql",
+  },
+  {
+    name: "trg_events_project_repo_state_restamp",
+    addedBy: "0556_subject_entered_status.sql",
   },
 ];
 
@@ -4093,7 +4199,7 @@ export async function validateSchemaCoherence(): Promise<void> {
     );
   }
 
-  // Projection floor (0548, 0549): the database keeps the event log's
+  // Projection floor (0548, 0549, 0550, 0556, 0558): the database keeps the event log's
   // projections. Without these triggers they stop moving and no error says so.
   const missingEventTriggers = await findMissingEventTriggers();
   if (missingEventTriggers.length > 0) {
@@ -4102,8 +4208,9 @@ export async function validateSchemaCoherence(): Promise<void> {
         missingEventTriggers
           .map((t) => `'${t.name}' (${t.addedBy})`)
           .join(", ") +
-        " are missing on events. repo_state and session_activity would stop " +
-        "moving silently; the pod refuses to start."
+        " are missing on events. repo_state, session_activity, " +
+        "session_agent_clock or subject_entered_status would stop moving " +
+        "silently; the pod refuses to start."
     );
   }
 

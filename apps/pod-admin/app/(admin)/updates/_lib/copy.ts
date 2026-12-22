@@ -47,7 +47,7 @@ export const en = {
   "auto.host.overrideOff":
     "This server’s own settings turn automatic updates off, and this switch can’t change that. To change it, edit the policy on the server.",
   "auto.host.timerOff":
-    "Your setting is on, but this server’s update timer is off, so nothing installs by itself. Run this on the server:",
+    "Your setting is on, but this server’s update timer is off and the server couldn’t turn it on by itself, so nothing installs by itself. Tell the person who runs the server.",
   "auto.host.timerInactive":
     "Your setting is on, but this server’s update timer can’t run here (it is masked, or systemd isn’t available), and installing it again wouldn’t help.",
   "auto.host.hostOff":
@@ -75,7 +75,7 @@ export const en = {
 
   "renderers.title": "Renderers",
   "renderers.door":
-    "Synap’s renderers, their version and their updates are in Display.",
+    "Synap’s renderers, their version and their updates are in Building blocks.",
   "renderers.door.open": "Open Renderers",
 } as const;
 
@@ -123,7 +123,7 @@ export const fr: Catalog<typeof en> = {
   "auto.host.overrideOff":
     "Les réglages propres à ce serveur désactivent les mises à jour automatiques, et ce bouton n’y change rien. Pour changer cela, modifiez la politique sur le serveur.",
   "auto.host.timerOff":
-    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé : rien ne s’installera seul. À lancer sur le serveur :",
+    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé et le serveur n’a pas pu le réactiver de lui-même : rien ne s’installera seul. Prévenez la personne qui administre le serveur.",
   "auto.host.timerInactive":
     "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur ne peut pas fonctionner ici (il est masqué, ou systemd n’est pas disponible), et le réinstaller n’y changerait rien.",
   "auto.host.hostOff":
@@ -151,6 +151,6 @@ export const fr: Catalog<typeof en> = {
 
   "renderers.title": "Affichages",
   "renderers.door":
-    "Les affichages de Synap, leur version et leurs mises à jour sont dans Apparence.",
+    "Les affichages de Synap, leur version et leurs mises à jour sont dans Briques.",
   "renderers.door.open": "Ouvrir les affichages",
 };

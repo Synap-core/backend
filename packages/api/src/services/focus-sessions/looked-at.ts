@@ -126,3 +126,45 @@ export async function resolveLookedAtForReader<
     };
   });
 }
+
+/** The kinds `visibleNames` reads a name for: a slot ref of another kind stays as stored. */
+const NAMED_REF_KINDS: ReadonlySet<string> = new Set<SlotAskLookedAt["kind"]>([
+  "entity",
+  "document",
+  "view",
+  "automation",
+  "playbook",
+]);
+
+/**
+ * ONE slot as the ask card reads it (`sessions.ask`, frame contract 23): its
+ * `lookedAt` / `show` named as above, and its `ref` (what the ask is about)
+ * named by the SAME floor (finding 38e385c9: the card's chip read the kind's
+ * noun, "Entity"). A ref this reader may see gains its `title`; one they may
+ * not see keeps what was stored (`{kind, id}`, which the slot already
+ * carried) and gains no name: never a name to someone who could not open it.
+ */
+export async function nameAskSlotForReader<T extends object>(
+  userId: string,
+  slot: T
+): Promise<T> {
+  const raw = (slot as { ref?: unknown }).ref as
+    { kind?: unknown; id?: unknown } | null | undefined;
+  const ref =
+    raw &&
+    typeof raw === "object" &&
+    typeof raw.kind === "string" &&
+    typeof raw.id === "string" &&
+    NAMED_REF_KINDS.has(raw.kind) &&
+    isUuid(raw.id)
+      ? { kind: raw.kind as SlotAskLookedAt["kind"], id: raw.id }
+      : null;
+  const [[named], names] = await Promise.all([
+    resolveLookedAtForReader(userId, [
+      slot as T & { ask?: SlotAskRead | null },
+    ]),
+    ref ? visibleNames(userId, [ref]) : Promise.resolve(null),
+  ]);
+  const title = ref ? names?.get(`${ref.kind}:${ref.id}`) : null;
+  return title ? { ...named!, ref: { ...(raw as object), title } } : named!;
+}

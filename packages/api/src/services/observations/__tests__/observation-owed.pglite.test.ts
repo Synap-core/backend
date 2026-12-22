@@ -440,7 +440,12 @@ describe("(d) a Wait on a pull request wakes from the observation", () => {
       expect(created.status).toBe("created");
       const waitId = (created as { wait: { id: string } }).wait.id;
 
-      const { id } = await observe("dev.pr_merged", merged(53));
+      // A keyed fact (an acting agent): the Wait acts on it. A fact with
+      // neither a grant nor an agent is `asserted` and a Wait never fires on
+      // it (the sibling test below).
+      const { id } = await observe("dev.pr_merged", merged(53), {
+        agentUserId: randomUUID(),
+      });
 
       const outcomes: unknown[] = [];
       for (let i = 0; i < 20; i++) {
@@ -456,6 +461,58 @@ describe("(d) a Wait on a pull request wakes from the observation", () => {
         [waitId]
       );
       expect(wait).toEqual({ state: "fired", settled_event_id: id });
+    } finally {
+      registerWaitEffect("move_status", null);
+    }
+  });
+});
+
+describe("(d2) a Wait on a pull request does not wake from an asserted fact", () => {
+  it("a merge with neither a grant nor an agent is recorded and delivered, and the Wait keeps waiting", async () => {
+    const calls: WaitEffectInput[] = [];
+    registerWaitEffect("move_status", {
+      async apply(_tx: unknown, input: WaitEffectInput) {
+        calls.push(input);
+        return { status: "applied" as const };
+      },
+    } as never);
+    try {
+      const subject = randomUUID();
+      await q(
+        `insert into focus_sessions (id, user_id, goal, status, expected_outputs, agent_ids, metadata, created_at, updated_at, started_at)
+         values ($1, $2, 'g', 'active', '[]'::jsonb, '{}', '{}'::jsonb, now(), now(), now())`,
+        [subject, USER]
+      );
+      const created = await createWait(
+        h.db as never,
+        {
+          userId: USER,
+          subjectType: "focus_session",
+          subjectId: subject,
+          until: { moves: `pr:${REPO}#54` },
+          then: { kind: "move_status", params: {} },
+          origin: "fixture",
+        } as never
+      );
+      const waitId = (created as { wait: { id: string } }).wait.id;
+
+      const { id } = await observe("dev.pr_merged", merged(54));
+      expect(await owedRow(id)).toMatchObject({ emitted: true });
+
+      const outcomes: unknown[] = [];
+      for (let i = 0; i < 20; i++) {
+        const next = h.sent.findIndex((s) => s.name === WAITS_QUEUE);
+        if (next < 0) break;
+        const [job] = h.sent.splice(next, 1);
+        outcomes.push(await handleWaits(job!.data as WaitsJobData));
+      }
+      expect(outcomes).not.toContain("fired");
+      expect(calls).toHaveLength(0);
+      const [wait] = await q<{ state: string }>(
+        `select state from waits where id = $1`,
+        [waitId]
+      );
+      expect(wait!.state).toBe("waiting");
     } finally {
       registerWaitEffect("move_status", null);
     }

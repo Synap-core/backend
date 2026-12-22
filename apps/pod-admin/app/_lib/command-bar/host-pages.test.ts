@@ -60,11 +60,12 @@ describe("the bar's pages come from the nav", () => {
         [...new Set(doors)].sort()
       );
       // Each with the nav's words: a section by its name, a page by its
-      // name with its section's beside it (a page its section's row already
-      // leads to is that row, each path once).
+      // name with its section's beside it. Display opens on its first page, so
+      // that page (Views) is the one entry for the path, found by its own
+      // name and by "Display".
       for (const g of navFor(role, opens))
         for (const v of g.sections)
-          for (const item of v.pages.filter((i) => i.href !== v.href))
+          for (const item of v.pages)
             expect(pages).toContainEqual({
               id: `page:${item.id}`,
               title: `P:${item.id}`,
@@ -223,10 +224,40 @@ describe("inside a space or a project, its pages first", () => {
     expect(scoped.map((p) => p.id)).toEqual(
       expect.arrayContaining([
         "scope:section:data",
+        "scope:page:views",
+        "scope:page:pages",
+        "scope:page:buildingBlocks",
         "scope:section:engine",
         "scope:page:processes",
         "scope:settings",
       ])
+    );
+    // The scope's pages come in the pod sidebar's order: Data, Display, Engine.
+    const at = (id: string) => scoped.findIndex((p) => p.id === id);
+    expect(at("scope:section:data")).toBeLessThan(at("scope:page:views"));
+    expect(at("scope:page:buildingBlocks")).toBeLessThan(
+      at("scope:section:engine")
+    );
+    // Display and its three pages open inside the space too: Building blocks
+    // on its first part (its bare address redirects and drops the query).
+    const inSpace = `space=${SPACE}&scope=workspace%3A${SPACE}`;
+    // Display has no page of its own: Views stands for it, searchable as
+    // "Views" and as "Display" (its subtitle and keyword).
+    expect(pages.map((p) => p.id)).not.toContain("scope:section:display");
+    expect(pages.find((p) => p.id === "scope:page:views")).toEqual(
+      expect.objectContaining({
+        subtitle: "Space · S:display",
+        keywords: ["S:display", "Space"],
+      })
+    );
+    expect(pages.find((p) => p.id === "scope:page:views")?.path).toBe(
+      `/views?${inSpace}`
+    );
+    expect(pages.find((p) => p.id === "scope:page:buildingBlocks")?.path).toBe(
+      `/building-blocks/cells?${inSpace}`
+    );
+    expect(pages.find((p) => p.id === "scope:page:pages")?.path).toBe(
+      `/pages?${inSpace}`
     );
     expect(pages.find((p) => p.id === "scope:section:data")?.path).toBe(
       `/data?scope=workspace%3A${SPACE}`
@@ -257,10 +288,27 @@ describe("inside a space or a project, its pages first", () => {
     // Members see Documents (founder, 17 Dec 2026), so the space's Data row
     // is theirs, and it opens the one Data page they may open, Documents
     // in this space (the scope sidebar's own row), never the admin's /data.
-    expect(pages.find((p) => p.id === "scope:section:data")?.path).toBe(
-      `/documents?space=${SPACE}&scope=workspace%3A${SPACE}`
+    // That row and its only page share one address, so the bar holds ONE
+    // entry for it: the Documents page, found by its name and by "Data".
+    const documents = pages.find(
+      (p) => p.path === `/documents?space=${SPACE}&scope=workspace%3A${SPACE}`
     );
+    expect(documents).toEqual(
+      expect.objectContaining({
+        id: "scope:page:documents",
+        subtitle: "Space · S:data",
+        keywords: ["S:data", "Space"],
+      })
+    );
+    expect(pages.map((p) => p.id)).not.toContain("scope:section:data");
     for (const p of pages) expect(pathOnly(p.path), p.id).not.toBe("/data");
+    // Views and Building blocks are admin pages: never a member's door.
+    // Display opens on the one page of it they may open, Pages.
+    for (const id of ["scope:page:views", "scope:page:buildingBlocks"])
+      expect(pages.map((p) => p.id)).not.toContain(id);
+    expect(pages.find((p) => p.id === "scope:page:pages")?.path).toBe(
+      `/pages?space=${SPACE}&scope=workspace%3A${SPACE}`
+    );
   });
 
   it("a project: its Home, its sections, no Settings (a project has none yet)", () => {

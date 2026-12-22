@@ -58,6 +58,7 @@ import {
   boardPlacementContext,
   buildPlacementRecords,
   planBoardApply,
+  duplicateShapeIds,
   placedShapeId,
   type BoardPlaceFailure,
   type BoardPlacePartResult,
@@ -945,6 +946,21 @@ export async function placeOnBoard(
       throw new BoardPlaceError(
         "frame_not_found",
         `frameId ${frameId} names no shape on this board (read the board for its frame ids). Nothing was placed.`
+      );
+    }
+  }
+  // A shape named twice makes an item ambiguous (a proposal's items are keyed
+  // by shape id: "leave this one out" could not say which entry). Refused at
+  // filing, whole, before governance: nothing is written or proposed.
+  for (const [what, ids] of [
+    ["update", update.map((u) => u.shapeId)],
+    ["remove", remove],
+  ] as const) {
+    const repeated = duplicateShapeIds(ids);
+    if (repeated.length > 0) {
+      throw new BoardPlaceError(
+        "bad_request",
+        `duplicate_shape_id: \`${what}\` lists ${repeated.join(", ")} more than once. List each shape once (merge its changes into one entry). Nothing was changed or proposed.`
       );
     }
   }

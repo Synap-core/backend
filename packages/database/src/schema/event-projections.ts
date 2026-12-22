@@ -1,5 +1,5 @@
 /**
- * Projections of the `events` log (0548, 0549; design "One event log that
+ * Projections of the `events` log (0548, 0549, 0556, 0558; design "One event log that
  * scales", pod document 4bf699b6, option L1). Each row POINTS at the newest
  * event of its key (`event_id`, `event_at`); it is written by triggers on
  * `events` (AFTER INSERT, and for `session_activity` also AFTER UPDATE OF
@@ -10,7 +10,10 @@
  * (`id`, `timestamp`) inside its own time window, through the read door
  * (`@synap/database/read-events`), under the visibility floor it applies to
  * the log: a projection never shows an event the log would not. Internal: no
- * door reads a projection alone.
+ * door reads a projection alone, except `subject_entered_status`, whose
+ * readers (`lastTransitionAt`, status-groups' `lastMove`, interaction-evidence)
+ * read the log under no floor either: each answers only for subjects its
+ * caller already sees.
  */
 import {
   pgTable,
@@ -65,6 +68,55 @@ export const sessionActivity = pgTable(
   (t) => [
     primaryKey({
       columns: [t.sessionId, t.userId, t.workspaceKey, t.subjectKey],
+    }),
+  ]
+);
+
+/**
+ * When each subject last ENTERED its status (0556, extended by 0558): a
+ * pointer to its newest transition event (`<subject>.transition.completed`),
+ * a re-hold (`from` = `to`) never. Keyed by `(subject, role_key, to_status)`:
+ * `role_key` is an entity's role slug, '' for the kind (and for every other
+ * subject); `to_status` '' is the per-subject "ANY status" row, which
+ * `lastTransitionAt` (`services/status/status-facts.ts`) reads, and which
+ * also holds the second pointer (`move*`: the latest move by recordedAt,
+ * timestamp, id) read by status-groups' `lastMove`. A non-empty `to_status`
+ * row is the newest entry INTO that status (interaction-evidence). These
+ * readers read the log, with no time bound, before.
+ */
+export const subjectEnteredStatus = pgTable(
+  "subject_entered_status",
+  {
+    subjectType: text("subject_type").notNull(),
+    subjectId: text("subject_id").notNull(),
+    roleKey: text("role_key").notNull().default(""),
+    toStatus: text("to_status").notNull().default(""),
+    eventId: uuid("event_id").notNull(),
+    enteredAt: timestamp("entered_at", {
+      mode: "date",
+      withTimezone: true,
+    }).notNull(),
+    /** The latest move's event (any row only). */
+    moveEventId: uuid("move_event_id"),
+    /** Its `data.recordedAt`, else the event's timestamp. */
+    moveRecordedAt: timestamp("move_recorded_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    /** Its event timestamp. */
+    moveEventAt: timestamp("move_event_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+    /** Its `data.occurredAt`, else the event's timestamp. */
+    moveOccurredAt: timestamp("move_occurred_at", {
+      mode: "date",
+      withTimezone: true,
+    }),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.subjectType, t.subjectId, t.roleKey, t.toStatus],
     }),
   ]
 );

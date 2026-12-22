@@ -1,10 +1,14 @@
 /**
  * For tests whose tables are drawn from the drizzle schema (no triggers, no
  * composite keys): put the event projections in place as a pod has them
- * (`repo_state`, `session_activity`, their triggers on `events`: 0548, then
- * 0549's back-stamp trigger), from the migration files themselves, so a test
- * never runs a hand-copied twin of them. Call it once `events` exists; rows
- * already in `events` are backfilled.
+ * (`repo_state`, `session_activity`, `session_agent_clock`,
+ * `subject_entered_status`, their triggers on `events`: 0548, then 0549's
+ * back-stamp trigger, then 0550, then 0556, then 0558), from the
+ * migration files themselves, so a test never runs a hand-copied twin of
+ * them. REBUILD of `subject_entered_status`: `TRUNCATE subject_entered_status`,
+ * then run 0558's SQL again (0556's SQL alone no longer works on a populated
+ * table: its ON CONFLICT key changed to four columns). Call it once `events` exists; rows already in `events` are
+ * backfilled.
  */
 import { readFileSync } from "node:fs";
 
@@ -19,13 +23,47 @@ export const EVENT_PROJECTIONS_SQL = PROJECTION_MIGRATIONS.map((f) =>
   readFileSync(new URL(`../../migrations/${f}`, import.meta.url), "utf8")
 ).join("\n");
 
+/** The text of 0550: the needs-you agent clock per session. */
+export const SESSION_AGENT_CLOCK_SQL = readFileSync(
+  new URL("../../migrations/0550_session_agent_clock.sql", import.meta.url),
+  "utf8"
+);
+
+/** The text of 0556: when each subject last entered its status, and repo_state's back-stamp. */
+export const SUBJECT_ENTERED_STATUS_SQL = readFileSync(
+  new URL("../../migrations/0556_subject_entered_status.sql", import.meta.url),
+  "utf8"
+);
+
+/** The text of 0558: the entered-status projection keyed by role and status, with the second pointer. */
+export const SUBJECT_ENTERED_STATUS_EXT_SQL = readFileSync(
+  new URL(
+    "../../migrations/0558_subject_entered_status_ext.sql",
+    import.meta.url
+  ),
+  "utf8"
+);
+
+/** The text of 0559: repo_state follows only snapshots a hold acts on (after 0556's back-stamp trigger). */
+export const REPO_STATE_ACTING_TRUST_SQL = readFileSync(
+  new URL(
+    "../../migrations/0559_repo_state_acting_trust_only.sql",
+    import.meta.url
+  ),
+  "utf8"
+);
+
 export async function installEventProjections(
   exec: (sql: string) => Promise<unknown>
 ): Promise<void> {
   await exec(
-    "DROP TABLE IF EXISTS repo_state; DROP TABLE IF EXISTS session_activity;"
+    "DROP TABLE IF EXISTS repo_state; DROP TABLE IF EXISTS session_activity; DROP TABLE IF EXISTS session_agent_clock; DROP TABLE IF EXISTS subject_entered_status;"
   );
   await exec(EVENT_PROJECTIONS_SQL);
+  await exec(SESSION_AGENT_CLOCK_SQL);
+  await exec(SUBJECT_ENTERED_STATUS_SQL);
+  await exec(SUBJECT_ENTERED_STATUS_EXT_SQL);
+  await exec(REPO_STATE_ACTING_TRUST_SQL);
 }
 
 /**

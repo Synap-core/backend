@@ -27,6 +27,21 @@ describe("messageAuthor", () => {
       "Outside contact"
     );
   });
+
+  // Finding ecfa9a1e: an imported mail is named by who sent it.
+  it("names an outside contact by the sender the provider recorded", () => {
+    expect(
+      messageAuthor(
+        msg({
+          authorType: "external",
+          externalSource: "gmail",
+          metadata: {
+            sender: { name: "Bybit", externalId: "noreply@bybit.com" },
+          },
+        })
+      )
+    ).toBe("Bybit");
+  });
 });
 
 describe("readingOrder", () => {

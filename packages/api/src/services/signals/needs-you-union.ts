@@ -35,12 +35,18 @@ import type { ConnectionEventLine } from "@synap-core/types/events";
 import type { RuleRunFacts } from "./rule-runs.js";
 import {
   buildObjectActionTitle,
+  cannotRunDoor,
+  resolveAccessWidenTitle,
+  heldCannotRunCode,
+  resolveCannotRunLine,
   resolveObjectNoun,
   resolveRunnerStateLabel,
   resolveStatusLabel,
   resolveWaitKindLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import { permissionLabel } from "@synap-core/types/grants";
+import { releaseOnWords } from "@synap-core/types/connections";
 import {
   ASK_COPY,
   isAskReviewLater,
@@ -170,6 +176,9 @@ export type SignalKind =
    * `waitKind` (`approval` / `answer`, the one runner order). Also a session
    * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
    * kind `agent_not_running`, the person starts it or picks another runner.
+   * Also an open session whose dependency was DROPPED, its PR closed without
+   * merging (c556973e, `permission-sessions.ts`): wait kind `decide`, the
+   * person re-plans.
    */
   | "session-permission"
   /**
@@ -459,8 +468,16 @@ export interface Signal {
    * session was handed to that nobody runs (`listSessionsNobodyRuns`), so a
    * card names it and offers the fix of why it cannot start (pod admin reads
    * that reason off the roster by this id). Absent on every other row.
+   * `cannotRun` (0557): its newest run said, or the pod recorded, a HELD code
+   * of the one cannot-run vocabulary (`CANNOT_RUN_REASONS`): the row's `why`
+   * is that code's line, and `door` the key of what clears it (a surface maps
+   * it to its own page). Absent = no such reason known.
    */
-  notRunningAgent?: { agentUserId: string; name: string | null };
+  notRunningAgent?: {
+    agentUserId: string;
+    name: string | null;
+    cannotRun?: { code: string; door: string };
+  };
   /**
    * WHERE the row came from — the small provenance door (lens grammar §5: a
    * source is shown only when it differs from the page's scope; the client
@@ -921,7 +938,7 @@ function clusterTitle(cluster: ProposalCluster): string {
   if (cluster.labelIsHeading && cluster.targetLabel) return cluster.targetLabel;
   return buildObjectActionTitle({
     action: cluster.proposalType,
-    objectKind: cluster.targetType,
+    objectKind: cluster.targetKind ?? cluster.targetType,
     objectName: cluster.targetLabel,
     mood: "imperative",
   });
@@ -1699,8 +1716,10 @@ export function signalFromReviewSession(
 
 /**
  * One session waiting for the person at the terminal
- * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
- * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ * (`listSessionsWaitingForPermission`), handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`), or
+ * whose dependency was dropped (`listSessionsWithDroppedDependency`, then
+ * `runnerState: null` and `droppedDependency`).
  */
 export interface PermissionSessionSignalInput {
   id: string;
@@ -1708,15 +1727,28 @@ export interface PermissionSessionSignalInput {
   goal: string | null;
   /** Its most urgent live runner word: `needs_permission` or `needs_answer`; `null` = nobody runs its agent. */
   runnerState: LiveRunnerState | null;
-  /** Nobody runs the agent it was handed to (0497): that agent. */
-  notRunning?: { agentUserId: string; agentName: string | null };
+  /**
+   * Nobody runs the agent it was handed to (0497): that agent, and the held
+   * cannot-run code its newest run carries (0557, `cannotRunOfLastRun`).
+   */
+  notRunning?: {
+    agentUserId: string;
+    agentName: string | null;
+    /** A held code of `CANNOT_RUN_REASONS`; read back through `heldCannotRunCode`. */
+    cannotRun?: string;
+  };
   /**
    * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
    * nobody runs it because the work is done. The row reads ready to review,
    * never "Agent not running" (plan 25a50ba4 L2, finding 78c71db2).
    */
   finished?: { agentUserId: string; agentName: string | null };
-  /** When its longest-waiting live runner began to wait. */
+  /**
+   * A dependency it waits on was DROPPED: that PR was closed without merging
+   * (`listSessionsWithDroppedDependency`); the person re-plans.
+   */
+  droppedDependency?: { kind: string; id: string; releaseOn: string };
+  /** When its longest-waiting live runner began to wait (a dropped dependency: when its PR closed). */
   since: Date;
   projectId?: string | null;
   /** The session's space (the per-space split reads it). */
@@ -1740,14 +1772,25 @@ export function signalFromPermissionSession(
   // A finished run is a result to look at: the judgement a session review
   // waits on (`try_it`), in the status words "Ready to review".
   const finished = !row.runnerState && !!row.finished;
+  // A dropped dependency is the person's call: re-plan (`decide`).
+  const dropped = row.runnerState ? undefined : row.droppedDependency;
+  // Why its agent's run cannot run (0557): a HELD code only, with its door.
+  const held =
+    !row.runnerState && !dropped && !finished
+      ? heldCannotRunCode(row.notRunning?.cannotRun)
+      : null;
+  const door = held ? cannotRunDoor(held) : null;
+  const cannotRun = held && door ? { code: held, door } : null;
   return {
     id: `permission:${row.id}`,
     kind: "session-permission",
     waitKind: row.runnerState
       ? RUNNER_STATE_WAIT_KIND[row.runnerState]
-      : finished
-        ? "try_it"
-        : "agent_not_running",
+      : dropped
+        ? "decide"
+        : finished
+          ? "try_it"
+          : "agent_not_running",
     title,
     count: 1,
     occurredAt: row.since,
@@ -1755,15 +1798,20 @@ export function signalFromPermissionSession(
     category: "ai",
     why: row.runnerState
       ? resolveRunnerStateLabel(row.runnerState)
-      : finished
-        ? resolveStatusLabel("review_ready")
-        : resolveWaitKindLabel("agent_not_running"),
+      : dropped
+        ? `${releaseOnWords(dropped.releaseOn, true)}; re-plan`
+        : finished
+          ? resolveStatusLabel("review_ready")
+          : cannotRun
+            ? resolveCannotRunLine({ code: cannotRun.code })
+            : resolveWaitKindLabel("agent_not_running"),
     needsYouClass: "needs_you",
     ...(row.notRunning
       ? {
           notRunningAgent: {
             agentUserId: row.notRunning.agentUserId,
             name: row.notRunning.agentName,
+            ...(cannotRun ? { cannotRun } : {}),
           },
         }
       : {}),
@@ -1867,6 +1915,13 @@ export interface OpenAccessWidenSignalInput {
   holderName: string | null;
   /** When it last changed (filed, or merged with a new refusal). */
   updatedAt: Date;
+  /** The grant-grammar permissions it asks (`capability.run`); absent = unread. */
+  permissions?: readonly string[];
+  /**
+   * What the refusal blocked, in the person's words: the title of the work
+   * (run) it was refused in, newest first; null = no session on file.
+   */
+  blocked?: string | null;
 }
 
 /**
@@ -1897,6 +1952,19 @@ export interface LandedNeedSignalInput {
   landedAt: Date;
 }
 
+/**
+ * An AI the one-limit fold held on its old limit (its key reaches more than
+ * that limit allowed; founder decision 5), as `listHeldAgents` reads it for
+ * its owner or a pod admin.
+ */
+export interface HeldAgentSignalInput {
+  agentUserId: string;
+  /** The agent's name ("Claude Code"); "" when it has none. */
+  name: string;
+  /** When the fold held it. */
+  heldSince: Date;
+}
+
 /** The access-request half of the union. Absent ⇒ none (not an admin, or a lens). */
 export interface AccessRequestsInput {
   issuers: readonly PendingIssuerSignalInput[];
@@ -1909,6 +1977,8 @@ export interface AccessRequestsInput {
   connections?: readonly BrokenConnectionSignalInput[];
   /** What the viewer's recent approvals landed that only they can take on (absent = none read). */
   landed?: readonly LandedNeedSignalInput[];
+  /** AIs held on their old limit the viewer decides (absent = none read). */
+  held?: readonly HeldAgentSignalInput[];
 }
 
 /**
@@ -2034,7 +2104,7 @@ export function signalFromAccessWiden(
   row: OpenAccessWidenSignalInput,
   now: Date = new Date()
 ): Signal {
-  return accessRequestSignal({
+  const signal = accessRequestSignal({
     id: `access:widen:${row.id}`,
     target: { kind: "access-request", id: row.id },
     access: {
@@ -2046,6 +2116,42 @@ export function signalFromAccessWiden(
     lifetimeHours: null,
     now,
     action: "widen_scopes",
+  });
+  // The ONE card for a missing permission (plan aad5dabc S1) says what was
+  // blocked: 'For "<work>", API key "K" needs to run tools'.
+  const needs = accessWidenTitle(row);
+  return needs ? { ...signal, title: needs } : signal;
+}
+
+/** How many permissions the card names before "and N more". */
+const ACCESS_WIDEN_TITLE_PERMISSIONS = 2;
+/** The blocked work's title, clipped, on the card. */
+const ACCESS_WIDEN_BLOCKED_MAX = 80;
+
+/**
+ * 'For "<blocked>", API key "<key>" needs: Run tools', or without the lead
+ * when nothing blocked is on file (one message of the vocabulary door,
+ * `resolveAccessWidenTitle`); null when the request's permissions were not
+ * read (the "Widen access…" title stays). Each permission in its own
+ * words (`permissionLabel`). Pure.
+ */
+export function accessWidenTitle(
+  row: Pick<OpenAccessWidenSignalInput, "keyName" | "permissions" | "blocked">
+): string | null {
+  const permissions = [...new Set(row.permissions ?? [])];
+  if (permissions.length === 0) return null;
+  const needs = permissions
+    .slice(0, ACCESS_WIDEN_TITLE_PERMISSIONS)
+    .map(permissionLabel);
+  const blocked = row.blocked?.trim();
+  return resolveAccessWidenTitle({
+    key: row.keyName,
+    work:
+      blocked && blocked.length > ACCESS_WIDEN_BLOCKED_MAX
+        ? `${blocked.slice(0, ACCESS_WIDEN_BLOCKED_MAX - 1).trimEnd()}…`
+        : blocked,
+    needs,
+    more: permissions.length - needs.length,
   });
 }
 
@@ -2097,7 +2203,28 @@ export function signalFromLandedNeed(
   });
 }
 
-/** Every access-request row, issuers, apps, keys, broken connections, then landed objects (the union orders them). */
+/**
+ * An AI held on its old limit → one row: 'Review AI agent "Claude Code"'. Its
+ * door is the agent (its access page, where choosing a preset sets its key
+ * grant and releases the hold); it stays until then (derived each read), with
+ * no lifetime. Never widens anything by itself.
+ */
+export function signalFromHeldAgent(
+  row: HeldAgentSignalInput,
+  now: Date = new Date()
+): Signal {
+  return accessRequestSignal({
+    id: `access:held-agent:${row.agentUserId}`,
+    target: { kind: "agent", id: row.agentUserId },
+    access: { subject: "agent", name: row.name, from: "" },
+    occurredAt: row.heldSince,
+    lifetimeHours: null,
+    now,
+    action: "review",
+  });
+}
+
+/** Every access-request row, issuers, apps, keys, broken connections, landed objects, then held AIs (the union orders them). */
 export function signalsFromAccessRequests(
   input: AccessRequestsInput | undefined,
   now: Date = new Date()
@@ -2110,6 +2237,7 @@ export function signalsFromAccessRequests(
     ...(input.widen ?? []).map((r) => signalFromAccessWiden(r, now)),
     ...(input.connections ?? []).map((r) => signalFromBrokenConnection(r, now)),
     ...(input.landed ?? []).map((r) => signalFromLandedNeed(r, now)),
+    ...(input.held ?? []).map((r) => signalFromHeldAgent(r, now)),
   ];
 }
 

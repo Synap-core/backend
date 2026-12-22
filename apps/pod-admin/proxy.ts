@@ -32,7 +32,12 @@
  */
 
 import { NextResponse, type NextRequest } from "next/server";
-import { FRAME_CSP_ENV, frameCspHeader, frameCspMode } from "./lib/frame-csp";
+import {
+  FRAME_CSP_ENV,
+  frameCspHeaders,
+  frameCspMode,
+  isSheetRequest,
+} from "./lib/frame-csp";
 import { gateAnswers } from "./lib/gate-cache";
 import {
   PUBLIC_COPY_RESPONSE_HEADERS,
@@ -49,6 +54,7 @@ import {
   isSelfService,
   type ConsoleRole,
 } from "./lib/route-policy";
+import { signInHref } from "./lib/sign-in-href";
 
 export const config = {
   // Match every page request EXCEPT the public exemptions. Must stay a
@@ -82,15 +88,16 @@ export async function proxy(req: NextRequest) {
     return withFrameCsp(
       NextResponse.next({
         request: { headers: withoutPodHeaders(req.headers) },
-      })
+      }),
+      req
     );
   }
   // A published copy (`/d/<token>`): never gated, never indexed, and its
   // layout told to mount nothing that reads the pod (`lib/public-copy.ts`).
   if (isPublicCopyPath(req.nextUrl.pathname)) {
-    return withFrameCsp(publicCopyPage(req));
+    return withFrameCsp(publicCopyPage(req), req);
   }
-  return withFrameCsp(await gate(req));
+  return withFrameCsp(await gate(req), req);
 }
 
 /**
@@ -115,9 +122,14 @@ function publicCopyPage(req: NextRequest): NextResponse {
  * (`lib/frame-csp.ts`: what it stops, the switch, the rollback). Read per
  * request, so `POD_ADMIN_FRAME_CSP` applies on a restart, never a rebuild.
  */
-function withFrameCsp(res: NextResponse): NextResponse {
-  const header = frameCspHeader(frameCspMode(process.env[FRAME_CSP_ENV]));
-  if (header) res.headers.set(header.name, header.value);
+function withFrameCsp(res: NextResponse, req: NextRequest): NextResponse {
+  const sheet = isSheetRequest(req.nextUrl.pathname, req.nextUrl.searchParams);
+  for (const header of frameCspHeaders(
+    frameCspMode(process.env[FRAME_CSP_ENV]),
+    sheet
+  )) {
+    res.headers.set(header.name, header.value);
+  }
   return res;
 }
 
@@ -162,10 +174,7 @@ async function gate(req: NextRequest): Promise<NextResponse> {
   const { session } = answers;
   if (session.state === "unavailable") return podUnavailable();
   if (session.state === "none") {
-    const loginUrl = new URL(
-      `/login?return=${encodeURIComponent(currentUrl)}`,
-      req.url
-    );
+    const loginUrl = new URL(signInHref(currentUrl), req.url);
     return NextResponse.redirect(loginUrl);
   }
   const { identity } = session;

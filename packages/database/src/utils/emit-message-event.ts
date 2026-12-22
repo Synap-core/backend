@@ -30,7 +30,10 @@
  * (`subjectType: "channel"`); `data` carries small fact fields only (never
  * the body) plus `channelId`, `messageId` and, when the channel is bound to
  * one, the `entityId`. No `isAgent`, no proposal: a message landing must
- * never burn an agent's daily write ceiling. No reactor: wiring these facts
+ * never burn an agent's daily write ceiling. Its delivery indexes the
+ * message for search (the search-index reactor alone, events
+ * `messageFactSearchIndexing`), so a room message is findable whichever
+ * writer landed it. No other reactor: wiring these facts
  * into automations is a separate, deliberate decision (the type strings
  * string-COINCIDE with `MESSAGE_ALIAS_PATTERNS`, which bind the PHYSICAL
  * types `external_message.received.completed` /

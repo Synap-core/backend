@@ -270,11 +270,18 @@ export const AGENT_HARNESSES = [
     doors: ["pod"],
     cliTarget: "grok",
   },
-  // An official template with no `synap connect` writer: `synap agents add`
-  // configures it from its template's `mcp` block.
+  // Official templates with no `synap connect` TARGETS writer: `synap agents add`
+  // / `synap connect` configures them from their template's `mcp` block.
   {
     slug: "hermes",
     label: "Hermes Agent",
+    surface: true,
+    doors: ["pod"],
+    cliTarget: null,
+  },
+  {
+    slug: "antigravity",
+    label: "Antigravity",
     surface: true,
     doors: ["pod"],
     cliTarget: null,

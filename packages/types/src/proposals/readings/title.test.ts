@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildObjectActionTitle } from "../../vocabulary/index.js";
+import { setAmbientCatalogLocale } from "../../i18n/ambient.js";
 import { proposalHeading } from "./title.js";
 
 /** The row `requestAccess` files (`services/app-connect.ts`). */
@@ -52,6 +53,20 @@ describe("the review page heading", () => {
         {}
       ).heading
     ).toBe("Create server");
+  });
+
+  it("a board change names its shapes and its board, not 'Update shapes Whiteboard'", () => {
+    const row = {
+      targetType: "whiteboard",
+      targetName: "Roadmap",
+      proposalType: "update_shapes",
+    };
+    expect(proposalHeading(row, {}).heading).toBe(
+      'Update shapes in Whiteboard "Roadmap"'
+    );
+    expect(
+      proposalHeading({ ...row, proposalType: "delete_shapes" }, {}).heading
+    ).toBe('Delete shapes in Whiteboard "Roadmap"');
   });
 
   it("an app/connect request reads '<app> asks for access', one line per space", () => {
@@ -259,6 +274,43 @@ describe("the heading names the object once", () => {
   });
 });
 
+describe("a package install names the package it installs (finding bc420849)", () => {
+  /** The row `market.install` files for an agent (`marketplace-install.ts`). */
+  const installRow = {
+    targetType: "capability",
+    targetId: "market:renderer-bundle:synap-renderers",
+    targetName: null,
+    proposalType: "capability.install",
+  };
+
+  it("a renderer pack reads as one, by its slug, never 'Install Tool'", () => {
+    const h = proposalHeading(installRow, {
+      slug: "synap-renderers",
+      kind: "renderer-bundle",
+      version: "h-63d10edd06dd",
+      installReach: "pod",
+    });
+    expect(h.heading).toBe('Install Renderer pack "synap-renderers"');
+    expect(h.title).toBe('Install "synap-renderers"');
+    expect(h.heading).not.toMatch(/Tool/);
+  });
+
+  it("a catalog package reads its kind and the name the filing door stored", () => {
+    // The stored `data.targetName` reaches the reader as the request's
+    // `targetName` (`buildRequestFromProposal`).
+    const h = proposalHeading(
+      {
+        ...installRow,
+        targetId: "market:automation:weekly-digest",
+        targetName: "Weekly digest",
+      },
+      { slug: "weekly-digest", kind: "automation", installReach: "workspace" }
+    );
+    expect(h.heading).toBe('Install Automation "Weekly digest"');
+    expect(h.title).toBe('Install "Weekly digest"');
+  });
+});
+
 describe("a lifecycle move names where it goes", () => {
   it('reads `Move "X" to Merged`, in the kind\'s own word for the status', () => {
     const h = proposalHeading(
@@ -336,5 +388,88 @@ describe("`generic` says whether the heading is a reading of its own", () => {
     );
     expect(create.generic).toBe(true);
     expect(create.heading).toMatch(/^Create/);
+  });
+});
+
+describe("an update says what it changes and to what", () => {
+  const entityUpdate = (
+    properties: Record<string, unknown>,
+    extra = {},
+    propertyLabels: Record<string, string> | null = { session: "Session" }
+  ) => {
+    const data = { entityId: "e1", properties, ...extra };
+    return proposalHeading(
+      {
+        targetType: "entity",
+        targetName: "Synap-core/backend#2063 feat(sync)",
+        targetProfileSlug: "change",
+        propertyLabels,
+        proposalType: "update",
+        data,
+        request: { data, summary: null },
+      },
+      data
+    );
+  };
+
+  it('a property-only update reads `Set session on "<name>"`, never a bare "Update"', () => {
+    const h = entityUpdate({ session: "3fce1a95" });
+    expect(h.heading).toBe(
+      'Set session on "Synap-core/backend#2063 feat(sync)"'
+    );
+    expect(h.generic).toBe(false);
+  });
+
+  it("an update that also changes the title keeps the generic verb + kind + name", () => {
+    const h = entityUpdate({ session: "x" }, { title: "New name" });
+    expect(h.heading).not.toMatch(/^Set /);
+    expect(h.heading).toBe(
+      'Update Change "Synap-core/backend#2063 feat(sync)"'
+    );
+  });
+
+  it("names a property by the pod's label, in the pod's language", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      const h = entityUpdate({ session: "x" }, {}, { session: "Session" });
+      expect(h.heading).toContain(" session sur «\u00a0Synap-core/backend");
+      expect(h.heading).not.toContain(" on ");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
+  });
+
+  it("a key the pod has no label for is not named: the generic update, never a humanized raw key", () => {
+    const h = entityUpdate({ mystery_key: "x" }, {}, { session: "Session" });
+    expect(h.heading).toBe(
+      'Update Change "Synap-core/backend#2063 feat(sync)"'
+    );
+    expect(h.setsProperties).toBe(false);
+    expect(entityUpdate({ session: "x" }, {}, null).setsProperties).toBe(false);
+  });
+
+  it("a rule reads `Update Rule`, never `Update Tool`", () => {
+    const h = proposalHeading(
+      {
+        targetType: "skill",
+        targetName: "github-ci",
+        targetProfileSlug: "rule",
+        proposalType: "update",
+      },
+      {}
+    );
+    expect(h.heading).toBe('Update Rule "github-ci"');
+  });
+
+  it("a playbook run names the playbook", () => {
+    const h = proposalHeading(
+      {
+        targetType: "playbook",
+        targetName: "Unfold a thought",
+        proposalType: "run",
+      },
+      {}
+    );
+    expect(h.heading).toContain('"Unfold a thought"');
   });
 });

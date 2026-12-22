@@ -21,8 +21,19 @@ import { getRequestGrant, isFullAccessGrant } from "./request-write-context.js";
  * mocks the `@synap/database` barrel still gets the real reader.
  */
 export { getTurnChannelId } from "./request-write-context.js";
+/**
+ * The outside AI that started this AI-service turn (`caller_agent`), through
+ * this subpath for the same reason: the write gate reads it on every agent
+ * write, and many tests mock the barrel without it.
+ */
+export { getTurnCallerAgentUserId } from "./request-write-context.js";
 
-type Provider = (table: object) => SQL | undefined;
+/**
+ * `userId`: the person the read is FOR, when the caller knows it. A clause that
+ * must read another table under that person's own floor (a pod-wide edge reads
+ * its two ends: `podWideLinkWhere`) fails closed without it.
+ */
+type Provider = (table: object, userId?: string) => SQL | undefined;
 let provider: Provider | null = null;
 
 /** The API registers its grant clause builder once at load. */
@@ -31,11 +42,14 @@ export function registerGrantReadProvider(fn: Provider): void {
 }
 
 /** The request's grant clause for the table that owns `column`, if any. */
-export function grantReadClauseFor(column: unknown): SQL | undefined {
+export function grantReadClauseFor(
+  column: unknown,
+  userId?: string
+): SQL | undefined {
   if (!provider) {
     const grant = getRequestGrant();
     return grant && !isFullAccessGrant(grant) ? sql`false` : undefined;
   }
   const table = (column as { table?: object } | null)?.table;
-  return table ? provider(table) : undefined;
+  return table ? provider(table, userId) : undefined;
 }

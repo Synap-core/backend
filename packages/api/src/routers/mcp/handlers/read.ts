@@ -54,6 +54,10 @@ import {
   listEffectiveRelationTypes,
   type EffectiveRelationType,
 } from "../../../utils/relation-types.js";
+import {
+  hoistFold,
+  OFFSET_NEEDS_FOLD,
+} from "../../../services/signals/needs-you-page.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { getWriteOperation } from "../../../services/write-receipts/write-requests.js";
@@ -1116,6 +1120,10 @@ export const readHandlers = {
       args.limit !== undefined
         ? Math.min(200, Math.max(1, Math.floor(args.limit)))
         : undefined;
+    const offset = pageOffset(args.offset);
+    if (offset > 0 && !args.fold) {
+      return toolError(`Tool '${toolName}': ${OFFSET_NEEDS_FOLD}`);
+    }
     const callerCtx = await createHubProtocolCallerContext(
       userId,
       apiKeyScopes,
@@ -1128,17 +1136,20 @@ export const readHandlers = {
     const caller = signalsRouter.createCaller(
       callerCtx as Parameters<typeof signalsRouter.createCaller>[0]
     );
-    return ok(
-      await caller.needsYou({
-        ...(str(args.workspaceId)
-          ? { workspaceId: str(args.workspaceId) }
-          : {}),
-        ...(str(args.projectId) ? { projectId: str(args.projectId) } : {}),
-        ...(str(args.trackId) ? { trackId: str(args.trackId) } : {}),
-        ...(str(args.sessionId) ? { sessionId: str(args.sessionId) } : {}),
-        ...(limit ? { limit } : {}),
-      })
-    );
+    const answer = await caller.needsYou({
+      ...(str(args.workspaceId) ? { workspaceId: str(args.workspaceId) } : {}),
+      ...(str(args.projectId) ? { projectId: str(args.projectId) } : {}),
+      ...(str(args.trackId) ? { trackId: str(args.trackId) } : {}),
+      ...(str(args.sessionId) ? { sessionId: str(args.sessionId) } : {}),
+      ...(limit ? { limit } : {}),
+      ...(args.fold ? { fold: args.fold } : {}),
+      ...(args.fold && offset > 0 ? { offset } : {}),
+      ...(args.detail ? { detail: args.detail } : {}),
+    });
+    // A folded read answers with that fold as a TOP-LEVEL list and its
+    // `paging`, the one shape the reply cap can page (a nextOffset it can get
+    // right); every other call is answered exactly as before.
+    return ok(args.fold ? hoistFold(answer) : answer);
   },
   synap_list_proposals: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
@@ -1197,10 +1208,22 @@ export const readHandlers = {
     // stamps, owner-only on this agent door (decision D1).
     const { resolveProposalWaits, proposalWaitsFields } =
       await import("../../../services/proposals/proposal-waits.js");
-    const waits = await resolveProposalWaits(rawRows, { userId });
-    const rows = (rawRows as Record<string, unknown>[]).map((row) => ({
-      ...withProposalSetup(row, setups),
+    // FATE with what only this door reads: what waits on it and the newest
+    // Later (the end clock, `unansweredEndsAt`); both views forward it.
+    const { newestSetAsideUntil, proposalFateFields } =
+      await import("../../../services/proposals/proposal-fate.js");
+    const [waits, later] = await Promise.all([
+      resolveProposalWaits(rawRows, { userId }),
+      newestSetAsideUntil(rawRows.map((row) => row.id)),
+    ]);
+    const rows = rawRows.map((row) => ({
+      ...withProposalSetup(row as Record<string, unknown>, setups),
       ...proposalWaitsFields(row.id, waits),
+      ...proposalFateFields({
+        ...row,
+        waits: waits.get(String(row.id))?.waits ?? null,
+        lastSetAsideUntil: later.get(String(row.id)) ?? null,
+      }),
     }));
     // ONE definition of each view, shared verbatim with the Hub REST
     // `GET /proposals` doors — a second hand-rolled projection here is how

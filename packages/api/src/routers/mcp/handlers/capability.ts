@@ -1098,7 +1098,8 @@ export const capabilityHandlers = {
    * ROUTING. Through `hubAutomationsRouter.updateAutomation` →
    * `automationsRouter.update`, the SAME door the person's editor, Hub REST
    * `PATCH /automations/{id}` and the CLI use. That door validates the new
-   * steps (node contract, verbs, playbooks, cycles) BEFORE governance, and an
+   * steps (node contract, verbs, playbooks, cycles) BEFORE governance (an
+   * activation proposal included), and an
    * agent's edit goes through `gateAgentAutomationChange` (the structure
    * floor proposes; "proposed" is success). Nothing here writes directly.
    */
@@ -1145,6 +1146,9 @@ export const capabilityHandlers = {
         flowDefinition: args.flowDefinition,
         status: args.status,
         metadata: args.metadata,
+        ...(args.expectedVersion !== undefined
+          ? { expectedVersion: args.expectedVersion }
+          : {}),
         ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
       });
       return ok(result);
@@ -1159,6 +1163,20 @@ export const capabilityHandlers = {
       // validator): hand it back, so the agent can correct and resend.
       if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
         return ok({ status: "invalid", error: err.message });
+      }
+      // The definition moved since the agent read it: hand back the version
+      // to re-read against.
+      const currentVersion =
+        err instanceof TRPCError && err.code === "CONFLICT"
+          ? (err.cause as { currentVersion?: unknown } | undefined)
+              ?.currentVersion
+          : undefined;
+      if (typeof currentVersion === "number") {
+        return ok({
+          status: "stale",
+          currentVersion,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
       throw err;
     }

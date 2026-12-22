@@ -186,7 +186,11 @@ const draw = (contentKind: string | null = null) =>
   renderToStaticMarkup(
     <CellConsole
       row={ROW}
-      back={{ href: "/display/blocks/cells", label: "Cells", section: "cells" }}
+      back={{
+        href: "/building-blocks/cells",
+        label: "Cells",
+        section: "cells",
+      }}
       spaceName={(id) => (id === SPACE ? "Sales" : "Every space")}
       contentKind={contentKind}
       onRetire={() => {}}

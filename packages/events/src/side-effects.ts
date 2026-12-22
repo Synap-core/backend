@@ -10,6 +10,7 @@
  * edit to the emit loop below.
  */
 
+import type PgBoss from "pg-boss";
 import { getBoss } from "./boss.js";
 import { deterministicUuidV5 } from "./deterministic-uuid.js";
 import { createLogger, config } from "@synap-core/core";
@@ -154,6 +155,16 @@ export interface SideEffectPayload {
     triggerProducerUserId: string | null;
     grant: { scopes: unknown[]; clientId: string | null } | null;
     waitRef: string | null;
+    /** `system` > `keyed` > `asserted`; absent on a fact owed before 0555. */
+    trust?: string;
+    /** The fact's key, when it has one: the trigger hop's fingerprint. */
+    factKey?: string;
+    /**
+     * When the fact says it happened (its row's time: the producer's
+     * `occurredAt`, else when it was owed). What a recording of the same fact
+     * needs to land on the same key (`accept-unverified-fact.ts`).
+     */
+    occurredAt?: string;
   };
 }
 
@@ -168,27 +179,47 @@ export type { Reactor, ReactorDeps, ReactorPayload } from "./reactors.js";
 // ============================================================================
 
 // 1. Search indexing (Typesense)
+
+/**
+ * The search collection a subject is indexed in. The collection is `channels`
+ * (packages/search/src/collections): the old name `chat_threads` matched no
+ * indexer, so a channel reached the index only on a full reindex (finding
+ * f038f9b1).
+ */
+const SEARCH_COLLECTION_BY_SUBJECT: Record<string, string> = {
+  entity: "entities",
+  document: "documents",
+  view: "views",
+  chatThread: "channels",
+  channel: "channels",
+  agent: "agents",
+  channel_message: "messages",
+};
+
+/**
+ * Enqueue the ONE per-row `search-index` job for a subject (the reactor below
+ * and the channel repository's write hook both send it, so there is a single
+ * job shape). `false`: the subject is not indexed.
+ */
+export async function enqueueSearchIndex(
+  boss: Pick<PgBoss, "send">,
+  p: { subjectType: string; action: string; subjectId: string }
+): Promise<boolean> {
+  const collection = SEARCH_COLLECTION_BY_SUBJECT[p.subjectType];
+  if (!collection) return false;
+  await boss.send("search-index", {
+    collection,
+    operation: p.action === "delete" ? "delete" : "upsert",
+    documentId: p.subjectId,
+    timestamp: Date.now(),
+  });
+  return true;
+}
+
 const searchIndexReactor: Reactor = {
   id: "search-index",
   async handler(payload, { boss }) {
-    const collectionMap: Record<string, string> = {
-      entity: "entities",
-      document: "documents",
-      view: "views",
-      chatThread: "chat_threads",
-      agent: "agents",
-      channel_message: "messages",
-    };
-
-    const collection = collectionMap[payload.subjectType];
-    if (collection) {
-      await boss.send("search-index", {
-        collection,
-        operation: payload.action === "delete" ? "delete" : "upsert",
-        documentId: payload.subjectId,
-        timestamp: Date.now(),
-      });
-    }
+    await enqueueSearchIndex(boss, payload);
   },
 };
 

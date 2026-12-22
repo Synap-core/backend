@@ -71,6 +71,7 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import type { DevTimelineEvent } from "@synap-core/types/units";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   readSessionTimelines,
   readTimeline,
@@ -669,6 +670,49 @@ describe("readTimeline on PGlite", () => {
   });
 });
 
+describe("a pull request's timeline reads a 365-day window", () => {
+  const prFact = (number: number, daysAgo: number, title: string) =>
+    devFact(USER, "dev.pr_opened", -((daysAgo * DAY_MS) / 60_000), {
+      repo: BE,
+      number,
+      url: `https://github.com/${BE}/pull/${number}`,
+      sha: "a".repeat(40),
+      title,
+    });
+  const read = (number: number) =>
+    readTimeline(
+      { kind: "pull_request", ref: { repo: BE, number } },
+      { userId: USER, isHubProtocol: true }
+    ) as Promise<{
+      events: DevTimelineEvent[];
+      windowLimited?: boolean;
+    } | null>;
+
+  it("a fact 300 days old is read, one 400 days old is not, and the cut is stated", async () => {
+    await prFact(51, 300, "inside the year");
+    await prFact(51, 400, "past the year");
+    const t = await read(51);
+    expect(t!.events.map((e) => e.kind)).toEqual(["pr_opened"]);
+    expect(t!.windowLimited).toBe(true);
+  });
+
+  it("the CI half reads the same window", async () => {
+    const ci = (daysAgo: number, workflow: string) =>
+      devFact(USER, "ci.finished", -((daysAgo * DAY_MS) / 60_000), {
+        repo: BE,
+        sha: "b".repeat(40),
+        pr: 52,
+        status: "success",
+        workflow,
+      });
+    await ci(300, "inside the year");
+    await ci(400, "past the year");
+    const t = await read(52);
+    expect(t!.events.map((e) => e.kind)).toEqual(["checks_finished"]);
+    expect(t!.windowLimited).toBe(true);
+  });
+});
+
 describe("the slots' history in the session timeline", () => {
   it("asked, handed back, answered, withdrawn, attested and corrected, each by who acted, under the events floor", async () => {
     const t = await readTimeline(
@@ -1125,5 +1169,149 @@ describe("a link let go joins the session's timeline (round 2: released links ar
         line: "This session no longer blocks Ship the feed: Re-planned: the deploy moved to next week",
       }),
     ]);
+  });
+});
+
+describe("a session's own records, and who started it (live findings, wave 3)", () => {
+  /** An agent's session, stamped as the start doors stamp it. */
+  async function agentSession(id: string) {
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, origin, expected_outputs, metadata, started_at, created_at, updated_at)
+       values ($1, $2, 'Write the plan', 'g', 'active', 'agent', '[]'::jsonb, $3::jsonb, $4, $4, $4)`,
+      [id, USER, JSON.stringify({ startedByAgentId: AGENT }), at(-60)]
+    );
+  }
+  /** An entity fact's ONE row, as the entity doors leave it. */
+  async function entityFact(
+    type: string,
+    sessionId: string,
+    entityId: string,
+    min: number,
+    data: Record<string, unknown>,
+    agent: string | null
+  ) {
+    await q(
+      `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp, session_id, agent_user_id, is_agent)
+       values ($1, $2, $3, $4, 'entity', $5::jsonb, $6, $7, $8, $9)`,
+      [
+        randomUUID(),
+        type,
+        USER,
+        entityId,
+        JSON.stringify(data),
+        at(min),
+        sessionId,
+        agent,
+        agent ? true : null,
+      ]
+    );
+  }
+
+  it("the entity facts whose row carries the session join its timeline, by who wrote them; another session's and one older than it stay out", async () => {
+    const sessionId = randomUUID();
+    await agentSession(sessionId);
+    const plan = randomUUID();
+    await entityFact(
+      "entity.create.completed",
+      sessionId,
+      plan,
+      -9,
+      { title: "Launch plan" },
+      AGENT
+    );
+    await entityFact(
+      "entity.update.completed",
+      sessionId,
+      plan,
+      -8,
+      { title: "Launch plan v2" },
+      AGENT
+    );
+    // The person deleted it inside the session; the audit row carries no title.
+    await entityFact("entity.delete.completed", sessionId, plan, -7, {}, null);
+    // Another session's write, and a row older than the session (bounded).
+    const other = randomUUID();
+    await agentSession(other);
+    await entityFact(
+      "entity.update.completed",
+      other,
+      plan,
+      -6,
+      { title: "Not here" },
+      AGENT
+    );
+    await entityFact(
+      "entity.update.completed",
+      sessionId,
+      plan,
+      -120,
+      { title: "Before it began" },
+      AGENT
+    );
+
+    const t = await readTimeline(
+      { kind: "session", id: sessionId },
+      { userId: USER, isHubProtocol: true }
+    );
+    const written = t!.events.filter(
+      (e) => e.kind === "entity_written"
+    ) as Array<Extract<DevTimelineEvent, { kind: "entity_written" }>>;
+    expect(written.map((e) => e.action)).toEqual([
+      "delete",
+      "update",
+      "create",
+    ]);
+    expect(written[2]).toMatchObject({
+      at: at(-9).toISOString(),
+      entity: { id: plan, title: "Launch plan" },
+      refs: { sessionId, entityId: plan },
+      actor: { kind: "agent", id: AGENT },
+    });
+    expect(written[1]!.entity.title).toBe("Launch plan v2");
+    expect(written[0]).toMatchObject({
+      entity: { id: plan, title: null },
+      actor: { kind: "human", id: USER },
+    });
+
+    // A key that reads sessions only: the records are withheld, and named.
+    const narrowed = await readTimeline(
+      { kind: "session", id: sessionId },
+      { userId: USER, isHubProtocol: true, withhold: ["records"] }
+    );
+    expect(narrowed!.events.some((e) => e.kind === "entity_written")).toBe(
+      false
+    );
+    expect(narrowed).toMatchObject({ withheld: ["records"] });
+  });
+
+  it("an agent's session_started names the agent that started it (its `startedByAgentId` stamp)", async () => {
+    const sessionId = randomUUID();
+    await agentSession(sessionId);
+    const t = await readTimeline(
+      { kind: "session", id: sessionId },
+      { userId: USER, isHubProtocol: true }
+    );
+    const started = t!.events.find((e) => e.kind === "session_started")!;
+    expect(started.actor).toMatchObject({ kind: "agent", id: AGENT });
+  });
+
+  it("a parent's child_started names the agent that started the child, not the person its link was written for", async () => {
+    const parent = randomUUID();
+    const child = randomUUID();
+    await agentSession(parent);
+    await agentSession(child);
+    // The spawn door writes the link as the person the agent acts for.
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at)
+       values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, $4, $5)`,
+      [randomUUID(), child, parent, USER, at(-59)]
+    );
+    const t = await readTimeline(
+      { kind: "session", id: parent },
+      { userId: USER, isHubProtocol: true }
+    );
+    const spawned = t!.events.find((e) => e.kind === "child_started")!;
+    // Main: { kind: "person", id: USER }.
+    expect(spawned.actor).toMatchObject({ kind: "agent", id: AGENT });
   });
 });

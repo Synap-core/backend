@@ -3,6 +3,7 @@
  * the transcript's reading order.
  */
 
+import { externalSpeakerName } from "@synap-core/types/activity";
 import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
 
 /** The slice of a `channels.getMessages` row this reads. */
@@ -11,6 +12,8 @@ export interface TranscriptMessage {
   role: string;
   authorType?: string | null;
   externalSource?: string | null;
+  /** Read for `metadata.sender`: who wrote a message from outside the pod. */
+  metadata?: unknown;
   content: string;
   timestamp: Date | string;
 }
@@ -30,6 +33,9 @@ export function messageAuthor(message: TranscriptMessage): string {
     return "Agent";
   }
   if (message.authorType === "external") {
+    // Who wrote it, as the provider named them (an imported mail's From).
+    const sender = externalSpeakerName(message);
+    if (sender) return sender;
     const source = message.externalSource?.trim();
     return source ? `${humanizeToken(source)} contact` : "Outside contact";
   }

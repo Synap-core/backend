@@ -24,6 +24,8 @@
  * Pure, like the rest of this leaf: no DOM, no fetch.
  */
 
+import { FRAME_TOKEN_NAMES } from "./frame-token-names.js";
+
 /**
  * The object a frame is anchored to. Structurally the same as
  * `@synap-core/types/surfaces` `SurfaceAnchor` (kind: entity, profile,
@@ -251,22 +253,83 @@ export function brandFrameCss(
   return rules.join("\n");
 }
 
+const FRAME_TOKEN_NAME_SET: ReadonlySet<string> = new Set(
+  FRAME_TOKEN_NAMES.map((name) => `--synap-${name}`)
+);
+
+function frameTokenDeclarations(record: Record<string, string>): string[] {
+  const own: Record<string, string> = {};
+  for (const [name, value] of Object.entries(record))
+    if (FRAME_TOKEN_NAME_SET.has(name)) own[name] = value;
+  return declarationList(own);
+}
+
 /**
- * THE token CSS of a frame: the host's tokens, then the brand's (a project's
- * values for Synap's names). Every host builds a frame's tokens through this
- * one composer, from whichever host tokens it has (`frameTokensCss`, the
- * values the host computes; `@synap-core/design-tokens`
- * `buildFrameTokensCss`, the canonical layer plus the host's theme overlay).
- * Safe to inline into a `<style>`: a `</` cannot end the element.
+ * The person's theme (the look they set in their host, e.g. pod admin's
+ * Settings › Appearance) as the CSS a frame wears, written between the host's
+ * tokens and the brand (`frameTokensWithBrand`):
+ *
+ *   :root{vars, and the `theme` mode's values when given}
+ *   [data-theme="light"]{light}
+ *   [data-theme="dark"]{dark}
+ *
+ * Only names a frame receives (`FRAME_TOKEN_NAMES`), and no value that could
+ * leave its declaration. Every rule is exactly as specific as the token
+ * layer's mode rules (one attribute or pseudo-class) and comes after them, so
+ * the theme wins over Synap's values; and no more specific than the brand's
+ * `:root` rule, which comes after it, so a brand still wins over the theme.
+ *
+ * `theme`: give it for a frame with no mode marker (a page frame), so its root
+ * carries that mode's values. Leave it out for a frame whose root carries the
+ * marker (a module frame, which flips it on `synap:theme`): its root then
+ * carries no single mode's value that would outlive a flip.
+ * Empty when the theme sets nothing a frame receives.
+ */
+export function themeFrameCss(
+  declarations: BrandFrameDeclarations,
+  theme?: "light" | "dark"
+): string {
+  const vars = frameTokenDeclarations(declarations.vars ?? {});
+  const light = frameTokenDeclarations(declarations.light ?? {});
+  const dark = frameTokenDeclarations(declarations.dark ?? {});
+  const rules: string[] = [];
+  const root = [
+    ...vars,
+    ...(theme === "light" ? light : theme === "dark" ? dark : []),
+  ];
+  if (root.length > 0) rules.push(`:root{${root.join(";")}}`);
+  if (light.length > 0) rules.push(`[data-theme="light"]{${light.join(";")}}`);
+  if (dark.length > 0) rules.push(`[data-theme="dark"]{${dark.join(";")}}`);
+  return rules.join("\n");
+}
+
+/**
+ * THE token CSS of a frame, in THE order of its layers:
+ *
+ *   1. the host's tokens (Synap's canonical values),
+ *   2. the person's theme (`themeCss`, built with `themeFrameCss`),
+ *   3. the project's brand (`brandCss`, built by the pod with `brandFrameCss`).
+ *
+ * Each later layer wins where it sets a name, and the earlier ones keep every
+ * other name. So the person's theme reaches every frame, and on content that
+ * carries a project's brand (a frame whose context has `brand`) the brand
+ * still wins over the theme (founder, 20 Dec 2026, plan 958051ce option A1).
+ *
+ * Every host builds a frame's tokens through this one composer, from
+ * whichever host tokens it has (`frameTokensCss`, the values the host
+ * computes; `@synap-core/design-tokens` `buildFrameTokensCss`, the canonical
+ * layer plus the host's theme overlay). Safe to inline into a `<style>`: a
+ * `</` cannot end the element.
  */
 export function frameTokensWithBrand(
   hostTokens: string,
-  brandCss?: string | null
+  brandCss?: string | null,
+  themeCss?: string | null
 ): string {
-  const host = hostTokens.replace(/<\//g, "<\\/");
-  if (!brandCss || !brandCss.trim()) return host;
-  const brand = brandCss.replace(/<\//g, "<\\/");
-  return host ? `${host}\n${brand}` : brand;
+  const layers = [hostTokens, themeCss, brandCss]
+    .filter((css): css is string => typeof css === "string" && !!css.trim())
+    .map((css) => css.replace(/<\//g, "<\\/"));
+  return layers.join("\n");
 }
 
 /**

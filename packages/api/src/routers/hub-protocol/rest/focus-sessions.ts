@@ -408,7 +408,10 @@ const WorkGraphWireSchema = z.object({
       plannedFor: z.string().optional(),
       dueBy: z.string().optional(),
       /** When `dueBy` falls due: the end of that day in the owner's zone. An instant to count down to (read it as epoch ms); the day to SHOW is `dueBy`. */
-      dueAt: z.string().optional(),
+      dueAt: z.string().optional().openapi({
+        description:
+          "When `dueBy` falls due: the end of that day in the owner's time zone, as an ISO instant. Count down with it (read it as epoch ms: `Date.parse(dueAt)`). The day to SHOW is `dueBy`, never this instant formatted in the reader's zone.",
+      }),
       /** How it ended (`sessionClosedAs`). Absent = not ended, or an older pod. */
       closedAs: z.enum(SESSION_CLOSE_OUTCOMES).optional(),
     })
@@ -454,7 +457,10 @@ const WorkGraphWireSchema = z.object({
       status: z.string(),
       hold: z.unknown(),
       /** When a dated hold resumes (the start of the owner's day); null = no date. An instant to count down to (read it as epoch ms); the day to SHOW is `hold.until.date`. */
-      resumesAt: z.string().nullable(),
+      resumesAt: z.string().nullable().openapi({
+        description:
+          "When a dated hold resumes: the start of that day in the owner's time zone, as an ISO instant; null = the hold has no date. Count down with it (read it as epoch ms: `Date.parse(resumesAt)`). The day to SHOW is `hold.until.date`, never this instant formatted in the reader's zone.",
+      }),
       resumeDue: z.boolean(),
       reviewDue: z.boolean(),
     })
@@ -509,7 +515,10 @@ const WorkGraphWireSchema = z.object({
       /** When it should be answered, as written. Absent = none. */
       answerBy: z.string().optional(),
       /** When `answerBy` falls due: the end of that day in the owner's zone. An instant to count down to (read it as epoch ms); the day to SHOW is `answerBy`. */
-      dueAt: z.string().optional(),
+      dueAt: z.string().optional().openapi({
+        description:
+          "When `answerBy` falls due: the end of that day in the owner's time zone, as an ISO instant. Count down with it (read it as epoch ms: `Date.parse(dueAt)`). The day to SHOW is `answerBy`, never this instant formatted in the reader's zone.",
+      }),
     })
   ),
   /** The other things the nodes wait on or are about (their subjects). */
@@ -1823,7 +1832,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "(stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 " +
       "`GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to " +
       "push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories " +
-      "is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`. The " +
+      "is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 " +
+      "`GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it " +
+      "answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The " +
       "token is never stored or logged by the pod: keep it in memory and " +
       "never print it.",
     request: {
@@ -1844,6 +1855,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       403: { description: "Refused", schema: ErrorSchema },
       409: { description: "Not the live claimed run", schema: ErrorSchema },
       412: { description: "The pod is not enrolled", schema: ErrorSchema },
+      424: {
+        description:
+          "The Control Plane refused the token (`code: GITHUB_MINT_REFUSED`, its own code in `cpCode`)",
+        schema: ErrorSchema,
+      },
       429: { description: "Too many passes", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },
       502: { description: "The Control Plane failed", schema: ErrorSchema },

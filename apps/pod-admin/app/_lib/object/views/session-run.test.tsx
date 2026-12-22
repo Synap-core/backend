@@ -72,6 +72,7 @@ import {
 import { AgentLiveRuns } from "./agent-live-runs";
 import { sessionRunView } from "../agent-runs";
 import { catalogProblems } from "@synap-core/types/i18n";
+import { resolveCannotRunLine } from "@synap-core/types/vocabulary";
 import { en, fr } from "./copy";
 
 const SESSION = "5e551011-0000-4000-8000-000000000001";
@@ -580,6 +581,51 @@ describe("SessionRunSection — an open session with no agent", () => {
   });
 });
 
+// 0557: the pod refused the run its GitHub pass and the line said only
+// "Agent not running". Rules out: the held reason dropped, its door missing,
+// a door pod admin has no page for drawn as a link, and a new filled act.
+describe("SessionRunSection — why its run cannot run (0557)", () => {
+  const refused = (reasonCode: string) =>
+    holder({
+      waitKind: "agent_not_running",
+      runner: {
+        live: false,
+        state: "ended",
+        stateSince: "2026-12-09T10:00:00.000Z",
+        lastSeenAt: "2026-12-09T09:59:00.000Z",
+        exitCode: "0",
+        verdict: "blocked",
+        verdictReason: `${reasonCode}: refused`,
+        reasonCode,
+      },
+    });
+
+  it("a held reason is the line's why, with the page that clears it; no new filled act", () => {
+    for (const owner of [false, true]) {
+      roster(rosterAgent({ agentUserId: A, name: "Claude" }), rosterAgent({}));
+      const html = render({
+        holder: refused("GITHUB_PUSH_NOT_GRANTED"),
+        owner,
+      });
+      expect(text(html)).toContain(
+        resolveCannotRunLine({ code: "GITHUB_PUSH_NOT_GRANTED" })
+      );
+      expect(html).toContain('href="/settings/review#github-push"');
+      expect(text(html)).toContain("Open the setting");
+      expect(filled(html)).toBe(owner ? 1 : 0);
+    }
+  });
+
+  it("a held reason whose door has no page here: the line alone, no link", () => {
+    roster(rosterAgent({ agentUserId: A, name: "Claude" }), rosterAgent({}));
+    const html = render({ holder: refused("CODE_HOST_NOT_CONNECTED") });
+    expect(text(html)).toContain(
+      resolveCannotRunLine({ code: "CODE_HOST_NOT_CONNECTED" })
+    );
+    expect(text(html)).not.toContain("Open the setting");
+  });
+});
+
 // Lane U2: the needs-you card for agent_not_running said only "Agent not
 // running". It carries why its agent can't start and the session page's fix.
 describe("NotRunningReason — the needs-you card's reason and fix", () => {
@@ -601,6 +647,38 @@ describe("NotRunningReason — the needs-you card's reason and fix", () => {
     expect(html).toContain(`href="/open/agent/${A}"`);
     expect(html).toContain(`/${PC}#start-agents"`);
     expect(text(html)).toContain("Open its computer");
+  });
+
+  it("a held cannot-run reason on the row (0557): its line and its page, ahead of the wake's", () => {
+    roster(rosterAgent({ agentUserId: A, name: "Claude" }));
+    const html = renderToStaticMarkup(
+      <NotRunningReason
+        agent={{
+          agentUserId: A,
+          name: "Claude",
+          cannotRun: {
+            code: "GITHUB_PUSH_NOT_GRANTED",
+            door: "pod-admin:settings/review#github-push",
+          },
+        }}
+      />
+    );
+    expect(text(html)).toContain(
+      resolveCannotRunLine({ code: "GITHUB_PUSH_NOT_GRANTED" })
+    );
+    expect(html).toContain('href="/settings/review#github-push"');
+    expect(html).toContain(`href="/open/agent/${A}"`);
+    // A transient code on the row is no reason: the wake's line as before.
+    const plain = renderToStaticMarkup(
+      <NotRunningReason
+        agent={{
+          agentUserId: A,
+          name: "Claude",
+          cannotRun: { code: "GITHUB_MINT_FAILED", door: "x" },
+        }}
+      />
+    );
+    expect(plain).not.toContain("/settings/review");
   });
 
   it("an agent that could start: the agent only, no door; a failed read says so", () => {

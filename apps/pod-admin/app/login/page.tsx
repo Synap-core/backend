@@ -9,7 +9,14 @@
  * offers a passkey to an account whose only way in is Synap Cloud.
  *
  * The actual flow handling lives in `LoginForm` (client). This page just
- * decides whether to render it.
+ * decides whether to render it: always when the address carries a Kratos
+ * `?flow=` id, whatever the session.
+ *
+ * Why the flow is read in the browser, not here: Kratos v1.3.1 answers a
+ * browser flow's GET only with its CSRF cookie
+ * (`selfservice/flow/login/handler.go`, `nosurf.VerifyToken`), and the
+ * installer sets no `cookies.domain` (only `session.cookie.domain`), so that
+ * cookie is host-only on the pod's address and never reaches this server.
  */
 
 import { headers } from "next/headers";
@@ -39,8 +46,13 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   // `?refresh=1`: a signed-in user re-confirms it's them (settings needs a
   // sign-in inside Kratos' privileged window) — do not bounce them on.
   const refresh = sp.refresh === "1";
+  // `?flow=<id>`: Kratos sent the browser back with a flow to show (an error
+  // on a Synap Cloud round trip, often a re-auth whose session is still
+  // active). The form shows it; sending the person on would hide the error
+  // and lose where they were going.
+  const flowId = sp.flow ?? null;
   const session = await checkSession(await headers());
-  if (session.state === "active" && !refresh) {
+  if (session.state === "active" && !refresh && !flowId) {
     // Signed in already: almost always the end of a Synap Cloud round trip.
     // The step asks the pod about the account and goes straight on, unless
     // the account's only way in is Synap Cloud: then it offers a passkey
@@ -53,7 +65,11 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   return (
     <LoginForm
       returnTo={returnTo}
-      initialFlowId={sp.flow ?? null}
+      initialFlowId={flowId}
+      // Kratos' redirect carries only the flow id: the flow's own `return_to`
+      // and `refresh` say where this sign-in leads (read in the browser,
+      // `LoginForm`). An explicit `return` always wins.
+      destinationFromFlow={flowId !== null && !sp.return}
       refresh={refresh}
       podCredentialOnly={refresh && sp.credential === "pod"}
       serverSession={session.state}

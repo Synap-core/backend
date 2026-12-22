@@ -9,6 +9,7 @@ import {
   type WorkReleasePart,
 } from "@synap-core/types/work-release";
 import {
+  AI_MARKET_VERBS,
   AI_READ_PROPOSE_ROLE_ID,
   aiDefaultCapabilities,
   GRANT_PRESETS,
@@ -19,6 +20,10 @@ import {
   hubRouteClass,
   GRANT_OWNER_WIDE_UNSUPPORTED,
   GRANT_WRITE_DOOR_UNSUPPORTED,
+  discoverGrantReach,
+  FRAME_READ_FULL,
+  frameReadsWhole,
+  frameRoomAdmission,
   grantReadsInSpace,
   isFencedGrant,
   isUnboundedFullAccess,
@@ -83,6 +88,12 @@ const AI = key({
     .grant.permissions,
 });
 const DOC_ONLY = key({ permissions: ["document.read"] });
+/** The AI preset without the marketplace verbs (F2): it reaches no run. */
+const AI_WITHOUT_MARKET = key({
+  permissions: GRANT_PRESETS.find(
+    (r) => r.id === AI_READ_PROPOSE_ROLE_ID
+  )!.grant.permissions.filter((p) => !AI_MARKET_VERBS.includes(p)),
+});
 /** A uuid: every id a declared door names is one. */
 const U = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
 
@@ -702,7 +713,13 @@ describe("mcpToolAllowed", () => {
     expect(restDoorAllowed("POST", "/knowledge/ask", DOC_ONLY)).toBe(false);
     expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(true);
     expect(restDoorAllowed("POST", "/diagnose", DOC_ONLY)).toBe(false);
-    expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(false);
+    // F2 (19 Dec 2026): the AI preset holds the marketplace verbs, which it
+    // asks for by name at /capabilities/execute (the route checks the verb);
+    // without them it still reaches no run.
+    expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(true);
+    expect(
+      restDoorAllowed("POST", "/capabilities/execute", AI_WITHOUT_MARKET)
+    ).toBe(false);
   });
 });
 
@@ -727,15 +744,30 @@ describe("the intent actions doors admit a key that runs an intent", () => {
   ])("%s %s", (method, path) => {
     expect(restDoorAllowed(method, path, POSTER)).toBe(true);
     expect(restDoorAllowed(method, path, ANY_RUN)).toBe(true);
-    expect(restDoorAllowed(method, path, AI)).toBe(false);
+    expect(restDoorAllowed(method, path, AI_WITHOUT_MARKET)).toBe(false);
     expect(restDoorAllowed(method, path, DOC_ONLY)).toBe(false);
+  });
+  it("a marketplace verb opens the execute door only (F2), not the intent list", () => {
+    const SEARCHER = key({ permissions: ["market.search"] });
+    expect(restDoorAllowed("POST", "/capabilities/execute", SEARCHER)).toBe(
+      true
+    );
+    expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(true);
+    expect(restDoorAllowed("GET", "/capabilities/actions", SEARCHER)).toBe(
+      false
+    );
+    expect(restDoorAllowed("GET", "/capabilities/actions", AI)).toBe(false);
   });
   it("a run grant opens no other door", () => {
     expect(restDoorAllowed("GET", "/capabilities", POSTER)).toBe(false);
     expect(restDoorAllowed("POST", "/diagnose", POSTER)).toBe(false);
   });
   it("a refused run names the run it needs, not a read", () => {
-    const r = restDoorRefusal("POST", "/capabilities/execute", AI);
+    const r = restDoorRefusal(
+      "POST",
+      "/capabilities/execute",
+      AI_WITHOUT_MARKET
+    );
     expect(r.missing).toEqual(["capability.run"]);
     expect(r.error).toContain("does not let it run this");
     expect(r.error).toContain("'capability.run'");
@@ -1370,7 +1402,6 @@ describe("read doors a scoped key met unclassified (findings 3122ba42, cce86e6b,
       "/capabilities/catalog",
       ["tool.read", "skill.read", "link.read", "automation.read"],
     ],
-    ["/discover", ["entity.read", "relation_def.read"]],
     ["/memory", ["entity.read", "preference.read"]],
     ["/widget-definitions", ["widget.read"]],
   ];
@@ -1404,6 +1435,40 @@ describe("read doors a scoped key met unclassified (findings 3122ba42, cce86e6b,
           key({ permissions: subjects, workspaceIds: ["w1"] })
         )
       ).toBe(false);
+      expect(restDoorAllowed("GET", path, DENY_ALL)).toBe(false);
+    }
+  );
+  // THE SCHEMA DOOR (founder decision D3): NARROWED like /flow. A pinned
+  // key holding `entity.<kind>.read` is admitted (the route narrows it to
+  // the space it names: discover-schema.pglite.test.ts); a key reading no
+  // kind, or deny-all, is refused here. The computer's key (every kind,
+  // unpinned) still passes and still gets the whole answer.
+  it.each(["/discover", "/discover/"])(
+    "GET %s: a pinned key reading a kind is admitted; one reading none is refused",
+    (path) => {
+      expect(restDoorAllowed("GET", path, COMPUTER)).toBe(true);
+      expect(
+        restDoorAllowed(
+          "GET",
+          path,
+          key({ permissions: ["entity.note.read"], workspaceIds: ["w1"] })
+        )
+      ).toBe(true);
+      expect(
+        restDoorAllowed(
+          "GET",
+          path,
+          key({ permissions: ["entity.read", "relation_def.read"] })
+        )
+      ).toBe(true);
+      expect(
+        restDoorAllowed(
+          "GET",
+          path,
+          key({ permissions: ["session.read"], workspaceIds: ["w1"] })
+        )
+      ).toBe(false);
+      expect(restDoorAllowed("GET", path, DOC_ONLY)).toBe(false);
       expect(restDoorAllowed("GET", path, DENY_ALL)).toBe(false);
     }
   );
@@ -1665,6 +1730,27 @@ describe("the needs-you door: an app reads what needs the person, narrowed", () 
       true
     );
     expect(restDoorAllowed("GET", "/needs-you", all)).toBe(true);
+  });
+
+  it("the paging params (fold, offset, detail) widen nothing: the fence reads the tool and the route, not their arguments", () => {
+    // Paging reads through the SAME `signals.needsYou`, so the halves a
+    // narrowed key does not read stay withheld on every page (pinned by
+    // `intent-surfaces.needs-you.app-grant.pglite.test.ts`).
+    const narrowed = app("session.read");
+    expect(
+      mcpToolAllowed(toolDefinition("synap_needs_you")?.access, narrowed)
+    ).toBe(false);
+    const all = key({
+      permissions: [
+        "session.read",
+        "proposal.read",
+        "channel.read",
+        "entity.read",
+      ],
+    });
+    expect(mcpToolAllowed(toolDefinition("synap_needs_you")?.access, all)).toBe(
+      true
+    );
   });
 
   it("the whole read: a person, a full key, a key reading every subject unbounded — never a pinned one", () => {
@@ -1931,5 +2017,176 @@ describe("GET /status-of: the per-subject status door for a pinned key", () => {
         }) as never
       ).whole
     ).toBe(true);
+  });
+});
+
+describe("discoverGrantReach — what a fenced key reads of the schema in one space (D3)", () => {
+  const app = (...scopes: Array<Record<string, unknown>>) =>
+    ({ scopes, clientId: "an-app" }) as never;
+  it("a scope pinned to the space: its kinds there, roles and relations only when granted", () => {
+    const r = discoverGrantReach(
+      app({
+        permissions: ["entity.note.read", "entity.quote.read", "relation.read"],
+        workspaceIds: ["w1"],
+      }),
+      "w1"
+    );
+    expect(r.reachesSpace).toBe(true);
+    expect([...(r.kinds as Set<string>)].sort()).toEqual(["note", "quote"]);
+    expect(r.roles).toBe(false);
+    expect(r.relations).toBe(true);
+  });
+  it("another space: nothing reaches it", () => {
+    const r = discoverGrantReach(
+      app({ permissions: ["entity.note.read"], workspaceIds: ["w1"] }),
+      "w2"
+    );
+    expect(r.reachesSpace).toBe(false);
+    expect([...(r.kinds as Set<string>)]).toEqual([]);
+    expect(r.relations).toBe(false);
+  });
+  it("S3: an app's pod-wide read never reaches a space by itself: only beside a spaces scope there, and at the base lens", () => {
+    const g = app(
+      { permissions: ["entity.note.read"], workspaceIds: ["w1"] },
+      { permissions: ["entity.person.read"], workspaceIds: null }
+    );
+    const w2 = discoverGrantReach(g, "w2");
+    expect(w2.reachesSpace).toBe(false);
+    expect([...(w2.kinds as Set<string>)]).toEqual([]);
+    const w1 = discoverGrantReach(g, "w1");
+    expect(w1.reachesSpace).toBe(true);
+    expect([...(w1.kinds as Set<string>)].sort()).toEqual(["note", "person"]);
+    const base = discoverGrantReach(g, null);
+    expect(base.reachesSpace).toBe(true);
+    expect([...(base.kinds as Set<string>)]).toEqual(["person"]);
+    // A pod-wide read alone: the base lens, never a space.
+    const podOnly = app({
+      permissions: ["entity.person.read"],
+      workspaceIds: null,
+    });
+    expect(discoverGrantReach(podOnly, "w1").reachesSpace).toBe(false);
+    expect(discoverGrantReach(podOnly, null).reachesSpace).toBe(true);
+  });
+  it("a spaces scope never counts at the base lens; an unbounded key's scope counts everywhere", () => {
+    expect(
+      discoverGrantReach(
+        app({ permissions: ["entity.note.read"], workspaceIds: ["w1"] }),
+        null
+      ).reachesSpace
+    ).toBe(false);
+    const unbounded = key({ permissions: ["entity.note.read"] });
+    expect(discoverGrantReach(unbounded, "w9").reachesSpace).toBe(true);
+    expect(discoverGrantReach(unbounded, null).reachesSpace).toBe(true);
+  });
+  it("a kind readable in one space only is not read in the other", () => {
+    const g = app(
+      { permissions: ["entity.note.read"], workspaceIds: ["w1"] },
+      { permissions: ["entity.quote.read"], workspaceIds: ["w2"] }
+    );
+    expect([...(discoverGrantReach(g, "w1").kinds as Set<string>)]).toEqual([
+      "note",
+    ]);
+    expect([...(discoverGrantReach(g, "w2").kinds as Set<string>)]).toEqual([
+      "quote",
+    ]);
+  });
+  it("entity.read reads every kind; facet.read the roles; relation_def.read the vocabulary", () => {
+    const r = discoverGrantReach(
+      app({
+        permissions: ["entity.read", "facet.read", "relation_def.read"],
+        workspaceIds: ["w1"],
+      }),
+      "w1"
+    );
+    expect(r.kinds).toBe("all");
+    expect(r.roles).toBe(true);
+    expect(r.relations).toBe(true);
+  });
+  it("fails closed: a project or object pin, a deny-all scope, an empty space list reach no space", () => {
+    for (const scope of [
+      { permissions: ["entity.read"], projectIds: ["p1"] },
+      { permissions: ["entity.read"], entityIds: ["e1"] },
+      { permissions: [], workspaceIds: ["w1"] },
+      { permissions: ["entity.read"], workspaceIds: [] },
+    ]) {
+      const r = discoverGrantReach(app(scope), "w1");
+      expect(r.reachesSpace, JSON.stringify(scope)).toBe(false);
+      expect(r.kinds, JSON.stringify(scope)).not.toBe("all");
+    }
+  });
+});
+
+describe("POST /frame/read: a room on channel.read (finding aaacfde6)", () => {
+  const SPACE = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+  const pinnedWith = (...permissions: string[]) =>
+    key({ permissions, workspaceIds: [SPACE] });
+  const allTen = key({
+    permissions: FRAME_READ_FULL.map((s) => `${s}.read`),
+  });
+
+  it("a key pinned to a space that holds channel.read is admitted; without it, refused", () => {
+    expect(
+      restDoorAllowed("POST", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(true);
+    expect(
+      restDoorAllowed(
+        "POST",
+        "/frame/read",
+        pinnedWith("channel.read", "proposal.read", "session.read")
+      )
+    ).toBe(true);
+    expect(
+      restDoorAllowed("POST", "/frame/read", pinnedWith("proposal.read"))
+    ).toBe(false);
+    expect(restDoorAllowed("POST", "/frame/read", DOC_ONLY)).toBe(false);
+  });
+
+  it("a key that reads all ten pod-wide, unpinned, passes as before", () => {
+    expect(restDoorAllowed("POST", "/frame/read", allTen)).toBe(true);
+    expect(frameReadsWhole(allTen)).toBe(true);
+  });
+
+  it("only a key reading all ten unbounded reads the whole floor; a pinned one does not", () => {
+    expect(frameReadsWhole(pinnedWith("channel.read"))).toBe(false);
+    // Pinned to a space, every subject: still a room caller (a pin never reads whole).
+    expect(
+      frameReadsWhole(
+        key({
+          permissions: FRAME_READ_FULL.map((s) => `${s}.read`),
+          workspaceIds: [SPACE],
+        })
+      )
+    ).toBe(false);
+    // A person's own session or an unfenced key has no fence to pass.
+    expect(frameReadsWhole(null)).toBe(true);
+    expect(frameReadsWhole(key({ permissions: ["*"] }))).toBe(true);
+  });
+
+  it("frameRoomAdmission marks only a fenced, not-whole key on POST /frame/read (the room arm); every other caller is unmarked", () => {
+    expect(
+      frameRoomAdmission("POST", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(true);
+    expect(frameRoomAdmission("POST", "/frame/read", allTen)).toBe(false);
+    expect(frameRoomAdmission("POST", "/frame/read", null)).toBe(false);
+    expect(
+      frameRoomAdmission("POST", "/frame/read", key({ permissions: ["*"] }))
+    ).toBe(false);
+    expect(
+      frameRoomAdmission("GET", "/frame/read", pinnedWith("channel.read"))
+    ).toBe(false);
+    expect(
+      frameRoomAdmission("POST", "/entities", pinnedWith("channel.read"))
+    ).toBe(false);
+  });
+
+  it("the refusal never tells a key that asked for a cell that channel.read opens it", () => {
+    const refusal = restDoorRefusal(
+      "POST",
+      "/frame/read",
+      pinnedWith("proposal.read")
+    );
+    expect(refusal.missing).toEqual(["channel.read"]);
+    expect(refusal.error).toMatch(/room/);
+    expect(refusal.error).toMatch(/cell, page or board is read as the person/);
   });
 });

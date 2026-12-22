@@ -105,10 +105,7 @@ import {
   resolvePublicFields,
 } from "./exposure-policy.js";
 import { isPublicationLive, isSiteLive } from "./publication-live.js";
-import {
-  buildPublishedSnapshot,
-  latestCheckpointId,
-} from "./publish-service.js";
+import { buildPublishedSnapshot, publishPinId } from "./publish-service.js";
 import {
   resolveSiteConfig,
   SITE_PUBLISHED_AT_SORT,
@@ -1242,7 +1239,7 @@ export async function applySitePublish(
   const skipped: SiteSkip[] = [];
   const ids: string[] = [];
   for (const m of plan.members) {
-    const pin = await latestCheckpointId(database, m.documentId);
+    const pin = await publishPinId(database, m.documentId);
     const now = new Date();
     const [live] = await database
       .select({

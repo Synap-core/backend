@@ -2474,6 +2474,8 @@ ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "input_map" jsonb;
 -- 0330: the URL patterns a READER verb declares (`urls` in the catalog; grammar
 -- in `@synap-core/types/url-read`). NULL = not a reader. A RE_APPROVAL field.
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "url_patterns" text[];
+-- 0554: the per-skill version counter (bumped by a trigger 0554 creates).
+ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "revision" integer NOT NULL DEFAULT 1;
 
 CREATE INDEX IF NOT EXISTS "skills_user_id_idx"     ON "skills" ("user_id");
 CREATE INDEX IF NOT EXISTS "skills_agent_user_id_idx" ON "skills" ("agent_user_id");
@@ -2483,6 +2485,34 @@ CREATE INDEX IF NOT EXISTS "idx_skills_approved"     ON "skills" ("approved");
 CREATE INDEX IF NOT EXISTS "idx_skills_teaches_tools" ON "skills" USING GIN ("teaches_tools");
 CREATE INDEX IF NOT EXISTS "skills_kind_idx"         ON "skills" ("kind");
 CREATE INDEX IF NOT EXISTS "skills_name_idx"         ON "skills" ("name");
+
+-- 0554: one immutable row per change of a skill's content (0554 creates the
+-- triggers that write it and keep it append-only, and backfills). Mirrors
+-- 0554_skill_versions.sql's table. Kept beside `skills`, not at the end of the
+-- file: tests apply slices of the file's tail to a database without `skills`.
+CREATE TABLE IF NOT EXISTS "skill_versions" (
+  "id"             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "skill_id"       uuid NOT NULL REFERENCES "skills"("id") ON DELETE CASCADE,
+  "revision"       integer NOT NULL CHECK ("revision" >= 1),
+  "content_hash"   text NOT NULL,
+  "name"           text NOT NULL,
+  "description"    text,
+  "body"           text,
+  "code"           text,
+  "category"       text,
+  "scope"          text,
+  "status"         text,
+  "approved"       boolean,
+  "metadata"       jsonb,
+  "author_id"      text,
+  "actor_agent_id" text,
+  "session_id"     uuid,
+  "proposal_id"    uuid,
+  "reason"         text,
+  "created_at"     timestamp with time zone NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "skill_versions_skill_revision_uq"
+  ON "skill_versions" ("skill_id", "revision");
 
 -- ─── 31. (retired) skill_triggers ────────────────────────────────────────────
 -- Skill triggers are now plain `automations` rows (unified trigger SSoT).
@@ -5588,6 +5618,7 @@ CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
   "for_cell"     text,
   "kratos_session_id"  text,
   "session_expires_at" timestamptz,
+  "channel_id"   uuid,
   "expires_at"   timestamptz NOT NULL,
   "consumed_at"  timestamptz,
   "created_at"   timestamptz NOT NULL DEFAULT now(),
@@ -5601,10 +5632,15 @@ CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
     ),
   CONSTRAINT "realtime_room_tickets_kind_check"
     CHECK (
-      ("kind" = 'room' AND "document_id" IS NOT NULL)
-      OR ("kind" = 'presence' AND "document_id" IS NULL AND "api_key_id" IS NULL
-          AND "for_cell" IS NULL AND "kratos_session_id" IS NOT NULL
-          AND "access" = 'read')
+      ("kind" = 'room' AND "document_id" IS NOT NULL AND "channel_id" IS NULL)
+      OR ("kind" = 'presence' AND "document_id" IS NULL AND "for_cell" IS NULL
+          AND "access" = 'read'
+          AND (
+            ("api_key_id" IS NULL AND "kratos_session_id" IS NOT NULL
+             AND "channel_id" IS NULL)
+            OR ("api_key_id" IS NOT NULL AND "kratos_session_id" IS NULL
+                AND "channel_id" IS NOT NULL)
+          ))
     )
 );
 CREATE INDEX IF NOT EXISTS "realtime_room_tickets_expires_idx"
@@ -6258,7 +6294,7 @@ END $$;
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
 -- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher)
 -- + 0510 (run fence: epoch, fenced at / by) + 0537 (verdict reason)
--- + 0538 (who fenced it).
+-- + 0538 (who fenced it) + 0557 (the held cannot-run reason code).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -6280,6 +6316,7 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "exit_code"          text,
   "verdict"            text,
   "verdict_reason"     text,
+  "reason_code"        text,
   "launched_by"        text,
   "run_epoch"          integer,
   "fenced_at"          timestamptz,
@@ -6297,6 +6334,8 @@ CREATE INDEX IF NOT EXISTS "idx_session_runners_client"
   ON "session_runners" ("client_key", "process_key");
 CREATE INDEX IF NOT EXISTS "idx_session_runners_process"
   ON "session_runners" ("process_key");
+CREATE INDEX IF NOT EXISTS "idx_session_runners_reason_code"
+  ON "session_runners" ("user_id") WHERE "reason_code" IS NOT NULL;
 
 -- 0352: proposal apply runs — one row per background attempt at applying a
 -- LARGE approved proposal (progress, counts, outcome). Read through its
@@ -7371,6 +7410,31 @@ CREATE TABLE IF NOT EXISTS "session_activity" (
   PRIMARY KEY ("session_id", "user_id", "workspace_key", "subject_key")
 );
 
+-- 0550: the needs-you agent clock's events terms per session (design
+-- 4bf699b6, P3), written by triggers on `events` (0550 creates the functions
+-- and the triggers, and backfills). Mirrors 0550_session_agent_clock.sql's table.
+CREATE TABLE IF NOT EXISTS "session_agent_clock" (
+  "session_id" uuid        PRIMARY KEY,
+  "write_at"   timestamptz NOT NULL,
+  "work_at"    timestamptz
+);
+
+-- NOTE: the baseline keeps the 0556 shape on purpose. 0556 runs on fresh pods
+-- after the baseline and its ON CONFLICT (subject_type, subject_id) needs that
+-- two-column key; a four-column key here (0558's) would break it. 0558 then
+-- reshapes the table.
+-- 0556: when each subject last entered its status, a pointer to its newest
+-- transition event, written by a trigger on `events` (0556 creates the
+-- functions and the triggers, and backfills). Mirrors
+-- 0556_subject_entered_status.sql's table.
+CREATE TABLE IF NOT EXISTS "subject_entered_status" (
+  "subject_type" text        NOT NULL,
+  "subject_id"   text        NOT NULL,
+  "event_id"     uuid        NOT NULL,
+  "entered_at"   timestamptz NOT NULL,
+  PRIMARY KEY ("subject_type", "subject_id")
+);
+
 -- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
 -- cannot see `workspaces.system_slug`; ordinary spaces may have several
 -- owners) refuses a second `owner` row in the `pod-admin` system space.
@@ -7490,5 +7554,25 @@ BEGIN
     ALTER TABLE "connection_sync_state"
       ADD CONSTRAINT "connection_sync_state_connection_id_secrets_id_fk"
       FOREIGN KEY ("connection_id") REFERENCES "secrets"("id") ON DELETE CASCADE;
+  END IF;
+END $$;
+
+-- 0551: the property role's semantic half — which property is a kind's
+-- amount, reference, title or identifier (the temporal roles stay in
+-- `temporal_role`, `status` is `is_lifecycle`), one per role per profile.
+-- Mirrors 0551_property_semantic_role.sql. Guarded by to_regclass: the
+-- migration tests run slices of this file on a bare database that has no
+-- `profile_properties`.
+DO $$
+BEGIN
+  IF to_regclass('profile_properties') IS NOT NULL THEN
+    ALTER TABLE "profile_properties" ADD COLUMN IF NOT EXISTS "semantic_role" text;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profile_properties_semantic_role_check') THEN
+      ALTER TABLE "profile_properties" ADD CONSTRAINT "profile_properties_semantic_role_check"
+        CHECK ("semantic_role" IS NULL OR "semantic_role" IN ('amount','reference','title','identifier'));
+    END IF;
+    CREATE UNIQUE INDEX IF NOT EXISTS "profile_properties_one_semantic_role_uniq"
+      ON "profile_properties" ("profile_id", "semantic_role")
+      WHERE "semantic_role" IS NOT NULL;
   END IF;
 END $$;

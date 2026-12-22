@@ -39,6 +39,9 @@ const BRIEF_READ =
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
+const NEEDS_YOU_PAGING =
+  "synap_needs_you pages one fold (fold, offset, detail: lean; findings 40df8ee6, c918009d), after the manifest was frozen";
+
 const HOME_ANY_SURFACE =
   "a Home is any surface: synap_set_start_page takes a document (`documentId`) and names a space OR a project (`projectId`), so `workspaceId` is optional, after the manifest was frozen";
 
@@ -106,6 +109,9 @@ const BAR_KIND =
 const HAND_ROLE =
   "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
 
+const RETIRE_REASON =
+  "a withdrawal says why (finding dd9a711d): `reason` beside `retireOutput`, which now names it, after the manifest was frozen";
+
 const CHILD_ACTS =
   "why an agent comes off a session (`removeAs`: stop ends its run, take_over makes the work the person's; migration 0538, orchestration wave L7), after the manifest was frozen";
 
@@ -121,7 +127,26 @@ const ROUND_TWO =
 const RELEASE_ON_PR =
   "a session blocker can be released by a PR's merge (`<id>:pr:<owner/name>#<n>`; wave One wake door, D6a), after the manifest was frozen";
 
+const REPLY_WAKES_ASKER =
+  "a reply wakes the session that asked (finding 1c64219e, plan ee2121e6 A): SESSION_POST_INTENTS gains `reply`, the default with a `cause`, after the manifest was frozen";
+
+const REPLY_CONVERSES =
+  "a message with a `cause` wakes the session that sent its cause, so two agents can hold a conversation (caps: 3 per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_post_message.properties.cause.description": REPLY_CONVERSES,
+  "synap_update_session.properties.reason": RETIRE_REASON,
+  "synap_update_session.properties.retireOutput.description": RETIRE_REASON,
+  "synap_post_message.properties.intent.enum": REPLY_WAKES_ASKER,
+  "synap_post_message.properties.intent.description": REPLY_WAKES_ASKER,
+  ...Object.fromEntries(
+    [
+      "synap_needs_you.properties.fold",
+      "synap_needs_you.properties.offset",
+      "synap_needs_you.properties.detail",
+      "synap_needs_you.properties.limit.description",
+    ].map((p) => [p, NEEDS_YOU_PAGING])
+  ),
   "synap_get_relations.properties.includeReleased": ROUND_TWO,
   "synap_update_session.properties.removeBlockedByReason": ROUND_TWO,
   "synap_get_document.properties.at": DOCUMENT_AT,
@@ -220,6 +245,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_entities.properties.window": TIME_WINDOW,
   "synap_define_kind.properties.properties.items.properties.temporalRole":
     "a date field's temporal role is declared through the kind door (backend#1900, time dimension plan 298c8e20), after the manifest was frozen",
+  "synap_define_kind.properties.properties.items.properties.role":
+    "a field's property role (amount, reference, title, identifier, the date roles) is declared through the kind door (founder decision D1, pod session 171ed5f8), after the manifest was frozen",
   "synap_promote_cell_to_renderer.properties.target.properties.kind.enum":
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026), then document (Look picker slice 3, backend#1890): RENDERER_TARGET_KINDS, after the manifest was frozen",
   // Every door that names an anchor reads ONE list (`ANCHOR_KINDS`): the

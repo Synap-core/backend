@@ -90,7 +90,7 @@ export function EditableIdentityMark({
             <p className="text-small text-foreground/70">{t(words.body)}</p>
             {words.door && (
               <Link
-                href="/display/renderers"
+                href="/building-blocks/renderers"
                 className="text-small font-medium text-primary hover:underline"
               >
                 {t(words.door)}

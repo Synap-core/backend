@@ -17,7 +17,10 @@ import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { resolveChannelLinkedObject } from "./linked-object.js";
 import { resolveChannelPlace } from "./place.js";
-import { assertContextChangeAllowed } from "./context-rebind.js";
+import {
+  assertContextChangeAllowed,
+  rethrowObjectRoomTaken,
+} from "./context-rebind.js";
 import { rosterReadFor } from "../../access/session-visibility.js";
 
 import { TRPCError } from "@trpc/server";
@@ -1294,7 +1297,8 @@ export const crudProcedures = {
           }),
           updatedAt: new Date(),
         })
-        .where(eq(channels.id, input.channelId));
+        .where(eq(channels.id, input.channelId))
+        .catch(rethrowObjectRoomTaken(input));
 
       // FIREWALL role via the ONE door — client-comms is immutable (the door
       // throws, the DB trigger is the floor). Written separately from the .set()

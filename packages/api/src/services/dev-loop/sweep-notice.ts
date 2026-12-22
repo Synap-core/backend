@@ -50,7 +50,9 @@ function clause(text: string): string {
 export function sweepNoticeLine(
   kind: SweepKind,
   event: PullRequestEvent,
-  outcome: MergeSweepOutcome
+  outcome: MergeSweepOutcome,
+  /** The fact came from a source with only a shared secret (`asserted`). */
+  unverified = false
 ): string | null {
   const pr = prName(event);
   const slot = outcome.slotKey ? `"${outcome.slotKey}"` : null;
@@ -67,9 +69,15 @@ export function sweepNoticeLine(
     case "claimed":
       return `${fate}: ${slot} is claimed, not verified yet (no evidence the pod accepts).`;
     case "proposed":
-      return `${fate}: recording ${slot} waits for review${
-        outcome.proposalId ? ` (proposal ${outcome.proposalId})` : ""
-      }.`;
+      // An unverified source's word is never presented as the fact: the room
+      // says who said it and that a person decides.
+      return unverified
+        ? `An unverified source says ${fate}: the pod did not act on it. Accepting it would record ${slot} (waiting for you${
+            outcome.proposalId ? `, proposal ${outcome.proposalId}` : ""
+          }).`
+        : `${fate}: recording ${slot} waits for review${
+            outcome.proposalId ? ` (proposal ${outcome.proposalId})` : ""
+          }.`;
     case "not_default_base":
       return `${fate}, not the default branch: ${slot} stays open until the PR reaches it.`;
     case "no_outcome":
@@ -101,9 +109,14 @@ export async function postSweepNotices(p: {
   event: PullRequestEvent;
   eventId: string;
   outcomes: readonly MergeSweepOutcome[];
+  /** The fact is unverified: `proposed` says who said it. */
+  unverified?: boolean;
 }): Promise<void> {
   const lines = p.outcomes
-    .map((o) => ({ o, line: sweepNoticeLine(p.kind, p.event, o) }))
+    .map((o) => ({
+      o,
+      line: sweepNoticeLine(p.kind, p.event, o, p.unverified === true),
+    }))
     .filter((x): x is { o: MergeSweepOutcome; line: string } => !!x.line);
   if (lines.length === 0) return;
   try {

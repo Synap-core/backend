@@ -1,6 +1,6 @@
 /**
  * Which sidebar the console draws, and where a scope's rows lead (plan
- * c3968cb8 S2; decision 573c6a88: Display, Data and Engine inside the
+ * c3968cb8 S2; decision 573c6a88: Views, Building blocks, Data and Engine inside the
  * scope). The cases that matter: a space's and a project's own pages turn
  * the sidebar; a section row keeps it and filters the page to the scope; a
  * `?space=` FILTER alone never turns it; one row marks where you are.
@@ -10,6 +10,7 @@ import { SPACE_NAV_SECTIONS, spaceNav } from "@synap-core/types/space-nav";
 import { navSection, sectionFor } from "../../../../lib/console-nav";
 import {
   activeRowKey,
+  navRows,
   scopeBesideObject,
   scopeGoalsHref,
   scopeHref,
@@ -68,7 +69,7 @@ describe("scopeHref", () => {
 
   it("opens Data and Engine with the scope, and the href reads back as the same scope", () => {
     for (const scope of [ws, pr]) {
-      for (const section of ["display", "data", "engine"] as const) {
+      for (const section of SPACE_NAV_SECTIONS) {
         const href = scopeHref(scope, { kind: "section", section });
         const [path, query] = href.split("?");
         expect(scopeOf(path, q(query ?? "")), href).toEqual(scope);
@@ -82,19 +83,48 @@ describe("scopeHref", () => {
     );
   });
 
-  it("opens Display filtered to a space (its first section, never the redirect that drops the query)", () => {
+  it("opens Display on its first page, Views, filtered to a space", () => {
     const href = scopeHref(ws, { kind: "section", section: "display" });
-    expect(href).toMatch(/^\/display\/[a-z]/);
+    expect(href.split("?")[0]).toBe("/views");
     expect(q(href.split("?")[1]).get("space")).toBe(WS);
-    // A project: Display has no project filter yet: unfiltered, sidebar kept.
-    const projectHref = scopeHref(pr, { kind: "section", section: "display" });
-    expect(q(projectHref.split("?")[1]).get("space")).toBeNull();
+    expect(q(href.split("?")[1]).get("scope")).toBe(`workspace:${WS}`);
   });
 
-  it("opens goals and chats at their /open pages, and a project's space as that space", () => {
-    expect(scopeHref(ws, { kind: "goal", id: "g1" })).toBe("/open/track/g1");
+  it("opens each of its pages with the scope: Building blocks on its first part (never the redirect that drops the query), every one filtered to a space", () => {
+    const view = scopedSectionView(
+      ws,
+      sectionFor(navSection("display"), "admin")!
+    );
+    const by = Object.fromEntries(view.pages.map((p) => [p.id, p.href]));
+    expect(by.views.split("?")[0]).toBe("/views");
+    expect(by.pages.split("?")[0]).toBe("/pages");
+    expect(by.buildingBlocks.split("?")[0]).toBe("/building-blocks/cells");
+    for (const href of Object.values(by)) {
+      expect(q(href.split("?")[1]).get("space"), href).toBe(WS);
+    }
+    // A project: no space chip set, the scope rides along, sidebar kept.
+    const projectView = scopedSectionView(
+      pr,
+      sectionFor(navSection("display"), "admin")!
+    );
+    for (const p of projectView.pages) {
+      expect(q(p.href.split("?")[1]).get("space"), p.id).toBeNull();
+      expect(q(p.href.split("?")[1]).get("scope"), p.id).toBe(`project:${PR}`);
+    }
+  });
+
+  it("opens chats at their /open pages, a project's goal and space inside the project", () => {
     expect(scopeHref(ws, { kind: "chat", id: "c1" })).toBe("/open/channel/c1");
-    expect(scopeHref(pr, { kind: "space", id: WS })).toBe(`/workspaces/${WS}`);
+    // Inside a project, a space and a goal keep the project (21 Dec 2026).
+    expect(scopeHref(pr, { kind: "space", id: WS })).toBe(
+      `/projects/${PR}/spaces/${WS}`
+    );
+    expect(scopeHref(pr, { kind: "goal", id: "g1" })).toBe(
+      `/projects/${PR}/goals/g1`
+    );
+    // Outside one they are as they were: the whole space, the outside page.
+    expect(scopeHref(ws, { kind: "goal", id: "g1" })).toBe("/open/track/g1");
+    expect(scopeHref(ws, { kind: "space", id: WS })).toBe(`/workspaces/${WS}`);
   });
 
   it("puts a space's settings on its page's settings tab", () => {
@@ -102,6 +132,41 @@ describe("scopeHref", () => {
     expect(scopeHref(ws, { kind: "settings" })).toBe(
       `/workspaces/${WS}?tab=overview`
     );
+  });
+});
+
+describe("activeRowKey inside a project", () => {
+  const nav = spaceNav({
+    scope: { kind: "project", id: PR },
+    goals: [{ id: "g1", name: "First three clients" }],
+    spaces: [
+      { id: WS, name: "Sales" },
+      { id: "9f93c23b-4774-48ec-83b0-aaa570f5441d", name: "Content" },
+    ],
+  });
+  const rowOf = (target: Parameters<typeof scopeHref>[1]) =>
+    navRows(nav).find(
+      (r) => JSON.stringify(r.target) === JSON.stringify(target)
+    )?.key ?? null;
+
+  it("keeps the project's sidebar on a space seen through it, with that space row marked", () => {
+    const path = `/projects/${PR}/spaces/${WS}`;
+    expect(scopeOf(path, q(""))).toEqual({ kind: "project", id: PR });
+    const key = rowOf({ kind: "space", id: WS });
+    expect(key).not.toBeNull();
+    expect(activeRowKey(nav, path, q(""))).toBe(key);
+    // The other space is not marked.
+    expect(activeRowKey(nav, path, q(""))).not.toBe(
+      rowOf({ kind: "space", id: "9f93c23b-4774-48ec-83b0-aaa570f5441d" })
+    );
+  });
+
+  it("keeps the project's sidebar on a goal inside it, with that goal row marked", () => {
+    const path = `/projects/${PR}/goals/g1`;
+    expect(scopeOf(path, q(""))).toEqual({ kind: "project", id: PR });
+    const key = rowOf({ kind: "goal", id: "g1" });
+    expect(key).not.toBeNull();
+    expect(activeRowKey(nav, path, q(""))).toBe(key);
   });
 });
 
@@ -129,7 +194,9 @@ describe("activeRowKey", () => {
     expect(activeRowKey(nav, "/entities", scoped)).toBe("section:data");
     expect(activeRowKey(nav, "/engine", scoped)).toBe("section:engine");
     expect(activeRowKey(nav, "/processes/p1", scoped)).toBe("section:engine");
-    expect(activeRowKey(nav, "/display/kinds", scoped)).toBe("section:display");
+    for (const path of ["/building-blocks/in-use", "/views", "/pages"]) {
+      expect(activeRowKey(nav, path, scoped), path).toBe("section:display");
+    }
     expect(sectionOfPath("/database")).toBeNull();
   });
 });
@@ -150,8 +217,8 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
       expect(view.pages.length, id).toBeGreaterThan(0);
     }
     // What the founder named: Data › Kinds, Entities, Documents (17 Dec
-    // 2026, plan v4); Engine › Processes, Automations (Tools is a row of
-    // its own since 10–11 Dec 2026).
+    // 2026, plan v4); Engine › Processes,
+    // Automations (Tools is a row of its own since 10–11 Dec 2026).
     expect(pod("data").pages.map((p) => p.id)).toEqual([
       "kinds",
       "entities",
@@ -181,10 +248,7 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
   });
 
   it("filters to a space the pages whose list reads ?space=, and only those", () => {
-    const space = (
-      scope: typeof ws | typeof pr,
-      id: "data" | "engine" | "display"
-    ) =>
+    const space = (scope: typeof ws | typeof pr, id: "data" | "engine") =>
       Object.fromEntries(
         scopedSectionView(scope, pod(id)).pages.map((p) => [
           p.id,
@@ -200,27 +264,10 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
       processes: WS,
       automations: null,
     });
-    // Views and boards keeps its own Space chip, never read from the
-    // address: it opens whole; Pages, Looks and Building blocks filter.
-    expect(space(ws, "display")).toEqual({
-      displayViews: null,
-      displayPages: WS,
-      displayLooks: WS,
-      displayBlocks: WS,
-    });
     // A project: no list filters by project yet, every page opens whole.
-    for (const id of ["data", "engine", "display"] as const) {
+    for (const id of ["data", "engine"] as const) {
       expect(Object.values(space(pr, id)).every((v) => v === null)).toBe(true);
     }
-  });
-
-  it("links a Display tab with parts to its first part (its bare address redirects and drops the query)", () => {
-    const hrefs = scopedSectionView(ws, pod("display")).pages.map(
-      (p) => p.href.split("?")[0]
-    );
-    expect(hrefs).not.toContain("/display/looks");
-    expect(hrefs).not.toContain("/display/blocks");
-    expect(hrefs[0]).toBe("/display/views");
   });
 });
 

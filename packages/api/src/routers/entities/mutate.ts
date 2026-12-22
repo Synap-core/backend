@@ -27,7 +27,10 @@ import {
   ProfileResolutionService,
   assertNoUnfiledAskDefinition,
   getActingAgentUserId,
+  entityFactWorkspaceId,
+  retireProposalsSatisfiedBy,
 } from "@synap/database";
+import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
 import {
   moveStatus,
@@ -778,8 +781,23 @@ export const mutateProcs = {
       // agent key's update counts toward the daily write ceiling.
       const actingAgentUserId =
         input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
+      // The space the fact names (THE rule, `entityFactWorkspaceId`, as its
+      // create's), from the row as this write leaves it: a row in a space
+      // keeps naming it (`global` moves it out, homed in that same space); a
+      // pod-wide row names its home, the one this write sets if it sets one.
+      // Never the caller's lens: a homed record updated from another lens
+      // (or none) named that lens, so its space's timeline missed it, and an
+      // owner-only record's facts showed to the lens's members. Its trigger
+      // hop still routes on the lens (`routeWorkspaceId` below).
+      const factWorkspaceId = entityFactWorkspaceId({
+        workspaceId: existing.workspaceId,
+        homeWorkspaceId:
+          input.homeWorkspaceId !== undefined
+            ? input.homeWorkspaceId
+            : existing.homeWorkspaceId,
+      });
       const fact = entityFactReceipt({
-        workspaceId: governanceWorkspaceId,
+        workspaceId: factWorkspaceId,
         sessionId: ctx.sessionId ?? null,
         agentUserId: actingAgentUserId,
         proposalId: factProposalId,
@@ -878,7 +896,8 @@ export const mutateProcs = {
           action: "update",
           subjectId: input.id,
           userId: ctx.userId,
-          workspaceId: governanceWorkspaceId ?? null,
+          workspaceId: factWorkspaceId,
+          routeWorkspaceId: factWorkspaceId ?? governanceWorkspaceId,
           ...(factOrigin ? { origin: factOrigin } : {}),
           data: {
             profileSlug: input.profileSlug ?? oldEntity?.type ?? undefined,
@@ -911,6 +930,35 @@ export const mutateProcs = {
             "[entities.update] undo record NOT stamped on the auto-approve receipt — this write cannot be undone"
           );
         }
+      }
+
+      // The entity changed, by whichever writer reached this door: an agent's
+      // pending update of fields it now already holds would change nothing when
+      // approved. Retired by the ONE retire rule (fact `entity_updated`), never
+      // the proposal whose approval made this very write. Best-effort: the
+      // write is committed.
+      // Only a write of title / properties / deleteProperties can satisfy one.
+      try {
+        const touched =
+          input.title !== undefined ||
+          input.properties !== undefined ||
+          (input.deleteProperties?.length ?? 0) > 0;
+        const expired = touched
+          ? await retireProposalsSatisfiedBy(
+              {
+                kind: "entity_updated",
+                entityId: input.id,
+                landedByProposalId: factProposalId ?? null,
+              },
+              database
+            )
+          : [];
+        if (expired.length) markProposalNotificationsActioned(expired);
+      } catch (err) {
+        logger.warn(
+          { err, entityId: input.id },
+          "[entities.update] pending updates the entity now satisfies were not retired"
+        );
       }
 
       // 3c. Auto-sync entity_id properties → relations (non-blocking)
@@ -1091,7 +1139,12 @@ export const mutateProcs = {
           isNull(entities.deletedAt),
           entityWriteVisibleWhere(ctx.userId)
         ),
-        columns: { id: true, workspaceId: true, correlationId: true },
+        columns: {
+          id: true,
+          workspaceId: true,
+          homeWorkspaceId: true,
+          correlationId: true,
+        },
       });
       if (!existing) {
         throw new TRPCError({
@@ -1100,6 +1153,10 @@ export const mutateProcs = {
         });
       }
       const governanceWorkspaceId = existing.workspaceId ?? null;
+      // The space the fact names: THE rule (`entityFactWorkspaceId`), as its
+      // create and updates, so a homed record's delete reads in its home and
+      // an owner-only record's stays its owner's.
+      const factWorkspaceId = entityFactWorkspaceId(existing);
 
       // Resolve framed-view trust SERVER-SIDE (never from the request body).
       const issuer = input.viewContext
@@ -1202,7 +1259,7 @@ export const mutateProcs = {
           action: "delete",
           subjectId: input.id,
           userId: ctx.userId,
-          workspaceId: governanceWorkspaceId ?? null,
+          workspaceId: factWorkspaceId,
           agentUserId: deleteAgentUserId ?? null,
           sessionId: ctx.sessionId ?? null,
           ...(deleteOrigin ? { origin: deleteOrigin } : {}),
@@ -1221,7 +1278,7 @@ export const mutateProcs = {
         subjectId: input.id,
         userId: ctx.userId,
         agentUserId: deleteAgentUserId ?? undefined,
-        workspaceId: governanceWorkspaceId,
+        workspaceId: factWorkspaceId,
         correlationId,
         sessionId: ctx.sessionId ?? null,
         proposalId: ctx.governanceProposalId,
@@ -1301,7 +1358,13 @@ export const mutateProcs = {
           eq(entities.id, input.id),
           entityWriteVisibleWhere(ctx.userId)
         ),
-        columns: { id: true, workspaceId: true, deletedAt: true, type: true },
+        columns: {
+          id: true,
+          workspaceId: true,
+          homeWorkspaceId: true,
+          deletedAt: true,
+          type: true,
+        },
       });
       if (!existing) {
         throw new TRPCError({
@@ -1318,6 +1381,8 @@ export const mutateProcs = {
         });
       }
       const governanceWorkspaceId = existing.workspaceId ?? null;
+      // The space the fact names: THE rule, as `delete` (above).
+      const factWorkspaceId = entityFactWorkspaceId(existing);
 
       const issuer = input.viewContext
         ? await resolveViewTrust(
@@ -1399,7 +1464,7 @@ export const mutateProcs = {
             action: "restore",
             subjectId: input.id,
             userId: ctx.userId,
-            workspaceId: governanceWorkspaceId ?? null,
+            workspaceId: factWorkspaceId,
             agentUserId: restoreAgentUserId ?? null,
             sessionId: ctx.sessionId ?? null,
             ...(restoreOrigin ? { origin: restoreOrigin } : {}),
@@ -1426,7 +1491,7 @@ export const mutateProcs = {
         subjectId: input.id,
         userId: ctx.userId,
         agentUserId: restoreAgentUserId ?? undefined,
-        workspaceId: governanceWorkspaceId,
+        workspaceId: factWorkspaceId,
         correlationId,
         sessionId: ctx.sessionId ?? null,
         proposalId: ctx.governanceProposalId,

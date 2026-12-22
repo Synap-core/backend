@@ -31,10 +31,16 @@ describe("collectionsBehind", () => {
   it("agents are versioned: a pod whose reindex refused every agent reindexes them (finding 2d40acc3)", () => {
     expect(SEARCH_INDEX_VERSIONS.agents).toBeGreaterThanOrEqual(1);
     expect(SEARCH_INDEX_VERSIONS.entities).toBeGreaterThanOrEqual(3);
-    expect(collectionsBehind({ entities: 2, documents: 1 }).sort()).toEqual([
-      "agents",
-      "entities",
-    ]);
+    expect(
+      collectionsBehind({ entities: 2, documents: 1, messages: 1 }).sort()
+    ).toEqual(["agents", "entities"]);
+  });
+
+  it("messages are versioned: a pod whose room messages were never indexed reindexes them (finding ff0173a7)", () => {
+    expect(SEARCH_INDEX_VERSIONS.messages).toBeGreaterThanOrEqual(1);
+    expect(
+      collectionsBehind({ ...SEARCH_INDEX_VERSIONS, messages: 0 })
+    ).toEqual(["messages"]);
   });
 
   it("a pod stamped at the current versions has nothing to reindex", () => {

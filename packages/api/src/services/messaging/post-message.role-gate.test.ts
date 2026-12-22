@@ -106,6 +106,7 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
 vi.mock("../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async (args: Record<string, unknown>) => {
     h.autoRespondCalls.push(args);
+    return true;
   },
 }));
 
@@ -122,8 +123,8 @@ describe("postChannelMessage — triggerAI role gate", () => {
     h.chatEvents.length = 0;
   });
 
-  it("triggers an agent turn for a user message", async () => {
-    await postChannelMessage({
+  it("triggers an agent turn for a user message, and says so", async () => {
+    const posted = await postChannelMessage({
       channelId: CHAN,
       content: "hello",
       role: "user",
@@ -138,10 +139,11 @@ describe("postChannelMessage — triggerAI role gate", () => {
       content: "hello",
       sourceUserId: "user-1",
     });
+    expect(posted.aiTurn).toEqual({ status: "started" });
   });
 
-  it("does NOT trigger a turn for an assistant message, even with triggerAI", async () => {
-    await postChannelMessage({
+  it("does NOT trigger a turn for an assistant message, even with triggerAI, and says why", async () => {
+    const posted = await postChannelMessage({
       channelId: CHAN,
       content: "agent output",
       role: "assistant",
@@ -154,6 +156,10 @@ describe("postChannelMessage — triggerAI role gate", () => {
     expect(h.inserted).toHaveLength(1);
     expect(h.chatEvents).toHaveLength(1);
     expect(h.autoRespondCalls).toHaveLength(0);
+    expect(posted.aiTurn).toEqual({
+      status: "skipped",
+      reason: "not_a_user_message",
+    });
   });
 
   it("does NOT trigger a turn for a system message, or when role is omitted (defaults to assistant)", async () => {
@@ -174,8 +180,8 @@ describe("postChannelMessage — triggerAI role gate", () => {
     expect(h.autoRespondCalls).toHaveLength(0);
   });
 
-  it("never triggers a turn when triggerAI is absent", async () => {
-    await postChannelMessage({
+  it("never triggers a turn when triggerAI is absent, and reports no turn", async () => {
+    const posted = await postChannelMessage({
       channelId: CHAN,
       content: "hello",
       role: "user",
@@ -184,5 +190,6 @@ describe("postChannelMessage — triggerAI role gate", () => {
 
     expect(h.inserted).toHaveLength(1);
     expect(h.autoRespondCalls).toHaveLength(0);
+    expect(posted.aiTurn).toBeUndefined();
   });
 });

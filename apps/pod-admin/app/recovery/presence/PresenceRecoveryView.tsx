@@ -26,12 +26,13 @@ import {
   needsFreshSignIn,
   presenceRecoveryView,
 } from "./presence-recovery-model";
+import { signInHref } from "../../../lib/sign-in-href";
 
 const CATALOGS = { en, fr };
 
 const HERE = "/recovery/presence";
-const SIGN_IN_HREF = `/login?return=${encodeURIComponent(HERE)}`;
-const SIGN_IN_AGAIN_HREF = `/login?refresh=1&return=${encodeURIComponent(HERE)}`;
+const SIGN_IN_HREF = signInHref(HERE);
+const SIGN_IN_AGAIN_HREF = signInHref(HERE, { refresh: true });
 
 export function PresenceRecoveryView() {
   const t = useT(CATALOGS);

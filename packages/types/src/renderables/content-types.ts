@@ -3,7 +3,7 @@
  * of its `defaults` (decision d69849d3, plan a12d63d3 §3). One list, read by
  * every place that asks "which pack draws this?": the pod's per-type pack
  * choices (`renderers.setChoices`, lane packs-backend), the one resolution's
- * fallback (pack for the type, then the default pack), Display › Renderers'
+ * fallback (pack for the type, then the default pack), Building blocks › Renderers'
  * "Who draws what", and the local pack's per-type use in a browser
  * (`local-pack.ts`).
  *

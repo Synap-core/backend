@@ -2034,6 +2034,7 @@ export async function materializeCompositeGraph(
             description: op.description,
             properties: op.properties,
             content: op.content, // long-form body → linked document
+            ...(op.bodyAsDocument ? { bodyAsDocument: true } : {}),
             ...(opProjectId ? { projectId: opProjectId } : {}),
             ...(opTargetWorkspaceId
               ? { targetWorkspaceId: opTargetWorkspaceId }

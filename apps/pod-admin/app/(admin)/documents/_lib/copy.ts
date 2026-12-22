@@ -41,6 +41,23 @@ export const en = {
   "col.space": "Space",
   "col.type": "Type",
   "col.changed": "Changed",
+  // Pages: the same list with the html preset (its own words, never the
+  // Documents ones with a find-and-replace).
+  "pages.title": "Pages",
+  "pages.type": "Page",
+  "pages.description":
+    "HTML pages you can open: slides, reports, any web page your AI built.",
+  "pages.search.label": "Search page titles",
+  "pages.list.failed": "Couldn’t read your pages. Nothing was changed.",
+  "pages.list.failedWhy":
+    "Couldn’t read your pages ({why}). Nothing was changed.",
+  "pages.list.partial":
+    "Couldn’t refresh the list: these are the pages read last time.",
+  "pages.list.moreFailed": "Couldn’t read more pages.",
+  "pages.list.noMatch": "No pages match these filters.",
+  "pages.list.empty":
+    "No pages yet. A page is a slide deck, a report or any web page. Ask your AI to build one.",
+  "pages.row.untitled": "Untitled page",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -74,6 +91,21 @@ export const fr: Catalog<typeof en> = {
   "col.space": "Espace",
   "col.type": "Type",
   "col.changed": "Modifié",
+  "pages.title": "Pages",
+  "pages.type": "Page",
+  "pages.description":
+    "Les pages HTML que vous pouvez ouvrir : présentations, rapports, toute page web construite par votre IA.",
+  "pages.search.label": "Rechercher dans les titres des pages",
+  "pages.list.failed": "Impossible de lire vos pages. Rien n’a été modifié.",
+  "pages.list.failedWhy":
+    "Impossible de lire vos pages ({why}). Rien n’a été modifié.",
+  "pages.list.partial":
+    "Impossible d’actualiser la liste : voici les pages lues la dernière fois.",
+  "pages.list.moreFailed": "Impossible de lire plus de pages.",
+  "pages.list.noMatch": "Aucune page ne correspond à ces filtres.",
+  "pages.list.empty":
+    "Aucune page pour l’instant. Une page est une présentation, un rapport ou toute page web. Demandez à votre IA d’en construire une.",
+  "pages.row.untitled": "Page sans titre",
 };
 
 export const CATALOGS = { en, fr };

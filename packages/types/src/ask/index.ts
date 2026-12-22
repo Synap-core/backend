@@ -1858,6 +1858,7 @@ export {
   describeAskClosed,
   askClosedLine,
   askClosedRoomLine,
+  requestEndsLine,
   askLapsedRoomLine,
   askNotAskedAgainRoomLine,
   askNotAskedOnFileRoomLine,

@@ -7,7 +7,7 @@
  * OUTSIDE a transaction (`WaitEffectOutside`): the door posts a note and may
  * call out (a dispatch agent's binding). The evaluator claims the Wait first,
  * so two runners never both run it, and a runner that dies leaves the Wait
- * waiting: the minute tick sends it again once the claim runs out. Never
+ * waiting: the sweeper's tick sends it again once the claim runs out. Never
  * `afterCommit`, which is at most once (a crash lost the wake).
  *
  * AT MOST ONCE per Wait: the door posts its note under `idempotencyKey`

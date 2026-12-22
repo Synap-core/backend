@@ -41,6 +41,7 @@ import {
   type SyncChannelMessage,
   type SyncChannelRecord,
   type SyncGraph,
+  type SyncGraphEntity,
 } from "./sync-graph.js";
 import { SKIP_REASONS } from "./sync-skips.js";
 
@@ -418,12 +419,15 @@ export function writeThreadShape(
   const thread = readThreadPeople(messages, m);
   const recordMessages: SyncChannelMessage[] = [];
   const messageIds: (string | null)[] = [];
+  const subjects = new Map<string, string>();
   let title: string | undefined;
   for (const msg of messages) {
     const id = readText(msg, m.id) ?? null;
     messageIds.push(id);
-    title ??= readText(msg, m.subject);
+    const subject = readText(msg, m.subject);
+    title ??= subject;
     if (!id) continue;
+    if (subject) subjects.set(id, subject);
     const ms = m.time ? messageTimeMs(readPath(msg, m.time)) : null;
     const sender = parseAddressList(readRawString(msg, m.from))[0] ?? null;
     recordMessages.push({
@@ -459,6 +463,16 @@ export function writeThreadShape(
 
   const graph = emptySyncGraph();
   graph.records = [record];
+  // Each message whose body was read is ALSO a record of its own (L2, design
+  // ef365da9 D3), extracted from the message it is: it joins that message's
+  // chain. A message with no body read lands no channel row yet, so no mail.
+  for (const msg of recordMessages) {
+    if (msg.text !== null) {
+      graph.entities.push(
+        mailEntity(record, msg, subjects.get(msg.externalId))
+      );
+    }
+  }
   if (thread.ownerWrote) {
     for (const { participant, lastIndex } of thread.people.values()) {
       // The last message it appears in that has an id (an id-less message is
@@ -476,6 +490,34 @@ export function writeThreadShape(
     }
   }
   return { externalId, record, graph, lastMessageMs: thread.lastMessageMs };
+}
+
+/** One message as its mail record (the kind `mail`, keyed by the provider's message id). */
+function mailEntity(
+  record: SyncChannelRecord,
+  msg: SyncChannelMessage,
+  subject: string | undefined
+): SyncGraphEntity {
+  const properties: Record<string, unknown> = {
+    body: msg.text,
+    provider: record.source,
+    externalId: msg.externalId,
+    threadId: record.externalId,
+    direction: msg.direction,
+  };
+  if (msg.sender) {
+    properties.from = msg.sender.email;
+    if (msg.sender.name) properties.fromName = msg.sender.name;
+  }
+  if (msg.sentAt) properties.sentAt = msg.sentAt;
+  return {
+    ref: `mail:${msg.externalId}`,
+    profileSlug: "mail",
+    title: subject || "(no subject)",
+    properties,
+    identity: { source: record.source, externalId: msg.externalId, url: null },
+    extractedFrom: channelMessageKey(record, msg.externalId),
+  };
 }
 
 function dedupeByEmail(list: Participant[]): Participant[] {
@@ -524,8 +566,12 @@ export function shapeProfiles(mapping: SyncKindMapping): {
         openableProfileSlugs: mapping.record.url ? ["person"] : [],
       };
     case "correspondents":
-    case "thread":
       return { profileSlugs: ["person", "company"], openableProfileSlugs: [] };
+    case "thread":
+      return {
+        profileSlugs: ["mail", "person", "company"],
+        openableProfileSlugs: [],
+      };
   }
 }
 

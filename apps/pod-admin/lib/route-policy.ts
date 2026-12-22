@@ -69,6 +69,14 @@ export function isSelfService(path: string): boolean {
     // reach — it only stops `pod_admin` being required to manage secrets that
     // are already yours.
     path === "/my-vault" ||
+    // Your OWN accounts and secrets (`/accounts`) and the landing every
+    // "connect your <service>" ends on (`/accounts/connect`). `connectors.*`
+    // run as the signed-in person (their own connections), `secretsVault.*`
+    // are scoped to `ctx.userId`, and `proposals.get`/`.approve` re-check the
+    // reviewer, so this grants no reach — it only stops a member being 403'd
+    // on connecting their own Gmail from Synap AI's ask.
+    path === "/accounts" ||
+    path === "/accounts/connect" ||
     // The page of ONE of your secrets: `secretsVault.getDetailBundle`,
     // `revokeGrant` and `markCompromised` all filter on `ctx.userId` (a
     // secret that is not yours is NOT_FOUND), so the sub-path grants no reach.
@@ -224,6 +232,20 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // which re-checks the write on the resolved space (`assertWorkspaceWrite`).
   // A row opens `/open/document/<id>`, which re-checks. No reach.
   "/documents",
+  // Pages: the HTML documents of the same list, the same door
+  // (`documents.list` with `type: "html"`, the caller's floor); a row opens
+  // `/open/document/<id>`, which re-checks. No reach.
+  "/pages",
+  // Sources: the caller's OWN list. `connectors.sources` with `whose: "mine"`
+  // is floored on the caller (`everyone` is refused to a non-admin inside the
+  // service), the same floor `connectors.syncStatus` has. No reach.
+  "/sources",
+  // Add a source: a member is offered only their OWN service connection
+  // (`connectors.providers`, the connect widget their own accounts page
+  // uses). The webhook path calls `integrations.adminCreateInboundSource`
+  // (`podAdminProcedure`): its row and its step are absent for a member
+  // (`showWebhookRow`, `readFlow`), and the procedure refuses one anyway.
+  "/sources/add",
 ]);
 
 /**
@@ -236,7 +258,12 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
 const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
   parent: string;
   except: readonly string[];
-}> = [{ parent: "/marketplace", except: ["updates"] }];
+}> = [
+  { parent: "/marketplace", except: ["updates"] },
+  // The page of ONE source (`/sources/<id>`): its reads re-check the owner.
+  // The add flow (`/sources/add`) is a sibling page, listed above.
+  { parent: "/sources", except: ["add"] },
+];
 
 export function isMemberConsolePath(path: string): boolean {
   if (MEMBER_CONSOLE_PATHS.has(path)) return true;

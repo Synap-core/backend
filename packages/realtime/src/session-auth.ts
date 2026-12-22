@@ -28,6 +28,9 @@
  * on `/presence` the handshake knows the one room it opens (its person's own
  * `user:<id>`; `presence-auth.ts` refuses every other room for it). The
  * identity carries the Kratos session it is bound to, for the ticket sweep.
+ * A pod APP's presence ticket (0552, `POST /api/hub/realtime/presence-ticket`)
+ * is claimed the same way; its identity carries the connection key and the
+ * ONE channel it opens (`appPresenceTicket`), never a session.
  * Everywhere else (`/yjs`, the presence sweep) it is refused and never sent
  * to Kratos.
  */
@@ -40,6 +43,7 @@ import {
 import {
   claimPresenceTicket,
   isPresenceTicket,
+  type ClaimedAppPresenceTicket,
   isRoomTicket,
   peekRoomTicket,
   type SessionTicketHolder,
@@ -61,6 +65,12 @@ export type HandshakeIdentity =
        * claimed: the Kratos session its socket is bound to.
        */
       presenceTicket?: SessionTicketHolder;
+      /**
+       * Set when the token was a pod APP's presence ticket (0552, `/presence`
+       * only), already claimed: its connection key and the one channel it
+       * opens.
+       */
+      appPresenceTicket?: Omit<ClaimedAppPresenceTicket, "userId">;
     }
   | {
       ok: false;
@@ -102,16 +112,27 @@ export async function verifyHandshakeUser(
       claimed ? { identity: { id: claimed.userId }, active: true } : null,
       userId
     );
-    return identity.ok && claimed
-      ? {
-          ...identity,
-          presenceTicket: {
-            sessionId: claimed.kratosSessionId,
-            userId: claimed.userId,
-            expiresAt: claimed.sessionExpiresAt,
-          },
-        }
-      : identity;
+    if (!identity.ok || !claimed) return identity;
+    // A pod app's ticket (0552) answers its key and channel, never a session.
+    if ("apiKeyId" in claimed) {
+      return {
+        ...identity,
+        appPresenceTicket: {
+          apiKeyId: claimed.apiKeyId,
+          channelId: claimed.channelId,
+          keyUserId: claimed.keyUserId,
+          keyWorkspaceId: claimed.keyWorkspaceId,
+        },
+      };
+    }
+    return {
+      ...identity,
+      presenceTicket: {
+        sessionId: claimed.kratosSessionId,
+        userId: claimed.userId,
+        expiresAt: claimed.sessionExpiresAt,
+      },
+    };
   }
 
   if (isRoomTicket(token)) {

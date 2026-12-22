@@ -83,6 +83,7 @@ import {
   useHunkDecisions,
   type DocumentHunkReview,
 } from "./DocumentUpdateChanges";
+import { keptOfHunks } from "./document-hunks-model";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
 import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
@@ -175,6 +176,10 @@ import {
 import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import { dutyRequestRecord } from "./duty-request-model";
 import {
+  ReleaseAsk,
+  useReleaseAskVerbs,
+} from "../../_lib/object/time/release-ask";
+import {
   MOVE_SAYS_REASON,
   SESSION_UPDATE_KEYS,
   proposalProfileSlug,
@@ -205,6 +210,11 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
+import { requestEndsLine } from "@synap-core/types/ask";
+import {
+  fateEndsAt,
+  type ProposalFate,
+} from "@synap-core/types/proposals/fate";
 import { SessionUpdateView } from "./SessionUpdateView";
 import { ProposedSession } from "./ProposedSession";
 import { ProposedStages } from "./ProposedStages";
@@ -758,11 +768,6 @@ export function ProposalReviewBody({
   sourceExits: ProposalSourceExit[];
   /** Kept for the hosts' call; the head names no space (founder, 17 Nov 2026). */
   workspaceName: string | null;
-  /**
-   * Kept for the hosts' call: who the reader is is read by user id
-   * (`useViewerId`), never this email.
-   */
-  identity?: string;
   onDecided: () => void;
   barClassName?: string;
   /**
@@ -779,6 +784,11 @@ export function ProposalReviewBody({
      title, and its body when the pod projected what it reads. */
   const reading = readProposal(p);
   const { appConnect, heading } = reading.heading;
+  /* An agent's ask to release a document version: one line, "Release this
+     version?", and the bar's verbs named for it ("Release" / "Not now"). */
+  const releaseAsk =
+    reading.body.kind === "release" ? reading.body.release : null;
+  const releaseVerbs = useReleaseAskVerbs();
   /* Writes kept for later (a held-writes pack, a join's deferred writes): one
      row per write, never the payload drawn as a record ("Untitled", its day,
      its outcome ids). They sit at the top of the row's own `data`. */
@@ -924,7 +934,13 @@ export function ProposalReviewBody({
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   const drafted: ProposedRecord[] =
-    appConnect || docChanges || itemList || toolRun || move || outbound
+    appConnect ||
+    docChanges ||
+    itemList ||
+    toolRun ||
+    move ||
+    outbound ||
+    releaseAsk
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1082,7 +1098,7 @@ export function ProposalReviewBody({
   // pod's stamp. Sent back to the AI, or the person's one action: either way
   // the failed card holds the verbs, not the bar.
   const failureHandling = failureHandlingView(
-    { status, data: p.data },
+    { status, data: p.data, sessionStatus: p.sessionStatus ?? null },
     { agentName, locale }
   );
   const verbsInFailedCard = failureOwnsVerbs(failureHandling);
@@ -1245,12 +1261,13 @@ export function ProposalReviewBody({
           viewerCanReview: (p as { viewerCanReview?: boolean | null })
             .viewerCanReview,
           rule: decidingRule(p.governanceRule, locale),
-          kept: keptOfItems({
-            proposalType: p.proposalType ? String(p.proposalType) : null,
-            targetType: p.targetType ? String(p.targetType) : null,
-            data: p.data,
-            request: { data: p.request.data },
-          }),
+          kept:
+            keptOfItems({
+              proposalType: p.proposalType ? String(p.proposalType) : null,
+              targetType: p.targetType ? String(p.targetType) : null,
+              data: p.data,
+              request: { data: p.request.data },
+            }) ?? keptOfHunks(p.data),
         })
       : null;
   const decidedAt =
@@ -1476,9 +1493,11 @@ export function ProposalReviewBody({
     !!move ||
     !!toolRun ||
     !!outbound ||
+    !!releaseAsk ||
     records.length > 0;
   const changeView = (
     <>
+      {releaseAsk && <ReleaseAsk release={releaseAsk} />}
       {sessionUpdate &&
         (sessionLayerId ? (
           <ProposedSession
@@ -1743,8 +1762,15 @@ export function ProposalReviewBody({
     />
   );
 
+  /* Never the verbs over a change nothing draws (review 0d30741a must-fix
+     1, 8a3cf0d7 must-fix 1): on EVERY layout, a waiting request whose
+     change the page cannot draw gets no bar, so nobody approves what they
+     cannot see. The pinned rule: `__tripwires__/no-blind-approve.test.ts`. */
+  const blindChange =
+    status === "pending" && !hasChange && !applying && inView !== "whiteboard";
+
   /* THE decision bar, the story's footer, pinned by its host. */
-  const footer = (
+  const footer = blindChange ? null : (
     <DecisionFooter
       className={`${actionable ? "sticky" : ""} ${barClassName}`}
       /* No sentence under the verbs (founder, 17 Nov 2026): what
@@ -1780,6 +1806,7 @@ export function ProposalReviewBody({
                   setupBlock={status === "pending" ? setupBlock : null}
                   toolEdits={status === "pending" ? toolEdits : null}
                   hunks={status === "pending" ? hunks : null}
+                  verbs={releaseAsk ? releaseVerbs : null}
                   // On the object the page draws its own line ("Approved by
                   // you · Undo") where the bar was: no toast saying it twice.
                   quietReceipt={place === "object"}
@@ -1923,13 +1950,16 @@ export function ProposalReviewBody({
         <ChangeLine
           who={parts.actor?.name ?? null}
           at={headParts.at}
+          ends={requestEndsLine(
+            fateEndsAt((p as { fate?: ProposalFate | null }).fate)
+          )}
           reason={reasonMarks}
           note={why.proposer ?? null}
         />
-        {/* Never the verbs over a change nothing draws: it is decided on
-          the request's own page (`EmptyChange`'s door). A board change is
-          drawn by the board, or by its own body. */}
-        {(hasChange || inView === "whiteboard") && footer}
+        {/* Never the verbs over a change nothing draws (`blindChange`): it is
+          decided on the request's own page (`EmptyChange`'s door). A board
+          change is drawn by the board, or by its own body. */}
+        {footer}
       </div>
     );
   }
@@ -1997,7 +2027,8 @@ export function ProposalReviewBody({
           !applying &&
           !flat &&
           !verbsInFailedCard &&
-          !vaultBefore ? (
+          !vaultBefore &&
+          !blindChange ? (
             <p data-story-after="approve" className="text-[13.5px]">
               {rt("story.approveDoes", { change: heading })}
             </p>
@@ -2086,8 +2117,20 @@ export function ProposalReviewBody({
             )}
 
             {/* The change first; once it landed, the object it landed on, live,
-                with the change folded under it. */}
-            {nowChange}
+                with the change folded under it. A waiting change nothing draws
+                says so, with the fields it changes, and no verbs. */}
+            {blindChange ? (
+              <EmptyChange
+                proposalId={p.id}
+                changes={
+                  (p.review as { changes?: readonly ProposalChangeInput[] })
+                    .changes
+                }
+                onItsPage
+              />
+            ) : (
+              nowChange
+            )}
 
             {/* Why: ONE mark (its sentence on press), then the requester's own
               words, as theirs. Worded for every status: an approved proposal

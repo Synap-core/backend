@@ -49,6 +49,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { windowMs } from "@synap-core/types/time";
 import {
   listSessionAnswers,
   type SessionAnswersPage,
@@ -70,6 +71,7 @@ import {
 import { WAKING_SESSION_CHANGE_KINDS } from "@synap-core/types/focus-sessions";
 import { stampSessionMessagesRead } from "./session-inbox.js";
 import { stampOwnerMessagesSeen } from "./owner-message-seen.js";
+import { holdConversationFeed } from "./push-channel.js";
 
 const logger = createLogger({ module: "wait-for-answers" });
 
@@ -79,16 +81,24 @@ export const WAIT_DEFAULT_SECONDS = 50;
  * timeout is 60s — Codex callers pass ≤55 (said on the tool).
  */
 export const WAIT_MAX_SECONDS = 90;
-/** The floor poll when no NOTIFY arrives — a hint wake usually comes first. */
-export const WAIT_FALLBACK_POLL_MS = 5_000;
+/**
+ * The floor poll when no NOTIFY arrives: a SAFETY NET, not the recovery path.
+ * The row NOTIFY wakes a wait at once, and every (re)LISTEN wakes every
+ * waiter once (`wakeAllSessionWaiters`), so a NOTIFY lost while the listener
+ * was down is re-read at reconnect. Left for this net: a change no NOTIFY
+ * announces, and a process where the listener is not running.
+ */
+export const WAIT_FALLBACK_POLL_MS = windowMs("sessionWaitFallbackPoll");
 /**
  * The conversation wait's floor poll. One read covers every session of the
- * conversation (up to 25, several queries each), so it polls three times less
- * often; a NOTIFY on any of them still wakes it at once. Cost: a change no
- * NOTIFY announces (a proposal decision) reaches a held wait within 15 s, and
- * every new wait reads at once.
+ * conversation (up to 25, several queries each), so it polls twice less often
+ * than a session wait; a NOTIFY on any of them still wakes it at once, and a
+ * reconnect wakes it too. Cost: a change no NOTIFY announces (a proposal
+ * decision) reaches a held wait within 60 s, and every new wait reads at once.
  */
-export const CONVERSATION_FALLBACK_POLL_MS = 15_000;
+export const CONVERSATION_FALLBACK_POLL_MS = windowMs(
+  "conversationWaitFallbackPoll"
+);
 /**
  * The computer wait's floor poll: the waker's poll interval before it
  * long-polled (synap-cli `WAKER_INTERVAL_MS`). One read is the whole wake
@@ -182,6 +192,11 @@ interface WaitCommon {
   agentUserId?: string | null;
   /** Aborted when the caller hangs up — stop waiting (one last read, then `timeout`). */
   signal?: AbortSignal;
+  /**
+   * Read once and return, never hold: a hit, else a `timeout` after 0 s with
+   * the cursor. For an agent a push will wake (`push-channel.ts`, `will_wake`).
+   */
+  readOnce?: boolean;
 }
 
 /**
@@ -225,7 +240,7 @@ async function waitLoop<P>(
 
   const seconds = clampWaitSeconds(p.timeoutSeconds);
   const startedAt = now();
-  const deadline = startedAt + seconds * 1000;
+  const deadline = p.readOnce ? startedAt : startedAt + seconds * 1000;
   let runnerStampedAt: number | null = null;
 
   // Subscribe BEFORE the first read, so a write landing between the read and
@@ -410,7 +425,10 @@ export async function waitForSessionChanges(
       }
       return page;
     },
-    (page) => page.events.length > 0,
+    // Any event ends the wait, as before (`wake` is a verdict for clients, not
+    // a filter: a read post or an own answer ends it too) EXCEPT an unverified
+    // (asserted) fact: news the next page shows, never a doorbell.
+    (page) => page.events.some((e) => e.trust !== "asserted"),
     async (page) => {
       const answers = page.events.flatMap((e) =>
         e.kind === "answer" ? [e.answer] : []
@@ -510,6 +528,10 @@ export async function waitForConversationChanges(
   const stampRunner = deps.stampRunner ?? stampSessionRunner;
   const now = deps.now ?? Date.now;
   let runnerStampedAt: number | null = null;
+  // While held, this feed is the push channel of its bound session (once a
+  // read showed it is one of the conversation's): an agent of the same
+  // conversation waiting on that session is told `will_wake`.
+  let releaseFeed: (() => void) | null = null;
   const out = await waitLoop<ConversationChangesPage>(
     // No session of its own: the runner is stamped below, once the read has
     // shown `runnerSessionId` is one of this conversation's sessions.
@@ -534,6 +556,19 @@ export async function waitForConversationChanges(
             }),
       });
       const runner = p.runnerSessionId;
+      if (runner && !releaseFeed && page.sessions.some((s) => s.id === runner))
+        releaseFeed = holdConversationFeed({
+          userId: p.userId,
+          conversation: p.conversation,
+          boundSessionId: runner,
+          kinds: p.kinds,
+          // Never past its own deadline: a client that died mid-wait stops
+          // counting then.
+          holdMs: Math.max(
+            0,
+            startedAt + clampWaitSeconds(p.timeoutSeconds) * 1000 - now()
+          ),
+        });
       if (
         runner &&
         page.sessions.some((s) => s.id === runner) &&
@@ -550,10 +585,13 @@ export async function waitForConversationChanges(
       }
       return page;
     },
-    (page) => page.events.length > 0,
+    // Any event ends the wait, as before (`wake` is a verdict for clients, not
+    // a filter: a read post or an own answer ends it too) EXCEPT an unverified
+    // (asserted) fact: news the next page shows, never a doorbell.
+    (page) => page.events.some((e) => e.trust !== "asserted"),
     async () => {},
     []
-  );
+  ).finally(() => releaseFeed?.());
   // `list` never answers null (an empty set is an empty page).
   if (!out) throw new Error("conversation change feed: no page");
   if (out.kind === "hit") return { status: "changed", ...out.page };

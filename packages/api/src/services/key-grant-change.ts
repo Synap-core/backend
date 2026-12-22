@@ -8,7 +8,10 @@
  *    admin (owner or admin of the pod) for any key on the pod (founder
  *    decision 2 of 29 Nov 2026). A non-admin learns nothing about a key that
  *    is not theirs (NOT_FOUND);
- *  - what: a live key only (not revoked, switched off or expired); never an
+ *  - what: a live key only (not revoked, switched off or expired), unless
+ *    the caller sets a whole AI's access (`notLiveToo`: a key switched off
+ *    or ended but not revoked gets the same set, so it never comes alive
+ *    wider than what the person chose); a revoked key never; never an
  *    app's key (changed on the app's page, where its approved requests live);
  *    a role is the caller's own, or (an admin keeping a member's key's
  *    lineage) the key owner's;
@@ -51,6 +54,12 @@ export async function replaceKeyGrants(args: {
   keyId: string;
   grants: readonly GrantInput[];
   actorId: string;
+  /**
+   * Also write a key that is switched off (pending an approval) or ended,
+   * but not revoked: `access.change` setting an AI's whole access, so a key
+   * that comes alive later holds what the person chose, nothing wider.
+   */
+  notLiveToo?: boolean;
 }): Promise<ReplacedKeyGrants> {
   const { actorId } = args;
   const key = await db.query.apiKeys.findFirst({
@@ -69,9 +78,10 @@ export async function replaceKeyGrants(args: {
   // The person the key acts for: the stored grants' roles are theirs.
   const keyOwnerId = key.linkedUserId ?? key.userId;
   if (
-    !key.isActive ||
     key.revokedAt ||
-    (key.expiresAt && key.expiresAt.getTime() <= Date.now())
+    (!args.notLiveToo &&
+      (!key.isActive ||
+        (key.expiresAt && key.expiresAt.getTime() <= Date.now())))
   ) {
     throw new TRPCError({
       code: "BAD_REQUEST",

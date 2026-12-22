@@ -56,6 +56,7 @@ import {
   podAudience,
   verifyIssuerJwt,
   verifyTrustedIssuerJwt,
+  grantOwnerSynapAiDefaultReach,
   type VerifiedRequesterAccount,
 } from "@synap/api";
 import { configuredPodAdminBase } from "../pod-admin-config.js";
@@ -2017,6 +2018,23 @@ export type CloudOwnerClaimResult =
  * claim; this function establishes the Pod-side owner state for an identity
  * Kratos has just persisted (Kratos itself attached the `cp` oidc credential).
  */
+/**
+ * The owner's Synap AI starts on the default reach (Normal), so app chat works on day one. Only the owner claims
+ * (never the initial admin, never a backfill). A failure is logged; the owner sets it on "Your AI".
+ */
+async function giveOwnerSynapAiReach(ownerUserId: string): Promise<void> {
+  // Claiming the pod must NEVER fail because of the AI grant: catch everything, log, continue (the boot pass retries).
+  try {
+    const out = await grantOwnerSynapAiDefaultReach(ownerUserId);
+    if ("error" in out) throw new Error(out.error);
+  } catch (err) {
+    logger.warn(
+      { ownerUserId, error: err instanceof Error ? err.message : String(err) },
+      "Owner claimed, but the Synap AI default reach was not given; the boot pass retries, or the owner sets it on Your AI"
+    );
+  }
+}
+
 export async function claimPodOwnerFromCloudSignIn(input: {
   issuerUrl: string;
   issuerSubject: string;
@@ -2057,6 +2075,7 @@ export async function claimPodOwnerFromCloudSignIn(input: {
     }
     return { status: "failed", error };
   }
+  await giveOwnerSynapAiReach(seeded.userId);
   const approved = await approveBootstrapIssuer({
     issuerService,
     issuer,
@@ -2205,6 +2224,8 @@ federationRouter.post("/bootstrap", async (c) => {
     }
     return c.json({ error: "Could not bootstrap Pod owner" }, 409);
   }
+
+  await giveOwnerSynapAiReach(seeded.userId);
 
   // Federated-native owner: attach the CP `cp` OIDC credential so the owner's
   // first "Continue with Synap Cloud" completes silently. Best-effort; the boot

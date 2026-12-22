@@ -1200,6 +1200,39 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
         },
       },
     },
+    // ── Close an AI report on the Control Plane by its merged PR ─────────────
+    {
+      name: "agent_report.mark_fixed",
+      kind: "builtin",
+      scope: "pod",
+      // No member of the intent vocabulary means "close a report on the CP".
+      intent: null,
+      // An agent never closes a report itself: its run is always a proposal
+      // the person approves, re-run as that person.
+      metadata: { proposeOnly: true },
+      description:
+        "Close the Control Plane AI report behind a finding, naming the merged Synap-core/backend PR that fixed it; the CP replies to the reporting agent and resolves the report. " +
+        "Only the operator's pod, run by a pod admin: for an agent this ALWAYS files a proposal the person approves. " +
+        "The report id is read from the finding (cpTicketId), and the PR must already be recorded as an output (ref.url) on a session whose subject is that finding; otherwise it is refused with what is missing. " +
+        "Returns { status: fixed, reportId, pr, url, mergedAt, resolved, repliedOnly }. Args: findingId (required), pr (required: the PR number).",
+      parameters: {
+        type: "object",
+        required: ["findingId", "pr"],
+        properties: {
+          findingId: {
+            type: "string",
+            description:
+              "The finding entity whose AI report is closed (it carries the report id as cpTicketId).",
+          },
+          pr: {
+            type: "integer",
+            description:
+              "The merged Synap-core/backend PR number, as recorded on the finding's session.",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
     {
       name: "inbound_source.connect",
       kind: "builtin",
@@ -1755,7 +1788,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Print a pod document (Markdown or plain text) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. Runs on the pod's own PDF engine; the text never leaves the pod. The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent (reasonCode DOCUMENT_NOT_READABLE); one that is not text is refused (reasonCode NOT_A_TEXT_DOCUMENT); one whose space you read but cannot add to is refused before anything is sent (reasonCode PDF_RESULT_NOT_KEPT). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document).",
+        "Print a pod document (Markdown or plain text) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. Runs on the pod's own PDF engine; the text never leaves the pod. A document that has a release prints that RELEASE, not a newer draft (one never released prints its live text). The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent (reasonCode DOCUMENT_NOT_READABLE); one that is not text is refused (reasonCode NOT_A_TEXT_DOCUMENT); one whose space you read but cannot add to is refused before anything is sent (reasonCode PDF_RESULT_NOT_KEPT). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, sourceVersionId?, releaseNumber? (set only when a release was printed), link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document).",
       parameters: {
         type: "object",
         required: ["documentId"],

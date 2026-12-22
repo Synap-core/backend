@@ -191,6 +191,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "kind.whiteboard.other": "Tableaux blancs",
   "kind.site.one": "Site",
   "kind.site.other": "Sites",
+  "kind.renderer-bundle.one": "Pack de rendu",
+  "kind.renderer-bundle.other": "Packs de rendu",
   "kind.vm.one": "Machine virtuelle",
   "kind.vm.other": "Machines virtuelles",
   "kind.container.one": "Conteneur",
@@ -399,6 +401,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.file_entities.past": "Classé",
   "action.wear_role.imperative": "Ajouter un rôle",
   "action.wear_role.past": "Rôle ajouté",
+  "action.update_shapes.imperative": "Modifier des formes",
+  "action.update_shapes.past": "Formes modifiées",
+  "action.delete_shapes.imperative": "Supprimer des formes",
+  "action.delete_shapes.past": "Formes supprimées",
   "action.held_writes.imperative": "Écritures en attente de revue",
   "action.held_writes.past": "Écritures en attente de revue",
   "action.file.imperative": "Classer",
@@ -921,6 +927,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "{who} n’accepte pas {work}\u00a0: il accepte uniquement {takes}.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} n’accepte pas {work}\u00a0: ce que son programme accepte et ce que son ordinateur accepte n’ont rien en commun.",
+  "vocabulary.accessWiden.needs":
+    "{more, plural, =0 {La clé API «\u00a0{key}\u00a0» a besoin de\u00a0: {needs}} other {La clé API «\u00a0{key}\u00a0» a besoin de\u00a0: {needs} et # de plus}}",
+  "vocabulary.accessWiden.needsFor":
+    "{more, plural, =0 {Pour «\u00a0{work}\u00a0», la clé API «\u00a0{key}\u00a0» a besoin de\u00a0: {needs}} other {Pour «\u00a0{work}\u00a0», la clé API «\u00a0{key}\u00a0» a besoin de\u00a0: {needs} et # de plus}}",
   "vocabulary.orchestratorHandOff.on":
     "{who} confie du travail à vos agents dans cet espace sans vous demander. Retirer un agent ou en remplacer un vous demande toujours.",
   "vocabulary.orchestratorHandOff.off":
@@ -1135,6 +1145,7 @@ export const vocabularyFrNouns: Readonly<Record<NounSlug, FrenchNounGrammar>> =
     connection: { gender: "m", elides: false },
     profile: { gender: "m", elides: false },
     renderer: { gender: "m", elides: true },
+    "renderer-bundle": { gender: "m", elides: false },
     room: { gender: "m", elides: false },
     review: { gender: "f", elides: false },
     test_run: { gender: "f", elides: false },

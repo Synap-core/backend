@@ -53,6 +53,7 @@ import {
   SLOT_ENDS_WITH_SESSION_SQL,
   SLOT_HAS_ASK_SQL,
 } from "./needs-you-predicate.js";
+import { SESSION_AGENT_CLOCK_SQL } from "../testing/event-projections.js";
 import {
   classifyOwedAsk,
   needsYouSessionClass,
@@ -728,6 +729,9 @@ beforeAll(async () => {
     create table proposals (id uuid primary key, session_id uuid, agent_user_id text, created_at timestamptz, status text, proposal_type text, target_type text);
     create table events (id uuid primary key, session_id uuid, agent_user_id text, timestamp timestamptz, type text);
   `);
+  // The unbounded page clocks read the agent clock's projection (0550): its
+  // table and triggers from the migration, as on a pod.
+  await client.exec(SESSION_AGENT_CLOCK_SQL);
 }, 60_000);
 
 afterAll(async () => {

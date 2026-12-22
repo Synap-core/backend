@@ -8,6 +8,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
+import { isLabPod, LAB_POD_LINE } from "@synap/shared-utils";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -155,10 +156,14 @@ export function reflexProseWithScope(
   scopeLine?: string
 ): string {
   const prose = reflexProseFor(profile);
-  if (!scopeLine || scopeLine === POD_SCOPE_UNSET_LINE) return prose;
-  return prose.startsWith(POD_SCOPE_UNSET_LINE)
-    ? `${scopeLine}${prose.slice(POD_SCOPE_UNSET_LINE.length)}`
-    : `${scopeLine} ${prose}`;
+  // A lab pod says so once, last (UI loop D1); no other pod's text changes.
+  const lab = isLabPod() ? `\n\n${LAB_POD_LINE}` : "";
+  if (!scopeLine || scopeLine === POD_SCOPE_UNSET_LINE) return `${prose}${lab}`;
+  return `${
+    prose.startsWith(POD_SCOPE_UNSET_LINE)
+      ? `${scopeLine}${prose.slice(POD_SCOPE_UNSET_LINE.length)}`
+      : `${scopeLine} ${prose}`
+  }${lab}`;
 }
 
 /**

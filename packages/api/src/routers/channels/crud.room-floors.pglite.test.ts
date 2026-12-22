@@ -10,7 +10,8 @@
  *    reads it): a session's room and an object's room keep theirs; a member
  *    who is neither the owner nor an admin of the space cannot change it;
  *    the new item must be one the caller may read; the owner binds to one
- *    they read, and an admin of the space clears it.
+ *    they read, and an admin of the space clears it; a record that already
+ *    has its own room is a refusal (the 0279 index), never a 500.
  *  - `createChannel` as a branch keeps its `title` and refuses a message of
  *    another room as the message it starts from.
  *
@@ -55,10 +56,14 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { router } from "../../trpc.js";
 import { crudProcedures } from "./crud.js";
 import {
+  OBJECT_ALREADY_HAS_ROOM,
   OBJECT_ROOM_REBIND_REFUSED,
   REBIND_NOT_OWNER,
   REBIND_TARGET_NOT_FOUND,
@@ -117,6 +122,20 @@ function branchIds(tree: unknown): string[] {
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The 0279 arbiter (one active room per page or record), from the migration
+  // itself, never a restatement: the shared DDL leaves partial indexes out.
+  const migration = readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../database/migrations/0279_object_rooms_and_comment_resolve.sql"
+    ),
+    "utf8"
+  );
+  const roomIndex = migration.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "channels_object_room_lens_uniq"[\s\S]*?;/
+  );
+  expect(roomIndex, "0279 declares the object-room index").not.toBeNull();
+  await h.client!.exec(roomIndex![0]);
   for (const [id, owner] of [
     [WS, ALICE],
     [OTHER_WS, DAVE],
@@ -301,6 +320,30 @@ describe("updateChannel: what a room is about", () => {
       message: OBJECT_ROOM_REBIND_REFUSED,
     });
     expect(await contextOf(OBJECT_ROOM)).toEqual({ t: "document", id: DOC });
+  });
+
+  it("a room bound to a record that already has its own room is refused, not a 500 (finding f2aedbed)", async () => {
+    const ENTITY_ROOM = randomUUID();
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, status, title, context_object_type, context_object_id)
+       values ($1,$2,$3,'group','active','Acme room','entity',$4)`,
+      [ENTITY_ROOM, ALICE, WS, ENTITY_WS]
+    );
+    await expect(
+      caller(ALICE).updateChannel({
+        channelId: TEAM,
+        contextObjectType: "entity",
+        contextObjectId: ENTITY_WS,
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: OBJECT_ALREADY_HAS_ROOM,
+    });
+    expect(await contextOf(TEAM)).toEqual({ t: null, id: null });
+    expect(await contextOf(ENTITY_ROOM)).toEqual({
+      t: "entity",
+      id: ENTITY_WS,
+    });
   });
 
   it("a rename alone touches no context and needs no more than membership", async () => {

@@ -419,6 +419,7 @@ describe("deriveSessionHolder — where the agent runs (runner)", () => {
       exitCode: null,
       verdict: null,
       verdictReason: null,
+      reasonCode: null,
     });
   });
 

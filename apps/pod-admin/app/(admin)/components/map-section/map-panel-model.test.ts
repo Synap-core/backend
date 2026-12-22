@@ -504,7 +504,8 @@ describe("the panel at rest", () => {
     ]);
     expect(engine.earlier).toBeNull();
     // Kinds and Entities are admin pages: a member's Data holds the one
-    // page they open, Documents (their own floor; founder, 17 Dec 2026).
+    // pages they open, Documents (their own floor; founder, 17 Dec 2026);
+    // Pages is a section of its own (20 Dec 2026).
     expect(restFor("data", "member").cards.map((c) => c.page.id)).toEqual([
       "documents",
     ]);

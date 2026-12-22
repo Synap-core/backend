@@ -46,6 +46,7 @@ import { navHref } from "../../../../lib/console-nav";
 import { trpc } from "../../../../lib/trpc";
 import { useBatchApproveProposals } from "../../../_lib/presence/use-approve";
 import { needsPresence } from "../../../_lib/presence/presence-model";
+import { runSweep, sweepPlan } from "../../../_lib/object/views/proposed-sweep";
 import { usePodSensitivity } from "../../../_lib/presence/use-sensitivity";
 import { useCreateGovernanceRule } from "../../../_lib/presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -187,8 +188,11 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
   );
   const count = useNeedsYouCount();
+  // `summary`: the rows draw a heading and a verdict, never a body; the
+  // drawer reads the whole request (`proposals.get`). One pending document
+  // edit carried 1.3 MB of body here (finding 9b2f9d5f).
   const pending = trpc.proposals.list.useQuery(
-    { status: "pending", limit: 100, ...scope },
+    { status: "pending", limit: 100, detail: "summary", ...scope },
     { staleTime: 15_000 }
   );
 
@@ -220,6 +224,18 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         ...(Array.isArray(p.revisionHistory)
           ? { revision: p.revisionHistory.length }
           : {}),
+        requestSummary: p.request?.summary ?? null,
+        // The title reader's inputs (`proposalHeading`): one title, as the
+        // session page says it.
+        targetName: p.targetName,
+        review: p.review,
+        // What the ONE sweep rule reads (`sweepEligibility`).
+        revisionHistory: p.revisionHistory,
+        class: p.class,
+        revertable: p.revertable,
+        createdAt: p.createdAt,
+        // When it ends if nobody decides ("Ends <date>"), told on the row.
+        fate: p.fate ?? null,
       });
     }
     return map;
@@ -367,6 +383,35 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         failed: outcome.failures.length,
       })
     );
+    setSelected(new Set());
+    refresh();
+  }
+
+  /**
+   * A group's "Approve all": THE plan the session page's Approve all sends
+   * (`sweepPlan` + `runSweep`): only what the sweep rule takes, structure
+   * first, each id bound to the revision this page read.
+   */
+  async function sweepRows(picked: ReviewRow[]) {
+    const ids = new Set(picked.flatMap((r) => r.batchIds ?? []));
+    const plan = sweepPlan(
+      (pending.data?.items ?? []).filter((p) => ids.has(p.id)),
+      sensitivity
+    );
+    if (plan.sweep.length === 0) return;
+    const results = await runSweep(plan, (input) =>
+      batchApprove.mutateAsync(input)
+    );
+    const outcome = summarizeBatch(picked, results);
+    setFailures(outcome.failures);
+    if (outcome.approved > 0 || outcome.failures.length === 0) {
+      showReceipt(
+        batchApproveReceipt({
+          approved: outcome.approved,
+          failed: outcome.failures.length,
+        })
+      );
+    }
     setSelected(new Set());
     refresh();
   }
@@ -674,7 +719,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                   color="success"
                   variant="flat"
                   isDisabled={busy}
-                  onPress={() => void approveRows(suggestion.rows)}
+                  onPress={() => void sweepRows(suggestion.rows)}
                 >
                   Keep all {suggestion.count}
                 </Button>
@@ -783,7 +828,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                   />
                 ),
                 open: openRow,
-                keep: (picked) => void approveRows(picked),
+                keep: (picked) => void sweepRows(picked),
                 busy,
                 renderInline: (row) => {
                   const opened = openOf(row);

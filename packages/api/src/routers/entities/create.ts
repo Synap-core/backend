@@ -20,7 +20,6 @@ import { podProcedure } from "../../trpc.js";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import {
   eq,
-  desc,
   and,
   or,
   isNull,
@@ -35,7 +34,6 @@ import {
   EntityRepository,
   EntityBodyService,
   FacetRepository,
-  drizzleSql,
   type LinkEndpointType,
   type LinkType,
   linkEntityToProject,
@@ -63,6 +61,7 @@ import {
   promoteMultiKindRoleCreate,
   isProfileKindTwinError,
   retireProposalsSatisfiedBy,
+  entityFactWorkspaceId,
 } from "@synap/database";
 import { reconcileKindWithPlacement } from "./kind-placement.js";
 import {
@@ -71,7 +70,6 @@ import {
 } from "../../services/duplicates/find-duplicate-candidates.js";
 import { checkRequiredLinksForCreate } from "../../services/links/required-links.js";
 import { entities, workspaces, links } from "@synap/database/schema";
-import { shouldMaterializeAsDocument } from "@synap-core/types/documents";
 import { TRPCError } from "@trpc/server";
 import {
   checkPermissionOrPropose,
@@ -100,7 +98,6 @@ import { randomUUID } from "crypto";
 import { syncPropertyToRelations } from "../../utils/property-relation-sync.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
-import { idempotencyWindowSeconds } from "../../utils/write-door-idempotency.js";
 import { createLogger } from "@synap-core/core";
 import { entityWriteVisibleWhere, toApiEntity } from "./helpers.js";
 import { assertDocumentAttachable } from "./mutate.js";
@@ -126,6 +123,8 @@ export const createProcs = {
         properties: z.record(z.string(), z.unknown()).optional(),
         documentId: z.string().uuid().optional(),
         content: z.string().optional(),
+        /** `content` becomes the body document whatever its length (imported file notes). */
+        bodyAsDocument: z.boolean().optional(),
         /** When true, entity has no workspace — visible everywhere */
         global: z.boolean().optional().default(false),
         /** Override the target workspace for this entity (defaults to current workspace). */
@@ -348,10 +347,9 @@ export const createProcs = {
        *
        * Used for ATTRIBUTION ONLY. Deliberately NOT substituted into
        * `checkPermissionOrPropose` (a re-gate would re-propose an already-
-       * approved write), nor into the retry-safe agent dedup below (whose
-       * idempotency window is a property of the inline door), nor into the
-       * declared-focus project lookup (an approved proposal already resolved
-       * its project). Those three keep reading `input.agentUserId`.
+       * approved write), nor into the declared-focus project lookup (an
+       * approved proposal already resolved its project). Those keep reading
+       * `input.agentUserId`.
        */
       const actingAgentUserId =
         input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
@@ -1269,112 +1267,9 @@ export const createProcs = {
         ...(input.properties ?? {}),
       };
 
-      // RETRY-SAFE DEDUP (W3) — answered FIRST among the dedup rules, before
-      // the duplicate floor (B2: a possible twin turns an agent's filing into
-      // a proposal) and before the permission gate: an EXACT retry (same
-      // caller and agent, kind, home, title, properties and short body, inside
-      // the idempotency window) is the same write, and its answer is the
-      // original entity (founder decision 2026-10-22). Anything less than
-      // exact still meets the duplicate floor.
-      //
-      // (W3, direct/auto-approved writes — the "No approval
-      // received" damage): the client's confirmation window can give up on a
-      // write that already landed, the model retries, and — unlike an
-      // agent-authored PROPOSAL (hash-deduped by `insertPendingProposal`) — a
-      // granted/auto-approved create had NOTHING catching an identical retry,
-      // so it duplicated. Scoped to agent-driven writes ONLY (`agentUserId`
-      // set) — mirrors `insertPendingProposal`'s human-exemption: a person may
-      // deliberately file the same note/task twice, so a human direct write is
-      // NEVER deduped here. Runs BEFORE `entityBodyService.setBody` below
-      // (which would otherwise mint a fresh document on every retry).
-      // `shouldMaterializeAsDocument` predicts the SAME inline/document branch
-      // `setBody` will take from `input.content` — long-form content that
-      // routes to a document is OUT OF SCOPE here (its text lives in object
-      // storage via `documents.storageKey`, not a column this lookup can
-      // compare); this covers the common case (short/no content), which is
-      // the bulk of agent-driven note/task creates.
-      if (input.agentUserId) {
-        const contentGoesToDocument =
-          !!input.content && shouldMaterializeAsDocument(input.content);
-        if (!contentGoesToDocument) {
-          try {
-            const candidates = await placementDb
-              .select({
-                id: entities.id,
-                properties: entities.properties,
-              })
-              .from(entities)
-              .where(
-                and(
-                  eq(entities.agentUserId, input.agentUserId),
-                  // Owner floor: this answers BEFORE the permission gate, so
-                  // only the caller's own row may come back (a supplied
-                  // agentUserId never reaches someone else's).
-                  eq(entities.userId, ctx.userId),
-                  eq(entities.profileId, earlyResolvedProfile.id),
-                  resolvedEntityWorkspaceId
-                    ? eq(entities.workspaceId, resolvedEntityWorkspaceId)
-                    : isNull(entities.workspaceId),
-                  input.title
-                    ? eq(entities.title, input.title)
-                    : isNull(entities.title),
-                  isNull(entities.deletedAt),
-                  drizzleSql`${entities.createdAt} >= now() - (${idempotencyWindowSeconds()}::int * interval '1 second')`
-                )
-              )
-              .orderBy(desc(entities.createdAt))
-              .limit(5);
-
-            const dup = candidates.find((c) => {
-              const props = (c.properties ?? {}) as Record<string, unknown>;
-              // The body as this write stores it: `input.content`, or one passed
-              // inside `properties` (then the property comparison below checks
-              // it). Requiring a null body there missed every retry whose body
-              // rode in properties.
-              const sameContent = input.content
-                ? props.content === input.content
-                : "content" in effectiveProperties || props.content == null;
-              if (!sameContent) return false;
-              return Object.entries(effectiveProperties).every(
-                ([k, v]) => JSON.stringify(props[k]) === JSON.stringify(v)
-              );
-            });
-
-            if (dup) {
-              const matched = await placementDb.query.entities.findFirst({
-                where: eq(entities.id, dup.id),
-              });
-              // Facets ride their own governed door (attachFacet). No receipt
-              // to stamp: this answer comes before the permission gate, which
-              // therefore minted none.
-              const dedupFacets = await attachRequestedFacets(dup.id);
-              logger.info(
-                {
-                  event: "entity_create_dedup",
-                  entityId: dup.id,
-                  profileSlug,
-                  agentUserId: input.agentUserId,
-                },
-                "[entities.create] retry-safe dedup: returning previously created entity, no second row written"
-              );
-              return {
-                status: "created",
-                message:
-                  "Duplicate retry ignored — returning the previously created entity",
-                id: dup.id,
-                entity: matched ? toApiEntity(matched) : null,
-                ackState: "duplicate-ignored" as const,
-                facets: dedupFacets,
-              };
-            }
-          } catch (err) {
-            logger.warn(
-              { err },
-              "[entities.create] retry-dedup lookup failed — creating normally"
-            );
-          }
-        }
-      }
+      // A client retry of this write is held by the write wrapper every MCP tool
+      // and Hub route passes (write_receipts); no per-door lookup here. A
+      // person or agent filing the same note twice on purpose stays two rows.
 
       // Refuse domain dumps into admin/settings/agent/operational homes.
       // global:true → null (allowed). Pod-wide placement is fine; pinning or
@@ -1428,6 +1323,9 @@ export const createProcs = {
         explicitProjectId: input.projectId,
         sessionId: ctx.sessionId,
         focusProjectId: declaredFocusProjectId,
+        // An import graph's records file only into the projects their ops name
+        // (server-only ctx flag, set by the import doors).
+        explicitOnly: ctx.projectPlacementExplicitOnly === true,
       });
       const resolvedProjectId = projectPlacement.projectId;
 
@@ -1547,11 +1445,8 @@ export const createProcs = {
       const requiredLinksToReport =
         requiredLinks.status !== "clear" ? { requiredLinks } : {};
 
-      // A possible twin turns an agent's filing into a proposal (B2c). The
-      // RETRY class is not a duplicate question and never reaches here: the
-      // retry-safe dedup above answered an exact retry with the original write
-      // (write-door idempotency stays the retry layer; a proposal would only
-      // add a card). A near retry is floored like any twin.
+      // A possible twin turns an agent's filing into a proposal (B2c). A client
+      // retry never reaches here: the write wrapper answers it first.
       const proposeAsDuplicate =
         isAgentFiling && duplicateCheck?.status === "possible";
 
@@ -1714,6 +1609,7 @@ export const createProcs = {
           // the entity (an agent's body read as `human` before).
           provenance: writeProvenance,
           text: input.content,
+          ...(input.bodyAsDocument ? { forceDocument: true } : {}),
         });
         contentDocumentId = body.documentId;
         inlineContent = body.inlineContent;
@@ -1759,8 +1655,16 @@ export const createProcs = {
         proposalId: factProposalId,
         subjectType: "entity",
       });
+      // The space the fact names: the row's, else its home, else none (THE
+      // rule, `entityFactWorkspaceId`): its update, delete, restore and moves
+      // name the same one. An owner-only record's trigger hop still routes
+      // on the lens (`routeWorkspaceId`), never shown to that space.
+      const factWorkspaceId = entityFactWorkspaceId({
+        workspaceId: entityWorkspaceId,
+        homeWorkspaceId: resolvedEntityHomeWorkspaceId,
+      });
       const fact = entityFactReceipt({
-        workspaceId: governanceWorkspaceId,
+        workspaceId: factWorkspaceId,
         sessionId: ctx.sessionId ?? null,
         agentUserId: actingAgentUserId,
         proposalId: factProposalId,
@@ -1829,7 +1733,8 @@ export const createProcs = {
               action: "create",
               subjectId: row.id,
               userId: ctx.userId,
-              workspaceId: governanceWorkspaceId ?? null,
+              workspaceId: factWorkspaceId,
+              routeWorkspaceId: factWorkspaceId ?? governanceWorkspaceId,
               ...(factOrigin ? { origin: factOrigin } : {}),
               data: { profileSlug, title: input.title },
               delivery: "full",

@@ -371,6 +371,7 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminSetPolicy":
       "FOUNDER: which apps members may connect (decision 15a58e96); each connection is still its member's own act, or an app the admin approved (apps.adminApprovePodApp)",
     "apps.adminRevokePodApproval": "only takes power away",
+    "apps.adminUntrustApp": "only takes power away (ends a trust at once)",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
     "agentUsers.move":

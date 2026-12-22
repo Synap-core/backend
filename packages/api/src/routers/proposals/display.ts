@@ -53,6 +53,7 @@ import {
   type ProposalClassFields,
 } from "../../services/proposals/proposal-class.js";
 import {
+  newestSetAsideUntil,
   proposalFateFields,
   supersededByFields,
 } from "../../services/proposals/proposal-fate.js";
@@ -431,6 +432,12 @@ type DisplayEnrichedProposal = ProposalRow &
      * the raw uuid to head the group with.
      */
     sessionGoal?: string;
+    /**
+     * That session's status, when the viewer may read it: a failed approval
+     * handed back to an AI whose session ended reads as the person's
+     * (`effectiveFailureOwner`).
+     */
+    sessionStatus?: string;
     /**
      * The proposal came from a session the viewer may NOT read (decision D1: a
      * session's title/goal is content, readable by its owner and its room's
@@ -889,6 +896,7 @@ export async function enrichProposalsForDisplay(
     setups,
     receiptRuleRows,
     waitsByProposal,
+    setAsideByProposal,
   ] = await Promise.all([
     entityIds.length > 0
       ? db
@@ -1034,6 +1042,7 @@ export async function enrichProposalsForDisplay(
             id: focusSessions.id,
             title: focusSessions.title,
             goal: focusSessions.goal,
+            status: focusSessions.status,
           })
           .from(focusSessions)
           .where(
@@ -1043,7 +1052,12 @@ export async function enrichProposalsForDisplay(
             )
           )
       : Promise.resolve(
-          [] as Array<{ id: string; title: string | null; goal: string }>
+          [] as Array<{
+            id: string;
+            title: string | null;
+            goal: string;
+            status: string;
+          }>
         ),
     // Document titles for `targetType: "document"` proposals — see the
     // `documentIds` note above. Owner-floored, batched, skipped entirely when
@@ -1302,6 +1316,11 @@ export async function enrichProposalsForDisplay(
     // WAITING ON IT: gate / owed slot / parked run — two batched
     // reads for the page, through the same session read rule as the titles.
     resolveProposalWaits(rows, { userId, roster: opts.roster ?? false }),
+    // The newest Later of each row: the end clock counts it
+    // (`unansweredEndsAt`), as the sweep does. One grouped read for the page.
+    newestSetAsideUntil(
+      rows.filter((row) => row.status === "pending").map((row) => row.id)
+    ),
   ]);
   const relationCountByEntityId = countRelationsByEntity(
     removalRelationCounts,
@@ -1350,6 +1369,9 @@ export async function enrichProposalsForDisplay(
   const facetById = new Map(facetRows.map((row) => [row.id, row]));
   const sessionGoalById = new Map(
     sessionRows.map((row) => [row.id, resolveSessionTitle(row)])
+  );
+  const sessionStatusById = new Map(
+    sessionRows.map((row) => [row.id, row.status])
   );
   // Sessions that EXIST but the viewer may not read — only ids are selected,
   // never a session column, so "private" never carries its title.
@@ -2182,6 +2204,7 @@ export async function enrichProposalsForDisplay(
       ...proposalFateFields({
         ...row,
         waits: waitsByProposal.get(String(row.id))?.waits ?? null,
+        lastSetAsideUntil: setAsideByProposal.get(String(row.id)) ?? null,
       }),
       ...proposalWaitsFields(row.id, waitsByProposal),
       // REPLACED (supersede, `insertPendingProposal`): the newer proposal's id,
@@ -2216,6 +2239,9 @@ export async function enrichProposalsForDisplay(
         : {}),
       ...(row.sessionId && sessionGoalById.has(row.sessionId)
         ? { sessionGoal: sessionGoalById.get(row.sessionId)! }
+        : {}),
+      ...(row.sessionId && sessionStatusById.has(row.sessionId)
+        ? { sessionStatus: sessionStatusById.get(row.sessionId)! }
         : {}),
       ...(row.sessionId && privateSessionIds.has(row.sessionId)
         ? { sessionPrivate: true as const }

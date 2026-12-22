@@ -91,6 +91,14 @@ export interface AutomationTriggerConfig {
    * a source. Created later, the source binds this automation then.
    */
   webhookSource?: { name: string };
+  /**
+   * The sender's event types it answers to (`X-GitHub-Event`…). Absent: every
+   * delivery. Read by `readWebhookFilter` (./webhook-filter.ts), the door's and
+   * the matcher's one reader.
+   */
+  webhookEvents?: string[];
+  /** Per listed event, the body `action`s it answers to; absent: any. */
+  webhookActions?: Record<string, string[]>;
 
   // ── rule scope (entity + project) ──────────────────────────────────────
   /**
@@ -325,6 +333,10 @@ export interface OutputNodeDef extends AutomationNodeBase {
       | "complete_outcome"
       | "post_evidence"
       | "reevaluate_criterion"
+      // Move the records a text names on its `<lineKey>:` lines (decision
+      // a74280cf). Config: `text`, `lineKey`, `kinds`, `from`, `to`, `max?`,
+      // `appendProperty?`, `appendLine?`. (A line comment: see above.)
+      | "move_named"
       | "set_state";
     config: Record<string, unknown>;
   };

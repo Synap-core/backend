@@ -87,6 +87,7 @@ import {
   projects,
   proposals,
   users,
+  sessionStarterAgentIdSql,
 } from "@synap/database";
 import {
   ACTIVITY_MAX_LIMIT,
@@ -729,9 +730,7 @@ async function readSessions<P extends Projection>(
   );
   const statuses = statusesFor(values, activityOutcomeForSession, q.outcome);
   if (statuses && statuses.length === 0) return none;
-  const agentId = drizzleSql<
-    string | null
-  >`(${focusSessions.metadata}->>'agentUserId')`;
+  const agentId = sessionStarterAgentIdSql();
   const isAgent = drizzleSql<boolean>`(${agentId} is not null or ${focusSessions.origin} = 'agent')`;
   const actorId = drizzleSql<string>`coalesce(${agentId}, ${focusSessions.userId})`;
   const actor = actorWhere(q.actor, viewer, actorId, isAgent);
