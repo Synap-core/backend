@@ -127,28 +127,64 @@ export interface ParsedBookmark {
 
 /**
  * Parse Netscape bookmarks HTML into bookmark records.
- * This parser is intentionally lenient and regex-based to support exports
- * from Chrome/Firefox/Safari without DOM dependencies on the backend.
+ * This parser is intentionally lenient, to support exports from
+ * Chrome/Firefox/Safari without DOM dependencies on the backend. It moves
+ * forward only: a tag's end and an anchor's close are each looked for once.
  */
 export function parseBookmarksHtml(content: string): ParsedBookmark[] {
   if (typeof content !== "string" || content.trim().length === 0) return [];
 
   const results: ParsedBookmark[] = [];
-  const anchorRegex = /<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = anchorRegex.exec(content)) !== null) {
-    const href = match[1]?.trim();
-    const inner = match[2]?.replace(/<[^>]+>/g, "").trim();
-    const fullTag = match[0] ?? "";
-    const tagsMatch = fullTag.match(/\stags=["']([^"']*)["']/i);
-    if (!href) continue;
+  const opening = /<a\s/gi;
+  const closing = /<\/a>/gi;
+  const endOfTag = tagEndFinder(content);
+  while (opening.exec(content) !== null) {
+    const start = opening.lastIndex - 3;
+    const tagEnd = endOfTag(opening.lastIndex);
+    if (tagEnd < 0) break;
+    const tag = content.slice(start, tagEnd);
+    opening.lastIndex = tagEnd;
+    const href = [...tag.matchAll(/href=["']([^"']+)["']/gi)].at(-1)?.[1];
+    if (href === undefined) continue;
+    closing.lastIndex = tagEnd;
+    const close = closing.exec(content);
+    if (!close) break;
+    opening.lastIndex = closing.lastIndex;
+    const url = href.trim();
+    if (!url) continue;
+    const inner = content
+      .slice(tagEnd, close.index)
+      .replace(/<[^<>]+>/g, "")
+      .trim();
+    const tags = /\stags=["']([^"']*)["']/i.exec(tag)?.[1];
     results.push({
-      title: inner || href,
-      url: href,
-      tags: tagsMatch?.[1]?.trim() || undefined,
+      title: inner || url,
+      url,
+      tags: tags?.trim() || undefined,
     });
   }
   return results;
+}
+
+/**
+ * Finds where a tag ends: the first `>` outside quotes (a bookmarklet's
+ * address may hold one). A quote that never closes is an ordinary character,
+ * and that is remembered, so the rest of the file is not searched again.
+ */
+function tagEndFinder(content: string): (from: number) => number {
+  const unclosed = new Set<string>();
+  return (from) => {
+    const mark = /["'>]/g;
+    mark.lastIndex = from;
+    for (let m = mark.exec(content); m; m = mark.exec(content)) {
+      if (m[0] === ">") return mark.lastIndex;
+      if (unclosed.has(m[0])) continue;
+      const end = content.indexOf(m[0], mark.lastIndex);
+      if (end < 0) unclosed.add(m[0]);
+      else mark.lastIndex = end + 1;
+    }
+    return -1;
+  };
 }
 
 // ─── JSON chat shape ─────────────────────────────────────────────────────────
