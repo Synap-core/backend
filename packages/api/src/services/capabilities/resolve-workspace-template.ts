@@ -167,6 +167,21 @@ async function fetchFullDefinitionResilient(
   }
 }
 
+/**
+ * The Control Plane serves `_meta: {slug}`: a template's tags are only on its
+ * catalog row. Put them back on the definition, where the pack rule
+ * (`isPackDefinition`, D8) reads them, as the frozen bundle does. `_meta` is
+ * never part of a content hash, and the version is the row's own.
+ */
+function withCatalogTags(
+  definition: PackageDefinitionOutput,
+  rowTags: string[] | null
+): PackageDefinitionOutput {
+  if (!rowTags?.length) return definition;
+  const tags = [...new Set([...(definition._meta?.tags ?? []), ...rowTags])];
+  return { ...definition, _meta: { ...definition._meta, tags } };
+}
+
 function fromBundle(slug: string): ResolvedWorkspaceTemplate | null {
   const tpl = getWorkspaceTemplate(slug);
   if (!tpl) return null;
@@ -281,6 +296,7 @@ async function resolveOfficialTemplate(
         source: cpCatalogCache.source,
         version: cpCatalogCache.version,
         definition: cpCatalogCache.definition,
+        tags: cpCatalogCache.tags,
         retiredAt: cpCatalogCache.retiredAt,
       })
       .from(cpCatalogCache)
@@ -308,7 +324,7 @@ async function resolveOfficialTemplate(
           : await fetchFullDefinitionResilient(row.source, slug, row.version));
       // Synap's signature rule: a template its signed index does not vouch
       // for is not used (enforced), so the bundle answers instead.
-      const packageDefinition =
+      const admitted =
         fetched &&
         (
           await admitOfficialDefinition({
@@ -320,7 +336,8 @@ async function resolveOfficialTemplate(
         ).admitted
           ? fetched
           : null;
-      if (packageDefinition) {
+      if (admitted) {
+        const packageDefinition = withCatalogTags(admitted, row.tags);
         return {
           source: "cache",
           version: row.version ?? undefined,
