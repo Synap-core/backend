@@ -45,7 +45,10 @@ import {
   type SourceProviderMeta,
 } from "@synap/feed-service";
 import { resolveVaultReferences } from "../utils/vault-resolver.js";
-import { isServerVaultAvailable } from "@synap/database";
+import {
+  NO_VAULT_KEY_MESSAGE,
+  refuseKeyWithoutVault,
+} from "../utils/vault-refusal.js";
 import {
   inlineSecretSchema,
   insertSourceConfigWithSecrets,
@@ -148,9 +151,7 @@ const createInputSchema = z.object({
   secrets: z.array(inlineSecretSchema).max(10).optional(),
 });
 
-/** The refusal when the vault cannot keep a key (same words as webhooks'). */
-export const NO_VAULT_KEY_MESSAGE =
-  "This pod's vault has no server key, so it cannot keep this key. Set VAULT_SERVER_KEY and try again.";
+export { NO_VAULT_KEY_MESSAGE };
 
 const updateInputSchema = z.object({
   id: z.string().uuid(),
@@ -202,12 +203,7 @@ export const sourceConfigsRouter = router({
       }
 
       const inline = input.secrets ?? [];
-      if (inline.length > 0 && !isServerVaultAvailable()) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: NO_VAULT_KEY_MESSAGE,
-        });
-      }
+      refuseKeyWithoutVault(inline.length > 0);
 
       // Validate the static shape of `config` against the provider's own
       // Zod schema. vault:// references are allowed as string leaves —

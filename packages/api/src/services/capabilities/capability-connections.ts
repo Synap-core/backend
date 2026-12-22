@@ -37,6 +37,7 @@ import {
 } from "@synap/database/schema";
 import { makeVaultReference, vaultSecretIdOf } from "@synap-core/types/vault";
 import { isSourceAccountHint } from "./source-account-hint.js";
+import { refuseKeyWithoutVault } from "../../utils/vault-refusal.js";
 import { credentialKind } from "./credential-kind.js";
 
 import { requirePodAdmin, isPodAdmin } from "../../utils/workspace-role.js";
@@ -996,6 +997,9 @@ export async function addCredential(
   ...args: Parameters<typeof addCredentialWrite>
 ): ReturnType<typeof addCredentialWrite> {
   refuseSourceHint(args[0].accountHint);
+  // A key to keep needs the vault's server key: refused, typed, before any
+  // write (encrypting would otherwise throw an untyped error mid-door).
+  refuseKeyWithoutVault(!!args[0].value);
   try {
     return await addCredentialWrite(...args);
   } finally {
