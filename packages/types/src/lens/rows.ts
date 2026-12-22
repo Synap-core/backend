@@ -1179,8 +1179,7 @@ function actorKey(a: ActivityActor): string {
 
 /** One newest-first item of a Happened page: a ledger row or a data change. */
 export type HappenedItem =
-  | { kind: "ledger"; row: ActivityRow }
-  | { kind: "data"; event: LensDataEvent };
+  { kind: "ledger"; row: ActivityRow } | { kind: "data"; event: LensDataEvent };
 
 /**
  * Group a newest-first Happened page — ledger rows AND data changes — by
