@@ -91,6 +91,19 @@ export const DURATIONS = {
   jobIdleFallbackPoll: { seconds: 30 },
   /** A conversation wait's floor poll (the bridge's push channel), same net. */
   conversationWaitFallbackPoll: { seconds: 60 },
+  /**
+   * A delayed job's own wake timer is kept only up to this far ahead
+   * (job-arrival.ts); further out, the idle poll is the floor.
+   */
+  delayedWakeHorizon: { minutes: 5 },
+  /** Slack added to a delayed job's wake timer, so it fires just after due. */
+  delayedWakeSlack: { seconds: 0.05 },
+  /** pg-boss records a failure just after the handler throws; read it after. */
+  jobNextDueReadDelay: { seconds: 0.25 },
+  /** How long a burst of NOTIFYs is coalesced before the listener acts. */
+  notifyDebounce: { seconds: 0.05 },
+  /** After a feed wait returns: the bridge's next one starts within this. */
+  feedGapGrace: { seconds: 5 },
 } as const satisfies Record<string, Duration>;
 
 export type DurationName = keyof typeof DURATIONS;

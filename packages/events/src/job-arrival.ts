@@ -33,6 +33,7 @@
  */
 import type PgBoss from "pg-boss";
 import { createLogger } from "@synap-core/core";
+import { windowMs } from "@synap-core/types/time";
 import { PGBOSS_SCHEMA } from "./boss-schema.js";
 import {
   listenWithHeartbeat,
@@ -46,13 +47,15 @@ const logger = createLogger({ module: "job-arrival" });
 export const JOB_ARRIVAL_CHANNEL = "pgboss_job_arrival";
 
 /** A delayed job's own wake timer is kept only up to this far ahead. */
-export const DELAYED_WAKE_HORIZON_MS = 5 * 60_000;
+export const DELAYED_WAKE_HORIZON_MS = windowMs("delayedWakeHorizon");
 
 const APPLIED = Symbol.for("synap.pgboss.arrivalNotify");
 const NEXT_DUE = Symbol.for("synap.pgboss.arrivalNextDue");
 
 /** pg-boss records a failure just after the handler throws; read it after. */
-const NEXT_DUE_READ_DELAY_MS = 250;
+const NEXT_DUE_READ_DELAY_MS = windowMs("jobNextDueReadDelay");
+
+const WAKE_SLACK_MS = windowMs("delayedWakeSlack");
 
 type Executor = {
   executeSql(sql: string, values?: unknown[]): Promise<unknown>;
@@ -121,7 +124,8 @@ function looksLikeJobInsert(sql: string, result: unknown): boolean {
 export function wakeQueueWhenNextDue(boss: PgBoss, name: string): void {
   (
     (boss as unknown as Record<symbol, unknown>)[NEXT_DUE] as
-      ((n: string) => void) | undefined
+      | ((n: string) => void)
+      | undefined
   )?.(name);
 }
 
@@ -133,7 +137,8 @@ export function applyArrivalNotify(boss: PgBoss): void {
   // A test double is not a pg-boss: no adapter to hook, so no arrival push.
   // (A real PgBoss always has getDb().executeSql; that path is unchanged.)
   const db = (typeof boss.getDb === "function" ? boss.getDb() : undefined) as
-    Executor | undefined;
+    | Executor
+    | undefined;
   if (!db || typeof db.executeSql !== "function") {
     logger.warn("pg-boss has no db adapter to hook; job arrival is not pushed");
     return;
@@ -166,7 +171,7 @@ export function applyArrivalNotify(boss: PgBoss): void {
         timers.delete(name);
         void notifyNow(name).then(() => armNext(name));
       },
-      Math.max(0, delayMs) + 50
+      Math.max(0, delayMs) + WAKE_SLACK_MS
     );
     timer.unref?.();
     timers.set(name, { at, timer });
@@ -258,7 +263,8 @@ export function applyArrivalNotify(boss: PgBoss): void {
 
   const wrap = (fn: string, optionsAt: number) => {
     const original = target[fn] as
-      ((...a: unknown[]) => Promise<unknown>) | undefined;
+      | ((...a: unknown[]) => Promise<unknown>)
+      | undefined;
     if (typeof original !== "function") return;
     const bound = original.bind(boss);
     target[fn] = async (...args: unknown[]) => {
@@ -285,7 +291,8 @@ export function applyArrivalNotify(boss: PgBoss): void {
   wrap("sendDebounced", 2);
 
   const insert = target.insert as
-    ((...a: unknown[]) => Promise<unknown>) | undefined;
+    | ((...a: unknown[]) => Promise<unknown>)
+    | undefined;
   if (typeof insert === "function") {
     const bound = insert.bind(boss);
     target.insert = async (...args: unknown[]) => {
@@ -318,7 +325,7 @@ export async function startJobArrivalListener(
   opts: JobArrivalListenerOptions
 ): Promise<{ stop: () => Promise<void> }> {
   const source = opts.source ?? postgresSource;
-  const debounceMs = opts.debounceMs ?? 50;
+  const debounceMs = opts.debounceMs ?? windowMs("notifyDebounce");
   const pending = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
