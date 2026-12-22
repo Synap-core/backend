@@ -26913,6 +26913,8 @@ export interface ProposalCluster {
 	targetType: string;
 	/** Human label for the shared target (name, else `<type> · <shortId>`). */
 	targetLabel: string;
+	/** The target's own kind when the pod resolved it (a profile slug, "rule"): the title's noun. */
+	targetKind?: string;
 	/**
 	 * `targetLabel` IS the whole heading (a deploy approval's, a ship verb's):
 	 * the row shows it as its title, with no action or kind around it.
