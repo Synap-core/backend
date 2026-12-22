@@ -16,6 +16,10 @@
  *   - `{ action: "defaults" }` → `onboarding.recordStartStep`
  *     `{ step: "defaults", patch: {} }` (the defaults step's Continue: each
  *     switch already wrote through its own setting's door);
+ *   - `{ action: "tools" | "projects" | "apps" }` → `onboarding.recordStartStep`
+ *     `{ step, patch: {} }` (the one-flow steps' Continue or Skip for now: a
+ *     tool or a template was added through the Marketplace's own install, an
+ *     app is approved on Applications; nothing rides along here);
  *   - `{ action: "skip" }` → `onboarding.dismissJourney` on the pod lens
  *     (S1 "Skip setup for now").
  * The pod re-checks everything (pod admin, a listed start, a cloud answer that
@@ -58,12 +62,22 @@ export async function POST(req: Request) {
   } else if (body?.action === "defaults") {
     procedure = "onboarding.recordStartStep";
     input = { step: "defaults", patch: {} };
+  } else if (
+    body?.action === "tools" ||
+    body?.action === "projects" ||
+    body?.action === "apps"
+  ) {
+    procedure = "onboarding.recordStartStep";
+    input = { step: body.action, patch: {} };
   } else if (body?.action === "skip") {
     procedure = "onboarding.dismissJourney";
     input = { lens: POD_LENS };
   } else {
     return Response.json(
-      { error: "action must be intent, access, defaults or skip" },
+      {
+        error:
+          "action must be intent, tools, projects, apps, access, defaults or skip",
+      },
       { status: 400 }
     );
   }
