@@ -196,8 +196,7 @@ export interface SignalCandidate {
 /** Stuck, late and nearly-due things of every declared lifecycle. */
 async function lifecycleCandidates(now: Date): Promise<SignalCandidate[]> {
   const res = (await db.execute(declaredLifecycleProfilesStatement())) as
-    | Array<{ profile_id: string }>
-    | { rows: Array<{ profile_id: string }> };
+    Array<{ profile_id: string }> | { rows: Array<{ profile_id: string }> };
   const declaredIds = (Array.isArray(res) ? res : res.rows).map(
     (r) => r.profile_id
   );

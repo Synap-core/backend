@@ -481,7 +481,9 @@ describe("approving it — one orchestrator, N links, N holds, N notes", () => {
     // The wake is decided by `settle` in the insert's transaction: a post
     // that does not pass it is stored non-waking.
     for (const call of postSpy.mock.calls) {
-      expect(call[0]).toMatchObject({ settleSessionPost: expect.any(Function) });
+      expect(call[0]).toMatchObject({
+        settleSessionPost: expect.any(Function),
+      });
     }
 
     // Approving twice changes nothing: still one orchestrator, N links.
