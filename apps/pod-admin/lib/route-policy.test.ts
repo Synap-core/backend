@@ -196,7 +196,6 @@ describe("member console", () => {
     "/applications",
     "/devices",
     "/people",
-    "/sources/add",
     "/sources/x/y",
     "/agents",
     "/governance",
@@ -219,10 +218,13 @@ describe("member console", () => {
 });
 
 describe("Sources is a member page: their own list, one page per source", () => {
-  it.each(["/sources", "/sources/c1"])("%s is a signed-in page", (path) => {
-    expect(isMemberConsolePath(path)).toBe(true);
-    expect(routeAccess(path)).toBe("signed-in");
-  });
+  it.each(["/sources", "/sources/c1", "/sources/add"])(
+    "%s is a signed-in page",
+    (path) => {
+      expect(isMemberConsolePath(path)).toBe(true);
+      expect(routeAccess(path)).toBe("signed-in");
+    }
+  );
 });
 
 describe("isBannedAdminPath", () => {

@@ -244,6 +244,12 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // is floored on the caller (`everyone` is refused to a non-admin inside the
   // service), the same floor `connectors.syncStatus` has. No reach.
   "/sources",
+  // Add a source: a member is offered only their OWN service connection
+  // (`connectors.providers`, the connect widget their own accounts page
+  // uses). The webhook path calls `integrations.adminCreateInboundSource`
+  // (`podAdminProcedure`): its row and its step are absent for a member
+  // (`showWebhookRow`, `readFlow`), and the procedure refuses one anyway.
+  "/sources/add",
 ]);
 
 /**
@@ -259,7 +265,7 @@ const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
 }> = [
   { parent: "/marketplace", except: ["updates"] },
   // The page of ONE source (`/sources/<id>`): its reads re-check the owner.
-  // The add flow is a sibling page, not this family.
+  // The add flow (`/sources/add`) is a sibling page, listed above.
   { parent: "/sources", except: ["add"] },
 ];
 

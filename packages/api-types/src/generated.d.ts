@@ -1478,6 +1478,14 @@ export interface TransitionCause {
 	 * named here never fires again in the same chain. Automation hops only.
 	 */
 	seenAutomationIds?: string[];
+	/**
+	 * The chain began at, or passed through, a source that proved only a
+	 * shared secret (an inbound delivery, an `asserted` fact). Set once and
+	 * carried on every later hop, so a fact an automation records further down
+	 * the chain is `asserted` too, whoever owns that automation: a hop that is
+	 * not itself an observation cannot launder it.
+	 */
+	unverified?: true;
 }
 /**
  * ONE TRANSITION SHAPE (status-flow plan W1): what every status move carries,
@@ -26913,6 +26921,8 @@ export interface ProposalCluster {
 	targetType: string;
 	/** Human label for the shared target (name, else `<type> · <shortId>`). */
 	targetLabel: string;
+	/** The target's own kind when the pod resolved it (a profile slug, "rule"): the title's noun. */
+	targetKind?: string;
 	/**
 	 * `targetLabel` IS the whole heading (a deploy approval's, a ship verb's):
 	 * the row shows it as its title, with no action or kind around it.
@@ -53590,6 +53600,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					chainAutomationIds?: string[] | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				contextEntityId?: string | null | undefined;
 				entityId: string;
@@ -54057,6 +54068,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					chainAutomationIds?: string[] | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				facetId: string;
 				reasoning?: string | undefined;
@@ -54605,6 +54617,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					chainAutomationIds?: string[] | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				expectedStatus?: string | null | undefined;
 				facetId: string;
