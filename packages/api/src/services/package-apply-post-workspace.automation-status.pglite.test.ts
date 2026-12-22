@@ -115,8 +115,8 @@ function automation(
     triggerConfig: {
       eventPattern:
         version === 1
-          ? "entities.create.completed"
-          : "entities.update.completed",
+          ? "entity.create.completed"
+          : "entity.update.completed",
     },
     flowDefinition: {
       nodes: [
@@ -177,7 +177,7 @@ describe("a template re-apply keeps an existing automation's status", () => {
         expect(after.status).toBe(held);
         expect(after.name).toBe("Weekly digest");
         expect(after.trigger_config.eventPattern).toBe(
-          "entities.update.completed"
+          "entity.update.completed"
         );
         expect(after.flow_definition.nodes.map((n) => n.id)).toEqual(["log-2"]);
       }
