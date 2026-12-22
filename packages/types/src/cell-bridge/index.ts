@@ -256,6 +256,16 @@ export {
   type CellBridgeReadOp,
   CELL_BRIDGE_SYNAP_ONLY_READ_OPS,
   isCellBridgeSynapOnlyReadOp,
+  RECENT_OPENED_MAX,
+  RECENT_OPENED_DEFAULT,
+  RECENT_OPENED_KINDS,
+  LAUNCHER_APPS_MAX,
+  type CellBridgeNeedsYouCountAnswer,
+  type CellBridgeRecentOpenedItem,
+  type CellBridgeRecentOpenedAnswer,
+  type CellBridgeLauncherPin,
+  type CellBridgeLauncherApp,
+  type CellBridgeLauncherAnswer,
 } from "./read-ops.js";
 export {
   CELL_BRIDGE_ANY_VALUE,

@@ -447,5 +447,12 @@
  *      on 53 refuses the unknown input name, so it holds the bundle. From 54
  *      the shape also holds the declarable inputs' new name and the decision
  *      words (`CELL_FRAME_PROPOSED_DECISIONS`).
+ *  55  held for the command bar's host items (lane B12-P1, a parallel
+ *      branch).
+ *  56  the command bar at rest (`read-ops.ts`): the person's own reads
+ *      `attention.needsYouCount`, `resources.recentOpened` (`limit`, `kinds`)
+ *      and `launcher.get`. The last two are Synap-only
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). A bundle that reads one needs 56;
+ *      a pod on 55 or less refuses it, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 54;
+export const CELL_BRIDGE_CONTRACT_VERSION = 56;

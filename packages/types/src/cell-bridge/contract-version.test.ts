@@ -32,6 +32,7 @@ import {
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
+  isCellBridgeSynapOnlyReadOp,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
   FRAME_OPEN_SLUG_KINDS,
@@ -142,6 +143,9 @@ import {
  * a frame's new conversation).
  * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
+ * 55 is held for the command bar's host items (a parallel branch).
+ * 56 adds the reads of the command bar at rest (`attention.needsYouCount`,
+ * `resources.recentOpened`, `launcher.get`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -195,6 +199,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 54: recorded from CI's first run (the Mac runs no tests): replace with the
   // hash the shape test prints.
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
+  56: "af0658726df5755855f1ea704f1f08401b894be34c41c0f50f38ee1f9d627141",
 };
 
 describe("the frame contract's version", () => {
@@ -506,5 +511,19 @@ describe("the frame contract at 51", () => {
     expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
     expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
     expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.search"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 56", () => {
+  it("is at least 56 from the command bar at rest on (the person's three reads; what they opened and pinned is Synap-only)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(56);
+    expect(CELL_BRIDGE_READ_OPS["attention.needsYouCount"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["resources.recentOpened"]).toEqual([
+      "limit",
+      "kinds",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["launcher.get"]).toEqual([]);
+    expect(isCellBridgeSynapOnlyReadOp("resources.recentOpened")).toBe(true);
+    expect(isCellBridgeSynapOnlyReadOp("launcher.get")).toBe(true);
   });
 });
