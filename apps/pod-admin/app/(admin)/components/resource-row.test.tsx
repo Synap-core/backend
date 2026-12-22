@@ -144,3 +144,38 @@ describe("the failed read", () => {
     ).not.toContain("<button");
   });
 });
+
+describe("ResourceRow quiet health and marks", () => {
+  // Fix 8: a healthy row says its time beside a dot, never a word.
+  it("draws a quiet healthy state as a dot and its time", () => {
+    const html = renderToStaticMarkup(
+      <ResourceRow
+        primary="CLI key"
+        status={{
+          kind: "healthy",
+          label: "Works",
+          quiet: true,
+          time: "2 min ago",
+        }}
+      />
+    );
+    expect(html).toContain('data-status-quiet="healthy"');
+    expect(html).toContain("2 min ago");
+    // The word is for assistive tech only.
+    expect(html).toContain('<span class="sr-only">Works</span>');
+    expect(html.match(/Works/g)).toHaveLength(2); // the tooltip and sr-only
+  });
+
+  // Fix 17: a holder stack is not a control, so the row still says it opens.
+  it("keeps the chevron on a clickable row with marks", () => {
+    const html = renderToStaticMarkup(
+      <ResourceRow
+        primary="Standard"
+        marks={<span>stack</span>}
+        onSelect={() => undefined}
+      />
+    );
+    expect(html).toContain("stack");
+    expect(html).toContain("lucide-chevron-right");
+  });
+});

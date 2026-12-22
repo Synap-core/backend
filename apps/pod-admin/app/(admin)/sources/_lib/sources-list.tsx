@@ -437,7 +437,11 @@ function SourceCardView({
         )}
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1">
-        <StatusPill kind={card.tone} label={t(`state.${card.state}`)} />
+        <StatusPill
+          kind={card.tone}
+          label={t(`state.${card.state}`)}
+          quiet={card.state === "live"}
+        />
         <span className="text-[11.5px] text-foreground/65">{arrival}</span>
       </span>
     </>

@@ -30,8 +30,7 @@ import type { LucideIcon } from "lucide-react";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import { Button } from "@heroui/react";
 import { useId, type ReactNode, type MouseEvent } from "react";
-import type { StatusKind } from "./status-pill";
-import { StatusPill } from "./status-pill";
+import { StatusPill, type StatusMark } from "./status-pill";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 
@@ -48,7 +47,12 @@ interface ResourceRowProps {
   /** The line under it: words, or words holding a door (an origin link). */
   secondary?: ReactNode;
   /** Optional right-aligned status. Absent = healthy / no-op. */
-  status?: { kind: StatusKind; label: string };
+  status?: StatusMark;
+  /**
+   * Read-only marks at the row's end (a holder stack). Unlike `actions` they
+   * are not controls, so a clickable row keeps its chevron.
+   */
+  marks?: ReactNode;
   /** Optional click handler — called when the body (not actions) is clicked. */
   onSelect?: () => void;
   /** Optional actions slot (buttons or a popover trigger) at the row's end. */
@@ -70,6 +74,7 @@ export function ResourceRow({
   primary,
   secondary,
   status,
+  marks,
   onSelect,
   actions,
   wrap = false,
@@ -143,7 +148,7 @@ export function ResourceRow({
             puts it on its own line under the subline, not beside it. */}
         {status && wrap && (
           <div className="mt-1 sm:hidden">
-            <StatusPill kind={status.kind} label={status.label} />
+            <StatusPill {...status} />
           </div>
         )}
       </div>
@@ -153,9 +158,11 @@ export function ResourceRow({
           id={statusId ?? undefined}
           className={wrap ? "hidden shrink-0 sm:block" : "shrink-0"}
         >
-          <StatusPill kind={status.kind} label={status.label} />
+          <StatusPill {...status} />
         </div>
       )}
+
+      {marks && <div className="shrink-0">{marks}</div>}
 
       {actions && (
         <div

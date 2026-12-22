@@ -22,7 +22,7 @@ export const en = {
   "chooser.preset.normal.name": "Normal",
   "chooser.preset.normal.line":
     "Does the work inside your pod, each change listed with Undo. It asks you before it shares, changes members or connects an account; your pod’s mode decides what else asks first.",
-  "chooser.preset.ask-first.name": "Ask first",
+  "chooser.preset.ask-first.name": "Asks first",
   "chooser.preset.ask-first.line":
     "Can do everything Normal can, but asks you before each change.",
   "chooser.preset.read-suggest.name": "Read & suggest",
@@ -111,7 +111,7 @@ export const fr: Catalog<typeof en> = {
   "chooser.preset.normal.name": "Normal",
   "chooser.preset.normal.line":
     "Fait le travail dans votre pod, chaque modification peut être annulée. Elle vous demande avant de partager, de changer les membres ou de connecter un compte ; le mode de votre pod décide du reste.",
-  "chooser.preset.ask-first.name": "Demander d’abord",
+  "chooser.preset.ask-first.name": "Demande d’abord",
   "chooser.preset.ask-first.line":
     "Peut tout ce que fait Normal, mais vous demande avant chaque modification.",
   "chooser.preset.read-suggest.name": "Lecture et suggestions",

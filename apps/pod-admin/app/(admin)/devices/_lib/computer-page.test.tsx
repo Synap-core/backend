@@ -381,6 +381,8 @@ describe("/devices/[id] — Add agent", () => {
       })
     );
     expect(c).toMatch(/role="status"[^>]*>Waiting for Build box…/);
+    // The agent's own mark, never a generic robot.
+    expect(c).toContain("data-agent-mark=");
     expect(text(c)).not.toContain("No key");
   });
 

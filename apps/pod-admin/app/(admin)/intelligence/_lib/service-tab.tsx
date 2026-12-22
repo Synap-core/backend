@@ -174,7 +174,7 @@ export function ServiceFacts({
             {service.serviceId}
           </span>
         </div>
-        <StatusPill kind={health.kind} label={health.label} />
+        <StatusPill {...health} />
       </div>
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-[10rem_1fr]">
         <dt className="text-[12px] text-foreground/65">Version</dt>

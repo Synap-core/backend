@@ -48,9 +48,7 @@ import { andList, areaWord } from "../../../../_lib/access/access-view";
 import { AgentMark } from "../../../../_lib/object/provenance-chips";
 import { AccessLevelMark, LevelBars } from "../../../../_lib/access/level-mark";
 import { usePersonalAgentIds } from "../../../../_lib/access/personal-agents";
-import { resolveActionRunModeLabel } from "@synap-core/types/vocabulary";
-import { MODE_ICON, MODE_TONE } from "../../../approvals/_lib/approval-line";
-import { StatusPill } from "../../../components/status-pill";
+import { VerdictMark } from "../../../components/verdict-mark";
 import { SegmentedLevelControl } from "../../../../_lib/access/level-control";
 import { ROLES_CATALOGS } from "../../../../_lib/access/roles-copy";
 import { holderHref } from "../../../access/_lib/who-can-model";
@@ -75,6 +73,7 @@ import { ResourceRowError } from "../../../components/resource-row";
 import { PERMISSIONS_CATALOGS } from "../../_lib/copy";
 import { useCreateRole } from "../../_lib/use-create-role";
 import { useRolesData } from "../../_lib/use-roles";
+import { SectionTitle } from "../../../components/section-title";
 
 /** Holders listed before "Show all N" (lists are capped). */
 const HOLDERS_SHOWN = 5;
@@ -313,9 +312,7 @@ function RoleBody({
         aria-label={t("role.allows")}
         className="mb-8 flex flex-col gap-3"
       >
-        <h2 className="text-[14px] font-medium tracking-tight text-foreground">
-          {t("role.allows")}
-        </h2>
+        <SectionTitle as="h2" title={t("role.allows")} />
         <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
           {ACCESS_AREAS.map((a) => (
             <div
@@ -360,13 +357,7 @@ function RoleBody({
               text={t("role.exceptions")}
               // The verdict as the shared chip, never a sentence: a role's
               // writes ask first unless an exception says otherwise.
-              chip={
-                <StatusPill
-                  kind={MODE_TONE.ask}
-                  label={resolveActionRunModeLabel("ask", locale)}
-                  icon={MODE_ICON.ask}
-                />
-              }
+              chip={<VerdictMark mode="ask" />}
               door={t("role.exceptions.door")}
               href={navHref("approvals")}
             />
@@ -389,9 +380,7 @@ function RoleBody({
           aria-label={tr("role.where")}
           className="mb-8 flex flex-col gap-3"
         >
-          <h2 className="text-[14px] font-medium tracking-tight text-foreground">
-            {tr("role.where")}
-          </h2>
+          <SectionTitle as="h2" title={tr("role.where")} />
           <div className="flex min-h-11 items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-2.5 text-[13px] ring-1 ring-inset ring-foreground/10">
             <span className="min-w-[9rem] text-foreground/65">
               {tr("role.where.spaces")}
@@ -406,9 +395,7 @@ function RoleBody({
           aria-label={t("role.never")}
           className="mb-8 flex flex-col gap-3"
         >
-          <h2 className="text-[14px] font-medium tracking-tight text-foreground">
-            {t("role.never")}
-          </h2>
+          <SectionTitle as="h2" title={t("role.never")} />
           <ul className="flex flex-wrap gap-2">
             {never.map((n) => (
               <li
@@ -427,14 +414,11 @@ function RoleBody({
         aria-label={t("role.holders")}
         className="mb-8 flex flex-col gap-3"
       >
-        <h2 className="flex items-baseline gap-1.5 text-[14px] font-medium tracking-tight text-foreground">
-          {t("role.holders")}
-          {data.held.isSuccess && holders.length > 0 ? (
-            <span className="text-[13px] tabular-nums text-foreground/45">
-              {holders.length}
-            </span>
-          ) : null}
-        </h2>
+        <SectionTitle
+          as="h2"
+          title={t("role.holders")}
+          count={data.held.isSuccess ? holders.length : null}
+        />
         {entry?.match === "value" && holders.length > 0 ? (
           // Held by value: a built-in role leaves no trace, so these are the
           // holders whose access matches it. One quiet line says how.

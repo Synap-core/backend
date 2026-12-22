@@ -57,7 +57,7 @@ export function KeyDrawer({
       subtitle={`${categoryLabel(categorize(apiKey))} · ${
         apiKey.keyPrefix ? `${apiKey.keyPrefix}…` : shortId(apiKey.id)
       }`}
-      headerRight={<StatusPill kind={status.kind} label={status.label} />}
+      headerRight={<StatusPill {...status} />}
       footer={
         holderPage ? (
           <Button

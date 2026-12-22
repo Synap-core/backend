@@ -308,7 +308,7 @@ function ToolCard({ item, where }: { item: ToolItem; where: string }) {
       }
       foot={
         <>
-          <StatusPill kind={item.status.kind} label={item.status.label} />
+          <StatusPill {...item.status} />
           <span className="truncate">
             {item.addOnOf
               ? `${addOnOfLine(item.addOnOf.name)} · ${where}`

@@ -243,9 +243,7 @@ function MadeCardView({ card }: { card: MadeCard }) {
       }
       foot={
         <>
-          {card.status && (
-            <StatusPill kind={card.status.kind} label={card.status.label} />
-          )}
+          {card.status && <StatusPill {...card.status} />}
           {card.address && (
             <span className="min-w-0 truncate">{card.address}</span>
           )}

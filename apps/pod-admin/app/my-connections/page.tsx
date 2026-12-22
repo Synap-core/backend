@@ -68,6 +68,7 @@ import { AppCard } from "./_lib/app-card";
 import { podAppOf, podAppRevokeNote } from "../apps/_lib/pod-app-view";
 import { ResourceRowError } from "../(admin)/components/resource-row";
 import { personError } from "../_lib/person-error";
+import { StatusPill } from "../(admin)/components/status-pill";
 
 /** How many rows a list shows before it offers "Show all N" (ui-composition §4). */
 const LIST_CAP = 6;
@@ -513,12 +514,6 @@ function KeyCard({
   // Honest STATUS (Active / Expiring soon / Expired / Revoked) — separate from
   // the TYPE badge, so an expired key never reads as a green "active" one.
   const status = keyStatus(apiKey);
-  const statusColor =
-    status.kind === "healthy"
-      ? "success"
-      : status.kind === "stale"
-        ? "warning"
-        : "default";
   const meta = [
     apiKey.createdAt ? `created ${formatRelative(apiKey.createdAt)}` : null,
     apiKey.lastUsedAt
@@ -549,9 +544,7 @@ function KeyCard({
             <Chip size="sm" variant="flat" color="default">
               {categoryLabel(category)}
             </Chip>
-            <Chip size="sm" variant="dot" color={statusColor}>
-              {status.label}
-            </Chip>
+            <StatusPill {...status} />
           </div>
         </div>
 

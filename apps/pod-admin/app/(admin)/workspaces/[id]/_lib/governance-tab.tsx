@@ -48,7 +48,7 @@ const GOVERNANCE_FIELDS: ConfigFieldSpec[] = [
   },
   {
     key: "navigationPermissions.autoApprove",
-    label: "Auto-approve AI navigation",
+    label: "AI opens panels without asking",
     description:
       "AI-suggested panel/surface opens execute immediately without user confirmation.",
     valueType: "boolean",

@@ -113,6 +113,27 @@ describe("slotTransitionsOf", () => {
       )
     ).toEqual(["s-1/Brief"]);
   });
+
+  it("a legacy slot whose first write stamps its key still moves", () => {
+    // Two slots of one name: each is found by its own derived key.
+    expect(
+      of(
+        [
+          { label: "The brief", status: "done" },
+          { label: "The brief", owner: "human" },
+        ],
+        [
+          { key: "the-brief", label: "The brief", status: "done" },
+          {
+            key: "the-brief-2",
+            label: "The brief",
+            owner: "human",
+            retiredAt: "2026-12-22",
+          },
+        ]
+      ).map((t) => [t.subjectId, t.from, t.to])
+    ).toEqual([["s-1/the-brief-2", "owed", "retired"]]);
+  });
 });
 
 describe("a declared grade comes due when its output is made (finding f3c864cc)", () => {

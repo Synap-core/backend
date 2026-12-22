@@ -90,9 +90,7 @@ export function YourAiTab() {
       <SectionCard
         title="Synap AI"
         hint="Your own AI: what apps chat with when they act for you"
-        actions={
-          <StatusPill kind={view.status.kind} label={view.status.label} />
-        }
+        actions={<StatusPill {...view.status} />}
       >
         <div className="flex flex-col gap-4">
           <p className="text-[13px] text-foreground/80">{view.sentence}</p>

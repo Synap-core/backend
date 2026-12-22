@@ -89,6 +89,7 @@ import {
   PRIMARY_CLASS,
   externalProps,
 } from "../../../../lib/exit-link";
+import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { BesideFirstLink } from "../../../_lib/beside/beside-door";
 import { kindIcon } from "../../../_lib/object/kind-icon";
 import { toneMarkClass, toneTextClass } from "../../../_lib/tone";
@@ -910,9 +911,7 @@ function AskerMark({
   const label = asker.kind === "agent" ? asker.name : asker.label;
   const body = (
     <>
-      {asker.kind === "agent" && (
-        <Bot className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-      )}
+      {asker.kind === "agent" && <AgentMark name={asker.name} />}
       <span className="truncate">{label}</span>
     </>
   );
