@@ -37038,6 +37038,119 @@ export type SyncCounts = {
 	 */
 	unchanged?: number;
 };
+declare const INTAKE_ARRIVALS: readonly [
+	"pull",
+	"push",
+	"feed"
+];
+export type IntakeArrival = (typeof INTAKE_ARRIVALS)[number];
+declare const INTAKE_TYPES: readonly [
+	{
+		readonly arrival: readonly [
+			"pull"
+		];
+		readonly key: "event";
+		readonly landsAs: readonly [
+			"event",
+			"person",
+			"company"
+		];
+		readonly look: "calendar";
+		readonly shape: "event/record";
+	},
+	{
+		readonly arrival: readonly [
+			"pull"
+		];
+		readonly key: "contact";
+		readonly landsAs: readonly [
+			"person",
+			"company"
+		];
+		readonly look: "table";
+		readonly shape: "person/contact";
+	},
+	{
+		readonly arrival: readonly [
+			"pull",
+			"push"
+		];
+		readonly key: "mail";
+		readonly landsAs: readonly [
+			"mail",
+			"person",
+			"company"
+		];
+		readonly look: "list";
+		readonly shape: "channel/thread";
+	},
+	{
+		readonly arrival: readonly [
+			"push"
+		];
+		readonly key: "message";
+		readonly landsAs: readonly [
+			"person",
+			"company"
+		];
+		readonly look: "list";
+		readonly shape: "channel/message";
+	},
+	{
+		readonly arrival: readonly [
+			"push"
+		];
+		readonly key: "booking";
+		readonly landsAs: readonly [
+			"event",
+			"person"
+		];
+		readonly look: "calendar";
+		readonly shape: "event/record";
+	},
+	{
+		readonly arrival: readonly [
+			"push"
+		];
+		readonly key: "transcript";
+		readonly landsAs: readonly [
+			"person",
+			"company"
+		];
+		readonly look: "list";
+		readonly shape: "channel/message";
+	}
+];
+export type IntakeTypeKey = (typeof INTAKE_TYPES)[number]["key"];
+declare const INTAKE_OFFER_SOURCES: readonly [
+	"installed",
+	"providers",
+	"catalog"
+];
+export type IntakeOfferSource = (typeof INTAKE_OFFER_SOURCES)[number];
+declare const INTAKE_OFFER_STATES: readonly [
+	"connected",
+	"installed",
+	"installable"
+];
+export type IntakeOfferState = (typeof INTAKE_OFFER_STATES)[number];
+export interface IntakeOffer {
+	/** The service id, else `package:` / `capability:` / `provider:` + id. */
+	key: string;
+	packageSlug?: string;
+	capabilityId?: string;
+	providerId?: string;
+	name: string;
+	state: IntakeOfferState;
+	connect: "broker" | "none" | "vault";
+	arrival: IntakeArrival;
+}
+export interface IntakeOffersResult {
+	intake: IntakeTypeKey;
+	offers: IntakeOffer[];
+	/** Sources whose read failed or was partial: offers may be MISSING. */
+	unavailable: IntakeOfferSource[];
+}
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
 	externalId: string | null;
@@ -52134,6 +52247,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				skippedByMapping: number;
 				skippedByRule: Record<string, number>;
 			};
+		}>;
+		intakeOffers: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				intake: string;
+			};
+			meta: object;
+			output: IntakeOffersResult;
 		}>;
 		intakeRules: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
