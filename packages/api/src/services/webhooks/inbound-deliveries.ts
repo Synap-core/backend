@@ -132,7 +132,7 @@ export async function listInboundDeliveries(input: {
           : undefined
       )
     )
-    .orderBy(desc(inboundDeliveries.receivedAt), desc(inboundDeliveries.id))
+    .orderBy(desc(inboundDeliveries.receivedAt), asc(inboundDeliveries.id))
     .limit(limit + 1);
 
   const page = rows.slice(0, limit);
