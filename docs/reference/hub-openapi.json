@@ -7403,6 +7403,36 @@
         },
         "required": ["sources", "unavailable"]
       },
+      "ConnectorSourceItems": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entityId": { "type": "string" },
+                "title": { "type": "string" },
+                "url": { "type": ["string", "null"] },
+                "profileSlug": { "type": ["string", "null"] },
+                "relevanceScore": { "type": ["number", "null"] },
+                "at": { "type": "string" }
+              },
+              "required": [
+                "entityId",
+                "title",
+                "url",
+                "profileSlug",
+                "relevanceScore",
+                "at"
+              ]
+            }
+          },
+          "nextCursor": { "type": ["string", "null"] },
+          "readThrough": { "type": ["string", "null"] }
+        },
+        "required": ["items", "nextCursor", "readThrough"]
+      },
       "ConnectorConnectResult": {
         "type": "object",
         "properties": {
@@ -46358,6 +46388,98 @@
           },
           "500": {
             "description": "Failed to list sources",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connectors/sources/{sourceConfigId}/items": {
+      "get": {
+        "tags": ["Connectors"],
+        "summary": "What a source brought since you last read it (stateless: pass readThrough back as since)",
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "sourceConfigId",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Items newest first, a cursor and what was read through",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorSourceItems"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Source not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Failed to read the source's items",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
