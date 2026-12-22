@@ -772,16 +772,18 @@ run_update --release "$R2"; rc=$?
   && [ "$(last hop.from)" = "$R1" ] && [ "$(last 'hop.via|join(",")')" = v1.2.10 ] && [ "$(last hop.to)" = "$R2" ] \
   && jq -e 'select(.kind == "pod.update.hop" and .via == "v1.2.10" and .from == "'"$R1"'" and .to == "'"$R2"'")' "$DEPLOY/state/events.jsonl" >/dev/null \
   && grep -q '^SYNAP_EVENT .*"kind":"pod.update.hop"' "$S/out" \
-  && ok "hop: below minFrom, the engine updates to minFromRelease first (full update), then to the target — both applied, the hop named in the record and event" || { bad "hop: rc=$rc cur=$(cur_id) v1.2.10=[$(events_to v1.2.10)] target=[$(events_to "$R2")] record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+  && ok "hop: below minFrom, the engine updates to minFromRelease first (full update), then to the target — both applied, the hop named in the record and event" || { bad "hop: rc=$rc cur=$(cur_id) v1.2.10=[$(events_to v1.2.10)] target=[$(events_to "$R2")] migrates=$(migrates) via=[$(last 'hop.via|join(",")')] taking=$(grep -c "Taking v1.2.10 first" "$S/out") event=$(grep -c '^SYNAP_EVENT .*"kind":"pod.update.hop"' "$S/out") hopev=$(grep -c pod.update.hop "$DEPLOY/state/events.jsonl")"; show; }
 # The lock covers the chain: nothing else ran in between, the child never took a lock of its own.
 [ ! -e "$DEPLOY/state/update.lock.d" ] && ! grep -q "another pod operation" "$S/out" \
   && ok "hop: the child and the re-run ran under the one update lock (no busy refusal, no stale lock)" || { bad "hop: lock"; show; }
 
 # the unattended path (timer / pod-agent request): same chain, the request answered by the final record
 setup hopreq r1; publish v1.2.10 0012_new.sql bundle; publish "$R2" 0012_new.sql bundle; mfrel "$R2" 0012_new.sql v1.2.10
+mkdir -p "$TMP/cosignok"; printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/cosignok/cosign"; chmod +x "$TMP/cosignok/cosign"   # unattended enforces signatures
+for r in v1.2.10 "$R2"; do echo '{"bundle":"fake"}' > "$TMP/rel/$r/release.json.sigstore.json"; done
 mkdir -p "$DEPLOY/state/requests"; printf '{"schema":1,"id":"req-hop-1","release":"%s","requestedBy":"test"}\n' "$R2" > "$DEPLOY/state/requests/update.json"
-run_update --unattended; rc=$?
-[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last request)" = req-hop-1 ] && [ "$(last status)" = succeeded ] && [ "$(last hop.via[0])" = v1.2.10 ] && [ "$(events_to v1.2.10)" = "succeeded " ] \
+PATH="$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last request)" = req-hop-1 ] && [ "$(last status)" = succeeded ] && [ "$(last 'hop.via[0]')" = v1.2.10 ] && [ "$(events_to v1.2.10)" = "succeeded " ] \
   && ok "hop: an unattended request takes the hop too, and the final record answers the request and names the hop" || { bad "hopreq: rc=$rc cur=$(cur_id) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 
 # the hop fails (its canary): rolled back there, the target is never attempted, the outcome says so
@@ -792,6 +794,7 @@ FAKE_CANARY_BAD=1 run_update --release "$R2"; rc=$?
   && ok "hopfail: a hop that rolls back stops the chain — the pod stays on $R1, $R2 is not attempted, the outcome is recorded" || { bad "hopfail: rc=$rc cur=$(cur_id) migrates=$(migrates) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 
 # a hop older than the running release is a downgrade: refused as today, nothing taken
+asrel() { jq --arg id "$1" '.id = $id' "$DEPLOY/state/current-release.json" > "$TMP/x" && mv "$TMP/x" "$DEPLOY/state/current-release.json"; }
 setup hopold r1; asrel v1.3.0; publish v1.2.10 0012_new.sql bundle; publish "$R2" 0012_new.sql bundle; mfrel "$R2" 0012_new.sql v1.2.10
 run_update --release "$R2"; rc=$?
 [ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "below minFrom 0012_new.sql: update to v1.2.10 first" ] && [ "$(cur_id)" = v1.3.0 ] \
