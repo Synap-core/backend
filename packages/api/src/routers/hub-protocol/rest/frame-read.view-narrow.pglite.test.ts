@@ -164,7 +164,7 @@ beforeAll(async () => {
   );
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values
-       (gen_random_uuid(), $1, $3, 'owner'), (gen_random_uuid(), $1, $4, 'member'),
+       (gen_random_uuid(), $1, $3, 'owner'), (gen_random_uuid(), $1, $4, 'editor'),
        (gen_random_uuid(), $2, $5, 'owner')`,
     [W, WC, A, B, C]
   );
