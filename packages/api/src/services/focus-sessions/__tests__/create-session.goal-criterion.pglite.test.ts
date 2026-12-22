@@ -67,9 +67,7 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
   NotificationService: { create: async () => ({ id: randomUUID() }) },
 }));
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { deriveGoalCriteria } from "@synap-core/types/units";
 import type { SessionCriterion } from "@synap/playbooks";
 import {
@@ -106,23 +104,6 @@ const OWN: SessionCriterion = {
   check: { kind: "evidence", evidenceKey: "tests" },
 };
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]") ? t : BASIC.test(t) ? t : "text";
-    const def =
-      c.name === "created_at" || c.name === "started_at"
-        ? " default now()"
-        : c.name === "metadata"
-          ? " default '{}'::jsonb"
-          : "";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -184,14 +165,7 @@ const pass = (sessionId: string, criterionKey: string) =>
   });
 
 beforeAll(async () => {
-  for (const value of Object.values(schema)) {
-    if (!is(value, PgTable)) continue;
-    try {
-      await h.client!.exec(ddlFor(value));
-    } catch {
-      // A table PGlite cannot express is not one these doors read.
-    }
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(
     `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
      values ($1, $2, null, 'Website', 'active', now(), now())`,
@@ -320,6 +294,29 @@ describe("who may prove what does not change", () => {
 });
 
 describe("a copied criterion never holds the run", () => {
+  it("a playbook's own criterion under the same key stays as the playbook has it", async () => {
+    const trackId = await goal();
+    const templateId = randomUUID();
+    const strict = { ...PAGES, statement: "Every page checked by a person" };
+    await q(
+      `insert into playbooks (id, name, created_by, workspace_id, status, executor, goal_template, version, criteria, stages, params, expected_outputs, metadata, created_at, updated_at)
+       values ($1, 'Migrate a page', $2, null, 'active', 'is-agent', 'Migrate', 1, $3::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, now(), now())`,
+      [templateId, USER, JSON.stringify([strict])]
+    );
+    const { session } = await started({
+      trackId,
+      templateId,
+      goalCriterionKeys: ["pages", "links"],
+    });
+    const stored = await criteriaOf(session.id);
+    // Still required, still the playbook's words; the other key is the goal's.
+    expect(stored.find((c) => c.key === "pages")).toEqual(strict);
+    expect(stored.find((c) => c.key === "links")).toMatchObject({
+      required: false,
+      fromGoal: true,
+    });
+  });
+
   it("open or failed, it does not refuse the close; the session's own still does", async () => {
     const trackId = await goal();
     const { session } = await started({

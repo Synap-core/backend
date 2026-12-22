@@ -85,6 +85,7 @@ import type {
   FocusSession,
 } from "@synap/database/schema";
 import {
+  collectPlaybookCriteria,
   resolveStageCategory,
   type PlaybookStageCategory,
 } from "@synap/playbooks";

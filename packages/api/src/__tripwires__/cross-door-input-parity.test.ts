@@ -801,6 +801,9 @@ const ASK_PERSON_WITHHELD = [
   "trackId",
   "trackStage",
   "criteria",
+  // Which goal criteria the session works on: added onto `criteria`, withheld
+  // too.
+  "goalCriterionKeys",
   "followPlaybookId",
   "params",
   "followStageKey",
