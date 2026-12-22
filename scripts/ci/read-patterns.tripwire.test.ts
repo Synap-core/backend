@@ -568,9 +568,70 @@ const ended = drizzleSql\`EXISTS (
           "key-cast-to-text"
         )
       ).toHaveLength(1);
+    });
+
+    // 22 Dec 2026: `.from(links).innerJoin(focusSessions, <pk::text = link
+    // column>)` probes the JOINED table by a cast key, a scan of every session
+    // per probe (the parent-session read: 43 ms, 0.1 ms as a key probe).
+    it("flags a join that probes focus_sessions by its key cast to text", () => {
+      const n = (code: string) =>
+        sitesIn(`${IMPORTS}${code}`, "key-cast-to-text").length;
+      expect(
+        n(
+          "q.from(links).innerJoin(focusSessions, eq(drizzleSql`${focusSessions.id}::text`, links.fromId));"
+        )
+      ).toBe(1);
+      expect(
+        n(
+          "q.from(links).innerJoin(focusSessions, drizzleSql`${links.fromId} = ${focusSessions.id}::text`);"
+        )
+      ).toBe(1);
+      // The condition written in a `const`, resolved in its own scope: a
+      // fixed `join` in another function does not hide the bad one.
+      expect(
+        n(`function a() {
+  const join = eq(focusSessions.id, uuidFromTextSql(drizzleSql\`\${links.fromId}\`));
+  return q.from(links).innerJoin(focusSessions, join);
+}
+function b() {
+  const join = eq(drizzleSql\`\${focusSessions.id}::text\`, links.toId);
+  return q.from(links).innerJoin(focusSessions, join);
+}`)
+      ).toBe(1);
+      expect(
+        n(
+          "const u = drizzleSql`SELECT 1 FROM ${links} JOIN ${focusSessions} ON ${focusSessions.id}::text = ${links.fromId} WHERE 1 = 1`;"
+        )
+      ).toBe(1);
+    });
+
+    it("passes the key-probe fix and a cast on the DRIVING table", () => {
+      const n = (code: string) =>
+        sitesIn(`${IMPORTS}${code}`, "key-cast-to-text").length;
+      expect(
+        n(
+          "q.from(links).innerJoin(focusSessions, eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`)));"
+        )
+      ).toBe(0);
+      expect(
+        n(
+          "const u = drizzleSql`SELECT 1 FROM ${links} JOIN ${focusSessions} ON ${focusSessions.id} = ${uuidFromTextSql(drizzleSql`${links.fromId}`)}`;"
+        )
+      ).toBe(0);
+      // `links` is probed by its own (from_type, from_id) index here.
+      expect(
+        n(
+          "q.from(focusSessions).innerJoin(links, eq(links.fromId, drizzleSql`${focusSessions.id}::text`));"
+        )
+      ).toBe(0);
+    });
+
+    // Scope, measured: only focus_sessions (JOINED_KEY_CAST_TABLES). The same
+    // join into a small table (tools, skills, …) is not reported.
+    it("does not report a joined-key cast on a table outside the scope", () => {
       expect(
         sitesIn(
-          `${IMPORTS}q.innerJoin(focusSessions, eq(drizzleSql\`\${focusSessions.id}::text\`, links.fromId));`,
+          `${IMPORTS}q.from(links).innerJoin(tools, eq(drizzleSql\`\${tools.id}::text\`, links.toId));`,
           "key-cast-to-text"
         )
       ).toHaveLength(0);

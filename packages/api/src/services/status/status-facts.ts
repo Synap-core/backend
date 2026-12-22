@@ -27,6 +27,7 @@ import {
   proposals,
   ProposalStatus,
   type HoldSubjectRef,
+  uuidFromTextSql,
 } from "@synap/database";
 import { profiles, subjectEnteredStatus } from "@synap/database/schema";
 import type { AnyColumn, SQL } from "drizzle-orm";
@@ -1197,7 +1198,7 @@ async function readOpenChildren(
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.fromId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
     )
     .where(
       and(

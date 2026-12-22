@@ -447,5 +447,14 @@
  *      on 53 refuses the unknown input name, so it holds the bundle. From 54
  *      the shape also holds the declarable inputs' new name and the decision
  *      words (`CELL_FRAME_PROPOSED_DECISIONS`).
+ *  55  a view takes the host's search and stage filter (plan dedcc7ab,
+ *      decision 3a603738; `CellFrameViewNarrow`): `views.execute` gains
+ *      `search` and `statuses` (a list param already), `lifecycle.board`
+ *      gains `search`, and the init context gains `narrow` (a change
+ *      arrives as a `synap:update`, no reload). They NARROW the saved view:
+ *      the pod ANDs them onto its stored filters inside the same access
+ *      scope; never a replace, never a widen. A bundle that sends them
+ *      needs 55: an older host drops the params and shows the whole view,
+ *      so it holds the bundle. (Renumbered from 54: #2410 took 54 first.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 54;
+export const CELL_BRIDGE_CONTRACT_VERSION = 55;

@@ -7,7 +7,10 @@
  * posts it to the pod's Hub door `observations.append`
  * (packages/api/src/routers/hub-protocol/observations.ts):
  *
- *   (pull_request_target is read exactly as pull_request; a fork's PR → nothing)
+ *   (the workflow never sees a pull_request event: GitHub refuses
+ *   pull_request_target here, and a pull_request run is the PR's own code.
+ *   A PR event arrives as a workflow_run of "PR events" (pr-events.yml, no
+ *   secret) and the PR is read from GitHub's API: prEventObservation.)
  *   pull_request opened/reopened    → dev.pr_opened
  *   pull_request closed, merged     → dev.pr_merged (`intoDefault`: into the
  *                                     repo's default branch, not a stacked base)
@@ -20,8 +23,8 @@
  *                                     log tails, read from the run's jobs)
  *
  * `enqueued` and `requested` are mapped here but only reach the script once
- * pod-observations.yml subscribes to them (its `on:` lists opened / reopened /
- * closed and completed today).
+ * the workflows subscribe to them (pr-events.yml lists opened / reopened /
+ * closed, pod-observations.yml completed runs of CI and PR events today).
  *
  * The payloads are the dev-loop contract (packages/types/src/events/dev-loop.ts,
  * which the door checks per item); the tripwire parses every one with it. No
@@ -41,10 +44,16 @@
  * an unreachable pod → exits 1, so the run shows red instead of reading as
  * "the pod heard it".
  *
+ * `early --input=FILE` is the other entry: run by
+ * .github/workflows/draft-tests-post.yml (workflow_run of "Draft tests", the
+ * default branch's copy), it posts a RED Early tripwires verdict of a draft
+ * (earlyObservation below). The verdict file is written by the PR's own code,
+ * so it is UNTRUSTED: everything that decides the post comes from GitHub.
+ *
  * Self-contained on purpose (node: builtins + global fetch): the workflow runs
  * it with no install.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 /**
@@ -96,6 +105,13 @@ export const REQUIRED_CHECK_NAMES = [
 
 /** The one workflow whose runs are "the PR's checks" (a copy of ciRunCountsAsChecks). */
 export const CI_WORKFLOW = "CI";
+
+/**
+ * .github/workflows/pr-events.yml's `name:`: a no-secret workflow on
+ * pull_request opened/reopened/closed whose finished run wakes
+ * pod-observations.yml (workflow_run), which reads the PR from the API.
+ */
+export const PR_EVENTS_WORKFLOW = "PR events";
 
 /**
  * The required-checks verdict of a PR head (finding 1bff8284). `checkRuns` =
@@ -264,6 +280,72 @@ function runObservation(run, repo, sessionId, requiredChecks, draft, failure) {
 }
 
 /**
+ * A run of "PR events" this recent after the PR's creation is its `opened`;
+ * an open PR older than that is a `reopened`. The run's payload does not say
+ * which action started it, and the PR run's own output is never read.
+ */
+export const OPENED_WITHIN_MS = 10 * 60 * 1000;
+
+/**
+ * The dev.pr_opened / dev.pr_merged / dev.pr_closed fact for a finished run
+ * of "PR events" (pr-events.yml), built ONLY from GitHub's data: the
+ * workflow_run event (its workflow, event, head repository and head branch)
+ * and `pull`, the PR read with pod-observations.yml's token (number, state,
+ * merged, merged_at, merge commit, draft, body). Nothing the PR's run
+ * produced is read. Null for a fork's run or PR, a run of any other event or
+ * workflow, or a PR whose branch is not the run's. The action comes from the
+ * PR's state: closed → closed; open → opened, or reopened when the PR is
+ * older than OPENED_WITHIN_MS at the run's start. Pure.
+ */
+export function prEventObservation(payload, pull) {
+  const run = payload?.workflow_run;
+  const repo = payload?.repository?.full_name;
+  if (!run || typeof repo !== "string" || payload.action !== "completed")
+    return null;
+  if (run.name !== PR_EVENTS_WORKFLOW || run.event !== "pull_request")
+    return null;
+  if (!isInRepoBranch({ head: { repo: run.head_repository } }, repo))
+    return null;
+  if (!pull || !isInRepoBranch(pull, repo)) return null;
+  if (typeof run.head_branch !== "string" || pull.head?.ref !== run.head_branch)
+    return null;
+  let action = null;
+  if (pull.state === "closed") action = "closed";
+  else if (pull.state === "open") {
+    const age = Date.parse(run.created_at) - Date.parse(pull.created_at);
+    action = age > OPENED_WITHIN_MS ? "reopened" : "opened";
+  }
+  if (!action) return null;
+  return prObservation(action, pull, repo, payload.repository.default_branch);
+}
+
+/**
+ * The PR of a "PR events" run, read from the API: the run's own
+ * `pull_requests` (GitHub's match), else the PRs of its head commit (a
+ * closed PR's run may list none). Only a same-repo PR of the run's branch.
+ */
+async function prEventPull(payload, token) {
+  const run = payload?.workflow_run;
+  const repo = payload?.repository?.full_name;
+  if (!run || !repo || !token) return null;
+  const sameBranch = (p) =>
+    isInRepoBranch(p, repo) && p?.head?.ref === run.head_branch;
+  let number = (run.pull_requests ?? []).find((p) =>
+    Number.isInteger(p?.number)
+  )?.number;
+  if (!number && typeof run.head_sha === "string") {
+    const pulls = await github(
+      `repos/${repo}/commits/${run.head_sha}/pulls`,
+      token
+    );
+    number = (Array.isArray(pulls) ? pulls : []).find(sameBranch)?.number;
+  }
+  return Number.isInteger(number)
+    ? github(`repos/${repo}/pulls/${number}`, token)
+    : null;
+}
+
+/**
  * The observation for one GitHub event, or null when the event is not one we
  * report (another pull_request action, a run from a fork).
  *
@@ -283,18 +365,7 @@ export function observationFromEvent(
 ) {
   const repo = payload?.repository?.full_name;
   if (!repo) return null;
-  // pull_request_target (the workflow's trigger: it keeps the PR's code away
-  // from the key) carries the same `pull_request` payload. It also hands
-  // secrets to a fork's PR, so a fork's PR is not reported at all.
-  if (
-    (eventName === "pull_request" || eventName === "pull_request_target") &&
-    payload.pull_request
-  ) {
-    if (
-      eventName === "pull_request_target" &&
-      !isInRepoBranch(payload.pull_request, repo)
-    )
-      return null;
+  if (eventName === "pull_request" && payload.pull_request) {
     return prObservation(
       payload.action,
       payload.pull_request,
@@ -670,11 +741,50 @@ const EARLY_STEPS = 5;
 const EARLY_TAIL = 600;
 
 /**
+ * The failing-file kinds `draft-tests.mjs report --post-out` writes; any
+ * other kind in the (untrusted) verdict file is dropped.
+ */
+const EARLY_KINDS = new Set(["test", "fixed", "stale"]);
+/** The largest verdict file read; a bigger one is not a verdict (untrusted input). */
+export const EARLY_INPUT_MAX_BYTES = 64 * 1024;
+
+/**
+ * The pull_request-shaped payload earlyObservation reads, built ONLY from what
+ * GitHub reports for a finished "Draft tests" run (draft-tests-post.yml): the
+ * event's `workflow_run` (its event, head repository and head sha) and `pull`,
+ * the run's PR read with that job's token (number, draft state, branch, body).
+ * Null unless it is a pull_request run of a DRAFT PR whose branch is in this
+ * repository: a fork's PR, a run of any other event (a branch can add a
+ * workflow named "Draft tests") and a ready PR post nothing. Pure.
+ */
+export function earlyRunPayload(payload, pull) {
+  const run = payload?.workflow_run;
+  const repo = payload?.repository?.full_name;
+  if (!run || typeof repo !== "string" || run.event !== "pull_request")
+    return null;
+  if (!isInRepoBranch({ head: { repo: run.head_repository } }, repo))
+    return null;
+  const sha = run.head_sha;
+  const number = run.pull_requests?.[0]?.number;
+  if (typeof sha !== "string" || !sha || !Number.isInteger(number)) return null;
+  if (!pull || pull.number !== number || pull.draft !== true) return null;
+  if (!isInRepoBranch(pull, repo)) return null;
+  return {
+    repository: payload.repository,
+    // The run's head sha, not the PR's current one: the verdict is that run's.
+    pull_request: { ...pull, head: { ...pull.head, sha } },
+  };
+}
+
+/**
  * The `ci.finished` observation for a RED Early tripwires verdict of a draft
  * (draft-tests.yml), or null when nothing is posted: the verdict is not red,
  * the PR body names no `Pod session:`, or every red is a timeout. `payload`
- * is the pull_request event's (the body comes from it: no GitHub token),
- * `input` the JSON `draft-tests.mjs report --post-out` wrote. Pure.
+ * is earlyRunPayload's (GitHub's facts: the PR, its body, the run's sha),
+ * `input` the JSON `draft-tests.mjs report --post-out` wrote. That file is
+ * written by the PR's code, so it is UNTRUSTED: it only says red or not and
+ * fills the capped, cleaned failure lines; the type, subject, session and
+ * every other field come from `payload`. Pure.
  */
 export function earlyObservation(payload, input, { runUrl } = {}) {
   const pr = payload?.pull_request;
@@ -684,13 +794,18 @@ export function earlyObservation(payload, input, { runUrl } = {}) {
   const sessionId = podSessionFromBody(pr.body);
   if (!sessionId) return null;
   const files = (Array.isArray(input.files) ? input.files : []).filter(
-    (f) => f?.file && !TIMEOUT_RE.test(String(f.reason ?? ""))
+    (f) =>
+      typeof f?.file === "string" &&
+      f.file &&
+      EARLY_KINDS.has(f.kind) &&
+      !TIMEOUT_RE.test(String(f.reason ?? ""))
   );
   if (!files.length) return null;
   const steps = files.slice(0, EARLY_STEPS).map((f) => {
-    const reason = cleanLine(f.reason ?? "").trim();
+    const reason = cleanLine(String(f.reason ?? "")).trim();
+    const hint = cleanLine(String(f.hint ?? "")).trim();
     const tail =
-      `${f.kind}${reason ? `: ${reason}` : ""}.${f.hint ? ` Fix: ${f.hint}` : ""}`.slice(
+      `${f.kind}${reason ? `: ${reason}` : ""}.${hint ? ` Fix: ${hint}` : ""}`.slice(
         0,
         EARLY_TAIL
       );
@@ -757,7 +872,21 @@ export function isKeyRefusal(error) {
   return typeof error === "string" && KEY_REFUSAL_RE.test(error);
 }
 
-/** `early --input=FILE`: post a red Early tripwires verdict; nothing otherwise. */
+/** The verdict file, or null: missing, too big or not JSON (it is untrusted). */
+function readEarlyInput(path) {
+  try {
+    if (statSync(path).size > EARLY_INPUT_MAX_BYTES) return null;
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `early --input=FILE`: post a red Early tripwires verdict; nothing otherwise.
+ * Run by draft-tests-post.yml (workflow_run): the PR comes from GitHub's API,
+ * never from the verdict file.
+ */
 async function earlyMain(args) {
   const podUrl = process.env.SYNAP_POD_URL;
   const key = process.env.SYNAP_OBS_KEY;
@@ -765,27 +894,32 @@ async function earlyMain(args) {
     console.log("No pod configured. Nothing posted.");
     return;
   }
-  const inputPath = args.find((a) => a.startsWith("--input="))?.slice(8);
-  let input = null;
-  try {
-    input = JSON.parse(readFileSync(inputPath ?? "", "utf8"));
-  } catch {
-    console.log("No Early tripwires verdict file. Nothing posted.");
-    return;
-  }
   const payload = JSON.parse(
     readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")
   );
-  const {
-    GITHUB_SERVER_URL: server,
-    GITHUB_REPOSITORY: repo,
-    GITHUB_RUN_ID: run,
-  } = process.env;
-  const obs = earlyObservation(payload, input, {
-    runUrl:
-      server && repo && run
-        ? `${server}/${repo}/actions/runs/${run}`
-        : undefined,
+  const run = payload?.workflow_run;
+  const repo = payload?.repository?.full_name;
+  const number = run?.pull_requests?.[0]?.number;
+  const token = process.env.GITHUB_TOKEN;
+  const pull =
+    repo && Number.isInteger(number) && token
+      ? await github(`repos/${repo}/pulls/${number}`, token)
+      : null;
+  const prPayload = earlyRunPayload(payload, pull);
+  if (!prPayload) {
+    console.log(
+      "Not a pull_request run of a draft PR from this repository. Nothing posted."
+    );
+    return;
+  }
+  const inputPath = args.find((a) => a.startsWith("--input="))?.slice(8);
+  const input = inputPath ? readEarlyInput(inputPath) : null;
+  if (!input) {
+    console.log("No Early tripwires verdict file. Nothing posted.");
+    return;
+  }
+  const obs = earlyObservation(prPayload, input, {
+    runUrl: typeof run.html_url === "string" ? run.html_url : undefined,
   });
   if (!obs) {
     console.log(
@@ -819,6 +953,11 @@ async function main() {
     readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")
   );
   const isRun = eventName === "workflow_run";
+  if (isRun && payload.workflow_run?.name === PR_EVENTS_WORKFLOW) {
+    const pull = await prEventPull(payload, process.env.GITHUB_TOKEN);
+    await postFact(podUrl, key, prEventObservation(payload, pull), "PR events");
+    return;
+  }
   const { sessionId, requiredChecks, draft } = isRun
     ? await runPrFacts(payload, process.env.GITHUB_TOKEN)
     : { sessionId: null, requiredChecks: null, draft: false };
@@ -832,8 +971,13 @@ async function main() {
     draft,
     failure,
   });
+  await postFact(podUrl, key, obs, `${eventName}/${payload.action}`);
+}
+
+/** Post one fact (or say why nothing was); a key refusal warns, any other error reds the run. */
+async function postFact(podUrl, key, obs, what) {
   if (!obs) {
-    console.log(`Nothing to report for ${eventName}/${payload.action}.`);
+    console.log(`Nothing to report for ${what}.`);
     return;
   }
   const error = await postObservation(podUrl, key, obs);

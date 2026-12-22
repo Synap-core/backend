@@ -10,7 +10,7 @@
  *   filters  ONE row: search · what comes in · state · space · whose (admins)
  *   cards    needs-you first; each a door to the connection's page
  *
- * It reads `connectors.sources` (one list over the four stores, both lenses;
+ * It reads `connectors.sources` (one list over the five stores, both lenses;
  * slice U2), `sourceConfigs.list` (only for the older pollers' drawer) and
  * `workspaces.list` (space names). A failed read says so with Retry, never an
  * empty list; a store that could not be read is named above the list.

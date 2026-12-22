@@ -16,9 +16,11 @@
  * flake retry and the same per-package vitest configs, in ONE shard.
  * Shadow: the verdict goes to the job summary and to file annotations; the
  * job never fails on it and posts no PR comment. A RED verdict is also sent
- * to the pod (pod-observation.mjs `early`, a final continue-on-error step):
- * the pod routes it to the PR author's session by the PR body's
- * `Pod session:` line. Green and crashed post nothing.
+ * to the pod: the job keeps the --post-out file as an artifact, and
+ * .github/workflows/draft-tests-post.yml (workflow_run: the default branch's
+ * pod-observation.mjs `early`, the only place the pod key lives) posts it to
+ * the PR author's session (the PR body's `Pod session:` line, read from
+ * GitHub's API). Green and crashed post nothing.
  *
  * ── TARGETED TESTS (label `run-tests`, sticky) ───────────────────────────────
  * The test files ci-changes.mjs targetedTests() selects (the changed test
@@ -34,6 +36,7 @@
  *       the ratchet run's job summary and annotations; always exits 0.
  *       --post-out: the verdict and failing files with a fix hint, as JSON,
  *       for `node scripts/pod-observation.mjs early --input=FILE`
+ *       (draft-tests-post.yml; untrusted there: this file runs PR code)
  *   node scripts/ci/draft-tests.mjs targeted
  *       env BASE_SHA, HEAD_SHA: `files` (space-separated) and `count` to
  *       GITHUB_OUTPUT; exits 1 when the changed files cannot be read

@@ -25,6 +25,7 @@ import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "../client-pg.js";
 import { focusSessions } from "../schema/focus-sessions.js";
 import { links } from "../schema/links.js";
+import { uuidFromTextSql } from "./uuid-from-text.js";
 import {
   WORKER_IN_FLIGHT_SESSION_STATUSES,
   WORKER_TARGET_LINK_ROLE,
@@ -140,7 +141,10 @@ export async function listOpenWorkerTargetSessions(entityId: string): Promise<
       >`${focusSessions.metadata}->'worker'->>'profileSlug'`,
     })
     .from(links)
-    .innerJoin(focusSessions, eq(sql`${focusSessions.id}::text`, links.fromId))
+    .innerJoin(
+      focusSessions,
+      eq(focusSessions.id, uuidFromTextSql(sql`${links.fromId}`))
+    )
     .where(
       and(
         eq(links.fromType, "session"),

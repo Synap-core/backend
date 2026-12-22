@@ -988,6 +988,58 @@ async function endFailedRun(p: {
 }
 
 /**
+ * A RUN A GATE REFUSED STOPS (root causes ed69d327, 22 Dec 2026: a run whose
+ * every turn was refused asked "Continue at Read the marks?" three times, and
+ * each Yes bought one turn and two automatic continuations into the same
+ * refusal). Read before any automatic continuation or keep-going ask,
+ * attended or not: a refusal ends the run `failed` (`access_refused`) with
+ * the words that name what to allow (`refusedRunWords`); the refusal already
+ * filed the key's access request, the owner's one item.
+ *
+ * What counts: a run nobody watches, any refusal since it started (it could
+ * not do its work, whatever its turn wrote: 21c5b6, 2d35c3); a person's run,
+ * only its last turn's (`previousTurnEnd`), so a refusal they allowed since
+ * never stops it again. `null` when nothing counts, or the read failed: the
+ * caller's own verdict stands then.
+ */
+async function endIfRefused(p: {
+  run: RunRow;
+  session: SessionRoom;
+  turnRef: string;
+  unattended: boolean;
+  /** The run's turn ledger, this turn's record last. */
+  turns: RunTurnRecord[] | undefined;
+}): Promise<CompleteRunStatus | null> {
+  const refused = await refusalsThatCount(p);
+  if (refused.length === 0) return null;
+  return endFailedRun({
+    run: p.run,
+    session: p.session,
+    reason: "access_refused",
+    turnRef: p.turnRef,
+    refused,
+  });
+}
+
+/** The refusals {@link endIfRefused} counts; [] when the read fails (logged). */
+function refusalsThatCount(p: {
+  run: RunRow;
+  unattended: boolean;
+  turns: RunTurnRecord[] | undefined;
+}): Promise<string[]> {
+  const since = p.unattended
+    ? p.run.startedAt
+    : previousTurnEnd(p.run, p.turns);
+  return runRefusedPermissions(p.run, since).catch((err) => {
+    logger.warn(
+      { err, runId: p.run.id },
+      "run-turn-end: the run's refusals could not be read; its turn's verdict stands"
+    );
+    return [];
+  });
+}
+
+/**
  * Close the session of a run that ended `failed`, `failed`, through the ONE
  * close door, with the run's reason as its summary. Like every automatic
  * close it never closes a session that still owes the person a slot (W2
@@ -1514,6 +1566,78 @@ export async function runTurnForAnswer(p: {
   }
 }
 
+/**
+ * A YES to "Keep the run going" on a run a gate refused never wakes its
+ * agent (root causes ed69d327: each Yes bought one more turn into the same
+ * refusal). When the session's live run was refused in its last turn or
+ * since (`endIfRefused`, a person's run), it ends `failed` (`access_refused`)
+ * here, and the room says what to allow. `true` ⇒ the run ended refused (or
+ * was settled meanwhile): the answer wakes nobody. Any other answer, or a
+ * read that fails, answers `false` and the answer wakes as before.
+ */
+export async function endRefusedRunOnKeepGoing(p: {
+  sessionId: string;
+  slotLabel?: string | null;
+  /** The answer was a confirmed YES. */
+  approved: boolean;
+}): Promise<boolean> {
+  if (
+    !p.approved ||
+    normalizeExpectedLabel(p.slotLabel) !==
+      normalizeExpectedLabel(RUN_CONTINUE_SLOT_LABEL)
+  ) {
+    return false;
+  }
+  try {
+    const [run] = await db
+      .select()
+      .from(playbookRuns)
+      .where(
+        and(
+          eq(playbookRuns.sessionId, p.sessionId),
+          liveRunStatusWhere(playbookRuns.status)
+        )
+      )
+      .orderBy(desc(playbookRuns.startedAt))
+      .limit(1);
+    if (!run) return false;
+    const session = await db.query.focusSessions.findFirst({
+      columns: { id: true, userId: true, channelId: true, metadata: true },
+      where: eq(focusSessions.id, p.sessionId),
+    });
+    if (!session) return false;
+    const refused = await refusalsThatCount({
+      run,
+      unattended: false,
+      turns: readRunTurns(session.metadata, run.id).turns,
+    });
+    if (refused.length === 0) return false;
+    // Refused: the answer wakes nobody, even when the run cannot be ended
+    // here (a turn would only hit the same refusal); the reaper settles it.
+    try {
+      await endFailedRun({
+        run,
+        session,
+        reason: "access_refused",
+        turnRef: "keep-going",
+        refused,
+      });
+    } catch (err) {
+      logger.error(
+        { err, runId: run.id, sessionId: p.sessionId },
+        "run-turn-end: a refused run could not be ended on a YES to keep it going; the answer wakes nobody"
+      );
+    }
+    return true;
+  } catch (err) {
+    logger.error(
+      { err, sessionId: p.sessionId },
+      "run-turn-end: a YES to keep the run going could not read the live run; the answer wakes the agent"
+    );
+    return false;
+  }
+}
+
 /** The continuation: a pod notice in the room, dispatched as the next turn. */
 async function continueRun(p: {
   run: RunRow;
@@ -1813,6 +1937,16 @@ async function settleStop(p: {
   // stop count — which a retried report re-increments, so only `turnKey`
   // makes a retry recognisable.
   const turnRef = body.turnKey ?? String(state.stops);
+  // A gate refused this turn: neither a continuation nor an ask would get
+  // past it (root causes ed69d327). The run ends saying what to allow.
+  const refusedEnd = await endIfRefused({
+    run,
+    session,
+    turnRef,
+    unattended,
+    turns: state.turns,
+  });
+  if (refusedEnd) return refusedEnd;
   if (decision.next === "continue") {
     if (run.status !== "running") {
       await applyRunCapture({ run, status: "running" });
@@ -1918,28 +2052,17 @@ async function settleOnEffect(p: {
   unattended: boolean;
   stops: number;
   turnRef: string;
+  /** The run's turn ledger, this turn's record last ({@link endIfRefused}). */
+  turns: RunTurnRecord[] | undefined;
 }): Promise<CompleteRunStatus> {
   // Nobody watches it, and a gate refused what it needed: it could not do
-  // its work, whatever its turn wrote. It ends `failed` saying what was
-  // refused; the refusal already filed the key's access request, the owner's
-  // one item, whose Allow widens the key and its agent's limit (21c5b6,
-  // 2d35c3). A read that failed keeps the verdict below.
+  // its work, whatever its turn wrote (`endIfRefused`, whose Allow widens the
+  // key and its agent's limit: 21c5b6, 2d35c3). A person's run that did its
+  // last stage completes: only a turn that would be continued or asked
+  // about stops on a refusal (`settleStop`, `settleNoEffect`).
   if (p.unattended) {
-    const refused = await runRefusedPermissions(p.run).catch((err) => {
-      logger.warn(
-        { err, runId: p.run.id },
-        "run-turn-end: the run's refusals could not be read; its turn's verdict stands"
-      );
-      return [];
-    });
-    if (refused.length > 0)
-      return endFailedRun({
-        run: p.run,
-        session: p.session,
-        reason: "access_refused",
-        turnRef: p.turnRef,
-        refused,
-      });
+    const refusedEnd = await endIfRefused(p);
+    if (refusedEnd) return refusedEnd;
   }
   if (p.effect === "no_effect") return settleNoEffect(p);
   const updated = await applyRunCapture({ run: p.run, status: "completed" });
@@ -2000,6 +2123,7 @@ export async function settleRunTurnPersisted(p: {
     unattended: hasNoPersonInTheLoop(session),
     stops: state.stops,
     turnRef: pending.turnKey,
+    turns: state.turns,
   });
 }
 
@@ -2016,8 +2140,12 @@ async function settleNoEffect(p: {
   unattended: boolean;
   stops: number;
   turnRef: string;
+  turns: RunTurnRecord[] | undefined;
 }): Promise<CompleteRunStatus> {
   if (!p.unattended) {
+    // A turn a gate refused is never asked "Keep it going?" (ed69d327).
+    const refusedEnd = await endIfRefused(p);
+    if (refusedEnd) return refusedEnd;
     const asked = await askToKeepGoing({
       run: p.run,
       session: p.session,
@@ -2146,6 +2274,7 @@ export async function settleRunTurnEnd(p: {
       unattended: recorded?.unattended ?? false,
       stops: recorded?.state.stops ?? 0,
       turnRef: body.turnKey ?? String(recorded?.state.turns.length ?? 0),
+      turns: recorded?.state.turns,
     });
   }
 

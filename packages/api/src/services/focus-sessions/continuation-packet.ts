@@ -73,6 +73,7 @@ import {
   openRoomQuestionConditions,
   listHolds,
   sessionStageRuns,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   declinedReasonOf,
@@ -1562,7 +1563,10 @@ async function readInboundSessions(
   /** `spawned_from`: this session's declared slots, to name a lane's output. */
   ownSlots: readonly unknown[] = []
 ): Promise<PacketSection<PacketChildItem>> {
-  const join = eq(drizzleSql`${focusSessions.id}::text`, links.fromId);
+  const join = eq(
+    focusSessions.id,
+    uuidFromTextSql(drizzleSql`${links.fromId}`)
+  );
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
@@ -1648,7 +1652,7 @@ async function readOutboundSessions(
   sessionId: string,
   linkType: "spawned_from" | "blocked_by" | "orchestrated_by"
 ): Promise<PacketSection<PacketChildItem>> {
-  const join = eq(drizzleSql`${focusSessions.id}::text`, links.toId);
+  const join = eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.toId}`));
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
@@ -2262,7 +2266,7 @@ async function readParentRow(
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.toId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.toId}`))
     )
     .where(
       and(

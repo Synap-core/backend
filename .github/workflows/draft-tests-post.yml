@@ -1,0 +1,85 @@
+name: Draft tests verdict to the pod
+
+# A RED Early tripwires verdict of a draft (draft-tests.yml) goes to the PR
+# author's pod session (the PR body's `Pod session:` line) as a failed draft
+# ci.finished: scripts/pod-observation.mjs `early`. Pinned by
+# scripts/ci/draft-tests.tripwire.test.ts.
+#
+# SECURITY: why its own workflow_run workflow. draft-tests.yml runs on
+# `pull_request`: its workflow file, scripts, install hooks and tests all come
+# from the PR branch, so anyone able to push a branch can read any secret it
+# holds. It held SYNAP_OBS_KEY (6055d7dd9f), which posts any dev.* / ci.*
+# fact to the pod at `keyed` trust. Same hole as pod-observations.yml (#2282);
+# here the key lives ONLY in this file.
+#   - workflow_run runs the DEFAULT branch's copy of this file, and this job
+#     checks out only the default branch's scripts/pod-observation.mjs. NEVER
+#     check out, install or run PR code (head sha, head ref, merge ref) here.
+#   - Not pull_request_target: GitHub restricts it on public repositories by
+#     default (depends-on.yml's header: every such run ended in
+#     startup_failure from 2 Dec).
+#   - What decides the post comes from GitHub: the run's event, head
+#     repository and head sha (this event), and the PR's number, draft state,
+#     branch and body read with this job's token. A fork's PR, a run of any
+#     other event (a branch can add a workflow named "Draft tests") and a
+#     ready PR post nothing (the job `if:` and earlyRunPayload).
+#   - The verdict artifact (early-tripwires-verdict: post.json) is written by
+#     the PR's code, so it is UNTRUSTED data: it only says red or not and
+#     fills capped, cleaned failure lines. It never picks the session, the
+#     observation type, the subject or the trust. It is never executed.
+# The repo variable SYNAP_EARLY_TRIPWIRE_POST=off turns it off. Without the
+# pod secrets the script prints "Nothing posted" and exits 0.
+
+on:
+  workflow_run:
+    workflows: ["Draft tests"]
+    types: [completed]
+
+permissions:
+  contents: read
+  # The run's PR: its draft state, branch and body (the `Pod session:` line).
+  pull-requests: read
+  # The run's verdict artifact.
+  actions: read
+
+jobs:
+  post:
+    name: Tell the PR author's pod session (red only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    if: >-
+      vars.SYNAP_EARLY_TRIPWIRE_POST != 'off' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    # A newer run of the same branch supersedes a waiting post.
+    concurrency:
+      group: draft-tests-post-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: true
+    steps:
+      # Only the script, ALWAYS from the default branch. Never the PR head:
+      # this job holds SYNAP_OBS_KEY (see SECURITY above).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/pod-observation.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Data only, outside the checkout. A run without it (the early job was
+      # skipped or cut off) posts nothing.
+      - name: Download the verdict file (untrusted, written by PR code)
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: early-tripwires-verdict
+          path: ${{ runner.temp }}/early-untrusted
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Post a red verdict
+        run: node scripts/pod-observation.mjs early --input="$RUNNER_TEMP/early-untrusted/post.json"
+        env:
+          SYNAP_POD_URL: ${{ secrets.SYNAP_POD_URL }}
+          SYNAP_OBS_KEY: ${{ secrets.SYNAP_OBS_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}

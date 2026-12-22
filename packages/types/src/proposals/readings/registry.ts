@@ -17,6 +17,7 @@ export const READING_KINDS = [
   "duty",
   "outbound",
   "release",
+  "personality",
 ] as const;
 export type ReadingKind = (typeof READING_KINDS)[number];
 
@@ -50,6 +51,11 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   // An agent's ask that a version become the document's next release: the
   // version and the label it suggests, from the stored payload.
   "document/release": "release",
+  // An agent's ask to make, change or archive a personality: its text whole,
+  // and for an edit what it was when filed (`./personality.ts`).
+  "personality/create": "personality",
+  "personality/update": "personality",
+  "personality/archive": "personality",
 };
 
 const has = (key: string) => Object.hasOwn(PROPOSAL_READINGS, key);

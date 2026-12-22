@@ -18,6 +18,15 @@
  *  4. scores every row on one 0..1 scale (`score.ts`), drops what is under
  *     the floor, pins the best as `top`.
  *
+ * A kind the words (or the caller) NAMED carries `count`: its records among
+ * the index's matches that pass the database floor and the score floor, so it
+ * agrees with what the rows may show. No second read: the same index read
+ * takes a wider page (`PALETTE_COUNT_PAGE`) and the rows are still drawn
+ * from its first hits. The engine's own `found` is not used: it is one total
+ * for all kinds and collections, floored by the index's copy only (no key
+ * grant, no listing rule, no project scope). More matches than the page, or a
+ * failed read, leaves `count` out and says so in the `counts` source.
+ *
  * A source that threw is `failed` in `sources[]`; it is never folded into
  * an empty answer, and `nothingMatched` is true only when every source read.
  *
@@ -201,6 +210,8 @@ const COLLECTION_KIND: Record<string, string> = {
 };
 /** How many hits a project's read takes from the index before it narrows. */
 const PROJECT_READ_MAX = 100;
+/** The page a read counting a named kind takes (the engine's largest). */
+export const PALETTE_COUNT_PAGE = 250;
 
 /**
  * The space an index document sits in: its `workspaceId`, or null for a
@@ -483,10 +494,20 @@ export async function paletteSearch(
         ]
       : INDEX_COLLECTIONS
   ).filter((c) => (!scoped || scoped.includes(c)) && holding.includes(c));
+  // The named kinds to count: the kind rows the words name, if records are read.
+  const counted = collections.includes("entities")
+    ? kindRows.filter((k) => parsed.kinds.includes(k.slug))
+    : [];
   const runIndex = async (): Promise<{
     rows: PaletteRow[];
     status: PaletteSourceStatus;
+    /** Present when kinds are counted; `matches` only when all were read. */
+    counts?: { status: PaletteSourceStatus; matches?: PaletteRow[] };
   }> => {
+    // Over-fetches (limit * 2) because the floor and the score floor drop
+    // rows: a floored page can still come back shorter than `limit`.
+    const rowPage =
+      input.scope.kind === "project" ? PROJECT_READ_MAX : limit * 2;
     const res = await deps.index({
       query: indexQueryOf(parsed, browse),
       userId: principal.userId,
@@ -510,9 +531,7 @@ export async function paletteSearch(
       ...(parsed.excludeFilters.tags.length > 0
         ? { excludeTags: parsed.excludeFilters.tags }
         : {}),
-      // Over-fetches (limit * 2) because the floor and the score floor drop
-      // rows: a floored page can still come back shorter than `limit`.
-      limit: input.scope.kind === "project" ? PROJECT_READ_MAX : limit * 2,
+      limit: counted.length > 0 ? PALETTE_COUNT_PAGE : rowPage,
     });
     const failed = res.failedCollections ?? [];
     const status: PaletteSourceStatus =
@@ -530,7 +549,34 @@ export async function paletteSearch(
             }
           : { source: "index", state: "ok" };
     const kept = await deps.floor(principal, res.results, input.scope);
-    return { rows: indexRows(kept, terms, browse), status };
+    // The rows come from the hits a read without counts would have taken.
+    const keyOf = (h: IndexHit) => `${h.collection}:${h.id}`;
+    const first = new Set(res.results.slice(0, rowPage).map(keyOf));
+    const rows = indexRows(
+      kept.filter((h) => first.has(keyOf(h))),
+      terms,
+      browse
+    );
+    if (counted.length === 0) return { rows, status };
+    const refused = failed.find((f) => f.collection === "entities");
+    const counts: {
+      status: PaletteSourceStatus;
+      matches?: PaletteRow[];
+    } = refused
+      ? {
+          status: { source: "counts", state: "failed", error: refused.error },
+        }
+      : res.found > res.results.length
+        ? { status: { source: "counts", state: "skipped" } }
+        : {
+            status: { source: "counts", state: "ok" },
+            matches: indexRows(
+              kept.filter((h) => h.collection === "entities"),
+              terms,
+              browse
+            ).filter((r) => browse || passesFloor(r.score)),
+          };
+    return { rows, status, counts };
   };
   // The finds cannot leave out an excluded word: a row whose title carries
   // one (a whole word, or a phrase's words in a row) is dropped here.
@@ -645,7 +691,7 @@ export async function paletteSearch(
     state: "failed",
     error: errorText(r.reason),
   });
-  const indexSide =
+  const indexSide: Awaited<ReturnType<typeof runIndex>> =
     indexed.status === "fulfilled"
       ? indexed.value
       : { rows: [] as PaletteRow[], status: fail("index", indexed) };
@@ -654,6 +700,23 @@ export async function paletteSearch(
       ? found.value
       : { rows: [] as PaletteRow[], status: fail("find", found) };
   sources.push(indexSide.status, findSide.status);
+  if (counted.length > 0) {
+    // An index side with no `counts` threw before it could count.
+    const counts: { status: PaletteSourceStatus; matches?: PaletteRow[] } =
+      indexSide.counts ?? {
+        status: {
+          source: "counts",
+          state: "failed",
+          error: indexSide.status.error,
+        },
+      };
+    sources.push(counts.status);
+    if (counts.matches) {
+      for (const k of counted) {
+        k.count = counts.matches.filter((r) => r.profileSlug === k.slug).length;
+      }
+    }
+  }
 
   // 3. One list: dedupe by id (best score), drop under the floor, best first.
   const byId = new Map<string, PaletteRow>();
