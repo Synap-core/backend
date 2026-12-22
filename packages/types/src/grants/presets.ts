@@ -144,6 +144,11 @@ export const AI_INSIDE_VERBS: readonly string[] = [
   // permanent delete is a pod admin's (`adminDelete`), never a key's.
   "entity.*.delete",
   "entity.*.restore",
+  // A document's soft delete (`document/delete`, `deleted_at`, recoverable 30
+  // days): `destroy-soft` reach, so the @internal class opens it and the key
+  // holds it like `entity.*.delete`; governance decides, and an agent's is
+  // always a proposal (`forcePropose`).
+  "document.delete",
   "automation.activate",
   "automation.archive",
   "playbook.archive",
@@ -273,8 +278,6 @@ export function withoutAlwaysAsks(permissions: readonly string[]): string[] {
  * nothing real, and checks each one is refused.
  */
 export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
-  "document.delete":
-    "A delete: soft-deletes a person's document (recoverable 30 days). An AI asks through the gate; the key grant never widens to it.",
   "whiteboard.delete_shapes":
     "Destroy: removes shapes from a person's whiteboard (and what they hold).",
   "vault.read":
