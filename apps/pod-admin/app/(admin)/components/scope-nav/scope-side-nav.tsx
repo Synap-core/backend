@@ -403,7 +403,9 @@ function ReadyNav({
       </p>
       <ul className="flex flex-col gap-px">
         <li>{row(nav.home)}</li>
-        {nav.underHome?.map((r) => <li key={r.key}>{row(r)}</li>)}
+        {nav.underHome?.map((r) => (
+          <li key={r.key}>{row(r)}</li>
+        ))}
       </ul>
 
       {nav.before.map(group)}

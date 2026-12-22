@@ -184,7 +184,10 @@ function PlaceLens({ lens }: { lens: Lens }) {
           <PlaceDoor
             place={project}
             kind="project"
-            href={scopeHref({ kind: "project", id: project.id }, { kind: "home" })}
+            href={scopeHref(
+              { kind: "project", id: project.id },
+              { kind: "home" }
+            )}
             // On a phone the project part truncates first.
             narrow={space !== null}
           />
@@ -202,13 +205,14 @@ function PlaceLens({ lens }: { lens: Lens }) {
             href={
               project
                 ? projectSpaceHref(project.id, space.id)
-                : scopeHref({ kind: "workspace", id: space.id }, { kind: "home" })
+                : scopeHref(
+                    { kind: "workspace", id: space.id },
+                    { kind: "home" }
+                  )
             }
           />
         )}
-        {(project || space) && (
-          <LensMenu project={project} space={space} />
-        )}
+        {(project || space) && <LensMenu project={project} space={space} />}
       </div>
     </div>
   );
@@ -234,7 +238,9 @@ function PlaceDoor({
       <IdentityMark place={place} size="xs" />
       <span
         className={`truncate text-[13px] font-medium text-foreground ${
-          narrow ? "max-w-[7ch] sm:max-w-[22ch]" : "max-w-[18ch] sm:max-w-[28ch]"
+          narrow
+            ? "max-w-[7ch] sm:max-w-[22ch]"
+            : "max-w-[18ch] sm:max-w-[28ch]"
         }`}
       >
         {place.name}
@@ -396,7 +402,12 @@ function AboutPanel({
   const text = (project.description ?? "").trim();
   const [first, ...rest] = text.split(/\n\s*\n/);
   const long = rest.length > 0 || first.length > 320;
-  const shown = all || !long ? text : first.length > 320 ? `${first.slice(0, 320).trimEnd()}…` : first;
+  const shown =
+    all || !long
+      ? text
+      : first.length > 320
+        ? `${first.slice(0, 320).trimEnd()}…`
+        : first;
   let body: ReactNode;
   if (!text) {
     body = (

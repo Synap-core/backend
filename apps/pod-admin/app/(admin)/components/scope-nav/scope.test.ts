@@ -368,9 +368,7 @@ describe("a project's Map and History rows", () => {
     ]);
     expect(scopeHref(nav.scope, { kind: "map" })).toBe(`/projects/${PR}/map`);
     expect(activeRowKey(nav, `/projects/${PR}/map`, q(""))).toBe("map");
-    expect(activeRowKey(nav, `/projects/${PR}/history`, q(""))).toBe(
-      "history"
-    );
+    expect(activeRowKey(nav, `/projects/${PR}/history`, q(""))).toBe("history");
     const space = spaceNav({
       scope: { kind: "workspace", id: WS },
       chats: [],

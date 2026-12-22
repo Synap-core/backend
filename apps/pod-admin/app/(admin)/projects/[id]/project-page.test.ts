@@ -84,7 +84,12 @@ describe("a space seen through the project", () => {
   it("opens directly on the Home narrowed to the project, with no header block, link or note", () => {
     expect(pair).toContain('<h1 className="sr-only">{space.name}</h1>');
     expect(pair).toContain("projectFilter={project.id}");
-    for (const gone of ["<ObjectHeader", "<Link", "lens.unfiltered", "role=\"note\""])
+    for (const gone of [
+      "<ObjectHeader",
+      "<Link",
+      "lens.unfiltered",
+      'role="note"',
+    ])
       expect(pair).not.toContain(gone);
   });
 });
