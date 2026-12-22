@@ -767,12 +767,19 @@ events_to() { jq -r --arg t "$1" 'select(.kind == "pod.update" and .to == $t) | 
 migrates() { grep -c "run --rm backend-migrate" "$FAKE/log"; }
 setup hop r1; publish v1.2.10 0012_new.sql bundle; publish "$R2" 0012_new.sql bundle; mfrel "$R2" 0012_new.sql v1.2.10
 run_update --release "$R2"; rc=$?
-[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last status)" = succeeded ] && [ "$(events_to v1.2.10)" = "succeeded " ] && [ "$(events_to "$R2")" = "succeeded " ] \
-  && [ "$(migrates)" = 2 ] && grep -qF "Taking v1.2.10 first (this pod is too far behind $R2)" "$S/out" \
-  && [ "$(last hop.from)" = "$R1" ] && [ "$(last 'hop.via|join(",")')" = v1.2.10 ] && [ "$(last hop.to)" = "$R2" ] \
-  && jq -e 'select(.kind == "pod.update.hop" and .via == "v1.2.10" and .from == "'"$R1"'" and .to == "'"$R2"'")' "$DEPLOY/state/events.jsonl" >/dev/null \
-  && grep -q '^SYNAP_EVENT .*"kind":"pod.update.hop"' "$S/out" \
-  && ok "hop: below minFrom, the engine updates to minFromRelease first (full update), then to the target — both applied, the hop named in the record and event" || { bad "hop: rc=$rc cur=$(cur_id) v1.2.10=[$(events_to v1.2.10)] target=[$(events_to "$R2")] migrates=$(migrates) via=[$(last 'hop.via|join(",")')] taking=$(grep -c "Taking v1.2.10 first" "$S/out") event=$(grep -c '^SYNAP_EVENT .*"kind":"pod.update.hop"' "$S/out") hopev=$(grep -c pod.update.hop "$DEPLOY/state/events.jsonl")"; show; }
+hopev() { jq -e --arg f "$R1" --arg t "$R2" 'select(.kind == "pod.update.hop" and .via == "v1.2.10" and .from == $f and .to == $t)' "$DEPLOY/state/events.jsonl" >/dev/null; }
+hopwhy=""
+[ "$rc" = 0 ] || hopwhy="$hopwhy rc"
+[ "$(cur_id)" = "$R2" ] || hopwhy="$hopwhy cur"
+[ "$(last status)" = succeeded ] || hopwhy="$hopwhy status"
+[ "$(events_to v1.2.10)" = "succeeded " ] && [ "$(events_to "$R2")" = "succeeded " ] || hopwhy="$hopwhy events"
+[ "$(migrates)" = 2 ] || hopwhy="$hopwhy migrates"
+grep -qF "Taking v1.2.10 first (this pod is too far behind $R2)" "$S/out" || hopwhy="$hopwhy log"
+[ "$(last hop.from)" = "$R1" ] && [ "$(last 'hop.via|join(",")')" = v1.2.10 ] && [ "$(last hop.to)" = "$R2" ] || hopwhy="$hopwhy record-hop"
+hopev || hopwhy="$hopwhy hop-event"
+grep -q '^SYNAP_EVENT .*"kind":"pod.update.hop"' "$S/out" || hopwhy="$hopwhy stdout-event"
+[ -z "$hopwhy" ] \
+  && ok "hop: below minFrom, the engine updates to minFromRelease first (full update), then to the target — both applied, the hop named in the record and event" || { bad "hop: failed checks:$hopwhy (rc=$rc cur=$(cur_id) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null))"; show; }
 # The lock covers the chain: nothing else ran in between, the child never took a lock of its own.
 [ ! -e "$DEPLOY/state/update.lock.d" ] && ! grep -q "another pod operation" "$S/out" \
   && ok "hop: the child and the re-run ran under the one update lock (no busy refusal, no stale lock)" || { bad "hop: lock"; show; }
