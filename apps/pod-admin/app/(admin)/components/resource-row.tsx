@@ -51,6 +51,8 @@ interface ResourceRowProps {
   status?: { kind: StatusKind; label: string };
   /** Optional click handler — called when the body (not actions) is clicked. */
   onSelect?: () => void;
+  /** The row opens its own details in place: whether they show now. */
+  expanded?: boolean;
   /** Optional actions slot (buttons or a popover trigger) at the row's end. */
   actions?: ReactNode;
   /**
@@ -71,6 +73,7 @@ export function ResourceRow({
   secondary,
   status,
   onSelect,
+  expanded,
   actions,
   wrap = false,
 }: ResourceRowProps) {
@@ -112,6 +115,7 @@ export function ResourceRow({
           <button
             type="button"
             aria-describedby={describedBy}
+            aria-expanded={expanded}
             onClick={(e) => {
               e.stopPropagation();
               onSelect?.();
