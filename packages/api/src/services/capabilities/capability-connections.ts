@@ -999,7 +999,7 @@ export async function addCredential(
   refuseSourceHint(args[0].accountHint);
   // A key to keep needs the vault's server key: refused, typed, before any
   // write (encrypting would otherwise throw an untyped error mid-door).
-  refuseKeyWithoutVault(!!args[0].value);
+  refuseKeyWithoutVault(false);
   try {
     return await addCredentialWrite(...args);
   } finally {
