@@ -290,6 +290,11 @@ type Reply = Record<string, unknown> & {
     status: string;
     text?: string;
     version?: string;
+    everyTurnSkills?: Array<{ name: string; ref: string | null }>;
+    leftOut?: {
+      rules?: { count: number; names: string[] };
+      everyTurnSkills?: number;
+    };
   };
 };
 
@@ -509,9 +514,8 @@ describe("standingVersion: no repeat", () => {
     expect(again.standing).toEqual({ status: "unchanged", version });
     const started = await call("synap_start_session", {
       goal: "Ship it",
-      standingVersion: (
-        await call("synap_start_session", { goal: "Ship it" })
-      ).standing!.version,
+      standingVersion: (await call("synap_start_session", { goal: "Ship it" }))
+        .standing!.version,
     });
     expect(started.standing!.status).toBe("unchanged");
     const tool = await standingTool({ standingVersion: version });
@@ -527,7 +531,9 @@ describe("standingVersion: no repeat", () => {
   });
 
   it("an older version: the words again", async () => {
-    const out = await call("synap_orient", { standingVersion: "0123456789abcdef" });
+    const out = await call("synap_orient", {
+      standingVersion: "0123456789abcdef",
+    });
     expect(out.standing!.status).toBe("served");
     expect(out.standing!.text).toContain("- Never delete a client file.");
   });

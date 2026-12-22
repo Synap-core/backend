@@ -29,13 +29,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import {
-  and,
-  db,
-  eq,
-  focusSessions,
-  getRequestGrant,
-} from "@synap/database";
+import { and, db, eq, focusSessions, getRequestGrant } from "@synap/database";
 import {
   agentStandingServed,
   type AgentStandingChannel,
@@ -58,8 +52,7 @@ const UNAVAILABLE_MESSAGE: Record<StandingUnavailable, string> = {
     "This key may not read the pod's rules here, so none were sent. The person can widen its access in pod admin.",
   person:
     "This key acts for another person than this agent's, so the agent's rules were not sent.",
-  agent:
-    "This agent is not on its person's agent list, so no rules were sent.",
+  agent: "This agent is not on its person's agent list, so no rules were sent.",
   "read-failed":
     "The pod's rules could not be read just now, so none were sent: this is a failure, not an empty list. Ask again with `standing`.",
 };

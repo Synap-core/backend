@@ -58,9 +58,7 @@ export async function withStanding(
   if (!block) return result;
   const reply = (standing: unknown): CallToolResult => ({
     ...result,
-    content: [
-      { type: "text", text: JSON.stringify({ ...body, standing }) },
-    ],
+    content: [{ type: "text", text: JSON.stringify({ ...body, standing }) }],
   });
   const fits = (r: CallToolResult) =>
     (r.content[0] as { text: string }).text.length <= REPLY_CAP_CHARS;
