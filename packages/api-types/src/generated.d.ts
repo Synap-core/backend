@@ -986,6 +986,10 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 			}>;
 		}, z.core.$strip>>>;
 		mode: z.ZodLiteral<"act">;
+		nextTime: z.ZodOptional<z.ZodObject<{
+			line: z.ZodString;
+			proposalId: z.ZodOptional<z.ZodString>;
+		}, z.core.$strict>>;
 		reversible: z.ZodOptional<z.ZodBoolean>;
 		risk: z.ZodOptional<z.ZodEnum<{
 			high: "high";
@@ -56292,6 +56296,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "automation" | "document" | "entity" | "playbook" | "view";
 					}[] | undefined;
 					mode: "act";
+					nextTime?: {
+						line: string;
+						proposalId?: string | undefined;
+					} | undefined;
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
 					show?: {
@@ -56960,6 +56968,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -58476,6 +58488,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -58878,6 +58894,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -59111,6 +59131,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -66879,6 +66903,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -67120,6 +67148,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -67353,6 +67385,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -68405,6 +68441,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
 						}[] | undefined;
 						mode: "act";
+						nextTime?: {
+							line: string;
+							proposalId?: string | undefined;
+						} | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
 						show?: {
@@ -68647,6 +68687,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -68880,6 +68924,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
 							}[] | undefined;
 							mode: "act";
+							nextTime?: {
+								line: string;
+								proposalId?: string | undefined;
+							} | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
 							show?: {
@@ -81057,6 +81105,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									kind: "automation" | "document" | "entity" | "playbook" | "view";
 								}[] | undefined;
 								mode: "act";
+								nextTime?: {
+									line: string;
+									proposalId?: string | undefined;
+								} | undefined;
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
 								show?: {
@@ -81299,6 +81351,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
 									}[] | undefined;
 									mode: "act";
+									nextTime?: {
+										line: string;
+										proposalId?: string | undefined;
+									} | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {
@@ -81532,6 +81588,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
 									}[] | undefined;
 									mode: "act";
+									nextTime?: {
+										line: string;
+										proposalId?: string | undefined;
+									} | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
 									show?: {

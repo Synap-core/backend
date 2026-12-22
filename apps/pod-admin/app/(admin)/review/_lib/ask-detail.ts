@@ -22,6 +22,7 @@
 import {
   ASK_COPY,
   actView,
+  askNextTimeView,
   answerProvenanceMark,
   askCardSlotOf,
   askCardView,
@@ -40,6 +41,7 @@ import {
   type AskCause,
   type AskAnswerValue,
   type AskLookedAtKind,
+  type AskNextTimeView,
   type AskProvideKind,
   type AskProvideRef,
   type DynamicFormField,
@@ -223,7 +225,13 @@ export type AskControlView =
       note: string | null;
       fields: FormFieldView[];
     }
-  | { mode: "act"; url: string | null; steps: string[] }
+  | {
+      mode: "act";
+      url: string | null;
+      steps: string[];
+      /** How it could be automated next time, when the agent said. */
+      nextTime?: AskNextTimeView;
+    }
   | {
       mode: "provide";
       kind: AskProvideKind;
@@ -341,7 +349,13 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
       };
     case "act": {
       const act = actView(ask);
-      return { mode: "act", url: act?.url ?? null, steps: act?.steps ?? [] };
+      const nextTime = askNextTimeView(ask);
+      return {
+        mode: "act",
+        url: act?.url ?? null,
+        steps: act?.steps ?? [],
+        ...(nextTime ? { nextTime } : {}),
+      };
     }
     case "provide":
       return {

@@ -32,6 +32,7 @@ import {
   ASK_OPEN_PER_SESSION_CAP,
   ASK_PER_AGENT_PER_DAY_CAP,
 } from "@synap-core/types/ask/envelope";
+import { buildAskWireSchema } from "../routers/mcp/tools/ask-wire-schema.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILLS = resolve(HERE, "../../../../skills/synap");
@@ -73,6 +74,15 @@ describe("tripwire: the teaching says what the one question door does", () => {
       expect(para).toMatch(/A commitment is never folded, parked or stopped/);
     });
 
+    it(`${file} teaches how an act could be automated next time`, () => {
+      const act = /^\*\*act\*\*[^\n]*/m.exec(read(resolve(SKILLS, file)))?.[0];
+      expect(act, `${file} lost the act paragraph`).toBeDefined();
+      expect(act).toContain(
+        "Always say how it could be automated next time: `nextTime"
+      );
+      expect(act).toContain("`proposalId`");
+    });
+
     it(`${file} says the ask doors are one door`, () => {
       expect(read(resolve(SKILLS, file))).toMatch(
         /One door: each files the same owed question, through the same checks/
@@ -89,6 +99,15 @@ describe("tripwire: the teaching says what the one question door does", () => {
       `${ASK_ESCALATION_STOP_AFTER} of yours declined or lapsed in a session stop your asking there, a commitment excepted`
     );
     expect(d).toContain("`system/synap/asks`");
+  });
+
+  it("every ask door advertises an act's nextTime", () => {
+    const { properties } = buildAskWireSchema() as {
+      properties: Record<string, { description?: string }>;
+    };
+    expect(properties.nextTime?.description).toMatch(
+      /^act: .*how to automate it next time/
+    );
   });
 
   it("pod-health does not tell an agent to add an until to a hold that has one", () => {

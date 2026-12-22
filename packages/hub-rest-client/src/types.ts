@@ -1188,7 +1188,13 @@ export type HubSlotAsk = (
         }>;
       };
     }
-  | { mode: "act"; url?: string; steps?: string[] }
+  | {
+      mode: "act";
+      url?: string;
+      steps?: string[];
+      /** How the pod could do it without the person next time. */
+      nextTime?: { line: string; proposalId?: string };
+    }
   | {
       mode: "provide";
       provide:

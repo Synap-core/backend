@@ -16,7 +16,7 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 **form** (small FLAT form; credential field types such as password, token, api key are refused: use `provide`): `{mode:'form', form:{fields:[{key, label, type, required?, help?, constraints?:{enum?, min?, max?, pattern?}}] (1-20), title?, note?}}`.
 
-**act** (a thing to DO in the world; they answer 'I did this'): `{mode:'act', url? (http(s)), steps? (up to 7, each <=200 chars)}`. Never for a decision.
+**act** (a thing to DO in the world; they answer 'I did this'): `{mode:'act', url? (http(s)), steps? (up to 7, each <=200 chars), nextTime?}`. Never for a decision. Always say how it could be automated next time: `nextTime: {line (<=200: the capability, automation, grant or playbook step that would let the pod do it without them), proposalId?}`. When you can build it, file it first (e.g. `synap_create_automation`; an identical pending one comes back, never a twin) and pass its `proposalId`: the card offers 'Automate this next time', which opens that request.
 
 **provide** (handed over through the vault; you receive a reference, never the secret): `{mode:'provide', provide: {kind:'connection', service} | {kind:'file', accept?: up to 10 types} | {kind:'secret', name, purpose?, uses?}}`.
 
