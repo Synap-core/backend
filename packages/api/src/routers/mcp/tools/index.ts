@@ -1908,7 +1908,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially."
+            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first runs or its reply was undelivered; two real repeats stay two."
           ),
         title: z.string(),
         content: z
@@ -2282,7 +2282,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially."
+            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first runs or its reply was undelivered; two real repeats stay two."
           ),
         userId: z
           .string()
@@ -7305,7 +7305,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Plain posts also dedup on identical content automatically — EXCEPT a post that triggers the AI (triggerAI:true), which never content-dedups (two identical prompts are two real turns); pass a key there for at-most-once turn semantics."
+            "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Without one, an identical post collapses only while the first runs or its reply was undelivered. triggerAI:true posts never collapse (two identical prompts are two real turns); pass a key for at-most-once turns."
           ),
         channelId: z.string().optional().describe("Channel UUID to post into"),
         content: z.string(),
