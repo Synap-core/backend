@@ -1354,7 +1354,7 @@ describe("early: GitHub decides the post, the verdict file is untrusted", () => 
     repository,
     workflow_run: {
       event: "pull_request",
-      head_sha: "run0sha",
+      head_sha: "a0c1e5f",
       head_repository: { full_name: "Synap-core/backend" },
       pull_requests: [{ number: 7 }],
       html_url: "https://github.com/Synap-core/backend/actions/runs/9",
@@ -1366,7 +1366,7 @@ describe("early: GitHub decides the post, the verdict file is untrusted", () => 
     draft: true,
     body: `Pod session: ${SESSION}`,
     head: {
-      sha: "newer0sha",
+      sha: "b1d2e3f",
       ref: "lane/x",
       repo: { full_name: "Synap-core/backend" },
     },
@@ -1381,11 +1381,11 @@ describe("early: GitHub decides the post, the verdict file is untrusted", () => 
     const p = earlyRunPayload(event(), pull());
     expect(p?.pull_request).toMatchObject({
       number: 7,
-      head: { sha: "run0sha", ref: "lane/x" },
+      head: { sha: "a0c1e5f", ref: "lane/x" },
     });
     const o = earlyObservation(p, red)!;
     expect(o.type).toBe("ci.finished");
-    expect(o.subjectId).toBe("Synap-core/backend@run0sha");
+    expect(o.subjectId).toBe("Synap-core/backend@a0c1e5f");
     expect(o.data).toMatchObject({ sessionId: SESSION, pr: 7, draft: true });
   });
 
@@ -1424,7 +1424,7 @@ describe("early: GitHub decides the post, the verdict file is untrusted", () => 
     };
     const o = earlyObservation(earlyRunPayload(event(), pull()), forged)!;
     expect(o.type).toBe("ci.finished");
-    expect(o.subjectId).toBe("Synap-core/backend@run0sha");
+    expect(o.subjectId).toBe("Synap-core/backend@a0c1e5f");
     expect(o.data.sessionId).toBe(SESSION);
     expect(o.data.status).toBe("failure");
   });
