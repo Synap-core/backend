@@ -2,7 +2,7 @@
  * Tripwire — a grant row rewritten with its lineage keeps ALL of it
  * (`grantLineage`, `@synap/database`).
  *
- * A grant has two lineage columns: `role_id` (a stored role) and, since 0560,
+ * A grant has two lineage columns: `role_id` (a stored role) and, since 0561,
  * `preset_id` (a built-in role, founder decision D1 of 22 Dec 2026). Five
  * places copy a live grant row into a new one (the hosted-agent clip, an
  * approved access ask, a narrowed connect, the AI preset upgrade, a key

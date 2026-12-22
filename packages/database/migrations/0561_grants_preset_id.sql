@@ -1,4 +1,4 @@
--- 0560 — a grant's lineage to a BUILT-IN role (founder decision D1, 22 Dec
+-- 0561 — a grant's lineage to a BUILT-IN role (founder decision D1, 22 Dec
 -- 2026: "record the built-in role on the grant").
 --
 --   preset_id  the `GRANT_PRESETS` id (`agent-read-propose`, …) the grant was

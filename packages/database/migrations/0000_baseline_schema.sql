@@ -5847,7 +5847,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "grant_roles_pod_name_uniq"
 
 ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "role_id" uuid
   REFERENCES "grant_roles"("id") ON DELETE SET NULL;
--- 0560: lineage to a BUILT-IN role (a `GRANT_PRESETS` id); at most one of
+-- 0561: lineage to a BUILT-IN role (a `GRANT_PRESETS` id); at most one of
 -- role_id / preset_id.
 ALTER TABLE "grants" ADD COLUMN IF NOT EXISTS "preset_id" text;
 DO $$ BEGIN

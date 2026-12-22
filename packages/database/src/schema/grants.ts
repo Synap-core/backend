@@ -52,7 +52,7 @@ export const grants = pgTable(
     }),
     /**
      * The BUILT-IN role (a `GRANT_PRESETS` id, e.g. `agent-read-propose`) this
-     * grant was given from (0560): lineage only, like `roleId`, which holds a
+     * grant was given from (0561): lineage only, like `roleId`, which holds a
      * stored role's uuid and so cannot name a preset. At most one of the two
      * is set. The permissions above are what bind; whether the grant still
      * equals its role (or was customised, or clipped under its computer) is

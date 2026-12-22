@@ -40,7 +40,7 @@ const ROLES = readFileSync(
   "utf8"
 );
 const PRESET_LINEAGE = readFileSync(
-  resolve(HERE, "../../migrations/0560_grants_preset_id.sql"),
+  resolve(HERE, "../../migrations/0561_grants_preset_id.sql"),
   "utf8"
 );
 const KEY = "11111111-1111-4111-8111-111111111111";
@@ -61,7 +61,7 @@ beforeAll(async () => {
   );
   await pg.exec(MIGRATION);
   await pg.exec(ROLES); // grants.role_id — the column `attach` writes (0307)
-  await pg.exec(PRESET_LINEAGE); // grants.preset_id — `attach` writes it too (0560)
+  await pg.exec(PRESET_LINEAGE); // grants.preset_id — `attach` writes it too (0561)
   await pg.exec(PRESET_LINEAGE); // idempotent
   await pg.exec(MIGRATION); // idempotent
   repo = new GrantRepository(
@@ -244,7 +244,7 @@ describe("GrantRepository (0305, PGlite)", () => {
     expect(reach.get(OTHER_KEY)?.grants.map((g) => g.roleId)).toEqual([null]);
   });
 
-  // 0560 (founder decision D1, 22 Dec 2026): a built-in role leaves a trace.
+  // 0561 (founder decision D1, 22 Dec 2026): a built-in role leaves a trace.
   // Rules out: `preset_id` written but not read back (reachForKeys is what
   // the access writers rebuild a grant from), dropped by a rotation, or a
   // grant claiming two origins at once.
