@@ -525,6 +525,15 @@ export function effectiveRenderersInput(
         subjectId: subject.objectId,
       };
     case "home":
+      // A KIND's Home is its whole-profile binding (`entity-profile`), read
+      // by the kind's slug (the Home's id); no object.
+      if (subject.of === "profile") {
+        return {
+          profileSlug: subject.id,
+          contentKind: "entity-profile" as const,
+          workspaceId: lens.workspaceId,
+        };
+      }
       return {
         profileSlug: subject.of,
         contentKind: "entity-detail" as const,

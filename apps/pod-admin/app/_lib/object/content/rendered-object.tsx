@@ -670,7 +670,12 @@ export function subjectFrameAnchor(
   anchor?: FrameAnchor | null
 ): FrameAnchor | null {
   if (anchor !== undefined) return anchor;
-  if (subject.kind === "home") return { kind: subject.of, id: subject.id };
+  if (subject.kind === "home") {
+    // A kind's Home is anchored on no scope: its cell's init names it.
+    return subject.of === "profile"
+      ? null
+      : { kind: subject.of, id: subject.id };
+  }
   if (subject.kind === "engine") {
     if (
       subject.objectKind === "playbook" ||
