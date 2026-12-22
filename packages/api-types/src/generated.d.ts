@@ -8267,6 +8267,8 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 	"kanban",
 	"gallery",
 	"calendar",
+	"graph",
+	"timeline",
 	"pipeline",
 	"bento"
 ];
