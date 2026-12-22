@@ -630,7 +630,11 @@ export async function takeAnswerWakes(
 /** End the answer wake Waits the door claimed: the agent has the answer. */
 export async function endAnswerWakes(
   claimed: readonly string[],
-  outcomeCode: "answer_woke" | "answer_turn" | "answer_relayed",
+  outcomeCode:
+    | "answer_woke"
+    | "answer_turn"
+    | "answer_relayed"
+    | "answer_run_refused",
   now: Date = new Date()
 ): Promise<void> {
   for (const id of claimed) {
