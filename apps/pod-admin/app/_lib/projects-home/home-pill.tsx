@@ -12,7 +12,10 @@
  * pill (the bar remembers the element focused when it opened). The pill keeps
  * no words: they live in the panel.
  *
- * The send button is the page's one filled control.
+ * The send button is the page's one filled control. When the pod can write
+ * speech down (the same door as the bar's), a microphone sits beside it: the
+ * words it hears open the panel exactly as typed words do. Without that door
+ * the pill draws no microphone, or the setup door when there is none yet.
  */
 
 import { Button, Input } from "@heroui/react";
@@ -21,15 +24,32 @@ import type { KeyboardEvent } from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
 import { useCommandBar } from "../command-bar/command-bar";
+import { COMMAND_BAR_CATALOGS } from "../command-bar/copy";
+import {
+  useDictation,
+  VoiceControl,
+  VoiceMark,
+} from "../command-bar/input-extras";
 import { PROJECTS_HOME_CATALOGS } from "./copy";
 
 export function HomePill() {
   const t = useT(PROJECTS_HOME_CATALOGS);
+  const tBar = useT(COMMAND_BAR_CATALOGS) as (
+    key: string,
+    vars?: Record<string, string>
+  ) => string;
   const bar = useCommandBar();
+  // The words heard open the panel with them, as a typed first character does.
+  const voice = useDictation({ onText: (said) => bar?.open(said) });
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     // A key that confirms a composition (accents, CJK) is not a command.
     if (e.nativeEvent.isComposing) return;
+    if (e.key === "Escape" && voice.phase !== "idle") {
+      e.preventDefault();
+      voice.cancel();
+      return;
+    }
     if (e.key === "Enter") {
       e.preventDefault();
       bar?.open();
@@ -53,17 +73,21 @@ export function HomePill() {
         onClick={() => bar?.open()}
         onKeyDown={onKeyDown}
         endContent={
-          <Button
-            isIconOnly
-            radius="full"
-            color="primary"
-            variant="solid"
-            aria-label={t("pill.send.search")}
-            onPress={() => bar?.open()}
-            className="h-11 w-11 min-w-11 shrink-0"
-          >
-            <ArrowUp className="h-4 w-4" strokeWidth={2.25} aria-hidden />
-          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            <VoiceMark voice={voice} />
+            <VoiceControl voice={voice} />
+            <Button
+              isIconOnly
+              radius="full"
+              color="primary"
+              variant="solid"
+              aria-label={t("pill.send.search")}
+              onPress={() => bar?.open()}
+              className="h-11 w-11 min-w-11 shrink-0"
+            >
+              <ArrowUp className="h-4 w-4" strokeWidth={2.25} aria-hidden />
+            </Button>
+          </div>
         }
         classNames={{
           inputWrapper:
@@ -71,6 +95,11 @@ export function HomePill() {
           input: "text-[15px]",
         }}
       />
+      {voice.problem && (
+        <p role="status" className="px-4 text-[12.5px] text-status-down">
+          {tBar(voice.problem.key, voice.problem.vars)}
+        </p>
+      )}
     </section>
   );
 }
