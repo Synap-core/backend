@@ -33,7 +33,7 @@ describe("search filter_by: caller strings cannot alter the filter", () => {
       entityTypes: ["task", "note"],
     });
     expect(f).toBe(
-      `(userId:=\`${USER}\`) && (entityType:=(\`task\`|\`note\`)) && (tags:=\`urgent\`)`
+      `(userId:=\`${USER}\`) && (entityType:=[\`task\`,\`note\`]) && (tags:=\`urgent\`)`
     );
   });
 
@@ -44,7 +44,7 @@ describe("search filter_by: caller strings cannot alter the filter", () => {
         collection: "entities",
         facetSlugs: ["client", "partner"],
       })
-    ).toBe(`(userId:=\`${USER}\`) && (facetSlugs:=(\`client\`|\`partner\`))`);
+    ).toBe(`(userId:=\`${USER}\`) && (facetSlugs:=[\`client\`,\`partner\`])`);
     expect(
       build({ userId: USER, collection: "documents", facetSlugs: ["client"] })
     ).toBe(`(userId:=\`${USER}\`)`);
@@ -76,7 +76,7 @@ describe("search filter_by: caller strings cannot alter the filter", () => {
         excludeTags: ["old"],
       })
     ).toBe(
-      `(userId:=\`${USER}\`) && (status:=(\`open\`)) && (status:!=[\`done\`,\`archived\`]) && (tags:!=[\`old\`])`
+      `(userId:=\`${USER}\`) && (status:=[\`open\`]) && (status:!=[\`done\`,\`archived\`]) && (tags:!=[\`old\`])`
     );
   });
 
