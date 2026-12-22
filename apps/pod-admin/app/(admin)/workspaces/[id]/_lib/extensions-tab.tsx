@@ -290,11 +290,13 @@ function ExtensionRow({
 /** What switching it off will do, before anything is sent. */
 function OffConsequence({ ext, t }: { ext: SpaceExtension; t: T }) {
   if (!ext.adds) return null;
-  const { hides, pauses, idle } = switchOffEffect(ext.adds);
+  const { hides, pauses, idle, unseen } = switchOffEffect(ext.adds);
   const byName = matchedByName(ext.adds);
   return (
     <div className="flex flex-col gap-3">
-      {hides.length + pauses.length === 0 && <p>{t("off.nothing")}</p>}
+      {hides.length + pauses.length + unseen.length === 0 && (
+        <p>{t("off.nothing")}</p>
+      )}
       {hides.length > 0 && (
         <Part title={t("part.hides")}>
           <Groups groups={hides} t={t} />
@@ -308,6 +310,11 @@ function OffConsequence({ ext, t }: { ext: SpaceExtension; t: T }) {
       {idle.length > 0 && (
         <Part title={t("part.idle")}>
           <Groups groups={idle} t={t} />
+        </Part>
+      )}
+      {unseen.length > 0 && (
+        <Part title={t("part.unseen")}>
+          <Groups groups={unseen} t={t} />
         </Part>
       )}
       {byName.length > 0 && (

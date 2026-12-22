@@ -108,6 +108,7 @@ const LIVE: SpaceExtension = {
     homeBlocks: 1,
     sidebarItems: 0,
     actionButtons: 0,
+    unseen: { views: 0, processes: 0, automations: 0 },
   },
   stays: { records: 12, note: "Its rules stay as they are." },
   openSessions: 2,
@@ -270,8 +271,26 @@ describe("switching off asks first", () => {
     const said = dialog()?.textContent ?? "";
     expect(said).toContain("Tour calendar");
     expect(said).not.toContain(en["part.byName"]);
+    expect(said).not.toContain(en["part.unseen"]);
     expect(said).not.toContain(en["part.requiredBy"]);
     expect(said).not.toContain(en["part.sessions"]);
+  });
+
+  it("counts what the reader's access does not name, never drops it", async () => {
+    mount({
+      ...LIVE,
+      adds: {
+        ...LIVE.adds!,
+        unseen: { views: 2, processes: 1, automations: 0 },
+      },
+    });
+    expect(text()).toContain("3 views · 3 processes · 1 automation");
+    await press(toggles()[0]);
+    const said = dialog()?.textContent ?? "";
+    expect(said).toContain("3 views: Tour calendar and 2 more");
+    // Whether it runs now is not known: never said to be paused for sure.
+    expect(said).toContain(`${en["part.pauses"]}1 process: Book a venue`);
+    expect(said).toContain(`${en["part.unseen"]}1 process`);
   });
 
   it("Cancel sends nothing and leaves it on", async () => {
