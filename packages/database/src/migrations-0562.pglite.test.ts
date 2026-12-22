@@ -30,22 +30,17 @@ const BASELINE_HOOKS = BASELINE.slice(
   BASELINE.indexOf("-- ─── 51. webhook_subscriptions"),
   BASELINE.indexOf("-- Reactions projection: webhook delivery fan-out")
 );
-/** The table as 0335 left it (secret NOT NULL, no direction, no ref). */
-const PRE_0362 = `
-  CREATE TABLE "webhook_subscriptions" (
-    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    "user_id" text NOT NULL,
-    "name" text NOT NULL,
-    "url" text NOT NULL,
-    "event_types" text[] NOT NULL,
-    "secret" text NOT NULL,
-    "active" boolean NOT NULL DEFAULT true,
-    "retry_config" jsonb DEFAULT '{"maxRetries":3}',
-    "created_at" timestamp with time zone NOT NULL DEFAULT now(),
-    "last_triggered_at" timestamp with time zone,
-    "workspace_id" uuid REFERENCES workspaces(id) ON DELETE CASCADE,
-    "api_key_id" uuid REFERENCES "api_keys"("id") ON DELETE CASCADE
-  );`;
+/**
+ * The table as 0335 left it (secret and url NOT NULL, no direction, no ref):
+ * today's columns from the schema, taken back to that shape.
+ */
+const PRE_0362 =
+  ddlFor(webhookSubscriptions) +
+  `ALTER TABLE "webhook_subscriptions"
+     DROP COLUMN "direction",
+     DROP COLUMN "secret_ref",
+     ALTER COLUMN "url" SET NOT NULL,
+     ALTER COLUMN "secret" SET NOT NULL;`;
 /** The tables its foreign keys point at, derived from the schema. */
 const REFERENCED = ddlFor(workspaces) + ddlFor(apiKeys);
 const REF = "vault://00000000-0000-4000-8000-0000000000b1";
