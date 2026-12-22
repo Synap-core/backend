@@ -24,6 +24,7 @@ import {
   SCHEDULED_QUEUE_METRIC_PREFIX,
   TIMESCALE_EXTENSION_METRIC,
   TIMESCALE_JOB_METRIC_PREFIX,
+  VAULT_KEY_METRIC,
 } from "../pod-health/evaluate.js";
 import { POD_CARE_COPY_EN, podCareText, type PodCareCopyKey } from "./copy.js";
 
@@ -44,7 +45,8 @@ export function isNoticeMetric(metric: string): boolean {
     metric === "backup" ||
     metric.startsWith(TIMESCALE_JOB_METRIC_PREFIX) ||
     metric.startsWith(SCHEDULED_QUEUE_METRIC_PREFIX) ||
-    metric === TIMESCALE_EXTENSION_METRIC
+    metric === TIMESCALE_EXTENSION_METRIC ||
+    metric === VAULT_KEY_METRIC
   );
 }
 
@@ -178,6 +180,20 @@ function extensionCard(r: ResourceReading): NoticeCondition["card"] {
   };
 }
 
+function vaultKeyCard(r: ResourceReading): NoticeCondition["card"] {
+  const plain = num(r.detail.plain);
+  if (plain === null) return null;
+  return {
+    label: podCareText("podCare.vaultKey.label"),
+    why: podCareText("podCare.vaultKey.why", { count: String(plain) }),
+    steps: [
+      podCareText("podCare.vaultKey.step.update"),
+      podCareText("podCare.vaultKey.step.manual"),
+      podCareText("podCare.notice.closes"),
+    ],
+  };
+}
+
 /** The notice conditions of an evaluation, with their cards' words. */
 export function noticeConditionsOf(
   evaluation: Evaluation,
@@ -194,11 +210,13 @@ export function noticeConditionsOf(
         ? null
         : metric === "backup"
           ? backupCard(r, now)
-          : metric === TIMESCALE_EXTENSION_METRIC
-            ? extensionCard(r)
-            : metric.startsWith(SCHEDULED_QUEUE_METRIC_PREFIX)
-              ? queueCard(r, now)
-              : jobCard(r, extensionBehind, now);
+          : metric === VAULT_KEY_METRIC
+            ? vaultKeyCard(r)
+            : metric === TIMESCALE_EXTENSION_METRIC
+              ? extensionCard(r)
+              : metric.startsWith(SCHEDULED_QUEUE_METRIC_PREFIX)
+                ? queueCard(r, now)
+                : jobCard(r, extensionBehind, now);
     out.push({
       metric,
       level: m.level,
