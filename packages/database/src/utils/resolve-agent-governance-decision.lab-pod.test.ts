@@ -4,7 +4,8 @@ import { resolveAgentGovernanceDecision } from "./resolve-agent-governance-decis
 /**
  * LAB POD (UI loop, founder decision D1): the ONE decision point turns a
  * would-be proposal into an execute on a lab pod (`SYNAP_LAB_POD=1`), marked
- * `labPod`; a non-lab pod is untouched. The same fake db as
+ * `labPod`; a non-lab pod is untouched. The lab's review switch (founder,
+ * 22 Dec 2026, option A): a person's explicit `propose` rule still proposes. The same fake db as
  * `resolve-agent-governance-decision.test.ts`: a queue of query results.
  */
 function makeDb(resultsQueue: any[][]): any {
@@ -48,6 +49,15 @@ function proposingDb() {
   ]);
 }
 
+/** No rule: the agent's own `writesRequireProposal` default files the write. */
+function defaultProposingDb() {
+  return makeDb([
+    [{ userType: "agent", agentMetadata: { writesRequireProposal: true } }],
+    [{ settings: {}, workspaceType: "personal" }],
+    [],
+  ]);
+}
+
 const input = (db: any) => ({
   db,
   agentUserId: "agent-1",
@@ -72,10 +82,20 @@ describe("lab pod governance relaxation", () => {
     expect(r.decision).toBe("propose");
   });
 
-  it("a lab pod applies the same write directly and marks it labPod", async () => {
+  it("a lab pod applies a default proposal directly and marks it labPod", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    const off = await resolveAgentGovernanceDecision(input(defaultProposingDb()));
+    expect(off.decision).toBe("propose");
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const r = await resolveAgentGovernanceDecision(input(defaultProposingDb()));
+    expect(r).toMatchObject({ decision: "execute", labPod: true });
+  });
+
+  it("review switch: a person's explicit propose rule still proposes on a lab", async () => {
     vi.stubEnv("SYNAP_LAB_POD", "1");
     const r = await resolveAgentGovernanceDecision(input(proposingDb()));
-    expect(r).toMatchObject({ decision: "execute", labPod: true });
+    expect(r).toMatchObject({ decision: "propose", governanceRuleId: "rule-1" });
+    expect((r as { labPod?: true }).labPod).toBeUndefined();
   });
 
   it("a write that executes anyway is not marked labPod on a lab", async () => {
