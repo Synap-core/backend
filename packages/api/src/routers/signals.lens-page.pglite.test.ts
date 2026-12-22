@@ -122,9 +122,6 @@ import {
   podMembers,
   projectMembers,
   proposals,
-  entities,
-  profiles,
-  entityFacets,
   proposalSnoozes,
   projects,
   events,
@@ -301,11 +298,6 @@ beforeAll(async () => {
     podMembers,
     projectMembers,
     proposals,
-    // An agent's proposed decisions (derived needs-you rows, read
-    // through the kind door: `proposed-decisions.ts`).
-    entities,
-    profiles,
-    entityFacets,
     // "Later" (0381): the needs-you rule reads the reader's own snoozes.
     proposalSnoozes,
     projects,
