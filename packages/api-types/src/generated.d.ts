@@ -51577,6 +51577,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						proposalId?: string | undefined;
 					};
 				} | undefined;
+				newConversation?: true | undefined;
 				onboardingSkill?: "agent-os" | "onboard" | undefined;
 				parentChannelId?: string | undefined;
 				personality?: string | undefined;
