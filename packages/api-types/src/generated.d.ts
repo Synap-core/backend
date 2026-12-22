@@ -29920,11 +29920,6 @@ export type HolderSource = {
 /** A handed session nobody runs (0497, `nobody-running.ts`). */
  | {
 	from: "nobody_running";
-}
-/** The session's playbook run, turning under its own executor. */
- | {
-	from: "playbook_run";
-	status: string;
 };
 /**
  * WHO RUNS IT when the session's newest playbook run is newer than the roster

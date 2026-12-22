@@ -614,12 +614,18 @@ describe("holderWithPlaybookRun — who runs it when a run's turns ran last", ()
       agentUserId: A,
       runner: null,
       executor: { agentUserId: null, status: "running" },
+      // An existing source arm: the dependents read the union exhaustively.
+      source: { from: "live", working: true },
     });
   });
 
   it("a run waiting on the person reads as the person's answer", () => {
     const v = holderWithPlaybookRun(verdict, null, run("waiting_on_you"));
-    expect(v).toMatchObject({ kind: "person", waitKind: "answer" });
+    expect(v).toMatchObject({
+      kind: "person",
+      waitKind: "answer",
+      source: { from: "waiting_on" },
+    });
   });
 
   it("an ended newer run is the last run with its verdict, never not running", () => {
@@ -629,6 +635,7 @@ describe("holderWithPlaybookRun — who runs it when a run's turns ran last", ()
       run("failed", { error: "boom", agentUserId: B, agentName: "Scout" })
     );
     expect(v.waitKind).toBe("agent_stopped");
+    expect(v.source).toEqual({ from: "live", working: false });
     expect(v.runner).toMatchObject({
       verdict: "failed",
       verdictReason: "boom",

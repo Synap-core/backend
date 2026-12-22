@@ -123,9 +123,7 @@ export type HolderSource =
   | { from: "waiting_on" }
   | { from: "roster" }
   /** A handed session nobody runs (0497, `nobody-running.ts`). */
-  | { from: "nobody_running" }
-  /** The session's playbook run, turning under its own executor. */
-  | { from: "playbook_run"; status: string };
+  | { from: "nobody_running" };
 
 /**
  * WHO RUNS IT when the session's newest playbook run is newer than the roster
@@ -681,7 +679,9 @@ export function holderWithPlaybookRun(
       since: iso(run.startedAt),
       runner: null,
       executor,
-      source: { from: "playbook_run", status: run.status },
+      // The run is the live work; `executor` names it and its status. No new
+      // source arm: the dependents read this union exhaustively.
+      source: { from: "live", working: true },
     };
   }
   if (run.status === "waiting_on_you") {
@@ -692,7 +692,7 @@ export function holderWithPlaybookRun(
       since: runAt || verdict.since,
       runner: null,
       executor,
-      source: { from: "playbook_run", status: run.status },
+      source: { from: "waiting_on" },
     };
   }
   // Ended: the run's own ending is the last run, and it ran last.
@@ -703,7 +703,7 @@ export function holderWithPlaybookRun(
     since: runAt || verdict.since,
     runner: ended,
     executor,
-    source: { from: "playbook_run", status: run.status },
+    source: { from: "live", working: false },
   };
 }
 
