@@ -149,12 +149,14 @@ export interface ExtensionContents {
  * or an extension that is ON also declares is never this one's, stamp or not.
  */
 function matchRow(
+  claim: "owned" | "declared",
   slug: string,
   stamp: string | undefined,
   declaredHere: boolean,
   declaredElsewhere: boolean
 ): "stamp" | "name" | null {
   if (declaredElsewhere) return null;
+  if (claim === "declared" && declaredHere) return "name";
   if (stamp) return stamp === slug ? "stamp" : null;
   return declaredHere ? "name" : null;
 }
@@ -192,8 +194,15 @@ export async function readExtensionContents(input: {
   extension: Declared;
   /** The space's own template, base's defaults, and every other ON extension. */
   others: Declared[];
+  /**
+   * `owned` (default): what is this extension's to hide, so a row another one
+   * stamped is not. `declared`: what it needs shown while it is on, whoever
+   * installed the row first.
+   */
+  claim?: "owned" | "declared";
 }): Promise<ExtensionContents> {
   const { workspaceId, slug, extension, others } = input;
+  const claim = input.claim ?? "owned";
   const elsewhere = (of: keyof Declared, ...keys: string[]) =>
     others.some((o) => keys.some((k) => o[of].has(k)));
 
@@ -253,6 +262,7 @@ export async function readExtensionContents(input: {
     // The space's Home is the space's, whoever created it.
     if (meta.homeScope === "workspace") return [];
     const matchedBy = matchRow(
+      claim,
       slug,
       text(meta[INSTALLED_BY_PACKAGE_KEY]),
       v.type !== "bento" && v.type !== "flow" && extension.views.has(v.name),
@@ -279,6 +289,7 @@ export async function readExtensionContents(input: {
   const ownedPlaybooks = livePlaybooks.flatMap((p): ExtensionProcess[] => {
     const name = lower(p.name);
     const matchedBy = matchRow(
+      claim,
       slug,
       text(bag(bag(p.metadata).marketSource).packageSlug),
       extension.playbooks.has(name),
@@ -338,6 +349,7 @@ export async function readExtensionContents(input: {
         ...(text(meta.templateKey) ? [`key:${text(meta.templateKey)}`] : []),
       ];
       const matchedBy = matchRow(
+        claim,
         slug,
         text(meta[INSTALLED_BY_PACKAGE_KEY]),
         keys.some((k) => extension.automations.has(k)),

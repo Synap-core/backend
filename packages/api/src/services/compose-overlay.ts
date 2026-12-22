@@ -35,8 +35,10 @@ import {
   readTemplateState,
   isPackOff,
   upsertPack,
+  withPack,
   reconcileWorkspaceFromDefinition,
   type ReconcileReport,
+  type TemplatePackEntry,
   type WorkspaceDefinitionInput,
 } from "@synap/database";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
@@ -110,6 +112,8 @@ export class ComposeOverlayError extends Error {
     return refusalCodeInCause(this.cause);
   }
 }
+
+type PackRecord = (packs: TemplatePackEntry[]) => TemplatePackEntry[];
 
 export interface ComposeOntoBaseInput {
   /** The resolved base workspace to layer onto. */
@@ -229,17 +233,43 @@ export async function composeOntoBaseWorkspace(
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
     });
-    if (recordPack && !stampIdentity) {
+    if (overlaySlug) {
       // The VERSION is not recorded here: layer 2 has not run. The entry
       // keeps its previous version (or none when new); the finisher records
-      // `pendingPack.version` on convergence. Upserted under the template-state
+      // `pendingPack.version` on convergence. Written under the template-state
       // writer's row lock, so a concurrent pack record is never lost.
-      await upsertPack(
-        db,
-        composeTargetWorkspaceId,
-        { slug: overlaySlug! },
-        { userId }
-      );
+      const records = recordPack && !stampIdentity;
+      const anotherIsOff = (packs: TemplatePackEntry[] | undefined) =>
+        !!packs?.some((p) => p.slug !== overlaySlug && isPackOff(p));
+      // What this one declares and an extension that is off hides shows again,
+      // in the transaction that records the pack.
+      const handBack = async (record?: PackRecord) => {
+        const { handBackToComposed } = await import("./extensions/switch.js");
+        await handBackToComposed({
+          workspaceId: composeTargetWorkspaceId,
+          slug: overlaySlug,
+          userId,
+          definition,
+          ...(record ? { record } : {}),
+        });
+      };
+      if (anotherIsOff(baseState?.packs)) {
+        await handBack(
+          records
+            ? (packs) =>
+                withPack(packs, { slug: overlaySlug }, new Date().toISOString())
+            : undefined
+        );
+      } else if (records) {
+        const written = await upsertPack(
+          db,
+          composeTargetWorkspaceId,
+          { slug: overlaySlug },
+          { userId }
+        );
+        // One switched off while this compose was running.
+        if (anotherIsOff(written?.packs)) await handBack();
+      }
     }
     // Seeds — adopt what the base already holds, create only what is missing.
     // Per-seed failures are collected (never thrown), like the other doors.
