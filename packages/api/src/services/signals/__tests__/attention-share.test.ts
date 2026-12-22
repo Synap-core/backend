@@ -26,7 +26,7 @@ const SPACE = "44444444-4444-4444-8444-444444444444";
 
 const GRANT = {
   clientId: null,
-  scopes: [{ subject: "session", permissions: ["read"], spaces: [SPACE] }],
+  scopes: [{ permissions: ["session.read"], workspaceIds: [SPACE] }],
 };
 
 function base(): Parts {
@@ -218,7 +218,7 @@ describe("the key", () => {
           ...p.request,
           grant: {
             ...GRANT,
-            scopes: [{ ...GRANT.scopes[0], spaces: [OTHER] }],
+            scopes: [{ ...GRANT.scopes[0], workspaceIds: [OTHER] }],
           },
         },
       }),

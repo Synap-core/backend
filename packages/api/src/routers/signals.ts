@@ -481,7 +481,9 @@ async function readStatusBanner(ctx: SignalsCtx, input: SignalScopeInput) {
  * grant (every floor), the acting agent (the proposal and repository doors),
  * the calling key, probe (listings leave probe rows out) and the identity of
  * an IS turn (`grant-read` reads channels by its turn). Part of the
- * needs-you key (`attentionReadKey`).
+ * needs-you key (`attentionReadKey`). Every getter of the request store is
+ * classified, here or as no read input, by the tripwire
+ * `__tripwires__/needs-you-key-request-facts.test.ts`.
  */
 function requestReadFacts(): Record<string, unknown> {
   return {
@@ -517,13 +519,16 @@ async function readAttention(
   withheld: ReadonlySet<AttentionHalf> = NO_HALF_WITHHELD
 ): Promise<Attention> {
   return attentionShare.read(
-    attentionReadKey({
-      ctx,
-      request: requestReadFacts(),
-      scope: scopeKeyOf(input),
-      clusterLimit,
-      withheld,
-    }),
+    // A read that must see its own run's writes is never shared.
+    ctx.freshAttention
+      ? null
+      : attentionReadKey({
+          ctx,
+          request: requestReadFacts(),
+          scope: scopeKeyOf(input),
+          clusterLimit,
+          withheld,
+        }),
     () => computeAttention(ctx, input, clusterLimit, withheld),
     (a) =>
       a.failures.blocking.length === 0 &&

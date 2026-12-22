@@ -19,6 +19,10 @@
  *    of that one flight and never kept, and an answer the caller reads as
  *    partial (`isComplete` false) is never kept either.
  *
+ * What drops an answer early: only a person's own tRPC write, in this
+ * process. An agent's or MCP write, and a write served by another API
+ * process, do not: they show within the keep time.
+ *
  * The module imports nothing, so `trpc.ts` can drop a person's answers
  * after their own write ({@link AttentionShare.dropUser}) without loading the
  * signals router, and the tests build their own share on their own clock.
