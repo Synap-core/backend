@@ -75,6 +75,11 @@ const jobRun = (min: number, status: string) => ({
   timestamp: at(min),
   data: { repo: REPO, sha: "a".repeat(40), status, workflow: "devbox kit-h" },
 });
+const hostRun = (min: number) => ({
+  type: "host.health",
+  timestamp: at(min),
+  data: { host: "devbox", healthy: true },
+});
 const move = (min: number, to: string, category: string) => ({
   to,
   category,
@@ -438,6 +443,17 @@ const PINS: Record<
     to: "failed",
     before: { factRows: [jobRun(-5, "failure")] },
     after: { factRows: [jobRun(5, "failure")] },
+  },
+  "fact.host.default": {
+    moves: "host:devbox",
+    before: { factRows: [hostRun(-5)] },
+    after: { factRows: [hostRun(5)] },
+  },
+  "fact.host.healthy": {
+    moves: "host:devbox",
+    to: "healthy",
+    before: { factRows: [hostRun(-5)] },
+    after: { factRows: [hostRun(5)] },
   },
   "fact.ai.default": {
     moves: "ai:available",
