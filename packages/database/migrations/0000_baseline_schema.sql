@@ -4601,6 +4601,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS "artifacts_session_ref_unique"
     AND "ref_id" IS NOT NULL;
 CREATE INDEX IF NOT EXISTS "idx_artifacts_user_id"
   ON "artifacts" ("user_id");
+-- 0567: the documents read rule's per-row probe (session-document artifacts
+-- by the object they point at).
+CREATE INDEX IF NOT EXISTS "idx_artifacts_session_ref_id"
+  ON "artifacts" ("ref_id")
+  WHERE "session_id" IS NOT NULL
+    AND "ref_id" IS NOT NULL;
 
 -- ── Playbooks & Capability Substrate (0126_playbooks_capability_substrate.sql catch-up) ──
 CREATE TABLE IF NOT EXISTS "tools" (
