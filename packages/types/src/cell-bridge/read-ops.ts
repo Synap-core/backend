@@ -54,7 +54,7 @@ export const CELL_BRIDGE_READ_OPS = {
     "cursor",
     "limit",
     "workedBy",
-    // Frame contract 54: the host's search, ANDed onto the board's own
+    // Frame contract 55: the host's search, ANDed onto the board's own
     // conditions once (narrows, never replaces).
     "search",
   ],
@@ -110,7 +110,7 @@ export const CELL_BRIDGE_READ_OPS = {
   "project.pillars": ["id"],
   // What a view adapter reads to draw (renderer bundles, decision c91d26dc):
   // a view's definition and its rows (`views.get`, `views.execute`, the
-  // stored query, narrowed and never replaced (frame contract 54: `search`
+  // stored query, narrowed and never replaced (frame contract 55: `search`
   // and `statuses` are ANDed onto the view's own stored filters, inside the
   // same access scope, so they can only remove rows, never add one; the
   // stored filters themselves are never sent or overridden by a frame); one
@@ -2798,7 +2798,7 @@ export function cellBridgeListKeys(value: unknown): string[] | null {
 
 /**
  * What a host's search box and stage chip say to a view drawn in a frame
- * (frame contract 54): they NARROW the saved view, never replace its stored
+ * (frame contract 55): they NARROW the saved view, never replace its stored
  * filters and never widen it (the pod ANDs them inside the same access
  * scope). `search` is free text (at most 200 characters, trimmed);
  * `statuses` are lifecycle keys.

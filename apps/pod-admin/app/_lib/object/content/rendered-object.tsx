@@ -476,7 +476,7 @@ export function CellByKey({
   page?: PageCellPlace | null;
   /**
    * The host's search and stage filter on the view the cell draws (frame
-   * contract 54): sent in its init and, when it changes, as a live update.
+   * contract 55): sent in its init and, when it changes, as a live update.
    */
   narrow?: CellFrameViewNarrow | null;
 }) {
@@ -767,7 +767,7 @@ export function RenderedObject({
   failureAlone?: boolean;
   /**
    * The host's search and stage filter on the view a cell draws (frame
-   * contract 54): they narrow the saved view, never replace it. NOT part of
+   * contract 55): they narrow the saved view, never replace it. NOT part of
    * the frame's key: a change is posted to the running frame as an update,
    * so typing in a search box never reloads the frame.
    */

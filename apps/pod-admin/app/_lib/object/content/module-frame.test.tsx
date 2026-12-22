@@ -202,7 +202,7 @@ function harness(
     readSurface?: FrameSurface;
     /** A page cell's place (frame contract 37). */
     pageInit?: CellFramePageInit;
-    /** The host's search and stage filter (frame contract 54). */
+    /** The host's search and stage filter (frame contract 55). */
     narrow?: CellFrameViewNarrow;
   } = {}
 ) {
@@ -372,7 +372,7 @@ describe("createModuleFrameHost — which messages count", () => {
   });
 });
 
-describe("createModuleFrameHost — the host's narrow (frame contract 54)", () => {
+describe("createModuleFrameHost — the host's narrow (frame contract 55)", () => {
   it("init carries the host's search and stage filter when it has one, and none otherwise", async () => {
     const narrowed = harness({
       narrow: { search: "acme", statuses: ["open"] },

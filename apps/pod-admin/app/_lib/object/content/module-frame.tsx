@@ -233,7 +233,7 @@ export function createModuleFrameHost(options: {
   locale?: () => Locale;
   /**
    * The host's search and stage filter on the view the frame draws (frame
-   * contract 54), read when the init is built: a restarted frame starts on
+   * contract 55), read when the init is built: a restarted frame starts on
    * the current narrow. A later change is a `synap:update`, never a rebuild
    * (`useFrameNarrow`). Absent or `undefined`: no narrowing.
    */

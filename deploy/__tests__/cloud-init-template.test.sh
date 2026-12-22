@@ -3,12 +3,12 @@
 # PODPROV-CONTRACT §5): placeholders → expected bytes.
 #
 # The Control Plane (managed pods) and the Hetzner Cloud capability (BYO pods)
-# both render it by plain substitution of the five placeholders, and must
+# both render it by plain substitution of the six placeholders, and must
 # produce IDENTICAL bytes. fixtures/pod-user-data.rendered.yaml is that render
 # for the values below — a renderer in another repo can be checked against the
 # same file.
 #
-# Asserts: the template's placeholder set is EXACTLY the contract's five
+# Asserts: the template's placeholder set is EXACTLY the contract's six
 # (derived from the file); the render equals the fixture byte for byte; the
 # render is valid YAML with no placeholder left; its runcmd script parses
 # (bash -n) and, run with a fake curl/bootstrapper, downloads the bootstrapper
@@ -24,23 +24,23 @@ ok()  { echo "ok   - $1"; }
 bad() { echo "FAIL - $1"; fail=1; }
 
 RELEASE="v0.1.0"; TOKEN="spr_abcdefghijklmnopqrstuvwxyz234567abcd"; NAME="lab1"
-CP="https://api.synap.live"; EDGE="caddy"
+CP="https://api.synap.live"; EDGE="caddy"; LAB="1"
 
 render() { # <template> <out>
-  python3 - "$1" "$2" "$RELEASE" "$TOKEN" "$NAME" "$CP" "$EDGE" <<'PY'
+  python3 - "$1" "$2" "$RELEASE" "$TOKEN" "$NAME" "$CP" "$EDGE" "$LAB" <<'PY'
 import sys
-src, out, release, token, name, cp, edge = sys.argv[1:]
+src, out, release, token, name, cp, edge, lab = sys.argv[1:]
 s = open(src, encoding="utf-8").read()
 for k, v in {"RELEASE": release, "REGISTER_TOKEN": token, "NAME": name,
-             "CONTROL_PLANE_URL": cp, "EDGE": edge}.items():
+             "CONTROL_PLANE_URL": cp, "EDGE": edge, "LAB": lab}.items():
     s = s.replace("{{" + k + "}}", v)
 open(out, "w", encoding="utf-8").write(s)
 PY
 }
 
 found="$(grep -oE '\{\{[A-Z_]+\}\}' "$TMPL" | sort -u | tr '\n' ' ')"
-want="{{CONTROL_PLANE_URL}} {{EDGE}} {{NAME}} {{REGISTER_TOKEN}} {{RELEASE}} "
-[ "$found" = "$want" ] && ok "template placeholders are exactly the contract's five" || bad "placeholders: '$found' (want '$want')"
+want="{{CONTROL_PLANE_URL}} {{EDGE}} {{LAB}} {{NAME}} {{REGISTER_TOKEN}} {{RELEASE}} "
+[ "$found" = "$want" ] && ok "template placeholders are exactly the contract's six" || bad "placeholders: '$found' (want '$want')"
 
 render "$TMPL" "$TMP/rendered.yaml"
 if [ "${UPDATE_FIXTURE:-}" = 1 ]; then cp "$TMP/rendered.yaml" "$FIXTURE"; echo "fixture updated"; fi
@@ -78,9 +78,26 @@ FAKE_DIR="$TMP" PATH="$TMP/bin:$PATH" bash "$TMP/run.sh"; rc=$?
 [ "$rc" = 0 ] && ok "rendered runcmd ran (rc 0)" || bad "rendered runcmd rc=$rc"
 [ "$(cat "$TMP/url" 2>/dev/null)" = "https://github.com/synap-core/backend/releases/download/$RELEASE/install.sh" ] \
   && ok "downloads the bootstrapper of release $RELEASE" || bad "bootstrapper URL: $(cat "$TMP/url" 2>/dev/null)"
-expected="$(printf '%s\n' --release "$RELEASE" --name "$NAME" --edge "$EDGE" --control-plane "$CP" --register-token "$TOKEN")"
+expected="$(printf '%s\n' --release "$RELEASE" --name "$NAME" --edge "$EDGE" --control-plane "$CP" --register-token "$TOKEN" --lab "$LAB")"
 [ "$(cat "$TMP/args" 2>/dev/null)" = "$expected" ] && ok "bootstrapper called with exactly the contract's flags" \
   || { bad "bootstrapper args differ"; diff <(echo "$expected") "$TMP/args"; }
 [ ! -e "$TMP/etc/install.env" ] && ok "the code file is deleted after the run" || bad "install.env still on disk"
+
+# Anything but exactly 1 means --lab 0: LAB=0, no SYNAP_LAB_POD line (an install.env from before
+# the key; never an unbound variable under set -u), and an unrendered '{{LAB}}' (a renderer that
+# substitutes only the old five placeholders; the literal must never reach `--lab`).
+for variant in zero absent literal; do
+  rm -f "$TMP/args" "$TMP/url"
+  if [ "$variant" = zero ]; then
+    LAB=0 render "$TMPL" "$TMP/r0.yaml"; grep -q "SYNAP_LAB_POD='0'" "$TMP/r0.yaml" || bad "LAB=0 render lacks SYNAP_LAB_POD='0'"
+    python3 - "$TMP/r0.yaml" "$TMP/etc/install.env" <<'PY2'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); open(sys.argv[2], "w").write(d["write_files"][0]["content"])
+PY2
+  elif [ "$variant" = absent ]; then grep -v SYNAP_LAB_POD "$TMP/runcmd.sh.env" > "$TMP/etc/install.env"
+  else sed "s/^SYNAP_LAB_POD=.*/SYNAP_LAB_POD='{{LAB}}'/" "$TMP/runcmd.sh.env" > "$TMP/etc/install.env"; fi
+  FAKE_DIR="$TMP" PATH="$TMP/bin:$PATH" bash "$TMP/run.sh"; rc=$?
+  [ "$rc" = 0 ] && [ "$(tail -2 "$TMP/args" | tr '\n' ' ')" = "--lab 0 " ] && ok "lab $variant: the bootstrapper is called with --lab 0" || bad "lab $variant: rc=$rc args tail: $(tail -2 "$TMP/args" 2>/dev/null | tr '\n' ' ')"
+done
 
 exit $fail

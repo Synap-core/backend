@@ -91,6 +91,11 @@ import {
 } from "../schemas/visual-identity.js";
 import { assertPrimarySurfaceOpens } from "../services/workspace-primary-surface-check.js";
 import { normalizeHealthIgnore } from "../services/space-contract/space-health.js";
+import {
+  applyExtensionSwitch,
+  planExtensionSwitch,
+  readSpaceExtensions,
+} from "../services/extensions/switch.js";
 import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { applyWorkspaceStartPage } from "../services/workspace-start-page.js";
@@ -124,6 +129,33 @@ import { readAdminSpaceOverview } from "../services/workspace-admin-overview.js"
 import { isHiddenAsArchived } from "../utils/workspace-archived.js";
 
 export { isPodReadableWorkspace } from "./workspaces/helpers.js";
+
+/**
+ * A space the person cannot see, a space the key's grant does not name and an
+ * id that is nothing are ONE answer (no existence oracle): the person's floor
+ * AND the key's grant, before anything else is said.
+ */
+async function assertSpaceVisible(
+  workspaceId: string,
+  userId: string
+): Promise<void> {
+  const [visible] =
+    spacesWithinRequestGrant([workspaceId]).length > 0
+      ? await db
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .where(
+            and(
+              eq(workspaces.id, workspaceId),
+              userVisibleWhere(workspaces.id, userId)
+            )
+          )
+          .limit(1)
+      : [];
+  if (!visible) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
+  }
+}
 
 const coreProcedures = {
   create: protectedProcedure
@@ -860,28 +892,7 @@ const coreProcedures = {
       })
     )
     .mutation(async ({ input, ctx }) => {
-      // A space the person cannot see, a space the key's grant does not name
-      // and an id that is nothing are ONE answer (no existence oracle): the
-      // person's floor AND the key's grant, before anything else is said.
-      const [visible] =
-        spacesWithinRequestGrant([input.workspaceId]).length > 0
-          ? await db
-              .select({ id: workspaces.id })
-              .from(workspaces)
-              .where(
-                and(
-                  eq(workspaces.id, input.workspaceId),
-                  userVisibleWhere(workspaces.id, ctx.userId)
-                )
-              )
-              .limit(1)
-          : [];
-      if (!visible) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Workspace not found",
-        });
-      }
+      await assertSpaceVisible(input.workspaceId, ctx.userId);
 
       const ignore = normalizeHealthIgnore(input);
       if ("refusal" in ignore) {
@@ -957,6 +968,112 @@ const coreProcedures = {
             ? "Health ignore removed."
             : "Health ignore recorded.",
       };
+    }),
+
+  /**
+   * The space's extensions (templates composed onto it): on or off, what each
+   * adds by name and count, what stays, its open sessions, and the installed
+   * templates that require it. Read BEFORE switching one off. A space whose
+   * own template is an overlay has no entry for it: it has no switch.
+   */
+  extensions: protectedProcedure
+    .input(z.object({ workspaceId: z.string().uuid() }))
+    .query(async ({ input, ctx }) => {
+      await assertSpaceVisible(input.workspaceId, ctx.userId);
+      return {
+        extensions: await readSpaceExtensions(input.workspaceId, ctx.userId),
+      };
+    }),
+
+  /**
+   * Switch an extension off (its kinds and views hidden, its processes paused)
+   * or back on (exactly what was hidden and paused, `services/extensions/
+   * switch.ts`). No record or link is touched, and each is the other's undo.
+   * Same gate as `setHealthIgnore`: the ADMIN-floored `workspace/update` (an
+   * agent proposes, a person applies). Checked before the gate, so a switch
+   * that cannot apply is refused in the caller's own reply; a caller the gate
+   * denies is refused first and learns nothing of what the space holds.
+   */
+  setExtension: protectedProcedure
+    .input(
+      z.object({
+        workspaceId: z.string().uuid(),
+        /** The extension's template slug, as `workspaces.extensions` lists it. */
+        slug: z.string().min(1).max(200),
+        on: z.boolean(),
+        /** Why, in the person's words: shown to the reviewer. */
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      await assertSpaceVisible(input.workspaceId, ctx.userId);
+      const { workspaceId, slug, on } = input;
+      const gate = {
+        userId: ctx.userId,
+        workspaceId,
+        subjectType: "workspace" as const,
+        action: "update" as const,
+        ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+        data: { id: workspaceId, operation: "set_extension", slug, on },
+      };
+      const allowed = await previewPermissionDecision(gate);
+      if (allowed.decision === "deny") {
+        throw new TRPCError({ code: "FORBIDDEN", message: allowed.reason });
+      }
+      const plan = await planExtensionSwitch(
+        { workspaceId, slug, on },
+        ctx.userId
+      );
+      const said = { warnings: plan.warnings, skipped: [] as string[] };
+      if (plan.already) {
+        return {
+          status: "unchanged" as const,
+          message: plan.preview,
+          ...said,
+        };
+      }
+
+      const perm = await checkPermissionOrPropose({
+        ...gate,
+        // The names and the preview are for the review card; the approval
+        // reads `slug` and `on`, and plans again from the space as it is then.
+        data: {
+          ...gate.data,
+          spaceName: plan.space.name,
+          extensionName: plan.name,
+          preview: [plan.preview, ...plan.warnings].join(" "),
+        },
+      });
+      if ("denied" in perm && perm.denied) {
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      }
+      if ("granted" in perm && !perm.granted) {
+        return {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Switching an extension requires approval."
+          ),
+          ...said,
+        };
+      }
+
+      const done = await applyExtensionSwitch(
+        plan,
+        { workspaceId, slug, on },
+        ctx.userId
+      );
+      auditLog({
+        subjectType: "workspaces",
+        action: "update",
+        phase: "completed",
+        subjectId: workspaceId,
+        userId: ctx.userId,
+        workspaceId,
+        data: gate.data,
+      });
+      return { ...done, warnings: plan.warnings };
     }),
 
   /**
@@ -1695,6 +1812,8 @@ export const workspacesRouter = router({
   update: coreProcedures.update,
   setPrimarySurface: coreProcedures.setPrimarySurface,
   setHealthIgnore: coreProcedures.setHealthIgnore,
+  extensions: coreProcedures.extensions,
+  setExtension: coreProcedures.setExtension,
   setIdentityIcon: coreProcedures.setIdentityIcon,
   setIntelligenceService: coreProcedures.setIntelligenceService,
   updateBrief: briefProcedures.updateBrief,

@@ -949,15 +949,25 @@ describe("TRIPWIRE: HIGH-RISK Synap Core verbs re-enter a governed door", () => 
   });
 
   it("relations.create reaches the gate through the single link writer (the chain RELATION_WRITER_GATE claims)", () => {
-    // The router procedure hands the write to `writeRelation`, and
-    // `writeRelation`'s door branch is `writeRelationThroughDoor` — the function
-    // the gatedVia test above proves calls checkPermissionOrPropose. Parsed, so a
-    // mention in a comment cannot satisfy either link of the chain.
-    const router = parse(resolve(HERE, "../routers/relations.ts"));
+    // 1. The `create` PROCEDURE's body (not the whole file: the import alone
+    //    would satisfy a file-wide scan) calls `writeRelation`.
+    const routerSf = parse(resolve(HERE, "../routers/relations.ts"));
+    const init = findVarInitializer(routerSf, "relationsRouter");
     expect(
-      subtreeReferences(router, "writeRelation"),
-      "relations.ts no longer calls writeRelation — the verbs classified gatedVia the link writer reach no gate"
+      init,
+      "relationsRouter is not declared in relations.ts"
+    ).toBeTruthy();
+    const obj = objectLiteralOf(init!);
+    expect(obj, "relationsRouter is not router({ … })").toBeTruthy();
+    const create = obj!.properties.find((p) => propertyNameOf(p) === "create");
+    expect(create, "relationsRouter.create not found").toBeTruthy();
+    expect(
+      subtreeReferences(create!, "writeRelation"),
+      "relationsRouter.create no longer calls writeRelation — the verbs classified gatedVia the link writer reach no gate"
     ).toBe(true);
+
+    // 2. `writeRelation` dispatches to the function the gatedVia test proves
+    //    calls checkPermissionOrPropose. Parsed, so a comment cannot satisfy it.
     const writer = parse(resolve(HERE, RELATION_WRITER_GATE.module));
     const dispatch = topLevelFunctionBody(writer, "writeRelation");
     expect(
@@ -968,6 +978,36 @@ describe("TRIPWIRE: HIGH-RISK Synap Core verbs re-enter a governed door", () => 
       subtreeReferences(dispatch!, RELATION_WRITER_GATE.fn),
       `writeRelation no longer dispatches to ${RELATION_WRITER_GATE.fn}`
     ).toBe(true);
+
+    // 3. Every verb classified gatedVia this gate re-enters ONLY
+    //    relationsRouter.create — the one procedure step 1 proves. A later
+    //    re-entry of another (ungated) relations procedure fails here.
+    const claimed = Object.entries(REENTRY_CLASS).filter(
+      ([, cls]) =>
+        typeof cls === "object" &&
+        "gatedVia" in cls &&
+        cls.gatedVia === RELATION_WRITER_GATE
+    );
+    expect(
+      claimed.length,
+      "no verb claims the link writer gate"
+    ).toBeGreaterThan(0);
+    const wrong = claimed
+      .map(([verb]) => ({ verb, re: reentryByVerb.get(verb) }))
+      .filter(
+        ({ re }) =>
+          !re ||
+          re.router !== "relationsRouter" ||
+          !re.procedures.every((proc) => proc === "create")
+      )
+      .map(
+        ({ verb, re }) =>
+          `${verb}: ${re ? `${re.router}.${re.procedures.join(",")}` : "re-enters nothing"}`
+      );
+    expect(
+      wrong,
+      "these verbs are gatedVia the link writer but re-enter something other than relationsRouter.create"
+    ).toEqual([]);
   });
 
   it("every verb classified `gated` actually reaches checkPermissionOrPropose", () => {

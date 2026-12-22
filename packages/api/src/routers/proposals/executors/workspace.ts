@@ -988,6 +988,49 @@ export function registerWorkspaceExecutors(): void {
         return { success: true, primaryId: targetWorkspaceId };
       }
 
+      // `workspaces.setExtension`: REPLAY the procedure as the APPROVER. It
+      // plans again from the space as it is now (the preview on the proposal
+      // is what the reviewer saw, never what is applied) and its gate holds
+      // the approver to the same floor.
+      if (inner.operation === "set_extension") {
+        if (typeof inner.slug !== "string" || typeof inner.on !== "boolean") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "This request does not name an extension and whether to switch it on or off",
+          });
+        }
+        const membership = await getWorkspaceMembership(
+          db,
+          targetWorkspaceId,
+          userId
+        );
+        if (!membership) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "No workspace access",
+          });
+        }
+        const { workspacesRouter } = await import("../../workspaces.js");
+        const caller = workspacesRouter.createCaller({
+          db,
+          authenticated: true as const,
+          userId,
+          workspaceId: targetWorkspaceId,
+          workspaceRole: membership.role,
+        } as unknown as Context);
+        assertApplied(
+          await caller.setExtension({
+            workspaceId: targetWorkspaceId,
+            slug: inner.slug,
+            on: inner.on,
+          })
+        );
+
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
       // Install ONTO this space (compose): the ONE template apply, as the
       // APPROVER — the additive reconcile, the same layer 2, then the
       // `--onto` identity's stamp / the pack's version, only on convergence.

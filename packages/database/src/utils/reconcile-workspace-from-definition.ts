@@ -438,6 +438,37 @@ export type ViewRefResolution =
   | { skip: "unknown" | "ambiguous"; candidateIds: string[] };
 
 /**
+ * A home cell tile's identity in either spelling (legacy `widgetType` +
+ * `config`, the one Block's `cellKey` + `props`): the same tile matches. Read
+ * by the home merge below and by the extension switch, which takes out what
+ * this merge put in.
+ */
+export function homeTileKey(b: Record<string, unknown>): string {
+  const block = readLegacyBlock(b);
+  return block?.kind === "cell"
+    ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
+    : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
+}
+
+/** A sidebar item's identity: what the additive sidebar union dedupes on. */
+export function sidebarItemKey(
+  item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
+): string {
+  if (item.profileSlug) return `profile:${item.profileSlug}`;
+  if (item.viewId) return `view:${item.viewId}`;
+  if (item.viewName) return `viewName:${item.viewName}`;
+  // A template document by its SLUG first, its identity in the space:
+  // keyed by id, the item stored when the document was live no longer
+  // matched once the person deleted it, and every update appended it again.
+  if (item.documentSlug) return `documentSlug:${item.documentSlug}`;
+  if (item.documentId) return `document:${item.documentId}`;
+  if (item.appId) return `app:${item.appId}`;
+  if (item.url) return `url:${item.url}`;
+  if (item.cellKey) return `cell:${item.cellKey}`;
+  return `raw:${JSON.stringify(item)}`;
+}
+
+/**
  * Resolve a definition's `{ viewSlug?, viewName }` reference to exactly ONE live
  * view — or refuse.
  *
@@ -1457,14 +1488,6 @@ export async function reconcileWorkspaceFromDefinition(
         })
         .filter(Boolean) as Array<Record<string, unknown>>;
 
-      // A cell tile's signature in either spelling (legacy `widgetType` +
-      // `config`, the one Block's `cellKey` + `props`): the same tile matches.
-      const blockSig = (b: Record<string, unknown>): string => {
-        const block = readLegacyBlock(b);
-        return block?.kind === "cell"
-          ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
-          : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
-      };
       const posBottom = (b: Record<string, unknown>): number => {
         const pos = b.pos as { y?: number; h?: number } | undefined;
         return (pos?.y ?? 0) + (pos?.h ?? 0);
@@ -1522,10 +1545,10 @@ export async function reconcileWorkspaceFromDefinition(
         const baseWidgetSigs = new Set(
           baseBlocks
             .filter((b) => readLegacyBlock(b)?.kind === "cell")
-            .map(blockSig)
+            .map(homeTileKey)
         );
         const dedupedWidgets = overlayWidgetBlocks.filter(
-          (b) => !baseWidgetSigs.has(blockSig(b))
+          (b) => !baseWidgetSigs.has(homeTileKey(b))
         );
         const dedupedViews = overlayViewBlocks.filter(
           (b) => !baseViewIds.has(b.viewId as string)
@@ -1587,21 +1610,7 @@ export async function reconcileWorkspaceFromDefinition(
       type SidebarItem = NonNullable<
         WorkspaceLayoutConfig["sidebarItems"]
       >[number];
-      const keyOf = (item: SidebarItem): string => {
-        if (item.profileSlug) return `profile:${item.profileSlug}`;
-        if (item.viewId) return `view:${item.viewId}`;
-        if (item.viewName) return `viewName:${item.viewName}`;
-        // A template document by its SLUG first, its identity in the space:
-        // keyed by id, the item stored when the document was live no longer
-        // matched once the person deleted it, and every update appended it again.
-        if (item.documentSlug) return `documentSlug:${item.documentSlug}`;
-        if (item.documentId) return `document:${item.documentId}`;
-        if (item.appId) return `app:${item.appId}`;
-        if (item.url) return `url:${item.url}`;
-        if (item.cellKey) return `cell:${item.cellKey}`;
-        return `raw:${JSON.stringify(item)}`;
-      };
-      const baseKeys = new Set(baseItems.map(keyOf));
+      const baseKeys = new Set(baseItems.map(sidebarItemKey));
       const appended: SidebarItem[] = [];
       for (const raw of overlaySidebar) {
         // Resolve viewName → viewId (create-path parity) before keying/appending.
@@ -1641,7 +1650,7 @@ export async function reconcileWorkspaceFromDefinition(
           )
         )
           continue;
-        const k = keyOf(item);
+        const k = sidebarItemKey(item);
         if (baseKeys.has(k)) continue;
         baseKeys.add(k);
         appended.push(item);

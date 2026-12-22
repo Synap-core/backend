@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The host's search and stage filter reach a RUNNING frame as one live
- * `synap:update` (frame contract 54), never as a reload: the same iframe
+ * `synap:update` (frame contract 55), never as a reload: the same iframe
  * element stays, no second init is sent, an unchanged narrow posts nothing,
  * and a narrow with the same value (a new but equal object) posts nothing.
  */

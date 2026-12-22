@@ -255,7 +255,12 @@ describe("synap_find — the spaces catalog", () => {
 
   it("reads ONLY the caller's member spaces — the membership floor synap_find applies", async () => {
     h.memberIds = [];
-    const out = await find({ intent: "store brand assets" });
+    // The spaces catalog alone: the views catalog reads `workspaces` too, for
+    // which extensions are off, and returns none of it.
+    const out = await find({
+      intent: "store brand assets",
+      catalogs: ["spaces"],
+    });
     expect(h.memberCalls).toEqual(["user-1"]);
     // No membership, no read: nothing to rank, and it says it searched.
     expect(h.tablesRead).toEqual([]);
