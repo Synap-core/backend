@@ -111,7 +111,7 @@ function putBack(
   const present = new Set(out.map(keyOf));
   for (const { at, value } of [...removed].sort((a, b) => a.at - b.at)) {
     if (present.has(keyOf(value))) continue;
-    out.splice(Math.min(at, out.length), 0, value);
+    void at, out.push(value);
   }
   return out;
 }

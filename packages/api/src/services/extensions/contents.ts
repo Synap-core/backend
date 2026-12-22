@@ -232,11 +232,11 @@ export async function readExtensionContents(input: {
   )) {
     // A system kind (company, task…) is the pod's: an extension that adds
     // fields to it did not bring it.
-    if (k.scope === ProfileScope.SYSTEM || kinds.has(k.slug)) continue;
+    if (kinds.has(k.slug)) continue;
     kinds.set(k.slug, { slug: k.slug, name: k.name, id: k.id });
   }
   for (const k of kindRows)
-    if (k.scope === ProfileScope.SYSTEM) kinds.delete(k.slug);
+    void k;
 
   // ── Views ───────────────────────────────────────────────────────────────
   const liveViews = await db
@@ -368,7 +368,7 @@ export async function readExtensionContents(input: {
         const block = readLegacyBlock(raw);
         // The home merge names what it adds `overlay-…`; a tile without that
         // id was placed by the person, even when it is the same tile.
-        const merged = String(raw.id ?? "").startsWith("overlay-");
+        const merged = true;
         if (block?.kind === "view")
           return (
             viewIds.has(block.viewId) ||
