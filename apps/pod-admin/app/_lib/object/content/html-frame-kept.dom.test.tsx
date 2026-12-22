@@ -58,6 +58,14 @@ vi.mock("./kept-page-reads", () => ({
   },
 }));
 
+// The console's time-of-day door, stood in by a mark no locale writes: the
+// test environment's own locale would print the same "09:10 PM" either way, so
+// only the mark proves the frame's corner goes through the door.
+vi.mock("../../../../lib/format", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../lib/format")>()),
+  formatTimeOfDay: () => "T-OF-DAY",
+}));
+
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ client: {} }),
@@ -69,7 +77,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { HtmlFrame } from "./html-frame";
 import { en } from "./frame-copy";
-import { formatTimeOfDay } from "../../../../lib/format";
 
 const PAGE =
   "<!doctype html><html><body><script>window.synap.query('sessions.get',{id:'s-1'})</script></body></html>";
@@ -253,10 +260,9 @@ describe("a page drawn from kept answers, when its refresh settles", () => {
 
   it("says the kept answer's time with the console's one time-of-day door", async () => {
     await mount();
-    const since = new Date("2026-12-22T21:10:00Z").getTime();
-    await settle({ state: "refreshing", since });
+    await settle({ state: "refreshing", since: Date.now() });
     expect(container.textContent).toContain(
-      en["kept.refreshing"].replace("{time}", formatTimeOfDay(new Date(since)))
+      en["kept.refreshing"].replace("{time}", "T-OF-DAY")
     );
   });
 });
