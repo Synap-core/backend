@@ -1257,7 +1257,7 @@ ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "source_kind" text NOT NULL DEF
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "target_kind" text NOT NULL DEFAULT 'entity';
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "source_cell_id" uuid;
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "target_cell_id" uuid;
--- History (0562): a state, the release facts and a successor, the same as
+-- History (0565): a state, the release facts and a successor, the same as
 -- `links` (0495). See schema/relations.ts RELATION_STATES.
 ALTER TABLE "relations" ADD COLUMN IF NOT EXISTS "state" text NOT NULL DEFAULT 'active'
   CONSTRAINT "relations_state_check" CHECK ("state" IN ('active', 'released', 'voided'));

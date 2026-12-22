@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0562 — relations keep their
+ * REAL-POSTGRES (PGlite) test for migration 0565 — relations keep their
  * history (design "Link state on relations" W1, decision 0180ee35). The EXPAND
  * step only: columns and a helper, no reader or writer changes.
  *
@@ -14,7 +14,7 @@
  *     of one edge still collide today. This pins what W3 must change, so the
  *     contract step cannot ship by accident inside this one;
  *   - deleting a successor clears `replaced_by_link_id`;
- *   - on a fresh pod the baseline then 0562 leave the same table as 0562 on an
+ *   - on a fresh pod the baseline then 0565 leave the same table as 0565 on an
  *     old one, and running it twice is a no-op;
  *   - `liveRelationWhere` returns only active rows with no successor, also on
  *     an aliased table (a self-join);
@@ -43,8 +43,8 @@ import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../migrations", f), "utf8");
-const FILE = "0562_relations_state_and_history.sql";
-const M0562 = read(FILE);
+const FILE = "0565_relations_state_and_history.sql";
+const M0565 = read(FILE);
 const BASELINE = read("0000_baseline_schema.sql");
 const M0239 = read("0239_relations_edge_unique.sql");
 
@@ -57,8 +57,8 @@ const NEW_COLUMNS = [
   "replaced_by_link_id",
 ] as const;
 
-/** `relations` as it stood before 0562 (the columns the schema had). */
-const PRE_0562_RELATIONS = `
+/** `relations` as it stood before 0565 (the columns the schema had). */
+const PRE_0565_RELATIONS = `
 CREATE TABLE relations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id text NOT NULL,
@@ -131,34 +131,34 @@ async function columns(client: PGlite) {
 
 beforeAll(async () => {
   pg = new PGlite();
-  await pg.exec(PRE_0562_RELATIONS);
+  await pg.exec(PRE_0565_RELATIONS);
   await pg.query(
     `INSERT INTO relations (user_id, workspace_id, source_entity_id, target_entity_id, type, created_at)
      VALUES ($1, $2, $3, $4, 'belongs_to', $5)`,
     [U, W, ent(1), ent(2), OLD_AT]
   );
-  await pg.exec(M0562);
-  await pg.exec(M0562);
+  await pg.exec(M0565);
+  await pg.exec(M0565);
 
   fresh = new PGlite();
   await fresh.exec(`CREATE TABLE entities (id uuid PRIMARY KEY)`);
   await fresh.exec(BASELINE_RELATIONS);
-  await fresh.exec(M0562);
+  await fresh.exec(M0565);
 }, 60_000);
 afterAll(async () => {
   await pg.close();
   await fresh.close();
 });
 
-describe("migration 0562 — relations keep their history", () => {
+describe("migration 0565 — relations keep their history", () => {
   it("non-vacuity: the fixtures are the real DDL", () => {
-    expect(PRE_0562_RELATIONS).toContain("relations_entity_edge_ws_unique");
-    expect(PRE_0562_RELATIONS).toContain("relations_entity_edge_pod_unique");
+    expect(PRE_0565_RELATIONS).toContain("relations_entity_edge_ws_unique");
+    expect(PRE_0565_RELATIONS).toContain("relations_entity_edge_pod_unique");
     expect(BASELINE_RELATIONS).toContain(
       'CREATE TABLE IF NOT EXISTS "relations"'
     );
     expect(BASELINE_RELATIONS).toContain('"relations_state_check"');
-    expect(M0562).toContain('ADD COLUMN IF NOT EXISTS "state"');
+    expect(M0565).toContain('ADD COLUMN IF NOT EXISTS "state"');
   });
 
   it("an old row stays active, with no invented update time", async () => {
@@ -201,7 +201,7 @@ describe("migration 0562 — relations keep their history", () => {
       ).resolves.toBeTruthy();
     }
     const list = RELATION_STATES.map((s) => `'${s}'`).join(", ");
-    expect(M0562).toContain(`CHECK ("state" IN (${list}))`);
+    expect(M0565).toContain(`CHECK ("state" IN (${list}))`);
     expect(BASELINE_RELATIONS).toContain(`CHECK ("state" IN (${list}))`);
     const check = getTableConfig(relations).checks.find(
       (c) => c.name === "relations_state_check"
@@ -219,7 +219,7 @@ describe("migration 0562 — relations keep their history", () => {
     await expect(insertEdge(pg, ent(30), ent(31), "active")).rejects.toThrow(
       /relations_entity_edge_ws_unique/
     );
-    expect(M0562).not.toMatch(/DROP INDEX|CREATE UNIQUE INDEX/i);
+    expect(M0565).not.toMatch(/DROP INDEX|CREATE UNIQUE INDEX/i);
   });
 
   it("deleting a successor clears replaced_by_link_id, on both paths", async () => {
@@ -277,9 +277,9 @@ describe("migration 0562 — relations keep their history", () => {
     }
   });
 
-  it("on a fresh pod the baseline then 0562 leave the same new columns, and a second run changes nothing", async () => {
+  it("on a fresh pod the baseline then 0565 leave the same new columns, and a second run changes nothing", async () => {
     expect(await columns(fresh)).toEqual(await columns(pg));
-    await fresh.exec(M0562);
+    await fresh.exec(M0565);
     expect(await columns(fresh)).toEqual(await columns(pg));
     expect((await columns(pg)).map((c) => c.column_name)).toEqual(
       [...NEW_COLUMNS].sort()
@@ -289,8 +289,8 @@ describe("migration 0562 — relations keep their history", () => {
   it("liveRelationWhere returns only active rows with no successor", async () => {
     const client = new PGlite();
     const db = drizzle(client);
-    await client.exec(PRE_0562_RELATIONS);
-    await client.exec(M0562);
+    await client.exec(PRE_0565_RELATIONS);
+    await client.exec(M0565);
     const ins = (n: number, state: string) =>
       insertEdge(client, ent(100 + n), ent(200 + n), state);
     const active = await ins(1, "active");
@@ -329,7 +329,7 @@ describe("migration 0562 — relations keep their history", () => {
     const schemaCols = getTableConfig(relations).columns.map((c) => c.name);
     for (const col of NEW_COLUMNS) {
       expect(schemaCols, `schema: ${col}`).toContain(col);
-      expect(M0562, `migration: ${col}`).toContain(`"${col}"`);
+      expect(M0565, `migration: ${col}`).toContain(`"${col}"`);
       expect(BASELINE_RELATIONS, `baseline: ${col}`).toContain(`"${col}"`);
       expect(
         REQUIRED_COLUMNS.some(

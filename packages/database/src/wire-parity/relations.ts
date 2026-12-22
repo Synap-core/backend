@@ -1,7 +1,7 @@
 /**
  * Compile-time contract: the relation row `@synap-core/types/relations`
  * declares is the row inferred from this package's table
- * (`schema/relations.ts`), WITHOUT the history columns of migration 0562.
+ * (`schema/relations.ts`), WITHOUT the history columns of migration 0565.
  * No runtime code.
  *
  * The history columns (`state`, the release facts, the successor) are withheld
@@ -15,7 +15,7 @@ import type * as Wire from "@synap-core/types/relations";
 import type { Relation, NewRelation } from "../schema/relations.js";
 import type { Equal } from "./equal.js";
 
-/** The columns of 0562 the wire does not carry yet. */
+/** The columns of 0565 the wire does not carry yet. */
 type RelationHistoryWithheld =
   | "state"
   | "updatedAt"

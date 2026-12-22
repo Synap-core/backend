@@ -1,4 +1,4 @@
--- 0562 — relations keep their history: a state, the release facts and a
+-- 0565 — relations keep their history: a state, the release facts and a
 -- successor (design "Link state on relations", W1; decision 0180ee35: a link is
 -- never deleted to express a change of state). The same names and meaning as
 -- `links` (0495); each column is documented in schema/relations.ts.

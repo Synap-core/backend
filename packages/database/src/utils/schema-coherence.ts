@@ -180,38 +180,38 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "correlation_id",
     addedBy: "0107_provenance_columns.sql",
   },
-  // relations — history (0562). Every reader that asks "linked now" filters on
+  // relations — history (0565). Every reader that asks "linked now" filters on
   // `state` (`liveRelationWhere`) from W2 on, so a pod missing it would fail
   // those reads outright.
   {
     table: "relations",
     column: "state",
-    addedBy: "0562_relations_state_and_history.sql",
+    addedBy: "0565_relations_state_and_history.sql",
   },
   {
     table: "relations",
     column: "updated_at",
-    addedBy: "0562_relations_state_and_history.sql",
+    addedBy: "0565_relations_state_and_history.sql",
   },
   {
     table: "relations",
     column: "released_at",
-    addedBy: "0562_relations_state_and_history.sql",
+    addedBy: "0565_relations_state_and_history.sql",
   },
   {
     table: "relations",
     column: "released_by",
-    addedBy: "0562_relations_state_and_history.sql",
+    addedBy: "0565_relations_state_and_history.sql",
   },
   {
     table: "relations",
     column: "release_reason",
-    addedBy: "0562_relations_state_and_history.sql",
+    addedBy: "0565_relations_state_and_history.sql",
   },
   {
     table: "relations",
     column: "replaced_by_link_id",
-    addedBy: "0562_relations_state_and_history.sql",
+    addedBy: "0565_relations_state_and_history.sql",
   },
 
   // proposals — session_id FK (0119_add_session_id_to_proposals.sql)
@@ -4030,7 +4030,7 @@ const REQUIRED_INDEX_TABLES = [
   // every idempotent link insert conflicts on it. Partial since 0535; see
   // `LINK_UNIQUE_EDGE_CONFLICT`.
   links,
-  // Relations history (0562): `idx_relations_replaced_by` is what the foreign
+  // Relations history (0565): `idx_relations_replaced_by` is what the foreign
   // key's ON DELETE SET NULL reads, so a delete of a relation does not scan.
   relations,
   // Waits (0499): `uq_waits_waiting` IS "one waiting Wait per subject, part

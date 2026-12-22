@@ -20,7 +20,7 @@ import {
  * relations", sections 3 and 5 (pod document b12325fa).
  *
  * WHY A RATCHET: 114 reads in 66 files, and every row is still `active`
- * (migration 0562), so an unfiltered read is not yet wrong. W2 converts them
+ * (migration 0565), so an unfiltered read is not yet wrong. W2 converts them
  * (or lists them as history reads, with a reason) before the first ended row
  * can exist. So today's unfiltered reads stand as an EXACT per-file allowance:
  * a new unfiltered read turns this red, and so does a file whose reads were

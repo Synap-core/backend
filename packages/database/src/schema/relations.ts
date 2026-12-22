@@ -33,7 +33,7 @@ import type { ProvenanceKind } from "./provenance.js";
 export type RelationEndpointKind = "entity" | "cell";
 
 /**
- * The STORED state of a relation (migration 0562, design "Link state on
+ * The STORED state of a relation (migration 0565, design "Link state on
  * relations" W1; decision 0180ee35: a link is never deleted to express a change
  * of state). The same three states and the same meaning as `links` (0495):
  *
@@ -107,10 +107,10 @@ export const relations = pgTable(
       .defaultNow()
       .notNull(),
 
-    // ── History (0562). See RELATION_STATES. ─────────────────────────────────
+    // ── History (0565). See RELATION_STATES. ─────────────────────────────────
     state: text("state").$type<RelationState>().notNull().default("active"),
     /**
-     * Last change of state or content. Null on rows older than 0562 (never
+     * Last change of state or content. Null on rows older than 0565 (never
      * backfilled): read `COALESCE(updated_at, created_at)`.
      */
     updatedAt: timestamp("updated_at", {

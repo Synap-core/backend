@@ -90,7 +90,7 @@ export function dependencyRowAsRelationRecord(
     createdAt:
       row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt),
     // A projected dependency is a live link (the read filters `liveLinkWhere`),
-    // so it carries the active state a relations row has by default (0562).
+    // so it carries the active state a relations row has by default (0565).
     state: "active",
     updatedAt: null,
     releasedAt: null,
