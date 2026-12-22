@@ -222,29 +222,59 @@ describe("migration 0562 — relations keep their history", () => {
     expect(M0562).not.toMatch(/DROP INDEX|CREATE UNIQUE INDEX/i);
   });
 
-  it("deleting a successor clears replaced_by_link_id", async () => {
-    const a = await insertEdge(pg, ent(40), ent(41), "released");
-    const b = await insertEdge(pg, ent(40), ent(42));
-    await pg.query(
-      `UPDATE relations SET replaced_by_link_id = $1 WHERE id = $2`,
-      [b, a]
-    );
-    await pg.query(`DELETE FROM relations WHERE id = $1`, [b]);
-    const r = await pg.query<{ replaced_by_link_id: string | null }>(
-      `SELECT replaced_by_link_id FROM relations WHERE id = $1`,
-      [a]
-    );
-    expect(r.rows[0]!.replaced_by_link_id).toBeNull();
+  it("deleting a successor clears replaced_by_link_id, on both paths", async () => {
+    for (const [n, client] of [
+      [40, pg],
+      [50, fresh],
+    ] as const) {
+      // The baseline's relations keep their foreign keys to entities.
+      if (client === fresh) {
+        for (const k of [0, 1, 2])
+          await fresh.query(`INSERT INTO entities (id) VALUES ($1)`, [
+            ent(n + k),
+          ]);
+      }
+      const a = await insertEdge(client, ent(n), ent(n + 1), "released");
+      const b = await insertEdge(client, ent(n), ent(n + 2));
+      await client.query(
+        `UPDATE relations SET replaced_by_link_id = $1 WHERE id = $2`,
+        [b, a]
+      );
+      await client.query(`DELETE FROM relations WHERE id = $1`, [b]);
+      const r = await client.query<{ replaced_by_link_id: string | null }>(
+        `SELECT replaced_by_link_id FROM relations WHERE id = $1`,
+        [a]
+      );
+      expect(r.rows[0]!.replaced_by_link_id).toBeNull();
+    }
   });
 
-  it("the successor column has its partial index", async () => {
-    const r = await pg.query<{ indexdef: string }>(
-      `SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_relations_replaced_by'`
-    );
-    expect(r.rows[0]!.indexdef).toContain("replaced_by_link_id IS NOT NULL");
+  it("the successor column has its partial index, on both paths", async () => {
+    for (const client of [pg, fresh]) {
+      const r = await client.query<{ indexdef: string }>(
+        `SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_relations_replaced_by'`
+      );
+      expect(r.rows[0]!.indexdef).toContain("replaced_by_link_id IS NOT NULL");
+    }
     expect(
       getTableConfig(relations).indexes.map((i) => i.config.name)
     ).toContain("idx_relations_replaced_by");
+  });
+
+  it("the drizzle columns match the database: nullability and default, on both paths", async () => {
+    const cols = getTableConfig(relations).columns;
+    for (const client of [pg, fresh]) {
+      for (const row of await columns(client)) {
+        const col = cols.find((c) => c.name === row.column_name)!;
+        expect(col, row.column_name).toBeDefined();
+        expect(col.notNull, `${row.column_name} not null`).toBe(
+          row.is_nullable === "NO"
+        );
+        expect(col.hasDefault, `${row.column_name} default`).toBe(
+          row.column_default !== null
+        );
+      }
+    }
   });
 
   it("on a fresh pod the baseline then 0562 leave the same new columns, and a second run changes nothing", async () => {
