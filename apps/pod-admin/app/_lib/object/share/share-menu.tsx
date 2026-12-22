@@ -54,7 +54,6 @@ import {
   type DocumentDownload,
 } from "../export/download-section";
 import {
-  PersonSection,
   usePersonShare,
   type PersonShare,
   type PersonSubject,
@@ -231,7 +230,7 @@ export function ShareMenuView({
   const linkHeadingId = useId();
   const { download, person } = share;
   // Invite is the popover's one filled action while the person form shows.
-  const inviteFilled = person?.view.kind === "form";
+  const inviteFilled = false;
   const running = download?.state.running ?? false;
   return (
     <span className="inline-flex shrink-0" data-share-menu="">
@@ -318,11 +317,6 @@ export function ShareMenuView({
                 </p>
               )}
             </section>
-            {person && (
-              <div className="border-t border-foreground/[0.06] pt-4">
-                <PersonSection person={person} />
-              </div>
-            )}
             {share.publicCopy && (
               <div className="border-t border-foreground/[0.06] pt-4">
                 <PublicSection copy={share.publicCopy} />
