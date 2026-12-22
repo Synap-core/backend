@@ -33625,6 +33625,162 @@
         }
       }
     },
+    "/commands/{id}/run": {
+      "post": {
+        "tags": ["Commands"],
+        "summary": "Run an AI command now, as a chat turn",
+        "description": "Runs one AI command (`intelligence.runCommand`: its prompt filled with `argumentValues` and the selection, posted in a new thread of the person's in `workspaceId`, answered by Synap AI). Bounded like a chat turn (POST /chat/turns): the caller's grant must hold `chat.stream` in `workspaceId` (else 403 with `missing`), the command and the entities its prompt names are read under the caller's grant too (`command.read` to find the command; an entity the grant does not read resolves to nothing, never its title), the run starts at once with no proposal, and the AI reads under the person's Synap AI ceiling, never the caller's grant (an outside AI's own grant bounds it too, at most 3 turns per 10 minutes). Synap AI not connected: refused before anything is written. The AI service's own key and Synap AI's own key never run one. Requires hub-protocol.write scope.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "argumentValues": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 10000
+                    }
+                  },
+                  "selectionContext": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": ["entities", "viewRows", "documents", "text"]
+                      },
+                      "entityIds": {
+                        "type": "array",
+                        "items": { "type": "string", "format": "uuid" }
+                      },
+                      "viewId": { "type": "string", "format": "uuid" },
+                      "rowEntityIds": {
+                        "type": "array",
+                        "items": { "type": "string", "format": "uuid" }
+                      },
+                      "documentIds": {
+                        "type": "array",
+                        "items": { "type": "string", "format": "uuid" }
+                      },
+                      "text": { "type": "string" }
+                    },
+                    "required": ["type"]
+                  }
+                },
+                "required": ["workspaceId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The run started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["started"] },
+                    "runId": { "type": "string", "format": "uuid" },
+                    "threadId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["status", "runId", "threadId"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or missing argument values",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Outside the grant (`missing`), or the AI's own key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Command not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Synap AI is not connected",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Past the outside AI's turn cap",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/agent-users": {
       "get": {
         "tags": ["Agents"],
