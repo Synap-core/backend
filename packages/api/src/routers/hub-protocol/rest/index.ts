@@ -45,6 +45,7 @@ export { registerBriefsRoutes } from "./briefs.js";
 export { registerDesignsRoutes } from "./designs.js";
 export { registerCommentsRoutes } from "./comments.js";
 export { registerChatRoutes } from "./chat.js";
+export { registerMediaTranscribeRoutes } from "./media-transcribe.js";
 export { registerLibraryRoutes } from "./library.js";
 export { registerToolsRoutes } from "./tools.js";
 export { registerCapabilitiesRoutes } from "./capabilities.js";
