@@ -18801,6 +18801,12 @@ export interface PlaybookActivator {
 		in: string[];
 		property: string;
 	};
+	/**
+	 * Answers to the playbook's declared params that this start fixes (and
+	 * `subjectId`: one fixed thing to work on). Passed to every run it starts.
+	 * Mirror of `WorkerActivator.params` (`@synap-core/types/workers`).
+	 */
+	params?: Record<string, string>;
 }
 /**
  * The ASK on a human-owned slot — HOW to answer it: the zod-inferred `Ask` of
@@ -66186,6 +66192,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						property: string;
 					} | undefined;
 					outcome?: "done" | "not_done" | undefined;
+					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
@@ -66902,6 +66909,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							property: string;
 						} | undefined;
 						outcome?: "done" | "not_done" | undefined;
+						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
@@ -67713,6 +67721,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						property: string;
 					} | undefined;
 					outcome?: "done" | "not_done" | undefined;
+					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
@@ -68426,6 +68435,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							property: string;
 						} | undefined;
 						outcome?: "done" | "not_done" | undefined;
+						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
@@ -80312,6 +80322,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								property: string;
 							} | undefined;
 							outcome?: "done" | "not_done" | undefined;
+							params?: Record<string, string> | undefined;
 							playbook?: string | undefined;
 							size?: "per_moment" | "per_thing" | undefined;
 							startsPaused?: true | undefined;
@@ -81024,6 +81035,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									property: string;
 								} | undefined;
 								outcome?: "done" | "not_done" | undefined;
+								params?: Record<string, string> | undefined;
 								playbook?: string | undefined;
 								size?: "per_moment" | "per_thing" | undefined;
 								startsPaused?: true | undefined;
