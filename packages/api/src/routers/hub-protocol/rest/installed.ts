@@ -249,6 +249,15 @@ const InstalledRowSchema = zOpenapi
           retiredReason: zOpenapi.string().nullable(),
           lifecycleWarning: zOpenapi.string().nullable(),
           replacementHere: zOpenapi.boolean(),
+          off: zOpenapi
+            .object({
+              at: zOpenapi.string().nullable(),
+              unreadable: zOpenapi.literal(true).optional(),
+            })
+            .optional()
+            .describe(
+              "present = switched off on this space: never drifted, no update offered."
+            ),
         })
       )
       .optional()

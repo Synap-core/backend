@@ -462,7 +462,16 @@
                 "replacedBy": { "type": ["string", "null"] },
                 "retiredReason": { "type": ["string", "null"] },
                 "lifecycleWarning": { "type": ["string", "null"] },
-                "replacementHere": { "type": "boolean" }
+                "replacementHere": { "type": "boolean" },
+                "off": {
+                  "type": "object",
+                  "properties": {
+                    "at": { "type": ["string", "null"] },
+                    "unreadable": { "type": "boolean", "enum": [true] }
+                  },
+                  "required": ["at"],
+                  "description": "present = switched off on this space: never drifted, no update offered."
+                }
               },
               "required": [
                 "slug",
@@ -12505,6 +12514,11 @@
                           "hasUpdate": {
                             "type": ["boolean", "null"],
                             "description": "true/false = compared by the one rule (the catalog's content-hash version against the one the pod converged to). null = not compared: `reason` says why. Never a defaulted false."
+                          },
+                          "off": {
+                            "type": "boolean",
+                            "enum": [true],
+                            "description": "An extension switched off wherever it is installed: never an update."
                           },
                           "reason": { "type": "string" }
                         },

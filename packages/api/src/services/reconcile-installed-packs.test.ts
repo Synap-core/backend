@@ -105,6 +105,54 @@ describe("reconcileInstalledPacks", () => {
     );
   });
 
+  it.each([
+    [
+      "readable",
+      {
+        at: "t",
+        by: "u",
+        hidden: { kinds: [], views: [] },
+        paused: { playbooks: [], automations: [] },
+        removed: { homeBlocks: [], sidebarItems: [], actionButtons: [] },
+      },
+      undefined,
+    ],
+    ["malformed", null, expect.stringContaining("cannot be read")],
+  ])(
+    "a switched-off extension (%s record) is not read, applied or recorded",
+    async (_n, off, reason) => {
+      playbooksMock.mockResolvedValue({ results: [], missing: [], failed: [] });
+      const out = await reconcileInstalledPacks({
+        workspaceId: "ws-f",
+        ownerId: "u",
+        settings: {
+          template: {
+            slug: "foundation",
+            version: "h-1",
+            state: "active",
+            at: "t",
+            packs: [
+              { slug: "business-model", version: "h-1", installedAt: "t", off },
+            ],
+          },
+        },
+        resolve,
+        catalog: null,
+      });
+      expect(out).toEqual([
+        {
+          slug: "business-model",
+          status: "off",
+          ...(reason ? { reason } : {}),
+        },
+      ]);
+      expect(resolve).not.toHaveBeenCalled();
+      expect(reconcileMock).not.toHaveBeenCalled();
+      expect(playbooksMock).not.toHaveBeenCalled();
+      expect(writeMock).not.toHaveBeenCalled();
+    }
+  );
+
   it("WITHHOLDS the version when a playbook failed to converge", async () => {
     playbooksMock.mockResolvedValue({
       results: [],

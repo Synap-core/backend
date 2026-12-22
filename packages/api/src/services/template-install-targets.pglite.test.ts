@@ -11,6 +11,9 @@
  *  2. An ARCHIVED space is never an install target: a dependency on its
  *     template installs a live space beside it, same name included.
  *
+ *  3. An extension switched OFF on its space is never applied again: an install
+ *     of it is refused, and a dependency on it counts as present.
+ *
  * Stubbed: what writes a space's structure (profiles, views), layer 2, the job
  * queue, and the catalog's HTTP body.
  */
@@ -88,6 +91,7 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { appliedPackageVersion } from "./applied-package-version.js";
 import { resolveWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
 import { resolvePackageDependencies } from "./package-dependency-resolver.js";
+import { ExtensionOffError } from "./extension-off.js";
 import { materializeWorkspaceCore } from "./workspace-materialization-service.js";
 
 const USER = randomUUID();
@@ -313,6 +317,131 @@ describe("an archived space is never an install target", () => {
     expect(res.composeTargetWorkspaceId).toBe(active);
     expect(res.installed).toMatchObject([
       { action: "found", workspaceId: active },
+    ]);
+  });
+});
+
+describe("an extension switched off on its space is never applied again", () => {
+  const OFF = {
+    at: "2026-12-22T10:00:00.000Z",
+    by: "user-1",
+    hidden: { kinds: [], views: [] },
+    paused: { playbooks: [], automations: [] },
+    removed: { homeBlocks: [], sidebarItems: [], actionButtons: [] },
+  };
+  const COMPOSES = {
+    dependencies: [
+      { slug: "base-one", kind: "workspace", relation: "compose" },
+    ],
+  };
+  const baseWith = async (slug: string, off?: unknown) => {
+    const id = await space({ slug: "base-one" });
+    await q(
+      `update workspaces set settings = settings || $2::jsonb where id = $1`,
+      [
+        id,
+        JSON.stringify({
+          template: {
+            slug: "base-one",
+            version: "h-row",
+            state: "active",
+            at: "t",
+            packs: [
+              {
+                slug,
+                version: "h-row",
+                installedAt: "t0",
+                ...(off === undefined ? {} : { off }),
+              },
+            ],
+          },
+        }),
+      ]
+    );
+    return id;
+  };
+  const packsOf = async (id: string) =>
+    (
+      await q<{ packs: unknown }>(
+        `select settings->'template'->'packs' as packs from workspaces where id = $1`,
+        [id]
+      )
+    )[0]!.packs;
+
+  it.each([
+    ["an overlay", ["company"], COMPOSES],
+    ["a pack", ["suite", "company"], ON_BASE],
+  ])(
+    "installing %s that is off is refused, and writes nothing",
+    async (_n, tags, def) => {
+      await publish("base-one", ["base"], {});
+      await publish("the-ext", tags, def);
+      const base = await baseWith("the-ext", OFF);
+
+      const err = await install("the-ext").then(
+        () => null,
+        (e: unknown) => e
+      );
+
+      expect(err).toMatchObject({
+        name: "ComposeOverlayError",
+        refusalCode: "PRECONDITION_FAILED",
+        cause: expect.any(ExtensionOffError),
+      });
+      expect(h.reconciled).toEqual([]);
+      expect(await packsOf(base)).toMatchObject([
+        { slug: "the-ext", off: OFF },
+      ]);
+    }
+  );
+
+  it.each([
+    ["an overlay", ["company"], COMPOSES, OFF],
+    ["a pack", ["suite", "company"], ON_BASE, OFF],
+    ["an overlay whose off record is malformed", ["company"], COMPOSES, null],
+  ])(
+    "a dependency on %s that is off counts as present and says it is off",
+    async (_n, tags, def, off) => {
+      await publish("base-one", ["base"], {});
+      await publish("the-ext", tags, def);
+      const base = await baseWith("the-ext", off);
+
+      const res = await requireTemplate("the-ext", "require");
+
+      expect(res.installed.find((d) => d.slug === "the-ext")).toMatchObject({
+        action: "found",
+        workspaceId: base,
+        message: expect.stringContaining("switched off"),
+      });
+      expect(h.reconciled).toEqual([]);
+    }
+  );
+
+  it("the same extension without `off` is applied as before", async () => {
+    await publish("base-one", ["base"], {});
+    await publish("the-ext", ["company"], COMPOSES);
+    const base = await baseWith("the-ext");
+
+    const res = await requireTemplate("the-ext", "require");
+
+    expect(res.installed.find((d) => d.slug === "the-ext")).toMatchObject({
+      action: "composed",
+      workspaceId: base,
+    });
+    expect(h.reconciled).toEqual([base]);
+  });
+
+  it("another extension installed on the space leaves it off", async () => {
+    await publish("base-one", ["base"], {});
+    await publish("the-other", ["company"], COMPOSES);
+    const base = await baseWith("the-ext", OFF);
+
+    await install("the-other");
+
+    expect(h.reconciled).toEqual([base]);
+    expect(await packsOf(base)).toMatchObject([
+      { slug: "the-ext", off: OFF },
+      { slug: "the-other" },
     ]);
   });
 });

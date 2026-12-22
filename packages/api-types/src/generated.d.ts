@@ -5607,12 +5607,48 @@ export type TemplateApplyStateName =
  | "layer-2-not-run"
 /** An apply threw (`failedLayer` says which layer). */
  | "failed";
+/**
+ * An extension switched off on a space: exactly what switching it off hid,
+ * paused or took out, so switching it on restores that and nothing else. No
+ * record or link is deleted.
+ */
+export interface TemplatePackOff {
+	at: string;
+	/** The user who switched it off. */
+	by: string;
+	/** Kind slugs and view ids. */
+	hidden: {
+		kinds: string[];
+		views: string[];
+	};
+	/** Playbook and automation ids. */
+	paused: {
+		playbooks: string[];
+		automations: string[];
+	};
+	/** The values taken out of the space's settings, as they were stored. */
+	removed: {
+		homeBlocks: unknown[];
+		sidebarItems: unknown[];
+		actionButtons: unknown[];
+	};
+}
+/**
+ * An `off` record that does not have the shape above. The extension still
+ * reads as OFF, never as on, and the stored value is kept as it was found.
+ */
+export interface TemplatePackOffUnreadable {
+	unreadable: true;
+	stored: unknown;
+}
 /** One overlay pack recorded on a space (legacy `installedPacks[]`). */
 export interface TemplatePackEntry {
 	slug: string;
 	/** The pack version that CONVERGED; `null` = recorded, not yet earned. */
 	version: string | null;
 	installedAt: string;
+	/** Present = the extension is switched off on this space. Absent = on. */
+	off?: TemplatePackOff | TemplatePackOffUnreadable;
 }
 export interface TemplateState {
 	/**
@@ -16427,6 +16463,8 @@ export interface PackageStanding {
 	 * Never a defaulted false.
 	 */
 	hasUpdate: boolean | null;
+	/** An extension switched off wherever it is installed: never an update. */
+	off?: true;
 	reason?: string;
 }
 /** One row of `GET /package-updates` / `packageUpdates.list`. */
@@ -34689,7 +34727,17 @@ export interface OverlayTemplateHealth {
 	 * template, or another overlay on it): its fields stay, nothing to move.
 	 */
 	replacementHere: boolean;
+	/** Present = switched off on this space: never drifted, no update offered. */
+	off?: PackOffWire;
 }
+/**
+ * A switched-off extension as a door serves it: when, never the ids and values
+ * it holds for switching back on. `unreadable` = off, but the record is broken.
+ */
+export type PackOffWire = {
+	at: string | null;
+	unreadable?: true;
+};
 /**
  * The data changes a space's update waits on, as a health row carries them.
  * `null` on the row = nothing held.
