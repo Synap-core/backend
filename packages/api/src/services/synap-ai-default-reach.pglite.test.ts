@@ -511,9 +511,11 @@ describe("O — the owner's Synap AI is connected when the owner is seeded", () 
       result: "granted",
     });
     expect(await synapAiGate(SELF, ISSUER)).toEqual({ open: true });
+    // A second call (a CP bootstrap retry) finds the grant row and leaves it as it is.
     expect(await grantOwnerSynapAiDefaultReach(SELF)).toEqual({
-      result: "kept",
+      skipped: "had-a-grant",
     });
+    expect(await synapAiGate(SELF, ISSUER)).toEqual({ open: true });
   });
 });
 
