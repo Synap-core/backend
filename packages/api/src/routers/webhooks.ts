@@ -369,7 +369,7 @@ export const webhooksRouter = router({
           code: "NOT_FOUND",
           message: "Webhook not found",
         });
-      return withoutWebhookSecrets(updated);
+      return updated;
     }),
 
   /**
