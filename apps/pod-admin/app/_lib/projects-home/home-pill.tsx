@@ -96,7 +96,7 @@ export function HomePill() {
         }}
       />
       {voice.problem && (
-        <p role="status" className="px-4 text-[12.5px] text-status-down">
+        <p role="status" className="type-meta px-4 text-status-down">
           {tBar(voice.problem.key, voice.problem.vars)}
         </p>
       )}
