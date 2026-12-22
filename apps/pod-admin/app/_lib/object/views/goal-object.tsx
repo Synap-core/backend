@@ -53,7 +53,7 @@ import {
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type MouseEvent } from "react";
 import {
   goalViewFor,
   goalWriteFailure,
@@ -96,12 +96,16 @@ import { OBJECT_TAB_PARAM } from "../object-page";
 import {
   homeAccessOf,
   HomePicker,
+  ScopeHome,
   useHomeControl,
   useHomeState,
+  type HomeControl,
   type HomeScope,
 } from "../../scope-home/scope-home";
+import { opensBesideOnClick } from "../../beside/beside-model";
+import { FrameOwnGoalProvider } from "../../lens/frame-own-goal";
+import { isGoalPage } from "../../lens/hrefs";
 import { SCOPE_HOME_CATALOGS } from "../../scope-home/copy";
-import { GoalHome } from "./goal-home";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
 import { GoalMoving, GoalNeedsYou, useGoalSessions } from "./goal-work";
 import { GoalGallery } from "./goal-gallery";
@@ -649,6 +653,48 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         />
       )}
     </>
+  );
+}
+
+// ── Home ────────────────────────────────────────────────────────────────────
+
+/**
+ * The goal's Home: the shared `ScopeHome`, read and chosen as a project's is.
+ * The header above it holds the page's one filled button, so nothing here is
+ * filled (`quiet`).
+ *
+ * A link of the Home to its OWN goal goes to Progress, never to the same Home
+ * again: a frame's link or open (`FrameOwnGoalProvider`), and a console link
+ * the Home itself draws (the click below).
+ */
+function GoalHome({
+  scope,
+  control,
+  onProgress,
+}: {
+  scope: HomeScope;
+  control: HomeControl;
+  onProgress: () => void;
+}) {
+  const own = useMemo(
+    () => ({ goalId: scope.id, toProgress: onProgress }),
+    [scope.id, onProgress]
+  );
+  const onClickCapture = (event: MouseEvent) => {
+    if (!opensBesideOnClick(event)) return;
+    const link = (event.target as Element | null)?.closest?.("a[href]");
+    const href = link?.getAttribute("href");
+    if (!href || !isGoalPage(href, scope.id)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onProgress();
+  };
+  return (
+    <div data-testid="goal-home" onClickCapture={onClickCapture}>
+      <FrameOwnGoalProvider value={own}>
+        <ScopeHome scope={scope} control={control} quiet />
+      </FrameOwnGoalProvider>
+    </div>
   );
 }
 

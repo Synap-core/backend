@@ -1649,13 +1649,22 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
     const oldId = started.track.id;
     const home = randomUUID();
     const pinned = randomUUID();
-    await q(
-      // `state`: the column's production default, which this DDL leaves out.
-      `insert into links (id, from_type, from_id, to_type, to_id, link_type, state, metadata, created_at) values
-         (gen_random_uuid(), 'track', $1, 'view', $2, 'attaches', 'active', '{"slot":"detail","label":"The page"}'::jsonb, now()),
-         (gen_random_uuid(), 'track', $1, 'view', $3, 'attaches', 'active', '{"position":1}'::jsonb, now())`,
-      [oldId, home, pinned]
-    );
+    // Through the doors that write a Home and a pinned view on a pod.
+    const { setScopeHome } = await import("../../surfaces/scope-home.js");
+    const { insertAttachment } = await import("../../surfaces/attach.js");
+    const oldGoal = { kind: "track" as const, id: oldId };
+    await setScopeHome({
+      anchor: oldGoal,
+      choice: { kind: "view", viewId: home, title: "The page" },
+      userId: USER,
+    });
+    await insertAttachment({
+      anchor: oldGoal,
+      surface: { type: "view", id: pinned },
+      workspaceId: null,
+      createdBy: USER,
+      meta: {},
+    });
     await setTrackStatus({
       trackId: oldId,
       status: "completed",
