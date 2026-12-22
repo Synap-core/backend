@@ -47,7 +47,7 @@ describe("RequestsCardView", () => {
   it("says a failed count failed, with a retry", () => {
     const out = draw({ kind: "failed" });
     expect(out).toContain("Couldn’t count the requests.");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).not.toContain("Nothing waits for you.");
   });
 

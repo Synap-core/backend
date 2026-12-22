@@ -63,7 +63,7 @@ export const en = {
   "access.panel.nothing.title": "Can’t touch anything yet",
   "access.panel.whoMay": "Only its owner or a pod admin can change this.",
   "access.panel.loadFailed": "Couldn’t read what it can do.",
-  "access.panel.retry": "Retry",
+  "access.panel.retry": "Try again",
   "access.panel.loading": "Reading what it can do",
   "access.panel.showAll": "Show all {n}",
   "access.panel.app.changeOnPage": "An app’s access is changed on its page.",

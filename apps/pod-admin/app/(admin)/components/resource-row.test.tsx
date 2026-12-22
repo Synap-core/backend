@@ -107,7 +107,7 @@ describe("the failed read", () => {
       />
     );
 
-  it("is a banner: announced words first, Retry after them on the same line", () => {
+  it("is a banner: announced words first, Try again after them on the same line", () => {
     const html = draw();
     expect(html).toMatch(/role="alert"[^>]*>Couldn’t read the keys\.</);
     expect(html).toContain("items-center gap-3");
@@ -123,7 +123,7 @@ describe("the failed read", () => {
   });
 
   it.each([false, true])(
-    "Retry shows the read running again (compact: %s)",
+    "Try again shows the read running again (compact: %s)",
     (compact) => {
       const html = renderToStaticMarkup(
         <ResourceRowError

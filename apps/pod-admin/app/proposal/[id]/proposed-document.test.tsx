@@ -947,7 +947,7 @@ describe("an Update document request on a Markdown document: the whole document,
     expect(html).toContain("data-text-diff");
     expect(text(html)).not.toContain("LAST-PARAGRAPH");
     // A refusal is not a failure to retry.
-    expect(presses.has("Retry")).toBe(false);
+    expect(presses.has("Try again")).toBe(false);
   });
 
   it("a failed read is said with Try again, never as 'nothing changed'", () => {
@@ -959,7 +959,7 @@ describe("an Update document request on a Markdown document: the whole document,
     });
     const html = render();
     expect(text(html)).toContain("The document couldn’t be read");
-    expect(presses.has("Retry")).toBe(true);
+    expect(presses.has("Try again")).toBe(true);
     expect(html).toMatch(/<ins[^>]*>.*Members/);
     expect(html).not.toContain("boom");
   });
@@ -1433,7 +1433,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     expect(text(html)).not.toContain("Nothing written here yet.");
   });
 
-  it("a failed read of the live document says so, with Retry", () => {
+  it("a failed read of the live document says so, with Try again", () => {
     state.proposal = { ...markdownEdit("approved"), landed: landedDoc };
     state.document = () => ({
       data: undefined,
@@ -1442,7 +1442,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     });
     const html = render();
     expect(text(liveOf(html))).toContain("The content couldn’t be loaded.");
-    expect(presses.has("Retry")).toBe(true);
+    expect(presses.has("Try again")).toBe(true);
     expect(html).not.toContain("boom");
   });
 

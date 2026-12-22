@@ -20,7 +20,7 @@ export const en = {
   "partial.title": "Some requests couldn’t be loaded",
   "partial.description":
     "Part of what waits for you couldn’t be read, so this list may be missing some. What loaded is below.",
-  "partial.retry": "Retry",
+  "partial.retry": "Try again",
   "empty.session": "Nothing from this job waits for you.",
   "empty.all": "Nothing is waiting on you.",
   "empty.filtered": "Nothing waiting here.",

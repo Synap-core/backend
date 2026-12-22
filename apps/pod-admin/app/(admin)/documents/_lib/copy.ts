@@ -17,7 +17,7 @@ export const en = {
   "filter.space": "Space",
   "filter.space.all": "All spaces",
   "filter.space.failed": "Couldn’t read your spaces",
-  "filter.space.retry": "Retry",
+  "filter.space.retry": "Try again",
   "filter.type": "Type",
   "filter.type.all": "All types",
   "list.failed": "Couldn’t read your documents. Nothing was changed.",
