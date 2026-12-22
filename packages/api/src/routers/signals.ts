@@ -158,6 +158,7 @@ import {
 import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
 import { listBrokenConnections } from "../services/signals/broken-connections.js";
 import { listLandedNeedsPerson } from "../services/signals/landed-needs.js";
+import { listProposedDecisionsPerson } from "../services/signals/proposed-decisions.js";
 import { listOpenSpaceInvites } from "../services/signals/space-invites.js";
 import { listConvertibleGoals } from "../services/signals/convertible-goals.js";
 import { listSessionsAwaitingReview } from "../services/projects/project-needs-you.js";
@@ -743,14 +744,23 @@ async function readAttention(
           : { rows: [], truncated: false }
     ),
     // What the person's recent approvals landed that only they can take on
-    // (turn it on, enable what it uses): the same floor-only rule.
+    // (turn it on, enable what it uses), and their agents' decisions still
+    // proposed, which only they accept or reject (derived from its status,
+    // no stored card: plan aad5dabc S5): the same floor-only rule.
     half(
       "landed-needs",
       { rows: [] as LandedNeedSignalInput[], truncated: false },
-      async () =>
-        readsAccess
-          ? await listLandedNeedsPerson(reader)
-          : { rows: [], truncated: false }
+      async () => {
+        if (!readsAccess) return { rows: [], truncated: false };
+        const [landed, decisions] = await Promise.all([
+          listLandedNeedsPerson(reader),
+          listProposedDecisionsPerson({ userId }),
+        ]);
+        return {
+          rows: [...landed.rows, ...decisions.rows],
+          truncated: landed.truncated || decisions.truncated,
+        };
+      }
     ),
     half(
       "invites",
