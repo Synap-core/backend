@@ -570,11 +570,12 @@ describe("an app holding package.install may install a package (Add to my pod)",
 // The exception is decided door by door: the template-apply filing, the
 // history import (founder, 2026-11-03), the installation request (an agent
 // always proposes: reconciliation f75fbb48 §3.4.1, founder 2026-11-07) and
-// the request to delete for good (founder decision 3, 19 Dec 2026). Derived from the source tree (never a
+// the request to delete for good (founder decision 3, 19 Dec 2026) and an
+// agent's personality write (decision 689e87e9, 22 Dec 2026). Derived from the source tree (never a
 // hand list), so another door that starts turning grant denials into
 // proposals goes red here until decided.
 describe("only the decided doors ask to propose beyond the grant", () => {
-  it("proposeBeyondGrant is set by the template apply, the history import and the installation request, nowhere else", async () => {
+  it("proposeBeyondGrant is set by the template apply, the history import, the installation request, the delete for good, the whiteboard place and the personality write, nowhere else", async () => {
     const { readdirSync, readFileSync, statSync } = await import("node:fs");
     const { join, relative } = await import("node:path");
     const root = join(__dirname, "../..");
@@ -602,6 +603,10 @@ describe("only the decided doors ask to propose beyond the grant", () => {
       // pending entity/purge proposal, approved only by a pod admin.
       "services/entities/request-purge.ts",
       "services/installations/request-installation.ts",
+      // An agent's personality write (decision 689e87e9, founder 22 Dec 2026):
+      // always a proposal a person approves, never "I can't";
+      // HUMAN_GATE_EVENT_KEYS holds the floor.
+      "services/personalities/propose-personality.ts",
       "services/template-apply/propose.ts",
       // The whiteboard place door: an agent's update/remove beyond its grant
       // is a proposal, never a denial (founder rule; the real-gate test pins it).

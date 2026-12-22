@@ -856,7 +856,7 @@ describe("the real overlay frame", () => {
   });
 });
 
-describe("the bar runs pod admin's items (frame contract 55)", () => {
+describe("the bar runs pod admin's items (frame contract 58)", () => {
   it("tells the cell the items on a show, runs a pick of one of them (the theme switches), and drops an id it did not send", () => {
     h.cell = {
       data: {

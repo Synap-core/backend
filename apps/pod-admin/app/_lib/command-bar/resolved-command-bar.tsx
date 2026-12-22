@@ -15,7 +15,7 @@
  * message's `query`, pod admin's bar as `initialQuery`. The cell is also
  * told pod admin's own pages the viewer may open from this page
  * (`useHostPages`, frame contract 41), and its items: the person's apps and
- * the light/dark switch (`useHostItems`, frame contract 55), which pod admin
+ * the light/dark switch (`useHostItems`, frame contract 58), which pod admin
  * runs itself.
  */
 

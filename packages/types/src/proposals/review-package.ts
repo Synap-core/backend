@@ -371,6 +371,8 @@ const HOW_TARGETS: ReadonlySet<string> = new Set([
   "installation",
   "skill",
   "rule",
+  // A personality an agent asked to make, change or archive: what agents wear.
+  "personality",
   "playbook",
   "automation",
   "tool",

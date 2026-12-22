@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Pod admin's items for the bar's cell (`hostItems`, frame contract 55) and
+ * Pod admin's items for the bar's cell (`hostItems`, frame contract 58) and
  * the run of a pick. The theme switch is the one Settings' own uses
  * (next-themes `setTheme`); the apps are the pod's "your apps" read, asked
  * once the bar is mounted so the first ⌘K already has them. While it is not

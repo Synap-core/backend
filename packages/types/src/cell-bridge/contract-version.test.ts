@@ -144,7 +144,7 @@ import {
  * a frame's new conversation).
  * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
- * 55 adds the show message's `items`, the frame's item message and from 55
+ * 58 adds the show message's `items`, the frame's item message and from 58
  * also an item's fields and the most items a show carries (`commandBarItem`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -199,7 +199,10 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 54: recorded from CI's first run (the Mac runs no tests): replace with the
   // hash the shape test prints.
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
-  55: "20b5be0b15f17c9ad6856a7dda6e4ba6b4f122224b2046240b408ec8734e3523",
+  // 55: recorded from the devbox run (viewnarrow55; the Mac runs no tests).
+  55: "35ffcbcd2b6a053e174a1293e0ac4b51fc92ca703ae6a2009326138b16c854b0",
+  // 56 is backend#2471's (launcher reads), 57 backend#2410's (room mic).
+  58: "efe702bf37ac3fc4caf629d0aabb3800eb27ea4eebd5b81d16bc79edec0ba21e",
 };
 
 describe("the frame contract's version", () => {
@@ -306,8 +309,8 @@ describe("the frame contract's version", () => {
     expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
   });
 
-  it("is at least 55 from host items on (the bar draws the host's own places and actions)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
+  it("is at least 58 from host items on (the bar draws the host's own places and actions)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(58);
     expect(COMMAND_BAR_MESSAGE_FIELDS).toContain("items");
     expect(FRAME_COMMAND_BAR_MESSAGE_TYPES).toContain("synap:command-bar:item");
   });
@@ -521,5 +524,20 @@ describe("the frame contract at 51", () => {
     expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
     expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
     expect(CELL_BRIDGE_PROJECT_FILTER_OPS["palette.search"]).toBe("refused");
+  });
+});
+
+describe("the frame contract at 55", () => {
+  it("is at least 55 from the view narrow on (views.execute takes search and statuses, lifecycle.board takes search)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
+    expect(CELL_BRIDGE_READ_OPS["views.execute"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+      "search",
+      "statuses",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["lifecycle.board"]).toContain("search");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("statuses")).toBe(true);
   });
 });

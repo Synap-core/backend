@@ -265,7 +265,7 @@ describe("the command bar's messages", () => {
         "query",
         "pages",
         "dictation",
-        // Frame contract 55: the host's items, carried only when it has some.
+        // Frame contract 58: the host's items, carried only when it has some.
         "items",
       ]);
       expect(COMMAND_BAR_PAGE_FIELDS).toEqual([
@@ -650,7 +650,7 @@ describe("what a command bar runs and asks (frame contract 24)", () => {
   });
 });
 
-describe("host items (frame contract 55)", () => {
+describe("host items (frame contract 58)", () => {
   const ctx = { workspaceId: null, projectId: null, anchor: null };
   const theme = {
     id: "theme:dark",

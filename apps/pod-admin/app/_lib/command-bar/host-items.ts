@@ -1,5 +1,5 @@
 /**
- * Pod admin's own places and actions for the bar's cell (frame contract 55,
+ * Pod admin's own places and actions for the bar's cell (frame contract 58,
  * `synap:command-bar` `items`), beside its pages (`host-pages.ts`: every page
  * of the nav travels there, so none is repeated here). Pure; the hook
  * `useHostItems` (`use-host-items.ts`) gives it the reads and runs a pick.

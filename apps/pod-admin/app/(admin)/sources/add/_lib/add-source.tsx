@@ -19,7 +19,7 @@
  *      a package that connects with a key, its own steps for getting one and
  *      ONE masked field (`capabilities.credentials.add`: the key goes to the
  *      vault, tied to the package); for a feed or a JSON API, its address
- *      (and the API's key, if any) and a space (`sourceConfigs.create`, the
+ *      (and the API's key, if any) and a space (`sourceConfigs.createAndFollow`, the
  *      key sent inline so the pod keeps it in the vault), tested
  *      (`sourceConfigs.testConnection`) before it is done, removed again
  *      (`sourceConfigs.delete`) when the test fails; for a webhook, a name
@@ -100,7 +100,9 @@ import {
   serviceEntries,
   sourcesOfIntake,
   stepPosition,
-  testOutcomeOf,
+  firstSyncPollMs,
+  firstSyncView,
+  followOutcomeOf,
   vaultKeyCall,
   vaultView,
   webhookFormReady,
@@ -156,6 +158,9 @@ export function AddSource() {
         )}
         {step === "minted" && minted && (
           <MintedStep flow={flow} minted={minted} />
+        )}
+        {step === "synced" && flow.service && (
+          <SyncedStep flow={flow} sourceId={flow.service} />
         )}
         {step === "done" && flow.service && (
           <DoneStep flow={flow} service={flow.service} />
@@ -844,12 +849,10 @@ function ScratchFormStep({
   const [unreachable, setUnreachable] = useState<{
     detail: string | null;
   } | null>(null);
-  const create = trpc.sourceConfigs.create.useMutation({
+  const create = trpc.sourceConfigs.createAndFollow.useMutation({
     onError: (err) => void redirectToLoginIfUnauthorized(err),
   });
-  const test = trpc.sourceConfigs.testConnection.useMutation();
-  const remove = trpc.sourceConfigs.delete.useMutation();
-  const busy = create.isPending || test.isPending || remove.isPending;
+  const busy = create.isPending;
   const problems = tried ? scratchProblems({ url, workspaceId }) : [];
   const call = scratchCall(way, { url, key, workspaceId });
 
@@ -857,31 +860,22 @@ function ScratchFormStep({
     setTried(true);
     setUnreachable(null);
     if (!call || busy) return;
-    let created: { id: string };
+    let result: Awaited<ReturnType<typeof create.mutateAsync>>;
     try {
-      created = await create.mutateAsync(call);
+      result = await create.mutateAsync(call);
     } catch {
-      // Said under the form (`create.error`), by its code.
+      // Said under the form (`create.error`), by its code. The pod removed
+      // what it had made: nothing is kept that could not be followed.
       return;
     }
     // The key has left the page: the pod holds it now, in the vault.
     setKey("");
-    let outcome: ReturnType<typeof testOutcomeOf>;
-    try {
-      outcome = testOutcomeOf(
-        created.id,
-        await test.mutateAsync({ id: created.id })
-      );
-    } catch {
-      outcome = { state: "failed", detail: null };
-    }
-    if (outcome.state === "ready") {
+    const outcome = followOutcomeOf(flow.intent, result);
+    if (outcome.state === "followed") {
       void utils.connectors.sources.invalidate();
       router.push(outcome.href);
       return;
     }
-    // Nothing is kept that could not be read.
-    await remove.mutateAsync({ id: created.id }).catch(() => undefined);
     setUnreachable({ detail: outcome.detail });
   };
 
@@ -1175,6 +1169,87 @@ function MintedStep({ flow, minted }: { flow: FlowState; minted: Minted }) {
           }
         >
           {t("done.button")}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+// ─── The landing of a followed feed or API ──────────────────────────
+
+/**
+ * "Source added", and whether its first read ran, is running, or failed and
+ * why: read from the subscription the pod made (`listBySourceConfig`), asked
+ * again every couple of seconds while it runs. A failed read says so; it is
+ * never drawn as "nothing yet".
+ */
+function SyncedStep({ flow, sourceId }: { flow: FlowState; sourceId: string }) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const locale = useConsoleLocale();
+  const router = useRouter();
+  const read = trpc.sourceSubscriptions.listBySourceConfig.useQuery(
+    { sourceConfigId: sourceId },
+    {
+      retry: false,
+      refetchInterval: (query) =>
+        firstSyncPollMs(
+          firstSyncView(
+            {
+              isLoading: false,
+              isError: query.state.status === "error",
+              data: query.state.data,
+            },
+            new Date()
+          )
+        ),
+    }
+  );
+  const view = firstSyncView(
+    { isLoading: read.isLoading, isError: read.isError, data: read.data },
+    new Date()
+  );
+  return (
+    <>
+      <StepHead step="synced" intent={flow.intent} title={t("synced.title")} />
+      <div data-first-sync={view.state} className="flex flex-col gap-1">
+        {view.state === "loading" || view.state === "running" ? (
+          <p className="type-caption text-foreground/70" role="status">
+            {t("synced.checking")}
+          </p>
+        ) : view.state === "readFailed" ? (
+          <ResourceRowError
+            message={t("synced.readFailed")}
+            retrying={read.isFetching}
+            onRetry={() => void read.refetch()}
+          />
+        ) : view.state === "failed" ? (
+          <Refusal
+            title={t("synced.failed")}
+            detail={readableError(view.detail)}
+          />
+        ) : view.state === "synced" ? (
+          <p className="type-caption text-foreground/70">
+            {t("synced.ran", {
+              time: view.at.toLocaleTimeString(locale, {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+            })}
+          </p>
+        ) : (
+          <p className="type-caption text-foreground/70">
+            {t(`synced.${view.state}`)}
+          </p>
+        )}
+      </div>
+      <div>
+        <Button
+          color="primary"
+          radius="md"
+          className="min-h-11"
+          onPress={() => router.push(doneHref({ kind: "source", sourceId }))}
+        >
+          {t("synced.open")}
         </Button>
       </div>
     </>

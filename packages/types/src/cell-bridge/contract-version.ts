@@ -447,12 +447,23 @@
  *      on 53 refuses the unknown input name, so it holds the bundle. From 54
  *      the shape also holds the declarable inputs' new name and the decision
  *      words (`CELL_FRAME_PROPOSED_DECISIONS`).
- *  55  host items in the command bar (lane B12; founder, 22 Dec 2026: every
+ *  55  a view takes the host's search and stage filter (plan dedcc7ab,
+ *      decision 3a603738; `CellFrameViewNarrow`): `views.execute` gains
+ *      `search` and `statuses` (a list param already), `lifecycle.board`
+ *      gains `search`, and the init context gains `narrow` (a change
+ *      arrives as a `synap:update`, no reload). They NARROW the saved view:
+ *      the pod ANDs them onto its stored filters inside the same access
+ *      scope; never a replace, never a widen. A bundle that sends them
+ *      needs 55: an older host drops the params and shows the whole view,
+ *      so it holds the bundle. (Renumbered from 54: #2410 took 54 first.)
+ *  58  host items in the command bar (lane B12; founder, 22 Dec 2026: every
  *      page and app, and actions such as light and dark, from ⌘K;
  *      `command-bar.ts`): the show message gains `items` (the host's places
  *      and actions) and the frame may post `synap:command-bar:item` `{ id }`,
  *      which the host runs when the id was in its last show. A bundle whose
- *      bar draws items needs 55: a host on 54 sends none. From 55 the shape
+ *      bar draws items needs 58: a host on 57 sends none. From 58 the shape
  *      also holds an item's fields and the most items a show carries.
+ *      (56 is the launcher reads', backend#2471, and 57 the room mic's,
+ *      backend#2410: neither was on main when 58 was numbered.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 55;
+export const CELL_BRIDGE_CONTRACT_VERSION = 58;

@@ -168,12 +168,12 @@ export function ViewsTab() {
   const label = (layout: string) => humanizeToken(layout);
   const undrawnCount = undrawn.state === "ready" ? undrawn.summary.count : 0;
   const hasUndrawn = undrawnCount > 0;
+  // The list's `hint`: the sentence and the pager share ONE line (the
+  // hint's paragraph wraps it, so it is inline content, never a block).
   const notice = hasUndrawn ? (
-    <p className="mb-3 px-1 text-[12.5px] text-foreground/65">
-      {t("notice.undrawn", { n: undrawnCount })}
-    </p>
+    t("notice.undrawn", { n: undrawnCount })
   ) : statusFailed ? (
-    <p className="mb-3 flex items-center gap-2 px-1 text-[12.5px] text-foreground/65">
+    <span className="inline-flex items-center gap-2">
       {t("notice.statusFailed")}
       <Button
         size="sm"
@@ -183,7 +183,7 @@ export function ViewsTab() {
       >
         {t("notice.retry")}
       </Button>
-    </p>
+    </span>
   ) : null;
 
   return (
@@ -232,7 +232,7 @@ export function ViewsTab() {
         rowCount={rows.length}
         emptyMessage={filtered ? t("list.emptyFiltered") : t("list.empty")}
         skeletonRows={6}
-        above={notice}
+        hint={notice}
         pagination={{
           kind: "offset",
           offset,

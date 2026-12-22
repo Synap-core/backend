@@ -53,7 +53,7 @@
  * words). The host stops the recording when the bar is hidden or dismissed.
  * Audio never leaves the host: only the transcript crosses to the cell.
  *
- * `items` (frame contract 55): the host's own places and actions beside its
+ * `items` (frame contract 58): the host's own places and actions beside its
  * pages (pod admin: the person's apps, "Switch to dark"), plain data the cell
  * matches by their words and lists at rest (`atRest`). The HOST runs them:
  *
@@ -84,7 +84,7 @@ export const FRAME_COMMAND_BAR_DICTATE_TYPE =
 export const FRAME_COMMAND_BAR_DICTATED_TYPE =
   "synap:command-bar:dictated" as const;
 
-/** Frame → host: run one of the host's items (frame contract 55). */
+/** Frame → host: run one of the host's items (frame contract 58). */
 export const FRAME_COMMAND_BAR_ITEM_TYPE = "synap:command-bar:item" as const;
 
 /** The command bar's messages, in the frame contract's shape. */
@@ -155,12 +155,12 @@ export const COMMAND_BAR_PAGE_LIMITS = {
   keywords: 12,
 } as const;
 
-/** What a host item is: a place opens, an action runs (frame contract 55). */
+/** What a host item is: a place opens, an action runs (frame contract 58). */
 export const COMMAND_BAR_HOST_ITEM_KINDS = ["place", "action"] as const;
 export type CommandBarHostItemKind =
   (typeof COMMAND_BAR_HOST_ITEM_KINDS)[number];
 
-/** One place or action the host offers (frame contract 55). */
+/** One place or action the host offers (frame contract 58). */
 export interface CommandBarHostItem {
   /** Stable within one host; sent back when the person picks it; never shown. */
   id: string;
@@ -183,7 +183,7 @@ export interface CommandBarHostItem {
   section?: string;
 }
 
-/** The fields of an item, in their order (part of the contract's shape from 55). */
+/** The fields of an item, in their order (part of the contract's shape from 58). */
 export const COMMAND_BAR_HOST_ITEM_FIELDS = [
   "id",
   "kind",
@@ -197,7 +197,7 @@ export const COMMAND_BAR_HOST_ITEM_FIELDS = [
   "section",
 ] as const satisfies readonly (keyof CommandBarHostItem)[];
 
-/** Most items one show carries (part of the contract's shape from 55). */
+/** Most items one show carries (part of the contract's shape from 58). */
 export const COMMAND_BAR_HOST_ITEMS_MAX = 100;
 
 /** Most items listed with nothing typed. */
@@ -261,7 +261,7 @@ export interface FrameCommandBarMessage {
   pages?: CommandBarPage[];
   /** Whether the host takes a dictate request (frame contract 52); absent: show no mic. */
   dictation?: CommandBarDictation;
-  /** The host's own places and actions (frame contract 55); only on a show, never empty. */
+  /** The host's own places and actions (frame contract 58); only on a show, never empty. */
   items?: CommandBarHostItem[];
 }
 
@@ -280,7 +280,7 @@ export interface FrameCommandBarDismissMessage {
   type: typeof FRAME_COMMAND_BAR_DISMISS_TYPE;
 }
 
-/** Frame → host (frame contract 55). */
+/** Frame → host (frame contract 58). */
 export interface FrameCommandBarItemMessage {
   type: typeof FRAME_COMMAND_BAR_ITEM_TYPE;
   id: string;
@@ -461,7 +461,7 @@ function itemsOf(raw: unknown): CommandBarHostItem[] {
  * host's own pages the viewer may open (frame contract 41), sent on a show
  * only; a page that is not one (`pageOf`) is left out and the list is cut at
  * `COMMAND_BAR_PAGES_MAX`; none (or empty) sends none. `items` (frame
- * contract 55): the host's places and actions, on a show only (`itemsOf`).
+ * contract 58): the host's places and actions, on a show only (`itemsOf`).
  */
 export function commandBarMessage(
   open: boolean,

@@ -59,6 +59,9 @@ async function readOp(
     workspaceId: null,
     agentUserId: null,
     isHubProtocol: false,
+    // A criterion is graded right after its run's own writes: the needs-you
+    // count must read them, never an answer kept from before.
+    freshAttention: true,
   } as unknown as Context;
   const ws = lens.workspaceId ?? undefined;
   switch (op) {

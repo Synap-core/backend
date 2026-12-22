@@ -18,7 +18,7 @@
  *   - Shown or hidden, it is told so with the page's context and, on a show,
  *     the words the opening was handed (`synap:command-bar`, its `query`) and
  *     pod admin's own pages the viewer may open (its `pages`, frame contract
- *     41, `host-pages.ts`) and its items (its `items`, frame contract 55,
+ *     41, `host-pages.ts`) and its items (its `items`, frame contract 58,
  *     `host-items.ts`): a pick comes back as `synap:command-bar:item`, run
  *     by the host only for an id of the last show; it
  *     asks to close with `synap:command-bar:dismiss`, and ⌘K inside it
@@ -161,7 +161,7 @@ export function CommandBarFrame({
   pages?: readonly CommandBarPage[];
   /**
    * Pod admin's own places and actions (`hostItems`), told to the cell with
-   * the show (`items`, frame contract 55).
+   * the show (`items`, frame contract 58).
    */
   items?: readonly CommandBarHostItem[];
   /** Runs one of them: called only with an id of the last show. */

@@ -7,7 +7,7 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  // Pod admin's own items in the ⌘K bar (frame contract 55, `host-items.ts`).
+  // Pod admin's own items in the ⌘K bar (frame contract 58, `host-items.ts`).
   "item.theme.light": "Switch to light mode",
   "item.theme.dark": "Switch to dark mode",
   "item.theme.system": "Use the device’s light or dark mode",
