@@ -50,6 +50,7 @@ import {
   eq,
   inArray,
   isNotNull,
+  notExists,
   notInArray,
   or,
   sql,
@@ -318,12 +319,21 @@ export function sessionDocumentReadableWhere(
           sql`${artifacts.props}->>'expectedLabel' = ${SESSION_DOCUMENT_LABEL}`,
           isNotNull(artifacts.refId),
           isNotNull(artifacts.sessionId),
-          notInArray(
-            artifacts.sessionId,
+          // Correlated by key, not `NOT IN (every readable session)`: the
+          // uncorrelated form hashed all readable sessions (56k on the
+          // founder's pod) on each documents read. The reference is to
+          // `artifacts`, never the outer table, so the alias issue above does
+          // not apply.
+          notExists(
             qb
-              .select({ id: focusSessions.id })
+              .select({ one: sql`1` })
               .from(focusSessions)
-              .where(sessionReadableWhere(reader))
+              .where(
+                and(
+                  eq(focusSessions.id, artifacts.sessionId),
+                  sessionReadableWhere(reader)
+                )
+              )
           )
         )
       )
