@@ -155,17 +155,37 @@ describe("rule 6, widened: a record that restates a short file note is folded", 
     }
   });
 
-  it("an atomic idea covering a part of the note stays", () => {
+  it("an atomic note IS the idea: a record of part of it folds, a task stays", () => {
+    const review = (slug: string, body: string) =>
+      reviewExtractedRecord(
+        {
+          slug,
+          title: "Gluons carry the strong force",
+          excerpt:
+            "It acts at a range of about one femtometre and is carried by gluons.",
+        },
+        sourceText(body),
+        SLUGS,
+        { sourceTitle }
+      );
+    expect(review("knowledge", short)).toMatchObject({
+      keep: false,
+      dropReason: "restates-note",
+    });
+    expect(review("task", short).keep).toBe(true);
+    expect(review("event", short).keep).toBe(true);
+    // Past the atomic size, an idea covering a part of the note stays.
+    const longer = `${short}\n${"Another line of the note. ".repeat(30)}`;
+    expect(review("knowledge", longer).keep).toBe(true);
+  });
+
+  it("a task covering all of a short daily note stays", () => {
+    const daily = "- [ ] Send the signed contract to the accountant";
     const v = reviewExtractedRecord(
-      {
-        slug: "knowledge",
-        title: "Gluons carry the strong force",
-        excerpt:
-          "It acts at a range of about one femtometre and is carried by gluons.",
-      },
-      sourceText(short),
-      SLUGS,
-      { sourceTitle }
+      { slug: "task", title: "Send the contract", excerpt: daily },
+      sourceText(daily),
+      new Set(["task"]),
+      { sourceTitle: "2026-12-01" }
     );
     expect(v.keep).toBe(true);
   });

@@ -76,6 +76,9 @@
  *      a SHORT file note is folded the same way (`restatesShortFileNote`;
  *      round 21: research "Strong force" for a 357-character note,
  *      knowledge "electromagnetism" for a 2-line one).
+ *      A note of ATOMIC_NOTE_MAX_CHARS or less IS the atomic idea: every
+ *      record of it that would be made is folded the same way, but a named
+ *      one and an action (a task, an event), which restate nothing.
  *   7. EXCERPT (round 21: 26 of 33 records had no body). The model gives each
  *      record the passage of its note it was drawn from, VERBATIM
  *      (`excerpt`). The code checks it is in the note (whitespace
@@ -433,9 +436,38 @@ export const SHORT_FILE_NOTE_MAX_CHARS = 1500;
 export const FILE_NOTE_RESTATEMENT_SHARE = 0.6;
 
 /**
+ * A note of at most this many characters once collapsed (frontmatter aside) IS
+ * the atomic idea, so splitting it restates it (rule 6): the model rewords, and
+ * passage coverage misses it. 600: the restated notes of the reviewed vault
+ * imports were 194 to about 400 characters; the notes worth splitting (meeting
+ * notes) were over 1,500.
+ */
+export const ATOMIC_NOTE_MAX_CHARS = 600;
+
+/** Kinds that are something to do or attend, not a restatement of an idea. */
+const ACTION_KINDS = new Set(["task", "event"]);
+
+/**
+ * A record of any kind but a named one (a person, an organisation, a place or
+ * a link is a node others link to) restates an atomic note; a task or an event
+ * of it does not. Pure.
+ */
+export function restatesAtomicNote(input: {
+  slug: string;
+  urlKey?: string;
+  source: SourceText;
+}): boolean {
+  if (input.urlKey || NAMED_KINDS.has(input.slug)) return false;
+  if (ACTION_KINDS.has(input.slug)) return false;
+  const noteLength = input.source.collapsed.length;
+  return noteLength > 0 && noteLength <= ATOMIC_NOTE_MAX_CHARS;
+}
+
+/**
  * A record of any kind but a named one whose passage covers most of a short
  * file note restates it (rule 6, widened). A person, an organisation, a place
- * or a link is a node others link to, never folded. Pure.
+ * or a link is a node others link to, never folded; nor is a task or an event
+ * of an atomic note. Pure.
  */
 export function restatesShortFileNote(input: {
   slug: string;
@@ -447,6 +479,8 @@ export function restatesShortFileNote(input: {
     return false;
   const noteLength = input.source.collapsed.length;
   if (noteLength === 0 || noteLength > SHORT_FILE_NOTE_MAX_CHARS) return false;
+  if (ACTION_KINDS.has(input.slug) && noteLength <= ATOMIC_NOTE_MAX_CHARS)
+    return false;
   return (
     collapse(input.passage).length / noteLength >= FILE_NOTE_RESTATEMENT_SHARE
   );
@@ -1312,6 +1346,16 @@ export function reviewExtractedRecord(
       keep: false,
       dropReason: copiedSection ? "section-copy" : "no-own-content",
     };
+  }
+  // 6, atomic note: asked last, so a section copy stays a section copy.
+  if (
+    context.sourceTitle !== undefined &&
+    restatesAtomicNote({ slug, ...(urlKey ? { urlKey } : {}), source })
+  ) {
+    // Its description does not go to the note: the note already is the record,
+    // and a rewording may say what the note does not.
+    const { description: _restated, ...rest } = base;
+    return { ...rest, keep: false, dropReason: "restates-note" };
   }
   return { ...base, keep: true };
 }
