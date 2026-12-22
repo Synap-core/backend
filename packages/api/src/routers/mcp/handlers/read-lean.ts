@@ -42,7 +42,8 @@ export const PROFILE_DESCRIPTION_CAP = 120;
 export function toProfileDigest(
   p: Record<string, unknown>,
   description: string | null,
-  workspaceId?: string
+  /** The kind's home space, `null` when it has none. Omitted = not said. */
+  workspaceId?: string | null
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {
     id: p.id,
