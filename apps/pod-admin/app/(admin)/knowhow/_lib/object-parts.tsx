@@ -441,7 +441,7 @@ export function RuleBody({
           {role === "admin" && (
             <RenewRuleButton
               ruleId={skill.id}
-              workspaceId={skill.workspaceId}
+              workspaceId={skill.workspaceId ?? null}
               primary
             />
           )}
