@@ -1217,6 +1217,11 @@ app.route("/api/backup", createBackupKitRouter(backupKitDeps));
 import { connectorsRouter as connectorsRestRouter } from "./routers/connectors.js";
 app.route("/api/connectors", connectorsRestRouter);
 
+// Code-host events (ES256 JWT from CP, bound to the body's hash): the GitHub
+// App deliveries the CP forwards to pods holding a verified connection.
+import { codeHostEventsRouter } from "@synap/api";
+app.route("/api/code-host", codeHostEventsRouter);
+
 // Unified inbound webhook surface — all third-party providers under /api/webhooks/*
 // Auth is per-provider (HMAC, Bearer token, or static secret — handled inside each router).
 // /api/webhooks/messaging  → Unipile (messaging events)

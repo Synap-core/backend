@@ -104,6 +104,13 @@ deliveryId? }`, so an automation can trigger on it
 the control plane, which then calls the pod's
 `POST /api/connectors/sync-trigger`. See [sync-sources.md](sync-sources.md).
 
+**Neither are the Synap GitHub App's events.** The App's webhook lands on the
+control plane, which forwards each delivery to the pods holding a verified
+connection to its installation: `POST /api/code-host/events`
+(`packages/api/src/routers/code-host-events.ts`), a CP token bound to the body's
+SHA-256, stored in `inbound_deliveries` (`source = 'github-app'`) and mapped to
+dev-loop facts by one table (`services/github/code-host-event-map.ts`).
+
 ### Adding an inbound provider
 
 1. Add a route to `webhooks-inbound.ts` (or a router in `apps/api/src/webhooks/`
