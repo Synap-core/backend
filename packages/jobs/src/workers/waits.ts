@@ -362,8 +362,13 @@ async function tick(now: Date): Promise<{ sent: number }> {
   // THE LOOK-AHEAD: the queue's wake timer covers only a job due within 5
   // minutes (`DELAYED_WAKE_HORIZON_MS`), and a Wait's date is hours to months
   // out when it is created. So every tick queues the exact-time job (the same
-  // keys the door uses, so it dedupes) of each Wait whose date or lapse falls
+  // keys the door uses) of each Wait whose date or lapse falls
   // before the next tick, and re-arms the queue's wake for the next due job.
+  // The key does not make this a no-op beside the door's job: pg-boss's
+  // singleton window is the hour of the INSERT time
+  // (`WAIT_FACT_DEDUP_SECONDS`), not of `startAfter`, so the door's job and
+  // this one can both exist and both fire at the due time. That is safe:
+  // `claimWait`'s compare-and-set lets only one act.
   // That also covers a Wait made before the door scheduled, and one made due
   // at birth with no producer to judge it.
   try {
