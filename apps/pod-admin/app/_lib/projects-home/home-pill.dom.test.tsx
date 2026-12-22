@@ -38,6 +38,12 @@ vi.mock("../command-bar/command-bar", () => ({
         }
       : null,
 }));
+// The transcription door needs a pod and a query client; the pill only asks
+// whether it may draw a microphone (the rule is `voice-door.dom.test.tsx`'s).
+const door = vi.hoisted(() => ({ shown: false }));
+vi.mock("../command-bar/voice-door", () => ({
+  useVoiceDoor: () => ({ shown: door.shown, setup: false }),
+}));
 vi.mock("../../../lib/i18n/locale-provider", async () => {
   const { createT } = await import("@synap-core/types/i18n");
   return {
@@ -55,6 +61,7 @@ import { HomePill } from "./home-pill";
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  door.shown = false;
   bar.opened.length = 0;
   bar.present = true;
   host = document.createElement("div");
@@ -141,5 +148,26 @@ describe("the pill opens the bar", () => {
     await type("b");
     await key("Enter");
     expect(bar.opened).toEqual([]);
+  });
+});
+
+describe("the pill's microphone", () => {
+  const mic = () =>
+    host.querySelector<HTMLButtonElement>('[data-voice-control="start"]');
+
+  it("is not drawn while the pod cannot write speech down", () => {
+    expect(mic()).toBeNull();
+  });
+
+  it("is drawn beside send, labelled, once it can; send stays the only filled button", () => {
+    door.shown = true;
+    act(() => root.render(<HomePill />));
+    expect(mic()).not.toBeNull();
+    expect(mic()!.getAttribute("aria-label")).toBe("Dictate");
+    const filled = Array.from(host.querySelectorAll("button")).filter((b) =>
+      /\bbg-primary\b/.test(b.className)
+    );
+    expect(filled).toHaveLength(1);
+    expect(filled[0]!.getAttribute("aria-label")).toBe(en["pill.send.search"]);
   });
 });
