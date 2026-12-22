@@ -19,7 +19,6 @@ import { ServiceMark } from "../../_lib/object/service-mark";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { accountsConnectPath } from "../../accounts/connect/_lib/landing-model";
 import { WELCOME_CATALOGS } from "./copy";
-// TODO(merge): swap for `../../_lib/keep-access` once lane ACCESS lands it.
 import { KeepYourAccess } from "../../_lib/keep-access/KeepYourAccess";
 import type {
   AccountsFact,
