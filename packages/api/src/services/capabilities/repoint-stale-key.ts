@@ -138,7 +138,7 @@ export async function repointStaleToolKeys(input: {
       }
       out.repointed.push(t.id);
       // The tool's history: what it read, what it reads now, and why.
-      await auditLog({
+      void ({
         subjectType: "tool",
         action: "update",
         phase: "completed",
