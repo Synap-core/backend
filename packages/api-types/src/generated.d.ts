@@ -42769,12 +42769,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						entityIds?: string[] | undefined;
 						label?: string | undefined;
 						permissions: string[];
+						presetId?: string | undefined;
 						projectIds?: string[] | undefined;
 						roleId?: string | undefined;
 						workspaceIds?: string[] | undefined;
 					}[];
 					kind: "grants";
 					raiseComputer?: boolean | undefined;
+				} | {
+					kind: "role";
+					presetId?: string | undefined;
+					raiseComputer?: boolean | undefined;
+					roleId?: string | undefined;
+					where?: string[] | undefined;
 				};
 				holder: {
 					id: string;
@@ -44190,6 +44197,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityIds?: string[] | undefined;
 					label?: string | undefined;
 					permissions: string[];
+					presetId?: string | undefined;
 					projectIds?: string[] | undefined;
 					roleId?: string | undefined;
 					workspaceIds?: string[] | undefined;
@@ -44276,13 +44284,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					label: string | null;
 					onBehalfOf: string;
 					permissions: string[];
+					presetId: string | null;
 					principalUserId: string;
 					projectIds: string[] | null;
 					revokedAt: Date | null;
 					revokedBy: string | null;
 					roleId: string | null;
 					workspaceIds: string[] | null;
-				}, "entityIds" | "expiresAt" | "label" | "permissions" | "projectIds" | "roleId" | "workspaceIds">[];
+				}, "entityIds" | "expiresAt" | "label" | "permissions" | "presetId" | "projectIds" | "roleId" | "workspaceIds">[];
 				holder: KeyHolder | null;
 				hubId: string | null;
 				id: string;
@@ -44364,6 +44373,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityIds?: string[] | undefined;
 					label?: string | undefined;
 					permissions: string[];
+					presetId?: string | undefined;
 					projectIds?: string[] | undefined;
 					roleId?: string | undefined;
 					workspaceIds?: string[] | undefined;
@@ -44425,6 +44435,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityIds?: string[] | undefined;
 					label?: string | undefined;
 					permissions: string[];
+					presetId?: string | undefined;
 					projectIds?: string[] | undefined;
 					roleId?: string | undefined;
 					workspaceIds?: string[] | undefined;
@@ -44494,6 +44505,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityIds?: string[] | undefined;
 					label?: string | undefined;
 					permissions: string[];
+					presetId?: string | undefined;
 					projectIds?: string[] | undefined;
 					roleId?: string | undefined;
 				};
@@ -44557,6 +44569,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityIds?: string[] | undefined;
 					label?: string | undefined;
 					permissions: string[];
+					presetId?: string | undefined;
 					projectIds?: string[] | undefined;
 					roleId?: string | undefined;
 					workspaceIds?: string[] | undefined;
@@ -44852,13 +44865,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					label: string | null;
 					onBehalfOf: string;
 					permissions: string[];
+					presetId: string | null;
 					principalUserId: string;
 					projectIds: string[] | null;
 					revokedAt: Date | null;
 					revokedBy: string | null;
 					roleId: string | null;
 					workspaceIds: string[] | null;
-				}, "entityIds" | "expiresAt" | "label" | "permissions" | "projectIds" | "roleId" | "workspaceIds">[];
+				}, "entityIds" | "expiresAt" | "label" | "permissions" | "presetId" | "projectIds" | "roleId" | "workspaceIds">[];
 				heldByAgent: boolean;
 				holder: KeyHolder | null;
 				holderUserId: string;
@@ -44895,13 +44909,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					label: string | null;
 					onBehalfOf: string;
 					permissions: string[];
+					presetId: string | null;
 					principalUserId: string;
 					projectIds: string[] | null;
 					revokedAt: Date | null;
 					revokedBy: string | null;
 					roleId: string | null;
 					workspaceIds: string[] | null;
-				}, "entityIds" | "expiresAt" | "label" | "permissions" | "projectIds" | "roleId" | "workspaceIds">[];
+				}, "entityIds" | "expiresAt" | "label" | "permissions" | "presetId" | "projectIds" | "roleId" | "workspaceIds">[];
 				hubId: string | null;
 				id: string;
 				isActive: boolean;
@@ -45048,6 +45063,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					entityIds?: string[] | undefined;
 					label?: string | undefined;
 					permissions: string[];
+					presetId?: string | undefined;
 					projectIds?: string[] | undefined;
 					roleId?: string | undefined;
 					workspaceIds?: string[] | undefined;
@@ -45098,13 +45114,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					label: string | null;
 					onBehalfOf: string;
 					permissions: string[];
+					presetId: string | null;
 					principalUserId: string;
 					projectIds: string[] | null;
 					revokedAt: Date | null;
 					revokedBy: string | null;
 					roleId: string | null;
 					workspaceIds: string[] | null;
-				}, "entityIds" | "expiresAt" | "label" | "permissions" | "projectIds" | "roleId" | "workspaceIds">[];
+				}, "entityIds" | "expiresAt" | "label" | "permissions" | "presetId" | "projectIds" | "roleId" | "workspaceIds">[];
 				status: "updated";
 			};
 		}>;

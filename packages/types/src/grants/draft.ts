@@ -437,6 +437,8 @@ export interface GrantMintInput {
     label?: string;
     /** The stored role it was built from (lineage) — see `grantRoleLineage`. */
     roleId?: string;
+    /** The built-in role (`GRANT_PRESETS` id) it was built from (lineage). */
+    presetId?: string;
   };
   /** Omitted → 90 days; null → never. */
   expiresInDays?: number | null;

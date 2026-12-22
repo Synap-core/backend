@@ -1,7 +1,8 @@
 /**
  * A LISTED grant (a key list's `grants[]`) back into the editor and the write
  * door, losing nothing: its narrowing, its label and its role lineage
- * (`roleId`). Its lifetime is the key's, so the draft carries none.
+ * (`roleId` for a stored role, `presetId` for a built-in one). Its lifetime
+ * is the key's, so the draft carries none.
  */
 import {
   toGrantMintInput,
@@ -12,6 +13,7 @@ import type { KeyAccessGrant } from "./summary.js";
 
 export interface ListedGrantDraft extends GrantDraft {
   readonly roleId?: string;
+  readonly presetId?: string;
 }
 
 export function grantToDraft(g: KeyAccessGrant): ListedGrantDraft {
@@ -22,6 +24,7 @@ export function grantToDraft(g: KeyAccessGrant): ListedGrantDraft {
     entityIds: g.entityIds ?? undefined,
     label: g.label ?? undefined,
     ...(g.roleId ? { roleId: g.roleId } : {}),
+    ...(g.presetId ? { presetId: g.presetId } : {}),
   };
 }
 
@@ -30,5 +33,9 @@ export function draftToGrantInput(
   d: ListedGrantDraft
 ): GrantMintInput["grant"] {
   const { grant } = toGrantMintInput({ ...d, expiresInDays: undefined });
-  return d.roleId ? { ...grant, roleId: d.roleId } : grant;
+  return {
+    ...grant,
+    ...(d.roleId ? { roleId: d.roleId } : {}),
+    ...(d.presetId ? { presetId: d.presetId } : {}),
+  };
 }
