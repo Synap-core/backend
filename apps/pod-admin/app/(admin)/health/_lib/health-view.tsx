@@ -86,6 +86,8 @@ export interface HealthHandlers {
   onHostAction: (action: HostAction, service?: string) => void;
   /** The action whose request is being sent right now, if any. */
   sendingAction: HostAction | null;
+  /** The pod has a Control Plane link: its operator is told of a stopped host by the CP's poll. */
+  cpLinked?: boolean;
   onSaveThresholds: (patch: Thresholds) => void;
   savingThresholds: boolean;
 }
@@ -286,7 +288,7 @@ export function ActionCardView({
   view: PodHealthView;
   handlers: Pick<
     HealthHandlers,
-    "onHostAction" | "sendingAction"
+    "onHostAction" | "sendingAction" | "cpLinked"
   >;
   now: number;
 }) {
@@ -329,7 +331,9 @@ export function ActionCardView({
       // Never a command to type on the server (founder, 21 Dec 2026).
       <ActionBlock
         title={t("action.readings.title")}
-        body={t("action.readings.body")}
+        body={t(
+          handlers.cpLinked ? "action.readings.linked" : "action.readings.body"
+        )}
       >
         {null}
       </ActionBlock>

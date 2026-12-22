@@ -385,6 +385,26 @@ describe("hostLine", () => {
     }
   });
 
+  it("the timer-off line names the operator only on a pod linked to the Control Plane", () => {
+    const withLink = (cpLinked: unknown) => {
+      const view = parsePodUpdates({
+        settings: { ...settings, explicit: true },
+        canEdit: true,
+        lastUpdate: { read: "absent" },
+        host: hostOf({ timer: "disabled" }),
+        cpLinked,
+      });
+      if (!view) throw new Error("fixture is not the contract");
+      return view;
+    };
+    expect(hostLine(withLink(true))?.token).toBe("timerOffLinked");
+    for (const v of [false, undefined, "yes", 1, null]) {
+      const line = hostLine(withLink(v));
+      expect(line?.token, String(v)).toBe("timerOff");
+      expect(line?.door).toBe("update-now");
+    }
+  });
+
   it("a timer that cannot run says so, with the same door", () => {
     for (const timer of ["masked", "no-systemd", "other"]) {
       expect(hostLine(viewWith(hostOf({ timer })))).toMatchObject({
@@ -633,14 +653,15 @@ describe("the host line's words", () => {
         /run this|à lancer sur|sudo |synap (units|update|doctor)|by hand|vous-même|in a terminal|dans un terminal|on the server:|edit the policy on the server|modifiez la politique sur le serveur|check the server|vérifiez le serveur|from the machine hosting/i
       );
     }
-    expect(en["auto.host.timerOff"]).toContain(
-      "Tell the person who runs the server."
+    // Linked to the Control Plane: its poll notifies the operator. Unlinked:
+    // the pod promises nothing and points to the button.
+    expect(en["auto.host.timerOffLinked"]).toContain(
+      "Your Synap operator is notified automatically."
     );
-    expect(fr["auto.host.timerOff"]).toContain(
-      "Prévenez la personne qui administre le serveur."
-    );
-    // The pod cannot know whether anyone was told: it never says so.
-    expect(en["auto.host.timerOff"]).not.toContain("has been told");
+    expect(fr["auto.host.timerOffLinked"]).toContain("prévenu automatiquement");
+    expect(en["auto.host.timerOff"]).not.toContain("operator");
+    expect(en["auto.host.timerOff"]).toContain("Update now");
+    expect(fr["auto.host.timerOff"]).not.toContain("opérateur");
   });
 
   it("uses one French register for updating by hand", () => {

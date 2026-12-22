@@ -50,7 +50,9 @@ export const en = {
   "auto.host.overrideOff":
     "This server’s operator turned automatic updates off in its own policy, and this switch can’t change that. Update now still works.",
   "auto.host.timerOff":
-    "Your setting is on, but this server’s update timer is off and the server couldn’t turn it on by itself, so nothing installs by itself. Tell the person who runs the server.",
+    "Your setting is on, but this server’s update timer is off and the server couldn’t turn it on by itself, so nothing installs by itself. Choose Update now to install updates yourself.",
+  "auto.host.timerOffLinked":
+    "Your setting is on, but this server’s update timer is off and the server couldn’t turn it on by itself, so nothing installs by itself. Your Synap operator is notified automatically.",
   "auto.host.timerInactive":
     "Your setting is on, but this server’s update timer can’t run here (it is masked, or systemd isn’t available), and installing it again wouldn’t help.",
   "auto.host.hostOff":
@@ -62,7 +64,7 @@ export const en = {
   "auto.host.absent":
     "This server hasn’t reported its update status yet. This is normal just after an update; check again in a few minutes.",
   "auto.host.unreadable":
-    "This server’s update status couldn’t be read. Tell the person who runs the server.",
+    "This server’s update status couldn’t be read. Pod health shows the state of the server.",
   "auto.host.unknown":
     "This pod’s server runs an older release that can’t show its update schedule. It shows once it has updated.",
   "auto.door.updateNow": "Update now",
@@ -147,7 +149,9 @@ export const fr: Catalog<typeof en> = {
   "auto.host.overrideOff":
     "L’administrateur de ce serveur a désactivé les mises à jour automatiques dans sa propre politique, et ce bouton n’y change rien. Mettre à jour maintenant fonctionne toujours.",
   "auto.host.timerOff":
-    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé et le serveur n’a pas pu le réactiver de lui-même : rien ne s’installera seul. Prévenez la personne qui administre le serveur.",
+    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé et le serveur n’a pas pu le réactiver de lui-même : rien ne s’installera seul. Choisissez Mettre à jour maintenant pour installer les mises à jour.",
+  "auto.host.timerOffLinked":
+    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé et le serveur n’a pas pu le réactiver de lui-même : rien ne s’installera seul. Votre opérateur Synap est prévenu automatiquement.",
   "auto.host.timerInactive":
     "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur ne peut pas fonctionner ici (il est masqué, ou systemd n’est pas disponible), et le réinstaller n’y changerait rien.",
   "auto.host.hostOff":
@@ -159,7 +163,7 @@ export const fr: Catalog<typeof en> = {
   "auto.host.absent":
     "Ce serveur n’a pas encore communiqué son état de mise à jour. C’est normal juste après une mise à jour ; revenez dans quelques minutes.",
   "auto.host.unreadable":
-    "Impossible de lire l’état de mise à jour de ce serveur. Prévenez la personne qui l’administre.",
+    "Impossible de lire l’état de mise à jour de ce serveur. Santé du pod montre l’état du serveur.",
   "auto.host.unknown":
     "Le serveur de ce pod fait tourner une version plus ancienne qui ne peut pas afficher son calendrier de mise à jour. Il s’affiche une fois qu’il s’est mis à jour.",
   "auto.door.updateNow": "Mettre à jour maintenant",

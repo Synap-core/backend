@@ -172,17 +172,30 @@ describe("readings stopped: no server command, no claim about the operator", () 
       { metric: "readings", level: "critical", since: at(22, 0), value: null },
     ],
   });
-  const html = () =>
+  const html = (cpLinked: boolean | undefined) =>
     renderToStaticMarkup(
-      <MachineDetails view={stopped} handlers={handlers} now={NOW} />
+      <MachineDetails
+        view={stopped}
+        handlers={{ ...handlers, cpLinked }}
+        now={NOW}
+      />
     );
 
-  it("names who to tell, never a command, never 'has been told'", () => {
-    const out = html();
+  it("a pod linked to the Control Plane: the operator is notified automatically, no fix time promised", () => {
+    const out = html(true);
     expect(out).toContain("Readings stopped");
-    expect(out).toContain("Tell the person who runs the server.");
-    expect(out).not.toContain("has been told");
-    expect(out).not.toMatch(/synap doctor|run this/i);
+    expect(out).toContain("Your Synap operator is notified automatically.");
+    expect(out).not.toMatch(/synap doctor|run this|within|minutes? to fix/i);
+  });
+
+  it("an unlinked pod (or unknown): an honest status, no operator promise, no command", () => {
+    for (const linked of [false, undefined]) {
+      const out = html(linked);
+      expect(out).toContain("Readings stopped");
+      expect(out).toContain("nothing on this screen can restart it");
+      expect(out).not.toContain("operator");
+      expect(out).not.toMatch(/synap doctor|run this/i);
+    }
   });
 
   it("no word of Pod health sends a person to the server to type a command", () => {

@@ -273,6 +273,8 @@ function hostSentence(t: T, line: HostLine): string {
         : t("auto.host.overrideOnNoWindow", { channel });
     case "overrideOff":
       return t("auto.host.overrideOff");
+    case "timerOffLinked":
+      return t("auto.host.timerOffLinked");
     case "timerOff":
       return t("auto.host.timerOff");
     case "timerInactive":

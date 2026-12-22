@@ -100,6 +100,8 @@ export interface PodUpdatesView {
   canEdit: boolean;
   lastUpdate: LastUpdate;
   host: HostView;
+  /** The pod has a Control Plane link: its operator is told of host faults by the CP's own poll. */
+  cpLinked: boolean;
 }
 
 function obj(v: unknown): Record<string, unknown> | null {
@@ -214,6 +216,7 @@ export function parsePodUpdates(body: unknown): PodUpdatesView | null {
     canEdit: b.canEdit === true,
     lastUpdate,
     host: parseHost(b.host),
+    cpLinked: b.cpLinked === true,
   };
 }
 
@@ -224,6 +227,7 @@ export type HostLineToken =
   | "overrideOn"
   | "overrideOff"
   | "timerOff"
+  | "timerOffLinked"
   | "timerInactive"
   | "hostOff"
   | "pending"
@@ -375,7 +379,9 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
   // a timer still off here is one the server could not turn on. Never a
   // command for the owner to run on the server (founder, 21 Dec 2026).
   if (settings.auto && (timer === "disabled" || timer === "not-installed")) {
-    return line("timerOff", "notRunning", { door: "update-now" });
+    return line(view.cpLinked ? "timerOffLinked" : "timerOff", "notRunning", {
+      door: "update-now",
+    });
   }
   if (explicit && settings.auto && timer !== "enabled") {
     return line("timerInactive", "notRunning", { door: "update-now" });
