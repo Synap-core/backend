@@ -11,6 +11,7 @@ import { filedIntoGoalMetric } from "./filed-into-goal.js";
 import { holdsWithoutWaitMetric } from "./holds-without-wait.js";
 import { linkUseMetric } from "./link-use.js";
 import { onPlaybookMetric } from "./on-playbook.js";
+import { openWithoutWaitMetric } from "./open-without-wait.js";
 import { owedToPersonMetric } from "./owed-to-person.js";
 import { stuckMetric } from "./stuck.js";
 import { timeInStageMetric } from "./time-in-stage.js";
@@ -24,5 +25,6 @@ export const WORK_METRICS: readonly MetricDefinition[] = [
   filedIntoGoalMetric,
   linkUseMetric,
   holdsWithoutWaitMetric,
+  openWithoutWaitMetric,
   asksPerDayMetric,
 ];

@@ -90,6 +90,7 @@ describe("the WORK registry", () => {
       "work.filed_into_goal",
       "work.link_use",
       "work.holds_without_wait",
+      "work.open_without_wait",
       "work.asks_per_day",
     ]);
     for (const m of WORK_METRICS) expect(m.section).toBe("work");
