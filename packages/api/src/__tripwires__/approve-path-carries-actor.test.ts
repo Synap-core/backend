@@ -127,13 +127,39 @@ describe("TRIPWIRE: the approve path carries the agent actor", () => {
       ).toMatch(/agentUserId:\s*ctx\.agentUserId/);
       cursor = at + 1;
     }
-    // Two doors remain here. The third — the `visible_to` anchor door
-    // (`exposeToAnchor`) — MOVED to the share core in Sites W2 S3; it is
-    // pinned right below instead of being dropped from the count.
+    // One door remains here (the bulk `createMany` loop). The second — the
+    // single `relations.create` insert — MOVED to the single link writer
+    // (`services/links/relation-writer.ts`, PR #2201), and the third — the
+    // `visible_to` anchor door (`exposeToAnchor`) — MOVED to the share core in
+    // Sites W2 S3. Both are pinned right below instead of being dropped from
+    // the count.
     expect(
       sites,
-      "expected at least the two known relationRepo.create( doors in relations.ts"
-    ).toBeGreaterThanOrEqual(2);
+      "expected at least the one known relationRepo.create( door in relations.ts"
+    ).toBeGreaterThanOrEqual(1);
+
+    // The moved `relations.create` writer: the single link writer must still
+    // carry the acting agent into the row AND the event spine. It sees a
+    // `caller` (the router's ctx), not a `ctx`.
+    const writer = read("services/links/relation-writer.ts");
+    const writerAt = writer.indexOf("relationRepo.create(");
+    expect(
+      writerAt,
+      "the link writer's relationRepo.create( was not found"
+    ).toBeGreaterThan(-1);
+    expect(
+      writer.slice(writerAt, writerAt + 2500),
+      "the link writer's relationRepo.create must receive the acting agent"
+    ).toMatch(/agentUserId:\s*caller\.agentUserId/);
+    const writerEv = writer.indexOf("recordDomainMutation({");
+    expect(
+      writerEv,
+      "the link writer's recordDomainMutation( was not found"
+    ).toBeGreaterThan(-1);
+    expect(
+      writer.slice(writerEv, writer.indexOf("});", writerEv)),
+      "the link writer's recordDomainMutation must receive the acting agent"
+    ).toMatch(/agentUserId:\s*caller\.agentUserId/);
 
     // The moved `visible_to` writer: the share core forwards the actor too.
     const share = read("services/sharing/share-service.ts");

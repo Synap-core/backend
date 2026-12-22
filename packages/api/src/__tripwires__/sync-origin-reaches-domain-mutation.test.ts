@@ -82,7 +82,11 @@ const DOORS = [
     callee: "resolveFanOutOrigin",
     minCalls: 3,
   },
-  { file: "routers/relations.ts", callee: "recordDomainMutation", minCalls: 3 },
+  // update + delete. The CREATE call moved to the single link writer
+  // (`services/links/relation-writer.ts`, which sees a `caller`, not a `ctx`):
+  // it is pinned by its own case below, so the floor falls 3 -> 2 only by that
+  // one move.
+  { file: "routers/relations.ts", callee: "recordDomainMutation", minCalls: 2 },
   // update + detach. ATTACH moved to the facet door (R1): its fan-out is the
   // boot-wired emitter, fed by the `emitContext` the router hands the door —
   // pinned by the block below.
@@ -156,6 +160,26 @@ describe("entity + relation + facet doors pass origin and the authorizing propos
       }
     });
   }
+
+  it("the single link writer's recordDomainMutation forwards origin and the authorizing proposal", () => {
+    // `relations.create` writes through `writeRelation`; its `caller` is the
+    // router's ctx narrowed to the fields the writer reads. A writer that drops
+    // either input fires every event automation once per imported edge.
+    const calls = callLiterals(
+      read("services/links/relation-writer.ts"),
+      "recordDomainMutation"
+    );
+    expect(calls.length).toBeGreaterThanOrEqual(1);
+    for (const call of calls) {
+      expect(call, "the writer's recordDomainMutation drops origin").toMatch(
+        /\borigin:\s*caller\.origin\b/
+      );
+      expect(
+        call,
+        "the writer's recordDomainMutation drops the authorizing proposal"
+      ).toMatch(/\bproposalId:[\s\S]{0,160}?\bcaller\.governanceProposalId\b/);
+    }
+  });
 
   it("every entity fact the entity doors owe carries the resolved origin", () => {
     for (const [file, min] of [

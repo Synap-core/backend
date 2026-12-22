@@ -129,7 +129,10 @@ describe("a pre-allocated proposal id is inserted before it is stamped onto FK r
    *
    * `routers/entities/create.ts:1179` writes `sourceProposalId:
    * ctx.governanceProposalId` straight onto the entities row, and
-   * `relations.ts` (×3) and `entities/facets.ts` do the same for their tables.
+   * `relations.ts` (×3; the create insert now lives in
+   * `services/links/relation-writer.ts`, which stamps `caller.governanceProposalId`:
+   * same FK value, same pre-allocated receipt) and `entities/facets.ts` do the
+   * same for their tables.
    * So EVERY producer of `governanceProposalId` is a producer of a
    * `source_proposal_id` FK value. Migration 0107 adds
    * `<t>_source_proposal_id_fkey` for EACH of `['entities','documents',
