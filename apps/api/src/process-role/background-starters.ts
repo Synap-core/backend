@@ -845,6 +845,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/hold-resume.js");
         const {
           registerAskCloser,
+          registerTemplateCurrentReader,
           registerWaitCoveragePass,
           registerWaitEffect,
           regradeGateWaitEffect,
@@ -952,6 +953,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // agent. Unfilled, the Wait stays waiting (`effect_unavailable`).
         registerAskCloser((executor, input) =>
           api.closeAskOnWait(executor, input)
+        );
+        // A Wait on `template:<space>` reads template health, in every role
+        // (the question doors judge it at birth).
+        registerTemplateCurrentReader((workspaceId) =>
+          api.isSpaceTemplateCurrent(workspaceId)
         );
         // The payers' notice when the pulled AI availability changes.
         const { registerAiAvailabilityNotifier } =
