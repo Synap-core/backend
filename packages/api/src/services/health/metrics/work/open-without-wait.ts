@@ -11,7 +11,15 @@
  * A failed read throws: "none" and "could not tell" are different facts.
  */
 
-import { db, proposals, waits, and, eq, inArray } from "@synap/database";
+import {
+  db,
+  proposals,
+  waits,
+  and,
+  eq,
+  inArray,
+  drizzleSql,
+} from "@synap/database";
 import { GATE_PROPOSAL_TYPES } from "@synap-core/types/proposals/fate";
 import { WAIT_COVERAGE, type OpenThingKind } from "@synap-core/types/waits";
 import {
@@ -85,7 +93,8 @@ export async function readOpenWithoutWait(
       id: proposals.id,
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
-      data: proposals.data,
+      // Only the key the class reads.
+      data: drizzleSql<unknown>`jsonb_build_object('verbId', ${proposals.data} -> 'verbId')`,
     })
     .from(proposals)
     .where(eq(proposals.status, "pending"));

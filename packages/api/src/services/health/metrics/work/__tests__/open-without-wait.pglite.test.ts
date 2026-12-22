@@ -29,21 +29,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { proposals, waits } from "@synap/database";
+import { pgliteTableDdl } from "../../../../../__tests__/pglite-ddl.js";
 import { readOpenWithoutWait } from "../open-without-wait.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const proposal = (
@@ -61,8 +50,8 @@ const wait = (subjectId: string, state: string) =>
   );
 
 beforeAll(async () => {
-  await h.client!.exec(ddlFor(proposals as unknown as PgTable));
-  await h.client!.exec(ddlFor(waits as unknown as PgTable));
+  await h.client!.exec(pgliteTableDdl(proposals));
+  await h.client!.exec(pgliteTableDdl(waits));
 }, 120_000);
 
 describe("work.open_without_wait", () => {
