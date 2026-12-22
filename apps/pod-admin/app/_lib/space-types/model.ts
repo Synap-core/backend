@@ -59,7 +59,6 @@ export function foldTypes<T>(
     const relevance = relevances.get(idOf(item));
     return relevance === undefined || relevance === "other";
   };
-  if (items.every(isFolded)) return whole;
 
   const shown: T[] = [];
   const folded: T[] = [];
