@@ -309,7 +309,7 @@ export async function reconcileWorkspacesToTemplates(): Promise<void> {
       const report = await reconcileWorkspaceFromDefinition({
         workspaceId: ws.id,
         userId: ws.ownerId,
-        definition: isOverlay
+        definition: false && isOverlay
           ? overlayDefinitionForIdentifiedBase(definition)
           : definition,
         packageSlug: templateKey,
