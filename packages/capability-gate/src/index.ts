@@ -43,6 +43,7 @@
 import {
   getDb,
   eq,
+  desc,
   and,
   gte,
   ne,
@@ -55,11 +56,13 @@ import {
   resolveGovernanceRule,
   resolveOriginTrust,
   type GovernanceRuleMatch,
+  type RuleSubject,
 } from "@synap/database/agent-governance";
 import {
   tools,
   skills,
   capabilityIntents,
+  playbookRuns,
   computeLeases,
 } from "@synap/database/schema";
 import {
@@ -729,6 +732,36 @@ async function isOutward(
 }
 
 /**
+ * The playbook run this capability run happens in, as a rule subject: the
+ * playbook and the version the run executed (`definition_snapshot.version`),
+ * for the person the agent works for. Null with no session, no run, or no
+ * recorded version: a need row then matches nothing and the verb asks.
+ */
+async function runRuleSubject(
+  input: GateCapabilityExecutionInput
+): Promise<RuleSubject | null> {
+  if (!input.sessionId) return null;
+  const db = await getDb();
+  const [run] = await db
+    .select({
+      playbookId: playbookRuns.playbookId,
+      version: drizzleSql<
+        number | null
+      >`(${playbookRuns.definitionSnapshot}->>'version')::int`,
+    })
+    .from(playbookRuns)
+    .where(eq(playbookRuns.sessionId, input.sessionId))
+    .orderBy(desc(playbookRuns.startedAt))
+    .limit(1);
+  if (!run || run.version == null) return null;
+  return {
+    id: run.playbookId,
+    version: Number(run.version),
+    forUserId: input.actorUserId,
+  };
+}
+
+/**
  * The stored `governance_rules` `target_kind: "capability"` row that governs
  * this agent's run of this capability, read ONCE per run: a `deny` refuses it
  * (step 0.2), an `auto` may widen it (`capabilityRuleAuthorizesRun`). One read
@@ -757,14 +790,18 @@ async function resolveCapabilityRule(
   // this runtime guard holds even against a future type widening or an
   // `as` cast, so a rule can never be consulted for a secret grantable.
   if ((input.capabilityKind as string) === "secret") return undefined;
+  const db = await getDb();
   return resolveGovernanceRule({
-    db: await getDb(),
+    db,
     agentUserId: input.agentUserId,
     workspaceId: input.workspaceId ?? null,
     subjectType: CAPABILITY_RUN_PROPOSAL.targetType,
     action: CAPABILITY_RUN_PROPOSAL.proposalType,
     capabilityId: input.capabilityId,
     capabilityVerbName: verbName,
+    // A playbook's approval need names this verb for runs of that playbook at
+    // that version: the session's run says which.
+    ruleSubject: await runRuleSubject(input),
     // The tools this action belongs to: a row naming the tool covers it (D3).
     capabilityKind: input.capabilityKind,
   });
