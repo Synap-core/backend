@@ -569,6 +569,16 @@ export function buildImportQualityReport(
     });
   }
 
+  const aiLinks = num(stats.aiLinksDropped);
+  if (aiLinks && aiLinks > 0) {
+    findings.push({
+      id: "ai-links-dropped",
+      severity: "info",
+      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, and notes as you linked or filed them.`,
+      metric: aiLinks,
+    });
+  }
+
   if (linkedExisting > 0) {
     findings.push({
       id: "linked-existing",
