@@ -7,7 +7,15 @@
  * Stubbed: the pod-admin probe (a set of ids), the sync door (returns runs).
  * NOT COVERED: the Hub REST twin (same service), pod-admin rendering.
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterAll,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -65,6 +73,7 @@ import {
 import { connectorsRouter } from "./connectors-trpc.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.js";
+import { getSyncProviders } from "../services/event-sync/sync-kind-registry.js";
 import type { Context } from "../types/context.js";
 
 const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
@@ -324,5 +333,80 @@ describe("connectors.sources — intakes and failures", () => {
     const res = await caller(MEMBER).sources({});
     expect(res.unavailable).toEqual(["connection"]);
     expect(res.sources.map((r) => r.id).sort()).toEqual([SUB_OWN, TOOL].sort());
+  });
+});
+
+describe("connectors.sources: a key with no account hint", () => {
+  const SYNCS = randomUUID(); // its tool declares sync kinds
+  const LLM = randomUUID(); // its tool declares none
+  const SYNC_TOOL = randomUUID();
+  const LLM_TOOL = randomUUID();
+  const MINE = randomUUID();
+  const THEIRS = randomUUID();
+  const LLM_KEY = randomUUID();
+  const provider = getSyncProviders()[0]!;
+
+  beforeAll(async () => {
+    await q(
+      `insert into capabilities (id, created_by, name) values ($1, $3, $4), ($2, $3, 'Some LLM')`,
+      [SYNCS, LLM, MEMBER, provider]
+    );
+    await q(
+      `insert into tools (id, name, created_by, status) values ($1, $3, $5, 'active'), ($2, $4, $5, 'active')`,
+      [SYNC_TOOL, LLM_TOOL, provider, "some_llm", MEMBER]
+    );
+    await q(
+      `insert into links (id, created_by, from_type, from_id, to_type, to_id, link_type) values
+         (gen_random_uuid(), $1, 'tool', $2, 'capability', $3, 'member_of'),
+         (gen_random_uuid(), $1, 'tool', $4, 'capability', $5, 'member_of')`,
+      [MEMBER, SYNC_TOOL, SYNCS, LLM_TOOL, LLM]
+    );
+    await q(
+      `insert into secrets (id, user_id, name, type, capability_id) values
+         ($1, $4, 'API key', 'api_key', $6),
+         ($2, $5, 'API key', 'api_key', $6),
+         ($3, $4, 'API key', 'api_key', $7)`,
+      [MINE, THEIRS, LLM_KEY, MEMBER, OTHER, SYNCS, LLM]
+    );
+  });
+
+  afterAll(async () => {
+    await q(`delete from secrets where id in ($1, $2, $3)`, [
+      MINE,
+      THEIRS,
+      LLM_KEY,
+    ]);
+    await q(`delete from links where to_id in ($1, $2)`, [SYNCS, LLM]);
+    await q(`delete from tools where id in ($1, $2)`, [SYNC_TOOL, LLM_TOOL]);
+    await q(`delete from capabilities where id in ($1, $2)`, [SYNCS, LLM]);
+  });
+
+  it("is one connection row of its service when its capability syncs", async () => {
+    const res = await caller(MEMBER).sources({});
+    const row = res.sources.find((r) => r.id === MINE);
+    expect(row).toMatchObject({
+      store: "connection",
+      binding: null,
+      ownerUserId: MEMBER,
+      state: "live",
+      href: `/sources/${MINE}`,
+    });
+    expect(row!.intakes.length).toBeGreaterThan(0);
+    for (const intake of row!.intakes) {
+      expect(intake).toMatchObject({ mode: "pull", lastArrivalAt: null });
+    }
+  });
+
+  it("is not listed when its capability syncs nothing", async () => {
+    const res = await caller(MEMBER).sources({});
+    expect(res.sources.map((r) => r.id)).not.toContain(LLM_KEY);
+  });
+
+  it("leaves a hinted row as it was, and shows a member only their own", async () => {
+    const res = await caller(MEMBER).sources({});
+    const ids = res.sources
+      .filter((r) => r.store === "connection")
+      .map((r) => r.id);
+    expect(ids.sort()).toEqual([S1, MINE].sort());
   });
 });

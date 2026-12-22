@@ -2,7 +2,8 @@
  * `connectors.sources`: ONE list of the connections a caller may see, over the
  * four stores that each mean "an outside service sends data in":
  *
- *   connection            broker connections (`secrets` + the sync door)  pull
+ *   connection            broker connections and the keys of capabilities
+ *                         that sync (`secrets` + the sync door)          pull
  *   webhook_subscription  inbound sources (`webhook_subscriptions`)        push
  *   tool_webhook          token-URL tools (`tools.metadata.<p>.webhook`)   push
  *   source_config         feed pollers (`source_configs`)                  feed
@@ -37,12 +38,15 @@ import {
   isNull,
   isNotNull,
   not,
+  or,
   cpRelayCredentialRows,
   drizzleSql,
+  liveLinkWhere,
   userVisibleWhere,
 } from "@synap/database";
 import {
   capabilities,
+  links,
   secrets,
   sourceConfigs,
   sourceSubscriptions,
@@ -58,6 +62,7 @@ import {
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { getConnectionSyncStatus } from "../event-sync/connection-sync.js";
+import { getSyncKinds } from "../event-sync/sync-kind-registry.js";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
 
@@ -179,10 +184,47 @@ function runState(run: SyncRun): SourceState {
   return "live";
 }
 
+/**
+ * For each capability, its member tools that declare sync kinds (they bring
+ * data in). A capability with none is absent: its key is not a source.
+ */
+async function syncToolsByCapability(
+  capabilityIds: string[]
+): Promise<Map<string, Array<{ name: string; kinds: string[] }>>> {
+  const out = new Map<string, Array<{ name: string; kinds: string[] }>>();
+  if (capabilityIds.length === 0) return out;
+  const members = await db
+    .select({ capabilityId: links.toId, name: tools.name })
+    .from(links)
+    .innerJoin(tools, eq(drizzleSql`${tools.id}::text`, links.fromId))
+    .where(
+      and(
+        eq(links.fromType, "tool"),
+        eq(links.linkType, "member_of"),
+        eq(links.toType, "capability"),
+        inArray(links.toId, capabilityIds),
+        liveLinkWhere()
+      )
+    );
+  for (const m of members) {
+    const kinds = getSyncKinds(m.name).map((h) => h.kind);
+    if (kinds.length === 0) continue;
+    out.set(m.capabilityId, [
+      ...(out.get(m.capabilityId) ?? []),
+      { name: m.name, kinds },
+    ]);
+  }
+  return out;
+}
+
 export const readConnections: SourceReader = async (scope) => {
   const mine = scope.whose === "mine";
   const sdb = scopedDb(scope.access);
-  const registry = await db
+  // A broker connection carries an account hint. A key added by install or by
+  // hand carries none (a hint would make it read as a broker account, see
+  // `credentialKind`); it is listed only when its capability syncs.
+  // `connectors.allConnections` keeps the hint-only filter.
+  const rows = await db
     .select({
       id: secrets.id,
       userId: secrets.userId,
@@ -196,7 +238,10 @@ export const readConnections: SourceReader = async (scope) => {
     .where(
       and(
         isNotNull(secrets.capabilityId),
-        isNotNull(secrets.accountHint),
+        or(
+          isNotNull(secrets.accountHint),
+          isNull(secrets.providerIntegrationId)
+        ),
         isNull(secrets.deletedAt),
         mine ? sdb.predicate(secrets) : undefined,
         scope.workspaceId
@@ -204,6 +249,12 @@ export const readConnections: SourceReader = async (scope) => {
           : undefined
       )
     );
+  const syncTools = await syncToolsByCapability([
+    ...new Set(rows.flatMap((r) => (r.accountHint ? [] : [r.capabilityId!]))),
+  ]);
+  const registry = rows.filter(
+    (r) => r.accountHint !== null || syncTools.has(r.capabilityId!)
+  );
   if (registry.length === 0) return [];
 
   const capabilityIds = [
@@ -228,7 +279,9 @@ export const readConnections: SourceReader = async (scope) => {
     const cap = r.capabilityId ? capabilityName.get(r.capabilityId) : null;
     const service =
       resolveServiceIdFor({ provider: cap ?? null }) ?? r.capabilityId;
-    const key = `${r.userId}|${r.accountHint}|${service}`;
+    // A hint-less key names no account to group by: one row per secret.
+    const key =
+      r.accountHint === null ? r.id : `${r.userId}|${r.accountHint}|${service}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
 
@@ -253,11 +306,24 @@ export const readConnections: SourceReader = async (scope) => {
         byType.set(type, next);
       }
     }
+    // A key has no sync run: its intakes are what its capability syncs.
+    const keyTools =
+      head.accountHint === null ? syncTools.get(head.capabilityId!)! : [];
+    for (const kind of keyTools.flatMap((t) => t.kinds)) {
+      const type = resolveIntakeType(kind) ?? kind;
+      if (byType.has(type)) continue;
+      byType.set(type, {
+        type,
+        mode: "pull",
+        state: "live",
+        lastArrivalAt: null,
+      });
+    }
     const intakes = [...byType.values()];
     const capName = head.capabilityId
       ? (capabilityName.get(head.capabilityId) ?? null)
       : null;
-    const toolName = runs[0]?.provider ?? null;
+    const toolName = runs[0]?.provider ?? keyTools[0]?.name ?? null;
     const provider =
       resolveServiceIdFor({ provider: toolName ?? capName }) ??
       GENERIC_PROVIDER;
