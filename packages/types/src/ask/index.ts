@@ -1918,6 +1918,7 @@ export {
   AskOnLapseSchema,
   AskResolvedBySchema,
   AskMergedIntoSchema,
+  askCauseKeyOf,
   isAskSubjectKey,
   normalizeAskSubjectKey,
   type AskResolvesWhen,
