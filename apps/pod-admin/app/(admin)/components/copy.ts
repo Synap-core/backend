@@ -120,8 +120,10 @@ export const en = {
   // due (`continue-setup-line.tsx`). Each step's name is its own message.
   "setup.line": "Setup isn’t finished. Step {n} of {of}: {step}",
   "setup.step.intent": "Choose what Synap runs first",
-  "setup.step.access": "Keep two ways to confirm it’s you",
-  "setup.step.defaults": "Check your pod’s defaults",
+  "setup.step.tools": "Add your tools",
+  "setup.step.projects": "Start your first projects",
+  "setup.step.apps": "See the apps you can use",
+  "setup.step.access": "Keep your access",
   "setup.continue": "Continue setup",
 } as const;
 
@@ -229,8 +231,10 @@ export const fr: Catalog<typeof en> = {
   "setup.line":
     "La configuration n’est pas terminée. Étape {n} sur {of}\u00a0: {step}",
   "setup.step.intent": "Choisir ce que Synap lance en premier",
-  "setup.step.access": "Garder deux moyens de confirmer que c’est vous",
-  "setup.step.defaults": "Vérifier les réglages par défaut de votre pod",
+  "setup.step.tools": "Ajouter vos outils",
+  "setup.step.projects": "Lancer vos premiers projets",
+  "setup.step.apps": "Voir les applications disponibles",
+  "setup.step.access": "Garder votre accès",
   "setup.continue": "Reprendre la configuration",
 };
 

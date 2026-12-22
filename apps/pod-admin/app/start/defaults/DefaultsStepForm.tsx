@@ -74,21 +74,10 @@ const CATALOGS = { en, fr };
  */
 const ACCESS_STEP_HREF = "/start/access";
 
-/** Record going past the step. Throws when the pod did not record it. */
-async function recordDefaultsStep(): Promise<void> {
-  const res = await fetch("/api/start", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "defaults" }),
-  });
-  if (!res.ok) throw new Error(`The pod answered ${res.status}.`);
-}
-
 export function DefaultsStepForm() {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
   const [pending, setPending] = useState(false);
-  const [recordFailed, setRecordFailed] = useState(false);
   const [refused, setRefused] = useState<Partial<Record<DefaultRow, Refused>>>(
     {}
   );
@@ -196,19 +185,11 @@ export function DefaultsStepForm() {
     library: () => void library.refetch(),
   };
 
-  const onContinue = async () => {
+  const onContinue = () => {
+    // Defaults is no longer a step the pod records: each switch already wrote
+    // through its own setting's door. The SERVER sends the person to the step
+    // the pod says is next.
     setPending(true);
-    setRecordFailed(false);
-    try {
-      await recordDefaultsStep();
-    } catch {
-      // A failed record is shown (the alert under the switches), never
-      // passed over: the step stays, with Continue to try again.
-      setRecordFailed(true);
-      setPending(false);
-      return;
-    }
-    // The SERVER sends the person to the step the pod now says is next.
     window.location.assign("/start");
   };
 
@@ -252,19 +233,13 @@ export function DefaultsStepForm() {
         })}
       </ul>
 
-      {recordFailed && (
-        <p role="alert" className="text-[12.5px] text-status-down">
-          {t("recordFailed")}
-        </p>
-      )}
-
       <div className="flex flex-wrap items-center gap-2">
         <Button
           color="primary"
           radius="md"
           isDisabled={pending}
           isLoading={pending}
-          onPress={() => void onContinue()}
+          onPress={onContinue}
         >
           {t("continue")}
         </Button>

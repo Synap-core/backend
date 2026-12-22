@@ -12,6 +12,7 @@
  */
 
 import {
+  START_STEP_IDS,
   type StartStepId,
   type StartValues,
 } from "@synap-core/types/onboarding/start";
@@ -42,29 +43,17 @@ export type CloudState =
 
 /**
  * The one-flow order (plan 07f25702): the work question, the tools, the first
- * projects, the apps now approved, secure access, done. The pod's start model
- * (`START_STEP_IDS`, lane MODEL) carries the same ids; until it is in this
- * tree they are named here by their literal strings. SWAP POINT: when
- * `@synap-core/types/onboarding/start` exports them, `OneFlowStepId` becomes
- * `StartStepId`, and `ONE_FLOW_STEP_IDS` is `START_STEP_IDS`; nothing else in
- * pod admin changes.
+ * projects, the apps now approved, secure access, done. The ids are the pod's
+ * start model's (`START_STEP_IDS`).
  */
-export const ONE_FLOW_STEP_IDS = [
-  "start:intent",
-  "start:tools",
-  "start:projects",
-  "start:apps",
-  "start:access",
-  "start:done",
-] as const;
-export type OneFlowStepId = (typeof ONE_FLOW_STEP_IDS)[number];
+export const ONE_FLOW_STEP_IDS = START_STEP_IDS;
+export type OneFlowStepId = StartStepId;
 
 /**
- * Every step id this pod admin can be told about: the one-flow ids, plus the
- * ids a pod older than the one-flow still answers (`defaults`, whose page
- * stays reachable but which is no longer on the trail).
+ * Every step id a page here is drawn for: the pod's ids, plus `defaults`,
+ * whose page stays reachable but is no longer a step of the journey.
  */
-export type StepId = StartStepId | OneFlowStepId;
+export type StepId = StartStepId | "start:defaults";
 
 /** `onboarding.startState`, the fields pod-admin reads. */
 export interface StartState {
@@ -73,7 +62,7 @@ export interface StartState {
     status: string;
     progress?: { values?: { start?: StartValues } };
   } | null;
-  next: StepId | null;
+  next: StartStepId | null;
   /** Tools on the pod (a fact the pod derives); null = it could not count. */
   toolsInstalled?: number | null;
   /** Projects on the pod (a fact the pod derives); null = it could not count. */

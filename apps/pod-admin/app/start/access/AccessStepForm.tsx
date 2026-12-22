@@ -100,7 +100,7 @@ export function AccessStepForm({ revisit }: { revisit: boolean }) {
             </Button>
             <Button
               as={Link}
-              href="/start?step=intent"
+              href="/start/apps"
               variant="light"
               radius="md"
               isDisabled={pending}

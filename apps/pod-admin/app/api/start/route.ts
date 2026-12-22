@@ -13,9 +13,6 @@
  *   - `{ action: "access" }` → `onboarding.recordStartStep`
  *     `{ step: "access", patch: {} }` (the secure-access step's Continue or
  *     Skip for now: each way in was added through its own door);
- *   - `{ action: "defaults" }` → `onboarding.recordStartStep`
- *     `{ step: "defaults", patch: {} }` (the defaults step's Continue: each
- *     switch already wrote through its own setting's door);
  *   - `{ action: "tools" | "projects" | "apps" }` → `onboarding.recordStartStep`
  *     `{ step, patch: {} }` (the one-flow steps' Continue or Skip for now: a
  *     tool or a template was added through the Marketplace's own install, an
@@ -59,9 +56,6 @@ export async function POST(req: Request) {
   } else if (body?.action === "access") {
     procedure = "onboarding.recordStartStep";
     input = { step: "access", patch: {} };
-  } else if (body?.action === "defaults") {
-    procedure = "onboarding.recordStartStep";
-    input = { step: "defaults", patch: {} };
   } else if (
     body?.action === "tools" ||
     body?.action === "projects" ||
@@ -75,8 +69,7 @@ export async function POST(req: Request) {
   } else {
     return Response.json(
       {
-        error:
-          "action must be intent, tools, projects, apps, access, defaults or skip",
+        error: "action must be intent, tools, projects, apps, access or skip",
       },
       { status: 400 }
     );

@@ -20,7 +20,7 @@ import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { accountsConnectPath } from "../../accounts/connect/_lib/landing-model";
 import { WELCOME_CATALOGS } from "./copy";
 // TODO(merge): swap for `../../_lib/keep-access` once lane ACCESS lands it.
-import { KeepYourAccess } from "./keep-your-access-stub";
+import { KeepYourAccess } from "../../_lib/keep-access";
 import type {
   AccountsFact,
   ApprovedAppLike,
