@@ -127,7 +127,7 @@ describe("webhook and tool webhook rows are cards like the others", () => {
 });
 
 describe("a GitHub account", () => {
-  it("is a card that opens the code-host card, not a /sources page", () => {
+  it("is a card that opens its own /sources page (the GitHub account page)", () => {
     const [card] = cardsOf([
       row({
         id: "code_host:4242",
@@ -135,7 +135,7 @@ describe("a GitHub account", () => {
         provider: "github",
         name: "GitHub · acme",
         intakes: [{ type: "code-activity", lastArrivalAt: null }],
-        href: null,
+        href: "/sources/code_host%3A4242",
       }),
     ]);
     expect(card).toMatchObject({
@@ -143,7 +143,7 @@ describe("a GitHub account", () => {
       service: "github",
       name: "GitHub · acme",
       kinds: ["code-activity"],
-      href: "/settings/review#code-host",
+      href: "/sources/code_host%3A4242",
     });
   });
 });
