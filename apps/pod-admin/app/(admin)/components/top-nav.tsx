@@ -6,7 +6,9 @@
  *   • Left   — (phone: nav menu button) · the lens (`LensHeader`: the Synap
  *              mark, the door to Home, then the project and space you are
  *              in, in their colours; the pod address is in the avatar menu)
- *   • Center — ⌘K Search trigger — opens the global SearchModal palette
+ *   • Center — ⌘K Search trigger — opens the global SearchModal palette,
+ *              centred on the FULL bar width at md+ (a 1fr/28rem/1fr grid; the
+ *              left lens truncates first)
  *   • Right  — user avatar menu (personal pages — Security, My connections,
  *              My devices, My vault — the pod owner's "Show pod operations"
  *              switch, account links, sign out)
@@ -123,6 +125,7 @@ export function TopNav({
     <header
       className="
         pa-chrome flex h-11 shrink-0 items-center gap-3 px-4
+        md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,28rem)_minmax(0,1fr)]
         border-b border-foreground/[0.05]
       "
     >
@@ -152,7 +155,7 @@ export function TopNav({
       {/* Center — search trigger.  Reads as a disabled-looking input but
           is actually a button: clicking opens the ⌘K palette mounted by
           AdminShell, which is also bound to the meta-K shortcut. */}
-      <div className="mx-auto hidden w-full max-w-md items-center md:flex">
+      <div className="hidden w-full items-center md:flex">
         <button
           type="button"
           onClick={onOpenSearch}
@@ -175,7 +178,7 @@ export function TopNav({
       </div>
 
       {/* Right — user avatar */}
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex items-center gap-1.5 md:justify-self-end">
         <Popover placement="bottom-end">
           <PopoverTrigger>
             <Button
