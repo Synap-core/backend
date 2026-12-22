@@ -691,7 +691,7 @@ export async function paletteSearch(
     state: "failed",
     error: errorText(r.reason),
   });
-  const indexSide =
+  const indexSide: Awaited<ReturnType<typeof runIndex>> =
     indexed.status === "fulfilled"
       ? indexed.value
       : { rows: [] as PaletteRow[], status: fail("index", indexed) };
@@ -703,7 +703,7 @@ export async function paletteSearch(
   if (counted.length > 0) {
     // An index side with no `counts` threw before it could count.
     const counts: { status: PaletteSourceStatus; matches?: PaletteRow[] } =
-      ("counts" in indexSide ? indexSide.counts : undefined) ?? {
+      indexSide.counts ?? {
         status: {
           source: "counts",
           state: "failed",
