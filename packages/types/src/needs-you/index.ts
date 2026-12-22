@@ -784,3 +784,4 @@ export {
   type RequestRowView,
 } from "./request-row.js";
 export { needsYouCopy, needsYouT } from "./copy.js";
+export { distinctKeyOf } from "./attention-key.js";
