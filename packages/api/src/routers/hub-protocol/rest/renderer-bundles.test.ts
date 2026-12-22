@@ -2,7 +2,8 @@
  * POST /renderer-bundles/lab-preview: the door refuses unless the pod is a lab
  * (403, nothing installed), needs hub-protocol.write and a pod admin, and on a
  * lab hands the body to the one install with `labPreview` and a version that
- * is never an official one.
+ * is never an official one. The caller is judged before the body is read: a
+ * refused call pulls nothing from a body of undeclared length.
  */
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,6 +46,32 @@ const post = (app: HubHono, body: unknown = { _meta: { slug: "x" } }) =>
     headers: { "content-type": "application/json" },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
+
+const BLOCK = 1024 * 1024;
+
+/** An 8 MB body with no declared length that counts what the door reads. */
+function postStreamed(app: HubHono) {
+  let read = 0;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (read >= 8 * BLOCK) return controller.close();
+        read += BLOCK;
+        controller.enqueue(new Uint8Array(BLOCK).fill(0x20));
+      },
+    },
+    // Nothing is buffered ahead: `read` moves only when the door reads.
+    { highWaterMark: 0 }
+  );
+  const init: RequestInit & { duplex: "half" } = {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    duplex: "half",
+  };
+  const res = app.request("/renderer-bundles/lab-preview", init);
+  return { res, read: () => read };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -113,5 +140,31 @@ describe("POST /renderer-bundles/lab-preview", () => {
     expect((await post(buildApp(), "not json")).status).toBe(400);
     expect((await post(buildApp(), [1])).status).toBe(400);
     expect(installMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { who: "a pod that is not a lab", lab: "", scope: "write", admin: true },
+    { who: "a read-only key", lab: "1", scope: "read", admin: true },
+    { who: "a caller who is no admin", lab: "1", scope: "write", admin: false },
+  ])("refuses $who before it reads the body", async ({ lab, scope, admin }) => {
+    vi.stubEnv("SYNAP_LAB_POD", lab);
+    if (!admin) {
+      assertPodAdminMock.mockRejectedValue(
+        Object.assign(new Error("Pod admin access required"), {
+          code: "FORBIDDEN",
+        })
+      );
+    }
+    const call = postStreamed(buildApp([`hub-protocol.${scope}`]));
+    expect((await call.res).status).toBe(403);
+    expect(call.read()).toBe(0);
+  });
+
+  it("reads the whole body of a caller it accepts", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const call = postStreamed(buildApp());
+    // Blank bytes are not JSON: the door read them all, then said so.
+    expect((await call.res).status).toBe(400);
+    expect(call.read()).toBe(8 * BLOCK);
   });
 });
