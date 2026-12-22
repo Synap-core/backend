@@ -1097,6 +1097,27 @@ export function refuseAgentProposalApprover(ctx: {
 }
 
 /**
+ * Undoing a reconciler's close is a person's act: it marks the request
+ * `keptByPerson`, which keeps every sweep off it. An agent that could do it
+ * would exempt its own requests; it files again instead.
+ */
+export function refuseAgentKeepingProposal(ctx: {
+  agentUserId?: string | null;
+  keyType?: string | null;
+}): void {
+  const caller = {
+    agentUserId: ctx.agentUserId ?? getActingAgentUserId(),
+    keyType: ctx.keyType,
+  };
+  if (!isAgentCaller(caller)) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      "Only a person can reopen a request Synap closed. File it again if it is still needed.",
+  });
+}
+
+/**
  * How long another agent's filer must have been silent (no call on any of its
  * keys, `loadAgentPresence`) before an agent may reject its pending request
  * (report e09a9c, plan W5 default, 7 Dec 2026).

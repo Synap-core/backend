@@ -100,6 +100,7 @@ import { proposals, ProposalStatus } from "../schema/proposals.js";
 import { createdRecordIdentity } from "./insert-pending-proposal.js";
 import {
   endedByNoPersonSet,
+  NOT_KEPT_BY_A_PERSON,
   NOT_PARTLY_APPLIED,
   transitionProposal,
   UNDECIDED_PROPOSAL_STATUSES,
@@ -197,7 +198,8 @@ export type SatisfyingFact =
     };
 
 /**
- * Not touched by a person: no reviewer comment, and no revision but the
+ * Not touched by a person: not reopened by one after the reconciler closed it
+ * (`data.keptByPerson`), no reviewer comment, and no revision but the
  * proposal's own agent's. Every revise door records `by` = the HUMAN the call
  * acts for (the key owner) and, for an agent's revision, the agent beside it
  * as `actingAgentUserId` (`mergeProposalRevision`, proposals-service.ts): so a
@@ -206,6 +208,7 @@ export type SatisfyingFact =
  * of the row (bounded by the rows the fact's WHERE already matched).
  */
 export const NOT_TOUCHED_BY_A_PERSON: SQL = sql`(CASE WHEN jsonb_typeof(${proposals.comments}) = 'array' THEN jsonb_array_length(${proposals.comments}) = 0 ELSE true END)
+  AND ${NOT_KEPT_BY_A_PERSON}
   AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${proposals.revisionHistory}) = 'array' THEN ${proposals.revisionHistory} ELSE '[]'::jsonb END) AS rev(entry)
      WHERE rev.entry ->> 'actingAgentUserId' IS DISTINCT FROM ${proposals.agentUserId})`;

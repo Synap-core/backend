@@ -41,6 +41,7 @@ export const en = {
   "proposals.ended.sent_outside": "The message was sent directly",
   "proposals.ended.request_changed": "No longer asked for",
   "proposals.ended.app_revoked": "The app that asked was revoked",
+  "proposals.ended.reconciled": "There was nothing left to decide",
   // The one door beside the end line (`ProposalEndLine.door`).
   "proposals.ended.door.proposal": "Open the newer version",
   "proposals.ended.door.entity": "Open the record",
@@ -216,6 +217,7 @@ export const fr: Catalog<typeof en> = {
   "proposals.ended.request_changed": "N’est plus demandé",
   "proposals.ended.app_revoked":
     "L’application qui le demandait a été révoquée",
+  "proposals.ended.reconciled": "Il n’y avait plus rien à décider",
   "proposals.ended.door.proposal": "Ouvrir la version plus récente",
   "proposals.ended.door.entity": "Ouvrir l’élément",
   "proposals.ended.door.session": "Ouvrir la session",

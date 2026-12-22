@@ -85,7 +85,10 @@ import {
   isProposalUndecided,
   resolveProposalAttention,
 } from "@synap-core/types/proposals/attention";
-import { mergeProposalRevision } from "../services/proposals/proposals-service.js";
+import {
+  assertReopenable,
+  mergeProposalRevision,
+} from "../services/proposals/proposals-service.js";
 import { withProposalApplyLock } from "../services/proposals/item-pack.js";
 import {
   describeProposalRepair,
@@ -105,6 +108,7 @@ import {
   addEnumOptionRefusal,
   withAddedEnumOption,
   getActingAgentUserId,
+  isUniqueViolation,
   getRequestGrant,
   workUnitActorOf,
 } from "@synap/database";
@@ -128,6 +132,11 @@ import {
   assertRevisedProposalBound,
 } from "../utils/reviewed-revision.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import {
+  PROPOSAL_KEPT_KEY,
+  reconciledWaitId,
+  type ProposalKeptStamp,
+} from "@synap-core/types/proposals/ended";
 import { auditLog } from "../utils/audit-log.js";
 import { discardProposalSourceBlob } from "../utils/store-entity-source-blob.js";
 import { emitAiCorrection } from "../utils/ai-feedback-events.js";
@@ -178,6 +187,7 @@ import {
   assertCanReviewProposal,
   assertMayDecideProposal,
   assertMayDecideProposalAt,
+  refuseAgentKeepingProposal,
   refuseAgentProposalApprover,
   reviewRefusalMessage,
 } from "./proposals/review-authority.js";
@@ -3478,12 +3488,15 @@ export const proposalsRouter = router({
     }),
 
   /**
-   * Reopen a REJECTED proposal — the inverse of `reject`. Rejecting is
+   * Reopen a REJECTED proposal, or one the Waits reconciler closed on its own
+   * (`data.ended.waitId`; no other expiry) — the inverse of `reject`. Rejecting is
    * non-destructive (it only flips status + records the reason; the full change
    * payload is kept), so a denied proposal can be put back into the pending
    * queue and approved normally. Symmetric with `revert` (which undoes an
    * APPROVED one). The one-click "Accept instead" in the UI is `reopen` then
    * `approve`, so approve's full governance still runs on the re-apply.
+   * A reconciler's close is undone by a PERSON only: the row is stamped
+   * `keptByPerson`, which keeps the sweeps off it from then on.
    */
   reopen: protectedProcedure
     .input(z.object({ proposalId: z.string() }))
@@ -3514,12 +3527,15 @@ export const proposalsRouter = router({
           message: "Proposal not found",
         });
       }
-      if (proposal.status !== ProposalStatus.REJECTED) {
+      const undoneWaitId = reconciledWaitId(proposal);
+      if (proposal.status !== ProposalStatus.REJECTED && !undoneWaitId) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "Only a rejected proposal can be reopened.",
+          message:
+            "Only a rejected proposal, or one Synap closed because nothing was left to decide, can be reopened.",
         });
       }
+      if (undoneWaitId) refuseAgentKeepingProposal(ctx);
       // A rejected public-form submission had its answers deleted on
       // rejection; reopening would put an empty shell back in the queue, and
       // approving that would write nothing the visitor sent.
@@ -3553,16 +3569,53 @@ export const proposalsRouter = router({
         roster: rosterReadFor(ctx),
       });
 
-      await transitionProposal(db, {
+      // Reopened, then approved, a half-applied plan would apply twice (the
+      // same rule revise holds).
+      assertReopenable(proposal.data);
+
+      const reopenedAt = new Date();
+      const kept: ProposalKeptStamp | null = undoneWaitId
+        ? { by: userId, at: reopenedAt.toISOString(), waitId: undoneWaitId }
+        : null;
+      const moved = await transitionProposal(db, {
         to: ProposalStatus.PENDING,
+        // The status the checks above were made on, never another one.
+        from: [proposal.status],
         set: {
           rejectionReason: null,
           reviewedBy: null,
           reviewedAt: null,
-          updatedAt: new Date(),
+          updatedAt: reopenedAt,
+          ...(kept
+            ? {
+                data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ [PROPOSAL_KEPT_KEY]: kept })}::jsonb`,
+              }
+            : // A keep belongs to the undo that stamped it: a row rejected
+              // since, and requeued here (an agent may), is not exempt.
+              {
+                data: drizzleSql`${proposals.data} - ${PROPOSAL_KEPT_KEY}::text`,
+              }),
         },
         where: eq(proposals.id, input.proposalId),
-      });
+      })
+        .returning({ id: proposals.id })
+        .catch((err: unknown) => {
+          // `proposals_agent_dedup_uq`: one pending row per agent request.
+          throw isUniqueViolation(err)
+            ? new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "The same request is already waiting for review, so this one stays closed. Decide that one instead.",
+              })
+            : err;
+        });
+      if (moved.length === 0) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This proposal changed since it was read, so it was not reopened. Reload to see its current state.",
+        });
+      }
 
       // Realtime-only refresh (no approve/reject side effects — see helper): moves
       // the proposal from the rejected list back into the pending queue everywhere.
@@ -3752,6 +3805,7 @@ export const proposalsRouter = router({
         const reopenedAt = new Date();
         const flipped = await transitionProposal(db, {
           to: ProposalStatus.PENDING,
+          from: [ProposalStatus.REVERTED],
           set: {
             reviewedBy: null,
             reviewedAt: null,
@@ -4433,6 +4487,7 @@ export const proposalsRouter = router({
       // in `data` for audit (which does NOT block re-acceptance).
       const flipped = await transitionProposal(db, {
         to: input.reopen ? ProposalStatus.PENDING : ProposalStatus.REVERTED,
+        from: [ProposalStatus.APPROVED, ProposalStatus.AUTO_APPROVED],
         set: {
           data: revertedPayload,
           ...(input.reopen
