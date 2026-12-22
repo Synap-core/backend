@@ -125,6 +125,21 @@ function ddlFor(table: PgTable): string {
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
+/**
+ * The answer with every untrusted-content fence's nonce made one value: `fenceUntrustedData`
+ * draws a fresh random nonce on each build (so a fenced text cannot close its own fence), and
+ * two builds of the same rows are equal everywhere else. Without it the lean row compared two
+ * random nonces and failed on the unchanged code (draft tests, 22 Dec 2026).
+ */
+function sameFences<T>(answer: T): T {
+  return JSON.parse(
+    JSON.stringify(answer).replace(
+      /(UNTRUSTED CONTENT|between the) [0-9a-f]{12}/g,
+      "$1 <nonce>"
+    )
+  ) as T;
+}
+
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
 
 async function rowOf(id: string) {
@@ -262,7 +277,7 @@ describe("lean reads only what it answers", () => {
       })
     );
     const lean = await readLeanSession(row, { userId: OWNER, database: db });
-    expect(lean.continuation).toEqual(before);
+    expect(sameFences(lean.continuation)).toEqual(sameFences(before));
     expect(JSON.stringify(lean)).not.toContain(PACKET_SECTION_NOT_READ);
     // Not vacuous: the fixture fills what lean keeps.
     expect(lean.continuation.room.status).toBe("ok");
@@ -309,7 +324,7 @@ describe("brief reads only what it answers", () => {
       })
     );
     const brief = await readSessionBrief(row, { userId: OWNER, database: db });
-    expect(brief).toEqual(before);
+    expect(sameFences(brief)).toEqual(sameFences(before));
     expect(JSON.stringify(brief)).not.toContain(PACKET_SECTION_NOT_READ);
     expect(brief.handoff.status).toBe("ok");
   });
