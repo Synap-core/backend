@@ -1650,9 +1650,10 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
     const home = randomUUID();
     const pinned = randomUUID();
     await q(
-      `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_at) values
-         (gen_random_uuid(), 'track', $1, 'view', $2, 'attaches', '{"slot":"detail","label":"The page"}'::jsonb, now()),
-         (gen_random_uuid(), 'track', $1, 'view', $3, 'attaches', '{"position":1}'::jsonb, now())`,
+      // `state`: the column's production default, which this DDL leaves out.
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type, state, metadata, created_at) values
+         (gen_random_uuid(), 'track', $1, 'view', $2, 'attaches', 'active', '{"slot":"detail","label":"The page"}'::jsonb, now()),
+         (gen_random_uuid(), 'track', $1, 'view', $3, 'attaches', 'active', '{"position":1}'::jsonb, now())`,
       [oldId, home, pinned]
     );
     await setTrackStatus({
