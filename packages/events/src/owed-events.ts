@@ -101,6 +101,7 @@ import {
   isUniqueViolation,
   listDueOwedEvents,
   listFreshOwedEvents,
+  freshOwedRipensInMs,
   orderOwedEvents,
   owedEventLogged,
   pruneOwedEvents,
@@ -269,12 +270,13 @@ const CATALOG_DELIVERY: ReadonlyMap<string, "log" | "signal"> = new Map(
       string,
       { type: string; reach?: string; class?: string }
     >
-  ).flatMap((e): Array<[string, "log" | "signal"]> =>
-    e.class === "projection-signal"
-      ? [[e.type, "signal" as const]]
-      : e.reach === "log"
-        ? [[e.type, "log" as const]]
-        : []
+  ).flatMap(
+    (e): Array<[string, "log" | "signal"]> =>
+      e.class === "projection-signal"
+        ? [[e.type, "signal" as const]]
+        : e.reach === "log"
+          ? [[e.type, "log" as const]]
+          : []
   )
 );
 
@@ -788,13 +790,21 @@ export async function dispatchOwed(
  * Returns how many it listed and how many it delivered; a full batch means
  * more may wait (the caller drains again).
  */
-export async function dispatchFreshOwedEvents(limit = 50): Promise<{
+export async function dispatchFreshOwedEvents(
+  limit = 50,
+  /** Test seam: the age a row must reach (default: the named window). */
+  minAgeMs?: number
+): Promise<{
   listed: number;
   delivered: number;
+  /** When nothing was delivered: ms until a too-young row comes of age. */
+  ripensInMs: number | null;
 }> {
-  const ids = await listFreshOwedEvents(db, limit);
-  if (ids.length === 0) return { listed: 0, delivered: 0 };
-  return { listed: ids.length, delivered: await dispatchOwed(ids) };
+  const ids = await listFreshOwedEvents(db, limit, minAgeMs);
+  const delivered = ids.length > 0 ? await dispatchOwed(ids) : 0;
+  const ripensInMs =
+    delivered === 0 ? await freshOwedRipensInMs(db, minAgeMs) : null;
+  return { listed: ids.length, delivered, ripensInMs };
 }
 
 /**
