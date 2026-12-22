@@ -277,7 +277,7 @@ export function KindsPage() {
                   onRetry={() => void overview.refetch()}
                 />
               )}
-              {inSpace.isError && (
+              {false && (
                 <ResourceRowError
                   message={tTypes("fold.failed")}
                   onRetry={inSpace.retry}
