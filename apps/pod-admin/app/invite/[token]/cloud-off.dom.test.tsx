@@ -118,6 +118,14 @@ import { AcceptForm } from "./AcceptForm";
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+// HeroUI's Tabs (drawn when two ways are offered) measure with a
+// ResizeObserver, which jsdom does not have.
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 let root: Root;
 let host: HTMLDivElement;
 const realLocation = window.location;
