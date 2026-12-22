@@ -43,7 +43,13 @@
  */
 
 import Link from "next/link";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Check, Clock, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import {
   deriveDuplicateReview,
@@ -702,6 +708,31 @@ function graphKindsOf(payload: unknown): string[] {
   return [...kinds];
 }
 
+type BarProps = ComponentProps<typeof DecisionBar>;
+
+/**
+ * The decision bar, and for a release ask the pod's word on whether this
+ * reader may release (the read runs only here, never on other requests).
+ */
+function ReleaseAwareBar({
+  documentId,
+  ...bar
+}: BarProps & { documentId: string }) {
+  const verbs = useReleaseAskVerbs(documentId || null);
+  return <DecisionBar {...bar} verbs={verbs} />;
+}
+
+function BarOf({
+  releaseDocumentId,
+  ...bar
+}: BarProps & { releaseDocumentId: string | null }) {
+  return releaseDocumentId === null ? (
+    <DecisionBar {...bar} verbs={null} />
+  ) : (
+    <ReleaseAwareBar {...bar} documentId={releaseDocumentId} />
+  );
+}
+
 /**
  * The whole review of one proposal. `onDecided` fires after an approve or
  * reject lands (the page refetches; the drawer refreshes Review).
@@ -788,9 +819,6 @@ export function ProposalReviewBody({
      version?", and the bar's verbs named for it ("Release" / "Not now"). */
   const releaseAsk =
     reading.body.kind === "release" ? reading.body.release : null;
-  const releaseVerbs = useReleaseAskVerbs(
-    releaseAsk ? (p.targetId ?? null) : null
-  );
   /* Writes kept for later (a held-writes pack, a join's deferred writes): one
      row per write, never the payload drawn as a record ("Untitled", its day,
      its outcome ids). They sit at the top of the row's own `data`. */
@@ -1798,7 +1826,8 @@ export function ProposalReviewBody({
             {stopped && run && <ApplyingNow run={run} />}
             {decidesHere ? (
               withHunks((hunks) => (
-                <DecisionBar
+                <BarOf
+                  releaseDocumentId={releaseAsk ? (p.targetId ?? "") : null}
                   proposal={p}
                   mode={mode}
                   undo={undo}
@@ -1808,7 +1837,6 @@ export function ProposalReviewBody({
                   setupBlock={status === "pending" ? setupBlock : null}
                   toolEdits={status === "pending" ? toolEdits : null}
                   hunks={status === "pending" ? hunks : null}
-                  verbs={releaseAsk ? releaseVerbs : null}
                   // On the object the page draws its own line ("Approved by
                   // you · Undo") where the bar was: no toast saying it twice.
                   quietReceipt={place === "object"}
