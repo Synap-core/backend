@@ -20,8 +20,7 @@
  * arrives first (the Action, the gap filler) withdraws the proposal.
  */
 
-import { holdDevFactOf } from "@synap-core/types";
-import { unverifiedFactSettlesHold } from "@synap/jobs/workers/hold-resume.js";
+import { unverifiedFactHold } from "@synap/jobs/workers/hold-resume.js";
 import {
   producerDataOf,
   proposeAcceptFact,
@@ -135,13 +134,12 @@ export async function proposeAssertedFact(
   }
   // Would anything have acted? An open slot the sweep would move, or a hold,
   // a Wait or a blocker the fact would settle.
-  const wouldAct =
-    slots.length > 0 ||
-    (await unverifiedFactSettlesHold({
-      userId,
-      type: fact.type,
-      data: fact.data,
-    }));
+  const holdTarget = await unverifiedFactHold({
+    userId,
+    type: fact.type,
+    data: fact.data,
+  });
+  const wouldAct = slots.length > 0 || holdTarget !== null;
   if (!wouldAct) return outcomes;
 
   const { says, settles } = sayings(kind, event, fact.data);
@@ -150,7 +148,7 @@ export async function proposeAssertedFact(
     userId,
     eventId: fact.eventId,
     factKey: fact.factKey,
-    holdTarget: holdDevFactOf(fact.type, fact.data),
+    holdTarget,
     fact: {
       type: fact.type,
       subjectRef,

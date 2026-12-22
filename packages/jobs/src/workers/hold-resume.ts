@@ -626,13 +626,13 @@ async function devHoldsMet(
  * Wait's `readWaitFacts`, `holdSettled`), at the other trust. It resumes and
  * fires nothing. A fact no hold can wait on (`holdDevFactOf` null) is `false`.
  */
-export async function unverifiedFactSettlesHold(
+export async function unverifiedFactHold(
   fact: { userId: string; type: string; data: unknown },
   now: Date = new Date()
-): Promise<boolean> {
+): Promise<string | null> {
   const moves = holdDevFactOf(fact.type, fact.data);
   const ref = moves ? parseHoldDevRef(moves) : null;
-  if (!moves || !ref || ref.kind === "ai") return false;
+  if (!moves || !ref || ref.kind === "ai") return null;
   // The subject a hold awaits is the ref's kind and the rest of its one
   // spelling: no second reading of the ref by hand.
   const held = (
@@ -648,7 +648,7 @@ export async function unverifiedFactSettlesHold(
     )
   ).filter((h) => h.userId === fact.userId);
   if (held.length > 0 && (await devHoldsMet(held, "unverified")).length > 0) {
-    return true;
+    return moves;
   }
   const waiting = await db
     .select({
@@ -664,7 +664,7 @@ export async function unverifiedFactSettlesHold(
         eq(waitsTable.userId, fact.userId)
       )
     );
-  if (waiting.length === 0) return false;
+  if (waiting.length === 0) return null;
   const rows = await readFactRows(
     waiting.map((w) => ({
       ref,
@@ -676,7 +676,17 @@ export async function unverifiedFactSettlesHold(
   );
   return waiting.some((w, k) =>
     holdSettled(ref, { to: w.untilTo }, w.since.toISOString(), rows[k] ?? [])
-  );
+  )
+    ? moves
+    : null;
+}
+
+/** Would an unverified fact have settled a hold or a Wait? (`unverifiedFactHold`.) */
+export async function unverifiedFactSettlesHold(
+  fact: { userId: string; type: string; data: unknown },
+  now: Date = new Date()
+): Promise<boolean> {
+  return (await unverifiedFactHold(fact, now)) !== null;
 }
 
 /** Does a wait hold name this trigger's session or proposal (none named: every one)? */
