@@ -313,7 +313,10 @@ function sourcesFor(
 ): Source[] {
   const { anchor } = loaded;
   // Read FIRST: `dedupe` keeps the first row naming a surface.
-  const isScope = anchor.kind === "workspace" || anchor.kind === "project";
+  const isScope =
+    anchor.kind === "workspace" ||
+    anchor.kind === "project" ||
+    anchor.kind === "track";
   const out: Source[] = [
     {
       source: "attaches",
@@ -324,7 +327,7 @@ function sourcesFor(
           SURFACE_SOURCE_LIMIT,
           truncated
         );
-        // A space's or a project's Home is the surface attached in its
+        // A space's, a project's or a goal's Home is the surface attached in its
         // `detail` slot: the ONE Home store (lane H3, design "Home: one
         // door"). It is listed as the `home` row; nothing else is.
         return isScope

@@ -91,22 +91,23 @@ import {
 } from "./model";
 
 /**
- * Where a Home is: the space, the project or the KIND (`of: "profile"`,
- * `id` = the kind's slug), and the lens it reads in.
+ * Where a Home is: the space, the project, the GOAL (`of: "track"`) or the
+ * KIND (`of: "profile"`, `id` = the kind's slug), and the lens it reads in.
  */
 export interface HomeScope {
   of: HomeOwnerKind;
-  /** A space's or a project's id; a kind's slug. */
+  /** A space's, a project's or a goal's id; a kind's slug. */
   id: string;
   /** Its name (the frame's title, the picker's heading). */
   name: string;
-  /** The space it reads in: the space itself, the project's own space, or a kind's home space (the one its views are listed in). */
+  /** The space it reads in: the space itself, the project's own space (a goal's project's), or a kind's home space (the one its views are listed in). */
   workspaceId: string | null;
 }
 
-/** The word the Home's copy uses for what owns it (`profile` reads as "kind"). */
+/** The word the Home's copy uses for what owns it (`track` reads as "goal"). */
 export function homeNoun(scope: Pick<HomeScope, "of">): string {
-  return scope.of === "profile" ? "kind" : scope.of;
+  if (scope.of === "profile") return "kind";
+  return scope.of === "track" ? "goal" : scope.of;
 }
 
 /** The frame anchor of a space's or a project's Home; a kind's has none. */
@@ -189,8 +190,14 @@ export function ScopeHome({
   onShowAll,
   unbound,
   mapHref = null,
+  quiet = false,
 }: {
   scope: HomeScope;
+  /**
+   * The page already draws its one filled button (a goal's header): the act
+   * of an undrawable Home is then a quiet one.
+   */
+  quiet?: boolean;
   /** Where "Or open the map" leads, offered by the invitation only (a project's). */
   mapHref?: string | null;
   /** Opens the picker: the ONE act of the invitation and of an undrawable Home. */
@@ -268,7 +275,9 @@ export function ScopeHome({
           workspaceId={scope.workspaceId}
           title={scope.name}
           fill
-          fallback={<Undrawable scope={scope} control={control} />}
+          fallback={
+            <Undrawable scope={scope} control={control} quiet={quiet} />
+          }
           subject="cell"
         />
       );
@@ -278,6 +287,7 @@ export function ScopeHome({
           scope={scope}
           control={control}
           title={home.title ?? null}
+          quiet={quiet}
         />
       );
     case "surface":
@@ -295,7 +305,7 @@ export function ScopeHome({
           <HomePage documentId={home.surface.id} title={home.title ?? null} />
         );
       }
-      return <Undrawable scope={scope} control={control} />;
+      return <Undrawable scope={scope} control={control} quiet={quiet} />;
     case "unbound":
       return unbound ? (
         <>{unbound}</>
@@ -377,10 +387,12 @@ function Undrawable({
   scope,
   control,
   title = null,
+  quiet = false,
 }: {
   scope: HomeScope;
   control: HomeControl;
   title?: string | null;
+  quiet?: boolean;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const access = homeAccessOf(scope, control.write);
@@ -410,7 +422,13 @@ function Undrawable({
         )}
       </div>
       {!waiting && access !== "read-only" && (
-        <Button size="sm" color="primary" onPress={control.open}>
+        <Button
+          size="sm"
+          {...(quiet
+            ? { variant: "flat" as const }
+            : { color: "primary" as const })}
+          onPress={control.open}
+        >
           {t("home.undrawable.choose")}
         </Button>
       )}
@@ -819,8 +837,11 @@ function HomePickerBody({
   const [pagesExpanded, setPagesExpanded] = useState(false);
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const map = spaceMapPlacement(status);
+  // The map draws a space or a project whole: a goal and a kind have none.
   const mapCellKey =
-    map.state === "cell" && scope.of !== "profile" ? map.cellKey : null;
+    map.state === "cell" && (scope.of === "workspace" || scope.of === "project")
+      ? map.cellKey
+      : null;
   const access = homeAccessOf(scope, write);
 
   const choices = homeViewChoices(views.data?.items ?? []);
@@ -897,9 +918,10 @@ function HomePickerBody({
             ? home.title
             : t("home.pick.current.undrawable")
           : null;
-  // A project's views are listed under its space's name, when the reader has it.
+  // A project's (or a goal's) views are listed under the space's name, when
+  // the reader has it.
   const spaceName =
-    scope.of === "project"
+    scope.of === "project" || scope.of === "track"
       ? homeSpaceName(scope.workspaceId, write.mySpaces.data)
       : null;
   // What setting another choice does: replace the Home there is now.

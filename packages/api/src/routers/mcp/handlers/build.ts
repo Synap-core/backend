@@ -158,7 +158,7 @@ async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
     anchor: {
-      kind: "playbook" | "workspace" | "project" | "document";
+      kind: "playbook" | "workspace" | "project" | "document" | "track";
       id: string;
     };
     target: { kind: string; id: string };
@@ -569,13 +569,13 @@ export const buildHandlers = {
       });
     }
     // ONE document's look (Look picker slice 3, `RENDERER_TARGETS.document`,
-    // store `attaches`): the same alias, the cell attached in the document's
-    // `detail` slot (made in the document's space unless `workspaceId` names
+    // store `attaches`), or ONE goal's Home (`RENDERER_TARGETS.track`): the same alias, the cell attached in the document's
+    // `detail` slot (made in the object's own space unless `workspaceId` names
     // another), the slot's earlier look taken off.
-    if (target.kind === "document") {
+    if (target.kind === "document" || target.kind === "track") {
       return promoteOntoAttachment(ctx, {
-        anchor: { kind: "document", id: target.id },
-        target: { kind: "document", id: target.id },
+        anchor: { kind: target.kind, id: target.id },
+        target: { kind: target.kind, id: target.id },
         slot,
         cellKey: clear ? null : cellKey!,
         props,

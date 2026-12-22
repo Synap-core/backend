@@ -41,6 +41,7 @@ const WS = "00000000-0000-4000-8000-0000000000c1";
 const VIEW = "00000000-0000-4000-8000-0000000000c2";
 const DOC = "00000000-0000-4000-8000-0000000000c3";
 const PROJECT = "00000000-0000-4000-8000-0000000000c4";
+const GOAL = "00000000-0000-4000-8000-0000000000c5";
 
 function ctx(toolName: string, args: Record<string, unknown>, extra = {}) {
   return {
@@ -257,6 +258,29 @@ describe("synap_set_start_page for a project goes through the surface door's Hom
     const site = await runProject({ url: "https://a.example" });
     expect(body(site as never).error).toMatch(/a space's start page/);
     expect(h.setProjectHome).not.toHaveBeenCalled();
+  });
+
+  it("a goal takes the same write, named by trackId; never with another owner", async () => {
+    h.setProjectHome.mockResolvedValue({ status: "proposed", proposalId: "p" });
+    const runGoal = (args: Record<string, unknown>) =>
+      workspaceHandlers.synap_set_start_page!(
+        ctx("synap_set_start_page", { trackId: GOAL, ...args })
+      );
+    const out = await runGoal({ viewId: VIEW });
+    expect(body(out as never)).toMatchObject({
+      status: "proposed",
+      trackId: GOAL,
+    });
+    expect(h.setProjectHome.mock.calls[0]![1]).toEqual({
+      trackId: GOAL,
+      keyWorkspaceId: null,
+      choice: { kind: "view", viewId: VIEW },
+    });
+    const both = await runGoal({ projectId: PROJECT, viewId: VIEW });
+    expect(body(both as never).error).toMatch(/not both/);
+    const cell = await runGoal({ cellKey: "generated:a" });
+    expect(body(cell as never).error).toMatch(/target \{kind: 'track'\}/);
+    expect(h.setProjectHome).toHaveBeenCalledTimes(1);
   });
 
   it("a refusal of the surface door is the tool's error, not a success", async () => {

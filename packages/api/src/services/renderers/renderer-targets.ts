@@ -78,8 +78,8 @@ import {
 /**
  * Where a target's binding is stored, and therefore which reader answers it:
  * the binding table, a capability's page-set, (a Home) the surface attached
- * in the scope's `detail` slot, or (a document) the surface attached in the
- * object's own `detail` slot.
+ * in the scope's `detail` slot, or (a document, a goal) the surface attached
+ * in the object's own `detail` slot.
  */
 export type RendererStore =
   "renderer_bindings" | "capability_pages" | "scope_home" | "attaches";
@@ -95,6 +95,7 @@ export type RendererOpenKind =
   | "playbook_run"
   | "workspace"
   | "project"
+  | "track"
   | "document";
 
 export interface RendererTargetDef {
@@ -189,6 +190,19 @@ export const RENDERER_TARGETS = {
     slots: ["detail"],
     scopes: ["workspace", "pod"],
   },
+  // ONE goal's Home (founder, 22 Dec 2026): the surface attached in its
+  // `detail` slot, the same store and write as a space's or a project's. It
+  // is its own target, not a `home` one, because a `home` is named by the
+  // subject kind its id opens as, and `track` is also an ENTITY kind's slug
+  // (the Music template's), which would capture that kind's looks.
+  track: {
+    subject: "object",
+    store: "attaches",
+    openAs: ["track"],
+    storedAs: "target",
+    slots: ["detail"],
+    scopes: ["workspace", "pod"],
+  },
 } as const satisfies Record<string, RendererTargetDef>;
 
 export type RendererTargetKind = keyof typeof RENDERER_TARGETS;
@@ -197,7 +211,7 @@ export const RENDERER_TARGET_KINDS = Object.keys(
   RENDERER_TARGETS
 ) as RendererTargetKind[];
 
-/** The target kinds whose look is an attached surface, read by target (a document). */
+/** The target kinds whose look is an attached surface, read by target (a document, a goal). */
 export type AttachedLookTargetKind = {
   [
     K in RendererTargetKind
@@ -247,11 +261,11 @@ export function bindingSubjectKindFor(
  * The per-object target a door names by `subjectKind` (`playbook` →
  * `playbook`, `workspace` → `home`), or null: any other subject kind is a
  * profile slug, a whole-kind subject. A capability is named by its own door
- * (its page-set), never by a subject kind; a document's look (store
- * `attaches`) is named by its target (`{kind: 'document', id}`), never by a
- * subject kind either: `document` is also an ENTITY kind's slug on real pods
- * (a whole-kind binding of it, an entity record of it), which a subject kind
- * `document` would capture.
+ * (its page-set), never by a subject kind; a document's look and a goal's
+ * Home (store `attaches`) are named by their target (`{kind: 'document',
+ * id}`), never by a subject kind either: `document` and `track` are also
+ * ENTITY kinds' slugs on real pods (a whole-kind binding of it, an entity
+ * record of it), which the subject kind would capture.
  */
 export function perObjectTargetOfSubjectKind(
   subjectKind: string
@@ -333,7 +347,7 @@ export function readRendererTarget(
   if (raw === undefined || raw === null) {
     return profileSlug
       ? { kind: "profile", slug: profileSlug }
-      : "Name what the renderer is for: target {kind, id} (a capability, playbook, view, automation, run, document, or the home of a space or project) or profileSlug (a kind's records).";
+      : "Name what the renderer is for: target {kind, id} (a capability, playbook, view, automation, run, document, track (a goal's Home), or the home of a space or project) or profileSlug (a kind's records).";
   }
   if (profileSlug) {
     return "Pass target or profileSlug, not both.";

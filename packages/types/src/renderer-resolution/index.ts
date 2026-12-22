@@ -145,13 +145,19 @@ export const ENGINE_OBJECT_KINDS = [
 export type EngineObjectKind = (typeof ENGINE_OBJECT_KINDS)[number];
 
 /**
- * What has a Home: a workspace (a space), a project, or a KIND (`profile`,
- * founder 22 Dec 2026, "Kind Home"). A space's and a project's Home is the
+ * What has a Home: a workspace (a space), a project, a goal (`track`,
+ * founder 22 Dec 2026, "Goal Home"), or a KIND (`profile`, founder 22 Dec
+ * 2026, "Kind Home"). A space's, a project's and a goal's Home is the
  * surface attached in their `detail` slot; a kind's Home is its
  * `entity-profile` binding (the store a kind already has, written with
  * `setProfileRendererOverride`), read in the same resolution.
  */
-export const HOME_OWNER_KINDS = ["workspace", "project", "profile"] as const;
+export const HOME_OWNER_KINDS = [
+  "workspace",
+  "project",
+  "track",
+  "profile",
+] as const;
 export type HomeOwnerKind = (typeof HOME_OWNER_KINDS)[number];
 
 /**
@@ -207,6 +213,9 @@ export type RendererSubject =
        * The Home of a workspace or a project: the surface attached in the
        * scope's `detail` slot (`RENDERER_TARGETS.home`, store `scope_home`),
        * which the host reads with `profileSlug` = `of`, `subjectId` = `id`.
+       * A goal's (`track`) is the same surface, read BY TARGET (`target:
+       * {kind: 'track', id}`, `RENDERER_TARGETS.track`): `track` is also an
+       * entity kind's slug (the Music template's).
        */
       kind: "home";
       of: HomeOwnerKind;
@@ -1029,6 +1038,7 @@ const withLooks = (
 const PLAYBOOK = "55555555-5555-4555-8555-555555555555";
 const SPACE = "66666666-6666-4666-8666-666666666666";
 const PROJECT = "77777777-7777-4777-8777-777777777777";
+const GOAL = "88888888-8888-4888-8888-888888888881";
 const HOME_VIEW = "88888888-8888-4888-8888-888888888888";
 const HOME_DOC = "99999999-9999-4999-8999-999999999999";
 const playbookCell: InstalledRenderer = {
@@ -1052,7 +1062,14 @@ const engine = (objectKind: EngineObjectKind): RendererSubject => ({
 const home = (of: HomeOwnerKind): RendererSubject => ({
   kind: "home",
   of,
-  id: of === "workspace" ? SPACE : of === "project" ? PROJECT : "finding",
+  id:
+    of === "workspace"
+      ? SPACE
+      : of === "project"
+        ? PROJECT
+        : of === "track"
+          ? GOAL
+          : "finding",
 });
 /** The command bar, the host slot every host resolves (contract 22). */
 const commandBar: RendererSubject = { kind: "host-slot", slot: "command-bar" };
@@ -1290,7 +1307,11 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
       subject: card(overrideTo(cardCell.key)),
       effective: withLooks(
         { "entity-card": cellLook(attachedCard.key) },
-        { slot: "entity-card", ref: cellRef(cardCell.key), source: "workspace" }
+        {
+          slot: "entity-card",
+          ref: cellRef(cardCell.key),
+          source: "workspace",
+        }
       ),
       installed: [cardCell, attachedCard],
       selfKeys: [CARD_HOST],
@@ -1378,7 +1399,11 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
       subject: page(),
       effective: withLooks(
         { "entity-detail": cellLook("cell:gone:page") },
-        { slot: "entity-detail", ref: cellRef(pageCell.key), source: "profile" }
+        {
+          slot: "entity-detail",
+          ref: cellRef(pageCell.key),
+          source: "profile",
+        }
       ),
       installed: [pageCell],
       localFallback: hostCard,
@@ -1909,6 +1934,24 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
       localFallback: null,
     },
     expected: { kind: "none", readFailed: false },
+  },
+  {
+    name: "home: a goal opens on the page attached in its detail slot",
+    input: {
+      subject: home("track"),
+      effective: pageAnswer({
+        look: { surface: { type: "document", id: HOME_DOC }, body: "html" },
+      }),
+      installed: [],
+      localFallback: null,
+    },
+    expected: {
+      kind: "surface",
+      surface: { type: "document", id: HOME_DOC },
+      body: "html",
+      via: "attached-surface",
+      readFailed: false,
+    },
   },
   {
     name: "home: a view left in a project's home binding is no Home",
