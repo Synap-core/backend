@@ -304,7 +304,7 @@ function ToolCard({ item, where }: { item: ToolItem; where: string }) {
       title={item.name}
       chip={chip}
       description={
-        readableDescription(item.description) ?? t("card.noDescription")
+        readableDescription(item.description) ?? undefined
       }
       foot={
         <>
