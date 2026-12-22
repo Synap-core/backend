@@ -59,6 +59,7 @@ const AUTOMATION_PARTS = [
   ["triggerType", "trigger"],
   ["triggerConfig", "trigger settings"],
   ["flowDefinition", "flow"],
+  ["status", "status"],
 ] as const;
 
 type TemplateAutomation = {
@@ -68,6 +69,7 @@ type TemplateAutomation = {
   triggerType?: string;
   triggerConfig?: unknown;
   flowDefinition?: unknown;
+  status?: string;
 };
 
 async function automationChanges(
@@ -84,13 +86,14 @@ async function automationChanges(
       added.push(a.name);
       continue;
     }
-    // What layer 2 writes (`caller.update`): an absent description is left as
-    // it is; the flow is always written; the row's status is never written.
+    // What layer 2 writes (`caller.update`): an absent description or status
+    // is left as it is; the flow is always written.
     const desired: Record<string, unknown> = {
       description: a.description,
       triggerType: a.triggerType,
       triggerConfig: a.triggerConfig,
       flowDefinition: a.flowDefinition ?? { nodes: [], edges: [] },
+      status: a.status,
     };
     const differs = AUTOMATION_PARTS.filter(
       ([field]) =>
@@ -100,7 +103,12 @@ async function automationChanges(
           (row as unknown as Record<string, unknown>)[field]
         )
     ).map(([, label]) => label);
-    replaced.push({ name: row.name, differs, status: row.status });
+    replaced.push({
+      name: row.name,
+      differs,
+      status: row.status,
+      templateStatus: a.status ?? null,
+    });
   }
   return { automationsAdded: added, automationsReplaced: replaced };
 }
