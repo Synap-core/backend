@@ -759,7 +759,12 @@ function IntakeSection({
   connectionId: string;
   kind: string;
   row: SyncRowInput;
-  intake: { isLoading: boolean; isError: boolean; refetch: () => unknown };
+  intake: {
+    isLoading: boolean;
+    isError: boolean;
+    isFetching: boolean;
+    refetch: () => unknown;
+  };
   kindIntake: KindIntakeInput | null;
   toolName: string;
   spaceName: (id: string | null) => string;
