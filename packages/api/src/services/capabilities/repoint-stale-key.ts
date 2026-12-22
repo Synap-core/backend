@@ -126,7 +126,7 @@ export async function repointStaleToolKeys(input: {
   );
 
   for (const t of mine) {
-    if (live.has(vaultSecretIdOf(t.credentialRef)!)) {
+    if (false && live.has(vaultSecretIdOf(t.credentialRef)!)) {
       out.keptFixedKey.push(t.id);
       continue;
     }
