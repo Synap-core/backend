@@ -24,6 +24,7 @@ import {
   narrowHomeToSpace,
   parseCellBridgeMessage,
   pickBridgeParams,
+  parseCellFrameViewNarrow,
   CELL_BRIDGE_BATCH_MAX,
   cellBridgeListKeys,
   projectPillarsAnswer,
@@ -582,6 +583,41 @@ describe("the read allowlist", () => {
     });
   });
 
+  it("a view read forwards the host's search and statuses (narrow, never the stored filters)", () => {
+    expect(
+      pickBridgeParams("views.execute", {
+        id: "v1",
+        search: "acme",
+        statuses: ["open", "won", "open"],
+        filters: [{ field: "status", operator: "eq", value: "x" }],
+        limit: 20,
+      })
+    ).toEqual({ id: "v1", search: "acme", statuses: "open,won", limit: 20 });
+    expect(
+      pickBridgeParams("lifecycle.board", {
+        profileSlug: "deal",
+        search: "acme",
+      })
+    ).toEqual({ profileSlug: "deal", search: "acme" });
+  });
+
+  it("parseCellFrameViewNarrow trims the search, caps it and reads the statuses as a list", () => {
+    expect(
+      parseCellFrameViewNarrow({
+        search: "  acme  ",
+        statuses: "open, won",
+        other: 1,
+      })
+    ).toEqual({ search: "acme", statuses: ["open", "won"] });
+    expect(parseCellFrameViewNarrow({ search: "x".repeat(201) })).toBe(
+      undefined
+    );
+    expect(parseCellFrameViewNarrow({ search: "   " })).toBe(undefined);
+    expect(parseCellFrameViewNarrow({ statuses: [1] })).toBe(undefined);
+    expect(parseCellFrameViewNarrow(null)).toBe(undefined);
+    expect(parseCellFrameViewNarrow([])).toBe(undefined);
+  });
+
   it("the work reads name one object by its id, and nothing else", () => {
     const id = "11111111-1111-4111-8111-111111111111";
     const spoof = { workspaceId: "w", projectId: "p", trackId: "t", limit: 5 };
@@ -717,11 +753,13 @@ describe("the read allowlist", () => {
     expect(cellBridgeListKeys(" , ")).toBeNull();
   });
 
-  it("a view's rows are read one page at a time: limit and offset, never its filters", () => {
+  it("a view's rows are read one page at a time: limit and offset, never its stored filters", () => {
     expect(CELL_BRIDGE_READ_OPS["views.execute"]).toEqual([
       "id",
       "limit",
       "offset",
+      "search",
+      "statuses",
     ]);
     expect(
       pickBridgeParams("views.execute", {

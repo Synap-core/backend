@@ -68,6 +68,7 @@ import {
   type AgentWriteMode,
 } from "@synap-core/types/agents";
 import { podModeWords } from "@synap-core/types/governance-rules";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { writeModeLabel } from "../../../lib/agent-writes/agent-writes";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { navHref } from "../../../lib/console-nav";
@@ -595,7 +596,11 @@ function ChooserForm(
                 ? t("chooser.asks.structure", {
                     mode: modeWords.mode("careful").label,
                   })
-                : t(`chooser.asks.${a}`)}
+                : a === "personalities"
+                  ? t("chooser.asks.personalities", {
+                      noun: resolveObjectNounPlural("personality", locale),
+                    })
+                  : t(`chooser.asks.${a}`)}
             </li>
           ))}
         </ul>

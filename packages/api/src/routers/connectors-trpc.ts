@@ -27,6 +27,7 @@ import {
   listSources,
   SourcesInputSchema,
 } from "../services/sources/list-sources.js";
+import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import {
@@ -1397,9 +1398,10 @@ export const connectorsRouter = router({
   }),
 
   /**
-   * ONE list of the connections the caller may see, over the four stores that
+   * ONE list of the connections the caller may see, over the five stores that
    * each mean "an outside service sends data in" (broker connections, inbound
-   * webhook sources, token-URL tool webhooks, feed pollers). Each row:
+   * webhook sources, token-URL tool webhooks, feed pollers, and the signed-in
+   * person's own GitHub installations). Each row:
    * `{id, store, provider, name, binding, workspaceId, ownerUserId,
    * intakes[{type, mode, state, lastArrivalAt}], state, href}`.
    * `whose: "mine"` (default) = the caller's own; `"everyone"` = pod admin only
@@ -1413,6 +1415,7 @@ export const connectorsRouter = router({
       return listSources({
         userId: ctx.userId,
         access: AccessContext.from(ctx),
+        signedInPerson: isSignedInPerson(ctx),
         whose: input.whose,
         ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       });

@@ -116,6 +116,7 @@ import {
   uncreatedDocument,
   type PendingChange,
 } from "../../_lib/object/proposed/proposed-changes-model";
+import { InlineDocumentEditProvider } from "../../_lib/object/proposed/inline-document-edit";
 import { BounceView } from "./bounce-view";
 import { openT } from "../copy";
 import { readerLayout } from "../reader-model";
@@ -236,6 +237,14 @@ export function DocumentView({
   const changeShown = proposed.open && !past;
   const page = (editorPage && !changeShown) || content.kind === "page";
   const title = doc.title?.trim() || "Untitled document";
+  // A waiting text edit is drawn INSIDE the bundle's editor (frame contract
+  // 54, plan 8516bc85 slice 2) when this page's editor draws the document:
+  // a text the editor opens, a bundle with a document cell, no past version.
+  // No bundle, an HTML page or a past version keeps today's diff page (an
+  // older cell, or a hunk the frame cannot place, falls back below it).
+  const inlineEdit = editorPage
+    ? { subject: editorSubject, workspaceId, title }
+    : null;
   // Read · Source on the title row, only where there is a source to show
   // (a stored page's HTML, a text's Markdown): Read is the default. Never
   // under Synap's editor: its edits go through the live room and this page
@@ -339,34 +348,36 @@ export function DocumentView({
           viewerId={null}
         />
       ) : (
-        <ProposedChangesDoor changes={proposed}>
-          {/* Source stays a switch away without tearing Read down: the read
-              body stays mounted (hidden), so a running page or the editor
-              keeps its state and its own scroll when the reader comes back. */}
-          <div hidden={showing === "source"} data-document-read="">
-            {media ? (
-              <MediaView
-                media={media}
-                alt={mediaAlt(doc.title, null)}
-                size="full"
-              />
-            ) : editable ? (
-              <RenderedObject
-                subject={editorSubject}
-                workspaceId={workspaceId}
-                title={title}
-                roomDocumentId={id}
-                fill={editorPage}
-                fallback={() => readBody}
-              />
-            ) : (
-              readBody
+        <InlineDocumentEditProvider value={inlineEdit}>
+          <ProposedChangesDoor changes={proposed}>
+            {/* Source stays a switch away without tearing Read down: the read
+                body stays mounted (hidden), so a running page or the editor
+                keeps its state and its own scroll when the reader comes back. */}
+            <div hidden={showing === "source"} data-document-read="">
+              {media ? (
+                <MediaView
+                  media={media}
+                  alt={mediaAlt(doc.title, null)}
+                  size="full"
+                />
+              ) : editable ? (
+                <RenderedObject
+                  subject={editorSubject}
+                  workspaceId={workspaceId}
+                  title={title}
+                  roomDocumentId={id}
+                  fill={editorPage}
+                  fallback={() => readBody}
+                />
+              ) : (
+                readBody
+              )}
+            </div>
+            {showing === "source" && source && (
+              <DocumentSourceBody prepared={source} />
             )}
-          </div>
-          {showing === "source" && source && (
-            <DocumentSourceBody prepared={source} />
-          )}
-        </ProposedChangesDoor>
+          </ProposedChangesDoor>
+        </InlineDocumentEditProvider>
       )}
     </OpenObject>
   );

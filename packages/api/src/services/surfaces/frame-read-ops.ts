@@ -266,14 +266,34 @@ function isoInstant(
   return at;
 }
 
+/**
+ * A frame's `statuses` list as the view-filter grammar's status filter (ONE
+ * mapping: `entities.count` ANDs it into its list's WHERE, `views.execute`
+ * ANDs it onto the saved view's own filters as a `narrow`).
+ */
+function statusesFilter(p: Params) {
+  const statuses = listOfKnown(p.statuses);
+  return statuses
+    ? [{ field: "status", operator: "in" as const, value: statuses }]
+    : [];
+}
+
+/** `views.execute`'s `narrow` from a frame's `search` and `statuses`. */
+function viewNarrowOf(p: Params) {
+  const search = str(p.search);
+  const filters = statusesFilter(p);
+  if (search === undefined && filters.length === 0) return undefined;
+  return defined({
+    search,
+    filters: filters.length > 0 ? filters : undefined,
+  });
+}
+
 /** `entities.count`'s input from a frame's params, without its lens. */
 function entitiesCountParams(op: string, p: Params) {
-  const statuses = listOfKnown(p.statuses);
   const categories = listOfKnown(p.statusCategories);
   const filters = [
-    ...(statuses
-      ? [{ field: "status", operator: "in" as const, value: statuses }]
-      : []),
+    ...statusesFilter(p),
     ...(categories
       ? [
           {
@@ -680,6 +700,7 @@ export async function runFrameReadOp(
           cursor: str(p.cursor),
           limit: int(p.limit, 1, 100),
           workedBy: bool(p.workedBy),
+          search: str(p.search),
           workspaceId: ws,
         })
       );
@@ -902,6 +923,10 @@ export async function runFrameReadOp(
         id: required(op, "an id", str(p.id)),
         ...cellBridgeViewPage(p),
         includeRelations: false,
+        // The host's search and stage filter NARROW the saved view (frame
+        // contract 54): the pod ANDs them onto its stored filters, inside
+        // the same access scope; the stored filters are never replaced.
+        narrow: viewNarrowOf(p),
       });
     }
     case "profiles.get": {

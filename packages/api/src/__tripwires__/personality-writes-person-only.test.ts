@@ -1,18 +1,26 @@
 /**
- * TRIPWIRE — a personality is a PROMPT SURFACE: in slice 1 only a person
- * writes it (design 880e6ec7; the precedent of the channel agentConfig
- * overlay, `channel-agent-config-prompt-surface.test.ts`).
+ * TRIPWIRE — a personality is a PROMPT SURFACE: only a person writes it
+ * (design 880e6ec7; the precedent of the channel agentConfig overlay,
+ * `channel-agent-config-prompt-surface.test.ts`).
  *
  * Synap AI wears a personality's instructions on every turn that picks it, so
- * durable text in `personalities` reaches a system prompt. Slice 1 has no AI
- * write door: the table is written only through `personalities.upsert` /
- * `archive`, Kratos-session tRPC procedures no API key reaches. This test
- * states it, from the code itself:
+ * durable text in `personalities` reaches a system prompt. A person writes it
+ * through `personalities.upsert` / `archive`, Kratos-session tRPC procedures
+ * no API key reaches; an AGENT only proposes (decision 689e87e9), and its
+ * proposal is applied by the person's approval. This test states it, from the
+ * code itself:
  *   1. exactly ONE source file writes the table
  *      (`services/personalities/personalities.ts`);
- *   2. its write functions are called only from `routers/personalities.ts`;
+ *   2. its write functions are called only from `routers/personalities.ts`
+ *      and the approval of an agent's proposal
+ *      (`routers/proposals/executors/personality.ts`, registered for the three
+ *      `personality/*` doors only);
  *   3. no procedure of that router is key-reachable (none carries the API-key
- *      middleware), and the Hub tRPC router does not mount it.
+ *      middleware), and the Hub tRPC router does not mount it;
+ *   4b. an agent's door (`services/personalities/propose-personality.ts`, the
+ *      MCP tools and Hub routes) files through the gate, under the three
+ *      personality doors only, and each of them is on the human-gate floor
+ *      (`HUMAN_GATE_EVENT_KEYS`): no grant, rule or pod setting applies one.
  *
  * ONE OBJECT (0506): duties merged into personalities, so two more writes
  * reach the table, both a person's:
@@ -45,9 +53,9 @@
  *      (`resolveKratosPodUserId`). It only links a personality the person
  *      can already wear; it writes no text.
  *
- * If this fails because an AI write door is being added: route it through
- * `checkPermissionOrPropose` with gate doors, their executors and a shared
- * proposal reading (the readings ratchet), then rewrite this test for it.
+ * If this fails because another AI write door is being added: route it
+ * through `propose-personality.ts` (the gate, the floor, the executor), never
+ * around it.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "fs";
@@ -55,12 +63,15 @@ import { join, relative } from "path";
 import { personalitiesRouter } from "../routers/personalities.js";
 import { hubProtocolRouter } from "../routers/hub-protocol/index.js";
 import { apiKeyMiddleware } from "../middleware/api-key-auth.js";
+import { HUMAN_GATE_EVENT_KEYS } from "@synap/governance-policy";
 
 const SRC = join(process.cwd(), "src");
 const WRITER = "services/personalities/personalities.ts";
 const DOOR = "routers/personalities.ts";
 const DUTY_DOOR = "services/agent-duties.ts";
 const DUTY_APPROVAL = "routers/proposals/executors/agent-duty.ts";
+const APPROVAL = "routers/proposals/executors/personality.ts";
+const AGENT_ASK = "services/personalities/propose-personality.ts";
 const AGENT_WRITER = "services/personalities/agent-personalities.ts";
 const IDENTITY_DOOR = "services/agent-identity-service.ts";
 
@@ -100,13 +111,50 @@ describe("tripwire: personalities are written by a person only", () => {
     expect(writers).toEqual([WRITER]);
   });
 
-  it("its write functions are called only from the person's door", () => {
+  it("its write functions are called only from the person's door and the approval", () => {
     const callers = files
       .filter((f) => f.rel !== WRITER)
       .filter((f) => /\bapplyPersonality(Upsert|Archive)\b/.test(f.text))
       .map((f) => f.rel)
       .sort();
-    expect(callers).toEqual([DOOR]);
+    expect(callers).toEqual([DOOR, APPROVAL].sort());
+    // The approval is registered for the three personality doors, nothing else.
+    const approval = fileText(APPROVAL);
+    expect(
+      [...approval.matchAll(/key:\s*"([^"]+)"/g)].map((m) => m[1]).sort()
+    ).toEqual([
+      "personality/archive",
+      "personality/create",
+      "personality/update",
+    ]);
+  });
+
+  it("an agent only files through the gate, on doors that always wait for a person (4b)", () => {
+    const ask = fileText(AGENT_ASK);
+    // Every gate call names a personality door; each door is floored.
+    const doors = [
+      ...ask.matchAll(
+        /checkPermissionOrPropose\(\{[\s\S]*?subjectType:\s*"([^"]+)",\s*action:\s*"([^"]+)"/g
+      ),
+    ].map((m) => `${m[1]}.${m[2]}`);
+    expect(doors.sort()).toEqual([
+      "personality.archive",
+      "personality.create",
+      "personality.update",
+    ]);
+    for (const key of doors) expect(HUMAN_GATE_EVENT_KEYS, key).toContain(key);
+    // Who files: the MCP tools and the Hub routes, never a write of their own.
+    const filers = files
+      .filter((f) => f.rel !== AGENT_ASK)
+      .filter((f) =>
+        /\bproposePersonality(Create|Update|Archive)\(/.test(f.text)
+      )
+      .map((f) => f.rel)
+      .sort();
+    expect(filers).toEqual([
+      "routers/hub-protocol/rest/personalities.ts",
+      "routers/mcp/handlers/personality.ts",
+    ]);
   });
 
   it("a duty reaches the table only through the duty door (0506)", () => {
