@@ -32,6 +32,7 @@ import {
   isCpRelayCredentialRow,
   listableEntityWhere,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { sourceConfigs, sourceSubscriptions } from "@synap/database/schema";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
@@ -132,32 +133,40 @@ export async function readSourceItems(input: {
     1,
     Math.min(input.limit ?? SOURCE_FEED_DEFAULT_LIMIT, SOURCE_FEED_MAX_LIMIT)
   );
-  const rows = await db
-    .select({
-      id: events.id,
-      us: usOf(events.timestamp),
-      entityId: events.subjectId,
-      url: drizzleSql<string | null>`${events.data} ->> 'url'`,
-      title: drizzleSql<string | null>`${events.data} ->> 'title'`,
-      relevance: drizzleSql<string | null>`${events.data} ->> 'relevanceScore'`,
-    })
-    .from(events)
-    .where(
-      and(
-        inArray(events.userId, [...new Set(subs.map((s) => s.userId))]),
-        eq(events.type, SOURCE_ITEM_EVENT_TYPE),
-        // Strictly after `since`: `since = readThrough` returns nothing new.
-        drizzleSql`${events.timestamp} > ${since}`,
-        drizzleSql`${events.data} ->> 'subscriptionId' IN (${drizzleSql.join(
-          subs.map((s) => drizzleSql`${s.id}`),
-          drizzleSql`, `
-        )})`,
-        beforeCursor(events.timestamp, events.id, cursor),
-        sdb.predicate(events)
-      )
-    )
-    .orderBy(drizzleSql`${events.timestamp} desc, ${events.id} desc`)
-    .limit(limit + 1);
+  // The events log is read through its one door: the window and the type are
+  // the door's; the rest (subscription, cursor, visibility) is this reader's.
+  const rows = await readEvents(
+    { since, types: [SOURCE_ITEM_EVENT_TYPE] },
+    (ev) =>
+      db
+        .select({
+          id: ev.c.id,
+          us: usOf(ev.c.timestamp),
+          entityId: ev.c.subjectId,
+          url: drizzleSql<string | null>`${ev.c.data} ->> 'url'`,
+          title: drizzleSql<string | null>`${ev.c.data} ->> 'title'`,
+          relevance: drizzleSql<
+            string | null
+          >`${ev.c.data} ->> 'relevanceScore'`,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            inArray(ev.c.userId, [...new Set(subs.map((s) => s.userId))]),
+            // Strictly after `since`: `since = readThrough` returns nothing new.
+            drizzleSql`${ev.c.timestamp} > ${since}`,
+            drizzleSql`${ev.c.data} ->> 'subscriptionId' IN (${drizzleSql.join(
+              subs.map((s) => drizzleSql`${s.id}`),
+              drizzleSql`, `
+            )})`,
+            beforeCursor(ev.c.timestamp, ev.c.id, cursor),
+            sdb.predicate(events)
+          )
+        )
+        .orderBy(drizzleSql`${ev.c.timestamp} desc, ${ev.c.id} desc`)
+        .limit(limit + 1)
+  );
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
   const nextCursor =
