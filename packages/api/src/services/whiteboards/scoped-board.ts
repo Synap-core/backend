@@ -1,0 +1,379 @@
+/**
+ * The board of a place — the ONE resolver (plan "boards per place", S1;
+ * founder, 22 Dec 2026). It finds, and by default makes, the canonical
+ * scoped surface of a place: a `views` row marked `metadata.scopedSurface`,
+ * unique per place through `views_scoped_surface_uniq_idx` (0166, per person
+ * for the pod place since 0566).
+ *
+ * Doors (all call this, none keeps a copy): tRPC `views.resolveScopedSurface`
+ * (the desktop app and the web canvas, which make the board on visit), Hub
+ * `POST /api/hub/boards/resolve` (`create: false` looks and writes nothing),
+ * and the place door by place (`placeOnBoard` with `place`: the first
+ * placement makes the board).
+ *
+ * Places (`BoardPlace`, `@synap-core/types/whiteboard`):
+ *  - pod: the caller's OWN board (one per person, never shared);
+ *  - space: one board shared with the space's members (the lens floor);
+ *  - project: one board shared with the project's members: made EXPOSED to
+ *    the project (`exposed_at`), the read the view floor already grants
+ *    project members (`exposedViewMemberWhere`);
+ *  - junction (a space within a project): one board, the space's members.
+ *
+ * ACCESS (never wider than the place): the space must be readable
+ * (`verifyPermission` read) and the project visible (`loadVisibleProject`, the
+ * one single-project floor). A key bound to one space reaches only that
+ * space's places; a key whose grant names spaces reaches only those spaces,
+ * and no place without a space (the pod's or a project's own board).
+ *
+ * GOVERNANCE: making the empty board is a direct write (an empty container,
+ * not content: "a place's board is infrastructure; its contents are
+ * governed"), bounded by the calling key's grant (`grantWriteDenial`,
+ * `view.create` in the place). What goes ON it goes through `placeOnBoard`'s
+ * gate.
+ */
+
+import { randomUUID } from "node:crypto";
+import { createLogger } from "@synap-core/core";
+import {
+  db,
+  eq,
+  and,
+  isNull,
+  views,
+  documents,
+  documentVersions,
+  documentVersionIsDraft,
+  getDb,
+  eventRepository,
+  ViewRepository,
+  storedVersionValues,
+  uploadDocumentVersionSnapshot,
+  isUniqueViolation,
+  verifyPermission,
+  getRequestGrant,
+} from "@synap/database";
+import { storage } from "@synap/storage";
+import { getViewCategory } from "@synap-core/types";
+import {
+  boardPlaceScope,
+  type BoardPlace,
+  type BoardResolveReply,
+} from "@synap-core/types/whiteboard";
+import { workspaceLensWhere } from "../../utils/user-visible-where.js";
+import { loadVisibleProject } from "../projects/load-visible-project.js";
+import { grantedWorkspaceIdsOf } from "../intake/capture-schema-linking.js";
+import { grantWriteDenial } from "../../utils/grant-write-check.js";
+
+const logger = createLogger({ module: "scoped-board" });
+
+type ViewRow = typeof views.$inferSelect;
+
+/** Why a place's board could not be resolved. */
+export type ScopedBoardFailure = "forbidden" | "not_found" | "conflict";
+
+export class ScopedBoardError extends Error {
+  constructor(
+    readonly reason: ScopedBoardFailure,
+    message: string
+  ) {
+    super(message);
+    this.name = "ScopedBoardError";
+  }
+  get status(): 403 | 404 | 409 {
+    return this.reason === "forbidden"
+      ? 403
+      : this.reason === "not_found"
+        ? 404
+        : 409;
+  }
+}
+
+export interface ResolveScopedSurfaceInput {
+  /** The person the board is resolved for (owner of a pod board). */
+  userId: string;
+  /** `whiteboard` for a board; the desktop app also resolves `home` / `bento`. */
+  type: string;
+  place: BoardPlace;
+  /** Legacy desktop session surface (`metadata.sessionId`); boards pass none. */
+  sessionId?: string | null;
+  /** Default true: make the surface when the place has none. */
+  create?: boolean;
+  /** A key bound to one space reaches only that space's places. */
+  confinedWorkspaceId?: string | null;
+}
+
+export type ResolvedScopedSurface = {
+  view: ViewRow;
+  status: "resolved" | "created";
+};
+export type ScopedSurfaceLookup =
+  ResolvedScopedSurface | { view: null; status: "none" };
+
+/** May the caller (and the key it calls with) read this place? Throws if not. */
+async function assertPlaceReadable(
+  userId: string,
+  place: BoardPlace,
+  confinedWorkspaceId: string | null | undefined
+): Promise<void> {
+  const { workspaceId, projectId } = boardPlaceScope(place);
+  if (confinedWorkspaceId && workspaceId !== confinedWorkspaceId) {
+    throw new ScopedBoardError(
+      "forbidden",
+      `This key is confined to workspace ${confinedWorkspaceId}: it reaches only the boards of that space.`
+    );
+  }
+  const granted = grantedWorkspaceIdsOf(getRequestGrant());
+  if (granted && (!workspaceId || !granted.has(workspaceId))) {
+    throw new ScopedBoardError(
+      "forbidden",
+      workspaceId
+        ? "This key's grant does not reach that space, so it cannot reach its board."
+        : "This key's grant names spaces: it cannot reach a board outside them (the pod's or a project's own board)."
+    );
+  }
+  if (workspaceId) {
+    const perm = await verifyPermission({
+      db,
+      userId,
+      workspace: { id: workspaceId },
+      requiredPermission: "read",
+    });
+    if (!perm.allowed) {
+      throw new ScopedBoardError(
+        "forbidden",
+        perm.reason ?? "Insufficient permissions"
+      );
+    }
+  }
+  if (projectId) {
+    const project = await loadVisibleProject(db, projectId, userId);
+    if (!project) {
+      throw new ScopedBoardError(
+        "not_found",
+        "Project not found or inaccessible."
+      );
+    }
+  }
+}
+
+/**
+ * The place's predicate on `views`: the scope columns exactly, the lens floor
+ * for a space, the owner for the pod place. A forged scope never reaches
+ * another place's surface.
+ */
+function placeWhere(userId: string, type: string, place: BoardPlace) {
+  const { workspaceId, projectId } = boardPlaceScope(place);
+  return and(
+    eq(views.type, type),
+    workspaceId
+      ? and(
+          eq(views.workspaceId, workspaceId),
+          workspaceLensWhere(views.workspaceId, userId, workspaceId)
+        )
+      : isNull(views.workspaceId),
+    projectId ? eq(views.projectId, projectId) : isNull(views.projectId),
+    // Only the pod place is per person; a project's board is shared.
+    !workspaceId && !projectId ? eq(views.userId, userId) : undefined
+  );
+}
+
+/**
+ * Find the place's surface; make it when there is none and `create` is not
+ * false. With `create: false` it writes nothing and answers `status: none`.
+ */
+export async function resolveScopedSurface(
+  input: ResolveScopedSurfaceInput & { create?: true }
+): Promise<ResolvedScopedSurface>;
+export async function resolveScopedSurface(
+  input: ResolveScopedSurfaceInput
+): Promise<ScopedSurfaceLookup>;
+export async function resolveScopedSurface(
+  input: ResolveScopedSurfaceInput
+): Promise<ScopedSurfaceLookup> {
+  const { userId, type, place } = input;
+  const sessionId = input.sessionId ?? null;
+  await assertPlaceReadable(userId, place, input.confinedWorkspaceId);
+  const { workspaceId, projectId } = boardPlaceScope(place);
+
+  const isScopedSurface = (m: unknown) =>
+    (m as Record<string, unknown> | null)?.scopedSurface === true;
+  const metaSessionId = (m: unknown) =>
+    (m as Record<string, unknown> | null)?.sessionId ?? null;
+  // Held in a const so the post-conflict re-read uses the EXACT same predicate.
+  const scopeWhere = placeWhere(userId, type, place);
+  // Session lives in metadata, not a column, so it is filtered in JS.
+  const findCanonicalSurface = async () => {
+    const candidates = await db.query.views.findMany({ where: scopeWhere });
+    return (
+      candidates.find(
+        (v) =>
+          isScopedSurface(v.metadata) && metaSessionId(v.metadata) === sessionId
+      ) ?? null
+    );
+  };
+
+  const existing = await findCanonicalSurface();
+  if (existing) return { view: existing, status: "resolved" };
+  if (input.create === false) return { view: null, status: "none" };
+
+  // The key's grant bounds the make: a key may make a place's board only
+  // where it may make a view (no grant, a person: nothing to bound).
+  const denied = await grantWriteDenial({
+    subjectType: "view",
+    action: "create",
+    workspaceId,
+    projectId,
+  });
+  if (denied) throw new ScopedBoardError("forbidden", denied);
+
+  // None found — CREATE the canonical surface for this place.
+  const category = getViewCategory(type);
+  const viewId = randomUUID();
+
+  // Canvas surfaces (whiteboard, mindmap) need a document for Yjs + MinIO +
+  // versioning; a yjsRoomId is derived from it. Structured/bento surfaces
+  // store config directly in views.config.
+  let docId: string | null = null;
+  if (category === "canvas") {
+    const contentStr = JSON.stringify({});
+    const contentBuffer = Buffer.from(contentStr, "utf-8");
+    const storageKey = storage.buildPath(userId, type, viewId, "json");
+    const uploadResult = await storage.upload(storageKey, contentBuffer, {
+      contentType: "application/json",
+    });
+
+    docId = randomUUID();
+    const versionId = randomUUID();
+    const snapshot = await uploadDocumentVersionSnapshot({
+      userId,
+      documentId: docId,
+      versionId,
+      documentType: type,
+      mimeType: "application/json",
+      content: contentStr,
+    });
+
+    const [doc] = await db
+      .insert(documents)
+      .values({
+        id: docId,
+        userId,
+        workspaceId: workspaceId ?? undefined,
+        type,
+        title: type,
+        storageUrl: uploadResult.url,
+        storageKey: uploadResult.path,
+        size: uploadResult.size,
+        mimeType: "application/json",
+        currentVersion: 1,
+        lastSavedVersion: 1,
+      })
+      .returning();
+
+    await db.insert(documentVersions).values({
+      id: versionId,
+      documentId: doc.id,
+      version: 1,
+      ...storedVersionValues(snapshot),
+      author: "user",
+      authorId: userId,
+      message: "Initial version",
+    });
+  }
+
+  const yjsRoomId = docId ? `whiteboard-${docId}` : undefined;
+  // Shared singleton — a fresh EventRepository has no registered hooks, so
+  // its emitCompleted() append would silently never reach the
+  // realtime/materialization/sync hooks.
+  const viewRepo = new ViewRepository(await getDb(), eventRepository);
+  // A project's own board is shared with the project's members: made exposed
+  // to it, the read the view floor already grants them.
+  const exposed = place.kind === "project";
+
+  try {
+    const createdView = await viewRepo.create(
+      {
+        id: viewId,
+        type,
+        name: type,
+        documentId: docId,
+        yjsRoomId,
+        workspaceId,
+        projectId,
+        ...(exposed ? { exposedAt: new Date(), exposedBy: userId } : {}),
+        userId,
+        config: {},
+        metadata: {
+          scopedSurface: true,
+          createdBy: userId,
+          ...(sessionId ? { sessionId } : {}),
+        },
+      },
+      userId
+    );
+    return { view: createdView as ViewRow, status: "created" };
+  } catch (err) {
+    // Two concurrent resolvers can both pass the find above and race the
+    // insert; `views_scoped_surface_uniq_idx` guarantees only one wins. The
+    // loser CONVERGES on the winner's board, never a raw unique violation.
+    if (!isUniqueViolation(err)) throw err;
+
+    // Best-effort: reap the loser's orphaned canvas document + version so the
+    // race leaves no stray rows (the storage object is left; harmless).
+    if (docId) {
+      // Drafts only: a release cannot be deleted while its document exists
+      // (0533); the document delete below cascades to any.
+      await db
+        .delete(documentVersions)
+        .where(
+          and(eq(documentVersions.documentId, docId), documentVersionIsDraft())
+        )
+        .catch((reapErr: unknown) =>
+          logger.warn(
+            { err: reapErr, docId },
+            "resolveScopedSurface: failed to reap orphan documentVersions"
+          )
+        );
+      await db
+        .delete(documents)
+        .where(eq(documents.id, docId))
+        .catch((reapErr: unknown) =>
+          logger.warn(
+            { err: reapErr, docId },
+            "resolveScopedSurface: failed to reap orphan document"
+          )
+        );
+    }
+
+    const winner = await findCanonicalSurface();
+    if (winner) return { view: winner, status: "resolved" };
+    // The winner exists (the index refused us) but this caller's find does
+    // not see it: a desktop session surface (`metadata.sessionId`) shares its
+    // place's key, since the index ignores metadata.
+    throw new ScopedBoardError(
+      "conflict",
+      "The canonical surface for this place already exists but is not visible to you."
+    );
+  }
+}
+
+/** The board of a place, as the Hub resolve door and the SDK answer it. */
+export async function resolveBoardOfPlace(input: {
+  userId: string;
+  place: BoardPlace;
+  create?: boolean;
+  confinedWorkspaceId?: string | null;
+}): Promise<BoardResolveReply> {
+  const found = await resolveScopedSurface({
+    userId: input.userId,
+    type: "whiteboard",
+    place: input.place,
+    create: input.create ?? true,
+    confinedWorkspaceId: input.confinedWorkspaceId,
+  });
+  return {
+    viewId: found.view?.id ?? null,
+    created: found.status === "created",
+    place: input.place,
+  };
+}

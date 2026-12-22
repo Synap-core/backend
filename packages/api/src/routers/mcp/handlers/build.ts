@@ -1463,19 +1463,37 @@ export const buildHandlers = {
       keyWorkspaceId,
     } = ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
-    // The schema takes "": a blank viewId is refused here.
-    const viewId = args.viewId.trim();
-    if (!viewId)
-      return toolError(
-        `Tool '${toolName}': viewId is required: the whiteboard view's id (synap_list_views).`
-      );
-    const badId = fullUuidError(toolName, "viewId", viewId);
-    if (badId) return badId;
-    const { PlaceOnBoardRequestSchema } =
+    const { PlaceOnBoardRequestSchema, BoardPlaceSchema } =
       await import("@synap-core/types/whiteboard");
+    // The board: by its id, or by the place it belongs to (made by the first
+    // placement). Exactly one; a blank viewId counts as none.
+    const viewId = args.viewId?.trim() || undefined;
+    if (viewId && args.place !== undefined)
+      return toolError(
+        `Tool '${toolName}': name the board once: viewId or place, not both.`
+      );
+    let place: import("@synap-core/types/whiteboard").BoardPlace | undefined;
+    if (viewId) {
+      const badId = fullUuidError(toolName, "viewId", viewId);
+      if (badId) return badId;
+    } else if (args.place !== undefined) {
+      const parsedPlace = BoardPlaceSchema.safeParse(args.place);
+      if (!parsedPlace.success) {
+        return toolError(
+          `Tool '${toolName}': place: ${parsedPlace.error.issues
+            .map((i) => `${i.path.join(".") || "place"}: ${i.message}`)
+            .join("; ")}`
+        );
+      }
+      place = parsedPlace.data;
+    } else {
+      return toolError(
+        `Tool '${toolName}': name the board: viewId (synap_list_views) or place ({kind: pod|space|project|junction, workspaceId?, projectId?}).`
+      );
+    }
     // The board request's own schema (shared with Hub REST), stricter than
     // the open objects the input advertises.
-    const { viewId: _viewId, ...request } = args;
+    const { viewId: _viewId, place: _place, ...request } = args;
     const parsed = PlaceOnBoardRequestSchema.safeParse(request);
     if (!parsed.success) {
       return toolError(
@@ -1489,7 +1507,7 @@ export const buildHandlers = {
     try {
       return ok(
         await placeOnBoard({
-          viewId,
+          ...(viewId ? { viewId } : { place }),
           userId,
           agentUserId: agentUserId ?? null,
           confinedWorkspaceId: keyWorkspaceId ?? null,

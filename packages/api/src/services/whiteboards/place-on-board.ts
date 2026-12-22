@@ -2,8 +2,10 @@
  * placeOnBoard — the ONE governed door for an agent (or a person) to put
  * things on a whiteboard and to change or remove what is there.
  *
- * Doors: Hub `POST /api/hub/whiteboards/:viewId/placements`, MCP
- * `synap_place_on_board`, the builtin `output.generate` verb, and the
+ * Doors: Hub `POST /api/hub/whiteboards/:viewId/placements` (and
+ * `POST /api/hub/whiteboards/placements`, the board named by its PLACE and
+ * made by the first placement), MCP `synap_place_on_board` (`viewId` or
+ * `place`), the builtin `output.generate` verb, and the
  * `whiteboard/*` proposal executors (approval replays `applyPlacement` /
  * `applyShapeChanges`). Nothing else writes board records from the server;
  * the old `board:place` socket fan-out is retired (it duplicated shapes on
@@ -62,8 +64,10 @@ import {
   placedShapeId,
   type BoardPlaceFailure,
   type BoardPlacePartResult,
+  type BoardPlace,
   type BoardPlacedBy,
   type BoardPlacementOptions,
+  type BoardPlacementTouch,
   type BoardRecord,
   type BoardResourceRef,
   type BoardShapeUpdate,
@@ -89,6 +93,7 @@ import {
   resolveBoardView,
   type ResolvedBoard,
 } from "./read-board-scene.js";
+import { ScopedBoardError, resolveBoardOfPlace } from "./scoped-board.js";
 import {
   createHtmlCellInstance,
   insertCellInstance,
@@ -759,8 +764,11 @@ export async function buildPlacement(input: {
 }): Promise<{
   records: BoardRecord[];
   shapeIds: string[];
-  /** Meta touches on shapes the board holds (a reused conversation frame). */
-  touch: Array<{ shapeId: string; meta: Record<string, unknown> }>;
+  /**
+   * Changes to shapes the board holds: a reused conversation frame's meta,
+   * and a section's size when it grew to hold the placement.
+   */
+  touch: BoardPlacementTouch[];
 }> {
   assertEmbeddableResources(input.resources);
   assertHtmlResources(input.resources);
@@ -859,7 +867,14 @@ function placeOrigin(by: BoardPlacedBy): string {
 // ── The door ────────────────────────────────────────────────────────────────
 
 export interface PlaceOnBoardInput {
-  viewId: string;
+  /** The board, by its view id. Exactly one of `viewId` and `place`. */
+  viewId?: string;
+  /**
+   * The board, by the place it belongs to (`BoardPlace`): resolved through
+   * the one resolver, and MADE by the first placement when the place has none
+   * (a call that only updates or removes never makes one).
+   */
+  place?: BoardPlace;
   /** The person the call is for (the key's linked user). */
   userId: string;
   /** The agent acting, when one is. */
@@ -894,6 +909,54 @@ function deniedError(perm: Gate): BoardPlaceError | null {
 }
 
 /**
+ * The view id the call names: `viewId`, or the board of `place` (made now
+ * when the call creates shapes and the place has none). The checks that need
+ * no board run first, so a call refused on its own never makes an empty board.
+ */
+async function boardViewIdOf(input: PlaceOnBoardInput): Promise<string> {
+  if (input.viewId && input.place) {
+    throw new BoardPlaceError(
+      "bad_request",
+      "Name the board once: viewId or place, not both."
+    );
+  }
+  if (input.viewId) return input.viewId;
+  if (!input.place) {
+    throw new BoardPlaceError(
+      "bad_request",
+      "Name the board: viewId (synap_list_views) or place."
+    );
+  }
+  const resources = input.request.resources ?? [];
+  assertEmbeddableResources(resources);
+  assertHtmlResources(resources);
+  let found: Awaited<ReturnType<typeof resolveBoardOfPlace>>;
+  try {
+    found = await resolveBoardOfPlace({
+      userId: input.userId,
+      place: input.place,
+      create: resources.length > 0,
+      confinedWorkspaceId: input.confinedWorkspaceId,
+    });
+  } catch (err) {
+    if (err instanceof ScopedBoardError) {
+      throw new BoardPlaceError(
+        err.reason === "forbidden" ? "denied" : "not_found",
+        err.message
+      );
+    }
+    throw err;
+  }
+  if (!found.viewId) {
+    throw new BoardPlaceError(
+      "not_found",
+      "This place has no board yet, so it holds no shape to change. Place something on it first."
+    );
+  }
+  return found.viewId;
+}
+
+/**
  * Place on a board, or change what it holds.
  *
  * Order: (1) the floor and every check that needs no write (frame, shapes,
@@ -910,9 +973,10 @@ export async function placeOnBoard(
   // The same identity governance uses (`getActingAgentUserId() ?? supplied`):
   // an agent acting through a key is pending-marked and governed as an agent.
   const agentUserId = getActingAgentUserId() ?? input.agentUserId ?? null;
+  const viewId = await boardViewIdOf(input);
   const board = await readBoard(() =>
     resolveBoardView({
-      viewId: input.viewId,
+      viewId,
       userId: input.userId,
       confinedWorkspaceId: input.confinedWorkspaceId,
     })
