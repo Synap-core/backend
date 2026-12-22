@@ -28,11 +28,10 @@ import {
   type GoalStanding,
 } from "../goal-standing-model";
 import { WORK_MAP_CATALOGS } from "../../work-map/copy";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const DOOR =
   "underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
-const RETRY =
-  "text-[12.5px] text-foreground/80 underline decoration-foreground/30 underline-offset-2 hover:text-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /** The two reads of where a goal sits, and the facts and line they give (the pillars go to the rail's Progress by space). */
 export function useGoalStanding(input: {
@@ -157,15 +156,13 @@ export function GoalRollup({
         </p>
       )}
       {failed && (
-        <p
-          role="alert"
-          className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-status-down"
-        >
-          {t("goal.rollup.failed")}
-          <button type="button" className={RETRY} onClick={onRetry}>
-            {t("goal.retry")}
-          </button>
-        </p>
+        <div>
+          <ResourceRowError
+            compact
+            message={t("goal.rollup.failed")}
+            onRetry={onRetry}
+          />
+        </div>
       )}
     </div>
   );

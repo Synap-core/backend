@@ -26,22 +26,13 @@ import { useState } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { automationsT } from "./copy";
+import { ResourceRowError } from "../../components/resource-row";
+import { personError } from "../../../_lib/person-error";
 
 export interface MovingAutomation {
   id: string;
   name: string;
   workspaceId: string;
-}
-
-/**
- * The pod's own message, only when it is plain text: a JSON-looking one
- * ("{" or "[") is dropped. Joined to the catalog's "failed" line.
- */
-export function failureText(err: unknown, failed: string): string {
-  const m = err instanceof Error ? err.message.trim() : "";
-  return m && !m.startsWith("{") && !m.startsWith("[")
-    ? `${failed} ${m}`
-    : failed;
 }
 
 /** The row's ⋯ menu: one verb, "Move to a space…". */
@@ -126,7 +117,7 @@ export function MoveToSpaceSheet({
       });
     } catch (err) {
       // The pod's refusal names what would break: shown when it is plain text.
-      setError(failureText(err, t("move.failed")));
+      setError(personError(err, t("move.failed")));
       return;
     }
     close();
@@ -151,14 +142,11 @@ export function MoveToSpaceSheet({
       isConfirmDisabled={!to}
     >
       {spacesFailed ? (
-        <div className="flex items-center gap-2 text-[12.5px] text-status-down">
-          <span>{t("move.spacesFailed")}</span>
-          {onRetrySpaces && (
-            <Button size="sm" variant="light" onPress={onRetrySpaces}>
-              {t("move.retry")}
-            </Button>
-          )}
-        </div>
+        <ResourceRowError
+          compact
+          message={t("move.spacesFailed")}
+          onRetry={onRetrySpaces}
+        />
       ) : options.length === 0 ? (
         <p className="text-[12.5px] text-foreground/65">{t("move.none")}</p>
       ) : (

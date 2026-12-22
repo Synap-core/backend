@@ -23,4 +23,20 @@ describe("personError", () => {
   ])("never shows raw text: %j", (err) => {
     expect(personError(err)).toBe(en["error.tryAgain"]);
   });
+
+  it.each([
+    "Pod returned 500.",
+    "Request failed with status code 502",
+    "HTTP 403 Forbidden for this route",
+    "Failed to fetch",
+    "Cannot read properties of undefined (reading 'id')",
+  ])("never shows a status or the runtime's words: %s", (message) => {
+    expect(personError(new Error(message))).toBe(en["error.tryAgain"]);
+  });
+
+  it("says the caller's sentence when the pod's is not one", () => {
+    expect(personError(new Error("Failed to fetch"), "Couldn’t move it.")).toBe(
+      "Couldn’t move it."
+    );
+  });
 });

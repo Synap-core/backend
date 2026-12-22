@@ -23,6 +23,7 @@ import { SectionCard } from "../../../components/section-card";
 import { SegmentedChoice } from "../../../components/segmented-choice";
 import { useConsoleRole } from "../../../components/side-nav-role";
 import { en, fr } from "./appearance-copy";
+import { ResourceRowError } from "../../../components/resource-row";
 
 const CATALOGS = { en, fr };
 const API = "/api/console-theme";
@@ -57,6 +58,7 @@ export function AppearanceSetting() {
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const checkSeq = useRef(0);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -74,7 +76,7 @@ export function AppearanceSetting() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
 
   /** Check a draft: the newest answer wins, an older one that lands late is dropped. */
   const runCheck = (css: string) => {
@@ -180,7 +182,15 @@ export function AppearanceSetting() {
     <SectionCard title={t("title")} hint={t("hint")}>
       <div className="flex flex-col gap-4">
         <ModeSwitch t={t} />
-        <Status stored={stored} t={t} locale={locale} />
+        <Status
+          stored={stored}
+          t={t}
+          locale={locale}
+          onRetry={() => {
+            setStored({ state: "loading" });
+            setAttempt((n) => n + 1);
+          }}
+        />
 
         {isAdmin && stored.state === "ready" && stored.supported ? (
           <div className="flex flex-col gap-3">
@@ -319,8 +329,10 @@ function Status({
   stored,
   t,
   locale,
+  onRetry,
 }: {
   stored: Stored;
+  onRetry: () => void;
   t: T;
   locale: string;
 }) {
@@ -328,9 +340,10 @@ function Status({
     return <p className="text-[13px] text-foreground/65">…</p>;
   if (stored.state === "failed")
     return (
-      <p role="alert" className="text-[12.5px] text-status-down">
-        {t("status.loadFailed")}. {t("status.loadFailedHint")}
-      </p>
+      <ResourceRowError
+        message={`${t("status.loadFailed")}. ${t("status.loadFailedHint")}`}
+        onRetry={onRetry}
+      />
     );
   if (!stored.supported)
     return (

@@ -82,6 +82,11 @@ export function usePodRoles() {
       (!!podAdminWorkspaceId && membersQuery.isLoading) ||
       isAuthRedirecting,
     isError: workspacesQuery.isError || membersQuery.isError,
+    /** Re-reads whichever of the two failed. */
+    retry: () => {
+      if (workspacesQuery.isError) void workspacesQuery.refetch();
+      if (membersQuery.isError) void membersQuery.refetch();
+    },
     ownerChangeError: ownerChangeQuery.isError,
   };
 }

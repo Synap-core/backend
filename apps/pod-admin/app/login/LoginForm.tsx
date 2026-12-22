@@ -21,14 +21,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Input } from "@heroui/react";
-import {
-  ShieldCheck,
-  AlertCircle,
-  KeyRound,
-  Lock,
-  RefreshCw,
-  UserPlus,
-} from "lucide-react";
+import { ShieldCheck, KeyRound, Lock, RefreshCw, UserPlus } from "lucide-react";
 import {
   collectErrorMessages,
   COOKIE_SCOPE_COPY,
@@ -59,6 +52,8 @@ import {
 } from "../../lib/login-hint";
 import { flowDestination, signInHref } from "../../lib/sign-in-href";
 import { SignInCard } from "./sign-in-card";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
 
 interface LoginFormProps {
   returnTo: string;
@@ -236,9 +231,7 @@ export function LoginForm({
         if (errors.length) setError(errors.join(" "));
       } catch (err) {
         if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : "Failed to load sign-in"
-          );
+          setError(personError(err, "Failed to load sign-in"));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -281,7 +274,7 @@ export function LoginForm({
       setFlowKind("login");
       setValues(withLoginHint(extractInitialValues(r.flow), r.flow, loginHint));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load sign-in");
+      setError(personError(err, "Failed to load sign-in"));
     } finally {
       setLoading(false);
     }
@@ -343,10 +336,10 @@ export function LoginForm({
               return;
             }
           }
-          setError(r.structuralError.message ?? "Sign-in failed.");
+          setError(personError(r.structuralError, "Sign-in failed."));
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Sign-in failed");
+        setError(personError(err, "Sign-in failed"));
       } finally {
         setSubmitting(false);
       }
@@ -704,15 +697,7 @@ function FlowFields({
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit}>
       {linking ? <AccountLinkNotice email={linking.email} /> : null}
-      {error ? (
-        <div
-          className="flex items-start gap-2 rounded-medium bg-danger/10 p-3 text-[13px] text-danger ring-1 ring-inset ring-danger/30"
-          role="alert"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      ) : null}
+      {error ? <ResourceRowError message={error} /> : null}
 
       {inputs.map((node, idx) => {
         const attrs = node.attributes ?? {};
@@ -822,21 +807,18 @@ function FlowFields({
 function ErrorPanel({
   message,
   onRetry,
-  actionLabel = "Try again",
+  actionLabel,
 }: {
   message: string;
   onRetry: () => void;
+  /** A way out that is not "read it again": drawn as its own button. */
   actionLabel?: string;
 }) {
+  if (!actionLabel)
+    return <ResourceRowError message={message} onRetry={onRetry} />;
   return (
     <div className="flex flex-col gap-3">
-      <div
-        className="flex items-start gap-2 rounded-medium bg-danger/10 p-3 text-[13px] text-danger ring-1 ring-inset ring-danger/30"
-        role="alert"
-      >
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>{message}</span>
-      </div>
+      <ResourceRowError message={message} />
       <Button
         size="sm"
         variant="flat"

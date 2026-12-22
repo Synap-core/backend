@@ -6,12 +6,12 @@
  * `enforce` keeps, and the one sentence that says what that means. A failed
  * count is said, with Try again; it never reads as "none".
  */
-import { Button } from "@heroui/react";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 import { useWaysIn } from "./use-ways-in";
 import { WAYS_IN_ANCHOR, waysInMark } from "./ways-in-model";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -34,14 +34,11 @@ export function WaysInHeader() {
       </div>
       <p className="text-[13px] text-foreground/65">{t("waysIn.hint")}</p>
       {state.kind === "failed" ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p role="alert" className="text-[12.5px] text-status-down">
-            {t("waysIn.failed")}
-          </p>
-          <Button size="sm" variant="flat" radius="md" onPress={retry}>
-            {t("waysIn.retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          compact
+          message={t("waysIn.failed")}
+          onRetry={retry}
+        />
       ) : mark ? (
         <p
           className={

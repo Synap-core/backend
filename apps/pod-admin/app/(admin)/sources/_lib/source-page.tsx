@@ -102,6 +102,7 @@ import {
   useConnectionFacts,
   type SourceConnectionFacts,
 } from "./use-source-name";
+import { personError } from "../../../_lib/person-error";
 
 const FEED_PAGE = 30;
 const OUTCOMES = [
@@ -758,7 +759,12 @@ function IntakeSection({
   connectionId: string;
   kind: string;
   row: SyncRowInput;
-  intake: { isLoading: boolean; isError: boolean; refetch: () => unknown };
+  intake: {
+    isLoading: boolean;
+    isError: boolean;
+    isFetching: boolean;
+    refetch: () => unknown;
+  };
   kindIntake: KindIntakeInput | null;
   toolName: string;
   spaceName: (id: string | null) => string;
@@ -834,14 +840,19 @@ function IntakeSection({
               <span className="text-foreground/65">{t("in.noRulesWhy")}</span>
             </span>
           ) : kindIntake.error ? (
-            <div role="alert" className="text-status-down">
-              <p>{t("in.rulesFailed")}</p>
-              {readableError(kindIntake.error) && (
-                <p className="text-foreground/65">
-                  {readableError(kindIntake.error)}
-                </p>
-              )}
-            </div>
+            <ResourceRowError
+              compact
+              message={t("in.rulesFailed")}
+              hint={
+                readableError(kindIntake.error) && (
+                  <span className="text-foreground/65">
+                    {readableError(kindIntake.error)}
+                  </span>
+                )
+              }
+              retrying={intake.isFetching}
+              onRetry={() => void intake.refetch()}
+            />
           ) : exclude.length > 0 ? (
             <span className="flex flex-wrap gap-1.5">
               {exclude.map((r) => (
@@ -973,9 +984,7 @@ function RereadModal({
       isPending={reread.isPending}
       canSubmit={since !== null}
       error={
-        reread.error
-          ? (readableError(reread.error.message) ?? t("reread.failed"))
-          : null
+        reread.error ? personError(reread.error, t("reread.failed")) : null
       }
       onClose={onClose}
       onSubmit={() => {

@@ -30,6 +30,7 @@ import { countNoun, type InstallConnection } from "./catalog-model";
 import { riskLines } from "./sources-model";
 import type { en } from "./install-copy";
 import type { MarketPreflight, PreflightReport } from "./types";
+import { readableError } from "../../../../lib/format";
 
 export type InstallT = TFunction<typeof en>;
 
@@ -839,7 +840,7 @@ export function tryAnswerOf(answer: unknown): TryAnswer {
           : typeof a.message === "string"
             ? a.message
             : null;
-      return { kind: "refused", message: said };
+      return { kind: "refused", message: readableError(said) ?? null };
     }
   }
 }

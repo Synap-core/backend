@@ -47,6 +47,7 @@ import {
   type PublicCopyStatusState,
   type PublicSectionView,
 } from "./public-section-model";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 /** What the section needs from its page: its state and its acts. */
 export interface PublicCopy {
@@ -128,17 +129,11 @@ function PublicBody({
       );
     case "unread":
       return (
-        <>
-          <p className={LINE}>{t("share.public.unread")}</p>
-          <Button
-            size="sm"
-            variant="bordered"
-            radius="md"
-            onPress={copy.onRetry}
-          >
-            {t("share.public.retry")}
-          </Button>
-        </>
+        <ResourceRowError
+          compact
+          message={t("share.public.unread")}
+          onRetry={copy.onRetry}
+        />
       );
     case "notAllowed":
       return <p className={LINE}>{t("share.public.notAllowed")}</p>;

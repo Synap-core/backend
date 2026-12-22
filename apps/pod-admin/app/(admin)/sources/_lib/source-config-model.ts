@@ -52,7 +52,7 @@ export function testOutcome(result: TestResult, t: SourceT): TestOutcome {
           : t("test.ok"),
     };
   }
-  const why = result.error?.trim();
+  const why = readableError(result.error);
   return {
     kind: "error",
     message: why ? t("test.error", { why }) : t("test.errorNoReason"),
@@ -95,7 +95,7 @@ export function lastTestLine(
 ): string {
   if (!row.lastTestedAt || !row.lastTestStatus) return t("lastTest.never");
   if (row.lastTestStatus === "ok") return t("lastTest.ok", { when });
-  const why = row.lastTestError?.trim();
+  const why = readableError(row.lastTestError);
   return why
     ? t("lastTest.errorWhy", { when, why })
     : t("lastTest.error", { when });

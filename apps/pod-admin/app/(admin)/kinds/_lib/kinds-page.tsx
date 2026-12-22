@@ -65,6 +65,7 @@ import {
   linkedKinds,
   type KindCard,
 } from "./kind-cards-model";
+import { personError } from "../../../_lib/person-error";
 
 /** How the kinds are drawn: their cards, or the bundle's `kinds-map` cell. */
 export type KindsView = "gallery" | "map";
@@ -158,7 +159,7 @@ export function KindsPage() {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "That kind wasn’t sent to Review",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },

@@ -70,7 +70,7 @@ describe("ProjectFilterMenu", () => {
     expect(out.textContent).toContain(en["home.filter.failed"]);
     expect(out.textContent).not.toContain(en["home.filter.all"]);
     const button = [...out.querySelectorAll("button")].find(
-      (b) => b.textContent === en["home.filter.retry"]
+      (b) => b.textContent === "Retry"
     );
     expect(button).toBeDefined();
     act(() =>

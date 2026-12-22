@@ -55,7 +55,6 @@ export const en = {
   "pending.door": "Review the approval",
   "failed.mark": "Couldn’t check",
   "failed.line": "Your {service} account couldn’t be checked.",
-  retry: "Try again",
   disconnect: "Disconnect",
   "disconnect.title": "Disconnect {service}?",
   "disconnect.consequence":
@@ -111,7 +110,6 @@ export const fr: Catalog<typeof en> = {
   "pending.door": "Voir l’approbation",
   "failed.mark": "Vérification impossible",
   "failed.line": "Votre compte {service} n’a pas pu être vérifié.",
-  retry: "Réessayer",
   disconnect: "Déconnecter",
   "disconnect.title": "Déconnecter {service} ?",
   "disconnect.consequence":

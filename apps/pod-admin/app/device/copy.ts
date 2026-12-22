@@ -35,7 +35,6 @@ export const en = {
   "done.title": "Return to your terminal",
   "locked.title": "Too many wrong codes",
   "failed.read": "Couldn't read this request: {message}",
-  "failed.retry": "Retry",
   loading: "Reading…",
   /** Under "Move your Claude Code here": one agent, not a second one. */
   "move.keeps":
@@ -69,7 +68,6 @@ export const fr: Catalog<typeof en> = {
   "done.title": "Retournez à votre terminal",
   "locked.title": "Trop de codes erronés",
   "failed.read": "Impossible de lire cette demande : {message}",
-  "failed.retry": "Réessayer",
   loading: "Lecture…",
   "move.keeps":
     "Le même agent, avec son historique et ses règles, désormais sur cet ordinateur avec une nouvelle clé. Aucun second agent n’est créé.",

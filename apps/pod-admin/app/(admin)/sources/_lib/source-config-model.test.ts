@@ -37,10 +37,16 @@ describe("testOutcome", () => {
   });
 
   it("a failed probe is an error carrying the probe's own reason, never a success", () => {
-    expect(testOutcome({ ok: false, error: "HTTP 401" }, t)).toEqual({
-      kind: "error",
-      message: "The source did not answer: HTTP 401",
-    });
+    expect(testOutcome({ ok: false, error: "The key was refused" }, t)).toEqual(
+      {
+        kind: "error",
+        message: "The source did not answer: The key was refused",
+      }
+    );
+    // An HTTP status is not words: it is never drawn.
+    expect(testOutcome({ ok: false, error: "HTTP 401" }, t).message).toBe(
+      "The source did not answer, and gave no reason."
+    );
   });
 
   it("a failed probe with no reason still reads as a failure", () => {
@@ -75,11 +81,15 @@ describe("lastTestLine", () => {
     );
     expect(
       lastTestLine(
-        { ...base, lastTestStatus: "error", lastTestError: "timeout" },
+        {
+          ...base,
+          lastTestStatus: "error",
+          lastTestError: "The provider timed out",
+        },
         "2 h ago",
         t
       )
-    ).toBe("Failed 2 h ago: timeout");
+    ).toBe("Failed 2 h ago: The provider timed out");
   });
 });
 

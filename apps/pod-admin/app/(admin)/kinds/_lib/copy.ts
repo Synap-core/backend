@@ -86,7 +86,6 @@ export const en = {
     "Change the kind “{name}” (kind {slug}): its fields and its stages, with synap_define_kind and synap_declare_lifecycle. Send it as a proposal for me to approve.",
   "failed.title": "The pod didn’t answer for this kind.",
   "failed.body": "Nothing is lost: its records are still on the pod.",
-  "failed.retry": "Try again",
   "section.failed": "Couldn’t read this part.",
   // A brand-new, empty kind
   "empty.title": "Where {name} records will come from",
@@ -290,7 +289,6 @@ export const fr: Catalog<typeof en> = {
     "Change le type « {name} » (kind {slug}) : ses champs et ses étapes, avec synap_define_kind et synap_declare_lifecycle. Envoie-le en proposition pour que je l’approuve.",
   "failed.title": "Le pod n’a pas répondu pour ce type.",
   "failed.body": "Rien n’est perdu : ses fiches sont toujours sur le pod.",
-  "failed.retry": "Réessayer",
   "section.failed": "Impossible de lire cette partie.",
   "empty.title": "D’où viendront les fiches {name}",
   "empty.lede": "Aucune fiche de ce type n’existe encore, et rien n’en fait.",

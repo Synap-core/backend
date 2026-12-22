@@ -398,14 +398,14 @@ describe("ConnectedObjects", () => {
     expect(html).not.toContain("Preview couldn’t be read.");
   });
 
-  it("a failed preview offers Try again", () => {
+  it("a failed preview offers Retry", () => {
     graph = {
       data: {
         neighbors: [neighbor({ id: "f", name: "x.png", subtype: "file" })],
       },
     };
     files = { [uid("f")]: { error: new Error("nope") } };
-    expect(draw()).toContain("Try again");
+    expect(draw()).toContain(">Retry<");
   });
 
   it("a connected HTML page is drawn WITHOUT the pod bridge and says so", () => {
