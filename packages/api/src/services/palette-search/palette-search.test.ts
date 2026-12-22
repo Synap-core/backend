@@ -378,7 +378,11 @@ describe("the kind words", () => {
   it("a bare kind browses the index with * and scores the rows above the floor; no find", async () => {
     const { d, calls } = deps({
       index: async () => ({
-        results: [hit("f1", "entities", "Anything at all")],
+        results: [
+          hit("f1", "entities", "Anything at all", 100, {
+            entityType: "finding",
+          }),
+        ],
         found: 1,
         searchTimeMs: 1,
       }),
@@ -391,7 +395,10 @@ describe("the kind words", () => {
     });
     expect(calls.find).toHaveLength(0);
     expect(a.rows.map((r) => r.id)).toEqual(["f1"]);
-    expect(a.kinds).toEqual([{ slug: "finding", name: "Findings", score: 1 }]);
+    // The named kind carries its count: the one finding the index matched.
+    expect(a.kinds).toEqual([
+      { slug: "finding", name: "Findings", score: 1, count: 1 },
+    ]);
     expect(a.sources.find((s) => s.source === "find")?.state).toBe("skipped");
   });
 
