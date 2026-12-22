@@ -649,20 +649,6 @@ provisionRouter.post("/update-settings", async (c) => {
     { from: applied.previous.channel, to: applied.next.channel },
     "Update channel set by the Control Plane"
   );
-  // Same audit row as the owner's PUT, with the Control Plane as the actor.
-  await podUpdatesDeps.audit({
-    userId: "control-plane",
-    change: "pod_updates.settings_changed",
-    data: {
-      actor: "control-plane",
-      issuer: (payload as { iss?: string }).iss,
-      from: {
-        auto: applied.previous.auto,
-        channel: applied.previous.channel,
-      },
-      to: applied.next,
-    },
-  });
   return c.json({ ok: true, channel: applied.next.channel });
 });
 
