@@ -322,7 +322,7 @@ function senderIs(
 
 /**
  * Waking posts already sent on this pair: inside the rate window, or (fresh)
- * only the ones with no cause inside the hour.
+ * only the ones with no cause, or a wake-worthy intent, inside the hour.
  */
 async function countPairWakes(
   tx: Tx,
@@ -350,7 +350,13 @@ async function countPairWakes(
         isNull(messages.deletedAt),
         drizzleSql`${post}->'to'->>'sessionId' = ${p.toSessionId}`,
         drizzleSql`(${post}->>'wake')::boolean IS TRUE`,
-        ...(p.fresh ? [drizzleSql`${post}->>'cause' IS NULL`] : []),
+        // Fresh: no cause, or a wake-worthy post (a relay, or a stale cite
+        // of a message that was not the target's): a true answer is not one.
+        ...(p.fresh
+          ? [
+              drizzleSql`(${post}->>'cause' IS NULL OR ${post}->>'intent' in ('blocked_on_you', 'handoff'))`,
+            ]
+          : []),
         senderIs(post, p)
       )
     );
@@ -467,32 +473,28 @@ export async function resolveSessionPost(
       "That is your own session — post to its room with channelId and no intent."
     );
   }
-  const cited = citedCause
+  const answered = citedCause
     ? await readCause(input.userId, citedCause, fromSessionId)
     : null;
-  const answersTarget = isAnswerToTarget(cited, {
+  const cause = citedCause;
+  const answersTarget = isAnswerToTarget(answered, {
     fromSessionId,
     toSessionId: target.sessionId,
   });
+  const hop = answered ? answered.hop + 1 : 0;
 
   // `done` closes the conversation: nothing that cites it wakes anyone.
-  const closed = cited?.intent === "done";
-  // A wake-worthy post that cites a message which is not an answer to its
-  // target starts a conversation of its own: its cause is dropped, so it
-  // counts against the fresh cap and opens no chain of its own to reset.
-  const startsFresh =
-    !!cited &&
-    !closed &&
-    !answersTarget &&
-    isWakeWorthySessionPostIntent(intent);
-  const cause = startsFresh ? undefined : citedCause;
-  const answered = startsFresh ? null : cited;
-  const hop = answered ? answered.hop + 1 : 0;
+  const closed = answered?.intent === "done";
   const mayWake =
     !closed &&
     intent !== "fyi" &&
     intent !== "done" &&
     (isWakeWorthySessionPostIntent(intent) || answersTarget);
+  // A wake-worthy post is checked against the pair's fresh cap unless it is a
+  // true answer to its target: citing some other old message (a relay keeps
+  // its root and its conversation cap) must not skip the hourly pair cap.
+  const checkFresh =
+    !cause || (!answersTarget && isWakeWorthySessionPostIntent(intent));
 
   const runner = parseRunnerClientKey(getRequestClientKey());
   const base: SessionPostMeta = {
@@ -548,9 +550,12 @@ export async function resolveSessionPost(
         if (Math.max(counted, walked) >= SESSION_POST_MAX_CHAIN_WAKES) {
           wakeHeld = "chain_limit";
         }
-      } else if (
+      }
+      if (
+        checkFresh &&
+        !wakeHeld &&
         (await countPairWakes(tx, { ...pair, fresh: true })) >=
-        SESSION_POST_FRESH_WAKE_LIMIT
+          SESSION_POST_FRESH_WAKE_LIMIT
       ) {
         wakeHeld = "fresh_limit";
       }

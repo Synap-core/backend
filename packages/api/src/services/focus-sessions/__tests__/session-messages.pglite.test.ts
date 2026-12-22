@@ -988,19 +988,21 @@ describe("the loop guards: one root, one fresh cap, one lock", () => {
     expect((feed.events as Json[]).length).toBe(11);
   });
 
-  it("a blocked_on_you citing an old message from a THIRD session is fresh: the fresh cap holds the 11th", async () => {
+  it("a blocked_on_you citing an old message from a THIRD session still counts on the fresh cap: the 11th is held", async () => {
     const a = await session({ title: "A", clientKey: CLIENT_A });
     const b = await session({ title: "B", clientKey: CLIENT_B });
     await session({ title: "C", clientKey: CLIENT_C });
-    // C once sent A a note: A may cite it, but it is not B's answer.
-    const old = await post(
-      { toSessionId: a.id, intent: "fyi", content: "old" },
-      CLIENT_C
-    );
+    // C sends A a note each round: A may cite it, but it is not B's answer.
+    // A different cause each time is a different root, so only the pair's
+    // hourly fresh cap can hold the 11th.
     const wakes: unknown[] = [];
     let last: Json = {};
     for (let i = 0; i < 11; i++) {
       await ageOut(30);
+      const old = await post(
+        { toSessionId: a.id, intent: "fyi", content: `old ${i}` },
+        CLIENT_C
+      );
       last = await post(
         {
           toSessionId: b.id,
