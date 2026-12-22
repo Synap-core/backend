@@ -1,8 +1,9 @@
 /**
  * REAL-POSTGRES (PGlite) test for migration 0563 — the agent drafts open
  * today are stamped accepted once (founder decision 6207d8da, 22 Dec 2026):
- *   - an open agent or automation draft gets `metadata.triage` = { acceptedAt,
- *     acceptedBy: its user, via: 'backfill_22dec' }, keeping what it held;
+ *   - an open AGENT draft gets `metadata.triage` = { acceptedAt, acceptedBy:
+ *     its user, via: 'backfill_22dec' }, keeping what it held;
+ *   - an AUTOMATION draft stays a draft (the decision is about agents only);
  *   - a HELD RUN is left a draft (accepting it starts the run; this never
  *     does), as are a proposal package and an import run;
  *   - an accepted session keeps its own receipt; a closed one, a person's and
@@ -30,6 +31,7 @@ const ROWS: Record<string, [string, string, Record<string, unknown>]> = {
   agentDraft: ["agent", "active", {}],
   agentDraftWithReason: ["agent", "paused", { triage: { note: "kept" } }],
   automationDraft: ["automation", "forming", {}],
+  automationActiveDraft: ["automation", "active", { automationId: "r1" }],
   scheduledDraft: ["agent", "scheduled", {}],
   heldRun: [
     "agent",
@@ -76,13 +78,8 @@ describe("0563 — today's open agent drafts are opened once", () => {
     await pg.close();
   });
 
-  it("stamps each open agent or automation draft, by its own user, saying it was this backfill", async () => {
-    for (const id of [
-      "agentDraft",
-      "automationDraft",
-      "scheduledDraft",
-      "agentDraftWithReason",
-    ]) {
+  it("stamps each open agent draft, by its own user, saying it was this backfill", async () => {
+    for (const id of ["agentDraft", "scheduledDraft", "agentDraftWithReason"]) {
       const triage = await triageOf(pg, id);
       expect(triage, id).toMatchObject({
         acceptedBy: `user-of-${id}`,
@@ -96,6 +93,11 @@ describe("0563 — today's open agent drafts are opened once", () => {
     expect(await triageOf(pg, "agentDraftWithReason")).toMatchObject({
       note: "kept",
     });
+  });
+
+  it("leaves an automation draft a draft: no receipt stamped", async () => {
+    expect(await triageOf(pg, "automationDraft")).toBeNull();
+    expect(await triageOf(pg, "automationActiveDraft")).toBeNull();
   });
 
   it("never accepts a held run, a proposal package or an import run", async () => {

@@ -4,13 +4,18 @@
 -- "draft" is derived, never stored (`triage.ts`, `triagePendingWhere`): an
 -- open session of origin `agent` or `automation` with no
 -- `metadata.triage.acceptedAt`. From this release an agent's start stamps that
--- receipt at birth (`born-open.ts`). This stamps it ONCE on the drafts that
--- are open today, so they join the person's lists and needs-you, as their
+-- receipt at birth (`born-open.ts`). This stamps it ONCE on the AGENT drafts
+-- that are open today, so they join the person's lists and needs-you, as their
 -- answer chose ("Open them all").
+--
+-- AGENT ONLY: the decision is about agent sessions. Automation drafts stay
+-- drafts (an automation has opened sessions in bulk: 399 on 8 Dec), and new
+-- automation sessions are still born drafts.
 --
 -- The receipt says it was this backfill, not a person's click:
 --   metadata.triage = { …what it held, acceptedAt: now, acceptedBy: the
 --   session's user, via: 'backfill_22dec' }
+-- (`origin = 'agent'` only)
 --
 -- Left as they are, the same exclusions `triagePendingWhere` makes, plus one:
 --   - a HELD RUN (`metadata.heldRun`): accepting it is what starts the run
@@ -41,7 +46,7 @@ UPDATE "focus_sessions"
             ),
          true
        )
- WHERE "origin" IN ('agent', 'automation')
+ WHERE "origin" = 'agent'
    AND "status" IN ('active', 'paused', 'forming', 'scheduled')
    AND "metadata" #>> '{triage,acceptedAt}' IS NULL
    AND coalesce(jsonb_typeof("metadata" -> 'heldRun'), 'null') = 'null'
