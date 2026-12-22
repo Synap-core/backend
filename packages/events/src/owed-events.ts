@@ -106,12 +106,14 @@ import {
   owedEventLogged,
   pruneOwedEvents,
   registerMessageFactDoor,
+  registerProposalFactDoor,
   registerWaitFactDoor,
   settleOwedEvent,
   type EventOutboxRow,
   type MessageFactDoor,
   type OwedEventColumns,
   type OwedEventPayload,
+  type ProposalFactDoor,
   type WaitFactDoor,
 } from "@synap/database";
 import { createLogger, EVENT_SOURCES } from "@synap-core/core";
@@ -904,6 +906,29 @@ export const WAIT_FACT_DOOR: WaitFactDoor = {
 };
 
 registerWaitFactDoor(WAIT_FACT_DOOR);
+
+/**
+ * THE PROPOSAL FACT DOOR: `insertPendingProposal` owes `proposal.created`
+ * here, in the insert's transaction. One fact per proposal id. Registered at
+ * module load below.
+ */
+export const PROPOSAL_FACT_DOOR: ProposalFactDoor = {
+  owe: (tx, p) =>
+    oweEvent(tx, {
+      subjectType: "proposal",
+      subjectId: p.proposalId,
+      action: "created",
+      userId: p.userId,
+      workspaceId: p.workspaceId,
+      agentUserId: p.agentUserId,
+      sessionId: p.sessionId,
+      data: p.data,
+      dedupeKey: `proposal.created:${p.proposalId}`,
+      delivery: "full",
+    }),
+};
+
+registerProposalFactDoor(PROPOSAL_FACT_DOOR);
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

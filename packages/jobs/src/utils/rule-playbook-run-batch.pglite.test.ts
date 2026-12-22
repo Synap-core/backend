@@ -13,6 +13,7 @@
  * different batch → its own proposal (the rival "coalesce per rule while one
  * is pending" would merge them); a repeated subject → not counted twice.
  */
+import { registerProposalFactDoor } from "@synap/database";
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { randomUUID } from "node:crypto";
@@ -105,6 +106,8 @@ const pendingRuns = async () =>
   ).rows.map((r) => r.data);
 
 beforeAll(async () => {
+  // This suite's hand-built tables hold no outbox: owe no proposal fact.
+  registerProposalFactDoor(null);
   await h.client!.exec(ddlFor(proposals as unknown as PgTable));
   await h.client!.exec(ddlFor(users as unknown as PgTable));
   await h.client!.exec(ddlFor(entities as unknown as PgTable));

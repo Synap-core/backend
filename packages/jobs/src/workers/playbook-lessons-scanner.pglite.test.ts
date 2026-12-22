@@ -39,6 +39,7 @@
  * and true cross-connection concurrency (PGlite is one connection).
  */
 
+import { registerProposalFactDoor } from "@synap/database";
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -245,6 +246,8 @@ async function proposalRows() {
 }
 
 beforeAll(async () => {
+  // This suite's hand-built tables hold no outbox: owe no proposal fact.
+  registerProposalFactDoor(null);
   await import("@synap/database");
   await h.client!.exec(
     [

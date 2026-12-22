@@ -62,7 +62,6 @@ import {
   owedSlotPredicateIn,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
 import { REMEDIABLE_BLOCKED_REASONS } from "@synap/playbooks";
 
 const logger = createLogger({ module: "blocked-slot-recurrence-scanner" });
@@ -389,23 +388,6 @@ async function proposeRemedy(cluster: BlockedSlotCluster): Promise<void> {
     proposedByUserId: null,
     // OWNER FLOOR (0248): the human these blocks land on decides.
     subjectUserId: cluster.userId,
-  });
-
-  void emitSideEffects({
-    subjectType: "proposal",
-    action: "created",
-    subjectId: proposal.id,
-    userId: cluster.userId,
-    data: {
-      proposalStatus: "created",
-      targetType: "governance",
-      changeType: WORK_GUIDELINE_PROPOSAL_TYPE,
-    },
-  }).catch((err) => {
-    logger.warn(
-      { err, proposalId: proposal.id },
-      "blocked-slot-recurrence-scanner: emitSideEffects failed (non-fatal)"
-    );
   });
 
   logger.info(

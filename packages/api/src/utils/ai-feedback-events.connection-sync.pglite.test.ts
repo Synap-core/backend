@@ -19,6 +19,7 @@
  * and the `.requested` event the producer appends).
  */
 
+import { registerProposalFactDoor } from "@synap/database";
 import {
   describe,
   it,
@@ -129,6 +130,8 @@ function ddlFor(table: PgTable): string {
 let client: PGlite;
 
 beforeAll(async () => {
+  // This suite's hand-built tables hold no outbox: owe no proposal fact.
+  registerProposalFactDoor(null);
   client = new PGlite();
   await client.exec(ddlFor(proposals as unknown as PgTable));
   holder.client = client as never;

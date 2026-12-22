@@ -15,7 +15,9 @@
  * NOT emitted: NOT NULL, foreign keys, indexes, checks — a test that needs a
  * constraint asserts it on purpose, by adding it itself.
  *
- * ONE EXCEPTION, `waits`: its one-waiting-row unique index
+ * EXCEPTIONS, the unique indexes a write door's `ON CONFLICT` names:
+ * `event_outbox`'s dedupe key (every new proposal owes its fact on it), and
+ * `waits`: its one-waiting-row unique index
  * (`uq_waits_waiting`) is emitted with it, read from the migration that made
  * it (never a hand copy), because the Waits write door's dedup IS that index
  * (`INSERT … ON CONFLICT DO NOTHING`): without it a second bind silently makes
@@ -203,9 +205,36 @@ export function accessRequestsUniqueIndexDdl(): string {
     .join("\n");
 }
 
-/** A table's DDL, plus its index when the fixture must carry one (`waits`). */
+const EVENT_OUTBOX_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0502_event_outbox.sql"
+);
+
+/**
+ * The migration's `event_outbox_dedupe_uq` statement, as written there: an owe
+ * with a dedupe key names it in its ON CONFLICT. Throws when the migration no
+ * longer has it.
+ */
+function eventOutboxDedupeIndexDdl(): string {
+  const sql = readFileSync(EVENT_OUTBOX_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "event_outbox_dedupe_uq"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${EVENT_OUTBOX_MIGRATION} has no event_outbox_dedupe_uq index statement.`
+    );
+  }
+  return m[0];
+}
+
+/** A table's DDL, plus its index when the fixture must carry one. */
 function tableWithIndexDdl(table: PgTable, ddl: string): string {
-  return table === schema.waits ? `${ddl}\n${waitsUniqueIndexDdl()}` : ddl;
+  if (table === schema.waits) return `${ddl}\n${waitsUniqueIndexDdl()}`;
+  if (table === schema.eventOutbox) {
+    return `${ddl}\n${eventOutboxDedupeIndexDdl()}`;
+  }
+  return ddl;
 }
 
 /**

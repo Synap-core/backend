@@ -63,7 +63,6 @@ import type {
 } from "@synap-core/types";
 import { isEntityMergeProposalData } from "@synap-core/types";
 import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
 
 const logger = createLogger({ module: "pod-hygiene-near-dup" });
 
@@ -774,28 +773,6 @@ async function scanUser(userId: string): Promise<number> {
       proposedByUserId: null,
       // OWNER FLOOR (0248): the entity owner IS the subject here.
       subjectUserId: userId,
-    });
-
-    // Mirror createPendingProposal's proposal.created side-effects so inbox /
-    // reactors see the row. Jobs cannot import @synap/api; emitSideEffects is
-    // the W0 path (broadcastNotification lives in jobs but is optional for W0).
-    // Fire-and-forget — never fail the scan on notification errors.
-    void emitSideEffects({
-      subjectType: "proposal",
-      action: "created",
-      subjectId: proposal.id,
-      userId,
-      workspaceId: workspaceId ?? undefined,
-      data: {
-        proposalStatus: "created",
-        targetType: "entity",
-        changeType: "merge",
-      },
-    }).catch((err) => {
-      logger.warn(
-        { err, proposalId: proposal.id, userId },
-        "pod-hygiene.near-dup: emitSideEffects failed (non-fatal)"
-      );
     });
 
     pendingKeys.add(key);
