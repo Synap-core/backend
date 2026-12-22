@@ -73,7 +73,7 @@ export const fr: Catalog<typeof en> = {
   "card.lastArrival": "Dernière arrivée {when}",
   "card.noArrival": "Rien n’est encore arrivé",
   "card.notMine": "D’un autre membre",
-  "card.poller": "Ancien flux du serveur",
+  "card.poller": "Ancien flux du pod",
   "kind.raw": "Tout ce qui est envoyé",
   "store.connection": "comptes connectés",
   "store.webhook_subscription": "sources par webhook",
@@ -83,11 +83,11 @@ export const fr: Catalog<typeof en> = {
   "list.label": "Sources",
   failed: "Impossible de lire vos sources.",
   failedEveryone: "Impossible de lire les sources de tous les membres.",
-  failedPollers: "Impossible de lire les anciens flux du serveur.",
+  failedPollers: "Impossible de lire les anciens flux du pod.",
   retry: "Réessayer",
   "empty.title": "Connectez votre messagerie, votre agenda ou un flux",
   "empty.body":
-    "Une source fait entrer des données dans votre serveur, pour que Synap puisse travailler avec.",
+    "Une source fait entrer des données dans votre pod, pour que Synap puisse travailler avec.",
   emptyFiltered:
     "Aucune source ne correspond. Retirez un filtre pour voir les autres.",
   clearFilters: "Effacer les filtres",

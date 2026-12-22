@@ -7290,6 +7290,10 @@
               "type": "object",
               "properties": {
                 "id": { "type": "string" },
+                "connectionIds": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
                 "store": {
                   "type": "string",
                   "enum": [
@@ -24914,6 +24918,13 @@
                                         },
                                         "required": ["property", "in"],
                                         "additionalProperties": false
+                                      },
+                                      "params": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "string",
+                                          "maxLength": 2000
+                                        }
                                       }
                                     },
                                     "required": ["on"],
@@ -25058,6 +25069,13 @@
                                     },
                                     "required": ["property", "in"],
                                     "additionalProperties": false
+                                  },
+                                  "params": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string",
+                                      "maxLength": 2000
+                                    }
                                   }
                                 },
                                 "required": ["on"],
@@ -30866,6 +30884,13 @@
                                         },
                                         "required": ["property", "in"],
                                         "additionalProperties": false
+                                      },
+                                      "params": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "string",
+                                          "maxLength": 2000
+                                        }
                                       }
                                     },
                                     "required": ["on"],
@@ -31010,6 +31035,13 @@
                                     },
                                     "required": ["property", "in"],
                                     "additionalProperties": false
+                                  },
+                                  "params": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string",
+                                      "maxLength": 2000
+                                    }
                                   }
                                 },
                                 "required": ["on"],
@@ -38733,6 +38765,13 @@
                               },
                               "required": ["property", "in"],
                               "additionalProperties": false
+                            },
+                            "params": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string",
+                                "maxLength": 2000
+                              }
                             }
                           },
                           "required": ["on"],
@@ -41690,6 +41729,110 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Automation" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/automations/convert-starters": {
+      "post": {
+        "tags": ["Automations"],
+        "summary": "Move one-step starts onto their processes",
+        "description": "Turns each live automation whose whole flow is `trigger → run one playbook` into an activator declared on that playbook (with its params), and archives the automation. Both writes go through the governed doors: an agent's call files proposals, a person's applies. `dryRun` (default true) reports what would move and writes nothing. A flow with steps of its own, and a start an activator cannot say exactly, are skipped with the reason.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dryRun": { "type": "boolean" },
+                  "workspaceId": {
+                    "type": ["string", "null"],
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One outcome per starter: converted (with the proposals filed), would_convert, skipped (with the reason) or failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dryRun": { "type": "boolean" },
+                    "outcomes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "automationId": { "type": "string" },
+                          "automationName": { "type": "string" },
+                          "playbookId": { "type": "string" },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "converted",
+                              "would_convert",
+                              "skipped",
+                              "failed"
+                            ]
+                          },
+                          "activatorKey": { "type": "string" },
+                          "reason": { "type": "string" },
+                          "activatorWrite": {
+                            "type": "string",
+                            "enum": ["proposed", "applied"]
+                          },
+                          "retireWrite": {
+                            "type": "string",
+                            "enum": ["proposed", "applied"]
+                          },
+                          "proposalIds": {
+                            "type": "array",
+                            "items": { "type": "string" }
+                          }
+                        },
+                        "required": [
+                          "automationId",
+                          "automationName",
+                          "playbookId",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["dryRun", "outcomes"]
+                }
               }
             }
           },

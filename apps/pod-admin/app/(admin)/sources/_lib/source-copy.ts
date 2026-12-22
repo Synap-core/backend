@@ -10,7 +10,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   // Header: one sentence on the state (the chip is the phase's own word).
-  "summary.not_started": "Nothing has come in yet.",
+  "summary.not_started": "Nothing has arrived yet.",
   "summary.fetching": "Bringing in what changed.",
   "summary.review_ready":
     "What it found waits for your review before anything lands.",
@@ -89,18 +89,19 @@ export const en = {
   "reread.date": "From",
   "reread.submit": "Bring in again",
   "reread.done": "It brings {kinds} in again from {date}.",
+  "reread.failed": "Couldn’t bring it in again.",
   "in.asks": "Asks first",
   "in.asks.yes": "Asks you first",
   "in.asks.no": "Lands without asking",
   "in.edit": "Edit what it skips",
   "in.try": "Try these rules",
-  "in.tryFailed": "Couldn’t try the rules: {error}",
+  "in.tryFailed": "Couldn’t try the rules.",
   "in.noRules": "Rules can’t filter this kind yet.",
   "in.noRulesWhy":
     "Its tool brings it without a mapping rules can read. Everything of this kind comes in.",
   "in.invite":
     "{tool} suggests skipping: {rules}. Nothing is skipped until you choose.",
-  "in.rulesFailed": "Couldn’t read the rules of this kind: {error}",
+  "in.rulesFailed": "Couldn’t read the rules of this kind.",
   "in.rulesReadFailed": "Couldn’t read what this source skips.",
   // The dry run's line.
   "trial.line":
@@ -130,7 +131,6 @@ export const en = {
   "feed.byRule": "by {rule}",
   "feed.unreadable": "couldn’t be read",
   "feed.anItem": "An item",
-  "feed.itemId": "Its id in {service}: {id}",
   "feed.from": "from {sender}",
   "feed.extracted": "taken from an item not kept",
   "feed.gone": "no longer in the pod",
@@ -164,7 +164,7 @@ export const en = {
   "rules.cancel": "Cancel",
   "rules.save": "Save rules",
   "rules.saved": "Rules saved. The next run applies them.",
-  "rules.saveFailed": "Couldn’t save the rules: {error}",
+  "rules.saveFailed": "Couldn’t save the rules.",
   "rules.empty":
     "Its tool suggests no rule for this kind, and you have none yet.",
   "rules.form.title.new": "New rule",
@@ -207,7 +207,7 @@ export const fr: Catalog<typeof en> = {
   "failure.provider_setup":
     "{service} refuse tant qu’un réglage n’est pas activé de son côté.",
   "failure.provider_setup.member":
-    "{service} refuse tant qu’un réglage n’est pas activé de son côté. Demandez à l’admin de votre serveur de l’activer.",
+    "{service} refuse tant qu’un réglage n’est pas activé de son côté. Demandez à l’admin de votre pod de l’activer.",
   "failure.permission":
     "Il lui faut une permission que vous pouvez accorder : sa demande vous attend.",
   "failure.rate_limit":
@@ -240,7 +240,7 @@ export const fr: Catalog<typeof en> = {
   "sync.failed": "Impossible de lancer une synchronisation.",
   "notYours.title": "Pas une de vos sources",
   "notYours.body":
-    "Cette page montre une source que vous avez connectée vous-même. Cette connexion est celle d’un autre membre, ou elle n’apporte rien au serveur.",
+    "Cette page montre une source que vous avez connectée vous-même. Cette connexion est celle d’un autre membre, ou elle n’apporte rien au pod.",
   "notYours.back": "Retour aux sources",
   "read.failed": "Impossible de lire cette source.",
   "kinds.label": "Ce qu’elle apporte",
@@ -249,10 +249,10 @@ export const fr: Catalog<typeof en> = {
   "in.skipsNone": "Rien : tout arrive",
   "in.landsIn": "Arrive dans",
   "in.pod":
-    "Votre serveur : les {kinds} appartiennent à tout le serveur, chaque espace les voit",
-  "in.channel": "Votre serveur, en conversations : chacune garde ses messages",
+    "Votre pod : les {kinds} appartiennent à tout le pod, chaque espace les voit",
+  "in.channel": "Votre pod, en conversations : chacune garde ses messages",
   "in.unknown": "Un espace que cette page ne peut pas lire",
-  "space.pod": "votre serveur",
+  "space.pod": "votre pod",
   "in.more": "Plus sur ce qui arrive",
   "in.lastImportDeclined":
     "Vous avez refusé ce que son dernier import a trouvé : rien n’en est arrivé.",
@@ -264,22 +264,23 @@ export const fr: Catalog<typeof en> = {
   "reread.open": "Apporter à nouveau depuis…",
   "reread.title": "Apporter à nouveau les {kinds}",
   "reread.body":
-    "À partir du jour choisi, elle relit les {kinds}. Ce qui est déjà dans le serveur est rapproché, jamais dupliqué ; vos règles s’appliquent toujours.",
+    "À partir du jour choisi, elle relit les {kinds}. Ce qui est déjà dans le pod est rapproché, jamais dupliqué ; vos règles s’appliquent toujours.",
   "reread.date": "Depuis",
   "reread.submit": "Apporter à nouveau",
   "reread.done": "Elle apporte à nouveau les {kinds} depuis le {date}.",
+  "reread.failed": "Impossible de l’apporter à nouveau.",
   "in.asks": "Demande d’abord",
   "in.asks.yes": "Vous demande d’abord",
   "in.asks.no": "Arrive sans demander",
   "in.edit": "Modifier ce qu’elle ignore",
   "in.try": "Essayer ces règles",
-  "in.tryFailed": "Impossible d’essayer les règles : {error}",
+  "in.tryFailed": "Impossible d’essayer les règles.",
   "in.noRules": "Les règles ne peuvent pas encore filtrer ce type.",
   "in.noRulesWhy":
     "Son outil l’apporte sans correspondance que les règles savent lire. Tout ce type arrive.",
   "in.invite":
     "{tool} suggère d’ignorer : {rules}. Rien n’est ignoré tant que vous ne choisissez pas.",
-  "in.rulesFailed": "Impossible de lire les règles de ce type : {error}",
+  "in.rulesFailed": "Impossible de lire les règles de ce type.",
   "in.rulesReadFailed": "Impossible de lire ce que cette source ignore.",
   "trial.line":
     "Essayé sur les {read} derniers : {comeIn} arrivent · {skipped} ignorés",
@@ -307,10 +308,9 @@ export const fr: Catalog<typeof en> = {
   "feed.byRule": "par {rule}",
   "feed.unreadable": "illisible",
   "feed.anItem": "Un élément",
-  "feed.itemId": "Son identifiant dans {service} : {id}",
   "feed.from": "de {sender}",
   "feed.extracted": "tiré d’un élément non gardé",
-  "feed.gone": "n’est plus dans le serveur",
+  "feed.gone": "n’est plus dans le pod",
   "trail.title": "Son parcours",
   "trail.close": "Fermer son parcours",
   "trail.cameIn": "Arrivé",
@@ -340,7 +340,7 @@ export const fr: Catalog<typeof en> = {
   "rules.cancel": "Annuler",
   "rules.save": "Enregistrer les règles",
   "rules.saved": "Règles enregistrées. Le prochain passage les applique.",
-  "rules.saveFailed": "Impossible d’enregistrer les règles : {error}",
+  "rules.saveFailed": "Impossible d’enregistrer les règles.",
   "rules.empty":
     "Son outil ne suggère aucune règle pour ce type, et vous n’en avez pas encore.",
   "rules.form.title.new": "Nouvelle règle",
@@ -361,12 +361,12 @@ export const fr: Catalog<typeof en> = {
   "disconnect.item": "Déconnecter",
   "disconnect.title": "Déconnecter {name}",
   "disconnect.consequence":
-    "Synap cesse de lire ce compte. Ce qu’il a déjà apporté reste dans le serveur.",
+    "Synap cesse de lire ce compte. Ce qu’il a déjà apporté reste dans le pod.",
   "disconnect.confirm": "Déconnecter",
   "disconnect.done": "Déconnectée.",
   "disconnect.failed": "Impossible de la déconnecter",
   "disconnect.orphanConsequence":
-    "Son outil a été retiré : cette connexion n’apporte plus rien. La retirer déconnecte le compte ; ce qu’elle a déjà apporté reste dans le serveur.",
+    "Son outil a été retiré : cette connexion n’apporte plus rien. La retirer déconnecte le compte ; ce qu’elle a déjà apporté reste dans le pod.",
   "disconnect.orphanItem": "Retirer la connexion",
 };
 

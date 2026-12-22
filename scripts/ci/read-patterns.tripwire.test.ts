@@ -348,6 +348,10 @@ await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);`,
       "e.timestamp >= coalesce(${since}, now())",
       "e.timestamp >= 'now'::timestamptz - interval '1 day'",
       "e.timestamp >= ('now'::timestamptz - interval '1 day')",
+      // the other quoted special values the clock pattern lists
+      "e.timestamp >= 'today'::date",
+      "e.timestamp >= date_trunc('day', 'tomorrow'::timestamptz)",
+      "'yesterday'::timestamptz <= e.timestamp",
     ];
     it.each(CLOCK_FORMS)("flags a clock bound: %s", (bound) => {
       expect(at(tpl(bound)), bound).toHaveLength(1);
@@ -403,6 +407,40 @@ await db.select().from(eventsTable).where(eq(eventsTable.id, id)).limit(1);`,
       expect(
         at(chain("drizzleSql`timestamp >= '2026-01-01'::timestamptz`"))
       ).toHaveLength(0);
+    });
+
+    // The blind spots read-patterns.mjs's header lists, pinned as they are
+    // today: each one reads the clock, yet is counted as bounded. Closing one
+    // turns its line red here: then move it out of the header's "does NOT
+    // see" list and into CLOCK_FORMS.
+    it("the stated blind spots are still counted as bounded (header (a), (b), (c), OR)", () => {
+      const blind: Array<[string, string]> = [
+        [
+          "(a) a clock in a drizzle chain",
+          chain("gte(events.timestamp, drizzleSql`now() - interval '1 day'`)"),
+        ],
+        [
+          "(a) a clock in a chained template",
+          chain("drizzleSql`${events.timestamp} >= now() - interval '1 day'`"),
+        ],
+        [
+          "(b) a clock held in a TS variable",
+          `${IMPORTS}const cutoff = drizzleSql\`now() - interval '1 day'\`;\nconst p = drizzleSql\`EXISTS (SELECT 1 FROM events e WHERE e.subject_id = \${id} AND e.timestamp >= \${cutoff})\`;`,
+        ],
+        [
+          "(c) pg_catalog.now()",
+          tpl("e.timestamp >= pg_catalog.now() - interval '1 day'"),
+        ],
+        [
+          "(c) CAST('now' AS timestamptz)",
+          tpl("e.timestamp >= CAST('now' AS timestamptz) - interval '1 day'"),
+        ],
+        [
+          "a constant bound on one side of OR",
+          tpl("(e.timestamp >= ${since} OR e.type = 'x')"),
+        ],
+      ];
+      for (const [name, src] of blind) expect(at(src), name).toHaveLength(0);
     });
 
     it("does NOT flag now() on a column that is not the events hypertable", () => {

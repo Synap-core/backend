@@ -1031,6 +1031,12 @@ export function playbookActivatorSentence(
      * (`spawned_from`). Omitted when absent, like the filing.
      */
     parentSessionId?: string;
+    /**
+     * The params this start fixes, written into the node's config like any
+     * other param (they land in `paramsMapping`). Omitted when absent, so an
+     * activator without params stays byte-identical.
+     */
+    params?: Record<string, string>;
   } & PlaybookActivatorTrigger
 ): RuleSentenceValue {
   const trigger =
@@ -1087,6 +1093,9 @@ export function playbookActivatorSentence(
             ? { [PLAYBOOK_PARENT_SESSION_KEY]: input.parentSessionId }
             : {}),
           ...(input.worker ? { [PLAYBOOK_WORKER_KEY]: input.worker } : {}),
+          ...(input.params && Object.keys(input.params).length > 0
+            ? input.params
+            : {}),
           [CAPABILITY_ACTION_KEY]: `playbook:${input.playbookId}`,
         },
       },

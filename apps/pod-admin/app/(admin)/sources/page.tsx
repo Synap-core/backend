@@ -9,9 +9,9 @@
 
 import Link from "next/link";
 import { ArrowUpRight, Globe } from "lucide-react";
-import { Suspense, useEffect } from "react";
+import { Suspense } from "react";
 import { trpc } from "../../../lib/trpc";
-import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
+import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import { PageFallback } from "../components/page-header";
@@ -59,9 +59,7 @@ function WhereThePodMayCallSection() {
     retry: false,
   });
 
-  useEffect(() => {
-    if (podWide.isError) redirectToLoginIfUnauthorized(podWide.error);
-  }, [podWide.isError, podWide.error]);
+  useReauthOnUnauthorized(podWide.error, bySkill.error);
 
   const podHosts = (podWide.data?.hosts ?? []).map((h) => h.host);
   const skills = bySkill.data?.skills ?? [];

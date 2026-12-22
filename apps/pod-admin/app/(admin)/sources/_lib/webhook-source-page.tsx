@@ -14,6 +14,7 @@
  * and is told so.
  */
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
@@ -38,6 +39,8 @@ import { useConsoleRole } from "../../components/side-nav-role";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { FactsGrid } from "../../../_lib/object/facts-grid";
+import { objectPage } from "../../../_lib/object/content/markdown-model";
+import { CopyButton } from "../../../_lib/copy-button";
 import { PageShell } from "../../components/page-header";
 import { LabeledSnippet, SaveOnceBanner } from "./connection-guides";
 import { SOURCE_LIST_CATALOGS } from "./source-list-copy";
@@ -69,6 +72,7 @@ export function WebhookSourcePage({
   const isAdmin = useConsoleRole() === "admin";
   const workspaceId = row.workspaceId;
   const canAct = isAdmin && !!workspaceId;
+  const spaceHref = workspaceId ? objectPage("workspace", workspaceId) : null;
   const [revealed, setRevealed] = useState<string | null>(null);
   const [rotating, setRotating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -171,12 +175,25 @@ export function WebhookSourcePage({
       <FactsGrid
         columns={2}
         facts={[
-          { label: t("fact.space"), value: spaceName ?? t("fact.pod") },
           {
-            label: t("fact.lastDelivery"),
+            label: t("fact.space"),
+            value:
+              spaceName && spaceHref ? (
+                <Link
+                  href={spaceHref}
+                  className="underline-offset-2 hover:underline"
+                >
+                  {spaceName}
+                </Link>
+              ) : (
+                (spaceName ?? t("fact.pod"))
+              ),
+          },
+          {
+            label: t("fact.lastArrival"),
             value: lastArrival
               ? formatRelative(lastArrival)
-              : t("fact.noDelivery"),
+              : t("fact.noArrival"),
           },
         ]}
       />
@@ -197,19 +214,18 @@ export function WebhookSourcePage({
           // Before the first delivery the one move is to copy the address.
           primaryAction:
             !lastArrival && address ? (
-              <Button
+              <CopyButton
+                text={address}
+                label={t("copy.url")}
+                copiedLabel={t("copy.done")}
+                size="md"
+                variant="solid"
                 color="primary"
-                radius="md"
-                onPress={() =>
-                  void navigator.clipboard
-                    .writeText(address)
-                    .then(() =>
-                      addToast({ title: t("copy.done"), color: "default" })
-                    )
-                }
-              >
-                {t("copy.url")}
-              </Button>
+                onResult={(ok) => {
+                  if (!ok)
+                    addToast({ title: t("copy.failed"), color: "danger" });
+                }}
+              />
             ) : undefined,
           overflow: canAct ? (
             <Dropdown placement="bottom-end">
