@@ -210,7 +210,9 @@ export function agentFactParts(
   /** Its template and whether it can start (`agentUsers.roster`). */
   wake: AgentWakeView = { kind: "unknown" },
   /** The page's header already says who it works for. */
-  ownerInHeader = false
+  ownerInHeader = false,
+  /** Reads a failed fact again: `reach` the list, `wake` the roster. */
+  retry: { reach?: () => void; wake?: () => void } = {}
 ): { main: Fact[]; details: Fact[] } {
   const t = objectViewsT();
   const row = view.row;
@@ -257,9 +259,11 @@ export function agentFactParts(
           {
             label: "Reach",
             value: reach.error ? (
-              <span className="text-status-down">
-                {reach.label} — {reachErrorSentence(reach.error.code)}
-              </span>
+              <ResourceRowError
+                compact
+                message={`${reach.label} — ${reachErrorSentence(reach.error.code)}`}
+                onRetry={retry.reach}
+              />
             ) : (
               reach.label
             ),
@@ -269,7 +273,7 @@ export function agentFactParts(
     ...(row.operatedByViewer
       ? [{ label: "Acts for", value: "You — it can see and pick up your work" }]
       : []),
-    ...wakeFacts(wake),
+    ...wakeFacts(wake, retry.wake),
   ];
   const details: Fact[] = [
     ...(origin ? [{ label: "Came from", value: origin }] : []),
@@ -296,7 +300,7 @@ export function agentFactParts(
  * can't, why and the fix are not a fact: they lead the page (the header's
  * mark, `AgentCantStartMark`, and the first section, `AgentStartFix`).
  */
-function wakeFacts(wake: AgentWakeView): Fact[] {
+function wakeFacts(wake: AgentWakeView, onRetry?: () => void): Fact[] {
   const t = objectViewsT();
   if (wake.kind === "unknown") return [];
   if (wake.kind === "unavailable")
@@ -304,7 +308,11 @@ function wakeFacts(wake: AgentWakeView): Fact[] {
       {
         label: t("agent.start.label"),
         value: (
-          <span className="text-status-down">{t("agent.start.failed")}</span>
+          <ResourceRowError
+            compact
+            message={t("agent.start.failed")}
+            onRetry={onRetry}
+          />
         ),
       },
     ];
@@ -1191,7 +1199,11 @@ export function AgentObject({
     viewerIsPodAdmin && row.name ? keysOfHolderHref(row.name) : null,
     ownerHref,
     wake,
-    !!ownerFace
+    !!ownerFace,
+    {
+      reach: () => void list.refetch(),
+      wake: () => void rosterRead.refetch(),
+    }
   );
   // The computer is shown once (its fact); moving it is one step away, open
   // when it runs on none (then moving it IS the fix).

@@ -832,11 +832,14 @@ function IntakeSection({
               <span className="text-foreground/65">{t("in.noRulesWhy")}</span>
             </span>
           ) : kindIntake.error ? (
-            <p role="alert" className="text-status-down">
-              {t("in.rulesFailed", {
+            <ResourceRowError
+              compact
+              message={t("in.rulesFailed", {
                 error: personError({ message: kindIntake.error }),
               })}
-            </p>
+              retrying={intake.isFetching}
+              onRetry={() => void intake.refetch()}
+            />
           ) : exclude.length > 0 ? (
             <span className="flex flex-wrap gap-1.5">
               {exclude.map((r) => (
