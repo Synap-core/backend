@@ -130,7 +130,8 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
     const noAccess = code === "FORBIDDEN" || code === "NOT_FOUND";
     body = (
       <ResourceRowError
-        message={t("ext.none")}
+        message={noAccess ? t("ext.noAccess") : t("ext.failed")}
+        onRetry={noAccess ? undefined : () => void read.refetch()}
       />
     );
   } else if (!read.data) {
@@ -222,7 +223,7 @@ function ExtensionRow({
             label: isOn ? t("state.on") : t("state.off"),
           }}
         />
-        {ext.refusal && (
+        {ext.refusal === "" && (
           <p className="px-3 text-[12.5px] leading-relaxed text-foreground/65">
             {ext.refusal}
           </p>
