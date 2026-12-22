@@ -27,6 +27,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  liveRelationWhere,
   lte,
   profiles,
   relations,
@@ -163,7 +164,8 @@ async function newestRelationEdges(
         inArray(anchor, [...ids]),
         isNotNull(other),
         types ? inArray(relations.type, [...types]) : undefined,
-        scopedDb(access).predicate(relations)
+        scopedDb(access).predicate(relations),
+        liveRelationWhere()
       )
     )
     .as("ranked");
