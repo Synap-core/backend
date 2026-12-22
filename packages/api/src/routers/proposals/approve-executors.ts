@@ -31,6 +31,7 @@ import { registerPropertyDefExecutors } from "./executors/property-def.js";
 import { registerFocusSessionExecutors } from "./executors/focus-session.js";
 import { registerFocusSessionOrchestrateExecutor } from "./executors/focus-session-orchestrate.js";
 import { registerDevApprovalExecutors } from "./executors/dev-approval.js";
+import { registerObservationAcceptExecutors } from "./executors/observation-accept.js";
 import { registerProjectExecutors } from "./executors/project.js";
 import { registerViewExecutors } from "./executors/view.js";
 import { registerWhiteboardExecutors } from "./executors/whiteboard.js";
@@ -89,6 +90,7 @@ export function registerApproveExecutors(): void {
   registerFocusSessionExecutors();
   registerFocusSessionOrchestrateExecutor();
   registerDevApprovalExecutors();
+  registerObservationAcceptExecutors();
   registerProjectExecutors();
   registerViewExecutors();
   registerWhiteboardExecutors();

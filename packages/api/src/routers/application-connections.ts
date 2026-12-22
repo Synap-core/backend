@@ -35,7 +35,7 @@ import {
   trustedIssuers,
   TrustedIssuerService,
   users,
-  workspaces,
+  podRoleOf,
 } from "@synap/database";
 import {
   router,
@@ -111,20 +111,9 @@ function effectiveRequestStatus(status: string, expiresAt: Date): string {
 async function canReviewPodApplicationConnections(
   userId: string
 ): Promise<boolean> {
-  const podAdminWorkspace = await db.query.workspaces.findFirst({
-    where: eq(workspaces.systemSlug, "pod-admin"),
-    columns: { id: true },
-  });
-  if (!podAdminWorkspace) return false;
-  const membership = await db.query.workspaceMembers.findFirst({
-    where: (members, { and, eq }) =>
-      and(
-        eq(members.workspaceId, podAdminWorkspace.id),
-        eq(members.userId, userId)
-      ),
-    columns: { role: true },
-  });
-  return membership?.role === "owner" || membership?.role === "admin";
+  // THE reader of the pod role (R3 W2).
+  const role = await podRoleOf(userId, db);
+  return role === "owner" || role === "admin";
 }
 
 /** Origin allowlist only — does not require a particular trusted issuer. */

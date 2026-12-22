@@ -28,6 +28,7 @@ import {
   isDelegationDoorAllowed,
   isDelegationDoorRefusal,
   GRANT_OWNER_WIDE_UNSUPPORTED,
+  frameRoomAdmission,
   hubRouteClass,
   isFencedGrant,
   ownerWideDoorAllowed,
@@ -420,6 +421,7 @@ async function authenticateIsDelegation(
         403
       );
     }
+    c.set("frameRoomAdmitted", frameRoomAdmission(c.req.method, rel, grant));
     if (!ownerWideDoorAllowed(rel, grant, c.req.method)) {
       return c.json(
         { error: GRANT_OWNER_WIDE_UNSUPPORTED, code: "GRANT_DOOR_UNSUPPORTED" },
@@ -828,6 +830,10 @@ export const hubAuthMiddleware = async (
           403
         );
       }
+      c.set(
+        "frameRoomAdmitted",
+        frameRoomAdmission(c.req.method, rel, keyIdentity.grant)
+      );
     }
     // A person's app token acts AS the person, so every owner check passes
     // for it: it may not use a write nobody has classified against its grant

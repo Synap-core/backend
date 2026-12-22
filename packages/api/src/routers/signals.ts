@@ -105,6 +105,7 @@ import {
 import {
   NEEDS_YOU_FOLDS,
   type NeedsYouFold,
+  type NeedsYouFoldCounts,
 } from "@synap-core/types/needs-you/rule";
 import {
   leanSignal,
@@ -157,6 +158,7 @@ import {
 import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
 import { listBrokenConnections } from "../services/signals/broken-connections.js";
 import { listLandedNeedsPerson } from "../services/signals/landed-needs.js";
+import { listProposedDecisionsPerson } from "../services/signals/proposed-decisions.js";
 import { listOpenSpaceInvites } from "../services/signals/space-invites.js";
 import { listConvertibleGoals } from "../services/signals/convertible-goals.js";
 import { listSessionsAwaitingReview } from "../services/projects/project-needs-you.js";
@@ -742,14 +744,23 @@ async function readAttention(
           : { rows: [], truncated: false }
     ),
     // What the person's recent approvals landed that only they can take on
-    // (turn it on, enable what it uses): the same floor-only rule.
+    // (turn it on, enable what it uses), and their agents' decisions still
+    // proposed, which only they accept or reject (derived from its status,
+    // no stored card: plan aad5dabc S5): the same floor-only rule.
     half(
       "landed-needs",
       { rows: [] as LandedNeedSignalInput[], truncated: false },
-      async () =>
-        readsAccess
-          ? await listLandedNeedsPerson(reader)
-          : { rows: [], truncated: false }
+      async () => {
+        if (!readsAccess) return { rows: [], truncated: false };
+        const [landed, decisions] = await Promise.all([
+          listLandedNeedsPerson(reader),
+          listProposedDecisionsPerson({ userId }),
+        ]);
+        return {
+          rows: [...landed.rows, ...decisions.rows],
+          truncated: landed.truncated || decisions.truncated,
+        };
+      }
     ),
     half(
       "invites",
@@ -1697,6 +1708,24 @@ export function needsYouWithheld(
   );
 }
 
+/** The fold's number in `count.folds` (the headline is `needsYou`). */
+function foldCounted(folds: NeedsYouFoldCounts, fold: NeedsYouFoldKey): number {
+  switch (fold) {
+    case "needs_you":
+      return folds.needsYou;
+    case "working":
+      return folds.working;
+    case "stopped":
+      return folds.stopped;
+    case "review_later":
+      return folds.reviewLater;
+    case "from_system":
+      return folds.fromSystem;
+    case "changes_to_review":
+      return folds.changesToReview;
+  }
+}
+
 /**
  * `signals.needsYou` — one attention read, counted (`countOf`) and listed
  * (`blockingSignals`), the rows split by THE fold rule. One number, one
@@ -1758,7 +1787,8 @@ async function readNeedsYouClassified(
       input.fold,
       all[input.fold],
       input.offset ?? 0,
-      input.limit
+      input.limit,
+      foldCounted(count.folds, input.fold)
     );
     paging = p;
     cut = p.nextOffset !== undefined;

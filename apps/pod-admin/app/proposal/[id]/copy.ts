@@ -89,7 +89,6 @@ export const en = {
   "read.loading": "Reading the request…",
   "read.signIn.title": "Signing you in",
   "read.signIn": "You’re signed out. Taking you to sign in…",
-  "read.retry": "Try again",
   "html.reading.label": "Read this change as",
   "html.reading.lines": "Lines",
   // One line on the one frame: the new page runs with no data door until it
@@ -235,7 +234,6 @@ export const en = {
   "pack.readFailed": "This pack’s items couldn’t be read",
   "pack.readFailedHint":
     "Nothing in it is shown as fine. The raw request is under Advanced.",
-  "pack.retry": "Try again",
   "object.hidden":
     "You can’t open this {obj}, so only what this request would set is shown.",
   "object.hiddenAny":
@@ -244,7 +242,6 @@ export const en = {
     "The rest of this {obj} couldn’t be read, so only what this request changes is shown.",
   "object.failedAny":
     "What this changes couldn’t be read, so only what this request changes is shown.",
-  "object.retry": "Try again",
   "object.now": "Now",
   "object.markAdd": "Added:",
   "object.markChange": "Changed:",
@@ -455,7 +452,6 @@ export const fr: Catalog<typeof en> = {
   "read.loading": "Lecture de la demande…",
   "read.signIn.title": "Connexion",
   "read.signIn": "Votre compte n’est plus connecté. Ouverture de la connexion…",
-  "read.retry": "Réessayer",
   "html.reading.label": "Lire ce changement comme",
   "html.reading.lines": "Lignes",
   "html.afterNote":
@@ -596,7 +592,6 @@ export const fr: Catalog<typeof en> = {
   "pack.readFailed": "Les éléments de ce lot n’ont pas pu être lus",
   "pack.readFailedHint":
     "Rien n’y est présenté comme correct. La demande brute est sous Avancé.",
-  "pack.retry": "Réessayer",
   "object.hidden":
     "Vous ne pouvez pas ouvrir {objG, select, f {cette {obj}} m {{objV, select, yes {cet {obj}} other {ce {obj}}}} other {cet élément}} : seul ce que cette demande définirait est affiché.",
   "object.failed":
@@ -605,7 +600,6 @@ export const fr: Catalog<typeof en> = {
     "Vous ne pouvez pas ouvrir ce que cette demande modifie : seul ce qu’elle définirait est affiché.",
   "object.failedAny":
     "Ce que cette demande modifie n’a pas pu être lu : seul ce qu’elle change est affiché.",
-  "object.retry": "Réessayer",
   "object.now": "Maintenant",
   "object.markAdd": "Ajouté :",
   "object.markChange": "Modifié :",
@@ -747,7 +741,6 @@ export const alwaysEn = {
   "sheet.changeLater": "Change it later in Approvals",
   "sheet.loading": "Reading what this rule would cover…",
   "sheet.failed": "What this rule would cover couldn’t be read.",
-  "sheet.retry": "Try again",
   "sheet.none": "No standing rule fits this change. Decide it here.",
   "sheet.refused": "No rule can skip this: {sentence}",
   "never.trigger": "Always reject…",
@@ -779,7 +772,6 @@ export const alwaysFr: Catalog<typeof alwaysEn> = {
   "sheet.changeLater": "Modifiable ensuite dans Approbations",
   "sheet.loading": "Lecture de ce que cette règle couvrirait…",
   "sheet.failed": "Ce que cette règle couvrirait n’a pas pu être lu.",
-  "sheet.retry": "Réessayer",
   "sheet.none":
     "Aucune règle permanente ne convient à ce changement. Décidez-le ici.",
   "sheet.refused": "Aucune règle ne peut éviter ceci\u00a0: {sentence}",

@@ -12,7 +12,6 @@ import {
 export const en = {
   "drawer.fallbackTitle": "Source",
   "scope.pod": "Pod-level",
-  "scope.space": "Space {id}",
   "fact.status": "Status",
   "fact.provider": "Provider",
   "fact.scope": "Scope",
@@ -36,6 +35,7 @@ export const en = {
   "test.error": "The source did not answer: {why}",
   "test.errorNoReason": "The source did not answer, and gave no reason.",
   "test.couldNotRun": "Couldn’t run the test: {why}",
+  "test.couldNotRunNoReason": "Couldn’t run the test.",
   "edit.title": "This page does not edit a source",
   "edit.body":
     "Pod admin shows the source and tests it. It cannot change where a source reads from, or its credentials, yet.",
@@ -43,8 +43,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "drawer.fallbackTitle": "Source",
-  "scope.pod": "Tout le serveur",
-  "scope.space": "Espace {id}",
+  "scope.pod": "Tout le pod",
   "fact.status": "État",
   "fact.provider": "Fournisseur",
   "fact.scope": "Portée",
@@ -61,13 +60,14 @@ export const fr: Catalog<typeof en> = {
   "test.running": "Test en cours…",
   "test.title": "Connexion",
   "test.hint":
-    "Lit la source une fois, comme le fait le serveur, et montre ce qu’elle a répondu.",
+    "Lit la source une fois, comme le fait le pod, et montre ce qu’elle a répondu.",
   "test.ok": "La source a répondu.",
   "test.okSample":
     "La source a répondu avec {n, plural, one {# élément} other {# éléments}}.",
   "test.error": "La source n’a pas répondu : {why}",
   "test.errorNoReason": "La source n’a pas répondu, sans donner de raison.",
   "test.couldNotRun": "Impossible de lancer le test : {why}",
+  "test.couldNotRunNoReason": "Impossible de lancer le test.",
   "edit.title": "Cette page ne modifie pas une source",
   "edit.body":
     "Pod admin affiche la source et la teste. Il ne peut pas encore changer l’origine d’une source ni ses identifiants.",

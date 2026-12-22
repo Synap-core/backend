@@ -41,6 +41,7 @@ import {
   proposals,
   users,
   GrantRepository,
+  grantLineage,
   transitionProposal,
 } from "@synap/database";
 import {
@@ -237,7 +238,7 @@ export async function narrowKeyGrants(args: {
       expiresAt: row.expiresAt,
       label: row.label,
       clientId: row.clientId,
-      roleId: row.roleId,
+      ...grantLineage(row),
       createdBy: args.createdBy,
     }))
   );

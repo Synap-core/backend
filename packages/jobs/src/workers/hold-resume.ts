@@ -87,7 +87,9 @@ import {
   setSessionStatus,
   sql,
   waitingResumeWaitsOf,
+  waits as waitsTable,
   type CurrentHold,
+  type SQL,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
 import {
@@ -109,6 +111,7 @@ import {
 } from "@synap-core/types/focus-sessions";
 import {
   holdWokenBy,
+  holdDevMovesRef,
   parseHoldDevRef,
   parseHoldMovesRef,
   parseHoldWaitRef,
@@ -126,6 +129,7 @@ import {
   aiHoldMet,
   devboxJobWorkflow,
   holdReadsChecks,
+  holdDevFactOf,
   holdSettled,
   type DevLoopEventRowLike,
   type HoldDevEventRef,
@@ -250,6 +254,31 @@ export interface FactReader {
 }
 
 /**
+ * The trust levels a hold, a Wait or a blocker release ACTS on. A fact stamps
+ * its level on its row (`data.trust`, written by the pod, never the sender);
+ * a row with no stamp (recorded before it existed) is `keyed`, as it always
+ * was. An ALLOW-LIST, so a level this code does not know fails CLOSED: it
+ * acts on nothing until someone teaches it.
+ */
+const ACTING_TRUST = ["keyed", "system"] as const;
+
+/** The rows a hold may act on: a recorded level it trusts, or none recorded. */
+export function notAsserted(data: SQL | typeof events.data): SQL {
+  return drizzleSql`coalesce(${data}->>'trust', 'keyed') in (${drizzleSql.join(
+    ACTING_TRUST.map((t) => drizzleSql`${t}`),
+    drizzleSql`, `
+  )})`;
+}
+
+/** The rows a hold does NOT act on (the other half of {@link notAsserted}). */
+function unverifiedOnly(data: SQL | typeof events.data): SQL {
+  return drizzleSql`not (${notAsserted(data)})`;
+}
+
+/** How {@link readFactRows} reads trust: the facts acted on, or the ones not. */
+export type FactTrustRead = "acting" | "unverified";
+
+/**
  * The facts the dev holds are decided on — ONE query per kind of ref, for
  * every hold at once (never one per hold: the sweep re-checks every
  * dev hold). Each hold then reads its own rows: its owner's, of its ref,
@@ -269,7 +298,15 @@ export interface FactReader {
  * waits on it — what the per-hold `limit 1` read before.
  */
 export async function readFactRows(
-  holds: ReadonlyArray<FactReader>
+  holds: ReadonlyArray<FactReader>,
+  /**
+   * Which trust the rows are read at. `acting` (the default): the facts a
+   * hold, a Wait or a blocker release ACTS on. `unverified`: only the facts
+   * it does NOT act on (`asserted`, or a level this reader does not know),
+   * read to see what would have settled a hold had the fact been accepted
+   * (`unverifiedFactSettlesHold`): never to resume anything.
+   */
+  read: FactTrustRead = "acting"
 ): Promise<DevLoopEventRowLike[][]> {
   // `id`: the fact's row, so the resume can name the event that ended it.
   const select = {
@@ -280,6 +317,10 @@ export async function readFactRows(
     data: events.data,
   };
   const repoOf = drizzleSql`lower(${events.data}->>'repo')`;
+  // TRUST (connected sources, slice 2): THE one reader every hold, Wait and
+  // blocker release goes through, so the gate is here once (`notAsserted`).
+  const trusted = (data: SQL | typeof events.data) =>
+    read === "acting" ? notAsserted(data) : unverifiedOnly(data);
   const prs = holds.flatMap(({ ref, userId }) =>
     ref.kind === "pr"
       ? [{ user: userId, repo: ref.repo.toLowerCase(), number: ref.number }]
@@ -331,6 +372,12 @@ export async function readFactRows(
       drizzleSql`, `
     );
   type Row = DevLoopEventRowLike & { userId: string };
+  // The window of a main's read, whichever way it reads (the log, or the
+  // projection joined to it): one spelling.
+  const mainWindow = () => ({
+    types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
+    since: earliest(mains),
+  });
   const [prRows, mainRows, jobRows, prCheckRows] = await Promise.all([
     prs.length
       ? db
@@ -345,7 +392,8 @@ export async function readFactRows(
               ]),
               drizzleSql`(${events.userId}, ${repoOf}, ${events.data}->>'number') in (${tuples(
                 prs.map((p) => [p.user, p.repo, String(p.number)])
-              )})`
+              )})`,
+              trusted(events.data)
             )
           )
       : Promise.resolve([] as Row[]),
@@ -355,13 +403,36 @@ export async function readFactRows(
     // newest of an owner's keys is the owner's newest snapshot, as the log
     // answers (MEASURED on the founder's pod, 19 Dec 2026, read-only, two
     // repos over 3 days: the log scan 177-441 ms, the join 0.16 ms).
-    mains.length
-      ? readEvents(
-          {
-            types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
-            since: earliest(mains),
-          },
-          (ev) =>
+    mains.length && read === "unverified"
+      ? // The projection holds ACTING snapshots only (0559): an asserted
+        // snapshot is not in it. Read the newest unverified one off the log,
+        // bounded in time as every events read is (`readEvents`).
+        readEvents(mainWindow(), (ev) =>
+          db
+            .selectDistinctOn(
+              [ev.c.userId, drizzleSql`lower(${ev.c.data}->>'repo')`],
+              select
+            )
+            .from(ev.from)
+            .where(
+              and(
+                ev.where,
+                drizzleSql`(${ev.c.userId}, lower(${ev.c.data}->>'repo')) in (${tuples(
+                  mains.map((m) => [m.user, m.repo])
+                )})`,
+                gt(ev.c.timestamp, earliest(mains)),
+                trusted(ev.c.data)
+              )
+            )
+            .orderBy(
+              ev.c.userId,
+              drizzleSql`lower(${ev.c.data}->>'repo')`,
+              desc(ev.c.timestamp),
+              desc(ev.c.id)
+            )
+        )
+      : mains.length
+        ? readEvents(mainWindow(), (ev) =>
             db
               .selectDistinctOn([repoState.userId, repoState.repo], select)
               .from(repoState)
@@ -378,7 +449,8 @@ export async function readFactRows(
                   drizzleSql`(${repoState.userId}, ${repoState.repo}) in (${tuples(
                     mains.map((m) => [m.user, m.repo])
                   )})`,
-                  gt(ev.c.timestamp, earliest(mains))
+                  gt(ev.c.timestamp, earliest(mains)),
+                  trusted(ev.c.data)
                 )
               )
               .orderBy(
@@ -387,8 +459,8 @@ export async function readFactRows(
                 desc(ev.c.timestamp),
                 desc(ev.c.id)
               )
-        )
-      : Promise.resolve([] as Row[]),
+          )
+        : Promise.resolve([] as Row[]),
     jobs.length
       ? db
           .selectDistinctOn(
@@ -402,7 +474,8 @@ export async function readFactRows(
               drizzleSql`(${events.userId}, ${events.data}->>'workflow') in (${tuples(
                 jobs.map((j) => [j.user, j.workflow])
               )})`,
-              gt(events.timestamp, earliest(jobs))
+              gt(events.timestamp, earliest(jobs)),
+              trusted(events.data)
             )
           )
           .orderBy(
@@ -421,7 +494,8 @@ export async function readFactRows(
               drizzleSql`(${events.userId}, ${repoOf}, ${events.data}->>'pr') in (${tuples(
                 prChecks.map((p) => [p.user, p.repo, String(p.number)])
               )})`,
-              gt(events.timestamp, earliest(prChecks))
+              gt(events.timestamp, earliest(prChecks)),
+              trusted(events.data)
             )
           )
       : Promise.resolve([] as Row[]),
@@ -477,7 +551,10 @@ export async function readFactRows(
  * (`ai:available`) is flagged `ai`: what it waited on is the pod's own
  * availability record, and a check gate held on it is re-graded.
  */
-async function devHoldsMet(held: readonly CurrentHold[]): Promise<
+async function devHoldsMet(
+  held: readonly CurrentHold[],
+  read: FactTrustRead = "acting"
+): Promise<
   Array<{
     h: CurrentHold;
     moves: string;
@@ -517,7 +594,8 @@ async function devHoldsMet(held: readonly CurrentHold[]): Promise<
             userId: h.userId,
             since: h.hold.since,
             to: until.to,
-          }))
+          })),
+          read
         )
       : Promise.resolve([]),
     ai.length > 0
@@ -535,6 +613,70 @@ async function devHoldsMet(held: readonly CurrentHold[]): Promise<
         : []
     ),
   ];
+}
+
+/**
+ * Would the facts the pod holds as UNVERIFIED (`asserted`) have settled a
+ * hold, a Wait or a blocker's release that waits on this fact's ref? The
+ * question a source with only a shared secret raises: its fact is recorded,
+ * nothing acts on it (`readFactRows` reads only trusted rows), and a person is
+ * asked to accept it only when accepting would move something.
+ *
+ * Reads the same rows, owner floor and rule as the resume (`devHoldsMet`, a
+ * Wait's `readWaitFacts`, `holdSettled`), at the other trust. It resumes and
+ * fires nothing. A fact no hold can wait on (`holdDevFactOf` null) is `false`.
+ */
+export async function unverifiedFactSettlesHold(
+  fact: { userId: string; type: string; data: unknown },
+  now: Date = new Date()
+): Promise<boolean> {
+  const moves = holdDevFactOf(fact.type, fact.data);
+  const ref = moves ? parseHoldDevRef(moves) : null;
+  if (!moves || !ref || ref.kind === "ai") return false;
+  // The subject a hold awaits is the ref's kind and the rest of its one
+  // spelling: no second reading of the ref by hand.
+  const held = (
+    await listHolds(
+      db,
+      {
+        awaiting: {
+          subjectType: ref.kind,
+          subjectId: holdDevMovesRef(ref).slice(ref.kind.length + 1),
+        },
+      },
+      now
+    )
+  ).filter((h) => h.userId === fact.userId);
+  if (held.length > 0 && (await devHoldsMet(held, "unverified")).length > 0) {
+    return true;
+  }
+  const waiting = await db
+    .select({
+      userId: waitsTable.userId,
+      since: waitsTable.since,
+      untilTo: waitsTable.untilTo,
+    })
+    .from(waitsTable)
+    .where(
+      and(
+        eq(waitsTable.state, "waiting"),
+        eq(waitsTable.untilRef, moves),
+        eq(waitsTable.userId, fact.userId)
+      )
+    );
+  if (waiting.length === 0) return false;
+  const rows = await readFactRows(
+    waiting.map((w) => ({
+      ref,
+      userId: w.userId,
+      since: w.since.toISOString(),
+      to: w.untilTo,
+    })),
+    "unverified"
+  );
+  return waiting.some((w, k) =>
+    holdSettled(ref, { to: w.untilTo }, w.since.toISOString(), rows[k] ?? [])
+  );
 }
 
 /** Does a wait hold name this trigger's session or proposal (none named: every one)? */

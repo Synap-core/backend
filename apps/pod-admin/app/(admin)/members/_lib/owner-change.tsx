@@ -31,6 +31,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { ResourceRow } from "../../components/resource-row";
 import { en, fr } from "./copy";
 import { inviteExpiry } from "./helpers";
+import { personError } from "../../../_lib/person-error";
 
 const CATALOGS = { en, fr };
 
@@ -139,7 +140,9 @@ export function ChangeOwnerModal({
                 }
                 isDisabled={change.isPending}
                 isInvalid={change.isError}
-                errorMessage={change.error?.message}
+                errorMessage={
+                  change.error ? personError(change.error) : undefined
+                }
               />
             </>
           )}
@@ -190,7 +193,7 @@ export function PendingOwnerChange({
     if (redirectToLoginIfUnauthorized(err)) return;
     addToast({
       title: t("owner.failed"),
-      description: err.message,
+      description: personError(err),
       color: "danger",
     });
   };

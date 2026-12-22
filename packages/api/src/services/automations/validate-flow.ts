@@ -43,7 +43,10 @@
 // It exists only to bind the runtime arrays below to the schema union at compile
 // time (the drift guard after the constants).
 import type { AutomationNodeBase, OutputNodeDef } from "@synap/database";
-import { PLAYBOOK_RUN_MODES } from "@synap-core/types/automations";
+import {
+  PLAYBOOK_RUN_MODES,
+  readMoveNamedConfig,
+} from "@synap-core/types/automations";
 import { needRefProblem } from "@synap-core/types/needs";
 
 // ── Contract constants (mirror schema/automations.ts — keep in sync) ──────────
@@ -75,7 +78,7 @@ export const FLOW_NODE_TYPES = [
   "playbook_run",
 ] as const;
 
-/** The 15 output types — `OutputNodeDef.data.outputType` (schema/automations.ts). */
+/** The output types — `OutputNodeDef.data.outputType` (schema/automations.ts). */
 export const FLOW_OUTPUT_TYPES = [
   "notification",
   "record_observation",
@@ -91,6 +94,7 @@ export const FLOW_OUTPUT_TYPES = [
   "complete_outcome",
   "post_evidence",
   "reevaluate_criterion",
+  "move_named",
   "set_state",
 ] as const;
 
@@ -449,6 +453,19 @@ export function validateFlowDefinition(
             }. Must be one of: ${FLOW_OUTPUT_TYPES.join(", ")}.`,
           });
           break;
+        }
+        // A move_named step's config is read by the ONE reader the step
+        // itself uses (`readMoveNamedConfig`): an unreadable one is refused
+        // here, at the author door, never at run time.
+        if (outputType === "move_named") {
+          const reading = readMoveNamedConfig(data.config);
+          if (!reading.ok) {
+            errors.push({
+              nodeId,
+              code: "move_named_bad_config",
+              message: `Move-named output "${nodeId}": ${reading.problems.join("; ")}.`,
+            });
+          }
         }
         // channel_message target is CONTEXT-DERIVED: valid with channelId,
         // channelEntityRef, a known channelType, OR nothing (executor defaults a

@@ -21,6 +21,9 @@
  *     (`finishBootConvergence`; invariant 1: the stamp asserts only what was
  *     checked).
  *
+ * An extension switched OFF on the space is not touched: this pass would bring
+ * back what switching it off hid.
+ *
  * Non-fatal per pack. A pack whose template cannot be resolved (retired,
  * private, cache miss, a profile/view pack recorded by the browser) is skipped,
  * its ledger untouched — and the skip SAYS WHY, through the same catalog
@@ -31,6 +34,7 @@
 
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
+  isPackOff,
   lifecycleRefusalLines,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
@@ -54,7 +58,8 @@ import {
 
 export interface InstalledPackReconcileOutcome {
   slug: string;
-  status: "reconciled" | "skipped" | "partial" | "failed";
+  /** `off` = switched off on this space: nothing was read or applied. */
+  status: "reconciled" | "skipped" | "partial" | "failed" | "off";
   version?: string;
   reason?: string;
   /** Skipped only: the overlay's catalog standing, the same one template health shows. */
@@ -106,6 +111,16 @@ export async function reconcileInstalledPacks(opts: {
   for (const entry of ledger) {
     const slug = entry.slug;
     if (slug === identity) continue;
+    if (isPackOff(entry)) {
+      out.push({
+        slug,
+        status: "off",
+        ...(entry.off && "unreadable" in entry.off
+          ? { reason: "switched off, but its off record cannot be read" }
+          : {}),
+      });
+      continue;
+    }
     try {
       const resolved = await opts.resolve(slug);
       if (!resolved) {
@@ -120,6 +135,7 @@ export async function reconcileInstalledPacks(opts: {
           resolved.workspaceDefinition as unknown as WorkspaceDefinitionInput
         ),
         mergeCapabilities: true,
+        installedByPackage: slug,
       });
       const pb = await reconcileWorkspacePlaybooksToTemplate({
         workspaceId: opts.workspaceId,

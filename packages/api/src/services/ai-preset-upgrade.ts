@@ -52,6 +52,7 @@ import {
   drizzleSql,
   users,
   GrantRepository,
+  grantLineage,
   and,
   notAnAppAgent,
   readAgentLimitFold,
@@ -197,7 +198,7 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
         expiresAt: row.expiresAt,
         label: row.label,
         clientId: row.clientId,
-        roleId: row.roleId,
+        ...grantLineage(row),
         createdBy: row.onBehalfOf,
       },
     ]);

@@ -30,6 +30,7 @@ import {
 } from "../components/resource-row";
 import { ERRORS_CATALOGS } from "./_lib/copy";
 import { faultHeadline, faultRequest } from "./_lib/fault-model";
+import { personError } from "../../_lib/person-error";
 
 const PAGE = 50;
 
@@ -101,7 +102,7 @@ function ServerErrorsInner() {
           <ResourceRowSkeleton count={5} />
         ) : list.isError ? (
           <ResourceRowError
-            message={list.error.message || t("list.failed")}
+            message={personError(list.error, t("list.failed"))}
             onRetry={() => void list.refetch()}
           />
         ) : faults.length === 0 ? (

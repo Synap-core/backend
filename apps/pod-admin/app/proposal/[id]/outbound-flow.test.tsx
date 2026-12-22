@@ -388,7 +388,7 @@ describe("a failed read", () => {
     const html = render();
     const page = text(html);
     expect(page).toContain("This request couldn’t be loaded");
-    expect(page).toContain("Try again");
+    expect(page).toContain("Retry");
     expect(html).not.toContain("data-outbound-flow");
   });
 

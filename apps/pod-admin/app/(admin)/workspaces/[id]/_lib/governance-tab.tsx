@@ -27,6 +27,7 @@ import type { ConfigFieldSpec } from "../../../../../lib/config-form/types";
 import { useConfigForm } from "../../../../../lib/config-form/useConfigForm";
 import { ConfigForm } from "../../../components/config-form/ConfigForm";
 import { GovernanceRulesPanel } from "./governance-rules-panel";
+import { personError } from "../../../../_lib/person-error";
 
 // ─── Field specs ──────────────────────────────────────────────────────────────
 
@@ -47,7 +48,7 @@ const GOVERNANCE_FIELDS: ConfigFieldSpec[] = [
   },
   {
     key: "navigationPermissions.autoApprove",
-    label: "Auto-approve AI navigation",
+    label: "AI opens panels without asking",
     description:
       "AI-suggested panel/surface opens execute immediately without user confirmation.",
     valueType: "boolean",
@@ -75,7 +76,7 @@ export function GovernanceTab({ ws }: GovernanceTabProps) {
     onError: (err) => {
       addToast({
         title: "Save failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },

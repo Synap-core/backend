@@ -32,7 +32,7 @@ import { useRequestInstallation } from "../presence/use-sensitive-actions";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { SectionCard } from "../../(admin)/components/section-card";
 import { machinePill } from "../../(admin)/components/status-tone";
-import { ErrorNote, errorDetail } from "../copy-button";
+import { CopyButton, ErrorNote, errorDetail } from "../copy-button";
 import { ToolConsent } from "./consent";
 import { en, fr } from "./copy";
 import {
@@ -44,6 +44,7 @@ import {
   type ToolPlacement,
 } from "./model";
 import { ToolSettingsForm } from "./settings-form";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -73,21 +74,17 @@ export function InstallOnComputer({
   if (placement.error)
     return (
       <SectionCard title={t("install.title")}>
-        <div className="flex flex-col gap-2">
-          <ErrorNote
-            message={t("install.loadFailed")}
-            detail={errorDetail(placement.error)}
-          />
-          <Button
-            size="sm"
-            radius="md"
-            variant="flat"
-            className="w-fit"
-            onPress={() => void placement.refetch()}
-          >
-            {t("retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          message={t("install.loadFailed")}
+          hint={
+            <CopyButton
+              text={errorDetail(placement.error)}
+              label={t("install.copyDetails")}
+              variant="light"
+            />
+          }
+          onRetry={() => void placement.refetch()}
+        />
       </SectionCard>
     );
   if (!placement.data) return null;
@@ -330,9 +327,11 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
                             outcome.kind === "answered"
                               ? outcome.computerName
                               : "",
-                          error: answer.error,
+                          error: readableError(answer.error) ?? "",
                         })
-                      : `${t("install.refused")} ${answer.error}`;
+                      : [t("install.refused"), readableError(answer.error)]
+                          .filter(Boolean)
+                          .join(" ");
               })()}
             </span>
           </div>

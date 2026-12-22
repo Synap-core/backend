@@ -24,15 +24,26 @@ import {
   type LookPart,
   type LookScope,
 } from "./kind-looks-model";
+import { personError } from "../../../../_lib/person-error";
+
+/** The content kind of a kind's Home: its whole-profile binding. */
+export const HOME_CONTENT_KIND = "entity-profile" as const;
 
 export type LookWriteState =
   { kind: "proposed"; proposalId: string | null } | { kind: "applied" };
 
 export interface LookWrite {
   kind: { slug: string; name: string; workspaceId: string | null };
-  part: LookPart;
+  /**
+   * `card` / `detail`: the cell that draws that part. `home` (a kind's Home,
+   * `entity-profile`, founder 22 Dec 2026): a view or a cell, written to the
+   * same store through the same door.
+   */
+  part: LookPart | "home";
   /** The cell that draws the part; null = back to the next choice (reset). */
   cellKey: string | null;
+  /** A view as the kind's Home (`part: "home"` only); wins over `cellKey`. */
+  viewId?: string | null;
   scope: LookScope;
   /** The space a space-wide change is for (and sent in); else null. */
   spaceId?: string | null;
@@ -96,10 +107,15 @@ export function useLookWrite() {
       {
         input: {
           profileSlug: change.kind.slug,
-          contentKind: PART_CONTENT_KIND[change.part],
-          ref: change.cellKey
-            ? { kind: "cell", cellKey: change.cellKey, props: {} }
-            : null,
+          contentKind:
+            change.part === "home"
+              ? HOME_CONTENT_KIND
+              : PART_CONTENT_KIND[change.part],
+          ref: change.viewId
+            ? { kind: "view", viewId: change.viewId }
+            : change.cellKey
+              ? { kind: "cell", cellKey: change.cellKey, props: {} }
+              : null,
           scope: change.scope,
         },
         workspaceId: ws,
@@ -113,7 +129,7 @@ export function useLookWrite() {
             title:
               outcome.kind === "proposed"
                 ? t("toast.proposed", { name })
-                : change.cellKey
+                : change.cellKey || change.viewId
                   ? t("toast.applied", { name })
                   : t("toast.reset", { name }),
             color: "default",
@@ -124,7 +140,7 @@ export function useLookWrite() {
         },
         onError: (err) => {
           addToast({
-            title: t("change.failed", { reason: err.message }),
+            title: t("change.failed", { reason: personError(err) }),
             color: "danger",
           });
         },

@@ -12,10 +12,8 @@ export interface ReplacedAutomation {
   name: string;
   /** The parts of the space's copy that differ from the template's now. */
   differs: string[];
-  /** Its status now. */
+  /** Its status, which the update keeps. */
   status: string;
-  /** The status the template sets, or null when the update keeps it. */
-  templateStatus: string | null;
 }
 
 export interface SpaceUpdateChanges {
@@ -116,10 +114,7 @@ export function spaceUpdatePreviewRows(
       "automationsReplaced",
       "Automations replaced by the template's copy",
       c.automationsReplaced.map((a) => {
-        const status =
-          a.templateStatus && a.templateStatus !== a.status
-            ? `; it is ${a.status} now, the template sets it ${a.templateStatus}`
-            : `; it stays ${a.status}`;
+        const status = `; it stays ${a.status}`;
         return a.differs.length > 0
           ? `${a.name}: this space's copy differs from the template (${list(a.differs)}) and is overwritten${status}`
           : `${a.name}: same as the template${status}`;

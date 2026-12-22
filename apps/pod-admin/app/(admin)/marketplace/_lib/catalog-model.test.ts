@@ -123,12 +123,16 @@ describe("describeInstall", () => {
         workspaceId: "ws-1",
         created: true,
         layers: [
-          { layer: "post-workspace", status: "failed", message: "boom" },
+          {
+            layer: "post-workspace",
+            status: "failed",
+            message: "A rule could not be saved.",
+          },
         ],
       },
     });
     expect(s.tone).toBe("stale");
-    expect(s.sentence).toContain("boom");
+    expect(s.sentence).toContain("A rule could not be saved.");
     expect(s.sentence).toContain("Install again to resume.");
   });
 

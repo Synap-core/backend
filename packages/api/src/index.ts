@@ -805,6 +805,7 @@ export {
   reconcileInstalledPacks,
   type InstalledPackReconcileOutcome,
 } from "./services/reconcile-installed-packs.js";
+export { overlayDefinitionForIdentifiedBase } from "./services/compose-overlay.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
 export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
 export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";

@@ -17,7 +17,7 @@
  */
 import {
   automationChainOfCause,
-  type AutomationChainCause,
+  type AutomationChainHop,
   type TransitionCause,
 } from "@synap-core/types/lifecycle";
 import { MAX_AUTOMATION_NESTING } from "@synap-core/types/automations";
@@ -65,7 +65,9 @@ export function rootRunCause(
 export function nextRunCause(
   parent: TransitionCause | null,
   runId: string,
-  automationId: string
+  automationId: string,
+  /** The event that fired it came from an unverified source (see below). */
+  fromUnverifiedSource = false
 ): TransitionCause {
   return {
     by: "automation",
@@ -74,6 +76,12 @@ export function nextRunCause(
     chainId: parent?.by === "automation" ? parent.chainId : runId,
     depth: (parent?.depth ?? 0) + 1,
     seenAutomationIds: [...(parent?.seenAutomationIds ?? []), automationId],
+    // Once unverified, unverified down the whole chain: a hop that is not an
+    // observation (a message, a record, a move) hands the mark on, so a later
+    // automation's own `record_observation` records `asserted` too.
+    ...(parent?.unverified || fromUnverifiedSource
+      ? { unverified: true as const }
+      : {}),
   };
 }
 
@@ -204,9 +212,7 @@ export function runChainContextOf(payload: ExecutionPayload): RunChainContext {
 export function nestedRunChain(
   parent: RunChainContext,
   child: { runId: string; automationId: string }
-):
-  | { ok: true; chain: Required<AutomationChainCause> }
-  | { ok: false; reason: string } {
+): { ok: true; chain: AutomationChainHop } | { ok: false; reason: string } {
   const depth = parent.chainDepth ?? 0;
   if (depth >= MAX_AUTOMATION_NESTING) {
     return {
@@ -237,6 +243,7 @@ export function nestedRunChain(
           child.automationId,
         ]),
       ],
+      ...(parent.unverified ? { unverified: true as const } : {}),
     },
   };
 }

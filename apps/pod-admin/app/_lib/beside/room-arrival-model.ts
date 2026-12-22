@@ -134,6 +134,8 @@ export interface ClickedLink {
   href: string | null;
   target: string | null;
   download: boolean;
+  /** The link asks for the page itself (the panel's "Open as a page"). */
+  asPage?: boolean;
 }
 
 /**
@@ -147,7 +149,8 @@ export function roomOfClick(
   origin: string
 ): string | null {
   if (!link?.href || !opensBesideOnClick(click)) return null;
-  if (link.download || (link.target && link.target !== "_self")) return null;
+  if (link.asPage || link.download) return null;
+  if (link.target && link.target !== "_self") return null;
   try {
     const url = new URL(link.href, origin);
     if (url.origin !== origin) return null;

@@ -351,6 +351,8 @@ export async function updateExpectedOutputsLocked(
     ) => Record<string, unknown> | undefined;
     /** The move that caused this write (a Wait's fire), on its slot transitions. */
     cause?: TransitionCause | null;
+    /** The proposal whose approval makes this write, on its slot transitions. */
+    proposalId?: string | null;
     /**
      * An open transaction to write in (a Wait's fire, whose end must commit
      * with this write): the lock and the write run in it, as a savepoint.
@@ -418,6 +420,7 @@ export async function updateExpectedOutputsLocked(
       actor: mover.actor ?? { kind: "system" },
       reason: mover.reason,
       cause: mover.cause ?? null,
+      proposalId: mover.proposalId ?? null,
     });
     if (mover.owe) await mover.owe(tx, { before: current, after: next });
     return true;

@@ -40,7 +40,7 @@ On `synap_update_session`, `outcomes` UPSERTS by key — a renamed label keeps i
 - `PATCH /api/hub/focus-sessions/:id` — update `{ workspaceId, progress, status, goal, agentIds, outcomes }` (outcomes upsert by key)
 - Send `X-Session-Id` to name the session a call belongs to; without it, your writes group under your own session.
 
-**Before you hand work to the human — check the guidelines first.** When you cannot take a deliverable, you file it on the human with `owner: 'human'`, a `blockedReason` (`credential` · `permission` · `capability` · `policy` · `decision` · `physical`) and a one-line `why`. Before you do, look up standing guidance for that kind of block. When the same block keeps recurring, the human may have approved a guideline for it, e.g. "Stripe keys live in the team vault under billing/".
+**Before you hand work to the human — check the guidelines first.** When you cannot take a deliverable, you file it on the human with `owner: 'human'`, a `blockedReason` (`credential` · `permission` · `capability` · `policy` · `decision` · `physical`) and a one-line `why`. A permission your own key lacks is not a question for the person: ask for it with `synap_request_access`. If your key already has an open request for what this session was refused, a `permission` block folds into it (`merged`): that request is their one card, so go on with other work. Before you do, look up standing guidance for that kind of block. When the same block keeps recurring, the human may have approved a guideline for it, e.g. "Stripe keys live in the team vault under billing/".
 
 - IS agent: `get_work_guidelines { workKind: "<blockedReason>" }`
 - Hub REST: `GET /api/hub/guidelines?workKind=<blockedReason>&workspaceId=<id>` → `{ workKind, guidelines: [{ id, text }] }`

@@ -44,6 +44,15 @@ export const SUBJECT_ENTERED_STATUS_EXT_SQL = readFileSync(
   "utf8"
 );
 
+/** The text of 0559: repo_state follows only snapshots a hold acts on (after 0556's back-stamp trigger). */
+export const REPO_STATE_ACTING_TRUST_SQL = readFileSync(
+  new URL(
+    "../../migrations/0559_repo_state_acting_trust_only.sql",
+    import.meta.url
+  ),
+  "utf8"
+);
+
 export async function installEventProjections(
   exec: (sql: string) => Promise<unknown>
 ): Promise<void> {
@@ -54,6 +63,7 @@ export async function installEventProjections(
   await exec(SESSION_AGENT_CLOCK_SQL);
   await exec(SUBJECT_ENTERED_STATUS_SQL);
   await exec(SUBJECT_ENTERED_STATUS_EXT_SQL);
+  await exec(REPO_STATE_ACTING_TRUST_SQL);
 }
 
 /**

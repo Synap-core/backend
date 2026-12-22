@@ -12,7 +12,9 @@
  * name it.
  */
 
-import { useMemo, type ReactNode } from "react";
+import { Button } from "@heroui/react";
+import { Plus } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import { HolderStack } from "../../../_lib/access/holder-stack";
@@ -20,14 +22,15 @@ import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
 import { ListCard, PageHeader } from "../../components/list-page";
 import { PageShell } from "../../components/page-header";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
-import { KNOWHOW_CATALOGS } from "../_lib/copy";
+import { KNOWHOW_CATALOGS } from "../../../_lib/knowhow/copy";
 import {
   livePersonalities,
   personalityHref,
   personalityParts,
   type KnowhowSkillSource,
-} from "../_lib/knowhow-model";
-import { PersonalityIcon } from "../_lib/knowhow-parts";
+} from "../../../_lib/knowhow/knowhow-model";
+import { PersonalityForm } from "../_lib/personality-form";
+import { PersonalityIcon } from "../../../_lib/knowhow/knowhow-parts";
 
 export default function PersonalitiesPage() {
   const t = useT(KNOWHOW_CATALOGS);
@@ -35,7 +38,7 @@ export default function PersonalitiesPage() {
     staleTime: 30_000,
     retry: false,
   });
-  const skills = useAllSkills();
+  const skills = useAllSkills({ includeExpired: true });
   const rows = useMemo(
     () => livePersonalities(personalities.data?.personalities ?? []),
     [personalities.data]
@@ -51,16 +54,31 @@ export default function PersonalitiesPage() {
     )
   );
 
+  const [creating, setCreating] = useState(false);
+
   return (
     <PageShell>
       <PageHeader
         title={t("section.personalities")}
         description={t("personalities.description")}
+        actions={
+          <Button
+            size="sm"
+            color="primary"
+            radius="md"
+            startContent={<Plus className="h-4 w-4" aria-hidden />}
+            onPress={() => setCreating(true)}
+          >
+            {t("personality.new")}
+          </Button>
+        }
       />
+      {creating && <PersonalityForm onClose={() => setCreating(false)} />}
       <ListCard
         variant="flat"
+        // The page's title already says it.
+        hideTitle
         title={t("section.personalities")}
-        count={personalities.data ? rows.length : null}
         loading={personalities.isLoading}
         isError={personalities.isError}
         onRetry={() => void personalities.refetch()}

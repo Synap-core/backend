@@ -22,7 +22,6 @@ export const en = {
   saved: "Saved. Every AI reads it from its next connection.",
   notSaved: "Couldn’t save who this pod is for",
   failed: "Couldn’t read who this pod is for.",
-  retry: "Try again",
   adminOnly: "Only an admin can change this.",
 };
 
@@ -44,6 +43,5 @@ export const fr: Catalog<typeof en> = {
   saved: "Enregistré. Chaque IA le lit dès sa prochaine connexion.",
   notSaved: "Impossible d’enregistrer pour qui est ce pod",
   failed: "Impossible de lire pour qui est ce pod.",
-  retry: "Réessayer",
   adminOnly: "Seul un administrateur peut le modifier.",
 };

@@ -55,7 +55,8 @@ export function proposalSubjectKind(
     targetType: string;
     /**
      * The changed entity's own kind, when the pod read it
-     * (`targetProfileSlug`): an update's payload names no kind.
+     * (`targetProfileSlug`): an update's payload names no kind. For a skill
+     * it is the pod's `skillObjectKind` ("rule", "instruction_skill").
      */
     targetProfileSlug?: string | null;
     /** The row's `proposalType`: a package install names its package's kind. */
@@ -72,6 +73,11 @@ export function proposalSubjectKind(
       nonEmpty(p.targetProfileSlug) ??
       p.targetType
     );
+  }
+  if (p.targetType === "skill") {
+    // A rule is a skill row the pod told apart (`skillObjectKind`): its own
+    // noun, never the umbrella "Tool".
+    return nonEmpty(p.targetProfileSlug) ?? p.targetType;
   }
   if (p.targetType === "surface") {
     return surfaceSubjectKind(payload) ?? p.targetType;

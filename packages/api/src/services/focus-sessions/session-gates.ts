@@ -326,7 +326,11 @@ async function readOwnerDeploys(
     .innerJoin(users, eq(users.id, proposals.reviewedBy))
     .innerJoin(
       focusSessions,
-      drizzleSql`${focusSessions.id}::text = ${proposals.targetId}`
+      // By the session's key, never `id::text = target_id`: the text form
+      // cannot use the primary key and scanned every session on each packet
+      // read (founder's pod, 22 Dec 2026: 40-52 ms; this form 2.1-2.4 ms,
+      // same rows). The CASE keeps the cast to session-targeted rows.
+      drizzleSql`${focusSessions.id} = CASE WHEN ${proposals.targetType} = 'focus_session' THEN ${proposals.targetId}::uuid END`
     )
     .where(
       and(

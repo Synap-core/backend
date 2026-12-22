@@ -78,6 +78,12 @@ import {
   credentialProcedure,
 } from "../trpc.js";
 import { queryCatalogCache } from "../services/capabilities/catalog-cache-query.js";
+import {
+  isPersonSession,
+  listsNow,
+  readableBy,
+  type CatalogCaller,
+} from "../services/capabilities/market-source-visibility.js";
 import { installEnableMode } from "../services/capabilities/enable-on-install.js";
 import {
   lookupCatalogEntry,
@@ -292,34 +298,11 @@ async function assertMember(workspaceId: string, userId: string) {
   }
 }
 
-interface CallerShape {
-  agentUserId?: string | null;
-  session?: unknown;
-  keyType?: string | null;
-  isHubProtocol?: boolean;
-}
-
-/** A signed-in PERSON — not an agent, not an API key, not a Hub key. */
-function isPersonSession(ctx: CallerShape): boolean {
-  return !(ctx.agentUserId || !ctx.session || ctx.keyType || ctx.isHubProtocol);
-}
-
-/**
- * Which sources a caller may read the catalog of: a person, every source; an
- * agent, an app or any key, only Synap's and the trusted sources that let
- * agents propose (the same rule as `market.search`).
- */
-function readableBy(ctx: CallerShape, view: MarketSourceView): boolean {
-  return (
-    isPersonSession(ctx) || view.source.official || view.source.agentsMayPropose
-  );
-}
-
 /**
  * Which sources this pod trusts is a person's decision, so the server refuses
  * every other principal whatever role it holds.
  */
-function assertPersonSession(ctx: CallerShape): void {
+function assertPersonSession(ctx: CatalogCaller): void {
   if (!isPersonSession(ctx)) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -872,11 +855,9 @@ export const marketplaceRouter = router({
       const intent = input?.intent?.trim() || undefined;
       const { views, wire } = await sourcesWithViews();
       const readable = views.filter((v) => readableBy(ctx, v));
-      // Synap's catalog stays listed through a signature freeze (only its
-      // installs pause); off is off.
       const serving = readable.filter(
         (v) =>
-          (!v.gate.blocked || (v.source.official && v.source.enabled)) &&
+          listsNow(v) &&
           (!input?.source ||
             v.source.id === input.source ||
             v.source.cacheKey === input.source)

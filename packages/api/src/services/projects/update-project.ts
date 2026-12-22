@@ -52,6 +52,7 @@ import {
   resolveProjectHomeChange,
   stampProjectHomeUse,
 } from "./project-home.js";
+import { hostedOnSchema, mergeHostedOn, type HostedOn } from "./hosted-on.js";
 
 type ProjectStatus = "active" | "archived" | "completed";
 type UpdatedRow = Awaited<ReturnType<ProjectRepository["update"]>>;
@@ -85,6 +86,12 @@ export interface ProjectPatch {
   mainGoalId?: string | null;
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
+  /**
+   * The link to the project that lives in another pod (`metadata.hostedOn`).
+   * `null` removes it; omitted = untouched. Merged into `metadata` at write
+   * time, so it never erases another key (see `hosted-on.ts`).
+   */
+  hostedOn?: HostedOn | null;
 }
 
 export interface UpdateProjectGovernedInput extends ProjectPatch {
@@ -128,6 +135,9 @@ export async function updateProjectGoverned(
       message: "icon must be one emoji or glyph:<lucide-name>",
     });
   }
+
+  // A link is held to its shape for every caller (the replay included).
+  if (input.hostedOn) hostedOnSchema.parse(input.hostedOn);
 
   // 1. Load first: the project's OWN workspace is the gate's subject.
   const target = await loadVisibleProject(db, id, userId);
@@ -185,6 +195,9 @@ export async function updateProjectGoverned(
       id,
       ...patch,
       ...(homeWorkspaceId !== undefined ? { homeWorkspaceId } : {}),
+      // Kept as its own key (not merged into `metadata`): the replay merges it
+      // against the project's metadata AT APPROVAL, not at proposal time.
+      ...(input.hostedOn !== undefined ? { hostedOn: input.hostedOn } : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -230,7 +243,19 @@ export async function updateProjectGoverned(
     ({ row, owed } = await db.transaction(async (tx) => {
       const updated = await new ProjectRepository(tx, echoes.repo).update(
         id,
-        { ...patch, workspaceId: homeWorkspaceId },
+        {
+          ...patch,
+          ...(input.hostedOn !== undefined
+            ? {
+                metadata: mergeHostedOn(
+                  target.metadata,
+                  input.hostedOn,
+                  input.metadata
+                ),
+              }
+            : {}),
+          workspaceId: homeWorkspaceId,
+        },
         userId,
         fact
       );

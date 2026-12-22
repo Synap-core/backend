@@ -19,6 +19,8 @@ export const en = {
   "sentence.change": "Change: {what}",
   "sentence.startOf": "This is how {process} starts. Change it on the process.",
   "sentence.startOfDoor": "Open {process}",
+  "start.name": "{when}: start {process}",
+  "start.mark": "Starts {process}",
   "partial.deeper": "It goes further than the sentence shows.",
   "partial.steps": "Has steps the sentence can’t show.",
   "outline.if": "If",
@@ -106,6 +108,8 @@ export const fr: Catalog<typeof en> = {
   "sentence.startOf":
     "C’est ainsi que {process} démarre. Modifiez-le sur le processus.",
   "sentence.startOfDoor": "Ouvrir {process}",
+  "start.name": "{when} : lancer {process}",
+  "start.mark": "Lance {process}",
   "partial.deeper": "Elle va plus loin que ce que la phrase montre.",
   "partial.steps": "A des étapes que la phrase ne peut pas montrer.",
   "outline.if": "Si",

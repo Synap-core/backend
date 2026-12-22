@@ -32,7 +32,6 @@ export const en = {
     "No object opens on its own surface yet. Each one opens on its kind's look.",
   "list.noMatch": "No attached surface matches these filters.",
   "list.moreFailed": "Couldn't load more.",
-  "list.retry": "Try again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -57,7 +56,6 @@ export const fr: Catalog<typeof en> = {
     "Aucun objet ne s’ouvre encore sur sa propre surface. Chacun s’ouvre avec l’apparence de son type.",
   "list.noMatch": "Aucune surface attachée ne correspond à ces filtres.",
   "list.moreFailed": "Impossible d’en charger plus.",
-  "list.retry": "Réessayer",
 };
 
 /** The tab's translator, in the ambient catalog locale. */

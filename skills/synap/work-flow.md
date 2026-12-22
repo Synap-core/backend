@@ -77,15 +77,13 @@ User: _"I'm trying to figure out whether we should build our own orchestrator or
      } }
    ```
 
-4. When the user picked through an answered `confirm`/`choose` ask, the pod ALREADY filed the decision (`slot.decisionId`) — link that one, never create a twin. Picked in plain chat? Create it yourself, linked to the question:
+4. When the user picked through an answered `confirm`/`choose` ask, the pod ALREADY filed the decision (`slot.decisionId`) — link that one, never create a twin. Picked in plain chat? Relay their words to your ask (`synap_relay_answer`): that files the decision as theirs, accepted. With no ask to relay to, create it yourself, linked to the question; it is born `proposed` and the person accepts it on the decision itself (an agent never writes `accepted`):
 
    ```json
    POST /api/hub/entities
    { "profileSlug": "decision",
      "title": "Use LangGraph orchestrator over OpenClaude native",
      "properties": {
-       "decisionStatus": "accepted",
-       "decidedAt": "2026-04-22",
        "rationale": "Separates Orchestration Brain from UX.",
        "alternatives": "Standardize on OpenClaude's multi-agent logic.",
        "projectId": "ent_project_eve"

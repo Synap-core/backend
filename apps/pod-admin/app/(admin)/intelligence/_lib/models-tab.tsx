@@ -85,7 +85,7 @@ function ProvidersCard() {
         <ResourceRowSkeleton count={2} />
       ) : providers.isError ? (
         <ResourceRowError
-          message={`Couldn't read the providers. ${providers.error.message}`}
+          message="Couldn't read the providers."
           onRetry={() => void providers.refetch()}
         />
       ) : rows.length === 0 ? (
@@ -140,7 +140,7 @@ function SelectableModelsCard() {
         <ResourceRowSkeleton count={3} />
       ) : models.isError ? (
         <ResourceRowError
-          message={`Couldn't read the models. ${models.error.message}`}
+          message="Couldn't read the models."
           onRetry={() => void models.refetch()}
         />
       ) : rows.length === 0 ? (
@@ -238,7 +238,7 @@ function ModelPickersCard() {
         <ResourceRowSkeleton count={2} />
       ) : failed ? (
         <ResourceRowError
-          message={`Couldn't read the models in use. ${failed.error?.message ?? ""}`.trim()}
+          message="Couldn't read the models in use."
           onRetry={() => {
             void defaults.refetch();
             void models.refetch();

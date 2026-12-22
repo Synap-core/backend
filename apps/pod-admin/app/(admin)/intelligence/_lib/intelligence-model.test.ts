@@ -59,7 +59,11 @@ describe("yourAiView: where the person's Synap AI stands", () => {
       paused: false,
       grants: [{ permissions: ["entity.read"] }],
     });
-    expect(v.status).toEqual({ kind: "healthy", label: "Connected" });
+    expect(v.status).toEqual({
+      kind: "healthy",
+      label: "Connected",
+      quiet: true,
+    });
     expect(v.primary).toBe("choose-access");
   });
 });

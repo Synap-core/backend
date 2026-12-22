@@ -11,17 +11,17 @@
  */
 
 import {
-  MATRIX_MARKS,
+  matrixMarkMode,
   MATRIX_VERDICTS,
   canWidenAnswer,
   type AgentMatrix,
   type MatrixAgentRow,
   type MatrixCell,
   type MatrixColumn,
-  type MatrixMark,
   type MatrixProbe,
   type MatrixProbeAnswer,
 } from "@synap-core/types/agent-matrix";
+import type { ActionRunMode } from "@synap-core/types/governance-rules";
 import type { NextRungOutcome } from "@synap-core/types/trust-ladder";
 import {
   buildObjectActionTitle,
@@ -31,8 +31,8 @@ import {
 // ─── Marks ──────────────────────────────────────────────────────────────────
 
 export interface MarkView {
-  glyph: string;
-  tone: (typeof MATRIX_MARKS)[MatrixMark]["tone"];
+  /** The mark as the run mode the one verdict mark draws. */
+  mode: ActionRunMode | "mixed";
   /** The mark’s words ("Goes ahead", "Mixed"). */
   label: string;
   /** The split in words, only when it is mixed ("2 goes ahead, 1 asks first"). */
@@ -41,8 +41,7 @@ export interface MarkView {
 
 export function markView(cell: Pick<MatrixCell, "mark" | "split">): MarkView {
   return {
-    glyph: MATRIX_MARKS[cell.mark].glyph,
-    tone: MATRIX_MARKS[cell.mark].tone,
+    mode: matrixMarkMode(cell.mark),
     label: resolveMatrixMarkLabel(cell.mark),
     splitWords:
       cell.mark === "mixed"

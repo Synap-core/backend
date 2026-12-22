@@ -19,6 +19,8 @@ import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { en, fr } from "./copy";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../person-error";
 
 const CATALOGS = { en, fr };
 
@@ -53,7 +55,7 @@ export function PodPurposeForm({
         return;
       addToast({
         title: t("notSaved"),
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -61,16 +63,11 @@ export function PodPurposeForm({
 
   if (read.isError) {
     return (
-      <p className="flex items-center gap-2 text-[12px] text-status-down">
-        {t("failed")}
-        <button
-          type="button"
-          className="min-h-10 font-medium text-primary underline-offset-2 hover:underline"
-          onClick={() => void read.refetch()}
-        >
-          {t("retry")}
-        </button>
-      </p>
+      <ResourceRowError
+        compact
+        message={t("failed")}
+        onRetry={() => void read.refetch()}
+      />
     );
   }
   if (!read.data) {

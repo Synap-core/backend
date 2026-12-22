@@ -206,6 +206,7 @@ export function SiblingMenu({
             <DropdownItem
               key={entry.key}
               onPress={read.retry}
+              // own-failure-layout: a menu entry, not a place for a banner
               className="text-status-down"
               description={t("console.tryAgain")}
             >

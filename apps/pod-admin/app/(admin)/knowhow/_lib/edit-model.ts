@@ -11,7 +11,7 @@
  *     runs unchanged.
  */
 
-import { scopeOf, type WhereScope } from "./knowhow-model";
+import { scopeOf, type WhereScope } from "../../../_lib/knowhow/knowhow-model";
 
 /** The row fields an edit reads (`skills.get`'s skill, structural). */
 export interface EditableRow {
@@ -20,6 +20,11 @@ export interface EditableRow {
   body?: string | null;
   scope?: string | null;
   workspaceId: string | null;
+  slug?: string | null;
+  description?: string | null;
+  /** Holds the delivery setting (`autoLoad`) and a prose rule's strength. */
+  metadata?: unknown;
+  alwaysOn?: boolean | null;
   /** The agent types a skill is limited to; null or empty = every agent. */
   agentTypes?: string[] | null;
 }
@@ -103,6 +108,71 @@ export function sameWords(a: string, b: string): boolean {
       .toLowerCase();
   const x = norm(a);
   return x.length > 0 && x === norm(b);
+}
+
+type WriteAnswer = { status: string; reason?: string };
+
+export type ProseRuleOutcome =
+  | { status: "updated" }
+  /**
+   * "all": every change is filed. "strength": the strength is filed, the rest
+   * is saved. "words-only": the rest is filed and the strength is not.
+   */
+  | {
+      status: "proposed";
+      what: "all" | "strength" | "words-only";
+      wordsSaved: boolean;
+    }
+  | { status: "refused"; reason?: string; wordsSaved: boolean };
+
+/**
+ * Save a prose rule whose strength changed (PURE but for the two writes it is
+ * handed). The pod's strength door wants the rule's words and scope exactly as
+ * stored, also when an approval replays it: so the other changes go FIRST and
+ * the strength carries what they left. When they are only filed, a strength
+ * request would stop matching the moment they are approved: none is filed, and
+ * the person is told. A failure of the first write throws.
+ */
+export async function saveProseRule<S extends { kind: string }>(args: {
+  stored: { intent: string; scope: S };
+  /** The other changes; empty = only the strength changed. */
+  patch: { body?: string; scope?: "pod" | "user"; name?: string };
+  saveWords: () => Promise<WriteAnswer>;
+  saveStrength: (current: {
+    intent: string;
+    scope: S | { kind: "pod" | "user" };
+  }) => Promise<WriteAnswer>;
+}): Promise<ProseRuleOutcome> {
+  const { stored, patch } = args;
+  const hasWords = Object.keys(patch).length > 0;
+  if (hasWords) {
+    const words = await args.saveWords();
+    if (words.status === "proposed")
+      return { status: "proposed", what: "words-only", wordsSaved: false };
+    if (words.status !== "updated")
+      return { status: "refused", reason: words.reason, wordsSaved: false };
+  }
+  let result: WriteAnswer;
+  try {
+    result = await args.saveStrength({
+      intent: patch.body ?? stored.intent,
+      scope: patch.scope ? { kind: patch.scope } : stored.scope,
+    });
+  } catch (err) {
+    return {
+      status: "refused",
+      reason: (err as { message?: string }).message,
+      wordsSaved: hasWords,
+    };
+  }
+  if (result.status === "updated") return { status: "updated" };
+  if (result.status === "proposed")
+    return {
+      status: "proposed",
+      what: hasWords ? "strength" : "all",
+      wordsSaved: hasWords,
+    };
+  return { status: "refused", reason: result.reason, wordsSaved: hasWords };
 }
 
 /** The agents a skill offers to limit it to: one per agent type, named by its agents. */

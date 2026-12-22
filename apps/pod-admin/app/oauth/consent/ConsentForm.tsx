@@ -94,6 +94,9 @@ import {
   showsErrorScreen,
 } from "./allow-payload";
 import { hereNow, signInHref } from "../../../lib/sign-in-href";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
+import { readableError } from "../../../lib/format";
 
 export interface ConsentParams {
   clientId: string;
@@ -372,7 +375,7 @@ export function ConsentForm({
               setStep({ kind: "denied" });
               return;
             }
-            setStep({ kind: "error", message: err.message });
+            setStep({ kind: "error", message: personError(err) });
           },
         }
       );
@@ -527,16 +530,16 @@ export function ConsentForm({
 
             {context.isError &&
               (isTransient(context.error) ? (
-                <ReadFailed
-                  onRetry={() => void context.refetch()}
+                <OfferUnread
                   retrying={context.isFetching}
+                  onRetry={() => void context.refetch()}
                   onDecline={() => act(false)}
                   busy={busy}
                 />
               ) : (
                 <Problem
                   title="This authorization request isn't valid"
-                  message={context.error.message}
+                  message={readableError(context.error.message)}
                   hint={invalidRequestHint(params.clientId)}
                 />
               ))}
@@ -1520,7 +1523,7 @@ function CreateSpace({
             setNote(t("create.refused"));
           }
         },
-        onError: (err) => setNote(err.message),
+        onError: (err) => setNote(personError(err, t("create.refused"))),
       }
     );
   };
@@ -1650,7 +1653,7 @@ export function ConsentSkeleton() {
  * given. A request that is not valid is `Problem` instead: retrying it only
  * repeats the same refusal.
  */
-export function ReadFailed({
+export function OfferUnread({
   onRetry,
   retrying,
   onDecline,
@@ -1664,22 +1667,15 @@ export function ReadFailed({
   const t = consentT();
   return (
     <div className="flex flex-col items-stretch gap-3">
-      <Alert
-        color="danger"
-        role="alert"
-        title={t("readFailed.title")}
-        description={t("readFailed.hint")}
-        endContent={
-          <Button
-            size="sm"
-            variant="flat"
-            className="min-h-10"
-            isLoading={retrying}
-            onPress={onRetry}
-          >
-            {t("act.tryAgain")}
-          </Button>
+      <ResourceRowError
+        message={t("readFailed.title")}
+        hint={
+          <p className="text-[12px] text-foreground/65">
+            {t("readFailed.hint")}
+          </p>
         }
+        retrying={retrying}
+        onRetry={onRetry}
       />
       <Button
         size="sm"
@@ -1700,28 +1696,20 @@ function Problem({
   hint,
 }: {
   title: string;
-  message: string;
+  message?: string;
   /** A recovery step. A permanent error with no way forward strands the user. */
   hint?: string;
 }) {
   return (
-    <div className="flex items-start gap-2.5 rounded-lg bg-danger/10 px-3.5 py-3 ring-1 ring-inset ring-danger/30">
-      <X
-        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger"
-        strokeWidth={2.2}
-      />
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-foreground">{title}</p>
-        <p className="mt-0.5 break-words text-xs text-foreground/75">
-          {message}
-        </p>
-        {hint && (
-          <p className="mt-1.5 text-pretty text-xs text-foreground/75">
-            {hint}
-          </p>
-        )}
-      </div>
-    </div>
+    <ResourceRowError
+      message={title}
+      hint={
+        <div className="break-words text-xs text-foreground/75">
+          {message && <p className="mt-0.5">{message}</p>}
+          {hint && <p className="mt-1.5 text-pretty">{hint}</p>}
+        </div>
+      }
+    />
   );
 }
 

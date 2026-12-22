@@ -14,13 +14,13 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Button } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
 import { openPathForResolved, type ResolvedOpen } from "../open-model";
 import { labelForOpenType } from "../open-params";
 import { isUuid } from "../../../lib/format";
 import { OpenLoading, OpenMessage, OpenObject } from "../open-shell";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 const PLACEHOLDER_UUID = "00000000-0000-4000-8000-000000000000";
 
@@ -69,21 +69,14 @@ export function ResolveOpen({
           kind: "open",
           noun: "Open",
           title: "This link couldn’t be looked up",
-          summary:
-            "Something went wrong while finding what this link points to. Try again in a moment.",
           status: { kind: "down", label: "Lookup failed" },
-          primaryAction: (
-            <Button
-              size="sm"
-              radius="md"
-              variant="flat"
-              onPress={() => void query.refetch()}
-            >
-              Try again
-            </Button>
-          ),
         }}
-      />
+      >
+        <ResourceRowError
+          message="Something went wrong while finding what this link points to. Try again in a moment."
+          onRetry={() => void query.refetch()}
+        />
+      </OpenObject>
     );
   }
 

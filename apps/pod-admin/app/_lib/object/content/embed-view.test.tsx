@@ -227,7 +227,7 @@ describe("the read's states are distinct", () => {
     const out = draw(block(KEY), failed);
     expect(iframes(out)).toHaveLength(0);
     expect(out).toContain("couldn’t be loaded");
-    expect(out).toContain("Try again");
+    expect(out).toContain(">Retry<");
   });
 
   it("a cell not visible to the reader says so, and shows no source", () => {
@@ -396,7 +396,7 @@ describe("an embedded card by instance shows its real name and card, never 'Card
     expect(failed.state).toBe("failed");
     const out = drawInstance(instanceBlock(), failed, REACT_CELL);
     expect(out).toContain("couldn’t be loaded");
-    expect(out).toContain("Try again");
+    expect(out).toContain(">Retry<");
     expect(out).not.toContain("isn’t visible to you");
     expect(out).not.toMatch(/>Card</);
   });

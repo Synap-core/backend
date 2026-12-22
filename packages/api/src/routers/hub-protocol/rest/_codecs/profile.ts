@@ -9,7 +9,16 @@
  */
 
 import { z } from "@hono/zod-openapi";
+import { KIND_RELEVANCES } from "@synap-core/types/profiles/space-relevance";
 import { uuidQueryParam } from "./_openapi.js";
+
+/** How a kind matters to the named space (`kindRelevanceIn`). */
+export const KindRelevanceSchema = z
+  .enum(KIND_RELEVANCES)
+  .optional()
+  .describe(
+    "How this kind matters to the named space: own = the space brought it or works it; used = it holds records or a view of it; other = neither (still listed, readable and writable there). Absent = not told (no space named, a fact this key may not read, a role), never `other`."
+  );
 
 /** Wire shape for a profile row. */
 export const WireProfileSchema = z
@@ -45,6 +54,7 @@ export const WireProfileSchema = z
       .describe(
         "For role profiles, the primary-kind slugs this facet may attach to."
       ),
+    relevance: KindRelevanceSchema,
     createdAt: z.union([z.string(), z.date()]).optional(),
     updatedAt: z.union([z.string(), z.date()]).optional(),
   })
@@ -96,6 +106,7 @@ export const WireProfileDigestSchema = z
       .describe(
         "For role profiles, the primary-kind slugs this facet may attach to."
       ),
+    relevance: KindRelevanceSchema,
   })
   .openapi("ProfileDigest");
 

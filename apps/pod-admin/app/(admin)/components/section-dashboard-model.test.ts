@@ -43,6 +43,7 @@ function updatesView(
     explicit: false,
     canEdit: true,
     host: { kind: "unknown" },
+    cpLinked: false,
     lastUpdate: over.lastUpdate ?? {
       kind: "recorded",
       outcome: {
