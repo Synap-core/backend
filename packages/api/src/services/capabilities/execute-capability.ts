@@ -2459,6 +2459,7 @@ async function runResolvedSkillInner(
           held?: HeldSend;
           retryAt?: string;
           setupUrl?: string;
+          reasonCode?: string;
         };
         return {
           kind: "error",
@@ -2468,6 +2469,9 @@ async function runResolvedSkillInner(
           ...(env.held ? { held: env.held } : {}),
           ...(env.retryAt ? { retryAt: env.retryAt } : {}),
           ...(env.setupUrl ? { setupUrl: env.setupUrl } : {}),
+          // A typed refusal's code (a `code-host://` call refused before it
+          // reached GitHub: CODE_HOST_NOT_CONNECTED...), as a builtin's.
+          ...(env.reasonCode ? { reasonCode: env.reasonCode } : {}),
         };
       }
     }

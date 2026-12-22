@@ -308,6 +308,11 @@ import {
 } from "../services/channels/do-not-contact.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { encodeFormBody } from "./form-encode.js";
+import {
+  CODE_HOST_GITHUB,
+  codeHostToken,
+  GITHUB_API_BASE_URL,
+} from "./code-host-credential.js";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   acceptedWays,
@@ -2204,6 +2209,14 @@ export interface TriggerProviderActionResult {
    */
   setupUrl?: string;
   /**
+   * A typed refusal's own code, for a program to branch on: a `code-host://`
+   * call refused before it reached GitHub carries the Control Plane's code
+   * (`CODE_HOST_NOT_CONNECTED`, `GITHUB_MINT_DISABLED`,
+   * `GITHUB_MINT_RATE_LIMITED`...) or the pod's (`CODE_HOST_*`). Absent
+   * otherwise.
+   */
+  reasonCode?: string;
+  /**
    * The connection (Nango connectionId) this call actually used. Set by the
    * nango handler so the dispatcher can mirror the call's auth outcome onto the
    * connection-health store (`secrets.connection_state` by `accountHint`): an
@@ -2254,6 +2267,7 @@ const SCHEME_ALLOWED_KINDS: Record<string, ReadonlyArray<string>> = {
   // `kind:'mcp'` is the natural kind for an `mcp://` tool; `provider`/`external`
   // are accepted too so a generic external-action tool can target an MCP server.
   mcp: ["mcp", "provider", "external"],
+  "code-host": ["provider", "external"],
 };
 
 // Build the dispatch envelope from a Nango proxy result, HONORING the HTTP status.
@@ -3371,6 +3385,64 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
   };
 };
 
+// ── code-host:// handler (the person's verified GitHub connection) ─────────
+//
+// The token is minted per call by the pod's Control Plane from the person's
+// VERIFIED code-host connection, narrowed to the call's repository and to
+// read levels for a read (`code-host-credential.ts` has the rule), and sent
+// to GitHub's API only: the host is fixed, a redirect is refused (the
+// headers carry the token), and a `baseUrlOverride` is refused.
+const codeHostHandler: SchemeHandler = async ({ input }) => {
+  const host = parseCredentialRef(input.provider)?.target.toLowerCase();
+  if (host !== CODE_HOST_GITHUB) {
+    return {
+      success: false,
+      status: 400,
+      errorCode: "bad_request",
+      error: `"${input.provider}" names no code host this pod reaches; the one it reaches is code-host://${CODE_HOST_GITHUB}.`,
+    };
+  }
+  if (input.baseUrlOverride) {
+    return {
+      success: false,
+      status: 400,
+      errorCode: "bad_request",
+      error:
+        "A code-host:// call goes to GitHub's API only: baseUrlOverride is refused. Nothing was sent.",
+    };
+  }
+  const pass = await codeHostToken({
+    userId: input.userId,
+    sessionId: input.sessionId ?? null,
+    method: input.method,
+    path: input.path,
+    verb: input.verb ?? null,
+    verbAct: input.verbAct ?? null,
+  });
+  if (!pass.ok) return pass.result;
+
+  const target = composeVaultUrl(GITHUB_API_BASE_URL, input.path);
+  if (!target.ok) return target.result;
+  // Custom headers first, without any spelling of Authorization: the token
+  // set below always wins.
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.headers ?? {})) {
+    if (k.toLowerCase() !== "authorization") headers[k] = v;
+  }
+  if (input.body !== undefined) headers["Content-Type"] = "application/json";
+  headers.Authorization = `Bearer ${pass.token}`;
+  const sent = await sendVaultRequest(
+    target.url,
+    {
+      method: input.method.toUpperCase(),
+      headers,
+      body: input.body === undefined ? undefined : JSON.stringify(input.body),
+    },
+    target.allowedPorts
+  );
+  return sent.result;
+};
+
 /**
  * TEST-ONLY handle on the vault:// handler, so its HTTP behaviour (legacy static
  * key AND the session mode) is pinned at the handler seam with `fetch` mocked —
@@ -3392,6 +3464,7 @@ const SCHEME_HANDLERS: Record<CredentialRefScheme, SchemeHandler> = {
   nango: brokerHandler,
   vault: vaultHandler,
   mcp: mcpHandler,
+  "code-host": codeHostHandler,
 };
 
 /**
@@ -3411,6 +3484,8 @@ export const BROKER_SCHEMES: readonly CredentialRefScheme[] = (
  *   - `nango://` → the connection broker (`brokerHandler`): the acting user's
  *     OAuth connection, proxied through `resolveBroker`.
  *   - `mcp://`   → bridged to the resolved MCP server's tool call (mcpHandler)
+ *   - `code-host://github` → GitHub's API with a token the Control Plane
+ *     mints from the person's verified connection (codeHostHandler)
  *
  * Returns a structured result so both the REST endpoint (needs status codes for
  * its HTTP response) and the proposal-approval executor (needs success/result)
