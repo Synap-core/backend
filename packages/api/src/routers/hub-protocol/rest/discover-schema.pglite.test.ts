@@ -587,6 +587,45 @@ describe("D3 — a key bounded by a grant reads only what its grant reads", () =
     ).toBe(2);
   });
 
+  it("T5b relevance: both tiers say it over the kinds the grant left; a key with withheld facts is never told `other`", async () => {
+    type Labelled = { profiles: Array<{ slug: string; relevance?: string }> };
+    const read = async (query: string, key: KeyName) => {
+      const body = await ok<Labelled>(
+        await get(`/discover?userId=${OWNER}&workspaceId=${WS}${query}`, key)
+      );
+      return Object.fromEntries(
+        body.profiles.map((p) => [p.slug, p.relevance])
+      );
+    };
+    for (const query of ["", "&summary=true"]) {
+      const person = await read(query, "full");
+      expect(person).toMatchObject({
+        note: "used", // two notes in WS
+        contract: "used",
+        person: "other", // the one person is in no space
+        diary: "other",
+      });
+      expect(person.lead).toBeUndefined(); // a role
+      // It reads no playbook and no view: what it sees is said, the rest is not.
+      expect(await read(query, "app")).toEqual({
+        note: "used",
+        quote: "used",
+        person: undefined,
+        memo: undefined,
+        lead: undefined,
+      });
+    }
+    // The summary keeps the order its `sort` names.
+    const s = await summary("full", WS);
+    const names = s.profiles.map((p) => p.slug);
+    expect(names).toEqual([...names].sort());
+    // No space named: nothing to matter to.
+    const pod = await ok<Labelled>(
+      await get(`/discover?userId=${OWNER}&summary=true`)
+    );
+    for (const p of pod.profiles) expect(p).not.toHaveProperty("relevance");
+  });
+
   it("T6 a space the grant does not reach, or none named: 403, nothing read", async () => {
     for (const path of [
       `/discover?userId=${OWNER}&workspaceId=${WS2}&summary=true`,

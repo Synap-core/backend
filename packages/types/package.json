@@ -530,6 +530,10 @@
       "types": "./dist/profiles/ai-posture.d.ts",
       "import": "./dist/profiles/ai-posture.js"
     },
+    "./profiles/space-relevance": {
+      "types": "./dist/profiles/space-relevance.d.ts",
+      "import": "./dist/profiles/space-relevance.js"
+    },
     "./templates/rows": {
       "types": "./dist/templates/rows.d.ts",
       "import": "./dist/templates/rows.js"
