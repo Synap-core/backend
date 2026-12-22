@@ -210,14 +210,14 @@ export function GithubAccountView({
       )}
 
       <SectionCard title={t("comesIn.title")}>
-        <div className="flex flex-col gap-2 text-[13px]">
+        <div className="flex flex-col gap-2 type-caption">
           <div className="flex flex-wrap items-center gap-2">
             <IntakeChip kind={INTAKE} />
-            <span className="text-[12.5px] text-foreground/65">{how}</span>
+            <span className="type-meta text-foreground/65">{how}</span>
           </div>
           {row.workspaceId ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[12.5px] text-foreground/65">
+              <span className="type-meta text-foreground/65">
                 {t("comesIn.landsIn")}
               </span>
               {spaceHref ? (
@@ -235,7 +235,7 @@ export function GithubAccountView({
               </Button>
             </div>
           ) : (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("comesIn.chooseHint")}
             </p>
           )}
@@ -300,10 +300,10 @@ function GithubAccountRail({
   });
   return (
     <div className="flex flex-col gap-3">
-      <dl className="flex flex-col gap-3 text-[13px]">
+      <dl className="flex flex-col gap-3 type-caption">
         {facts.map((f) => (
           <div key={f.label} className="flex flex-col gap-0.5">
-            <dt className="text-[12px] text-foreground/65">{f.label}</dt>
+            <dt className="type-meta text-foreground/65">{f.label}</dt>
             <dd className="text-foreground">{f.value}</dd>
           </div>
         ))}
@@ -335,14 +335,14 @@ function Repositories({
   if ("error" in r) {
     if (r.error === MINT_DISABLED) {
       return (
-        <span className="text-[12.5px] text-foreground/65">
+        <span className="type-meta text-foreground/65">
           {t("repos.passesOff")}
         </span>
       );
     }
     // A failed read is never an empty list.
     return (
-      <span className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/65">
+      <span className="flex flex-wrap items-center gap-2 type-meta text-foreground/65">
         <span role="alert">{t("repos.failed")}</span>
         <Button size="sm" variant="light" onPress={onRetry}>
           {t("retry")}
@@ -357,16 +357,16 @@ function Repositories({
   return (
     <ul className="flex flex-col gap-0.5">
       {shown.map((name) => (
-        <li key={name} className="break-all font-mono text-[12px]">
+        <li key={name} className="break-all font-mono type-meta">
           {name}
         </li>
       ))}
       {more > 0 ? (
-        <li className="text-[12px] text-foreground/65">
+        <li className="type-meta text-foreground/65">
           {t("repos.more", { count: more })}
         </li>
       ) : r.truncated ? (
-        <li className="text-[12px] text-foreground/65">{t("repos.andMore")}</li>
+        <li className="type-meta text-foreground/65">{t("repos.andMore")}</li>
       ) : null}
     </ul>
   );
@@ -434,7 +434,7 @@ function ChooseSpaceModal({
           onRetry={spaces.onRetry}
         />
       ) : choices.options.length === 0 ? (
-        <p className="text-[12.5px] text-foreground/65">{t("space.none")}</p>
+        <p className="type-meta text-foreground/65">{t("space.none")}</p>
       ) : (
         <div
           role="group"

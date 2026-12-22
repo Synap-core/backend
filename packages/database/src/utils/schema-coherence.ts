@@ -2784,13 +2784,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "intake",
     addedBy: "0547_connection_sync_state.sql",
   },
-  // Code-host landings (0560): the space each of a person's GitHub
+  // Code-host landings (0563): the space each of a person's GitHub
   // installations brings its facts into. Absence means `connectors.sources`
   // names its GitHub accounts unavailable and choosing a space fails (42P01).
   {
     table: "code_host_landings",
     column: "workspace_id",
-    addedBy: "0560_code_host_landings.sql",
+    addedBy: "0563_code_host_landings.sql",
   },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
@@ -4050,7 +4050,7 @@ const REQUIRED_INDEX_TABLES = [
   // per person"; the resolver converges a racing second create on it, and
   // without it two opens of an empty place mint twin boards.
   views,
-  // Code-host landings (0560): `connectors.sources` and a deleted space's
+  // Code-host landings (0563): `connectors.sources` and a deleted space's
   // cascade look rows up by `code_host_landings_workspace_idx`.
   codeHostLandings,
 ] as const;
