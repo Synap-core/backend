@@ -948,6 +948,28 @@ describe("TRIPWIRE: HIGH-RISK Synap Core verbs re-enter a governed door", () => 
     expect(failures).toEqual([]);
   });
 
+  it("relations.create reaches the gate through the single link writer (the chain RELATION_WRITER_GATE claims)", () => {
+    // The router procedure hands the write to `writeRelation`, and
+    // `writeRelation`'s door branch is `writeRelationThroughDoor` — the function
+    // the gatedVia test above proves calls checkPermissionOrPropose. Parsed, so a
+    // mention in a comment cannot satisfy either link of the chain.
+    const router = parse(resolve(HERE, "../routers/relations.ts"));
+    expect(
+      subtreeReferences(router, "writeRelation"),
+      "relations.ts no longer calls writeRelation — the verbs classified gatedVia the link writer reach no gate"
+    ).toBe(true);
+    const writer = parse(resolve(HERE, RELATION_WRITER_GATE.module));
+    const dispatch = topLevelFunctionBody(writer, "writeRelation");
+    expect(
+      dispatch,
+      "writeRelation is not a top-level function"
+    ).not.toBeNull();
+    expect(
+      subtreeReferences(dispatch!, RELATION_WRITER_GATE.fn),
+      `writeRelation no longer dispatches to ${RELATION_WRITER_GATE.fn}`
+    ).toBe(true);
+  });
+
   it("every verb classified `gated` actually reaches checkPermissionOrPropose", () => {
     const failures: string[] = [];
     for (const [verb, cls] of Object.entries(REENTRY_CLASS)) {
@@ -991,13 +1013,19 @@ describe("TRIPWIRE: HIGH-RISK Synap Core verbs re-enter a governed door", () => 
         );
         continue;
       }
-      if (REENTRY_CLASS[verb] !== "gated") {
+      const cls = REENTRY_CLASS[verb];
+      // `gatedVia` is not an exemption: the named delegate is PROVEN to gate
+      // by the "`gatedVia` verbs really do gate" test, and the writer chain by
+      // the test after it. Only "ungated" is refused for a high-risk verb.
+      const viaGate = typeof cls === "object" && "gatedVia" in cls;
+      if (cls !== "gated" && !viaGate) {
         failures.push(
           `${verb} is HIGH-RISK (${floors.join(" + ")}) but is classified ` +
             `"ungated" — a high-risk verb may never be exempted.`
         );
         continue;
       }
+      if (viaGate) continue;
       for (const proc of re.procedures) {
         const r = procedureReachesGate(sf, re.router, proc);
         if (!r.resolved) {
