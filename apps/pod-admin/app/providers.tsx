@@ -35,11 +35,15 @@ import { PodUrlMissing } from "./_lib/pod-url-missing";
 import {
   indexedDbQueryCacheStore,
   keepQueryCache,
+  PERSIST_MAX_AGE_MS,
   QUERY_CACHE_BUSTER,
 } from "../lib/query-persist";
 import { ConsoleLocaleProvider } from "../lib/i18n/locale-provider";
 import { DeviceTimeZoneSync } from "../lib/time-zone/device-zone-sync";
-import { markFrameReadsStale } from "./_lib/object/content/frame-read-cache";
+import {
+  FRAME_READ_PATH,
+  markFrameReadsStale,
+} from "./_lib/object/content/frame-read-cache";
 import { followRendererSet } from "../lib/renderer-set-follow";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
 import { CommandBarProvider } from "./_lib/command-bar/command-bar";
@@ -169,6 +173,13 @@ function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
           retry: 1,
         },
       },
+    });
+    // A page's kept answers (`kept-page-reads.ts`): nothing observes a frame
+    // read, so the 30 min above would drop it from memory, and from this
+    // browser's store with it, before the store's own 24 h. Applies to
+    // answers restored from the store too (hydrate builds with key defaults).
+    client.setQueryDefaults([[...FRAME_READ_PATH]], {
+      gcTime: PERSIST_MAX_AGE_MS,
     });
     return client;
   });

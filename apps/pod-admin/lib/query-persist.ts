@@ -8,9 +8,12 @@
  *
  *   - ONE stored cache, stamped with the signed-in identity id. Another
  *     identity never reads it: a mismatch discards it.
- *   - Only queries that succeeded, only tRPC queries, and never a path that
- *     names a secret or a security surface, or holds code the pod may replace
- *     (`mayPersistQueryKey`).
+ *   - Only queries holding an answer the pod gave (one that succeeded, or a
+ *     frame read whose refresh failed and still holds its answer), only tRPC
+ *     queries, and never a path (or a frame read's op) that names a secret
+ *     or a security surface, or holds code the pod may replace
+ *     (`mayStoreQuery`, `mayPersistQueryKey`). A frame read answer over
+ *     `STORED_ANSWER_MAX_CHARS` stays in memory.
  *   - Dropped after 24 h, and when a new build ships (`QUERY_CACHE_BUSTER`).
  *   - Written at most once a second while the cache changes.
  *   - Wiped on sign-out and when a 401 turns out to be a lost session
@@ -101,6 +104,17 @@ const NEVER_PERSIST_PATHS = [
 const NEVER_PERSIST_FRAME_OPS: ReadonlySet<string> = new Set([
   "graph.skeleton",
 ]);
+
+/**
+ * A frame read is one path (`surfaces.frameRead`) for every op, so the words
+ * that keep a console path off disk are matched against its OP too
+ * (`connections.list` stays off). Except `session`: every frame op named
+ * `sessions.*` reads WORK sessions (focus sessions), never a sign-in
+ * session, and a page over live work (the Builder work page: 20 reads, all
+ * but two `sessions.get`) is the page a reload most needs to draw at once.
+ */
+const NEVER_PERSIST_FRAME_OP_WORDS: readonly string[] =
+  NEVER_PERSIST_PATH_WORDS.filter((word) => word !== "session");
 
 /** The op of a `surfaces.frameRead` query key, or null for any other key. */
 function frameReadOpOf(queryKey: readonly unknown[]): string | null {
@@ -205,7 +219,13 @@ export function mayStoreQuery(query: {
 }): boolean {
   if (!mayPersistQueryKey(query.queryKey)) return false;
   const frameRead = trpcPathOf(query.queryKey) === "surfaces.frameRead";
-  if (frameRead && tooBigToStore.has(query.queryHash)) return false;
+  if (frameRead) {
+    if (tooBigToStore.has(query.queryHash)) return false;
+    const op = frameReadOpOf(query.queryKey)?.toLowerCase() ?? "";
+    if (NEVER_PERSIST_FRAME_OP_WORDS.some((word) => op.includes(word))) {
+      return false;
+    }
+  }
   if (query.state.status === "success") return true;
   return (
     frameRead &&

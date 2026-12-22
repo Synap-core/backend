@@ -48,9 +48,6 @@ export type KeptReadCache = Pick<
  */
 export const KEPT_ANSWER_FRESH_MS = 30_000;
 
-/** How long a page's answer is kept with no page reading it: the stored cache's own limit. */
-export const KEPT_ANSWER_KEEP_MS = 24 * 60 * 60_000;
-
 /** What a load learned from refreshing the answers it was handed from memory. */
 export type KeptPageState =
   /** Nothing was answered from memory, or every refresh matched. */
@@ -65,6 +62,8 @@ export type KeptPageState =
   | { state: "refused" };
 
 export interface KeptPageReads {
+  /** When this load began: a run again after it hands out what it fetched with no refresh. */
+  readonly startedAt: number;
   /** One read of the page: the kept answer at once, else the pod's. */
   read(
     input: FrameReadInput,
@@ -90,16 +89,24 @@ export function isRefusedRead(err: unknown): boolean {
   return code === "FORBIDDEN" || code === "NOT_FOUND" || code === "BAD_REQUEST";
 }
 
-/** The query's hash, as TanStack keys it (`query.queryHash`). */
-function hashOf(queryKey: readonly unknown[]): string {
-  return hashKey(queryKey);
-}
-
 /** One frame load's kept reads. A new load (the page run again) makes a new one. */
 export function createKeptPageReads(
   cache: KeptReadCache,
-  now: () => number = Date.now
+  options: {
+    now?: () => number;
+    /**
+     * The start of the load this one runs again after (`startedAt`): an
+     * answer read since was fetched by that load's refresh, however long it
+     * took, and is handed out with no refresh. Without it a refresh slower
+     * than {@link KEPT_ANSWER_FRESH_MS} would leave its first answers stale
+     * again in the run it caused, and a page over live data would never
+     * settle.
+     */
+    freshSince?: number;
+  } = {}
 ): KeptPageReads {
+  const now = options.now ?? Date.now;
+  const startedAt = now();
   const listeners = new Set<() => void>();
   const refreshed = new Set<string>();
   let served = 0;
@@ -121,32 +128,33 @@ export function createKeptPageReads(
       queryKey,
       // Always the pod: a kept answer is handed out by `read`, never here.
       staleTime: 0,
-      // Kept as long as the stored cache keeps anything (24 h), not the
-      // console's 30 minutes: nothing observes a frame read, so the default
-      // would drop the answer from memory, and so from disk, after 30 min.
-      gcTime: KEPT_ANSWER_KEEP_MS,
       // The page's own bridge re-sends an unanswered read; a refresh is not
       // asked twice on a busy pod.
       retry: false,
       queryFn: async () => {
         const answer = await run(input);
-        noteStoredAnswerSize(hashOf(queryKey), answer);
+        noteStoredAnswerSize(hashKey(queryKey), answer);
         return answer;
       },
     });
 
   return {
+    startedAt,
     read(input, run) {
       const queryKey = frameReadQueryKey(input);
       const held = cache.getQueryState(queryKey);
       if (!held || held.data === undefined) return ask(queryKey, input, run);
       const drawn = held.data;
-      if (now() - held.dataUpdatedAt < KEPT_ANSWER_FRESH_MS) {
+      if (
+        now() - held.dataUpdatedAt < KEPT_ANSWER_FRESH_MS ||
+        (options.freshSince !== undefined &&
+          held.dataUpdatedAt >= options.freshSince)
+      ) {
         return Promise.resolve(drawn);
       }
       served += 1;
       since = Math.min(since, held.dataUpdatedAt);
-      const hash = hashOf(queryKey);
+      const hash = hashKey(queryKey);
       if (!refreshed.has(hash)) {
         refreshed.add(hash);
         pending += 1;
@@ -173,8 +181,10 @@ export function createKeptPageReads(
     },
     state() {
       if (served === 0) return { state: "fresh" };
-      if (pending > 0) return { state: "refreshing", since };
+      // A refusal is acted on at once, never after the slowest refresh: the
+      // page must stop drawing what the reader may no longer see.
       if (refused) return { state: "refused" };
+      if (pending > 0) return { state: "refreshing", since };
       if (changed) return { state: "changed", since };
       if (failed) return { state: "failed", since };
       return { state: "fresh" };

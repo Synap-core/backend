@@ -582,7 +582,7 @@ describe("a page reopened draws what it read last time (kept reads, 22 Dec 2026)
     ]);
     // Reopened later, on a pod that does not answer.
     const later = () => Date.now() + KEPT_ANSWER_FRESH_MS + 60_000;
-    const kept = createKeptPageReads(cache, later);
+    const kept = createKeptPageReads(cache, { now: later });
     const again = harness({ kind: "document", id: DOC }, false, kept, true);
     await again.read();
     expect(again.posted).toEqual([

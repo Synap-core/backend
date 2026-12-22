@@ -327,11 +327,22 @@ export function HtmlFrame({
   const queryClient = useQueryClient();
   // What this load learned from refreshing the answers it drew from memory.
   const [kept, setKept] = useState<KeptPageState>({ state: "fresh" });
-  // The reader worked in the page (focus went into the frame): a changed
-  // answer then waits for "Show" instead of running the page under them.
+  // The reader is in the page (the pointer went over it, or focus into it):
+  // a changed answer then waits for "Show" instead of running the page under
+  // them. A sandboxed page's scroll never reaches this host, so the pointer
+  // stands for it.
   const touched = useRef(false);
-  // Run the page again (a new frame load, with its own kept reads).
+  // This run's kept reads, one per frame load (`run`): the bridge effect may
+  // run again for the same frame (its context, its space) and keeps them.
+  const keptRun = useRef<{ run: number; reads: KeptPageReads } | null>(null);
+  // Run the page again: a new frame load (a new element: `key={run}`), whose
+  // own load is its first, with kept reads that hand out what this run just
+  // fetched with no refresh (`freshSince`).
+  const freshSince = useRef<number | undefined>(undefined);
   const runAgain = useCallback(() => {
+    freshSince.current = keptRun.current?.reads.startedAt;
+    loads.current = 0;
+    touched.current = false;
     setKept({ state: "fresh" });
     setRun((n) => n + 1);
   }, []);
@@ -436,13 +447,19 @@ export function HtmlFrame({
     const readAs = surfaceKey ? frameSurfaceOfKey(surfaceKey) : null;
     // A stored page or an HTML cell keeps its answers between visits; a
     // review never does (`kept-page-reads.ts`).
-    const keptReads =
+    const keeps =
       readAs &&
       (readAs.kind === "document" || readAs.kind === "cell") &&
-      !reviewKey
-        ? createKeptPageReads(queryClient)
-        : null;
-    touched.current = false;
+      !reviewKey;
+    if (keeps && keptRun.current?.run !== run) {
+      keptRun.current = {
+        run,
+        reads: createKeptPageReads(queryClient, {
+          freshSince: freshSince.current,
+        }),
+      };
+    }
+    const keptReads = keeps ? (keptRun.current?.reads ?? null) : null;
     // A kept read the pod now refuses: run the page again, so it reads the
     // refusal instead of the dropped answer. A changed answer: run it again
     // with the new answers, unless the reader is working in it ("Show").
@@ -486,14 +503,23 @@ export function HtmlFrame({
     reviewKey,
   ]);
 
-  // Focus going into the frame is the reader working in the page.
+  // The pointer over the frame, or focus going into it: the reader is in the
+  // page. Per frame element (`run`).
   useEffect(() => {
+    const frame = frameRef.current;
+    const onEnter = () => {
+      touched.current = true;
+    };
     const onBlur = () => {
       if (document.activeElement === frameRef.current) touched.current = true;
     };
+    frame?.addEventListener("pointerenter", onEnter);
     window.addEventListener("blur", onBlur);
-    return () => window.removeEventListener("blur", onBlur);
-  }, []);
+    return () => {
+      frame?.removeEventListener("pointerenter", onEnter);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [run, left, refusal, waiting]);
   // The link door and the "open this" intent: the page asks, the reader's
   // browser follows (or not; another site only after the console asked,
   // `frame-link-door`). They answer with or without the data bridge: a

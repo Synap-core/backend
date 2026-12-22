@@ -7,8 +7,6 @@ import {
   frameNetworkCodeRefusal,
 } from "@synap-core/types/cell-bridge";
 
-// The frame reads the console's client only inside an effect (never on a
-// static render); the hook just has to exist.
 // `HtmlFrame` keeps a page's reads in the console's query cache
 // (`kept-page-reads.ts`); the console always provides one.
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -17,6 +15,8 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   return { ...actual, useQueryClient: () => client };
 });
 
+// The frame reads the console's client only inside an effect (never on a
+// static render); the hook just has to exist.
 vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ client: {} }),
