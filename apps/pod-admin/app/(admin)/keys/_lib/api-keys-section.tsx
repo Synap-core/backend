@@ -413,7 +413,7 @@ export function ApiKeysSection() {
 
 // ─── Row ──────────────────────────────────────────────────────────────────
 
-function KeyRow({
+export function KeyRow({
   apiKey,
   category,
   onOpen,
