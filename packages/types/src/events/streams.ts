@@ -97,6 +97,9 @@ export const EVENT_STREAM_BY_SUBJECT: Readonly<Record<string, EventStream>> = {
   deploy: "dev",
   repo: "dev",
   observation: "dev",
+  // a monitored computer (devbox or any server): its silent/recovered facts sit with the
+  // dev loop, like the host.health observations that arm them
+  host: "dev",
 
   // ── system: how the pod is set up ───────────────────────────────────────
   workspace: "system",

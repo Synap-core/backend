@@ -5,14 +5,15 @@
  * Builds ONE `host.health` observation and posts it to the pod's Hub door
  * `observations.append` with the same poster as pod-observation.mjs (the key
  * is the host's own agent key, so the fact is keyed). It posts when the
- * healthy state or reason changes, otherwise at most every HEARTBEAT_S. The
+ * healthy state or reason changes, otherwise every HEARTBEAT_S (the gap between
+ * posts never exceeds it, so payload periodS is HEARTBEAT_S). The
  * pod notices a SILENT host itself (a frozen host cannot report that).
  *
  *   payload: { host, healthy, reason?, rootWritable, diskFreeGb, load1,
  *              running?, queued?, maintenance, periodS, graceS }
  *   healthy = rootWritable && diskFreeGb >= DISK_MIN_GB && !maintenance
  *
- * Usage (node builtins only, no install; run it from cron or a timer every PERIOD_S):
+ * Usage (node builtins only, no install; run it from cron or a timer every PERIOD_S, the tick):
  *   SYNAP_POD_URL=https://pod.example SYNAP_OBS_KEY=... HOST_NAME=devbox \
  *     node host-probe.mjs            probe, then post if due
  *     node host-probe.mjs --dry-run  print the observation, post nothing
@@ -26,7 +27,7 @@
  * The root-writable probe is a REAL write+fsync+unlink in DISK_PATH: after an
  * ext4 abort /proc/mounts still says rw. A read-only root is still POSTED
  * (it only needs the network). A pod that refuses the key or the type is a
- * warning and exit 0, like dev-repo-snapshot.mjs.
+ * warning and exit 0, like dev-repo-snapshot.mjs; any other refusal exits 1.
  * Test: node --test scripts/host-probe.test.mjs
  */
 import { execFile } from "node:child_process";
@@ -87,7 +88,7 @@ export function probeRootWritable(dir, fs = {}) {
 }
 
 /** Free space at `path` in GB (1 decimal), or 0 when it cannot be read. */
-export function probeDiskFreeGb(path, statfs = statfsSync) {
+function probeDiskFreeGb(path, statfs = statfsSync) {
   try {
     const s = statfs(path);
     return (
@@ -127,7 +128,7 @@ export function statusExtras(status) {
 }
 
 /** The verdict and, when unhealthy, which checks failed. */
-export function judge({ rootWritable, diskFreeGb, maintenance, diskMinGb }) {
+function judge({ rootWritable, diskFreeGb, maintenance, diskMinGb }) {
   const reasons = [];
   if (!rootWritable) reasons.push("root not writable");
   if (diskFreeGb < diskMinGb)
@@ -161,23 +162,29 @@ export function healthObservation(facts, cfg, now = new Date()) {
       ...(facts.running !== undefined ? { running: facts.running } : {}),
       ...(facts.queued !== undefined ? { queued: facts.queued } : {}),
       maintenance: facts.maintenance,
-      periodS: cfg.periodS,
+      periodS: cfg.heartbeatS,
       graceS: cfg.graceS,
       source: SOURCE,
     },
   };
 }
 
-/** Post now? On a changed healthy/reason, or when the heartbeat is due. */
-export function shouldPost(prev, obs, nowMs, heartbeatMs) {
+/**
+ * Post now? On a changed healthy/reason, when the heartbeat is due, or when the
+ * clock went backwards. The probe only runs every tickMs, so "due" means the
+ * NEXT tick would overshoot the heartbeat: the gap between posts then never
+ * exceeds heartbeatMs, which is the periodS the pod arms its silence Wait with.
+ */
+export function shouldPost(prev, obs, nowMs, heartbeatMs, tickMs = 0) {
   if (!prev) return true;
   const { healthy, reason } = obs.data;
   if (prev.healthy !== healthy || (prev.reason ?? null) !== (reason ?? null))
     return true;
-  return nowMs - prev.postedAt >= heartbeatMs;
+  if (nowMs < prev.postedAt) return true;
+  return nowMs - prev.postedAt + tickMs >= heartbeatMs;
 }
 
-export function configFromEnv(env = process.env) {
+function configFromEnv(env = process.env) {
   const num = (k, d) => {
     const n = Number(env[k]);
     return env[k] !== undefined && env[k] !== "" && Number.isFinite(n) ? n : d;
@@ -235,7 +242,7 @@ async function readStatus(cmd) {
 }
 
 /** Measure this host. */
-export async function measure(cfg) {
+async function measure(cfg) {
   const extras = await readStatus(cfg.statusCmd);
   const fileMaintenance = cfg.maintenanceFile
     ? existsSync(cfg.maintenanceFile)
@@ -271,22 +278,19 @@ async function main() {
   );
   const now = Date.now();
   const prev = readState(stateFile);
-  if (!shouldPost(prev, obs, now, cfg.heartbeatS * 1000)) return;
+  if (!shouldPost(prev, obs, now, cfg.heartbeatS * 1000, cfg.periodS * 1000))
+    return;
   let error;
   try {
     error = await postObservation(podUrl, key, obs);
   } catch (e) {
     error = `unreachable: ${String(e.message ?? e).slice(0, 200)}`;
   }
-  // A refused key or an uncatalogued type is a warning, not a failure (as dev-repo-snapshot).
-  if (
-    isKeyRefusal(error) ||
-    /^HTTP 400\b|not catalogued|unknown (event |observation )?type|invalid.*type/i.test(
-      error ?? ""
-    )
-  ) {
+  // A refused key is a warning, not a failure (as dev-repo-snapshot). Any other
+  // refusal, a 400 included, is an error: a probe the pod rejects must show as failed.
+  if (isKeyRefusal(error)) {
     log(
-      `WARN the pod refused ${obs.type} ${cfg.host}: ${error}. Nothing recorded; the key needs the event.create grant and the type must be catalogued.`
+      `WARN the pod refused ${obs.type} ${cfg.host}: ${error}. Nothing recorded; the key needs the event.host.create grant.`
     );
     return;
   }
