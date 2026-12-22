@@ -29,7 +29,14 @@
 
 import { Button, Input, Select, SelectItem } from "@heroui/react";
 import { getQueryKey } from "@trpc/react-query";
-import { ChevronRight, Lock, Plus, Webhook } from "lucide-react";
+import {
+  KeyRound,
+  Lock,
+  Plus,
+  Rss,
+  Webhook,
+  type LucideIcon,
+} from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { INTAKE_TYPES } from "@synap-core/types/capability-intents";
@@ -47,7 +54,12 @@ import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect"
 import { readableError } from "../../../../../lib/format";
 import { navHref } from "../../../../../lib/console-nav";
 import { PageShell } from "../../../components/page-header";
-import { ResourceRowError } from "../../../components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../../../components/resource-row";
+import type { StatusKind } from "../../../components/status-pill";
 import { useConsoleRole } from "../../../components/side-nav-role";
 import { useMarketplaceModal } from "../../../marketplace/_lib/marketplace-modal";
 import { ServiceMark } from "../../../../_lib/object/service-mark";
@@ -222,78 +234,19 @@ function IntakeChips({
   );
 }
 
-/** One row of a step's list: a door, or (refused) a line with its reason. */
-function ChoiceRow({
-  icon,
-  title,
-  why,
-  trailing,
-  onPress,
-  data,
-}: {
-  icon: ReactNode;
-  title: string;
-  why?: string;
-  trailing?: ReactNode;
-  /** Absent: the row is refused, drawn without a door. */
-  onPress?: () => void;
-  data?: Record<string, string>;
-}) {
-  const body = (
-    <>
-      {icon}
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[13.5px] font-medium text-foreground">
-          {title}
-        </span>
-        {why && <span className="text-[12px] text-foreground/65">{why}</span>}
-      </span>
-      {trailing}
-    </>
-  );
-  if (!onPress) {
-    return (
-      <div
-        {...data}
-        className="flex w-full items-center gap-3 py-2.5 text-left opacity-80"
-      >
-        {body}
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      {...data}
-      className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-foreground/[0.03]"
-      onClick={onPress}
-    >
-      {body}
-    </button>
-  );
-}
-
+/**
+ * A step's list: pod admin's own rows (`ResourceRow`), each a real button
+ * on its primary line (Enter and Space, the focus ring, the subline and the
+ * state read with the name), a click anywhere on the row pressing it.
+ * The container draws the rules between rows.
+ */
 function RowList({ children }: { children: ReactNode }) {
   return (
-    <ul className="flex flex-col divide-y divide-foreground/[0.06]">
+    <ul className="-mx-3 flex flex-col divide-y divide-foreground/[0.05]">
       {children}
     </ul>
   );
 }
-
-function Skeleton() {
-  return (
-    <div aria-busy="true" className="flex flex-col gap-2">
-      <span className="h-10 w-full animate-pulse rounded-lg bg-foreground/[0.06]" />
-      <span className="h-10 w-full animate-pulse rounded-lg bg-foreground/[0.06]" />
-      <span className="h-10 w-full animate-pulse rounded-lg bg-foreground/[0.06]" />
-    </div>
-  );
-}
-
-const chevron = (
-  <ChevronRight className="h-4 w-4 shrink-0 text-foreground/45" aria-hidden />
-);
 
 // ─── Step 1: what comes in ──────────────────────────────────────────
 
@@ -317,26 +270,20 @@ function IntentStep() {
       />
       <RowList>
         {rows.map((key) => (
-          <li key={key}>
-            <ChoiceRow
-              data={{ "data-add-intent": key }}
-              icon={null}
-              title={names[key] ?? resolveObjectNounPlural(key)}
-              trailing={chevron}
-              onPress={() =>
+          <li key={key} data-add-intent={key}>
+            <ResourceRow
+              primary={names[key] ?? resolveObjectNounPlural(key)}
+              onSelect={() =>
                 router.push(flowHref({ step: "offers", intent: key }))
               }
             />
           </li>
         ))}
-        <li>
-          <ChoiceRow
-            data={{ "data-add-intent": "else" }}
-            icon={null}
-            title={t("intent.else")}
-            why={t("intent.elseWhy")}
-            trailing={chevron}
-            onPress={() => router.push(flowHref({ step: "scratch" }))}
+        <li data-add-intent="else">
+          <ResourceRow
+            primary={t("intent.else")}
+            secondary={t("intent.elseWhy")}
+            onSelect={() => router.push(flowHref({ step: "scratch" }))}
           />
         </li>
       </RowList>
@@ -382,25 +329,22 @@ function useFollowDoor(intake: string) {
   return { follow, market };
 }
 
-function OfferChip({ offer }: { offer: OfferInput }) {
+/** An offer's state as the row's pill; installed with nothing to connect: none. */
+function useOfferStatus(): (
+  offer: OfferInput
+) => { kind: StatusKind; label: string } | undefined {
   const t = useT(ADD_SOURCE_CATALOGS);
-  const word =
-    offer.state === "connected"
-      ? t("chip.connected")
-      : offer.state === "installable"
-        ? t("chip.installable")
-        : offer.connect === "none"
-          ? null
-          : t("chip.toConnect");
-  if (!word) return null;
-  return (
-    <span
-      data-offer-state={offer.state}
-      className="shrink-0 text-[11.5px] text-foreground/65"
-    >
-      {word}
-    </span>
-  );
+  return (offer) => {
+    if (offer.state === "connected") {
+      return { kind: "healthy", label: t("chip.connected") };
+    }
+    if (offer.state === "installable") {
+      return { kind: "unknown", label: t("chip.installable") };
+    }
+    return offer.connect === "none"
+      ? undefined
+      : { kind: "unknown", label: t("chip.toConnect") };
+  };
 }
 
 function OffersStep({ flow }: { flow: FlowState }) {
@@ -424,15 +368,13 @@ function OffersStep({ flow }: { flow: FlowState }) {
   const { follow, market } = useFollowDoor(intake);
   const [all, setAll] = useState(false);
   const scratchRow = (
-    <ChoiceRow
-      data={{ "data-add-scratch": "" }}
-      icon={
-        <Webhook className="h-5 w-5 shrink-0 text-foreground/70" aria-hidden />
+    <ResourceRow
+      Icon={Webhook}
+      primary={t("scratch.row")}
+      secondary={t("scratch.rowWhy")}
+      onSelect={() =>
+        router.push(flowHref({ step: "scratch", intent: intake }))
       }
-      title={t("scratch.row")}
-      why={t("scratch.rowWhy")}
-      trailing={chevron}
-      onPress={() => router.push(flowHref({ step: "scratch", intent: intake }))}
     />
   );
   return (
@@ -442,7 +384,7 @@ function OffersStep({ flow }: { flow: FlowState }) {
         intent={intake}
         title={t("offers.title", { plural })}
       />
-      {view.state === "loading" && <Skeleton />}
+      {view.state === "loading" && <ResourceRowSkeleton />}
       {view.state === "failed" && (
         <ResourceRowError
           message={t("offers.failed", { plural })}
@@ -456,7 +398,7 @@ function OffersStep({ flow }: { flow: FlowState }) {
             {t("offers.empty", { plural })}
           </p>
           <RowList>
-            <li>{scratchRow}</li>
+            <li data-add-scratch="">{scratchRow}</li>
           </RowList>
           <div>
             <Button
@@ -509,6 +451,7 @@ function OfferRows({
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const { shown, hidden } = capRows(rows, all);
+  const statusOf = useOfferStatus();
   return (
     <>
       {unavailable.length > 0 && (
@@ -524,23 +467,26 @@ function OfferRows({
       )}
       <RowList>
         {shown.map((offer) => (
-          <li key={offer.key}>
-            <ChoiceRow
-              data={{ "data-add-offer": offer.key }}
-              icon={
+          <li
+            key={offer.key}
+            data-add-offer={offer.key}
+            data-offer-state={offer.state}
+          >
+            <ResourceRow
+              leading={
                 <ServiceMark
                   service={offer.providerId ?? offer.key}
-                  size={22}
+                  size={16}
                   decorative
                 />
               }
-              title={offer.name}
-              trailing={<OfferChip offer={offer} />}
-              onPress={() => follow(offerDoor(offer, intake))}
+              primary={offer.name}
+              status={statusOf(offer)}
+              onSelect={() => follow(offerDoor(offer, intake))}
             />
           </li>
         ))}
-        <li>{scratchRow}</li>
+        <li data-add-scratch="">{scratchRow}</li>
       </RowList>
       {(hidden > 0 || (all && rows.length > ROW_CAP)) && (
         <div>
@@ -557,12 +503,10 @@ function OfferRows({
 
 // ─── From scratch: how will it reach the pod ────────────────────────
 
-const SCRATCH_ICON: Record<ScratchWay, ReactNode> = {
-  webhook: (
-    <Webhook className="h-5 w-5 shrink-0 text-foreground/70" aria-hidden />
-  ),
-  feed: null,
-  api: null,
+const SCRATCH_ICON: Record<ScratchWay, LucideIcon> = {
+  webhook: Webhook,
+  feed: Rss,
+  api: KeyRound,
 };
 
 function ScratchStep({ flow }: { flow: FlowState }) {
@@ -579,23 +523,16 @@ function ScratchStep({ flow }: { flow: FlowState }) {
       />
       <RowList>
         {answers.map((a) => (
-          <li key={a.way}>
-            <ChoiceRow
-              data={{ "data-add-way": a.way }}
-              icon={SCRATCH_ICON[a.way]}
-              title={t(`scratch.${a.way}`)}
-              why={a.refused ? t("scratch.refused") : t(`scratch.${a.way}Why`)}
-              trailing={
-                a.refused ? (
-                  <Lock
-                    className="h-4 w-4 shrink-0 text-foreground/45"
-                    aria-hidden
-                  />
-                ) : (
-                  chevron
-                )
+          <li key={a.way} data-add-way={a.way}>
+            {/* Refused: the lock is the mark, the reason the subline, and
+                the row has no control (no door, no chevron). */}
+            <ResourceRow
+              Icon={a.refused ? Lock : SCRATCH_ICON[a.way]}
+              primary={t(`scratch.${a.way}`)}
+              secondary={
+                a.refused ? t("scratch.refused") : t(`scratch.${a.way}Why`)
               }
-              onPress={a.refused ? undefined : () => router.push(a.href)}
+              onSelect={a.refused ? undefined : () => router.push(a.href)}
             />
           </li>
         ))}
