@@ -22,6 +22,7 @@ import {
   resolveProfileIcon,
 } from "../../../utils/profile-presentation.js";
 
+import { orderProfilesForSpace } from "../../../services/profiles/order-for-space.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { defineProfile } from "../define-profile.js";
 import {
@@ -182,13 +183,12 @@ export function registerProfilesRoutes(app: HubHono): void {
         userId,
         workspaceId,
       });
+      // This space's own kinds first; same rows, same order in both shapes.
+      const profiles = orderProfilesForSpace(result.profiles, workspaceId);
       if (detail === "full") {
-        return c.json(result);
+        return c.json({ ...result, profiles });
       }
       // Default: lightweight digest — strip heavy JSONB renderer/hint columns
-      const profiles = Array.isArray(result)
-        ? result
-        : ((result as unknown as { profiles: unknown[] }).profiles ?? []);
       const digests = (
         profiles as Array<{
           id: string;
