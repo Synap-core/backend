@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0546 — the pod role's record,
+ * REAL-POSTGRES (PGlite) test for migration 0560 — the pod role's record,
  * `pod_members`, healed from the `pod-admin` space (R3 W1):
  *   - a space owner with no row gets a live `owner` row (the drift every pod
  *     born after 0205 carries: `seedAdminUser` never wrote it);
@@ -17,8 +17,8 @@ import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const M0546 = readFileSync(
-  resolve(HERE, "../migrations/0546_pod_members_role_heal.sql"),
+const M0560 = readFileSync(
+  resolve(HERE, "../migrations/0560_pod_members_role_heal.sql"),
   "utf8"
 );
 
@@ -56,7 +56,7 @@ const rows = async (pg: PGlite) =>
     )
   ).rows;
 
-describe("0546 — pod_members healed from the pod-admin space", () => {
+describe("0560 — pod_members healed from the pod-admin space", () => {
   let pg: PGlite;
   let notices: string[];
 
@@ -90,11 +90,11 @@ describe("0546 — pod_members healed from the pod-admin space", () => {
         ('admin-removed', 'member', now());
     `);
     // RAISE NOTICE lines: the drift the migration reports.
-    await pg.exec(M0546, {
+    await pg.exec(M0560, {
       onNotice: (n) => notices.push(String(n.message)),
     });
     // Runs twice.
-    await pg.exec(M0546);
+    await pg.exec(M0560);
   }, 60_000);
   afterAll(async () => {
     await pg.close();
@@ -137,7 +137,7 @@ describe("0546 — pod_members healed from the pod-admin space", () => {
       await fresh.exec(
         `INSERT INTO pod_members (user_id, pod_role) VALUES ('m', 'member');`
       );
-      await fresh.exec(M0546);
+      await fresh.exec(M0560);
       expect(await rows(fresh)).toEqual([
         { user_id: "m", pod_role: "member", live: true },
       ]);

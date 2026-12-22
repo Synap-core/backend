@@ -1,4 +1,4 @@
--- 0546: the pod role lives on `pod_members` too (R3 W1, founder 17 Dec 2026:
+-- 0560: the pod role lives on `pod_members` too (R3 W1, founder 17 Dec 2026:
 -- "the role record is pod_members").
 --
 -- Today the pod's owner and admins are the `owner` / `admin` members of the

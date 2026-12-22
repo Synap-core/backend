@@ -187,7 +187,7 @@ export async function handOverPodOwnership(
 
     // `pod_members`, through the role's one writer (R3 W1): the old owner is
     // a live `admin` row FIRST (even when they held no row: a pod seeded
-    // before 0546 gave its owner none), then the new owner a live `owner`
+    // before 0560 gave its owner none), then the new owner a live `owner`
     // row, as in the space above.
     await setPodRole(tx, { userId: fromUserId, role: "admin" });
     await setPodRole(tx, {

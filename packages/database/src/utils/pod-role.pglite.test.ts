@@ -18,7 +18,7 @@
  *     values, and a failed shadow read never changes the answer.
  *
  * NOT COVERED: `create-admin-user.ts` (it needs Kratos; it calls the same
- * `mirrorPodRoleFromSpace`); migration 0546 (`migrations-0546.pglite.test.ts`).
+ * `mirrorPodRoleFromSpace`); migration 0560 (`migrations-0560.pglite.test.ts`).
  */
 import {
   afterAll,

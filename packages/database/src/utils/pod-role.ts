@@ -11,7 +11,7 @@
  * W1 (this module's writers): every write of the space's membership also
  * writes the record, in the same connection or transaction, through
  * `mirrorPodRoleFromSpace` (the record follows what the space now says) or
- * `setPodRole` (the one upsert). Migration 0546 healed the rows written
+ * `setPodRole` (the one upsert). Migration 0560 healed the rows written
  * before.
  *
  * W2 (this module's readers): `podRoleOf` and `podAdmins` are THE readers of
