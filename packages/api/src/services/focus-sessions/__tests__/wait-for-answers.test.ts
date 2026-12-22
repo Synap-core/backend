@@ -385,6 +385,29 @@ describe("waitForSessionChanges — the seen-by-agent mark", () => {
     expect(ring?.status).toBe("changed");
   });
 
+  it("a page of only asserted events with hasMore ends the wait: a keyed fact may sit behind the limit", async () => {
+    const asserted = {
+      kind: "pr_merged",
+      id: "event:e1",
+      at: "2026-11-18T11:25:43.066Z",
+      trust: "asserted",
+      wake: false,
+    } as unknown as SessionChangeEvent;
+    const r = await waitForSessionChanges(
+      { sessionId: SID, userId: "u1", kinds: kinds as never },
+      {
+        list: vi
+          .fn()
+          .mockResolvedValue({ ...changes([asserted]), hasMore: true }),
+        subscribe: wakeChannel().subscribe,
+        stamp: vi.fn(),
+        stampRead: vi.fn(),
+        stampSeen: vi.fn(),
+      }
+    );
+    expect(r?.status).toBe("changed");
+  });
+
   it("a PEEK (stampReceipt false) never marks; a failed mark still returns the read", async () => {
     const peekSeen = vi.fn();
     await waitForSessionChanges(
