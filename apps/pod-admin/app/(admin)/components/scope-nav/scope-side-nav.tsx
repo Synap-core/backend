@@ -47,7 +47,9 @@ import type {
 import {
   Building2,
   ChevronLeft,
+  History,
   House,
+  MapIcon,
   MessagesSquare,
   PanelRight,
   PanelRightDashed,
@@ -119,6 +121,10 @@ function iconOf(target: SpaceNavTarget): LucideIcon {
       return MessagesSquare;
     case "space":
       return Building2;
+    case "map":
+      return MapIcon;
+    case "history":
+      return History;
   }
 }
 
@@ -347,6 +353,10 @@ function ReadyNav({
         return t("scope.row.home");
       case "settings":
         return t("scope.row.settings");
+      case "map":
+        return t("scope.row.map");
+      case "history":
+        return t("scope.row.history");
       default:
         return "";
     }
@@ -393,6 +403,9 @@ function ReadyNav({
       </p>
       <ul className="flex flex-col gap-px">
         <li>{row(nav.home)}</li>
+        {nav.underHome?.map((r) => (
+          <li key={r.key}>{row(r)}</li>
+        ))}
       </ul>
 
       {nav.before.map(group)}
