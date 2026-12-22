@@ -61,7 +61,7 @@ export async function listConvertibleGoals(args: {
   // index serves: ~120 ms on every Home count of a pod that holds none of
   // these kinds, which is most pods now that the catalog retired them. A
   // candidate needs a profile slug or a type in `kinds`, so when neither
-  // exists the answer is empty (two index probes, under 1 ms).
+  // exists the answer is empty (0.6 ms on the founder's pod, 201 profiles).
   if (!(await anyConvertibleKind(kinds))) {
     return { rows: [], truncated: false, newestAt: null };
   }
@@ -116,16 +116,25 @@ export async function listConvertibleGoals(args: {
   };
 }
 
-/** Whether any profile or live entity could carry one of `kinds`, unfloored. */
+/**
+ * Whether any profile or live entity could carry one of `kinds`, unfloored.
+ * Through the query builder, never `db.execute`: postgres-js returns the row
+ * array and PGlite `{ rows }`, so a raw read shaped for one breaks the other.
+ */
 async function anyConvertibleKind(kinds: string[]): Promise<boolean> {
-  const { rows } = await db.execute<{ any: boolean }>(drizzleSql`
-    SELECT EXISTS (SELECT 1 FROM ${profiles} WHERE ${inArray(profiles.slug, kinds)})
-        OR EXISTS (
-          SELECT 1 FROM ${entities}
-          WHERE ${and(inArray(entities.type, kinds), isNull(entities.deletedAt))}
-        ) AS "any"
-  `);
-  return rows[0]?.any === true;
+  const [profile, entity] = await Promise.all([
+    db
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(inArray(profiles.slug, kinds))
+      .limit(1),
+    db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(and(inArray(entities.type, kinds), isNull(entities.deletedAt)))
+      .limit(1),
+  ]);
+  return profile.length > 0 || entity.length > 0;
 }
 
 /** entity id → the projects it is filed in (`belongs_to_project`) that the caller can see. */
