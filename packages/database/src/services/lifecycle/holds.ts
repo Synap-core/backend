@@ -206,7 +206,7 @@ function filterSql(filter: HoldFilter): SQL {
   }
   if ("current" in filter) return sql`TRUE`;
   if ("awaitingDevFacts" in filter) {
-    return sql`(o.transition->'hold'->'until'->>'moves') ~ '^(pr|main|job|ai):'`;
+    return sql`(o.transition->'hold'->'until'->>'moves') ~ '^(pr|main|job|host|ai):'`;
   }
   if ("awaitingWaitRefs" in filter) {
     return sql`(o.transition->'hold'->'until'->>'moves') ~ '^(answer|proposal):'`;
