@@ -114,9 +114,7 @@ function automation(
     triggerType: "event" as const,
     triggerConfig: {
       eventPattern:
-        version === 1
-          ? "entity.create.completed"
-          : "entity.update.completed",
+        version === 1 ? "entity.create.completed" : "entity.update.completed",
     },
     flowDefinition: {
       nodes: [
