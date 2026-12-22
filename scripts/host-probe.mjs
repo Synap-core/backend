@@ -94,8 +94,19 @@ export function probeDiskFreeGb(path, statfs = statfsSync) {
   }
 }
 
-const count = (v) =>
-  Array.isArray(v) ? v.length : typeof v === "number" ? v : undefined;
+// A count from an array, a number, or an object of arrays (devbox-status
+// reports `queued` as { light: [...], heavy: [...] }).
+const count = (v) => {
+  if (Array.isArray(v)) return v.length;
+  if (typeof v === "number") return v;
+  if (v && typeof v === "object") {
+    const parts = Object.values(v).map(count);
+    return parts.every((n) => n === undefined)
+      ? undefined
+      : parts.reduce((a, n) => a + (n ?? 0), 0);
+  }
+  return undefined;
+};
 
 /** The devbox-status JSON's `running`, `queued`, `maintenance` (counts / flag), or {}. */
 export function statusExtras(status) {
@@ -105,8 +116,9 @@ export function statusExtras(status) {
   const queued = count(status.queued);
   if (running !== undefined) out.running = running;
   if (queued !== undefined) out.queued = queued;
-  if (status.maintenance !== undefined)
-    out.maintenance = Boolean(status.maintenance);
+  // devbox-status puts the flag under `host`; a flat `maintenance` also counts.
+  const flag = status.host?.maintenance ?? status.maintenance;
+  if (flag !== undefined) out.maintenance = Boolean(flag);
   return out;
 }
 

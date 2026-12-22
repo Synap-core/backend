@@ -89,6 +89,24 @@ test("maintenance, and status extras", () => {
   assert.deepEqual(statusExtras(null), {});
 });
 
+test("statusExtras reads the real devbox-status shape", () => {
+  assert.deepEqual(
+    statusExtras({
+      running: [{}, {}, {}],
+      queued: { light: [{}, {}], heavy: [{}] },
+      host: { maintenance: true },
+    }),
+    { running: 3, queued: 3, maintenance: true }
+  );
+  assert.deepEqual(
+    statusExtras({
+      queued: { light: [], heavy: [] },
+      host: { maintenance: false },
+    }),
+    { queued: 0, maintenance: false }
+  );
+});
+
 test("unchanged state is suppressed, a change posts", () => {
   const obs = healthObservation(ok, cfg);
   const prev = { healthy: true, reason: null, postedAt: 1_000_000 };
