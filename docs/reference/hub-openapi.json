@@ -7339,7 +7339,8 @@
                     "needs_moving"
                   ]
                 },
-                "href": { "type": ["string", "null"] }
+                "href": { "type": ["string", "null"] },
+                "keyOnly": { "type": "boolean", "enum": [true] }
               },
               "required": [
                 "id",
