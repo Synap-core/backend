@@ -19,9 +19,7 @@ export function ObtainSteps({
 }) {
   return (
     <div data-setup-obtain="" className="flex flex-col gap-1">
-      <span className="type-meta font-medium text-foreground/75">
-        {title}
-      </span>
+      <span className="type-meta font-medium text-foreground/75">{title}</span>
       {obtain.steps.length > 0 && (
         <ol className="list-decimal pl-5 type-caption text-foreground/85">
           {obtain.steps.map((step, i) => (
