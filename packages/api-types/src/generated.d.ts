@@ -14153,8 +14153,10 @@ export interface ProposalReviewGraph {
 	 * name steps of this bundle (`workspaceRef`, `kindRef`).
 	 */
 	workspaces?: Array<{
+		description?: string;
 		name: string;
 		ref: string;
+		relationDefs?: CompositeWorkspaceRelationDef[];
 	}>;
 	kinds?: Array<{
 		displayName: string;
@@ -14625,10 +14627,28 @@ export interface CompositeCreatePlaybookOp {
  * approver, before every op that may name it. Per-op resilient: an op that
  * names one that failed is skipped, named.
  */
+/** A relation type a plan declares in the space it makes. */
+export interface CompositeWorkspaceRelationDef {
+	/** `^[a-z][a-z0-9_]*$`, the `relation_defs` slug rule. */
+	slug: string;
+	displayName: string;
+	/** The label read from the other end (stored as `uiHints.inverseLabel`). */
+	inverseLabel?: string;
+	description?: string;
+	/** Default true; false for a symmetric type ("same idea as"). */
+	isDirectional?: boolean;
+}
 export interface CompositeCreateWorkspaceOp {
 	op: "create_workspace";
 	ref: string;
 	name: string;
+	/** Stored on the space. */
+	description?: string;
+	/**
+	 * The space's own relation types, made with it and usable by `relations[]`
+	 * of the same plan.
+	 */
+	relationDefs?: CompositeWorkspaceRelationDef[];
 }
 export interface CompositeDefineKindOp {
 	op: "define_kind";
