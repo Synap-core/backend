@@ -5,7 +5,9 @@
  * `SourcePage`) or an inbound webhook source (`WebhookSourcePage`), told apart
  * by the `store` of its row in `connectors.sources` (slice U2). A read that
  * fails, or an id the list does not hold, falls to the connection page, which
- * has its own failed and not-yours answers.
+ * has its own failed and not-yours answers. A connection that is only a key
+ * has no sync rows for that page to read: `KeySourcePage` draws it from its
+ * list row.
  */
 
 import Link from "next/link";
@@ -22,7 +24,9 @@ import { ResourceRowError } from "../../components/resource-row";
 import { WEBHOOK_SOURCE_CATALOGS } from "../_lib/webhook-source-copy";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { PageFallback } from "../../components/page-header";
+import { KeySourcePage } from "../_lib/key-source-page";
 import { SourcePage } from "../_lib/source-page";
+import { isKeySource } from "../_lib/source-page-model";
 import { WebhookSourcePage } from "../_lib/webhook-source-page";
 
 export default function SourceRoute() {
@@ -111,5 +115,6 @@ function SourceRouteBody({ id }: { id: string }) {
       />
     );
   }
+  if (row && isKeySource(row)) return <KeySourcePage row={row} />;
   return <SourcePage connectionId={id} />;
 }

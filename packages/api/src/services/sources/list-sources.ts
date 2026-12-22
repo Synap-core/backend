@@ -248,7 +248,9 @@ export const readConnections: SourceReader = async (scope) => {
           ? eq(secrets.workspaceId, scope.workspaceId)
           : undefined
       )
-    );
+    )
+    // A grouped row takes its first secret's id: the order must not move.
+    .orderBy(secrets.createdAt, secrets.id);
   const syncTools = await syncToolsByCapability([
     ...new Set(rows.flatMap((r) => (r.accountHint ? [] : [r.capabilityId!]))),
   ]);
@@ -279,9 +281,13 @@ export const readConnections: SourceReader = async (scope) => {
     const cap = r.capabilityId ? capabilityName.get(r.capabilityId) : null;
     const service =
       resolveServiceIdFor({ provider: cap ?? null }) ?? r.capabilityId;
-    // A hint-less key names no account to group by: one row per secret.
+    // A hint-less key names no account: one owner's keys for one capability
+    // (client id + secret) are one source. The row carries the first one's id
+    // only; this row shape has no `connectionIds` to list the others.
     const key =
-      r.accountHint === null ? r.id : `${r.userId}|${r.accountHint}|${service}`;
+      r.accountHint === null
+        ? `key|${r.userId}|${r.capabilityId}`
+        : `${r.userId}|${r.accountHint}|${service}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
 
@@ -306,7 +312,12 @@ export const readConnections: SourceReader = async (scope) => {
         byType.set(type, next);
       }
     }
-    // A key has no sync run: its intakes are what its capability syncs.
+    // A key has no sync run (`runnableConnection` needs an account hint), so
+    // nothing is read on a schedule: its intakes are what its capability
+    // syncs, marked `push` (what arrives is what the service sends). `live`
+    // with no last arrival is then what is known. Pod admin tells a key row
+    // from a broker one by that mode. Only `google` and `storybook` declare
+    // sync kinds today, and both connect with a hint.
     const keyTools =
       head.accountHint === null ? syncTools.get(head.capabilityId!)! : [];
     for (const kind of keyTools.flatMap((t) => t.kinds)) {
@@ -314,7 +325,7 @@ export const readConnections: SourceReader = async (scope) => {
       if (byType.has(type)) continue;
       byType.set(type, {
         type,
-        mode: "pull",
+        mode: "push",
         state: "live",
         lastArrivalAt: null,
       });

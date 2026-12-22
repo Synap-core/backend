@@ -9,6 +9,10 @@ export const en = {
   "summary.live": "It receives what an outside service posts to its address.",
   "summary.paused": "It refuses what is posted to it while paused.",
   "read.failed": "Couldn’t read this source.",
+  "key.summary": "Nothing has arrived yet.",
+  "key.comesIn": "What comes in",
+  "key.note":
+    "Nothing is read from {name} on a schedule: data arrives only when {name} sends it.",
   "notFound.title": "This source is not here",
   "notFound.body": "It was deleted, or it belongs to another member.",
   "notFound.back": "Back to Sources",
@@ -53,6 +57,10 @@ export const fr: Catalog<typeof en> = {
   "summary.paused":
     "Elle refuse ce qu’on lui envoie tant qu’elle est en pause.",
   "read.failed": "Impossible de lire cette source.",
+  "key.summary": "Rien n’est arrivé pour l’instant.",
+  "key.comesIn": "Ce qui arrive",
+  "key.note":
+    "Rien n’est lu chez {name} à intervalle régulier : les données n’arrivent que lorsque {name} les envoie.",
   "notFound.title": "Cette source n’est pas ici",
   "notFound.body":
     "Elle a été supprimée, ou elle appartient à un autre membre.",

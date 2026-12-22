@@ -342,8 +342,10 @@ describe("connectors.sources: a key with no account hint", () => {
   const SYNC_TOOL = randomUUID();
   const LLM_TOOL = randomUUID();
   const MINE = randomUUID();
+  const MINE_SECOND = randomUUID(); // the same capability's second secret
   const THEIRS = randomUUID();
   const LLM_KEY = randomUUID();
+  // A provider that declares sync kinds; the registry's, not a stub.
   const provider = getSyncProviders()[0]!;
 
   beforeAll(async () => {
@@ -362,17 +364,19 @@ describe("connectors.sources: a key with no account hint", () => {
       [MEMBER, SYNC_TOOL, SYNCS, LLM_TOOL, LLM]
     );
     await q(
-      `insert into secrets (id, user_id, name, type, capability_id) values
-         ($1, $4, 'API key', 'api_key', $6),
-         ($2, $5, 'API key', 'api_key', $6),
-         ($3, $4, 'API key', 'api_key', $7)`,
-      [MINE, THEIRS, LLM_KEY, MEMBER, OTHER, SYNCS, LLM]
+      `insert into secrets (id, user_id, name, type, capability_id, created_at) values
+         ($1, $4, 'Client id', 'api_key', $6, '2026-12-01T00:00:00Z'),
+         ($8, $4, 'Client secret', 'api_key', $6, '2026-12-02T00:00:00Z'),
+         ($2, $5, 'API key', 'api_key', $6, '2026-12-01T00:00:00Z'),
+         ($3, $4, 'API key', 'api_key', $7, '2026-12-01T00:00:00Z')`,
+      [MINE, THEIRS, LLM_KEY, MEMBER, OTHER, SYNCS, LLM, MINE_SECOND]
     );
   });
 
   afterAll(async () => {
-    await q(`delete from secrets where id in ($1, $2, $3)`, [
+    await q(`delete from secrets where id in ($1, $2, $3, $4)`, [
       MINE,
+      MINE_SECOND,
       THEIRS,
       LLM_KEY,
     ]);
@@ -393,8 +397,15 @@ describe("connectors.sources: a key with no account hint", () => {
     });
     expect(row!.intakes.length).toBeGreaterThan(0);
     for (const intake of row!.intakes) {
-      expect(intake).toMatchObject({ mode: "pull", lastArrivalAt: null });
+      expect(intake).toMatchObject({ mode: "push", lastArrivalAt: null });
     }
+  });
+
+  it("is one source for the two secrets of one owner", async () => {
+    const res = await caller(MEMBER).sources({});
+    const ids = res.sources.map((r) => r.id);
+    expect(ids).toContain(MINE);
+    expect(ids).not.toContain(MINE_SECOND);
   });
 
   it("is not listed when its capability syncs nothing", async () => {
