@@ -117,6 +117,7 @@ export {
   dispatchFreshOwedEvents,
   MESSAGE_FACT_DOOR,
   WAIT_FACT_DOOR,
+  AUTOMATION_MATCHER_REACTOR_ID,
   type OwedFact,
   type OwedEvent,
   type OweExecutor,
