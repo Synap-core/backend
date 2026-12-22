@@ -32,7 +32,7 @@ import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq } from "drizzle-orm";
-import { alias, getTableConfig } from "drizzle-orm/pg-core";
+import { alias, getTableConfig, PgDialect } from "drizzle-orm/pg-core";
 import {
   relations,
   RELATION_STATES,
@@ -207,6 +207,9 @@ describe("migration 0562 — relations keep their history", () => {
       (c) => c.name === "relations_state_check"
     );
     expect(check).toBeDefined();
+    expect(new PgDialect().sqlToQuery(check!.value).sql).toBe(
+      `state IN (${list})`
+    );
   });
 
   it("the two 0239 unique indexes are untouched: an ended row still collides with an active one", async () => {
@@ -278,14 +281,17 @@ describe("migration 0562 — relations keep their history", () => {
     expect(live.map((r) => r.id)).not.toContain(voided);
     expect(live.map((r) => r.id)).not.toContain(replaced);
 
-    // An aliased table (a self-join) filters its own side.
+    // An aliased table (a self-join) filters ITS OWN side: the replaced row
+    // joins its successor, and only the alias is asked to be live. A helper
+    // that ignored its argument would test the replaced row itself and return
+    // nothing.
     const r2 = alias(relations, "r2");
     const joined = await db
-      .select({ id: r2.id })
+      .select({ id: relations.id })
       .from(relations)
-      .innerJoin(r2, eq(r2.id, relations.id))
+      .innerJoin(r2, eq(r2.id, relations.replacedByLinkId))
       .where(liveRelationWhere(r2 as unknown as typeof relations));
-    expect(joined.map((r) => r.id).sort()).toEqual([active, successor].sort());
+    expect(joined.map((r) => r.id)).toEqual([replaced]);
     await client.close();
   });
 

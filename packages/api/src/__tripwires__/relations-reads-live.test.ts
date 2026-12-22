@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  findBlindSpots,
   lexSource,
   scanRelationReads,
   type ReadShape,
@@ -169,6 +170,7 @@ function scan() {
     rawSql: 0,
   };
   const unbalanced: string[] = [];
+  const blind: string[] = [];
   let scanned = 0;
   let reads = 0;
   let readFiles = 0;
@@ -180,6 +182,7 @@ function scan() {
       const report = scanRelationReads(src);
       const rel = relative(REPO_ROOT, file).replace(/\\/g, "/");
       if (!report.balanced) unbalanced.push(rel);
+      for (const what of findBlindSpots(src)) blind.push(`${rel}: ${what}`);
       if (report.reads) {
         readFiles++;
         reads += report.reads;
@@ -189,7 +192,7 @@ function scan() {
       if (report.unfiltered) unfiltered[rel] = report.unfiltered;
     }
   }
-  return { unfiltered, shapes, unbalanced, scanned, reads, readFiles };
+  return { unfiltered, shapes, unbalanced, blind, scanned, reads, readFiles };
 }
 
 const unfilteredIn = (src: string) => scanRelationReads(src).unfiltered;
@@ -297,6 +300,28 @@ describe("tripwire: reads of relations ask whether the link still holds (a ratch
     expect(lexSource("const t = `open").balanced).toBe(false);
   });
 
+  it("self-check: the blind spots are named", () => {
+    expect(
+      findBlindSpots('import { relations as rel } from "@synap/database";')
+    ).toEqual(["relations imported under another name"]);
+    expect(findBlindSpots("const r = alias(relations, 'r');")).toEqual([
+      "alias(relations, …)",
+    ]);
+    expect(findBlindSpots("sql`SELECT 1 FROM public.relations`")).toEqual([
+      "public.relations in SQL",
+    ]);
+    expect(findBlindSpots("sql`DELETE FROM x USING relations r`")).toEqual([
+      "USING relations in SQL",
+    ]);
+    // A cast of a local named `relations`, and drizzle's own `relations()`.
+    expect(findBlindSpots("(data.relations as Array<unknown>).length")).toEqual(
+      []
+    );
+    expect(findBlindSpots('import { relations } from "drizzle-orm";')).toEqual(
+      []
+    );
+  });
+
   it("the scan reads the codebase: every shape of read occurs, and no file defeats the lexer", () => {
     const { scanned, reads, readFiles, shapes, unbalanced } = scan();
     expect(scanned).toBeGreaterThan(2000);
@@ -308,6 +333,10 @@ describe("tripwire: reads of relations ask whether the link still holds (a ratch
       expect(shapes[shape], `no ${shape} read found`).toBeGreaterThan(0);
     }
     expect(unbalanced, "the lexer lost its place in these files").toEqual([]);
+    expect(
+      scan().blind,
+      "a form of read of relations this scan cannot follow: read it by its plain name, or teach the scan"
+    ).toEqual([]);
   });
 
   it("unfiltered reads match the allowance exactly", () => {

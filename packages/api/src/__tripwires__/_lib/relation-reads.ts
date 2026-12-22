@@ -32,9 +32,19 @@
  * read it by hand), `relations` re-imported under another name or aliased with
  * `alias()`, a query built across statements (`const q = db.select().from(
  * relations); q.where(…)`: it reads as unfiltered, which is the safe side),
- * and an `state = 'active'` that belongs to ANOTHER table in the same
+ * and a `state = 'active'` that belongs to ANOTHER table in the same
  * statement (it would cancel a read; every `relations` statement of today was
  * checked by hand for this).
+ *
+ * Two limits of the arithmetic, both on the safe side today (no filter exists
+ * yet): a statement's reads and filters are only COUNTED, so one read carrying
+ * two filters would cancel a second bare read in the same statement; and a
+ * filter cannot be told apart from one aimed at another alias of the table.
+ * W2 tightens both when the first filters land.
+ *
+ * `findBlindSpots` names the forms the scan cannot follow (an aliased import,
+ * `alias(relations, …)`, `public.relations`, `USING relations`), so a new one
+ * turns the tripwire red instead of slipping past it.
  */
 
 export type Lexed = {
@@ -316,4 +326,23 @@ export function scanRelationReads(src: string): FileReport {
   }
   statements.sort((a, b) => a.line - b.line);
   return { statements, reads, unfiltered, shapeCounts, balanced };
+}
+
+const BLIND_SPOTS: Array<{ re: RegExp; what: string }> = [
+  {
+    re: /import\s*(?:type\s*)?\{[^}]*\brelations\s+as\s+\w+/g,
+    what: "relations imported under another name",
+  },
+  { re: /\balias\(\s*relations\b/g, what: "alias(relations, …)" },
+  { re: /\bschema\.relations\b/g, what: "schema.relations" },
+  { re: /\bpublic\.relations\b/gi, what: "public.relations in SQL" },
+  { re: /\busing\s+relations\b/gi, what: "USING relations in SQL" },
+];
+
+/** The forms of read this scan cannot follow, found in `src` (empty = none). */
+export function findBlindSpots(src: string): string[] {
+  const { code } = lexSource(src);
+  return BLIND_SPOTS.filter(({ re }) => [...code.matchAll(re)].length > 0).map(
+    ({ what }) => what
+  );
 }

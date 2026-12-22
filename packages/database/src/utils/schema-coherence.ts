@@ -4030,6 +4030,9 @@ const REQUIRED_INDEX_TABLES = [
   // every idempotent link insert conflicts on it. Partial since 0535; see
   // `LINK_UNIQUE_EDGE_CONFLICT`.
   links,
+  // Relations history (0562): `idx_relations_replaced_by` is what the foreign
+  // key's ON DELETE SET NULL reads, so a delete of a relation does not scan.
+  relations,
   // Waits (0499): `uq_waits_waiting` IS "one waiting Wait per subject, part
   // and until"; the door's create conflicts on it (ON CONFLICT DO NOTHING).
   // The partial ref, due-date and lapse indexes are what fires a Wait.
