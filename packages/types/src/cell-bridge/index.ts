@@ -125,6 +125,9 @@ export {
 } from "./command-bar.js";
 export {
   FRAME_DICTATION_TYPE,
+  FRAME_DICTATION_ASK_TYPE,
+  parseFrameDictationAsk,
+  type FrameDictationAskMessage,
   FRAME_DICTATE_TYPE,
   FRAME_DICTATED_TYPE,
   FRAME_DICTATION_MESSAGE_TYPES,

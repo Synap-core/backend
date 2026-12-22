@@ -40,9 +40,18 @@ export const FRAME_DICTATE_TYPE = "synap:dictate" as const;
 /** Host → frame: where the dictation is. */
 export const FRAME_DICTATED_TYPE = "synap:dictated" as const;
 
+/**
+ * Frame → host: "tell me whether you take a dictate request". A frame can
+ * mount after the host's first `synap:dictation` (the room mounts once its
+ * channel has loaded), so it asks; the host answers with `synap:dictation`
+ * for that frame, only when its cell declares `dictate`.
+ */
+export const FRAME_DICTATION_ASK_TYPE = "synap:dictation:ask" as const;
+
 /** The dictation messages, in the frame contract's shape. */
 export const FRAME_DICTATION_MESSAGE_TYPES = [
   FRAME_DICTATION_TYPE,
+  FRAME_DICTATION_ASK_TYPE,
   FRAME_DICTATE_TYPE,
   FRAME_DICTATED_TYPE,
 ] as const;
@@ -79,6 +88,11 @@ export type FrameDictatedReason = (typeof FRAME_DICTATED_REASONS)[number];
 export interface FrameDictationMessage {
   type: typeof FRAME_DICTATION_TYPE;
   state: FrameDictation;
+}
+
+/** Frame → host. */
+export interface FrameDictationAskMessage {
+  type: typeof FRAME_DICTATION_ASK_TYPE;
 }
 
 /** Frame → host. */
@@ -166,6 +180,14 @@ export function parseFrameDictation(
   if (!isRecord(data) || data.type !== FRAME_DICTATION_TYPE) return null;
   const state = FRAME_DICTATION_STATES.find((s) => s === data.state);
   return state ? frameDictationMessage(state) : null;
+}
+
+/** A frame's ask for the host's dictation state, or null: exactly the type (extra keys are dropped). */
+export function parseFrameDictationAsk(
+  data: unknown
+): FrameDictationAskMessage | null {
+  if (!isRecord(data) || data.type !== FRAME_DICTATION_ASK_TYPE) return null;
+  return { type: FRAME_DICTATION_ASK_TYPE };
 }
 
 /**

@@ -28,6 +28,8 @@ import {
   parseFrameDictate,
   parseFrameDictated,
   parseFrameDictation,
+  parseFrameDictationAsk,
+  FRAME_DICTATION_ASK_TYPE,
 } from "./index.js";
 
 describe("the dictate op", () => {
@@ -80,6 +82,24 @@ describe("the dictation messages", () => {
       { type: "synap:command-bar", state: "available" },
     ])
       expect(parseFrameDictation(bad)).toBeNull();
+  });
+
+  it("the host parses a frame's ask for the state: the exact type, nothing carried over", () => {
+    expect(FRAME_DICTATION_ASK_TYPE).toBe("synap:dictation:ask");
+    expect(parseFrameDictationAsk({ type: "synap:dictation:ask" })).toEqual({
+      type: "synap:dictation:ask",
+    });
+    expect(
+      parseFrameDictationAsk({ type: "synap:dictation:ask", x: 1 })
+    ).toEqual({ type: "synap:dictation:ask" });
+    for (const bad of [
+      null,
+      [],
+      "synap:dictation:ask",
+      { type: "synap:dictation" },
+      { type: "synap:dictate", action: "start" },
+    ])
+      expect(parseFrameDictationAsk(bad)).toBeNull();
   });
 
   it("the host parses a dictate request: a known action, nothing else", () => {

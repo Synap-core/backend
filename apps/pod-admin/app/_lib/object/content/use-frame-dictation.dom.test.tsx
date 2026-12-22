@@ -128,6 +128,7 @@ describe("a frame that did not declare dictate", () => {
   it("is posted nothing, is not answered and never asks the pod for the microphone", () => {
     render(<Probe enabled={false} active />);
     ask("start");
+    fromWindow(FRAME, { type: "synap:dictation:ask" });
     expect(h.posted).toEqual([]);
     expect(h.calls).not.toContain("start");
     expect(h.active.every((a) => a === false)).toBe(true);
@@ -154,6 +155,17 @@ describe("a frame that declared it", () => {
       type: "synap:dictation",
       state: "available",
     });
+  });
+
+  it("answers a frame's ask with the state, from its own window only", () => {
+    render(<Probe enabled active />);
+    h.posted = [];
+    fromWindow(FRAME, { type: "synap:dictation:ask" });
+    expect(h.posted).toEqual([{ type: "synap:dictation", state: "available" }]);
+    h.posted = [];
+    fromWindow(OTHER, { type: "synap:dictation:ask" });
+    fromWindow(FRAME, { type: "synap:dictation:ask" }, "https://evil.example");
+    expect(h.posted).toEqual([]);
   });
 
   it("starts the recording on `start` while available, and answers unavailable when it is not", () => {

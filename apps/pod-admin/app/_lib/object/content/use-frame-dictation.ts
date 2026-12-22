@@ -22,6 +22,7 @@ import {
   frameDictatedMessage,
   frameDictationMessage,
   parseFrameDictate,
+  parseFrameDictationAsk,
   postToFrame,
   type CellBridgeTarget,
   type FrameDictatedReason,
@@ -68,15 +69,23 @@ export function useFrameDictation(input: {
   tellRef.current = tell;
 
   // Whether the host takes a dictate request: once the frame has started and
-  // on every change (the pod's door answering, the frame starting again).
-  useEffect(() => {
-    if (!on) return;
+  // on every change (the pod's door answering, the frame starting again); and
+  // whenever the frame asks (it may mount after the first post).
+  const tellAvailability = () => {
     const frame = frameRef.current();
     if (frame)
       postToFrame(
         frame,
-        frameDictationMessage(available ? "available" : "unavailable")
+        frameDictationMessage(
+          availableRef.current ? "available" : "unavailable"
+        )
       );
+  };
+  const tellAvailabilityRef = useRef(tellAvailability);
+  tellAvailabilityRef.current = tellAvailability;
+  useEffect(() => {
+    if (!on) return;
+    tellAvailabilityRef.current();
   }, [on, available]);
 
   // Its dictate requests: this frame's window at the sandbox's opaque origin
@@ -87,6 +96,10 @@ export function useFrameDictation(input: {
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current();
       if (!frame || event.source !== frame || event.origin !== "null") return;
+      if (parseFrameDictationAsk(event.data)) {
+        tellAvailabilityRef.current();
+        return;
+      }
       const ask = parseFrameDictate(event.data);
       if (!ask) return;
       if (ask.action === "start") {

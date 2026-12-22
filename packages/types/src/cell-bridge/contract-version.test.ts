@@ -521,6 +521,7 @@ describe("the frame contract at 54", () => {
     expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("dictate");
     expect(FRAME_DICTATION_MESSAGE_TYPES).toEqual([
       "synap:dictation",
+      "synap:dictation:ask",
       "synap:dictate",
       "synap:dictated",
     ]);

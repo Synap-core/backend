@@ -443,7 +443,8 @@
  *      HOST owns the microphone and the pod's transcription door; the frame
  *      is told `synap:dictation` (`available` or `unavailable`, once it has
  *      started and on a change), asks with `synap:dictate` (`start`, `stop`,
- *      `cancel`), and hears `synap:dictated` (`listening`, `transcribing`,
+ *      `cancel`; or `synap:dictation:ask` to be told the state again, for a frame
+ *      that mounted after the host's first one), and hears `synap:dictated` (`listening`, `transcribing`,
  *      then `idle` with the words to add, or `error` with a reason). The
  *      vocabulary is the command bar's 52, moved to one shared file. A bundle
  *      that declares `dictate` needs 54: a host on 53 does not know the op
