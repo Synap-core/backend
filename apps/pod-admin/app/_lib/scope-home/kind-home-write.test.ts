@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  effectiveRenderersInput,
-  type RendererSubject,
-} from "../object/content/use-object-renderer";
+import { effectiveRenderersInput } from "../object/content/use-object-renderer";
+import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { HOME_OWNER_KINDS } from "@synap-core/types/renderer-resolution";
 import { homeSubject, kindHomeWrite } from "./model";
 

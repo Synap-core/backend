@@ -491,11 +491,16 @@ function LatelyCard({ ctx }: { ctx: KindCtx }) {
   );
 }
 
+type BoardColumns = Parameters<typeof recentlyMoved>[0];
+
 /** A role's Home: who moved lately, from the board's own `since`. */
 function MovedCard({ ctx }: { ctx: KindCtx }) {
   const t = kindsT();
   const { board } = ctx.reads;
-  const moved = recentlyMoved(board.data?.columns ?? null, HOME_LATELY_SHOWN);
+  // `KindReads.board` is typed by `ReturnType<useQuery>`, which loses the
+  // procedure's data type: name the shape `recentlyMoved` reads.
+  const data = board.data as { columns?: BoardColumns } | undefined;
+  const moved = recentlyMoved(data?.columns ?? null, HOME_LATELY_SHOWN);
   return (
     <SectionCard title={t("moved.title")}>
       {board.isLoading ? (

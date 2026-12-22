@@ -620,7 +620,7 @@ export function useKindHomeWrite(
 ): ReturnType<typeof useHomeWrite> {
   const utils = trpc.useUtils();
   const lookWrite = useLookWrite();
-  const [audience, setAudience] = useState<LookScope>("pod");
+  const [audience, setAudience] = useState<"pod" | "user">("pod");
   const mySpaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
