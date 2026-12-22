@@ -11,9 +11,6 @@
  * (2) the `WriteAckState` contract a door stamps on its receipt, and (3) the
  * deterministic id an explicit key derives. The key is NEVER derived from a
  * random id or a timestamp (a retry would mint a new one).
- *
- * NEVER bind a JS Date into a DB predicate on the pod: postgres.js 3.4.8 crashes
- * on it on the pod image; compute a cutoff in-DB (`now() - interval`).
  */
 
 import { createHash } from "crypto";
@@ -62,8 +59,7 @@ export function computeWriteContentHash(
     stable[k] = v;
   }
   // `stableStringify` recursively key-sorts, so field order never changes the
-  // digest. Top-level `door` sorts before `fields`, matching the prior inline
-  // canonicalize byte-for-byte — the deployed key is unchanged by this dedup.
+  // digest. Top-level `door` sorts before `fields`.
   const payload = stableStringify({ door, fields: stable });
   return createHash("sha256").update(payload).digest("hex");
 }

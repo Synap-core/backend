@@ -1256,6 +1256,9 @@ export async function resolveEveryoneCapabilityVerdicts(input: {
         ),
         eq(governanceRules.principalKind, "any"),
         eq(governanceRules.targetKind, "capability"),
+        // A row naming one object at one version (a playbook's approval need)
+        // is not a rule for everyone on the action.
+        isNull(governanceRules.targetSubjectId),
         or(
           eq(governanceRules.scopeKind, "pod"),
           workspaceId

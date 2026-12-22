@@ -31,26 +31,17 @@ function memory(): ReturnStorage & { map: Map<string, string> } {
 }
 
 describe("which window controls the host keeps", () => {
-  it("side panel: More (the switch), Full screen and Close, top-right; nothing top-left", () => {
-    expect(
-      pageWindowControls({
-        placement: "side",
-        wide: true,
-        canGoHome: true,
-        besideable: true,
-      })
-    ).toEqual({ start: [], end: ["more", "full-screen", "close"] });
-  });
-
-  it("side panel where the switch cannot be undone: Full screen and Close only", () => {
-    expect(
-      pageWindowControls({
-        placement: "side",
-        wide: true,
-        canGoHome: false,
-        besideable: true,
-      })
-    ).toEqual({ start: [], end: ["full-screen", "close"] });
+  it("side panel: Full screen and Close only, never More (the cell has its own ⋯)", () => {
+    for (const canGoHome of [true, false]) {
+      expect(
+        pageWindowControls({
+          placement: "side",
+          wide: true,
+          canGoHome,
+          besideable: true,
+        })
+      ).toEqual({ start: [], end: ["full-screen", "close"] });
+    }
   });
 
   it("full screen for a member: the mark (Home) top-left; Side panel, More and Share top-right", () => {

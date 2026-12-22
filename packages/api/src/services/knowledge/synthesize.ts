@@ -366,17 +366,23 @@ const MAX_SNIPPET_BITS = 8;
  * Leading, not trailing — same rationale as the pending notice: the reader
  * must see the caveat before the content it qualifies.
  */
+/**
+ * The degradation, as ONE plain sentence a person reads: never a raw tag
+ * ("semantic:vector-down") or a "DEGRADED" shout (review 86f14e8d, K21).
+ */
+export function degradedSentence(degraded: string[]): string {
+  const onlyMeaning = degraded.every((d) => d === "semantic:vector-down");
+  return onlyMeaning
+    ? "The search by meaning was unavailable, so this answer may miss related material."
+    : "Part of the search was unavailable, so this answer may be incomplete.";
+}
+
 function prependDegradedNotice(answer: string, degraded: string[]): string {
   if (degraded.length === 0) return answer;
   // Do not double-announce if the model already hedged about the outage.
   if (/degrad|unavailable|could not search|retrieval (is )?down/i.test(answer))
     return answer;
-  return (
-    `\u26a0 Retrieval was DEGRADED for this answer (${degraded.join(", ")}), so ` +
-    `the sources below are incomplete and this answer may miss or misattribute ` +
-    `material. Treat it as partial, and re-ask once healthy before relying on it.\n\n` +
-    answer
-  );
+  return `${degradedSentence(degraded)}\n\n${answer}`;
 }
 
 /**

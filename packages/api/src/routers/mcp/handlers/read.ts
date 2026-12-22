@@ -13,6 +13,7 @@ import {
   echoRecallWindow,
   parseRecallWindow,
 } from "../../../services/retrieval/recall-window.js";
+import { orderProfilesForSpace } from "../../../services/profiles/order-for-space.js";
 import { resolveProfileDescription } from "../../../utils/profile-presentation.js";
 import { leanProposal } from "./proposal-lean.js";
 import {
@@ -1436,7 +1437,7 @@ export const readHandlers = {
      */
     const toDigest = (
       p: Record<string, unknown>,
-      workspaceId?: string
+      workspaceId?: string | null
     ): Record<string, unknown> =>
       toProfileDigest(p, resolveProfileDescription(p), workspaceId);
 
@@ -1501,11 +1502,14 @@ export const readHandlers = {
       // group claimed all 24 globals as its own — live on Brand Library,
       // 2026-09-28, against this tool's own note that null = valid everywhere.
       const relationTypes = await relationTypesFor([null, wsId]);
-      const profiles = (
-        Array.isArray(result)
+      // This space's own kinds first, ordered BEFORE the page is cut.
+      const profiles = orderProfilesForSpace(
+        (Array.isArray(result)
           ? result
-          : ((result as unknown as { profiles?: unknown[] }).profiles ?? [])
-      ) as Array<Record<string, unknown>>;
+          : ((result as unknown as { profiles?: unknown[] }).profiles ??
+            [])) as Array<Record<string, unknown>>,
+        wsId
+      );
       const { page, paging } = pageSlice(
         profiles,
         args,
@@ -1547,15 +1551,10 @@ export const readHandlers = {
       wsIds.map((id) =>
         caller.profiles
           .listProfiles({ userId, workspaceId: id, ...slugFilter })
-          .then((res) =>
-            res.profiles.map(
-              (p) =>
-                ({
-                  ...(p as Record<string, unknown>),
-                  workspaceId: id,
-                }) as Record<string, unknown>
-            )
-          )
+          // `workspaceId` stays the row's OWN home (null = no home space). A
+          // pod-wide kind is listed by every space, so stamping the space it
+          // was read through labelled it with an unrelated one.
+          .then((res) => res.profiles as Array<Record<string, unknown>>)
           // A failed workspace read is RECORDED, never folded into "this
           // workspace has no profiles": the answer names it in
           // `workspacesFailed`, and the other workspaces' profiles still return.
@@ -1579,7 +1578,9 @@ export const readHandlers = {
         const slug = p.slug as string;
         if (!seen.has(slug)) {
           seen.add(slug);
-          merged.push(wantFull ? p : toDigest(p, p.workspaceId as string));
+          merged.push(
+            wantFull ? p : toDigest(p, (p.workspaceId as string | null) ?? null)
+          );
         }
       }
     }

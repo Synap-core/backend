@@ -31,6 +31,7 @@ import { reviveSessionForWrite } from "../../../services/focus-sessions/revive-s
 import { cancelRun } from "../../../services/agent-dispatch/cancel-run.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { listRuns, getRun } from "../../../services/runs/index.js";
+import { runsSinceSchema } from "../../../services/runs/since.js";
 import { RUN_STATUSES } from "../../../services/runs/types.js";
 import { readRunRecordForKey } from "../../../services/runs/run-record-for-key.js";
 import { runDetailReadable } from "../../../access/grant-door-fence.js";
@@ -115,12 +116,19 @@ export function registerRunsRoutes(app: HubHono): void {
       "Newest-first run feed across automation / playbook / capture / capability / session / chat. " +
       "Filter to one ledger with flowType, or one flow with flowId. This is the " +
       "AI/CLI diagnose door: a capture run's activity (via GET /runs/{id}) is its " +
-      "correlationId-keyed decision + trace events — what happened and why.",
+      "correlationId-keyed decision + trace events — what happened and why. " +
+      "HORIZON: the events-backed runs (capability, refused agent writes) show the last 30 days " +
+      "unless `since` is given (an ISO instant, at most 365 days back; a future value is allowed); " +
+      "the table ledgers (automation, playbook, capture, session, chat, box, hosted verbs) ignore `since`.",
+    request: {
+      query: z.object({ since: runsSinceSchema.optional() }),
+    },
     responses: {
       200: {
         description: "Run feed",
         schema: z.object({ runs: z.array(z.any()) }),
       },
+      400: { description: "Invalid query parameter", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
     },
   });
@@ -140,6 +148,16 @@ export function registerRunsRoutes(app: HubHono): void {
     const flowId = c.req.query("flowId") || undefined;
     const st = c.req.query("status");
     const parsedSt = st ? RunStatusSchema.safeParse(st) : null;
+    const sinceRaw = c.req.query("since");
+    const parsedSince = sinceRaw ? runsSinceSchema.safeParse(sinceRaw) : null;
+    if (parsedSince && !parsedSince.success) {
+      return c.json(
+        {
+          error: `since must be an ISO datetime, at most 365 days back: ${parsedSince.error.issues[0]?.message ?? "invalid"}`,
+        },
+        400
+      );
+    }
     const limitRaw = Number(c.req.query("limit"));
     const limit = Number.isFinite(limitRaw) ? limitRaw : undefined;
 
@@ -186,6 +204,7 @@ export function registerRunsRoutes(app: HubHono): void {
       flowId,
       status: parsedSt?.success ? parsedSt.data : undefined,
       ...(Object.keys(scope).length > 0 ? { scope } : {}),
+      ...(parsedSince?.success ? { since: new Date(parsedSince.data) } : {}),
       limit,
     });
     return c.json({ runs });
@@ -200,10 +219,14 @@ export function registerRunsRoutes(app: HubHono): void {
     description:
       "Returns the run and its flow-agnostic activity: automation steps, or a " +
       "capture's decision/trace events (component/reason/fixHint — the diagnose " +
-      "story). Requires flowType (the id space differs per ledger).",
+      "story). Requires flowType (the id space differs per ledger). Pass startedAt (the feed row's " +
+      "start, ISO) to bound the events read of a capability or refused-write run to a day before it.",
     request: {
       params: z.object({ id: z.string() }),
-      query: z.object({ flowType: FlowTypeSchema }),
+      query: z.object({
+        flowType: FlowTypeSchema,
+        startedAt: z.string().datetime({ offset: true }).optional(),
+      }),
     },
     responses: {
       200: { description: "Run detail", schema: z.any() },
@@ -228,6 +251,13 @@ export function registerRunsRoutes(app: HubHono): void {
     }
     const id = requireUuidParam(c, "id");
     if (id instanceof Response) return id;
+    const startedAtRaw = c.req.query("startedAt");
+    const parsedStartedAt = startedAtRaw
+      ? z.string().datetime({ offset: true }).safeParse(startedAtRaw)
+      : null;
+    if (parsedStartedAt && !parsedStartedAt.success) {
+      return c.json({ error: "startedAt must be an ISO datetime" }, 400);
+    }
     // A key that does not read every subject of the detail (an app pinned to
     // its spaces) reads a one-shot playbook run's record only, the rest
     // withheld (`runDetailReadable`, `readRunRecordForKey`).
@@ -250,6 +280,9 @@ export function registerRunsRoutes(app: HubHono): void {
       userId,
       flowType: parsedFt.data,
       id,
+      ...(parsedStartedAt?.success
+        ? { startedAt: new Date(parsedStartedAt.data) }
+        : {}),
     });
     if (!detail) return c.json({ error: "Run not found" }, 404);
     return c.json(detail);

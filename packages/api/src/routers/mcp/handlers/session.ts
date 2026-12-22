@@ -578,8 +578,9 @@ export const sessionHandlers = {
           };
         }
       }
-      // A relayed answer's decision is PROPOSED for the person to confirm
-      // (founder, 4 Dec 2026): success, never "failed".
+      // A decision that comes back proposed is success, never "failed". Since
+      // plan aad5dabc S10 (21 Dec 2026) a relayed answer files its decision
+      // as the person, so this is the rare door that still files a proposal.
       const decisionProposed =
         decision?.status === "filed_for_review" ||
         decision?.status === "proposed";

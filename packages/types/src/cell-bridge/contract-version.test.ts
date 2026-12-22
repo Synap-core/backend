@@ -44,6 +44,7 @@ import {
   FRAME_ROOM_PROTOCOL_VERSION,
   FRAME_TURN_MESSAGE_TYPES,
   FRAME_TURN_PROTOCOL_VERSION,
+  FRAME_TURN_SEND_FIELDS,
   FRAME_ROOM_EVENT_KINDS,
   FRAME_ROOM_EVENT_PROTOCOL_VERSION,
   FRAME_ROOM_EVENT_TYPE,
@@ -135,7 +136,11 @@ import {
  * kinds `run` and `agent`.
  * 51 adds the palette door, the read `palette.search` (one of the pod-wide
  * lens ops and of the ops a project's page reads once).
- * 53 adds the input `proposed-edit` (`inputs`) and, from 53, the decision
+ * 52 adds the command bar's dictation (its messages, `commandBar`, and the
+ * show's `dictation`, `commandBarMessage`).
+ * 53 adds a send's fields (`turnSend`: `channelId` and `newConversation`,
+ * a frame's new conversation).
+ * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
@@ -186,9 +191,10 @@ const RECORDED_SHAPES: Record<number, string> = {
   50: "2429a9fd0889b33c9d74d7919e31ee5dcb17020cb19be6161b01e44c629c756f",
   51: "202c857f930a0e591c7b29a097fd68531456620cbf75461aa1ee9b7b369738a8",
   52: "10044fa41d0def44ae5e2d0fb33f968c03cfa1271e0b678975638f89ec30e0be",
-  // 53: recorded from CI's first run (the Mac runs no tests): replace with the
+  53: "d7b62916e0e03ef121f3b4ec34bbbbf6489d79bf19829b7187d59d432b28a81a",
+  // 54: recorded from CI's first run (the Mac runs no tests): replace with the
   // hash the shape test prints.
-  53: "32eae302c1c364890c6d9801104a93dbb2c29a20ad8466842506c58978fe3749",
+  54: "pending",
 };
 
 describe("the frame contract's version", () => {
@@ -244,6 +250,7 @@ describe("the frame contract's version", () => {
             FRAME_BASE_KIT_MIN_CONTRACT,
             "hostContract",
           ],
+          turnSend: FRAME_TURN_SEND_FIELDS,
         })
       )
       .digest("hex");
@@ -284,8 +291,8 @@ describe("the frame contract's version", () => {
     ]);
   });
 
-  it("is at least 53 from the proposed edit on (a document change drawn in its own editor, decided at the hunk)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(53);
+  it("is at least 54 from the proposed edit on (a document change drawn in its own editor, decided at the hunk)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(54);
     expect(CELL_FRAME_INPUTS).toContain("proposed-edit");
     expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
   });

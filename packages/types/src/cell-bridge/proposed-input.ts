@@ -33,7 +33,7 @@
  *            Optional and additive (no contract bump): a host that sends one
  *            request names none, and a cell that reads neither draws every
  *            field as the request.
- *   edit     a document a request would CHANGE (contract 53, plan 8516bc85,
+ *   edit     a document a request would CHANGE (contract 54, plan 8516bc85,
  *            slice 1): the cell that declares `proposed-edit` is handed the
  *            body now (`content.before`), the body once approved
  *            (`content.after`) and, when the host can split the change, its
@@ -117,13 +117,13 @@ export interface CellFrameProposedContent {
   /** The whole body once approved. */
   after: string;
   /**
-   * The stored body the change was computed on (contract 53, an edit of an
+   * The stored body the change was computed on (contract 54, an edit of an
    * existing document): the text a cell draws, with the hunks over it.
    * Absent for a create.
    */
   before?: string;
   /**
-   * The change split into parts a person decides one by one (contract 53).
+   * The change split into parts a person decides one by one (contract 54).
    * Absent: the host decides the change whole, and the cell draws it as one.
    */
   hunks?: CellFrameProposedHunk[];
@@ -160,7 +160,7 @@ export function proposedDocumentCreate(input: {
 
 /**
  * The proposed state of an EXISTING document a request would change (contract
- * 53, input `proposed-edit`): the body now, the body once approved and, when
+ * 54, input `proposed-edit`): the body now, the body once approved and, when
  * the host can split the change, its hunks. `hunks: null` (or an empty list)
  * sends none: the change is decided whole. The one builder, so every host
  * hands a document cell the same shape.
@@ -326,7 +326,7 @@ export function cellDeclaresInput(
   return parsed.ok && parsed.value.includes(input);
 }
 
-// ── What an edit's frame tells the host (contract 53) ──────────────────────
+// ── What an edit's frame tells the host (contract 54) ──────────────────────
 
 /** What the person staged for one hunk. */
 export const CELL_FRAME_PROPOSED_DECISIONS = ["accept", "reject"] as const;

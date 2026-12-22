@@ -95,6 +95,8 @@ export interface YjsRoomApplyRequest {
     w?: number;
     h?: number;
     props?: Record<string, unknown>;
+    /** Merged key by key into the shape's meta. */
+    meta?: Record<string, unknown>;
   }>;
   /** Shape ids to delete: their children and bindings go with them. */
   remove?: string[];

@@ -89,4 +89,25 @@ describe("the wanted words", () => {
       })
     ).toBeLessThan(0.3);
   });
+
+  it("a row that misses a typed word fails the floor (zebra plan vs plan)", () => {
+    const miss = rowScore({
+      terms: ["zebra", "plan"],
+      title: "Plan: roadmap",
+      signal: 1,
+    });
+    expect(passesFloor(miss)).toBe(false);
+    const hit = rowScore({
+      terms: ["zebra", "plan"],
+      title: "Zebra plan",
+      signal: 1,
+    });
+    expect(passesFloor(hit)).toBe(true);
+    // a single word is never starved
+    expect(
+      passesFloor(
+        rowScore({ terms: ["plan"], title: "Plan: roadmap", signal: 1 })
+      )
+    ).toBe(true);
+  });
 });

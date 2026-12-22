@@ -39,7 +39,7 @@ describe("proposedDocumentCreate: a document a request would create (contract 11
   });
 });
 
-describe("proposedDocumentEdit: a document a request would change (contract 53)", () => {
+describe("proposedDocumentEdit: a document a request would change (contract 54)", () => {
   const hunks = [
     { id: "h1", old: "one", new: "uno" },
     { id: "h2", old: "two", new: "dos" },

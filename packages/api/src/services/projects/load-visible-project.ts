@@ -24,6 +24,8 @@ export async function loadVisibleProject(
       userId: string;
       phase: string | null;
       settings: unknown;
+      /** For `hostedOn` merges: the write replaces `metadata` whole. */
+      metadata: unknown;
     }
   | undefined
 > {
@@ -43,6 +45,7 @@ export async function loadVisibleProject(
       userId: true,
       phase: true,
       settings: true,
+      metadata: true,
     },
     where: and(
       eq(projects.id, projectId),

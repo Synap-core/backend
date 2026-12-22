@@ -264,6 +264,26 @@ describe("connectors.sources — mine", () => {
 });
 
 describe("connectors.sources — intakes and failures", () => {
+  it.each([
+    ["rate_limit", "live"],
+    ["temporary", "live"],
+    ["our_bug", "failing"],
+  ])("a run failed with %s reads %s", async (remedy, state) => {
+    vi.mocked(getConnectionSyncStatus).mockImplementation((async () => [
+      {
+        provider: "github",
+        connectionId: S1,
+        kind: "mail",
+        enabled: true,
+        phase: "failed",
+        error: "boom",
+        failure: { errorClass: "unknown", remedy },
+      },
+    ]) as never);
+    const res = await caller(MEMBER).sources({});
+    expect(res.sources.find((r) => r.id === S1)!.state).toBe(state);
+  });
+
   it("reads the old email.thread key as the one type `mail`, once", async () => {
     const res = await caller(MEMBER).sources({});
     const conn = res.sources.find((r) => r.id === S1)!;
@@ -298,6 +318,9 @@ describe("connectors.sources — intakes and failures", () => {
       // S1 + SY (both GitHub, hint acc-1) are ONE row; SX (Slack) is another.
       expect(conns).toHaveLength(2);
       expect(conns.map((c) => c.provider).sort()).toEqual(["github", "slack"]);
+      // The merged row is findable by either of its registry ids.
+      const github = conns.find((c) => c.provider === "github")!;
+      expect([...github.connectionIds!].sort()).toEqual([S1, SY].sort());
     } finally {
       await q(`delete from secrets where id in ($1, $2)`, [SX, SY]);
       await q(`delete from capabilities where id in ($1, $2)`, [CAP2, CAP3]);

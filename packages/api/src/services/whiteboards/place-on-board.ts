@@ -756,7 +756,12 @@ export async function buildPlacement(input: {
   placementKey: string;
   placedBy: BoardPlacedBy;
   pending: boolean;
-}): Promise<{ records: BoardRecord[]; shapeIds: string[] }> {
+}): Promise<{
+  records: BoardRecord[];
+  shapeIds: string[];
+  /** Meta touches on shapes the board holds (a reused conversation frame). */
+  touch: Array<{ shapeId: string; meta: Record<string, unknown> }>;
+}> {
   assertEmbeddableResources(input.resources);
   assertHtmlResources(input.resources);
   const workspaceId = input.board.view.workspaceId ?? null;
@@ -785,7 +790,11 @@ export async function buildPlacement(input: {
       placedAt: new Date().toISOString(),
       pending: input.pending,
     });
-    return { records: built.records, shapeIds: built.shapeIds };
+    return {
+      records: built.records,
+      shapeIds: built.shapeIds,
+      touch: built.touch,
+    };
   } catch (err) {
     if (err instanceof BoardBuildError)
       throw new BoardPlaceError(err.reason, err.message);
@@ -816,6 +825,7 @@ export async function applyPlacement(
   const built = await buildPlacement(input);
   const reply = await applyToBoard(input.board, {
     put: built.records,
+    ...(built.touch.length > 0 ? { patch: built.touch } : {}),
     origin: placeOrigin(input.placedBy),
   });
   return createdPart(built.shapeIds, reply, input.pending);
@@ -1094,7 +1104,9 @@ export async function placeOnBoard(
     : undefined;
   const reply = await applyToBoard(board, {
     ...(built ? { put: built.records } : {}),
-    ...(patch ? { patch } : {}),
+    ...(patch || built?.touch.length
+      ? { patch: [...(patch ?? []), ...(built?.touch ?? [])] }
+      : {}),
     ...(removal ? { remove: removal } : {}),
     origin: placeOrigin(actor),
   });
