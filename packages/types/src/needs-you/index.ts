@@ -777,6 +777,7 @@ export {
 } from "./request-story.js";
 export {
   requestRow,
+  type RequestRowAnswer,
   type RequestRowPart,
   type RequestRowView,
 } from "./request-row.js";
