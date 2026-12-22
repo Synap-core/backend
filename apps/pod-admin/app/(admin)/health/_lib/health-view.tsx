@@ -34,6 +34,7 @@ import { formatBytes } from "@synap-core/types/value-format";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import { CommandLine } from "../../../_lib/command-line";
 import { navHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../components/confirm-modal";
@@ -284,10 +285,7 @@ export function ActionCardView({
 }: {
   card: ActionCard;
   view: PodHealthView;
-  handlers: Pick<
-    HealthHandlers,
-    "onHostAction" | "sendingAction"
-  >;
+  handlers: Pick<HealthHandlers, "onHostAction" | "sendingAction">;
   now: number;
 }) {
   const t = useT(HEALTH_CATALOGS);
@@ -326,12 +324,11 @@ export function ActionCardView({
 
   if (card.kind === "readings") {
     return (
-      // Never a command to type on the server (founder, 21 Dec 2026).
       <ActionBlock
         title={t("action.readings.title")}
         body={t("action.readings.body")}
       >
-        {null}
+        <CommandLine command="synap doctor" />
       </ActionBlock>
     );
   }

@@ -245,7 +245,7 @@ export type HostMark =
   | "notReportedYet"
   | "unreadable";
 
-/** Where the sentence sends the owner, when it does (the Update now card). */
+/** Where the sentence sends the owner, when it does. */
 export type HostDoor = "update-now";
 
 export interface HostLine {
@@ -556,7 +556,7 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
         kind: "down",
         label: "Needs attention",
         sentence:
-          "The update failed and the pod could not go back by itself: the person who runs its server has to look at it.",
+          "The update failed and the pod could not go back automatically. Check the machine hosting the pod.",
         reason,
         didNotLand: true,
       };
@@ -635,89 +635,13 @@ export function updateIssue(last: LastUpdate): UpdateIssue | null {
 
 // ─── Doing it now ────────────────────────────────────────────────────────────
 
-/**
- * The update stopped for lack of disk room: the same clean action Pod health
- * offers (`prune-old-images`, one door, `podHealth.requestAction`), as a
- * button on the last update. Null for any other outcome.
- */
+/** The host command that updates now. The console cannot run host commands. */
+export function updateCommand(channel: UpdateChannel): string {
+  return `synap update --release ${channel}`;
+}
+
+// negctl stubs: the fix reverted, exports kept inert so the tests fail on assertions.
 export const DISK_CLEAN_ACTION = "prune-old-images" as const;
-export function diskCleanFor(
-  lastUpdate: LastUpdate
-): typeof DISK_CLEAN_ACTION | null {
-  return lastUpdate.kind === "recorded" &&
-    lastUpdate.outcome.status !== "succeeded" &&
-    /^not enough disk/.test(lastUpdate.outcome.reason ?? "")
-    ? DISK_CLEAN_ACTION
-    : null;
-}
-
-/** The host action behind "Update now" (`podHealth.requestAction`). */
-export const UPDATE_NOW_ACTION = "update-now" as const;
-
-/** The host action door's state, as `podHealth.get` returns it. */
-export interface HostActionsView {
-  pending: { action: string } | null;
-  last:
-    | {
-        read: "ok";
-        result: {
-          action: string;
-          status: "done" | "refused" | "failed";
-          detail: string | null;
-          finishedAt: string | null;
-        };
-      }
-    | { read: "absent" | "unreadable" | "not_ready" };
-}
-
-export type UpdateNowRefusal =
-  | "pinned"
-  | "waiting"
-  | "channel"
-  | "policy"
-  | "other";
-
-/** Why the engine refused (`synap` cmd_clean_request, update-now), by its fixed words. */
-function refusalOf(detail: string | null): UpdateNowRefusal {
-  if (!detail) return "other";
-  if (/pinned/.test(detail)) return "pinned";
-  if (/already waiting/.test(detail)) return "waiting";
-  if (/channel/.test(detail)) return "channel";
-  if (/not valid/.test(detail)) return "policy";
-  return "other";
-}
-
-export type UpdateNowState =
-  /** Nothing asked yet (or the last answer was for another action). */
-  | { kind: "idle" }
-  /** Asked; the server has not taken the request yet. */
-  | { kind: "waiting" }
-  /** Another host action waits: one request at a time. */
-  | { kind: "busy" }
-  /** The server started the update at `at`; the outcome shows under Release. */
-  | { kind: "started"; at: string | null }
-  /** The server refused it; why, from its fixed words (`synap` update-now). */
-  | { kind: "refused"; at: string | null; reason: UpdateNowRefusal }
-  | { kind: "failed"; at: string | null };
-
-/** What "Update now" shows: the host door's pending request and last answer. */
-export function updateNowState(
-  actions: HostActionsView | null
-): UpdateNowState {
-  if (!actions) return { kind: "idle" };
-  if (actions.pending) {
-    return actions.pending.action === UPDATE_NOW_ACTION
-      ? { kind: "waiting" }
-      : { kind: "busy" };
-  }
-  const last = actions.last;
-  if (last.read !== "ok" || last.result.action !== UPDATE_NOW_ACTION) {
-    return { kind: "idle" };
-  }
-  const r = last.result;
-  if (r.status === "done") return { kind: "started", at: r.finishedAt };
-  if (r.status === "refused") {
-    return { kind: "refused", at: r.finishedAt, reason: refusalOf(r.detail) };
-  }
-  return { kind: "failed", at: r.finishedAt };
+export function diskCleanFor(_l: LastUpdate): typeof DISK_CLEAN_ACTION | null {
+  return null;
 }
