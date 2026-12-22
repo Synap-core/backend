@@ -104,6 +104,15 @@ export function sessionReadsInFlight(): number {
 }
 
 /**
+ * Tests only: forget every running and queued build, so a row that failed with a build left
+ * pending cannot make the rows after it queue behind that build (a negative control showed one
+ * red row turning seven others red, 22 Dec 2026).
+ */
+export function forgetSessionReadFlightsForTests(): void {
+  builds.clear();
+}
+
+/**
  * The key of a session read: what the door was asked and who asks it.
  *
  * - `read`: the door's own inputs: the session id it resolved, the person

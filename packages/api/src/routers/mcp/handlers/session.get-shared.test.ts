@@ -78,6 +78,7 @@ import { readSessionBrief } from "../../../services/focus-sessions/session-brief
 import { readSessionDeploys } from "../../../services/focus-sessions/session-lean.js";
 import {
   SESSION_READ_JOIN_MAX_MS,
+  forgetSessionReadFlightsForTests,
   sessionReadsInFlight,
 } from "../../../services/focus-sessions/session-read-flight.js";
 
@@ -139,6 +140,8 @@ beforeEach(() => {
 afterEach(() => {
   selectSpy.mockRestore();
   vi.useRealTimers();
+  // Each row on its own: a build a failed row left pending is never joined by the next.
+  forgetSessionReadFlightsForTests();
 });
 
 describe("synap_get_session shares a build only between identical reads", () => {
