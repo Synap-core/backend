@@ -49,6 +49,7 @@ import {
   AUTO_UPDATE_ANCHOR,
   autoSubline,
   currentRelease,
+  diskCleanFor,
   hostLine,
   type HostLine,
   type HostMark,
@@ -176,6 +177,9 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
   const outcome =
     lastUpdate.kind === "recorded" ? outcomeView(lastUpdate.outcome) : null;
   const when = lastUpdate.kind === "recorded" ? lastUpdate.outcome.at : null;
+  // No room to update: the same clean action Pod health offers (one door).
+  const cleanAction = view.canEdit ? diskCleanFor(lastUpdate) : null;
+  const { onHostAction, sendingAction } = useHostActions();
 
   return (
     <SectionCard title={t("release.title")} hint={t("release.hint")}>
@@ -208,6 +212,22 @@ function ReleaseCard({ view }: { view: PodUpdatesView }) {
                 <p className="text-[12.5px] text-foreground/65">
                   {t("release.why", { reason: outcome.reason })}
                 </p>
+              )}
+              {cleanAction && (
+                <div className="flex flex-col items-start gap-1 pt-1">
+                  <p className="text-[12.5px] text-foreground/65">
+                    {t("release.disk.hint")}
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    isLoading={sendingAction === cleanAction}
+                    isDisabled={sendingAction !== null}
+                    onPress={() => onHostAction(cleanAction)}
+                  >
+                    {t("release.disk.run")}
+                  </Button>
+                </div>
               )}
             </div>
           </div>
@@ -255,8 +275,6 @@ function hostSentence(t: T, line: HostLine): string {
       return t("auto.host.overrideOff");
     case "timerOff":
       return t("auto.host.timerOff");
-    case "timerOffTold":
-      return t("auto.host.timerOffTold");
     case "timerInactive":
       return t("auto.host.timerInactive");
     case "hostOff":

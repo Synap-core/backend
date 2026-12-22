@@ -163,9 +163,8 @@ describe("Machine section states", () => {
 });
 
 // Founder, 21 Dec 2026: pod admin never tells a person to type a command on
-// the server, and says "Your operator has been told" only when the pod's
-// report reached its operator (GET /api/pod-updates `operatorNotices`).
-describe("readings stopped: no server command, the operator told only when true", () => {
+// the server, and never claims an operator was told (the pod cannot know).
+describe("readings stopped: no server command, no claim about the operator", () => {
   const stopped = view({
     level: "critical",
     hostState: "stale",
@@ -173,23 +172,17 @@ describe("readings stopped: no server command, the operator told only when true"
       { metric: "readings", level: "critical", since: at(22, 0), value: null },
     ],
   });
-  const html = (told: boolean | undefined) =>
+  const html = () =>
     renderToStaticMarkup(
-      <MachineDetails
-        view={stopped}
-        handlers={{ ...handlers, hostNotReportingTold: told }}
-        now={NOW}
-      />
+      <MachineDetails view={stopped} handlers={handlers} now={NOW} />
     );
 
-  it("not told: names who to tell, never a command", () => {
-    for (const told of [false, undefined]) {
-      const out = html(told);
-      expect(out).toContain("Readings stopped");
-      expect(out).toContain("Tell the person who runs the server.");
-      expect(out).not.toContain("has been told");
-      expect(out).not.toMatch(/synap doctor|run this/i);
-    }
+  it("names who to tell, never a command, never 'has been told'", () => {
+    const out = html();
+    expect(out).toContain("Readings stopped");
+    expect(out).toContain("Tell the person who runs the server.");
+    expect(out).not.toContain("has been told");
+    expect(out).not.toMatch(/synap doctor|run this/i);
   });
 
   it("no word of Pod health sends a person to the server to type a command", () => {
@@ -199,11 +192,5 @@ describe("readings stopped: no server command, the operator told only when true"
         /synap doctor|run this|\blancez|on the machine that hosts|sur la machine qui héberge/i
       );
     }
-  });
-
-  it("told: says so", () => {
-    const out = html(true);
-    expect(out).toContain("Your operator has been told.");
-    expect(out).not.toMatch(/synap doctor|run this/i);
   });
 });

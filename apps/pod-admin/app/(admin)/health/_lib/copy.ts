@@ -163,10 +163,8 @@ export const en = {
   "action.restart.select": "Service",
   "action.restart.run": "Restart…",
   "action.readings.title": "Readings stopped",
-  "action.readings.untold":
+  "action.readings.body":
     "The host writes its readings every 2 minutes, with its heal timer. It has stopped, so it no longer heals or updates the pod by itself. Tell the person who runs the server.",
-  "action.readings.told":
-    "The host writes its readings every 2 minutes, with its heal timer. It has stopped, so it no longer heals or updates the pod by itself. Your operator has been told.",
 
   "confirm.restart.title": "Restart {service}?",
   "confirm.restart.body":
@@ -400,10 +398,8 @@ export const fr: Catalog<typeof en> = {
   "action.restart.select": "Service",
   "action.restart.run": "Redémarrer…",
   "action.readings.title": "Mesures interrompues",
-  "action.readings.untold":
+  "action.readings.body":
     "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Il s’est arrêté : il ne répare ni ne met plus à jour le pod de lui-même. Prévenez la personne qui administre le serveur.",
-  "action.readings.told":
-    "L’hôte écrit ses mesures toutes les 2 minutes, avec son minuteur de réparation. Il s’est arrêté : il ne répare ni ne met plus à jour le pod de lui-même. Votre administrateur a été prévenu.",
 
   "confirm.restart.title": "Redémarrer {service} ?",
   "confirm.restart.body":

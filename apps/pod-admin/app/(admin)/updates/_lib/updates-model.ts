@@ -93,13 +93,6 @@ export type HostView =
       };
     };
 
-/**
- * A host fault the pod cannot fix itself, as the pod reported it to its
- * operator (`operatorNotices` on the wire, apps/api host-faults): `told` only
- * once the Control Plane answered that a ticket exists.
- */
-export type OperatorFaultKind = "update_timer_off" | "host_not_reporting";
-
 export interface PodUpdatesView {
   settings: UpdateSettings;
   /** The owner chose the setting (not the pod's default): the host follows it only then. */
@@ -107,8 +100,6 @@ export interface PodUpdatesView {
   canEdit: boolean;
   lastUpdate: LastUpdate;
   host: HostView;
-  /** The faults whose operator was told (an older pod sends none: none told). */
-  operatorTold: OperatorFaultKind[];
 }
 
 function obj(v: unknown): Record<string, unknown> | null {
@@ -223,35 +214,7 @@ export function parsePodUpdates(body: unknown): PodUpdatesView | null {
     canEdit: b.canEdit === true,
     lastUpdate,
     host: parseHost(b.host),
-    operatorTold: parseOperatorTold(b.operatorNotices),
   };
-}
-
-const FAULT_KINDS: readonly string[] = [
-  "update_timer_off",
-  "host_not_reporting",
-];
-
-/** Only a notice the pod marks `told`, of a kind this console knows, counts. */
-function parseOperatorTold(v: unknown): OperatorFaultKind[] {
-  if (!Array.isArray(v)) return [];
-  const told = new Set<OperatorFaultKind>();
-  for (const n of v) {
-    const o = obj(n);
-    const kind = o?.kind;
-    if (o?.state === "told" && typeof kind === "string") {
-      if (FAULT_KINDS.includes(kind)) told.add(kind as OperatorFaultKind);
-    }
-  }
-  return [...told];
-}
-
-/** The operator was told about this fault (the pod's own word for it). */
-export function operatorTold(
-  view: Pick<PodUpdatesView, "operatorTold"> | undefined,
-  kind: OperatorFaultKind
-): boolean {
-  return view?.operatorTold.includes(kind) ?? false;
 }
 
 // ─── What the host does about it, in one line ────────────────────────────────
@@ -261,7 +224,6 @@ export type HostLineToken =
   | "overrideOn"
   | "overrideOff"
   | "timerOff"
-  | "timerOffTold"
   | "timerInactive"
   | "hostOff"
   | "pending"
@@ -413,11 +375,7 @@ export function hostLine(view: PodUpdatesView): HostLine | null {
   // a timer still off here is one the server could not turn on. Never a
   // command for the owner to run on the server (founder, 21 Dec 2026).
   if (settings.auto && (timer === "disabled" || timer === "not-installed")) {
-    return line(
-      operatorTold(view, "update_timer_off") ? "timerOffTold" : "timerOff",
-      "notRunning",
-      { door: "update-now" }
-    );
+    return line("timerOff", "notRunning", { door: "update-now" });
   }
   if (explicit && settings.auto && timer !== "enabled") {
     return line("timerInactive", "notRunning", { door: "update-now" });
@@ -676,6 +634,22 @@ export function updateIssue(last: LastUpdate): UpdateIssue | null {
 }
 
 // ─── Doing it now ────────────────────────────────────────────────────────────
+
+/**
+ * The update stopped for lack of disk room: the same clean action Pod health
+ * offers (`prune-old-images`, one door, `podHealth.requestAction`), as a
+ * button on the last update. Null for any other outcome.
+ */
+export const DISK_CLEAN_ACTION = "prune-old-images" as const;
+export function diskCleanFor(
+  lastUpdate: LastUpdate
+): typeof DISK_CLEAN_ACTION | null {
+  return lastUpdate.kind === "recorded" &&
+    lastUpdate.outcome.status !== "succeeded" &&
+    /^not enough disk/.test(lastUpdate.outcome.reason ?? "")
+    ? DISK_CLEAN_ACTION
+    : null;
+}
 
 /** The host action behind "Update now" (`podHealth.requestAction`). */
 export const UPDATE_NOW_ACTION = "update-now" as const;

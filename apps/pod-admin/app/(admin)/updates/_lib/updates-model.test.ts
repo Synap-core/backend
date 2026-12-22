@@ -5,6 +5,8 @@ import { en, fr } from "./copy";
 import {
   autoSubline,
   currentRelease,
+  DISK_CLEAN_ACTION,
+  diskCleanFor,
   hostLine,
   outcomeView,
   parsePodUpdates,
@@ -383,37 +385,6 @@ describe("hostLine", () => {
     }
   });
 
-  it("says 'Your operator has been told' only for a fault the pod reports as told", () => {
-    const withNotices = (operatorNotices: unknown) => {
-      const view = parsePodUpdates({
-        settings: { ...settings, explicit: true },
-        canEdit: true,
-        lastUpdate: { read: "absent" },
-        host: hostOf({ timer: "disabled" }),
-        operatorNotices,
-      });
-      if (!view) throw new Error("fixture is not the contract");
-      return view;
-    };
-    const told = withNotices([
-      { kind: "update_timer_off", state: "told", toldAt: "2026-12-22T10:00:00Z" },
-    ]);
-    expect(told.operatorTold).toEqual(["update_timer_off"]);
-    expect(hostLine(told)?.token).toBe("timerOffTold");
-    for (const notices of [
-      undefined,
-      [],
-      [{ kind: "update_timer_off", state: "not_told", reason: "not_enrolled" }],
-      [{ kind: "host_not_reporting", state: "told" }],
-      [{ kind: "something_else", state: "told" }],
-      "told",
-    ]) {
-      expect(hostLine(withNotices(notices))?.token, JSON.stringify(notices)).toBe(
-        "timerOff"
-      );
-    }
-  });
-
   it("a timer that cannot run says so, with the same door", () => {
     for (const timer of ["masked", "no-systemd", "other"]) {
       expect(hostLine(viewWith(hostOf({ timer })))).toMatchObject({
@@ -668,10 +639,7 @@ describe("the host line's words", () => {
     expect(fr["auto.host.timerOff"]).toContain(
       "Prévenez la personne qui administre le serveur."
     );
-    // Told only when the operator was told.
-    expect(en["auto.host.timerOffTold"]).toContain(
-      "Your operator has been told."
-    );
+    // The pod cannot know whether anyone was told: it never says so.
     expect(en["auto.host.timerOff"]).not.toContain("has been told");
   });
 
@@ -679,5 +647,27 @@ describe("the host line's words", () => {
     for (const k of keys) {
       expect(fr[k as keyof typeof fr]).not.toContain("à la main");
     }
+  });
+});
+
+describe("an update that stopped for lack of disk offers the clean door", () => {
+  const rec = (status: string, reason: string | null): LastUpdate => ({
+    kind: "recorded",
+    outcome: { status, from: null, to: null, at: null, reason, dbRestored: false },
+  });
+
+  it("offers prune-old-images, the action Pod health already has", () => {
+    expect(DISK_CLEAN_ACTION).toBe("prune-old-images");
+    expect(diskCleanFor(rec("aborted", "not enough disk: 2GB free"))).toBe(
+      "prune-old-images"
+    );
+  });
+
+  it("offers nothing for any other outcome", () => {
+    expect(diskCleanFor(rec("aborted", "image pull failed"))).toBeNull();
+    expect(diskCleanFor(rec("aborted", null))).toBeNull();
+    expect(diskCleanFor(rec("succeeded", "not enough disk"))).toBeNull();
+    expect(diskCleanFor({ kind: "none" })).toBeNull();
+    expect(diskCleanFor({ kind: "unreadable" })).toBeNull();
   });
 });

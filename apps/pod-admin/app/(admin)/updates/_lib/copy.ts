@@ -16,6 +16,9 @@ export const en = {
   "release.notRecorded": "Not recorded",
   "release.last": "Last update",
   "release.why": "Why: {reason}",
+  "release.disk.hint":
+    "Removing old release images frees room. Then choose Update now.",
+  "release.disk.run": "Remove old images",
   "release.unreadable": "The record of the last update couldn’t be read.",
   "release.none": "No update has run on this pod yet.",
   "release.older":
@@ -48,8 +51,6 @@ export const en = {
     "This server’s operator turned automatic updates off in its own policy, and this switch can’t change that. Update now still works.",
   "auto.host.timerOff":
     "Your setting is on, but this server’s update timer is off and the server couldn’t turn it on by itself, so nothing installs by itself. Tell the person who runs the server.",
-  "auto.host.timerOffTold":
-    "Your setting is on, but this server’s update timer is off and the server couldn’t turn it on by itself, so nothing installs by itself. Your operator has been told.",
   "auto.host.timerInactive":
     "Your setting is on, but this server’s update timer can’t run here (it is masked, or systemd isn’t available), and installing it again wouldn’t help.",
   "auto.host.hostOff":
@@ -109,6 +110,9 @@ export const fr: Catalog<typeof en> = {
   "release.notRecorded": "Non enregistrée",
   "release.last": "Dernière mise à jour",
   "release.why": "Pourquoi : {reason}",
+  "release.disk.hint":
+    "Supprimer les anciennes images de version libère de la place. Choisissez ensuite Mettre à jour maintenant.",
+  "release.disk.run": "Supprimer les anciennes images",
   "release.unreadable":
     "Impossible de lire l’enregistrement de la dernière mise à jour.",
   "release.none": "Aucune mise à jour n’a encore eu lieu sur ce pod.",
@@ -144,8 +148,6 @@ export const fr: Catalog<typeof en> = {
     "L’administrateur de ce serveur a désactivé les mises à jour automatiques dans sa propre politique, et ce bouton n’y change rien. Mettre à jour maintenant fonctionne toujours.",
   "auto.host.timerOff":
     "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé et le serveur n’a pas pu le réactiver de lui-même : rien ne s’installera seul. Prévenez la personne qui administre le serveur.",
-  "auto.host.timerOffTold":
-    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé et le serveur n’a pas pu le réactiver de lui-même : rien ne s’installera seul. Votre administrateur a été prévenu.",
   "auto.host.timerInactive":
     "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur ne peut pas fonctionner ici (il est masqué, ou systemd n’est pas disponible), et le réinstaller n’y changerait rien.",
   "auto.host.hostOff":
