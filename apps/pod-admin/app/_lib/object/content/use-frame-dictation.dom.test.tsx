@@ -113,9 +113,6 @@ function fromWindow(source: unknown, data: unknown, origin = "null") {
 }
 const ask = (action: string, source: unknown = FRAME, origin = "null") =>
   fromWindow(source, { type: "synap:dictate", action }, origin);
-const types = () =>
-  h.posted.map((m) => (m as { type: string; state?: string }).state ?? "?");
-
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
