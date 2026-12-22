@@ -19,7 +19,6 @@
  * and cross-connection concurrency (PGlite is one connection).
  */
 
-import { registerProposalFactDoor } from "@synap/database";
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -53,7 +52,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { proposals, configSettings } from "@synap/database/schema";
+import { proposals, configSettings, eventOutbox } from "@synap/database/schema";
 import {
   handleStructureGuidelineScan,
   structureClusterKey,
@@ -131,12 +130,12 @@ async function structureGuidelineProposals() {
 }
 
 beforeAll(async () => {
-  // This suite's hand-built tables hold no outbox: owe no proposal fact.
-  registerProposalFactDoor(null);
   // Touch the mocked module so the PGlite client exists before DDL runs.
   await import("@synap/database");
   await h.client!.exec(
-    [proposals, configSettings].map((t) => ddlFor(t as PgTable)).join("\n")
+    [proposals, configSettings, eventOutbox]
+      .map((t) => ddlFor(t as PgTable))
+      .join("\n")
   );
 });
 

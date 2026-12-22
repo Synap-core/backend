@@ -296,20 +296,23 @@ export const correctionProposalDbDeps: CorrectionProposalDeps = {
     return row?.id ?? null;
   },
   async fileProposal({ data, workspaceId, userId, agentUserId }) {
-    // The one pending-proposal door: the proposal and its fact commit
-    // together (`proposal-fact-door`).
-    const { proposal } = await insertPendingProposal({
-      workspaceId,
-      targetType: "governance",
-      targetId: userId,
-      proposalType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
-      data: data as unknown as Record<string, unknown>,
-      createdBy: userId,
-      proposedByUserId: null,
-      // OWNER FLOOR (0248): the human the guideline applies to decides (D1).
-      subjectUserId: userId,
-      agentUserId,
-    });
+    // The one pending-proposal door, on this module's connection: the proposal
+    // and its fact commit together (`proposal-fact-door`).
+    const { proposal } = await insertPendingProposal(
+      {
+        workspaceId,
+        targetType: "governance",
+        targetId: userId,
+        proposalType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
+        data: data as unknown as Record<string, unknown>,
+        createdBy: userId,
+        proposedByUserId: null,
+        // OWNER FLOOR (0248): the human the guideline applies to decides (D1).
+        subjectUserId: userId,
+        agentUserId,
+      },
+      db
+    );
     // Never throws: a failed delivery is left owed for the outbox.
     await deliverOwedCreated(proposal.id);
     return proposal.id;
