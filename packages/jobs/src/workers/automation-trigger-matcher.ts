@@ -37,6 +37,7 @@ import {
   personsOfOwners,
   podWideAutomationAnswersTo,
   membershipHolderIds,
+  observationTrustClass,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
@@ -213,6 +214,13 @@ export function resolveAutomationEventFingerprintId(input: {
    * durable id, above every payload candidate.
    */
   factKey?: string | null;
+  /**
+   * The observation's trust. Its CLASS joins the fingerprint of a keyed fact:
+   * an automation fires once on the `asserted` copy and once more when the
+   * acting copy supersedes it (a flow branches on `{{trigger.payload.trust}}`).
+   * Acting (or none stamped) keeps the bare key, so history is unchanged.
+   */
+  trust?: string | null;
 }): string {
   if (
     typeof input.durableEventId === "string" &&
@@ -221,7 +229,10 @@ export function resolveAutomationEventFingerprintId(input: {
     return `event:${input.durableEventId.trim()}`;
   }
   if (typeof input.factKey === "string" && input.factKey.trim().length > 0) {
-    return `fact:${input.factKey.trim()}`;
+    const key = input.factKey.trim();
+    return observationTrustClass(input.trust) === "asserted"
+      ? `fact:${key}|asserted`
+      : `fact:${key}`;
   }
   const data = input.data ?? {};
   const candidates: unknown[] = [
@@ -349,6 +360,11 @@ interface TriggerMatchPayload {
    * however many copies are recorded.
    */
   factKey?: string | null;
+  /**
+   * An observation's trust (`system`, `keyed`, `asserted`): handed to the run
+   * on the trigger payload (`{{trigger.payload.trust}}`), beside `data`, never in it.
+   */
+  trust?: string | null;
   /**
    * CONFUSED-DEPUTY GUARD (the causal-chain producer). The userId of the actor
    * that PRODUCED the triggering event — the agent (or human) whose write/observation
@@ -1132,6 +1148,8 @@ export function eventTriggerPayload(input: {
   userId: string;
   messageEnvelope: MessageEnvelope | undefined;
   timestamp: string;
+  /** An observation's trust, when the event is one (`TriggerMatchPayload.trust`). */
+  trust?: string | null;
 }): Record<string, unknown> {
   return {
     // The reading the rule matched: the real event, or the legacy relation
@@ -1143,6 +1161,7 @@ export function eventTriggerPayload(input: {
     data: input.view.data ?? {},
     userId: input.userId,
     timestamp: input.timestamp,
+    ...(input.trust ? { trust: input.trust } : {}),
     // Provider-agnostic normalized message for `{{trigger.message.*}}`. Only
     // present for a message event; additive alongside `data`, which stays
     // byte-identical so existing `{{trigger.data.*}}` mappings work.
@@ -1790,6 +1809,7 @@ export async function handleAutomationTriggerMatch(job: {
       data,
       durableEventId: durable ? triggerEventId : null,
       factKey,
+      trust: typeof job.data.trust === "string" ? job.data.trust : null,
     });
     const claimKey = buildAutomationEventClaimKey({
       automationId,
@@ -1868,6 +1888,7 @@ export async function handleAutomationTriggerMatch(job: {
         userId,
         messageEnvelope,
         timestamp: new Date().toISOString(),
+        trust: typeof job.data.trust === "string" ? job.data.trust : null,
       }),
       subjectEntityId,
       automation.triggerConfig

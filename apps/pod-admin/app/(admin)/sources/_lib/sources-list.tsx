@@ -71,8 +71,8 @@ import {
   type Whose,
 } from "./source-list-model";
 
-/** Until the Add a source flow (slice U3) lands: the page that connects an account. */
-export const ADD_A_SOURCE_HREF = "/accounts";
+/** The Add a source step flow. */
+export const ADD_A_SOURCE_HREF = "/sources/add";
 
 const STATE_MARK: Record<
   CardState,

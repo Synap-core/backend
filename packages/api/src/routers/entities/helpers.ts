@@ -363,6 +363,7 @@ export const AUTOMATION_CONTEXT_INPUT = z
     chainDepth: z.number(),
     rootRunId: z.string().optional(),
     chainAutomationIds: z.array(z.string()).optional(),
+    unverified: z.literal(true).optional(),
   })
   .optional();
 

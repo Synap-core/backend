@@ -35,6 +35,7 @@ import {
   startAutomationRun,
   type AutomationStartSender,
 } from "./automation-start.js";
+import { triggerIsUnverifiedSource } from "./observation-door.js";
 
 const logger = createLogger({ module: "automation-fire" });
 
@@ -308,7 +309,12 @@ export async function fireAutomationRun(
     runId: run.id,
     automationId,
     workspaceId: runWorkspaceId,
-    cause: nextRunCause(cause, run.id, automationId),
+    cause: nextRunCause(
+      cause,
+      run.id,
+      automationId,
+      triggerIsUnverifiedSource(triggerPayload)
+    ),
     // Provenance ride-along: NOT read by the depth/cycle guard, only carried
     // so the playbook_run step can stamp it on the spawned session and
     // back-stamp `events.session_id`. Omitted when there is no event row.
