@@ -111,6 +111,9 @@ const AGENT_COLUMN_NOT_OWNER_ACTOR = new Map<string, string>([
     "observation_key_copies",
     "provenance: the agent whose copy of the fact was recorded",
   ],
+  // 0564 (K2 W1): the agent the standing rules were SENT to, a stamp with no
+  // owner (founder decision k2-outside-agents, 22 Dec 2026).
+  ["agent_standing_served", "subject: the agent the rules were sent to"],
 ]);
 
 /** SQL names of every schema table with an `agent_user_id` column. */

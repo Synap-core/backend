@@ -715,6 +715,16 @@ export interface ToolsListContext {
 /** Above this many newly listed tools, the unlock reply gives each one line instead of its schema. */
 const UNLOCK_INLINE_SCHEMA_MAX = 15;
 
+/**
+ * The standing rules' version the caller already holds (K2 W1): `orient`,
+ * `start_session` and `synap_standing` then answer `unchanged` instead of the
+ * words. One input, so the three doors say it the same way.
+ */
+const STANDING_VERSION_INPUT = z
+  .string()
+  .optional()
+  .describe("The standing.version you already hold.");
+
 /** `synap_load_skill`'s ref: `ref`, else its aliases `skill` / `name`. */
 function loadSkillRefArg(args: Record<string, unknown>): string {
   for (const key of ["ref", "skill", "name"]) {
@@ -722,6 +732,46 @@ function loadSkillRefArg(args: Record<string, unknown>): string {
     if (typeof v === "string" && v.trim()) return v.trim();
   }
   return "";
+}
+
+const stringArg = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
+
+/** The space orient's standing rules are read in: the pinned one, else the agent's focus. */
+async function orientStandingSpace(
+  args: Record<string, unknown>,
+  agentUserId: string | undefined
+): Promise<string | null> {
+  const pinned = stringArg(args.workspaceId);
+  if (pinned || !agentUserId) return pinned ?? null;
+  const { getAgentFocusWorkspaceId } =
+    await import("../../../services/agent-identity-service.js");
+  return getAgentFocusWorkspaceId(agentUserId);
+}
+
+/**
+ * The session a `synap_start_session` reply puts the caller in (`created`, or
+ * `deduped`: continue it), with its space; `null` for any other reply.
+ */
+function startedSession(
+  result: CallToolResult
+): { workspaceId: string | null } | null {
+  const first = result.content?.[0];
+  if (result.isError || first?.type !== "text") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(first.text);
+  } catch {
+    return null;
+  }
+  const reply = parsed as {
+    status?: unknown;
+    session?: { workspaceId?: unknown } | null;
+  } | null;
+  if (reply?.status !== "created" && reply?.status !== "deduped") return null;
+  if (!reply.session || typeof reply.session !== "object") return null;
+  const ws = reply.session.workspaceId;
+  return { workspaceId: typeof ws === "string" ? ws : null };
 }
 
 /**
@@ -2757,6 +2807,7 @@ export function toolDefinitions() {
           .describe(
             "Agent keys: answer only `{ handedToYou }` (a worker's poll)."
           ),
+        standingVersion: STANDING_VERSION_INPUT,
       }),
     }),
     defineTool({
@@ -2806,7 +2857,7 @@ export function toolDefinitions() {
       // its Hub twin POST /playbooks/:id/run; a plain start is timed.
       untimed: (args) => (args.launch === true ? "model" : null),
       description:
-        'Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent session, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back \'deduped\': continue it. DEFAULTS: your writes are grouped into this conversation\'s session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED, `adopted: true`); another conversation\'s session is joined only by passing its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject\'s kind; else the parent\'s; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates (suggestions); follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent\'s. `offers` (suggestions) lists open goals, close sessions to continue, or homes. With a subject, the session\'s step IS the subject\'s status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes` for what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only the playbook inputs count, its goal and criteria are the playbook\'s. Outcomes, none to retry: "draft" (the person\'s draft until they accept; tell them), "proposed" (SUCCESS, pass on reviewUrl), "blocked" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), "running", "already_running" (`session` is the live run; startAnother only if asked), "generated" (pass on generated.reviewUrl), "skipped" (read `message`).',
+        'Start a focus session: goal-bound work. File it in a project (projectId) or a goal (trackId); unless you pin workspaceId, its space comes from its playbook, subject, parent session, project or your focus. Decompose with parentSessionId (children) and blockedBy*Ids (ordering), never a chain in the goal; a blocking prerequisite is a child with suspendedIntent. An open session with the same goal here comes back \'deduped\': continue it. DEFAULTS: your writes are grouped into this conversation\'s session (one per project; `attribution.filed` names it); calling this names it (an auto-opened one is ADOPTED, `adopted: true`); another conversation\'s session is joined only by passing its id as `sessionId`. PLAYBOOKS BIND ON FACTS, never on words: templateId; else the one active playbook for the subject\'s kind; else the parent\'s; else the main-red playbook for a `main red:` title (`binding` says which). Without templateId, `playbooks` ranks candidates; follow or release one later with synap_update_session followPlaybookId; templateId: null skips the ranking and the parent\'s. `offers` lists open goals, close sessions to continue, or homes. With a subject, the session\'s step IS the subject\'s status: move the thing (synap_update_entity + expectedStatus). DECLARE at least one criterion, or an outcome with `verify`, else the start is refused (NO_CRITERIA, nothing created): 2-5 binary, observable statements; `outcomes` for what it will produce. LAUNCH (`launch: true`): RUN the playbook (templateId or playbookName) by its runner, executor or the agent you hand it to; only the playbook inputs count, its goal and criteria are the playbook\'s. Outcomes, none to retry: "draft" (the person\'s draft until they accept; tell them), "proposed" (SUCCESS, pass on reviewUrl), "blocked" (nothing ran: `unenabledSkills`; again once `enableProposals` are approved), "running", "already_running" (`session` is the live run; startAnother only if asked), "generated" (pass on generated.reviewUrl), "skipped" (read `message`).',
       input: z.object({
         launch: groupedInput(
           "sessions",
@@ -3103,6 +3154,7 @@ export function toolDefinitions() {
               "DEPRECATED alias — prefer `outcomes`. The concrete deliverables the session should produce, so the goal can stay one line."
             )
         ),
+        standingVersion: STANDING_VERSION_INPUT,
       }),
     }),
     defineTool({
@@ -8527,6 +8579,34 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      // K2 W1 (founder decision k2-outside-agents, 22 Dec 2026): the standing
+      // rules for an agent that connects, the same read `synap_orient` and
+      // `synap_start_session` hand over as `standing`. Its rows are the turn's
+      // skill read under the key's own grant (`readStandingForAgent`), so a
+      // key that may load a skill may ask, as LOAD_SKILL.
+      name: "synap_standing",
+      group: "entry",
+      access: fence.LOAD_SKILL,
+      annotations: {
+        title: "Read standing rules",
+        readOnlyHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "The pod's STANDING RULES for you: the rules its people set, which the pod's own AI follows on every turn; follow them too unless the person says otherwise. synap_orient and synap_start_session already hand them over as `standing`; call this when one said `deferred`, or to read them again. `text` is their words; `everyTurnSkills` names skills to load with synap_load_skill; `leftOut` counts what did not fit. The space: `sessionId`'s, else `workspaceId`, else your focus.",
+      input: z.object({
+        sessionId: z
+          .string()
+          .optional()
+          .describe("Optional: the rules of this session's space."),
+        workspaceId: z
+          .string()
+          .optional()
+          .describe("Optional: the rules of this space."),
+        standingVersion: STANDING_VERSION_INPUT,
+      }),
+    }),
+    defineTool({
       // Unwrapped by the tools/call door before anything judges the call
       // (`mcp/index.ts`, `call-tool.ts`): the fence, governance and every
       // limit apply to the tool it names, as to a direct call of that tool.
@@ -8660,7 +8740,46 @@ export const tools = {
         );
         // The narrow read (`only`) is a machine's poll: the block it asked for, nothing added.
         if (args.only !== undefined) return result;
-        return await withYourTools(result, agentUserId, toolAccess?.keyId);
+        // K2 W1: an agent that connects gets the standing rules of the space
+        // it pins, else of its focus (`standing-reply.ts`).
+        const { withStanding } = await import("../standing-reply.js");
+        return await withStanding(
+          await withYourTools(result, agentUserId, toolAccess?.keyId),
+          {
+            channel: "orient",
+            agentUserId,
+            personUserId: userId,
+            workspaceId: await orientStandingSpace(args, agentUserId),
+            knownVersion: stringArg(args.standingVersion),
+          }
+        );
+      }
+      if (name === "synap_start_session" && args.launch !== true) {
+        const { executeMCPToolViaHubProtocol } = await import("../adapter.js");
+        const result = await executeMCPToolViaHubProtocol(
+          name,
+          args,
+          userId,
+          apiKeyScopes,
+          sessionUserId,
+          agentUserId,
+          keyType,
+          keyWorkspaceId,
+          signal
+        );
+        // K2 W1: a session the agent starts or is sent back to (deduped)
+        // carries the standing rules of ITS space. A refusal, a proposal or
+        // an error names no session to work in: nothing is added.
+        const started = startedSession(result);
+        if (!started) return result;
+        const { withStanding } = await import("../standing-reply.js");
+        return await withStanding(result, {
+          channel: "session-start",
+          agentUserId,
+          personUserId: userId,
+          workspaceId: started.workspaceId,
+          knownVersion: stringArg(args.standingVersion),
+        });
       }
       if (name === "synap_load_skill") {
         const ref = loadSkillRefArg(args);
