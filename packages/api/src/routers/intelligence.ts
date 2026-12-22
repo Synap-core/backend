@@ -181,7 +181,7 @@ const DEFAULT_SERVICE_MANIFEST = {
   ] as string[],
 };
 
-const selectionContextSchema = z.object({
+export const selectionContextSchema = z.object({
   type: z.enum(["entities", "viewRows", "documents", "text"]),
   entityIds: z.array(z.string().uuid()).optional(),
   viewId: z.string().uuid().optional(),
