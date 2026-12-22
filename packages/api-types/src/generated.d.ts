@@ -52721,6 +52721,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						state: "failing" | "live" | "needs_moving" | "needs_you" | "paused";
 						type: string;
 					}[];
+					keyOnly?: true | undefined;
 					name: string;
 					ownerUserId: string | null;
 					provider: string;
