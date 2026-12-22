@@ -36400,6 +36400,90 @@ export interface ReachesNow {
 	/** Agents whose read failed: never counted as "not reached". */
 	unreadAgents: number;
 }
+/** How a skill or rule is delivered; the last three deliver nothing as such. */
+export type KnowhowDelivery = "draft" | "ended" | "every-turn" | "off" | "when-it-fits";
+/** Why it is in every turn. */
+export type EveryTurnCause = {
+	kind: "pod";
+} | {
+	kind: "space";
+	workspaceId: string;
+} | {
+	kind: "personality";
+	name: string;
+	slug: string;
+};
+/**
+ * What one agent gets of one item. An agent that connects from outside is
+ * `on-request` today; sending it rules will make some of those `pushed`.
+ *   - `pushed`: in every turn.
+ *   - `on-request`: loaded when the work calls for it, or when the agent asks.
+ *   - `not-sent`: it applies, but the turn leaves its words out (no room).
+ */
+export type AgentDelivery = "not-sent" | "on-request" | "pushed";
+export interface KnowhowItem {
+	id: string;
+	kind: "rule" | "skill";
+	name: string;
+	slug: string | null;
+	/** When it is used: the space's "when" line, else its description. */
+	when: string | null;
+	/** A skill with neither: nothing tells an agent when to load it. */
+	noTrigger?: true;
+	appliesIn: ReachesNow["spaces"];
+	delivery: KnowhowDelivery;
+	/** Empty unless `delivery` is `every-turn`. */
+	everyTurnBecause: EveryTurnCause[];
+	/** Every turn it applies to leaves its words out: too long, or no room. */
+	skipped?: "no-room" | "too-long";
+	/** A body over its budget, loaded on demand instead. */
+	demoted?: true;
+	/** A rule whose fact skill is off. */
+	blockedBy?: "skill-off";
+	factSkillId?: string;
+	/** Rules only. */
+	strength?: RuleStrength;
+	/** When a rule stops applying unless renewed (ISO). Past = `ended`. */
+	expiresAt?: string;
+	/** A rule with an automation that is failing to run. */
+	automationFailing?: true;
+	agentTypes: string[] | null;
+	/** The agents it reaches now; `reachCount` is their number. */
+	reach: Array<{
+		agentUserId: string;
+		delivery: AgentDelivery;
+	}>;
+	reachCount: number;
+}
+export interface KnowhowOverview {
+	items: KnowhowItem[];
+	/** The agents `items[].reach` names. */
+	agents: Array<{
+		agentUserId: string;
+		name: string | null;
+		runs: ReachDelivery;
+		synapAi?: true;
+	}>;
+	/**
+	 * Everywhere (`workspaceId: null`) and each space with something of its
+	 * own. `roomUsed`: the fullest rules tier among the turns read there, 0 to
+	 * 1; absent when no turn was read. `unavailable`: an agent's read failed
+	 * there, so this lens and its items may be missing what it would add.
+	 */
+	lenses: Array<{
+		roomUsed?: number;
+		unavailable?: true;
+		workspaceId: string | null;
+	}>;
+	/** The live exceptions the viewer can see (`governanceRules.listAll`). */
+	exceptions: {
+		total: number;
+	};
+	/** True when the roster was longer than the walk's cap. */
+	capped: boolean;
+	unreadAgents: number;
+	unavailable: AgentReach$1["unavailable"];
+}
 export type PresenceMode = "enforce" | "report";
 export interface PresenceModeState {
 	mode: PresenceMode;
@@ -62508,6 +62592,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: AgentReach$1;
+		}>;
+		overview: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: KnowhowOverview;
 		}>;
 		reachesNow: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
