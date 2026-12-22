@@ -2506,9 +2506,20 @@ describe("M9: a withdrawal request ends with the step it names", () => {
 
   it("the person answers it: the request ends, the one on a step still owed stays", async () => {
     const sessionId = await seed([ASK, OTHER]);
-    const moot = await askToWithdraw(sessionId, ASK.label);
     // By its derived key: the stored slot carries none (a legacy slot).
     const live = await askToWithdraw(sessionId, "answer-since-when");
+    // A newer request on the same session and target REPLACES an older one
+    // whose changed fields it carries (`coversEarlierVersion`: field names,
+    // not values), and both change only `retireOutput`. Pin `live` with a
+    // field the next request lacks so it is not superseded, then take it off.
+    await q(
+      `update proposals set data = jsonb_set(data, '{data,pin}', 'true') where id = $1`,
+      [live.id]
+    );
+    const moot = await askToWithdraw(sessionId, ASK.label);
+    await q(`update proposals set data = data #- '{data,pin}' where id = $1`, [
+      live.id,
+    ]);
     await answer(sessionId, ASK.label);
     expect(await deliverSlotMoves(sessionId)).toBeGreaterThan(0);
 
