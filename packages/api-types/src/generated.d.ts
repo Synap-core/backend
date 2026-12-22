@@ -71401,6 +71401,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				colorSlot?: number | null | undefined;
 				description?: string | undefined;
 				homeWorkspaceId?: string | undefined;
+				hostedOn?: {
+					checkedAt: string;
+					name: string;
+					podId: string;
+					projectId?: string | undefined;
+					status?: "active" | "archived" | "completed" | null | undefined;
+				} | null | undefined;
 				icon?: string | null | undefined;
 				id: string;
 				mainGoalId?: string | null | undefined;

@@ -6348,7 +6348,7 @@ export function toolDefinitions() {
           .boolean()
           .optional()
           .describe(
-            "true = this project holds demo data: its records leave every list, count, search and recall (still readable by id and when this project is the focus) and fire only automations scoped to this project. false = real data again."
+            "true = demo data: its records leave every list, count, search and recall (still readable by id or as the focus) and fire only its own automations. false = real data again."
           ),
         homeWorkspaceId: z
           .string()
@@ -6361,6 +6361,13 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe("One of its live goals; null clears it."),
+        hostedOn: z
+          .record(z.string(), z.unknown())
+          .nullable()
+          .optional()
+          .describe(
+            "Link to another (team) pod or one project there: {podId (id, not a URL), projectId (omit = whole pod), name, status, checkedAt}. null removes."
+          ),
         reasoning: z
           .string()
           .optional()
