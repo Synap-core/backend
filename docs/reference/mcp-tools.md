@@ -332,7 +332,7 @@ List all available entity types (profiles) AND the relation types you may link t
 
 **Get relations** · Group: `read` · readOnlyHint: true · openWorldHint: false
 
-Get all relations for an entity — inbound and outbound. Returns typed edges with sourceEntityId, targetEntityId, and relation type. Dependencies ('blocks' / 'depends_on') are included: they are stored as one dependency link, so their row carries storedAs:'link' and a link id. Check before synap_link_entities to avoid duplicates. Use to understand an entity's connections.
+Get all relations for an entity — inbound and outbound. `relations` = typed edges (type, sourceEntityId, targetEntityId); `entities` = the neighbours. Dependencies ('blocks' / 'depends_on') are included: they are stored as one dependency link, so their row carries storedAs:'link' and a link id. Check before synap_link_entities to avoid duplicates.
 
 | Parameter         | Type    | Required | Description                                                 |
 | ----------------- | ------- | -------- | ----------------------------------------------------------- |
