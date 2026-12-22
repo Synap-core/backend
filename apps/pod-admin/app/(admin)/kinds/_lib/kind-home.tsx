@@ -1,28 +1,32 @@
 "use client";
 
 /**
- * The Home and Work tabs of a kind's page (lane Kind Home, founder 21 Dec
- * 2026). Pod admin's DEFAULT Home of a kind: drawn in code from reads that
- * already exist, never a bento (rules/surfaces). "Choose a Home" is not here:
- * a Home's store is the surface attached to a space or a project, and a kind
- * is neither (`HOME_OWNER_KINDS` = workspace, project).
- *
- * Home: how many records, by declared stage; what moved lately; what is
- * running on its records; the processes of this kind. Work: the lifecycle as
- * a row of stages, each with the processes that start there.
+ * The Home tab of a kind's page (founder, 22 Dec 2026, concept d5b0277c §4):
+ * the DEFAULT design every kind gets until someone chooses a Home (drawn in
+ * code from reads that already exist, never a bento). Three states, one at a
+ * time: a brand-new empty kind (INVITE + EXPLAIN), a kind at work (where they
+ * stand, what is being worked, what came in lately; Needs you first when
+ * something waits) and a role (its own stages and who moved lately).
  * Shaping is in `_lib/kind-home/model.ts`.
  */
 
+import { Button } from "@heroui/react";
+import {
+  Check,
+  ChevronRight,
+  Copy,
+  Download,
+  Sparkles,
+  Workflow,
+} from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useMemo } from "react";
-import type { LucideIcon } from "lucide-react";
-import { resolveStatusLabel } from "@synap-core/types/vocabulary";
+import { useState, type ReactNode } from "react";
 import { isUnitTone } from "@synap-core/types/units";
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, SEARCH_DESTINATION } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
 import { formatRelative } from "../../../../lib/format";
-import { toneMarkClass } from "../../../_lib/tone";
+import { toneFillClass } from "../../../_lib/tone";
 import {
   ResourceRow,
   ResourceRowEmpty,
@@ -31,419 +35,494 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { kindsT } from "./copy";
+import type { KindCtx } from "./kind-context";
 import {
-  homeEmptyState,
+  fieldsHeld,
+  nearestProcess,
   recentlyMoved,
-  runningOnKind,
-  stageRows,
-  startsOf,
+  stageBar,
+  stageGroups,
   UNCLASSIFIED_KEY,
-  workMap,
-  type ProcessRefLike,
-  type ProcessWithStarts,
+  workingStage,
   type StageRow,
 } from "../../../_lib/kind-home/model";
 
-/** What Home lists of each part; the rest is behind its own door. */
-export const KIND_HOME_MOVED_SHOWN = 5;
-export const KIND_HOME_RUNNING_SHOWN = 5;
-export const KIND_HOME_PROCESSES_SHOWN = 6;
-/** Processes whose starts the Work tab reads (one `playbooks.get` each). */
-export const KIND_WORK_PROCESSES_READ = 12;
+/** Rows each Home card draws before "Show all". */
+export const HOME_WORKING_SHOWN = 4;
+export const HOME_LATELY_SHOWN = 5;
+/** Fields the empty kind's card shows before "N more". */
+export const HOME_FIELDS_SHOWN = 5;
 
-const CHIP =
-  "inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-0.5 text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/10 hover:bg-foreground/[0.09] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus";
+type T = ReturnType<typeof kindsT>;
 
-export interface KindHomeProps {
-  slug: string;
-  role: boolean;
-  /** Entities of this kind, from the page's own count; null = unread. */
-  recordCount: number | null;
-  mark: { Icon: LucideIcon };
-  processes: readonly ProcessRefLike[] | null;
-  processesRead: "loading" | "failed" | "ready";
-  onRetryProcesses: () => void;
-}
-
-/** The stages of the kind: its declared lifecycle with the board's counts. */
-function useStages(slug: string) {
-  const lifecycle = trpc.lifecycle.get.useQuery(
-    { profileSlug: slug, workspaceId: null },
-    { retry: false, staleTime: 60_000 }
-  );
-  const board = trpc.lifecycle.board.useQuery(
-    { profileSlug: slug, firstN: 10 },
-    { retry: false, staleTime: 30_000 }
-  );
-  // A kind with no declared lifecycle answers PRECONDITION_FAILED: a fact.
-  const none = lifecycle.error?.data?.code === "PRECONDITION_FAILED";
-  const stages: StageRow[] | null = useMemo(
-    () =>
-      lifecycle.data
-        ? stageRows(lifecycle.data.options, board.data?.columns ?? null)
-        : null,
-    [lifecycle.data, board.data]
-  );
-  return { lifecycle, board, none, stages };
-}
-
-function stageLabel(s: StageRow, t: ReturnType<typeof kindsT>): string {
+export function stageWord(s: StageRow, t: T): string {
   return s.key === UNCLASSIFIED_KEY ? t("home.unclassified") : s.label;
 }
 
-function StageChip({ s, t }: { s: StageRow; t: ReturnType<typeof kindsT> }) {
+export function StageDot({ s }: { s: StageRow }) {
   return (
     <span
-      className={`rounded-md px-2 py-0.5 text-[12px] ring-1 ring-inset ${
-        isUnitTone(s.tone)
-          ? toneMarkClass(s.tone)
-          : "bg-foreground/[0.06] text-foreground/75 ring-foreground/10"
+      aria-hidden
+      className={`h-2 w-2 shrink-0 rounded-full ${
+        isUnitTone(s.tone) ? toneFillClass(s.tone) : "bg-foreground/25"
       }`}
-    >
-      {stageLabel(s, t)}
-    </span>
-  );
-}
-
-export function KindHomeTab(props: KindHomeProps) {
-  const t = kindsT();
-  const router = useRouter();
-  const { slug, role } = props;
-  const { lifecycle, board, none, stages } = useStages(slug);
-  const moving = trpc.lifecycle.moving.useQuery(
-    { limit: 100 },
-    { staleTime: 30_000 }
-  );
-  const empty = homeEmptyState(role, props.recordCount);
-  const moved = recentlyMoved(
-    board.data?.columns ?? null,
-    KIND_HOME_MOVED_SHOWN
-  );
-  const running = moving.data ? runningOnKind(moving.data.items, slug) : null;
-  const processes = props.processes ?? [];
-
-  return (
-    <div className="flex flex-col gap-4">
-      <SectionCard
-        title={t("home.stages")}
-        count={board.data ? board.data.total : undefined}
-      >
-        {empty === "role" ? (
-          <ResourceRowEmpty message={t("records.role")} />
-        ) : lifecycle.isLoading || (lifecycle.data && board.isLoading) ? (
-          <ResourceRowSkeleton count={1} />
-        ) : none ? (
-          empty === "no-records" ? (
-            <ResourceRowEmpty message={t("home.noRecords")} />
-          ) : (
-            <ResourceRowEmpty message={t("lifecycle.none")} />
-          )
-        ) : lifecycle.isError ? (
-          <ResourceRowError
-            message={t("lifecycle.failed")}
-            onRetry={() => void lifecycle.refetch()}
-          />
-        ) : empty === "no-records" ? (
-          <ResourceRowEmpty message={t("home.noRecords")} />
-        ) : (
-          <>
-            <ol className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
-              {(stages ?? []).map((s) => (
-                <li
-                  key={s.key}
-                  className="flex flex-col gap-1.5 rounded-lg bg-foreground/[0.03] px-3 py-2.5 ring-1 ring-inset ring-foreground/[0.06]"
-                >
-                  <span className="text-[22px] font-semibold tabular-nums text-foreground">
-                    {s.count === null ? "–" : s.count}
-                  </span>
-                  <span>
-                    <StageChip s={s} t={t} />
-                  </span>
-                </li>
-              ))}
-            </ol>
-            {board.isError && (
-              <ResourceRowError
-                message={t("home.countsFailed")}
-                onRetry={() => void board.refetch()}
-              />
-            )}
-          </>
-        )}
-      </SectionCard>
-
-      {empty === null && (
-        <SectionCard title={t("home.moved")}>
-          {board.isLoading ? (
-            <ResourceRowSkeleton count={2} />
-          ) : board.isError ? (
-            <ResourceRowError
-              message={t("home.movedFailed")}
-              onRetry={() => void board.refetch()}
-            />
-          ) : moved.length === 0 ? (
-            <ResourceRowEmpty message={t("home.movedNone")} />
-          ) : (
-            <div className="-mx-2 divide-y divide-foreground/[0.05]">
-              {moved.map((r) => (
-                <ResourceRow
-                  key={r.id}
-                  Icon={props.mark.Icon}
-                  primary={r.name?.trim() || t("records.untitled")}
-                  secondary={t("home.movedWhen", {
-                    stage: r.status ? resolveStatusLabel(r.status) : "–",
-                    when: formatRelative(r.since),
-                  })}
-                  onSelect={() =>
-                    router.push(SEARCH_DESTINATION.entity.href(r.id))
-                  }
-                />
-              ))}
-            </div>
-          )}
-        </SectionCard>
-      )}
-
-      {empty === null && (
-        <SectionCard
-          title={t("home.running")}
-          count={running ? running.records.length : undefined}
-        >
-          {moving.isLoading ? (
-            <ResourceRowSkeleton count={2} />
-          ) : !running ? (
-            <ResourceRowError
-              message={t("home.runningFailed")}
-              onRetry={() => void moving.refetch()}
-            />
-          ) : running.records.length === 0 ? (
-            <ResourceRowEmpty message={t("home.runningNone")} />
-          ) : (
-            <div className="-mx-2 divide-y divide-foreground/[0.05]">
-              {running.records.slice(0, KIND_HOME_RUNNING_SHOWN).map((r) => (
-                <ResourceRow
-                  key={r.entityId}
-                  Icon={props.mark.Icon}
-                  primary={r.title?.trim() || t("records.untitled")}
-                  secondary={t("home.runningSessions", { n: r.work.length })}
-                  onSelect={() =>
-                    router.push(SEARCH_DESTINATION.entity.href(r.entityId))
-                  }
-                />
-              ))}
-            </div>
-          )}
-        </SectionCard>
-      )}
-
-      <SectionCard
-        title={t("section.processes")}
-        count={props.processesRead === "ready" ? processes.length : undefined}
-      >
-        {props.processesRead === "loading" ? (
-          <ResourceRowSkeleton count={1} />
-        ) : props.processesRead === "failed" ? (
-          <ResourceRowError
-            message={t("links.failed")}
-            onRetry={props.onRetryProcesses}
-          />
-        ) : processes.length === 0 ? (
-          <ResourceRowEmpty message={t("processes.none")} />
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {processes.slice(0, KIND_HOME_PROCESSES_SHOWN).map((p) => (
-              <ProcessChip key={p.id} p={p} />
-            ))}
-          </div>
-        )}
-      </SectionCard>
-    </div>
-  );
-}
-
-function ProcessChip({ p }: { p: ProcessRefLike }) {
-  return (
-    <Link
-      href={`${navHref("processes")}/${encodeURIComponent(p.id)}`}
-      className={CHIP}
-    >
-      {p.name}
-      <span className="text-[11px] text-foreground/55">
-        {resolveStatusLabel(p.status)}
-      </span>
-    </Link>
-  );
-}
-
-function ProcessChips({ list }: { list: readonly ProcessRefLike[] }) {
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {list.map((p) => (
-        <ProcessChip key={p.id} p={p} />
-      ))}
-    </div>
-  );
-}
-
-export function KindWorkTab(props: KindHomeProps) {
-  const t = kindsT();
-  const { slug } = props;
-  const { lifecycle, board, none, stages } = useStages(slug);
-  // The starts live on each playbook (`subjectProfile.activators`): one
-  // `playbooks.get` each, capped. No read gives them for a kind at once.
-  const refs = (props.processes ?? []).slice(0, KIND_WORK_PROCESSES_READ);
-  return (
-    <WorkBody
-      {...props}
-      refs={refs}
-      lifecycleLoading={lifecycle.isLoading}
-      lifecycleFailed={lifecycle.isError && !none}
-      retryLifecycle={() => void lifecycle.refetch()}
-      none={none}
-      stages={stages}
-      boardFailed={board.isError}
-      t={t}
     />
   );
 }
 
-function WorkBody(
-  props: KindHomeProps & {
-    refs: readonly ProcessRefLike[];
-    lifecycleLoading: boolean;
-    lifecycleFailed: boolean;
-    retryLifecycle: () => void;
-    none: boolean;
-    stages: StageRow[] | null;
-    boardFailed: boolean;
-    t: ReturnType<typeof kindsT>;
-  }
-) {
-  const { t, refs } = props;
-  const starts = useStartsOf(refs);
-  const processes: ProcessWithStarts[] = refs.map((p, i) => ({
-    ...p,
-    starts: starts[i] ?? null,
-  }));
-  const map = workMap(props.stages ?? [], processes);
-  const more = (props.processes?.length ?? 0) - refs.length;
+export function KindHomeTab({ ctx }: { ctx: KindCtx }) {
+  if (ctx.shape === "empty") return <EmptyKind ctx={ctx} />;
+  return <DefaultHome ctx={ctx} />;
+}
 
+// ─── A brand-new, empty kind ────────────────────────────────────────────────
+
+function EmptyKind({ ctx }: { ctx: KindCtx }) {
+  const t = kindsT();
+  const [copied, setCopied] = useState(false);
+  const nearest = nearestProcess(ctx.processes ?? []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(ctx.setupRequest);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
   return (
-    <div className="flex flex-col gap-4">
-      <SectionCard title={t("work.stages")}>
-        {props.lifecycleLoading || props.processesRead === "loading" ? (
-          <ResourceRowSkeleton count={2} />
-        ) : props.lifecycleFailed ? (
-          <ResourceRowError
-            message={t("lifecycle.failed")}
-            onRetry={props.retryLifecycle}
-          />
-        ) : props.processesRead === "failed" ? (
-          <ResourceRowError
-            message={t("links.failed")}
-            onRetry={props.onRetryProcesses}
-          />
-        ) : props.none || !props.stages ? (
-          <div className="flex flex-col gap-3">
-            <ResourceRowEmpty message={t("work.noLifecycle")} />
-            {refs.length > 0 && <ProcessChips list={refs} />}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {map.onCreate.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-medium text-foreground/70">
-                  {t("work.onCreate")}
-                </span>
-                <ProcessChips list={map.onCreate} />
-              </div>
-            )}
-            <ol className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-2">
-              {map.stages.map(({ stage, starting }) => (
-                <li
-                  key={stage.key}
-                  className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] px-3 py-2.5 ring-1 ring-inset ring-foreground/[0.06]"
+    <>
+      <SectionCard
+        title={t("empty.title", { name: ctx.name })}
+        hint={t("empty.lede")}
+      >
+        <ul className="-mx-2 flex flex-col">
+          <Way
+            icon={<Workflow className="h-4 w-4" aria-hidden />}
+            title={t("empty.process")}
+            body={
+              nearest
+                ? t("empty.process.some", { process: nearest.name })
+                : t("empty.process.none")
+            }
+            door={
+              nearest ? (
+                <Link
+                  href={`${navHref("processes")}/${encodeURIComponent(nearest.id)}`}
+                  className="text-[12.5px] font-medium text-primary hover:underline"
                 >
-                  <span>
-                    <StageChip s={stage} t={t} />
-                  </span>
-                  {starting.length > 0 ? (
-                    <ProcessChips list={starting} />
+                  {nearest.name}
+                </Link>
+              ) : undefined
+            }
+          />
+          <Way
+            icon={<Download className="h-4 w-4" aria-hidden />}
+            title={t("empty.bring")}
+            body={t("empty.bring.body")}
+            door={
+              <Link
+                href={navHref("sources")}
+                className="text-[12.5px] font-medium text-primary hover:underline"
+              >
+                {t("empty.bring.open")}
+              </Link>
+            }
+          />
+          <Way
+            ai
+            icon={<Sparkles className="h-4 w-4" aria-hidden />}
+            title={t("empty.ai")}
+            body={t("empty.ai.body")}
+            door={
+              <Button
+                size="sm"
+                variant="flat"
+                radius="md"
+                startContent={
+                  copied ? (
+                    <Check className="h-3.5 w-3.5" aria-hidden />
                   ) : (
-                    <span className="text-[12px] text-foreground/50">
-                      {t("work.nothingStarts")}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ol>
-            {props.boardFailed && (
-              <p className="text-[12px] text-foreground/60">
-                {t("home.countsFailed")}
-              </p>
-            )}
-          </div>
-        )}
+                    <Copy className="h-3.5 w-3.5" aria-hidden />
+                  )
+                }
+                onPress={() => void copy()}
+              >
+                {copied ? t("empty.ai.copied") : t("empty.ai.copy")}
+              </Button>
+            }
+          />
+        </ul>
       </SectionCard>
-
-      {props.processesRead === "ready" && refs.length === 0 && (
-        <SectionCard title={t("work.acts")}>
-          <ResourceRowEmpty message={t("processes.none")} />
-        </SectionCard>
-      )}
-      {(map.others.length > 0 ||
-        map.orphaned.length > 0 ||
-        map.unread.length > 0) && (
-        <SectionCard title={t("work.acts")}>
-          <div className="flex flex-col gap-3">
-            {map.others.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] text-foreground/60">
-                  {t("work.byHand")}
-                </span>
-                <ProcessChips list={map.others} />
-              </div>
-            )}
-            {map.orphaned.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] text-foreground/60">
-                  {t("work.orphaned")}
-                </span>
-                <ProcessChips list={map.orphaned} />
-              </div>
-            )}
-            {map.unread.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] text-status-down">
-                  {t("work.unread")}
-                </span>
-                <ProcessChips list={map.unread} />
-              </div>
-            )}
-            {more > 0 && (
-              <p className="text-[12px] text-foreground/55">
-                {t("work.more", { n: more })}
-              </p>
-            )}
-          </div>
-        </SectionCard>
-      )}
-    </div>
+      <HoldsCard ctx={ctx} />
+    </>
   );
 }
 
-/** Each process's starts, or null while unread/failed (never `[]`). */
-function useStartsOf(
-  refs: readonly ProcessRefLike[]
-): Array<ReturnType<typeof startsOf> | null> {
-  const results = trpc.useQueries((q) =>
-    refs.map((p) =>
-      q.playbooks.get({ id: p.id }, { staleTime: 60_000, retry: false })
-    )
+function Way({
+  icon,
+  title,
+  body,
+  door,
+  ai = false,
+}: {
+  icon: ReactNode;
+  title: string;
+  body: string;
+  door?: ReactNode;
+  ai?: boolean;
+}) {
+  return (
+    <li className="flex items-start gap-3 border-t border-foreground/[0.06] px-2 py-3 first:border-t-0">
+      <span
+        aria-hidden
+        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] ${
+          ai ? "text-primary" : "text-foreground/65"
+        }`}
+      >
+        {icon}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-[13px] font-medium text-foreground">{title}</span>
+        <span className="text-[12.5px] text-foreground/65">{body}</span>
+      </div>
+      {door && <div className="shrink-0 self-center">{door}</div>}
+    </li>
   );
-  return results.map((r) =>
-    r.data
-      ? startsOf((r.data as { subjectProfile?: unknown }).subjectProfile)
-      : null
+}
+
+/** "What a content piece holds": the fields, then the stages. */
+function HoldsCard({ ctx }: { ctx: KindCtx }) {
+  const t = kindsT();
+  const [all, setAll] = useState(false);
+  const held = fieldsHeld(ctx.fields, HOME_FIELDS_SHOWN);
+  const shown = all ? [...held.shown, ...held.more] : held.shown;
+  const { lifecycle, none, stages } = ctx.reads;
+  return (
+    <SectionCard title={t("holds.title", { noun: ctx.name })}>
+      {shown.length === 0 ? (
+        <ResourceRowEmpty message={t("holds.none")} />
+      ) : (
+        <ul className="flex flex-wrap gap-1.5">
+          {shown.map((f) => (
+            <li
+              key={f.slug}
+              className="inline-flex items-center gap-1.5 rounded-full bg-foreground/[0.05] px-2.5 py-0.5 text-[12.5px] text-foreground/80"
+            >
+              {f.label}
+              {f.required && (
+                <span className="text-[11px] text-primary">
+                  {t("holds.needed")}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {held.more.length > 0 && (
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          className="mt-1 self-start text-primary"
+          onPress={() => setAll(!all)}
+        >
+          {all ? t("holds.fewer") : t("holds.more", { n: held.more.length })}
+        </Button>
+      )}
+      {!none && !lifecycle.isError && stages && stages.length > 0 && (
+        <div className="mt-3 flex flex-col gap-1.5 border-t border-foreground/[0.06] pt-3">
+          <span className="text-[11px] font-medium uppercase tracking-wide text-foreground/55">
+            {t("holds.stages")}
+          </span>
+          <ol className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-foreground/75">
+            {stages
+              .filter((s) => s.key !== UNCLASSIFIED_KEY)
+              .map((s, i) => (
+                <li key={s.key} className="inline-flex items-center gap-1.5">
+                  {i > 0 && (
+                    <ChevronRight
+                      aria-hidden
+                      className="h-3 w-3 text-foreground/35"
+                    />
+                  )}
+                  {s.label}
+                </li>
+              ))}
+          </ol>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+// ─── A kind at work, or a role ──────────────────────────────────────────────
+
+function DefaultHome({ ctx }: { ctx: KindCtx }) {
+  const t = kindsT();
+  const { reads, role } = ctx;
+  const waiting = reads.running?.records.filter((r) =>
+    r.work.some((w) => w.asksYou)
+  );
+  return (
+    <>
+      {!role && waiting && waiting.length > 0 && (
+        <SectionCard title={t("needs.title")} count={waiting.length}>
+          <div className="-mx-2 divide-y divide-foreground/[0.05]">
+            {waiting.slice(0, HOME_WORKING_SHOWN).map((r) => (
+              <ResourceRow
+                key={r.entityId}
+                Icon={ctx.mark.Icon}
+                primary={r.title?.trim() || t("records.untitled")}
+                secondary={t("needs.row", {
+                  n: r.work.filter((w) => w.asksYou).length,
+                })}
+                onSelect={() => ctx.openRecord(r.entityId)}
+              />
+            ))}
+          </div>
+        </SectionCard>
+      )}
+      <StandCard ctx={ctx} />
+      {!role && <WorkingCard ctx={ctx} />}
+      {role ? <MovedCard ctx={ctx} /> : <LatelyCard ctx={ctx} />}
+    </>
+  );
+}
+
+function StandCard({ ctx }: { ctx: KindCtx }) {
+  const t = kindsT();
+  const { lifecycle, board, none, stages } = ctx.reads;
+  const groups = stages ? stageGroups(stages) : null;
+  const finish = groups?.finish ?? null;
+  const bar = groups ? stageBar(groups) : [];
+  let body: ReactNode;
+  if (lifecycle.isLoading || (lifecycle.data && board.isLoading)) {
+    body = <ResourceRowSkeleton count={3} />;
+  } else if (none) {
+    body = <ResourceRowEmpty message={t("stand.noLifecycle")} />;
+  } else if (lifecycle.isError) {
+    body = (
+      <ResourceRowError
+        message={t("section.failed")}
+        onRetry={() => void lifecycle.refetch()}
+      />
+    );
+  } else if (board.isError || !groups) {
+    body = (
+      <ResourceRowError
+        message={t("stand.countsFailed")}
+        onRetry={() => void board.refetch()}
+      />
+    );
+  } else {
+    const row = (s: StageRow) => (
+      <ResourceRow
+        key={s.key}
+        leading={<StageDot s={s} />}
+        primary={stageWord(s, t)}
+        secondary={
+          finish && s.key === finish.key ? t("stand.finishLine") : undefined
+        }
+        actions={
+          <span className="text-[13px] tabular-nums text-foreground/70">
+            {s.count}
+          </span>
+        }
+        onSelect={() => ctx.openStage(s.key)}
+      />
+    );
+    body = (
+      <div className="flex flex-col gap-3">
+        {bar.length > 0 && (
+          <div
+            role="img"
+            aria-label={t("stand.title")}
+            className="flex h-2.5 gap-0.5 overflow-hidden rounded-full"
+          >
+            {bar.map((seg) => (
+              <span
+                key={seg.key}
+                style={{ width: `${seg.share}%` }}
+                className={`block min-w-[3px] ${
+                  isUnitTone(seg.tone)
+                    ? toneFillClass(seg.tone)
+                    : "bg-foreground/25"
+                }`}
+              />
+            ))}
+          </div>
+        )}
+        <div className="-mx-2 divide-y divide-foreground/[0.05]">
+          {groups.live.map(row)}
+        </div>
+        {groups.ended.length > 0 && (
+          <div className="flex flex-col">
+            <span className="text-[11.5px] text-foreground/55">
+              {t("stand.ended")}
+            </span>
+            <div className="-mx-2 divide-y divide-foreground/[0.05]">
+              {groups.ended.map(row)}
+            </div>
+          </div>
+        )}
+        {groups.none.length > 0 && (
+          <p className="text-[12px] text-foreground/60">
+            {t("stand.none", {
+              stages: groups.none.map((s) => stageWord(s, t)).join(", "),
+            })}
+          </p>
+        )}
+        {groups.unmeasured > 0 && (
+          <p role="alert" className="text-[12px] text-status-down">
+            {t("stand.unmeasured", { n: groups.unmeasured })}
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <SectionCard
+      title={t("stand.title")}
+      count={groups && groups.unmeasured === 0 ? groups.total : undefined}
+      hint={finish ? t("stand.finish", { stage: finish.label }) : undefined}
+    >
+      {body}
+    </SectionCard>
+  );
+}
+
+function WorkingCard({ ctx }: { ctx: KindCtx }) {
+  const t = kindsT();
+  const [all, setAll] = useState(false);
+  const { stages, running, moving } = ctx.reads;
+  const stage = stages ? workingStage(stages) : null;
+  // OMIT: no active stage holds records, or nothing runs on them.
+  if (moving.isLoading) return null;
+  if (moving.isError || !running) {
+    return stage ? (
+      <SectionCard title={t("working.title", { stage: stage.label })}>
+        <ResourceRowError
+          message={t("section.failed")}
+          onRetry={() => void moving.refetch()}
+        />
+      </SectionCard>
+    ) : null;
+  }
+  if (!stage || running.records.length === 0) return null;
+  const shown = all
+    ? running.records
+    : running.records.slice(0, HOME_WORKING_SHOWN);
+  return (
+    <SectionCard
+      title={t("working.title", { stage: stage.label })}
+      count={running.records.length}
+    >
+      <div className="-mx-2 divide-y divide-foreground/[0.05]">
+        {shown.map((r) => (
+          <ResourceRow
+            key={r.entityId}
+            Icon={ctx.mark.Icon}
+            primary={r.title?.trim() || t("records.untitled")}
+            secondary={t("working.sessions", { n: r.work.length })}
+            onSelect={() => ctx.openRecord(r.entityId)}
+          />
+        ))}
+      </div>
+      {running.records.length > HOME_WORKING_SHOWN && !all && (
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          className="mt-1 self-start text-primary"
+          onPress={() => setAll(true)}
+        >
+          {t("working.all", { n: running.records.length })}
+        </Button>
+      )}
+    </SectionCard>
+  );
+}
+
+function LatelyCard({ ctx }: { ctx: KindCtx }) {
+  const t = kindsT();
+  const recent = trpc.entities.adminList.useQuery(
+    {
+      profileSlug: ctx.slug,
+      sort: "created",
+      limit: HOME_LATELY_SHOWN,
+      offset: 0,
+    },
+    { staleTime: 30_000 }
+  );
+  const stageByKey = new Map(
+    (ctx.reads.stages ?? []).map((s) => [s.key, s] as const)
+  );
+  return (
+    <SectionCard title={t("lately.title")}>
+      {recent.isError ? (
+        <ResourceRowError
+          message={t("section.failed")}
+          onRetry={() => void recent.refetch()}
+        />
+      ) : !recent.data ? (
+        <ResourceRowSkeleton count={3} />
+      ) : recent.data.items.length === 0 ? (
+        <ResourceRowEmpty message={t("records.none")} />
+      ) : (
+        <div className="-mx-2 divide-y divide-foreground/[0.05]">
+          {recent.data.items.map((r) => (
+            <ResourceRow
+              key={r.id}
+              Icon={ctx.mark.Icon}
+              primary={r.title?.trim() || t("records.untitled")}
+              secondary={t("lately.when", {
+                stage: r.status
+                  ? (stageByKey.get(r.status)?.label ??
+                    resolveStatusLabel(r.status))
+                  : "–",
+                when: formatRelative(r.createdAt),
+              })}
+              onSelect={() => ctx.openRecord(r.id)}
+            />
+          ))}
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+/** A role's Home: who moved lately, from the board's own `since`. */
+function MovedCard({ ctx }: { ctx: KindCtx }) {
+  const t = kindsT();
+  const { board } = ctx.reads;
+  const moved = recentlyMoved(board.data?.columns ?? null, HOME_LATELY_SHOWN);
+  return (
+    <SectionCard title={t("moved.title")}>
+      {board.isLoading ? (
+        <ResourceRowSkeleton count={2} />
+      ) : board.isError ? (
+        <ResourceRowError
+          message={t("section.failed")}
+          onRetry={() => void board.refetch()}
+        />
+      ) : moved.length === 0 ? (
+        <ResourceRowEmpty message={t("moved.none")} />
+      ) : (
+        <div className="-mx-2 divide-y divide-foreground/[0.05]">
+          {moved.map((r) => (
+            <ResourceRow
+              key={r.id}
+              Icon={ctx.mark.Icon}
+              primary={r.name?.trim() || t("records.untitled")}
+              secondary={t("lately.when", {
+                stage: r.status ? resolveStatusLabel(r.status) : "–",
+                when: formatRelative(r.since),
+              })}
+              onSelect={() => ctx.openRecord(r.id)}
+            />
+          ))}
+        </div>
+      )}
+    </SectionCard>
   );
 }

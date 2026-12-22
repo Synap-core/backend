@@ -612,6 +612,11 @@ describe("content is drawn, never injected", () => {
           "cell-console.tsx"
         ),
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
+        // A kind's own page draws the Home someone chose for the kind (its
+        // `entity-profile` binding, through `ScopeHome`) and the Home picker's
+        // live preview (`HomePicker`): one Home frame at most, none for a
+        // role or an empty kind (founder, 22 Dec 2026, Kind Home).
+        join("app", "(admin)", "kinds", "_lib", "kind-page.tsx"),
         // A space seen inside its project draws the space's Home narrowed to
         // the project (`ScopeHome`), like the space and project pages.
         join(
