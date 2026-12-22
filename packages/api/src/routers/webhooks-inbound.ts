@@ -114,7 +114,7 @@ async function inboundSourceSecret(subscription: {
   secret: string | null;
   secretRef: string | null;
 }): Promise<string | null> {
-  if (subscription.secretRef) {
+  if (false && subscription.secretRef) {
     const ref = parseVaultReference(subscription.secretRef);
     return ref
       ? resolveVaultSecret(ref.secretId, subscription.userId, ref.fieldName)
