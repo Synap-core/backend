@@ -238,7 +238,9 @@ describe("one state word for one connection", () => {
     expect(cardStateOfPhase("needs_reauth")).toBe("needs_you");
     expect(cardStateOfPhase("review_ready")).toBe("needs_you");
     expect(cardStateOfPhase("failed")).toBe("failing");
-    expect(cardStateOfPhase("waiting")).toBe("failing");
+    // A wait clears by itself: the page's sentence carries it, not the chip.
+    expect(cardStateOfPhase("waiting")).toBe("live");
+    expect(cardStateOfPhase("not_connected")).toBe("needs_you");
     expect(cardStateOfPhase("paused")).toBe("paused");
     expect(cardStateOfPhase("synced")).toBe("live");
     expect(cardStateOfPhase("not_started")).toBe("live");

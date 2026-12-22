@@ -71,8 +71,8 @@ import {
   type Whose,
 } from "./source-list-model";
 
-/** Until the Add a source flow (slice U3) lands: the page that connects an account. */
-export const ADD_A_SOURCE_HREF = "/accounts";
+/** The Add a source step flow. */
+export const ADD_A_SOURCE_HREF = "/sources/add";
 
 const STATE_MARK: Record<
   CardState,
@@ -379,7 +379,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   );
 }
 
-/** The empty list: an invitation with the page's one button. */
+/** The empty list: an invitation; the filled button is the header's. */
 function Invitation() {
   const t = useT(SOURCE_LIST_CATALOGS);
   return (
@@ -396,7 +396,7 @@ function Invitation() {
       <Button
         as={Link}
         href={ADD_A_SOURCE_HREF}
-        color="primary"
+        variant="flat"
         radius="md"
         className="mt-2"
       >

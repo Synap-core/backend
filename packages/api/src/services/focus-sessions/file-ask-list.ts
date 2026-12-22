@@ -119,6 +119,13 @@ export interface FileAskContext {
    * a gate cause) raises its stakes.
    */
   podFacts?: PodStakesFacts;
+  /**
+   * The asking key's ONE open access request (`access_requests`, the one
+   * writer `fileAccessRequest`), read when a posed slot is blocked on a
+   * `permission`: check 0 folds the slot into it. Absent: no key, or no open
+   * request, and the question is filed as asked.
+   */
+  openAccessRequestId?: string;
 }
 
 /**
@@ -304,6 +311,8 @@ function checkOne(
   context: FileAskContext,
   at: string
 ): ExpectedOutput {
+  const folded = foldIntoAccessRequest(slot, context, at);
+  if (folded !== slot) return folded;
   const param = (slot as { paramName?: unknown }).paramName;
   if (
     typeof param === "string" &&
@@ -345,6 +354,78 @@ function checkOne(
   const reused = checkSameSubject(slot, ask, context, at);
   if (reused !== slot) return reused;
   return parkOnMachineFact(slot, context, at);
+}
+
+/** The receipt ref of a question folded into an access request. */
+export const ACCESS_REQUEST_REF_PREFIX = "access_request:";
+
+/**
+ * CHECK 0, ONE CARD PER MISSING PERMISSION (plan aad5dabc S1): a slot handed
+ * to the person because the asking key lacks a permission (`blockedReason:
+ * 'permission'`), while that key already has an open access request, is
+ * folded into the request: retired `merged`, its receipt naming the request
+ * (`resolvedBy.ref` `access_request:<id>`). The request is the person's one
+ * card for it, and its Allow widens the key. Pure.
+ */
+function foldIntoAccessRequest(
+  slot: ExpectedOutput,
+  context: FileAskContext,
+  at: string
+): ExpectedOutput {
+  const id = context.openAccessRequestId;
+  if (!id || slot.blockedReason !== "permission" || slot.owner !== "human")
+    return slot;
+  return {
+    ...slot,
+    retiredAt: at,
+    retiredReason: "merged",
+    resolvedBy: {
+      ref: `${ACCESS_REQUEST_REF_PREFIX}${id}`,
+      eventId: null,
+      at,
+      to: "merged",
+    },
+  };
+}
+
+/** The access request a slot was folded into (check 0), or null. Pure. */
+export function accessRequestFoldedInto(
+  slot: ExpectedOutput | null | undefined
+): string | null {
+  const ref = slot?.resolvedBy?.ref;
+  return slot?.retiredReason === "merged" &&
+    typeof ref === "string" &&
+    ref.startsWith(ACCESS_REQUEST_REF_PREFIX)
+    ? ref.slice(ACCESS_REQUEST_REF_PREFIX.length)
+    : null;
+}
+
+/** The questions this write folded into an access request (check 0). Pure. */
+export function mergedIntoAccessRequestBeforeFiling(
+  before: readonly ExpectedOutput[],
+  after: readonly ExpectedOutput[]
+): Array<{ label: string; requestId: string }> {
+  const was = new Set(
+    before.filter((o) => accessRequestFoldedInto(o)).map((o) => o.label)
+  );
+  return after.flatMap((o) => {
+    const requestId = accessRequestFoldedInto(o);
+    return requestId && !was.has(o.label)
+      ? [{ label: o.label, requestId }]
+      : [];
+  });
+}
+
+/**
+ * What the door says for {@link mergedIntoAccessRequestBeforeFiling}: true for
+ * an unattended run (Allow runs the automation's latest refused run again) and
+ * for an interactive session (nothing wakes it on Allow: it is told to go on).
+ */
+export function mergedIntoAccessRequestMessage(q: {
+  label: string;
+  requestId: string;
+}): string {
+  return `"${q.label}" was not handed to the person: your key already has an open access request (${q.requestId}) for what this session was refused, and that request is their one card for it. Allowing it widens this same key. If this is an automation's run, Allow runs the automation again; an interactive session is not woken, so do not wait on it: go on with other work, and try the refused call again later. Do not ask again.`;
 }
 
 /** One form field the pod already holds (check 2), as the door reports it. */

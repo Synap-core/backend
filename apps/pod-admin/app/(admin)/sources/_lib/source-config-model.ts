@@ -11,6 +11,8 @@
  */
 
 import type { TFunction } from "@synap-core/types/i18n";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { readableError } from "../../../../lib/format";
 import type { en } from "./copy";
 
 export type SourceT = TFunction<typeof en>;
@@ -59,13 +61,26 @@ export function testOutcome(result: TestResult, t: SourceT): TestOutcome {
 
 /** A call that threw before the probe answered. */
 export function testCouldNotRun(message: string, t: SourceT): TestOutcome {
-  return { kind: "error", message: t("test.couldNotRun", { why: message }) };
+  const why = readableError(message);
+  return {
+    kind: "error",
+    message: why
+      ? t("test.couldNotRun", { why })
+      : t("test.couldNotRunNoReason"),
+  };
 }
 
-/** Where a source reads from: the whole pod, or one space (short id). */
-export function scopeLabel(row: SourceConfigRow, t: SourceT): string {
+/**
+ * Where a source reads from: the whole pod, or one space by its name (the
+ * space noun when the name is not read, never an id).
+ */
+export function scopeLabel(
+  row: SourceConfigRow,
+  spaceName: string | null,
+  t: SourceT
+): string {
   return row.workspaceId
-    ? t("scope.space", { id: row.workspaceId.slice(0, 8) })
+    ? (spaceName ?? resolveObjectNoun("workspace"))
     : t("scope.pod");
 }
 

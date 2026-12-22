@@ -465,6 +465,25 @@ export const askPersonHandlers = {
         next: `Do not wait: the pod already knew (${from ?? "on file"}). Read it there and go on; ask again only if what you need differs.`,
       });
     }
+    // ONE CARD PER MISSING PERMISSION (check 0): folded into the key's open
+    // access request, the person's one card for it; never "wait for it".
+    const { accessRequestFoldedInto, mergedIntoAccessRequestMessage } =
+      await import("../../../services/focus-sessions/file-ask-list.js");
+    const requestId = accessRequestFoldedInto(stored);
+    if (requestId) {
+      const { refusalRequestOf } =
+        await import("../../../services/access-requests/refusal-envelope.js");
+      return ok({
+        status: "merged",
+        sessionId,
+        filedOn,
+        question,
+        request: refusalRequestOf(requestId),
+        ...cost,
+        ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+        next: mergedIntoAccessRequestMessage({ label: question, requestId }),
+      });
+    }
     if (stored?.foldedInto && !stored.retiredAt) {
       const head = (
         Array.isArray(result.session?.expectedOutputs)

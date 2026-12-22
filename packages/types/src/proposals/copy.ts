@@ -72,6 +72,9 @@ export const en = {
   // A lifecycle move: where it goes, in the kind's word for the status. The
   // quotes are the title door's own (`vocabulary.title.verbOnly.named`).
   "proposals.reading.move.heading": '{verb} "{name}" to {status}',
+  // A property-only update names what it sets and on what ("Set session on
+  // "<PR title>""), never a bare "Update".
+  "proposals.reading.setProperty.heading": '{verb} {properties} on "{name}"',
   // A workspace template's install request (`./readings/market-install.ts`):
   // the space it makes, by the template's name ("Install the Finance space").
   "proposals.reading.install.space": "Install the {name} space",
@@ -234,10 +237,12 @@ export const fr: Catalog<typeof en> = {
     "Une configuration est nécessaire avant de l’appliquer. Ajoutez ce qui est demandé.",
   "proposals.reading.toolRun.heading": "{action} · {tool}",
   "proposals.reading.move.heading": "{verb} «\u00a0{name}\u00a0» vers {status}",
+  "proposals.reading.setProperty.heading":
+    "{verb} {properties} sur «\u00a0{name}\u00a0»",
   "proposals.reading.install.space": "Installer l’espace {name}",
-  // "release" is "version publiée" in French (founder decision).
+  // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
-    "Publier une version de «\u00a0{name}\u00a0»",
+    "Valider une version de «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":

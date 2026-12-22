@@ -147,7 +147,11 @@ import {
   isUnboundedFullAccess,
 } from "../access/grant-door-fence.js";
 import { TRPCError } from "@trpc/server";
-import { readCompiledStartOwner } from "../services/playbooks/playbook-automation-links.js";
+import {
+  readCompiledStartOwner,
+  readStartsProcessFor,
+  type StartsProcess,
+} from "../services/playbooks/playbook-automation-links.js";
 import { isCronTimezone, nextCronRunAtFor } from "@synap/shared-utils";
 import {
   automationReachesOutside,
@@ -2362,12 +2366,28 @@ export const automationsRouter = router({
         userId: ctx.userId,
         automations: page,
       });
+      // Which process each row starts: one grouped read for the page.
+      const starts = await readStartsProcessFor(
+        database,
+        page.map((a) => a.id)
+      );
       return {
-        automations: page.map((a) => ({
-          ...a,
-          servesGoal: served.get(a.id)?.goal ?? null,
-          runHealth: served.get(a.id)?.health ?? null,
-        })),
+        automations: page
+          .map((a) => ({
+            ...a,
+            servesGoal: served.get(a.id)?.goal ?? null,
+            runHealth: served.get(a.id)?.health ?? null,
+          }))
+          // OPTIONAL on the wire: dependents' sample rows predate it.
+          .map(
+            (a) =>
+              ({
+                ...a,
+                startsProcess: starts.get(a.id) ?? null,
+              }) as typeof a & {
+                startsProcess?: StartsProcess | null;
+              }
+          ),
         nextCursor:
           hasNextPage && last
             ? encodeDefinitionCursor({ at: last.updatedAt, id: last.id })

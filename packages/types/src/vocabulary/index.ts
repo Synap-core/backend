@@ -1457,6 +1457,10 @@ export function buildObjectActionTitle(params: {
   // reaching it were written by the pod, in English.
   const verbEn = resolveActionLabel(actionToken, mood, "en");
   const verb = resolveActionLabel(actionToken, mood, locale);
+  // A name that is already the door's sentence for this verb (`Create
+  // Knowledge "X" + 2 more`, a composite plan's summary) is the whole title:
+  // wrapping it again read "Create Create Knowledge …".
+  if (isDoorSentence(objectName, verbEn)) return (objectName ?? "").trim();
   if (actionToken && isTitleLead(actionToken)) {
     const lead = nameSlot(objectName, verbEn, verbEn, "");
     return lead ? t("vocabulary.title.lead", { verb, name: lead }) : verb;
@@ -1607,6 +1611,28 @@ export function isMachineToken(raw: string, noun = ""): boolean {
     SNAKE_TOKEN.test(text) &&
     noun !== "" &&
     noun === resolveObjectNoun("capability")
+  );
+}
+
+/**
+ * `<Verb> [<Noun>] "<name>"[ + N more]`: the shape a title door writes, handed
+ * back as an object's name. Needs the verb, an optional one-or-two-word noun
+ * and a closing quote, so "Create landing page" stays a name.
+ */
+function isDoorSentence(
+  name: string | null | undefined,
+  verbEn: string
+): boolean {
+  const text = (name ?? "").trim();
+  if (!verbEn || !text.toLowerCase().startsWith(`${verbEn.toLowerCase()} `)) {
+    return false;
+  }
+  const quoted = text
+    .slice(verbEn.length + 1)
+    .match(/^(?:[^"\s]+ ){0,2}"(.+)"(?: \+ \d+ more)?$/);
+  // A verb inside the quotes is the nested echo `nameSlot` already unwraps.
+  return (
+    !!quoted && !quoted[1]!.toLowerCase().startsWith(`${verbEn.toLowerCase()} `)
   );
 }
 
@@ -4213,6 +4239,32 @@ export function resolveOrchestratorHandOffLine(p: {
   return p.enabled
     ? t("vocabulary.orchestratorHandOff.on", { who: p.who })
     : t("vocabulary.orchestratorHandOff.off", { who: p.who });
+}
+
+/**
+ * The card of an open access request (plan aad5dabc S1): 'For "<work>", API
+ * key "K" needs: Run tools', or without the lead when no blocked work is on
+ * file. `needs` are the permissions' own labels (`permissionLabel`), shown
+ * as given; `more` counts the ones left out.
+ */
+export function resolveAccessWidenTitle(p: {
+  key: string;
+  work?: string | null;
+  needs: readonly string[];
+  more: number;
+  locale?: Locale;
+}): string {
+  const t = sentences(catalogLocaleOf(p.locale));
+  const needs = p.needs.join(", ");
+  const work = p.work?.trim();
+  return work
+    ? t("vocabulary.accessWiden.needsFor", {
+        work,
+        key: p.key,
+        needs,
+        more: p.more,
+      })
+    : t("vocabulary.accessWiden.needs", { key: p.key, needs, more: p.more });
 }
 
 /** Why the switch refused a caller: only the person sets it. */

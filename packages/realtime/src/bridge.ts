@@ -43,6 +43,7 @@ interface BridgeEmitRequest {
 /** Lazy getter for the Yjs server — set after yjsServer is initialized in server.ts */
 type YjsServerAccessor = () => {
   documents: Map<string, Y.Doc>;
+  noteDocumentReplaced?: (documentId: string, revision: number) => string;
   applyWhiteboardRecords?: (
     roomName: string,
     request: YjsRoomApplyRequest
@@ -261,6 +262,33 @@ export function bridgeSecretOk(
   return true;
 }
 
+/** Same string as `@synap/database` `DOCUMENT_CONTENT_REPLACED_EVENT` (pinned by a test). */
+export const DOCUMENT_CONTENT_REPLACED_EVENT = "document:content-replaced";
+
+/** Hand a `document:content-replaced` payload to the open room, if any. */
+export function noteReplacedDocument(data: unknown): string | null {
+  const d = data as { documentId?: unknown; revision?: unknown } | null;
+  if (
+    !d ||
+    typeof d.documentId !== "string" ||
+    typeof d.revision !== "number" ||
+    !Number.isInteger(d.revision)
+  ) {
+    return null;
+  }
+  try {
+    return (
+      getYjsServer()?.noteDocumentReplaced?.(d.documentId, d.revision) ?? null
+    );
+  } catch (error) {
+    console.error(
+      "[Bridge] Failed to tell the room its document moved:",
+      error
+    );
+    return null;
+  }
+}
+
 /**
  * Handle event emission
  */
@@ -336,6 +364,12 @@ async function handleEmit(
     if (userId) {
       presenceNamespace.to(`user:${userId}`).emit(event, data);
       emitCount++;
+    }
+
+    // A document replaced by a writer other than its room: tell the room too
+    // (the sockets above only reach the per-client banner).
+    if (event === DOCUMENT_CONTENT_REPLACED_EVENT) {
+      noteReplacedDocument(data);
     }
 
     console.log(`[Bridge] Emitted '${event}' to ${emitCount} room(s)`, {

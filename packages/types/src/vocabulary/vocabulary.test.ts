@@ -1707,3 +1707,22 @@ describe("the `object` noun (a reference whose kind nobody wrote)", () => {
     expect(resolveObjectNounPlural("object", "fr")).toBe("Objets");
   });
 });
+
+describe("a name that is already the door's sentence is not wrapped again", () => {
+  it('`Create Knowledge "X" + 2 more` under Create is the whole title, no doubled verb', () => {
+    const name = 'Create Knowledge "Worktrees need symlinks" + 2 more';
+    expect(buildObjectActionTitle({ action: "create", objectName: name })).toBe(
+      name
+    );
+  });
+
+  it('a name that only starts with a verb stays a name: `Create "Create landing page"` is kept', () => {
+    expect(
+      buildObjectActionTitle({
+        action: "create",
+        objectKind: "task",
+        objectName: "Create landing page",
+      })
+    ).toContain('"Create landing page"');
+  });
+});
