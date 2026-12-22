@@ -65,6 +65,7 @@ import {
   type AccessRequestLike,
   type DoorSentence,
 } from "../../../_lib/access/request-view";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 
 /** A name that opens its page (the holder, the key); plain text without one. */
 function Door({ href, children }: { href: string | null; children: string }) {
@@ -253,26 +254,20 @@ export function AccessRequestReview({
     return (
       <ReceiverShell podHost={podHost} identity={identity} width="md">
         <CardBody className="gap-2 px-7 py-6">
-          <h1 className="font-heading text-[18px] font-medium">
-            {missing
-              ? t("access.request.notFound.title")
-              : t("access.request.loadFailed")}
-          </h1>
           {missing ? (
-            <p className="text-[13px] text-foreground/70">
-              {t("access.request.notFound.body")}
-            </p>
+            <>
+              <h1 className="font-heading text-[18px] font-medium">
+                {t("access.request.notFound.title")}
+              </h1>
+              <p className="text-[13px] text-foreground/70">
+                {t("access.request.notFound.body")}
+              </p>
+            </>
           ) : (
-            <div>
-              <Button
-                size="sm"
-                variant="flat"
-                radius="md"
-                onPress={() => void request.refetch()}
-              >
-                {t("access.panel.retry")}
-              </Button>
-            </div>
+            <ResourceRowError
+              message={t("access.request.loadFailed")}
+              onRetry={() => void request.refetch()}
+            />
           )}
         </CardBody>
       </ReceiverShell>

@@ -70,24 +70,20 @@ export function MadeOnPodSection({
           </div>
         )}
         {model.failed.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 px-1 pt-3 text-[12px] text-status-down">
-            {model.failed.map((f) => (
-              <span key={f}>
-                {t(
-                  f === "records"
-                    ? "made.partlyFailed.records"
-                    : "made.partlyFailed.sites"
-                )}
-              </span>
-            ))}
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              onPress={() => void made.refetch()}
-            >
-              {t("made.retry")}
-            </Button>
+          <div className="px-1 pt-3">
+            <ResourceRowError
+              compact
+              message={model.failed
+                .map((f) =>
+                  t(
+                    f === "records"
+                      ? "made.partlyFailed.records"
+                      : "made.partlyFailed.sites"
+                  )
+                )
+                .join(" ")}
+              onRetry={() => void made.refetch()}
+            />
           </div>
         )}
       </>
@@ -247,9 +243,7 @@ function MadeCardView({ card }: { card: MadeCard }) {
       }
       foot={
         <>
-          {card.status && (
-            <StatusPill kind={card.status.kind} label={card.status.label} />
-          )}
+          {card.status && <StatusPill {...card.status} />}
           {card.address && (
             <span className="min-w-0 truncate">{card.address}</span>
           )}

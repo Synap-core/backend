@@ -20,7 +20,7 @@ import { runWithGrant, type KeyGrant } from "@synap/database";
 const h = vi.hoisted(() => ({
   ranked: [] as unknown[],
   rankedThrows: false,
-  overlayRows: [] as Array<{ profileId: string | null }>,
+  facts: {} as Record<string, Set<string>>,
   playbooks: [] as Array<Record<string, unknown>>,
   playbooksThrow: false,
   playbookInput: null as null | Record<string, unknown>,
@@ -41,11 +41,26 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: {
-      selectDistinct: () => chain(() => h.overlayRows),
       select: () => chain(() => []),
     },
   };
 });
+
+// The facts have their own test (`profiles/space-relevance.pglite.test.ts`);
+// the RULE over them is the real one.
+vi.mock("../profiles/space-relevance.js", () => ({
+  readSpaceKindFacts: async (_reader: unknown, workspaceId: string) => ({
+    workspaceId,
+    grantedKindIds: new Set(),
+    overlaidKindIds: new Set(),
+    producedKinds: new Set(),
+    playbookKinds: new Set(),
+    recordKinds: new Set(),
+    viewKindIds: new Set(),
+    toldKinds: "all",
+    ...h.facts,
+  }),
+}));
 
 vi.mock("./start-here.js", () => ({
   readRankedLensProfiles: async () => {
@@ -65,6 +80,7 @@ vi.mock("../../routers/hub-protocol/playbook-doors.js", () => ({
 import {
   buildSpaceBrief,
   briefBytes,
+  fitBrief,
   BRIEF_BUDGET_BYTES,
   BRIEF_PLAYBOOK_CAP,
   resolveSpacePurpose,
@@ -163,7 +179,10 @@ beforeEach(() => {
     row("team-member", { workspaceId: WS, profileKind: "role" }),
   ];
   h.rankedThrows = false;
-  h.overlayRows = [{ profileId: "id-person" }, { profileId: null }];
+  h.facts = {
+    overlaidKindIds: new Set(["id-person"]),
+    recordKinds: new Set(["id-note", "id-brand-color", "id-brand-identity"]),
+  };
   h.playbooks = [
     {
       id: "pb-own",
@@ -207,6 +226,25 @@ describe("buildSpaceBrief", () => {
     expect(asset.entityCount).toBe(0);
     expect(asset.description).toMatch(/^Reusable visual or media asset/);
     expect(brief.keyKindsTotal).toBeUndefined();
+  });
+
+  it("lists every kind THE relevance rule calls own or used, even with no records", async () => {
+    h.ranked = ["made", "worked", "granted", "viewed", "knowledge"].map((s) =>
+      row(s)
+    );
+    h.facts = {
+      producedKinds: new Set(["made"]),
+      playbookKinds: new Set(["worked"]),
+      grantedKindIds: new Set(["id-granted"]),
+      viewKindIds: new Set(["id-viewed"]),
+    };
+    const kinds = (await build()).keyKinds as Array<{ slug: string }>;
+    expect(kinds.map((k) => k.slug)).toEqual([
+      "made",
+      "worked",
+      "granted",
+      "viewed",
+    ]);
   });
 
   it("carries the template's onboarding: purpose, persona, expertise, collect", async () => {
@@ -299,7 +337,7 @@ describe("buildSpaceBrief", () => {
 
   it("omits empty sections entirely — no nulls, no empty arrays", async () => {
     h.ranked = [row("knowledge"), row("deal", { workspaceId: OTHER })];
-    h.overlayRows = [];
+    h.facts = {};
     h.playbooks = [];
     const brief = await build({
       id: WS,
@@ -1171,5 +1209,75 @@ describe("declared requests (`intents`) and the 2 KB budget", () => {
     expect(brief.purpose).toBeTruthy();
     expect(brief.persona).toBeTruthy();
     expect(JSON.stringify(brief.skills)).toMatch(/creative-director/);
+  });
+});
+
+describe("fitBrief — the playbook list goes before anchors and fetch, and room is back-filled", () => {
+  const id = (i: number) =>
+    `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+  const kinds = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      slug: `place-${i}`,
+      entityCount: i,
+    }));
+  const builderShaped = (): BuiltSpaceBrief => ({
+    workspaceId: WS,
+    name: "Workshop",
+    purpose: "p".repeat(240),
+    persona: "f".repeat(240),
+    anchors: {
+      root: { kind: "place-0", entityId: id(900) },
+      context: Array.from({ length: 7 }, (_, i) => `place-${i + 1}`),
+      contextRefs: Array.from({ length: 7 }, (_, i) => ({
+        kind: `place-${i + 1}`,
+        entityId: id(i),
+      })),
+    },
+    fetch: [{ kind: "note", query: "latest", note: "Read this first" }],
+    rules: ["rule-a", "rule-b"],
+    keyKinds: kinds(10),
+    playbooks: {
+      items: Array.from({ length: 8 }, (_, i) => ({
+        id: id(100 + i),
+        name: `A playbook name number ${i} for this workshop`,
+      })),
+      total: 37,
+    },
+    more: "More: list_playbooks.",
+  });
+
+  it("(a) a Builder-like brief keeps the anchor refs and fetch, sheds the playbook list", () => {
+    const brief = fitBrief(builderShaped());
+    expect(briefBytes(brief)).toBeLessThanOrEqual(BRIEF_BUDGET_BYTES);
+    expect(brief.anchors?.contextRefs).toHaveLength(7);
+    expect(brief.anchors?.context).toHaveLength(7);
+    expect(brief.anchors?.root?.entityId).toBe(id(900));
+    expect(brief.fetch).toHaveLength(1);
+    expect(brief.trimmed).toContain("playbooks.items");
+    expect(brief.trimmed).not.toContain("fetch");
+    expect(brief.trimmed).not.toContain("anchors.contextRefs");
+    expect(brief.playbooks).toEqual({ items: [], total: 37 });
+  });
+
+  it("(b) back-fill: a rung that freed more than it needed is restored from the input, and `trimmed` stops naming it", () => {
+    // No playbooks: the ladder sheds `fetch` (small), then `anchors.contextRefs`
+    // (large). The second overshoots, so `fetch` fits back.
+    const input: BuiltSpaceBrief = {
+      ...builderShaped(),
+      playbooks: undefined,
+    };
+    const shedBoth = {
+      ...input,
+      fetch: undefined,
+      anchors: { ...input.anchors, contextRefs: undefined },
+      trimmed: ["fetch", "anchors.contextRefs"],
+    };
+    const budget = briefBytes(shedBoth) + 100;
+    expect(briefBytes(input)).toBeGreaterThan(budget);
+    const out = fitBrief(input, budget);
+    expect(briefBytes(out)).toBeLessThanOrEqual(budget);
+    expect(out.fetch).toEqual(input.fetch);
+    expect(out.anchors?.contextRefs).toBeUndefined();
+    expect(out.trimmed).toEqual(["anchors.contextRefs"]);
   });
 });

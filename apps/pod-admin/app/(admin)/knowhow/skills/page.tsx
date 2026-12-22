@@ -8,12 +8,13 @@
  *
  * One filter row: search and ONE Where chip whose values are the scopes the
  * skills are in. Each row: its name, where it applies, how it reaches an
- * agent ("Always" / "When it fits", and the space's "when" line), and Off
+ * agent ("Every turn" / "When it fits", and the space's "when" line), and Off
  * only when it is off. A row opens the skill's page (`/knowhow/skills/<id>`;
  * a member's, the `/open/skill/<id>` receiver). Receivers: `?where=`,
  * `?focus=<skill id>`.
  */
 
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo } from "react";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -34,7 +35,7 @@ import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { useFocusRow } from "../../components/use-focus-row";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
-import { KNOWHOW_CATALOGS } from "../_lib/copy";
+import { KNOWHOW_CATALOGS } from "../../../_lib/knowhow/copy";
 import {
   knowhowHref,
   knowhowSkillsOf,
@@ -42,13 +43,13 @@ import {
   turnOnHref,
   whereOptions,
   type KnowhowSkillSource,
-} from "../_lib/knowhow-model";
+} from "../../../_lib/knowhow/knowhow-model";
 import {
   KnowhowEmpty,
   OffBanner,
   SkillLine,
   useWhereLabel,
-} from "../_lib/knowhow-parts";
+} from "../../../_lib/knowhow/knowhow-parts";
 import { KnowhowNewButton } from "../_lib/new-menu";
 
 export default function SkillsPage() {
@@ -150,14 +151,27 @@ function SkillsInner() {
                       {t("skills.offOne")}
                     </>
                   ) : (
-                    t("skills.offMany", {
-                      name: offRows[0]!.name,
-                      n: offRows.length - 1,
-                    })
+                    <>
+                      {t("skills.offMany", { n: offRows.length })}{" "}
+                      <span className="inline-flex flex-wrap gap-x-3">
+                        {offRows.map((row) => (
+                          // Each opens its own words, then turns on.
+                          <Link
+                            key={row.id}
+                            href={turnOnHref(role, row.id)}
+                            className="rounded-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                          >
+                            {row.name}
+                          </Link>
+                        ))}
+                      </span>
+                    </>
                   )
                 }
                 detail={t("skills.offWhy")}
-                href={turnOnHref(role, offRows[0]!.id)}
+                href={
+                  offRows.length === 1 ? turnOnHref(role, offRows[0]!.id) : null
+                }
               />
             </div>
           )}

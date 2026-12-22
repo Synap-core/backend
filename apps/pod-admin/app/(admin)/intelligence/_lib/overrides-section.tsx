@@ -125,7 +125,7 @@ export function OverridesSection() {
         <ResourceRowSkeleton count={2} />
       ) : failed ? (
         <ResourceRowError
-          message={`Couldn't read the overrides. ${failed.error?.message ?? ""}`.trim()}
+          message="Couldn't read the overrides."
           onRetry={() => {
             void overrides.refetch();
             void models.refetch();
@@ -263,7 +263,7 @@ function AddOverrideModal({
           </Tabs>
           {list.isError ? (
             <ResourceRowError
-              message={`Couldn't read the ${kind === "space" ? "spaces" : "people"}. ${list.error.message}`}
+              message={`Couldn't read the ${kind === "space" ? "spaces" : "people"}.`}
               onRetry={() => void list.refetch()}
             />
           ) : (

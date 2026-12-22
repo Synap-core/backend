@@ -132,6 +132,7 @@ import type {
   InstallOutcome,
   MarketPreflight,
 } from "./types";
+import { CopyButton } from "../../../_lib/copy-button";
 
 const CATALOGS = { en, fr };
 
@@ -1681,18 +1682,20 @@ export function Failure({
   return (
     <Frame frame={frame}>
       {frame === "page" && <BackLink />}
-      <ErrorNote message={message} detail={detail} />
-      {onRetry && (
-        <Button
-          size="sm"
-          radius="md"
-          variant="flat"
-          className="w-fit"
-          onPress={onRetry}
-        >
-          Retry
-        </Button>
-      )}
+      <ResourceRowError
+        message={message}
+        hint={
+          detail ? (
+            <CopyButton
+              text={detail}
+              label="Copy details"
+              variant="light"
+              ariaLabel="Copy the technical details of this error"
+            />
+          ) : null
+        }
+        onRetry={onRetry}
+      />
     </Frame>
   );
 }

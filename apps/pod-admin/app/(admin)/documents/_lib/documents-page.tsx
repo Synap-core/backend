@@ -94,6 +94,7 @@ import {
   type DocumentsPreset,
   type SpacesRead,
 } from "./documents-model";
+import { ResourceRowError } from "../../components/resource-row";
 
 /**
  * The list's columns (Pages has no Type: every row is a page). Whole class
@@ -365,19 +366,17 @@ export function DocumentsPage({
         skeletonRows={6}
         footer={
           state === "partial" || state === "moreFailed" ? (
-            <p
-              role="status"
-              className="flex flex-wrap items-center gap-2 px-3 pt-3 text-[11.5px] text-foreground/65"
-            >
-              <span>
-                {state === "partial" ? words.partial : words.moreFailed}
-              </span>
-              {quiet(t("list.retry"), () =>
-                state === "partial"
-                  ? void list.refetch()
-                  : void list.fetchNextPage()
-              )}
-            </p>
+            <div className="px-3 pt-3">
+              <ResourceRowError
+                compact
+                message={state === "partial" ? words.partial : words.moreFailed}
+                onRetry={() =>
+                  state === "partial"
+                    ? void list.refetch()
+                    : void list.fetchNextPage()
+                }
+              />
+            </div>
           ) : undefined
         }
         pagination={{

@@ -55,6 +55,7 @@ import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../utils/permission-check.js";
+import { withKindRelevance } from "../services/profiles/space-relevance.js";
 import { setProfileRenderer } from "../services/profiles/set-profile-renderer.js";
 import {
   assertRendererBindingTarget,
@@ -242,6 +243,12 @@ export const profilesRouter = router({
           creatableOnly: z.boolean().optional(),
           /** Narrow an already-oriented read to these profile slugs. */
           profileSlugs: z.array(z.string().min(1).max(100)).optional(),
+          /**
+           * Label each row with its `relevance` in the current space (own |
+           * used | other), in the same order. Opt-in: it costs one read of the
+           * space's facts. Absent on a row = not told, never "other".
+           */
+          relevance: z.boolean().optional(),
         })
         .optional()
     )
@@ -284,7 +291,12 @@ export const profilesRouter = router({
         );
       }
 
-      return { profiles };
+      const labelled = await withKindRelevance(
+        ctx,
+        input?.relevance ? (ctx.workspaceId ?? null) : null,
+        profiles
+      );
+      return { profiles: labelled.profiles };
     }),
 
   /**

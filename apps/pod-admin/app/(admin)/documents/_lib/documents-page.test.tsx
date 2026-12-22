@@ -195,7 +195,7 @@ describe("DocumentsPage", () => {
     const html = draw();
     expect(html).toContain("Launch brief");
     expect(html).toContain(en["list.moreFailed"]);
-    expect(html).toContain(`>${en["list.retry"]}<`);
+    expect(html).toContain(">Retry<");
   });
 
   it("offers Load more while there is a next page", () => {

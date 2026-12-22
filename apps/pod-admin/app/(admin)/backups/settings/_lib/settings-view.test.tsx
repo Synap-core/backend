@@ -14,10 +14,10 @@
  *    same flow);
  *  - a place removed from a scope is offered back by name, one control
  *    (rules out "removed for good until W2b");
- *  - a failed read: the failure and Try again, never the cards (rules out
+ *  - a failed read: the failure and Retry, never the cards (rules out
  *    "a failed read shown as copying nothing");
  *  - saving says so; a failed save says nothing changed, with its reason and
- *    Try again;
+ *    Retry;
  *  - the weakening confirm: the consequence of the widest move, undo, two
  *    controls; with a stale sign-in, "Sign in again to confirm".
  */
@@ -240,14 +240,14 @@ describe("Backups › Settings (variant B)", () => {
     expect(html).toContain("+ Office R2");
   });
 
-  it("a failed read: the failure with Try again, never the cards", () => {
+  it("a failed read: the failure with Retry, never the cards", () => {
     const html = render({ kind: "failed", reasonCode: null });
     expect(html).toContain("Couldn’t read your backup settings.");
-    expect(html).toContain("Try again");
+    expect(html).toContain(">Retry<");
     expect(html).not.toContain("Database");
   });
 
-  it("saving says so; a failed save says nothing changed, why, and Try again", () => {
+  it("saving says so; a failed save says nothing changed, why, and Retry", () => {
     expect(render(ready(view(), { saving: true }))).toContain("Saving…");
     const failed = render(ready(view(), { saveError: "HOST_WRITE_FAILED" }));
     expect(failed).toContain("Couldn’t save: the change was not applied");

@@ -16,7 +16,7 @@ export const en = {
   "install.hint":
     "Pick one of your computers, fill in its settings, and read what it will do there before it installs.",
   "install.loadFailed": "Couldn’t read where this tool can go.",
-  retry: "Retry",
+  "install.copyDetails": "Copy details",
   "install.noComputers":
     "None of your computers is connected yet. Connect one, then install it there.",
   "install.openComputers": "Your computers",
@@ -133,7 +133,7 @@ export const fr: Catalog<typeof en> = {
   "install.hint":
     "Choisissez un de vos ordinateurs, remplissez ses réglages et lisez ce qu’il y fera avant l’installation.",
   "install.loadFailed": "Impossible de lire où cet outil peut aller.",
-  retry: "Réessayer",
+  "install.copyDetails": "Copier les détails",
   "install.noComputers":
     "Aucun de vos ordinateurs n’est encore connecté. Connectez-en un, puis installez-le dessus.",
   "install.openComputers": "Vos ordinateurs",

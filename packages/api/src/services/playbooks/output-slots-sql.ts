@@ -9,7 +9,7 @@
  * Read by the Home's "made" read (`services/lifecycle/homes.ts`), the space
  * health check `produced-vs-declared`
  * (`services/space-contract/space-health-sources.ts`) and the space-relevance
- * rule's facts (`services/automations/space-relevance.ts`).
+ * rules' facts (`services/profiles/space-relevance.ts`).
  */
 import { drizzleSql, playbooks } from "@synap/database";
 import type { SQL } from "drizzle-orm";

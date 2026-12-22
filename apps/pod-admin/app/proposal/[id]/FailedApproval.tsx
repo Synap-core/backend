@@ -69,6 +69,8 @@ import {
   type RepairOptionsField,
   type RepairRow,
 } from "./repair-card-model";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { readableError } from "../../../lib/format";
 
 function Row({
   row,
@@ -392,7 +394,7 @@ export function FailedApproval({
     void utils.proposals.invalidate();
     addToast({
       title,
-      description: e.message,
+      description: readableError(e.message),
       color: "danger",
       timeout: Infinity,
     });
@@ -538,16 +540,11 @@ export function FailedApproval({
         />
       )}
       {options.isError ? (
-        <div className="flex items-center gap-2 text-[12px] text-foreground/65">
-          <span>{t("repair.loadFailed")}</span>
-          <Button
-            size="sm"
-            variant="light"
-            onPress={() => void options.refetch()}
-          >
-            {t("read.retry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          compact
+          message={t("repair.loadFailed")}
+          onRetry={() => void options.refetch()}
+        />
       ) : options.isLoading ? (
         <p className="text-[12px] text-foreground/70">{t("repair.checking")}</p>
       ) : needsInput ? (

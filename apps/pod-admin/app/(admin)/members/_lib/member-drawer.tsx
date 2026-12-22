@@ -29,6 +29,7 @@ import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 import type { PodMember } from "./helpers";
 import { usePodRoles } from "./use-pod-roles";
+import { personError } from "../../../_lib/person-error";
 
 const CATALOGS = { en, fr };
 
@@ -117,7 +118,7 @@ export function MemberDrawer({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: t("owner.failed"),
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -135,7 +136,7 @@ export function MemberDrawer({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Reset failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -155,7 +156,7 @@ export function MemberDrawer({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Revoke failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
     },
@@ -178,7 +179,7 @@ export function MemberDrawer({
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Remove failed",
-        description: err.message,
+        description: personError(err),
         color: "danger",
       });
       setConfirm(null);

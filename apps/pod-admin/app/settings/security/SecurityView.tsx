@@ -88,6 +88,7 @@ import { DeviceKeysCard } from "../../_lib/presence/ways-in/device-keys-card";
 import { DeviceLinkRequests } from "../../_lib/presence/device-link/DeviceLinkRequests";
 import { signInHref } from "../../../lib/sign-in-href";
 import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 const SECURITY_PATH = "/settings/security";
 /** Kratos v1.3.1 `text.NewRecoverySuccessful` (InfoSelfServiceSettingsRecoverySuccessful). */
@@ -288,20 +289,15 @@ function LoadFailed({
   onRetry: () => void;
 }) {
   return (
-    <div className="flex flex-col items-start gap-2">
-      <p className="flex items-start gap-2 text-[12.5px] text-status-down">
-        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        {message}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-          Retry
-        </Button>
-        {detail ? (
+    <ResourceRowError
+      message={message}
+      hint={
+        detail ? (
           <CopyButton text={detail} label="Copy details" variant="light" />
-        ) : null}
-      </div>
-    </div>
+        ) : undefined
+      }
+      onRetry={onRetry}
+    />
   );
 }
 

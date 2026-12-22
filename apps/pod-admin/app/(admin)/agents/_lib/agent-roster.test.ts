@@ -54,7 +54,6 @@ describe("buildAgentRoster — status and sentence", () => {
         host: "cli:devbox-01",
       })
     );
-    expect(v.status).toEqual({ kind: "healthy", label: "Active" });
     expect(v.sentence).toBe("Seen 1d ago on devbox-01.");
     expect(v.needsReview).toBe(false);
   });
@@ -73,13 +72,11 @@ describe("buildAgentRoster — status and sentence", () => {
 
   it("seen long ago: quiet, never green", () => {
     const v = only(row({ activeKeys: 1, lastSeenAt: "2026-09-30T12:00:00Z" }));
-    expect(v.status).toEqual({ kind: "stale", label: "Quiet" });
     expect(v.sentence).toBe("Quiet — seen 12d ago.");
   });
 
   it("only key pending: needs approval, the row's action is Review", () => {
     const v = only(row({ pendingKeys: 1 }));
-    expect(v.status).toEqual({ kind: "stale", label: "Needs approval" });
     expect(v.sentence).toBe("Waiting for your approval before it can connect.");
     expect(v.needsReview).toBe(true);
   });
@@ -93,7 +90,7 @@ describe("buildAgentRoster — status and sentence", () => {
       })
     );
     expect(v.needsReview).toBe(true);
-    expect(v.status.label).toBe("Needs approval");
+    expect(agentListMark(v).exception).toBe("needs_your_ok");
     expect(v.sentence).toBe(
       "Seen 1d ago. Another key is waiting for your approval."
     );
@@ -105,7 +102,6 @@ describe("buildAgentRoster — status and sentence", () => {
 
   it("revoked keys only: disconnected, down", () => {
     const v = only(row({ revokedKeys: 2, lastSeenAt: "2026-10-09T12:00:00Z" }));
-    expect(v.status).toEqual({ kind: "down", label: "Disconnected" });
     expect(v.sentence).toBe("Disconnected — no live key. Last seen 3d ago.");
   });
 
@@ -118,7 +114,6 @@ describe("buildAgentRoster — status and sentence", () => {
 
   it("built-in agents are the pod's own", () => {
     const v = only(row({ builtIn: true, origin: "system" }));
-    expect(v.status).toEqual({ kind: "unknown", label: "Built-in" });
     expect(v.direction).toBe("house");
   });
 });
@@ -278,7 +273,7 @@ describe("buildAgentRoster — a paused agent", () => {
         pausedAt: "2026-10-12T08:00:00Z",
       })
     );
-    expect(v.status).toEqual({ kind: "stale", label: "Paused" });
+    expect(agentListMark(v).exception).toBe("paused");
     expect(v.sentence).toBe("Paused: it takes no work. Seen 1d ago.");
   });
 
@@ -286,14 +281,14 @@ describe("buildAgentRoster — a paused agent", () => {
     const v = only(
       row({ activeKeys: 1, pendingKeys: 1, pausedAt: "2026-10-12T08:00:00Z" })
     );
-    expect(v.status.label).toBe("Needs approval");
+    expect(agentListMark(v).exception).toBe("needs_your_ok");
   });
 
   it("null pausedAt is not paused", () => {
     const v = only(
       row({ activeKeys: 1, lastSeenAt: "2026-10-11T12:00:00Z", pausedAt: null })
     );
-    expect(v.status.label).toBe("Active");
+    expect(agentListMark(v).exception).toBeNull();
     expect(v.sentence).not.toContain("Paused");
   });
 });

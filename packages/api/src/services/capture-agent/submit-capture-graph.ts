@@ -134,6 +134,7 @@ import {
   refuseAtAgentPendingCap,
 } from "../../utils/permission-check.js";
 import {
+  FencedPlanStepError,
   fenceCaptureGraphOperations,
   fencedCaptureDefaultSpace,
   grantMayLinkRecord,
@@ -1183,6 +1184,11 @@ export async function validateCompositeOperations(
  * the SAME ops builder → the SAME preflight → relation slugs through the ONE
  * relation vocabulary validator. Writes nothing.
  *
+ * The key's fence runs too, as filing runs it (`fenceCaptureGraphOperations`,
+ * before preflight, in the space filing would use): a step the key may not
+ * file comes back as a plan problem, a whole-graph refusal as `fenceRefusal`.
+ * Before, the dry run said `valid` and the real send was refused.
+ *
  * NOT seen (decided only at write time): identity dedup against EXISTING
  * entities (a match links instead of creating, which would skip the property
  * check for that entity), workspace re-routing of a lens-less graph, project
@@ -1210,6 +1216,8 @@ export async function dryRunCaptureGraph(
   planProblems: CapturePlanProblem[];
   /** Connected plan only: the steps as they would be filed (pending). */
   planSteps?: CapturePlanStepReceipt[];
+  /** The key's fence refused the whole graph (no step named): its words. */
+  fenceRefusal?: string;
 }> {
   const collapsed = collapseDuplicateEntities(
     input.entities,
@@ -1223,12 +1231,35 @@ export async function dryRunCaptureGraph(
     workspaceId: input.workspaceId,
     plan: rewritePlanEntityRefs(input.plan, collapsed.refRewrites),
   });
+  // The fence filing runs, in the space filing would land in (a pod-wide
+  // graph from a key not limited to spaces goes to the default space).
+  const fenceProblems: CapturePlanProblem[] = [];
+  let fenceRefusal: string | undefined;
+  try {
+    await fenceCaptureGraphOperations(builtOperations, {
+      workspaceId:
+        input.workspaceId ?? (await fencedCaptureDefaultSpace(input.userId)),
+      bindingCount: 0,
+    });
+  } catch (err) {
+    if (err instanceof FencedPlanStepError) {
+      const op = builtOperations[err.step.index];
+      fenceProblems.push({
+        opIndex: err.step.index,
+        ...(err.step.ref ? { ref: err.step.ref } : {}),
+        op: (op?.op ?? err.step.op) as CapturePlanProblem["op"],
+        message: err.message,
+      });
+    } else if (err instanceof TRPCError && err.code === "FORBIDDEN") {
+      fenceRefusal = err.message;
+    } else throw err;
+  }
   const {
     invalidEntities,
     unmodeledProperties,
     modeledFields,
     unresolvedProfiles,
-    planProblems,
+    planProblems: preflightProblems,
     operations,
   } = await preflightCaptureGraphOperations(
     database,
@@ -1254,10 +1285,11 @@ export async function dryRunCaptureGraph(
     relationsFailed,
     entityCount: collapsed.entities.length,
     relationCount: collapsed.relations.length,
-    planProblems,
+    planProblems: [...fenceProblems, ...preflightProblems],
     ...(hasComposedSteps(operations)
       ? { planSteps: planStepReceipts(operations) }
       : {}),
+    ...(fenceRefusal ? { fenceRefusal } : {}),
   };
 }
 

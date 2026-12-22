@@ -32,7 +32,7 @@ async function post(url: string, body: unknown): Promise<unknown> {
     code?: unknown;
   };
   if (!res.ok) {
-    const message = data.error || `Error (${res.status})`;
+    const message = data.error || "The pod didn’t accept this.";
     const code = asPresenceCode(data.code);
     throw code ? new PresenceRefusedError(code, message) : new Error(message);
   }

@@ -135,7 +135,12 @@ vi.mock("../../projects/project-needs-you.js", () => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { shortDate } from "@synap-core/types/lens";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
-import { runStatusWatcher, signalWords } from "../watcher.js";
+import {
+  culpritFacts,
+  CULPRIT_MERGE_SLACK_MS,
+  runStatusWatcher,
+  signalWords,
+} from "../watcher.js";
 import { signalsRouter } from "../../../routers/signals.js";
 import { listSessionChanges } from "../../focus-sessions/session-changes.js";
 import { installEventProjections } from "@synap/database/testing/event-projections";
@@ -636,6 +641,80 @@ describe("the status watcher", () => {
     // … and is no headline notification.
     expect(count.notifications).toBe(0);
   });
+
+  it("tells a paused thing ONCE until it resumes: a re-hold or a moved review date is the same pause (founder D3)", async () => {
+    const I_ONCE = randomUUID();
+    await thing({
+      id: I_ONCE,
+      profile: INVOICE,
+      status: "disputed",
+      title: "Invoice 110",
+    });
+    const pause = async (recordedAt: Date, reviewDays: number) =>
+      q(
+        `insert into lifecycle_transition_outbox (transition_id, transition, created_at) values ($1, $2::jsonb, $3)`,
+        [
+          randomUUID(),
+          JSON.stringify({
+            transitionId: randomUUID(),
+            subjectType: "entity",
+            subjectId: I_ONCE,
+            entityId: I_ONCE,
+            facetId: null,
+            role: null,
+            to: "disputed",
+            category: "paused",
+            userId: ME,
+            workspaceId: W,
+            recordedAt: recordedAt.toISOString(),
+            hold: {
+              on: "external",
+              reason: "Client disputes the amount",
+              reviewBy: new Date(
+                NOW.getTime() + reviewDays * DAY
+              ).toISOString(),
+              since: recordedAt.toISOString(),
+              resumeTo: "sent",
+            },
+          }),
+          recordedAt.toISOString(),
+        ]
+      );
+    const told = () => signalEvents(I_ONCE).then((e) => e.length);
+    await pause(new Date(NOW.getTime() - 20 * DAY), -3);
+    await runStatusWatcher(at(10));
+    expect(await told()).toBe(1);
+    // Re-held with a later review date that has also passed: the SAME pause.
+    await pause(new Date(NOW.getTime() - 5 * DAY), -1);
+    await runStatusWatcher(at(11));
+    expect(await told()).toBe(1);
+    // It resumed (a move out of the pause, after the notice) and was paused
+    // again: a new pause is news.
+    const HOUR = 3_600_000;
+    await q(
+      `insert into lifecycle_transition_outbox (transition_id, transition, created_at) values ($1, $2::jsonb, $3)`,
+      [
+        randomUUID(),
+        JSON.stringify({
+          transitionId: randomUUID(),
+          subjectType: "entity",
+          subjectId: I_ONCE,
+          entityId: I_ONCE,
+          facetId: null,
+          role: null,
+          to: "sent",
+          category: "active",
+          userId: ME,
+          workspaceId: W,
+          recordedAt: new Date(Date.now() + HOUR).toISOString(),
+        }),
+        new Date(Date.now() + HOUR).toISOString(),
+      ]
+    );
+    await pause(new Date(Date.now() + 2 * HOUR), -1);
+    await runStatusWatcher(at(12));
+    expect(await told()).toBe(2);
+  });
 });
 
 describe("the status watcher, when a tick fails half-way", () => {
@@ -1127,5 +1206,75 @@ describe("the status watcher, on dev work standing still", () => {
     expect(keys.rows.map((r) => r.group_key)).toEqual([
       "status-signal:dev-prs:synap-core/synap-bridge",
     ]);
+  });
+});
+
+describe("culpritFacts window: since = redSince.at less the slack", () => {
+  const NOW = new Date();
+  const DAY = 86_400_000;
+  const REPO = "Synap-core/culprit-window";
+  const redAt = new Date(NOW.getTime() - 10 * DAY);
+  const merged = (number: number, when: Date) =>
+    q(
+      `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
+       values ($1, 'dev.pr_merged', $2, 'pr', $3::jsonb, $4, $5, 'observation', $6)`,
+      [
+        randomUUID(),
+        `culprit-${number}`,
+        JSON.stringify({
+          repo: REPO,
+          number,
+          url: `https://github.com/${REPO}/pull/${number}`,
+          title: `PR ${number}`,
+          sessionId: randomUUID(),
+        }),
+        ME,
+        W,
+        when.toISOString(),
+      ]
+    );
+  const snapshot = (number: number, at?: string) => ({
+    poster: ME,
+    fact: {
+      repo: REPO,
+      observedAt: NOW.toISOString(),
+      visibility: "private",
+      main: {
+        sha: "b".repeat(40),
+        health: "red",
+        source: "github-checks",
+        redSince: {
+          sha: "c".repeat(40),
+          prNumber: number,
+          ...(at ? { at } : {}),
+        },
+      },
+      prs: [],
+      mergedToday: [],
+    } as never,
+  });
+  const found = async (number: number, at?: string) =>
+    (await culpritFacts([snapshot(number, at)], NOW))
+      .get(`${ME}\u0000${REPO.toLowerCase()}`)
+      ?.has(number) ?? false;
+
+  beforeAll(async () => {
+    // Merged 12 hours before main went red (inside the slack) ...
+    await merged(1, new Date(redAt.getTime() - CULPRIT_MERGE_SLACK_MS / 2));
+    // ... and 3 days before (outside it).
+    await merged(2, new Date(redAt.getTime() - 3 * CULPRIT_MERGE_SLACK_MS));
+    // 20 days ago, 5 days ago: for a red that does not say when it began.
+    await merged(3, new Date(NOW.getTime() - 20 * DAY));
+    await merged(4, new Date(NOW.getTime() - 40 * DAY));
+  });
+
+  it("keeps a merge inside the slack before redSince.at, excludes one outside", async () => {
+    expect(await found(1, redAt.toISOString())).toBe(true);
+    expect(await found(2, redAt.toISOString())).toBe(false);
+  });
+
+  it("an undated redSince looks back 30 days: a 20-day merge is kept, a 40-day one is not", async () => {
+    expect(await found(3)).toBe(true);
+    expect(await found(4)).toBe(false);
   });
 });

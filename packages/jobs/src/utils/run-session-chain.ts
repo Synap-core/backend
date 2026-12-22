@@ -27,6 +27,7 @@ import { createLogger } from "@synap-core/core";
 import {
   causeOfAutomationChain,
   type AutomationChainCause,
+  type AutomationChainHop,
   type TransitionCause,
 } from "@synap-core/types/lifecycle";
 import type { RunChainContext } from "../workers/automation-executor-types.js";
@@ -39,13 +40,14 @@ const logger = createLogger({ module: "run-session-chain" });
  */
 export function runSessionChainStamp(
   chain: RunChainContext
-): Required<AutomationChainCause> {
+): AutomationChainHop {
   return {
     automationRunId: chain.automationRunId,
     automationId: chain.automationId,
     chainDepth: chain.chainDepth ?? 0,
     rootRunId: chain.rootRunId ?? chain.automationRunId,
     chainAutomationIds: chain.chainAutomationIds ?? [],
+    ...(chain.unverified ? { unverified: true as const } : {}),
   };
 }
 

@@ -25,7 +25,6 @@ export const en = {
     "Couldn’t load the app records, so they are missing here.",
   "made.partlyFailed.sites":
     "Couldn’t load the published sites, so they are missing here.",
-  "made.retry": "Retry",
   "made.unnamed": "Untitled app",
   "made.site.unnamed": "Site",
   "made.site.notRecorded": "Site, not recorded yet",
@@ -117,7 +116,6 @@ export const fr: Catalog<typeof en> = {
     "Impossible de charger les fiches d’app : elles manquent ici.",
   "made.partlyFailed.sites":
     "Impossible de charger les sites publiés : ils manquent ici.",
-  "made.retry": "Réessayer",
   "made.unnamed": "App sans titre",
   "made.site.unnamed": "Site",
   "made.site.notRecorded": "Site, pas encore enregistré",

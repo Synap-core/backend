@@ -27,6 +27,9 @@ import {
   presenceRecoveryView,
 } from "./presence-recovery-model";
 import { signInHref } from "../../../lib/sign-in-href";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
+import { readableError } from "../../../lib/format";
 
 const CATALOGS = { en, fr };
 
@@ -59,7 +62,7 @@ export function PresenceRecoveryView() {
       await step();
     } catch (err) {
       setRefused({
-        message: err instanceof Error ? err.message : "",
+        message: personError(err, ""),
         signIn: needsFreshSignIn(err),
       });
     }
@@ -94,20 +97,17 @@ export function PresenceRecoveryView() {
           )}
 
           {view.kind === "failed" && (
-            <div className="flex flex-col items-start gap-2">
-              <p className="text-status-down">{t("failed")}</p>
-              {view.detail && (
-                <p className="text-[12px] text-foreground/45">{view.detail}</p>
-              )}
-              <Button
-                size="sm"
-                variant="flat"
-                radius="md"
-                onPress={() => void status.refetch()}
-              >
-                {t("retry")}
-              </Button>
-            </div>
+            <ResourceRowError
+              message={t("failed")}
+              hint={
+                readableError(view.detail) ? (
+                  <p className="text-[12px] text-foreground/45">
+                    {readableError(view.detail)}
+                  </p>
+                ) : undefined
+              }
+              onRetry={() => void status.refetch()}
+            />
           )}
 
           {view.kind === "none" && (

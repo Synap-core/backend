@@ -5,7 +5,7 @@
  * `ExecutionPayload` shape without a circular import.
  */
 import type {
-  AutomationChainCause,
+  AutomationChainHop,
   TransitionCause,
 } from "@synap-core/types/lifecycle";
 
@@ -15,7 +15,7 @@ import type {
  * depth or cycle guard). Built by the executor from the job
  * (`runChainContextOf`, `utils/automation-start.ts`); never sent as is.
  */
-export type RunChainContext = Required<AutomationChainCause> & {
+export type RunChainContext = AutomationChainHop & {
   /**
    * The `events` row that fired this run (`automation_runs.trigger_event_id`,
    * 0256). Absent for cron / manual / webhook runs, which have no triggering

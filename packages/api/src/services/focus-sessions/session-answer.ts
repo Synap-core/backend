@@ -2289,6 +2289,11 @@ async function readRelayPodFacts(
  *   - a GRADE — a criterion slot's answer passes or fails the agent's work;
  *   - a HAND-OVER — a `provide` ask gives the agent a connection, a file or a
  *     secret of the person's;
+ *   - a DECISION'S OWN ASK — a slot opened for an existing decision
+ *     (`decisionId`, the decision-ask reactor's): accepting or rejecting it
+ *     is person-only (founder D1, 21 Dec 2026), and the agent that proposed
+ *     it is its asker, so its relay would let it accept its own decision.
+ *     The person's one tap IS the answer: no proposal, never asked twice;
  *   - what the pod forces from its proposals ({@link podForcesCommitment}).
  */
 function relayForcedToTap(p: {
@@ -2301,6 +2306,7 @@ function relayForcedToTap(p: {
     !!p.question?.confirmationId ||
     p.slot?.kind === CRITERION_SLOT_KIND ||
     p.ask?.mode === "provide" ||
+    !!p.slot?.decisionId ||
     podForcesCommitment({
       slot: p.slot,
       ask: p.ask,

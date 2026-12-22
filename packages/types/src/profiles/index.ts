@@ -102,3 +102,12 @@ export interface EffectiveProperty extends PropertyDef {
    */
   isLifecycle?: boolean;
 }
+
+/** How a kind matters to one space: own, used or other. */
+export {
+  KIND_RELEVANCES,
+  kindRelevanceIn,
+  type KindDecl,
+  type KindRelevance,
+  type SpaceKindFacts,
+} from "./space-relevance.js";

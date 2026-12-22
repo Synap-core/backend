@@ -18,6 +18,8 @@ import { PendingAccessBlock } from "../approve-agent/[keyId]/PendingAccessBlock"
 import { UNLABELLED_COMPUTER } from "../approve-agent/[keyId]/other-connections";
 import { usePresence } from "../_lib/presence/presence-provider";
 import { approvePendingKeys } from "../_lib/presence/pending-key-approval";
+import { ResourceRowError } from "../(admin)/components/resource-row";
+import { personError } from "../_lib/person-error";
 
 /** `superseded`: a newer request from the same computer is waiting — never offered. */
 type KeyStatus =
@@ -117,7 +119,7 @@ function outcomeToken(outcome: BatchOutcome | undefined): string {
 }
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : "Something went wrong";
+  return personError(err);
 }
 
 export function ApproveBatchForm({
@@ -335,19 +337,11 @@ export function ApproveBatchForm({
                     (hasAccessFacts(k) ? (
                       <PendingAccessBlock view={viewPendingAccess(k)} />
                     ) : (
-                      <div
-                        role="alert"
-                        className="flex items-center justify-between gap-2 text-small text-danger"
-                      >
-                        <span>Couldn&apos;t read what it asks for.</span>
-                        <Button
-                          size="sm"
-                          variant="flat"
-                          onPress={() => void load()}
-                        >
-                          Retry
-                        </Button>
-                      </div>
+                      <ResourceRowError
+                        compact
+                        message="Couldn't read what it asks for."
+                        onRetry={() => void load()}
+                      />
                     ))}
                 </div>
               ))}
@@ -358,7 +352,7 @@ export function ApproveBatchForm({
               its other computers stay connected.
             </p>
 
-            {actionError && <Notice title={actionError} />}
+            {actionError && <ResourceRowError message={actionError} />}
 
             {/* Stacked below 400px, as on the single approval page. */}
             <div className="flex flex-col gap-2.5 min-[400px]:flex-row">
@@ -400,20 +394,13 @@ export function ApproveBatchForm({
         {step.kind === "done" && <DoneOutcome step={step} />}
 
         {step.kind === "load-error" && (
-          <div className="flex flex-col gap-4">
-            <Notice title="Couldn't load this request" detail={step.message} />
-            {keyIds.length > 0 && (
-              <Button
-                color="primary"
-                radius="md"
-                size="md"
-                className="font-medium"
-                onPress={() => void load()}
-              >
-                Try again
-              </Button>
-            )}
-          </div>
+          <ResourceRowError
+            message="Couldn't load this request"
+            hint={
+              <p className="text-small text-foreground/65">{step.message}</p>
+            }
+            onRetry={keyIds.length > 0 ? () => void load() : undefined}
+          />
         )}
       </CardBody>
     </ReceiverShell>
@@ -475,26 +462,6 @@ function DoneOutcome({ step }: { step: Extract<Step, { kind: "done" }> }) {
             value={resolveStatusLabel(r.token)}
           />
         ))}
-      </div>
-    </div>
-  );
-}
-
-function Notice({ title, detail }: { title: string; detail?: string }) {
-  return (
-    <div
-      role="alert"
-      className="flex items-start gap-2.5 rounded-lg bg-danger/10 px-3.5 py-3 ring-1 ring-inset ring-danger/30"
-    >
-      <X
-        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger"
-        strokeWidth={2.2}
-      />
-      <div className="min-w-0 flex-1">
-        <p className="text-small font-medium text-foreground">{title}</p>
-        {detail && (
-          <p className="mt-0.5 text-small text-foreground/65">{detail}</p>
-        )}
       </div>
     </div>
   );

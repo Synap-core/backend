@@ -43,6 +43,7 @@ import {
   reactionTerminalLine,
   type ReactionRuleWire,
 } from "./reaction-rule-rows";
+import { personError } from "../../../_lib/person-error";
 
 export function PodRuleObject({ id }: { id: string }) {
   const t = automationsT();
@@ -99,7 +100,7 @@ export function PodRuleObject({ id }: { id: string }) {
       setConfirming(false);
       await utils.skills.listReactionRules.invalidate();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "That didn’t work.");
+      setError(personError(err, "That didn’t work."));
     }
   }
 

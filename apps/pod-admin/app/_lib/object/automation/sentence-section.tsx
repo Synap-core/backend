@@ -51,6 +51,7 @@ import {
   type StepProcess,
   type ThenLine,
 } from "./sentence-model";
+import { readableError } from "../../../../lib/format";
 
 /** The tab key of the full map, the door the partial line opens. */
 export const MAP_TAB = "map";
@@ -450,14 +451,14 @@ function useSentenceSave(onDone: () => void) {
       onDone();
     } catch (err) {
       const code = (err as { data?: { code?: string } })?.data?.code;
-      const message = err instanceof Error ? err.message : "";
+      const detail = readableError((err as Error | null)?.message);
       setFailure(
         code === "FORBIDDEN"
           ? t("save.refused")
           : code === "UNAUTHORIZED"
             ? t("save.signedOut")
-            : code === "BAD_REQUEST" && message
-              ? t("save.invalid", { detail: message })
+            : code === "BAD_REQUEST" && detail
+              ? t("save.invalid", { detail })
               : t("save.failed")
       );
     }

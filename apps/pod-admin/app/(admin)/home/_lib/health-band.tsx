@@ -150,10 +150,7 @@ export function NeedsYouBand({ isAdmin }: { isAdmin: boolean }) {
           <div className="h-4 w-64 rounded bg-foreground/10 shimmer-pulse" />
         ) : line ? (
           <>
-            <StatusPill
-              kind={HEALTH_PILL[line.tone].kind}
-              label={HEALTH_PILL[line.tone].label}
-            />
+            <StatusPill {...HEALTH_PILL[line.tone]} />
             <p className="text-[13px] text-foreground">{line.sentence}</p>
           </>
         ) : (
@@ -326,13 +323,10 @@ function GlanceError({
     <ResourceRow
       Icon={Icon}
       primary={label}
-      secondary="Couldn't load."
-      status={{ kind: "unknown", label: "Unknown" }}
-      actions={
-        <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-          Retry
-        </Button>
+      secondary={
+        <ResourceRowError compact message="Couldn't load." onRetry={onRetry} />
       }
+      status={{ kind: "unknown", label: "Unknown" }}
     />
   );
 }

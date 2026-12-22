@@ -43,7 +43,7 @@ import {
   Switch,
   addToast,
 } from "@heroui/react";
-import { ArrowRight, Bot, Check, KeyRound, MoreHorizontal } from "lucide-react";
+import { Check, KeyRound, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
@@ -65,6 +65,7 @@ import {
 } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { writeModeLabel } from "../../../../lib/agent-writes/agent-writes";
+import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { navHref } from "../../../../lib/console-nav";
 import { CommandLine } from "../../../_lib/command-line";
@@ -112,6 +113,7 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { StatusPill, type StatusKind } from "../../components/status-pill";
+import { WaitingBand } from "../../components/waiting-band";
 import { ConfirmModal } from "../../components/confirm-modal";
 import {
   ComputerKeyLifetimeModal,
@@ -166,6 +168,7 @@ import {
   type StartAgentsCard,
   type StartAgentsMark,
 } from "./computer-model";
+import { personError } from "../../../_lib/person-error";
 
 const CATALOGS = { en, fr };
 
@@ -1180,7 +1183,9 @@ function UpdateCard({
         </div>
         {card.detail && (
           <p className="text-[12px] text-foreground/65">
-            {tc("update.said", { error: card.detail })}
+            {tc("update.said", {
+              error: personError({ message: card.detail }),
+            })}
           </p>
         )}
         {card.command && <CommandLine command={card.command} />}
@@ -1386,21 +1391,8 @@ function ReviewWaiting({
   line: string;
   proposalId: string;
 }) {
-  const tc = computersT();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-status-stale/10 px-3 py-2.5 ring-1 ring-inset ring-status-stale/30">
-      <p className="min-w-0 flex-1 text-[12.5px] text-foreground">{line}</p>
-      <Button
-        as={Link}
-        href={navHref("review", { focus: proposalId })}
-        size="sm"
-        variant="flat"
-        radius="md"
-        endContent={<ArrowRight className="h-3.5 w-3.5" />}
-      >
-        {tc("obj.openReview")}
-      </Button>
-    </div>
+    <WaitingBand href={navHref("review", { focus: proposalId })} title={line} />
   );
 }
 
@@ -1491,7 +1483,7 @@ function AgentRows({
           return (
             <ResourceRow
               key={a.id}
-              Icon={Bot}
+              leading={<AgentMark name={a.name} size="sm" />}
               primary={a.name}
               secondary={
                 <span role="status" data-add="waiting">
@@ -1508,7 +1500,7 @@ function AgentRows({
           return (
             <ResourceRow
               key={a.id}
-              Icon={Bot}
+              leading={<AgentMark name={a.name} size="sm" />}
               primary={a.name}
               wrap
               secondary={
@@ -1521,6 +1513,7 @@ function AgentRows({
                         {tc("add.details")}
                       </summary>
                       <span className="whitespace-normal">
+                        {/* raw-detail: the computer's own words, behind Details */}
                         {a.lastAdd.error}
                       </span>
                     </details>
@@ -1550,7 +1543,7 @@ function AgentRows({
         return (
           <ResourceRow
             key={a.id}
-            Icon={Bot}
+            leading={<AgentMark name={a.name} size="sm" />}
             primary={a.name}
             secondary={[
               serviceOf(a),

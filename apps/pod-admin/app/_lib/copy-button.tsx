@@ -95,5 +95,6 @@ export function ErrorNote({
 
 /** The technical detail of a caught error, for "Copy details" only. */
 export function errorDetail(err: unknown): string {
+  // raw-detail: only ever handed to "Copy details", never drawn
   return err instanceof Error ? err.message : String(err);
 }

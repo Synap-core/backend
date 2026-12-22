@@ -3,9 +3,10 @@
 /**
  * The person's switch ("Always open in this tab", and back), where it bites
  * (founder, 18 Dec 2026: a room opens in the side panel by default): the
- * panel's head More, and the More window control over a page cell, in the
- * side panel and in full screen (`page-window.ts`). The console's side nav
- * keeps its own (`scope-side-nav.tsx`).
+ * panel's head More, and the More window control over a page cell in full
+ * screen (`page-window.ts`). Never over a page cell in the side panel: the
+ * cell has its own ⋯ (founder, 22 Dec 2026). The console's side nav keeps
+ * its own (`scope-side-nav.tsx`).
  *
  * Outside a beside host it draws nothing: there is no switch to turn.
  */

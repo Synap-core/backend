@@ -14,6 +14,11 @@
  *     back as the pod read it (draft, what it joins and runs) with only the
  *     words and where changed.
  *
+ * A rule's strength and a skill's delivery are fields of this form too. A
+ * prose rule's strength has its own door (`skills.updateRule`, sent with its
+ * words and place unchanged); only what changed is sent, so a change of
+ * delivery alone never re-asks for the words' approval.
+ *
  * Where: a rule the loop wrote moves anywhere (its door takes a space); a
  * skill or a prose rule moves between Everywhere and Only me, and a space's
  * own stays in its space (`skills.update` takes no space). Each answer is
@@ -35,6 +40,11 @@ import { MoreHorizontal, Pencil } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import {
+  readRuleStrength,
+  type RuleStrength,
+} from "@synap-core/types/skill-rule";
+import { everyTurnSkillFits } from "@synap-core/types/space-brief";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { navHref } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
@@ -44,20 +54,27 @@ import { useSetSkillApproved } from "../../../_lib/presence/use-request-doors";
 import { ConfirmModal } from "../../components/confirm-modal";
 import { FormModal } from "../../components/form-modal";
 import { SegmentedChoice } from "../../components/segmented-choice";
-import { KNOWHOW_CATALOGS } from "./copy";
+import { KNOWHOW_CATALOGS } from "../../../_lib/knowhow/copy";
 import {
   agentTypeChoices,
   agentTypesPatch,
   editPlanOf,
   sameWords,
+  saveProseRule,
   type EditableRow,
 } from "./edit-model";
-import { scopeOf } from "./knowhow-model";
+import {
+  everyTurnSetting,
+  scopeOf,
+  skillReach,
+} from "../../../_lib/knowhow/knowhow-model";
+import { DeliveryChoice, StrengthChoice } from "./choices";
+import { FiledModal } from "./filed-modal";
 
 type WhereChoice = "pod" | "workspace" | "user";
 
 /** Which field a door opened the form on (it takes the focus). */
-export type EditField = "words" | "where" | "agents";
+export type EditField = "words" | "where" | "agents" | "strength" | "reaches";
 
 /** A "Change" door beside a fact: it opens the page's one edit form. */
 export function ChangeDoor({
@@ -102,7 +119,6 @@ export function KnowhowEditForm({
   onClose: () => void;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
-  const router = useRouter();
   const utils = trpc.useUtils();
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
@@ -148,20 +164,35 @@ export function KnowhowEditForm({
     { enabled: kind === "skill", staleTime: 30_000, retry: false }
   );
   const typeChoices = agentTypeChoices(agents.data ?? [], startTypes);
+  // A rule known by its `rules/` slug alone has no strength door.
+  const storedStrength =
+    kind === "rule" && ruleRead !== null && ruleRead !== "words-only"
+      ? readRuleStrength(row.metadata)
+      : null;
+  const [pickedStrength, setStrength] = useState<RuleStrength | null>(null);
+  const strength = pickedStrength ?? storedStrength;
+  const strengthChanged = strength !== storedStrength;
+  const storedEveryTurn = everyTurnSetting(row.metadata);
+  const [everyTurn, setEveryTurn] = useState(storedEveryTurn);
+  const bySpace =
+    kind === "skill" && skillReach(row, spaces.data ?? []).bySpace;
   const [error, setError] = useState<string | null>(null);
-  const [proposed, setProposed] = useState(false);
+  /** What was filed for approval, said in place of the form; null = nothing. */
+  const [filed, setFiled] = useState<string | null>(null);
   const shownWords = words ?? plan?.words ?? "";
 
+  const reread = () =>
+    Promise.all([
+      utils.skills.get.invalidate({ id: row.id }),
+      utils.skills.getRule.invalidate(),
+      utils.skills.list.invalidate(),
+      utils.knowhow.reachesNow.invalidate({ skillId: row.id }),
+    ]);
   const done = async (result: { status: string; reason?: string }) => {
     if (result.status === "updated") {
-      await Promise.all([
-        utils.skills.get.invalidate({ id: row.id }),
-        utils.skills.getRule.invalidate(),
-        utils.skills.list.invalidate(),
-        utils.knowhow.reachesNow.invalidate({ skillId: row.id }),
-      ]);
+      await reread();
       onClose();
-    } else if (result.status === "proposed") setProposed(true);
+    } else if (result.status === "proposed") setFiled(t("edit.proposed"));
     else setError(result.reason || t("edit.failed"));
   };
   const fail = (err: { message: string }) =>
@@ -175,7 +206,16 @@ export function KnowhowEditForm({
     onError: fail,
   });
 
-  const pending = update.isPending || updateRule.isPending;
+  // A prose rule saved with its strength is two writes: neither may close the
+  // form on its own answer.
+  const proseWords = trpc.skills.update.useMutation();
+  const proseStrength = trpc.skills.updateRule.useMutation();
+
+  const pending =
+    update.isPending ||
+    updateRule.isPending ||
+    proseWords.isPending ||
+    proseStrength.isPending;
   const canSubmit =
     plan !== null &&
     shownWords.trim().length > 0 &&
@@ -184,7 +224,14 @@ export function KnowhowEditForm({
     (kind !== "skill" || allAgents || agentTypes.length > 0);
 
   const typesPatch = agentTypesPatch(startTypes, allAgents, agentTypes);
-  const submit = () => {
+  const tooLong =
+    kind === "skill" &&
+    !everyTurnSkillFits({
+      name,
+      description: row.description,
+      body: shownWords,
+    });
+  const submit = async () => {
     if (!plan) return;
     setError(null);
     const nextWords = shownWords.trim();
@@ -199,45 +246,75 @@ export function KnowhowEditForm({
         draft: plan.draft,
         ...(plan.factSkillId ? { factSkillId: plan.factSkillId } : {}),
         automationIds: [...plan.automationIds],
+        ...(strength ? { strength } : {}),
       });
       return;
     }
-    update.mutate({
-      id: row.id,
-      body: nextWords,
+    const patch = {
+      // Only what changed: a body sent back re-asks its approval.
+      ...(nextWords !== plan.words.trim() ? { body: nextWords } : {}),
       // A skill's name is its own field; a prose rule whose name is its
       // words keeps the two in step (its title IS the rule).
       ...(kind === "skill"
-        ? { name: name.trim() }
-        : sameWords(row.name, plan.words)
+        ? name.trim() !== row.name
+          ? { name: name.trim() }
+          : {}
+        : nextWords !== plan.words.trim() && sameWords(row.name, plan.words)
           ? { name: nextWords.slice(0, 255) }
           : {}),
-      ...(plan.whereChoices.length > 1 && where !== row.scope
+      ...(plan.whereChoices.length > 1 && where !== scopeOf(row)
         ? { scope: where === "user" ? ("user" as const) : ("pod" as const) }
         : {}),
       ...(kind === "skill" && typesPatch !== undefined
         ? { agentTypes: typesPatch }
         : {}),
-    });
+      ...(kind === "skill" && !bySpace && everyTurn !== storedEveryTurn
+        ? { everyTurn: everyTurn && !tooLong }
+        : {}),
+    };
+    if (strengthChanged && strength && rule.data) {
+      let outcome;
+      try {
+        outcome = await saveProseRule({
+          stored: rule.data.rule.rule,
+          patch,
+          saveWords: () => proseWords.mutateAsync({ id: row.id, ...patch }),
+          saveStrength: ({ intent, scope }) =>
+            proseStrength.mutateAsync({
+              id: row.id,
+              intent,
+              scope,
+              automationIds: [],
+              strength,
+            }),
+        });
+      } catch (err) {
+        return fail(err as { message: string }); // Nothing was saved.
+      }
+      if (outcome.status === "refused") {
+        const why =
+          (outcome.reason && readableError(outcome.reason)) || t("edit.failed");
+        if (!outcome.wordsSaved) return setError(why);
+        await reread();
+        return setError(t("edit.strengthRefused", { reason: why }));
+      }
+      if (outcome.status === "updated") return void done(outcome);
+      if (outcome.wordsSaved) await reread();
+      return setFiled(
+        outcome.what === "all"
+          ? t("edit.proposed")
+          : outcome.what === "strength"
+            ? t("edit.strengthProposed")
+            : t("edit.strengthNotFiled")
+      );
+    }
+    if (Object.keys(patch).length === 0) onClose();
+    else update.mutate({ id: row.id, ...patch });
   };
 
   const title = kind === "skill" ? t("edit.skill.title") : t("edit.rule.title");
-  if (proposed) {
-    return (
-      <FormModal
-        title={title}
-        submitLabel={t("create.openRequests")}
-        isPending={false}
-        canSubmit
-        error={null}
-        onSubmit={() => router.push(navHref("review"))}
-        onClose={onClose}
-      >
-        <p className="text-[13px] text-foreground/80" role="status">
-          {t("edit.proposed")}
-        </p>
-      </FormModal>
-    );
+  if (filed) {
+    return <FiledModal title={title} message={filed} onClose={onClose} />;
   }
 
   const choices = plan?.whereChoices ?? [];
@@ -258,7 +335,7 @@ export function KnowhowEditForm({
           ? t("rule.failed")
           : null)
       }
-      onSubmit={submit}
+      onSubmit={() => void submit()}
       onClose={onClose}
     >
       {kind === "skill" && (
@@ -330,6 +407,24 @@ export function KnowhowEditForm({
           ))}
         </Select>
       )}
+      {strength && (
+        <StrengthChoice
+          value={strength}
+          onChange={setStrength}
+          autoFocus={focus === "strength"}
+        />
+      )}
+      {kind === "skill" &&
+        (bySpace ? (
+          <p className="text-[12px] text-foreground/65">{t("reach.bySpace")}</p>
+        ) : (
+          <DeliveryChoice
+            everyTurn={everyTurn}
+            onChange={setEveryTurn}
+            tooLong={tooLong}
+            autoFocus={focus === "reaches"}
+          />
+        ))}
       {kind === "skill" && (
         <div className="flex flex-col gap-1.5">
           <span className="text-[12.5px] text-foreground">
@@ -409,10 +504,12 @@ export function KnowhowHeaderDoors({
     },
     onError: (err) => setNote(readableError(err.message) ?? t("edit.failed")),
   });
+  // Filed once: asking again shows that state, never a second request.
+  const [deleteFiled, setDeleteFiled] = useState(false);
   const remove = trpc.skills.delete.useMutation({
     onSuccess: async (result) => {
       if (result.status === "proposed") {
-        setNote(t("edit.deleteProposed"));
+        setDeleteFiled(true);
         return;
       }
       await utils.skills.list.invalidate();
@@ -473,8 +570,15 @@ export function KnowhowHeaderDoors({
       >
         {note && <p className="text-[12.5px] text-status-down">{note}</p>}
       </ConfirmModal>
+      {dialog === "delete" && deleteFiled && (
+        <FiledModal
+          title={t("edit.deleteTitle", { name })}
+          message={t("edit.deleteProposed")}
+          onClose={close}
+        />
+      )}
       <ConfirmModal
-        isOpen={dialog === "delete"}
+        isOpen={dialog === "delete" && !deleteFiled}
         onClose={close}
         onConfirm={() => remove.mutate({ id })}
         title={t("edit.deleteTitle", { name })}
@@ -485,13 +589,7 @@ export function KnowhowHeaderDoors({
         confirmColor="danger"
         isPending={remove.isPending}
       >
-        {note && (
-          <p
-            className={`text-[12.5px] ${remove.data?.status === "proposed" ? "text-foreground/80" : "text-status-down"}`}
-          >
-            {note}
-          </p>
-        )}
+        {note && <p className="text-[12.5px] text-status-down">{note}</p>}
       </ConfirmModal>
     </>
   );

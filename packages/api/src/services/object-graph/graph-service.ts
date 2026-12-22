@@ -43,7 +43,6 @@ import {
   intelligenceCommands,
   agents,
   vaultGrants,
-  events,
   proposals,
   desc,
   isNotNull,
@@ -57,6 +56,8 @@ import {
   automationRuns,
   drizzleSql,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
+import { DAY_MS } from "@synap-core/types/time";
 import { ownAdjunctFilter, authoredByUser } from "../agent-identity-service.js";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { LinkEndpointType } from "@synap/playbooks";
@@ -1201,6 +1202,12 @@ export async function getGovernanceNeighbors(
  * a "show all". Distinct proposals/sessions are then capped independently below.
  */
 const TEMPORAL_EVENT_SCAN_LIMIT = 200;
+/**
+ * How far back the temporal fold looks (founder decision 3ecea0df): an object
+ * whose last governed change is older than this shows no temporal neighbours.
+ * `events` is a hypertable: an unbounded read plans every chunk.
+ */
+export const TEMPORAL_NEIGHBOR_WINDOW_MS = 90 * DAY_MS;
 /** Max distinct proposal / session neighbours returned per focused object. */
 const TEMPORAL_NEIGHBOR_CAP = 25;
 
@@ -1247,24 +1254,30 @@ export async function getTemporalNeighbors(
 ): Promise<GraphNeighbor[]> {
   const db = await getDb();
 
-  // ONE indexed scan (idx_events_subject), newest first, owner-floored.
-  const rows = await db
-    .select({
-      proposalId: events.proposalId,
-      sessionId: events.sessionId,
-      timestamp: events.timestamp,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.subjectType, kind),
-        eq(events.subjectId, id),
-        eq(events.userId, userId),
-        or(isNotNull(events.proposalId), isNotNull(events.sessionId))
-      )
-    )
-    .orderBy(desc(events.timestamp))
-    .limit(TEMPORAL_EVENT_SCAN_LIMIT);
+  // ONE indexed scan (idx_events_subject), newest first, owner-floored, inside
+  // the recency window.
+  const rows = await readEvents(
+    { since: new Date(Date.now() - TEMPORAL_NEIGHBOR_WINDOW_MS) },
+    (ev) =>
+      db
+        .select({
+          proposalId: ev.c.proposalId,
+          sessionId: ev.c.sessionId,
+          timestamp: ev.c.timestamp,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, kind),
+            eq(ev.c.subjectId, id),
+            eq(ev.c.userId, userId),
+            or(isNotNull(ev.c.proposalId), isNotNull(ev.c.sessionId))
+          )
+        )
+        .orderBy(desc(ev.c.timestamp))
+        .limit(TEMPORAL_EVENT_SCAN_LIMIT)
+  );
   if (rows.length === 0) return [];
 
   const proposalIds = [

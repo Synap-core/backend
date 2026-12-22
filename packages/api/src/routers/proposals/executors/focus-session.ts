@@ -1214,7 +1214,8 @@ export function registerFocusSessionExecutors(): void {
           {
             keepUnlisted: !!proposal.agentUserId,
             askedBy: proposal.agentUserId ?? null,
-          }
+          },
+          input.proposalId
         );
         if (goalChange.refusal) outputRefusals.push(goalChange.refusal);
         outputRefusals.push(...roleRefusals);
@@ -1933,7 +1934,9 @@ async function applyProposedOutputMutations(
   sessionId: string,
   innerData: Record<string, unknown>,
   ownerUserId: string,
-  opts: { keepUnlisted: boolean; askedBy: string | null }
+  opts: { keepUnlisted: boolean; askedBy: string | null },
+  /** Named on the slot moves, so a move never retires its own proposal. */
+  proposalId: string
 ): Promise<string[]> {
   const expectedOutputs = z
     .array(expectedOutputWireSchema)
@@ -1973,14 +1976,18 @@ async function applyProposedOutputMutations(
   const refusals: string[] = [];
   let report: CompleteOutputOutcome | undefined;
   let retired: RetireOutputOutcome | undefined;
-  await updateExpectedOutputsLocked(sessionId, (current) => {
-    const applied = applyOutputMutations(current, patch, opts);
-    report = applied.completeOutput;
-    retired = applied.retireOutput;
-    return askLife.success
-      ? stampAskLife(applied.outputs, askLife.data)
-      : applied.outputs;
-  });
+  await updateExpectedOutputsLocked(
+    sessionId,
+    (current) => {
+      const applied = applyOutputMutations(current, patch, opts);
+      report = applied.completeOutput;
+      retired = applied.retireOutput;
+      return askLife.success
+        ? stampAskLife(applied.outputs, askLife.data)
+        : applied.outputs;
+    },
+    { proposalId }
+  );
   // A withdrawal that matched nothing, or a delivered slot, changed nothing.
   const retiredReport = retired as RetireOutputOutcome | undefined;
   if (retiredReport && retiredReport.result !== "retired") {

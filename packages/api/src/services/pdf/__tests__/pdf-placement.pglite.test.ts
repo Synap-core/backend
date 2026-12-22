@@ -605,3 +605,100 @@ describe("pdf.from_document: who runs it and what it sends", () => {
     expect(call!.body).toContain(':::synap-cell{cellKey="kept-as-code"}');
   });
 });
+
+describe("pdf.from_document prints the RELEASE when there is one (versions plan b24e4f1a, slice 5)", () => {
+  /**
+   * A document with three checkpoints: v1 a draft, v2 release 1, v3 a newer
+   * draft (the live body). Returns the ids; the release pointer is NOT set.
+   */
+  async function released() {
+    const src = await documentWithEntity({
+      title: "Charter",
+      content: "# Charter\n\nDRAFT ONE TEXT.",
+      workspaceId: null,
+    });
+    const rel = randomUUID();
+    const draft3 = randomUUID();
+    await q(
+      `insert into document_versions (id, document_id, version, content, size, author, author_id, kind, release_number, released_by, released_at)
+       values ($1,$2,2,'# Charter\n\nRELEASE ONE TEXT.',10,'user',$3,'release',1,$3,now())`,
+      [rel, src.documentId, OWNER]
+    );
+    await q(
+      `insert into document_versions (id, document_id, version, content, size, author, author_id)
+       values ($1,$2,3,'# Charter\n\nNEWER DRAFT TEXT.',10,'user',$3)`,
+      [draft3, src.documentId, OWNER]
+    );
+    return { ...src, rel, draft3 };
+  }
+  const point = (documentId: string, versionId: string | null) =>
+    q(`update documents set released_version_id=$1 where id=$2`, [
+      versionId,
+      documentId,
+    ]);
+  const print = (documentId: string) =>
+    runPdfFromDocument(
+      { documentId },
+      ctx(),
+      { caller },
+      { fetch: engine.fetch }
+    );
+
+  it("a released document prints its release, not the newer draft, and records which version", async () => {
+    const s = await released();
+    await point(s.documentId, s.rel);
+    const out = await print(s.documentId);
+    expect(engine.converts[0]!.body).toContain("RELEASE ONE TEXT.");
+    expect(engine.converts[0]!.body).not.toContain("NEWER DRAFT TEXT.");
+    expect(out).toMatchObject({
+      status: "created",
+      sourceDocumentId: s.documentId,
+      sourceVersionId: s.rel,
+      releaseNumber: 1,
+    });
+    // The provenance rides the ONE derived_from edge, over origin + verb.
+    expect(edges).toEqual([
+      {
+        sourceEntityId: out.fileEntityId,
+        targetEntityId: s.entityId,
+        type: "derived_from",
+        metadata: {
+          origin: "capability",
+          verb: "pdf.from_document",
+          sourceVersionId: s.rel,
+          releaseNumber: "1",
+        },
+      },
+    ]);
+  });
+
+  it("a document never released prints the live body and records no version (unchanged)", async () => {
+    const s = await released();
+    const out = await print(s.documentId);
+    expect(engine.converts[0]!.body).toContain("NEWER DRAFT TEXT.");
+    expect(out.sourceVersionId).toBeUndefined();
+    expect(out.releaseNumber).toBeUndefined();
+    expect(edges[0]!.metadata).toEqual({
+      origin: "capability",
+      verb: "pdf.from_document",
+    });
+  });
+
+  it("a pointer to a draft, another document's release, or nothing prints the live body", async () => {
+    const mine = await released();
+    const other = await released();
+    for (const pointer of [mine.draft3, other.rel, randomUUID()]) {
+      await point(mine.documentId, pointer);
+      engine.converts.length = 0;
+      edges.length = 0;
+      const out = await print(mine.documentId);
+      expect(engine.converts[0]!.body).toContain("NEWER DRAFT TEXT.");
+      expect(engine.converts[0]!.body).not.toContain("RELEASE ONE TEXT.");
+      expect(out.sourceVersionId).toBeUndefined();
+      expect(edges[0]!.metadata).toEqual({
+        origin: "capability",
+        verb: "pdf.from_document",
+      });
+    }
+  });
+});
