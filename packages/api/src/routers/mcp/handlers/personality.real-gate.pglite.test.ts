@@ -514,9 +514,14 @@ describe("an agent proposes a personality; a person always decides (689e87e9)", 
     expect((await proposalRow(podWide.id)).status).toBe("pending");
   });
 
-  it("an archive applies only on approval; then nothing wears it", async () => {
+  it("an archive asked by a key on the AI preset is filed, applies only on approval; then nothing wears it", async () => {
+    // The preset holds no `personality.archive`: the ask is still filed.
     const row = await expectPending(
-      await call("synap_archive_personality", { slug: "critic-plus" }),
+      await call(
+        "synap_archive_personality",
+        { slug: "critic-plus" },
+        { agent: AGENT, grant: AI_PRESET }
+      ),
       "archive"
     );
     expect(await wears("critic-plus")).toBe(true);

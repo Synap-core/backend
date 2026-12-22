@@ -47,6 +47,7 @@ import { registerOpenApi } from "./_codecs/_register.js";
 import {
   hasScope,
   httpStatusForTrpcError,
+  readJsonBody,
   type HubHono,
   type HubVariables,
 } from "./_shared.js";
@@ -233,9 +234,9 @@ export function registerPersonalitiesRoutes(app: HubHono): void {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
       return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
     }
-    const parsed = CreateBodySchema.safeParse(
-      await c.req.json().catch(() => null)
-    );
+    const read = await readJsonBody(c);
+    if (!read.ok) return read.res;
+    const parsed = CreateBodySchema.safeParse(read.body);
     if (!parsed.success) return c.json({ error: "Invalid request body" }, 400);
     const { slug, scope, reasoning, ...rest } = parsed.data;
     return proposalAnswer(c, () =>
@@ -257,9 +258,9 @@ export function registerPersonalitiesRoutes(app: HubHono): void {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
       return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
     }
-    const parsed = ArchiveBodySchema.safeParse(
-      (await c.req.json().catch(() => null)) ?? {}
-    );
+    const read = await readJsonBody(c);
+    if (!read.ok) return read.res;
+    const parsed = ArchiveBodySchema.safeParse(read.body);
     if (!parsed.success) return c.json({ error: "Invalid request body" }, 400);
     return proposalAnswer(c, () =>
       proposePersonalityArchive({
@@ -276,9 +277,9 @@ export function registerPersonalitiesRoutes(app: HubHono): void {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
       return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
     }
-    const parsed = UpdateBodySchema.safeParse(
-      await c.req.json().catch(() => null)
-    );
+    const read = await readJsonBody(c);
+    if (!read.ok) return read.res;
+    const parsed = UpdateBodySchema.safeParse(read.body);
     if (!parsed.success) return c.json({ error: "Invalid request body" }, 400);
     const { scope, reasoning, ...rest } = parsed.data;
     return proposalAnswer(c, () =>
