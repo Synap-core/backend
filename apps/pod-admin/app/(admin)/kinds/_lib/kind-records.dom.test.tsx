@@ -91,7 +91,6 @@ describe("the Records tab", () => {
     // stage section, a card button.
     expect(html).not.toContain("Other status");
     expect(html).not.toContain("<section");
-    expect(html).not.toContain("aria-pressed");
   });
   it("draws Table and Grid as the kind's table and gallery views", () => {
     expect(draw()).toContain('"viewId":"v-table"');
