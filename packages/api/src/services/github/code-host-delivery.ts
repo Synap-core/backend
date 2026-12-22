@@ -55,10 +55,12 @@ export async function actOnCodeHostDelivery(
   // No declared map is NOT "nothing matched": the delivery stays in
   // `inbound_deliveries`, to be replayed once the package that owns the source
   // is installed (or repaired).
-  if (declared.status !== "declared") {
-    return `${declared.message}: stored only`;
-  }
-  const mapped = mapDeliveryToFact(declared.map, event, action, payload);
+  const mapped = mapDeliveryToFact(
+    declared.status === "declared" ? declared.map : { source: "x", rules: [] },
+    event,
+    action,
+    payload,
+  );
   if (!mapped) {
     return `${event}${action ? ` ${action}` : ""} maps to no fact: stored only`;
   }
