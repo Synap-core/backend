@@ -53348,6 +53348,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				meta: object;
 				output: {
+					canRelease: boolean;
 					currentReleaseId: string | null;
 					currentVersion: number;
 					nextCursor: string | null;

@@ -68,12 +68,8 @@ describe("the release ask on the document", () => {
   it("an editor who may not release is told so, in both languages; unread or allowed says nothing", () => {
     const en_ = createT("en", TIME_CATALOGS);
     const fr_ = createT("fr", TIME_CATALOGS);
-    expect(releaseAskVerbs(en_, false).blocked).toBe(
-      en["release.ask.blocked"]
-    );
-    expect(releaseAskVerbs(fr_, false).blocked).toBe(
-      fr["release.ask.blocked"]
-    );
+    expect(releaseAskVerbs(en_, false).blocked).toBe(en["release.ask.blocked"]);
+    expect(releaseAskVerbs(fr_, false).blocked).toBe(fr["release.ask.blocked"]);
     expect(fr["release.ask.blocked"]).not.toBe(en["release.ask.blocked"]);
     expect(releaseAskVerbs(en_, true).blocked).toBeNull();
     expect(releaseAskVerbs(en_, null).blocked).toBeNull();
@@ -83,7 +79,9 @@ describe("the release ask on the document", () => {
     const ask = { targetType: "document", proposalType: "release" };
     expect(isReleaseAsk(ask)).toBe(true);
     expect(isReleaseAsk({ ...ask, proposalType: "update" })).toBe(false);
-    expect(isReleaseAsk({ targetType: 3, proposalType: undefined })).toBe(false);
+    expect(isReleaseAsk({ targetType: 3, proposalType: undefined })).toBe(
+      false
+    );
   });
 
   it("speaks French: valider, version validée", () => {

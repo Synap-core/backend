@@ -131,10 +131,13 @@ describe("the Versions section", () => {
 
   it("every version is a door that names what it opens; the one read is marked", () => {
     const html = draw({ reading: { at: "r-2", compare: null } });
-    expect(html).toContain('aria-label="Read release 2 (Pricing agreed)"');
-    expect(html).toContain('aria-label="Read the working copy"');
+    // The accessible name starts with the visible text, then says what it opens.
     expect(html).toMatch(
-      /aria-label="Read release 2 \(Pricing agreed\)" aria-current="page"/
+      /aria-label="[^"]+\. Read release 2 \(Pricing agreed\)"/
+    );
+    expect(html).toMatch(/aria-label="[^"]+\. Read the working copy"/);
+    expect(html).toMatch(
+      /aria-label="[^"]+\. Read release 2 \(Pricing agreed\)" aria-current="page"/
     );
     expect(html).toContain("data-release-compare");
   });

@@ -114,9 +114,7 @@ export function ReleaseAsk({ release }: { release: ReleaseRequestView }) {
  * names. The pod says who may release (`useCanRelease`); an editor is told so
  * and cannot press Release.
  */
-export function useReleaseAskVerbs(
-  documentId: string | null
-): ReleaseAskVerbs {
+export function useReleaseAskVerbs(documentId: string | null): ReleaseAskVerbs {
   const t = useT(TIME_CATALOGS);
   const read = useCanRelease(documentId);
   return releaseAskVerbs(t, documentId && read.known ? read.can : null);
