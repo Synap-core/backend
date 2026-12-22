@@ -145,6 +145,13 @@ export const POD_CARE_COPY_EN = {
   "podCare.queue.step.doctor":
     "Run `synap doctor`: it checks the database and the services the job needs.",
 
+  "podCare.vaultKey.label": "Give your pod its vault key",
+  "podCare.vaultKey.why":
+    "Your pod has no VAULT_SERVER_KEY, so it cannot encrypt webhook signing secrets. Kept in plain text: {count}. Senders keep working.",
+  "podCare.vaultKey.step.update":
+    "On the pod host, run `synap update --force`: it adds VAULT_SERVER_KEY to deploy/.env if there is none, then restarts the pod, which moves the secrets into the vault.",
+  "podCare.vaultKey.step.manual":
+    "If the pod had a key before, put that same key back in deploy/.env instead (a new one cannot read what the old one encrypted), then restart.",
   "podCare.extension.label": "Update the TimescaleDB extension",
   "podCare.extension.why":
     "The database runs TimescaleDB {installed}; its postgres image ships {available}. Background jobs (compression, retention) can fail until it is updated.",

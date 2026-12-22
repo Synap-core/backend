@@ -42,6 +42,7 @@ import {
 import { isSetupRequiredLike } from "./services/proposals/setup-required-error.js";
 import { auditLogMiddleware } from "./middleware/audit-log.js";
 import { readOnlyGuardMiddleware } from "./middleware/read-only-guard.js";
+import { attentionShare } from "./services/signals/attention-share.js";
 import {
   guestContainmentMiddleware,
   podAccessReportMiddleware,
@@ -177,6 +178,22 @@ const browserPersonMiddleware = t.middleware((opts) =>
 );
 
 /**
+ * A person's own write (approving a proposal, answering an ask, finishing a
+ * capture) drops their kept needs-you answers (`attention-share.ts`), so
+ * their next count reads the change instead of an answer up to 5 s old. An
+ * agent's write does not: it lands within the keep time, and agents write
+ * often enough that dropping on each would undo the sharing.
+ */
+const needsYouDropMiddleware = t.middleware(async (opts) => {
+  const result = await opts.next();
+  const { userId, agentUserId } = opts.ctx;
+  if (opts.type === "mutation" && userId && !agentUserId) {
+    attentionShare.dropUser(userId);
+  }
+  return result;
+});
+
+/**
  * Public procedure (no auth required)
  * Base error-catching middleware applied to all procedures, then guest
  * containment: every procedure is built from this one, so a signed-in guest's
@@ -218,6 +235,7 @@ export const protectedProcedure = publicProcedure
   })
   .use(podAccessReportMiddleware)
   .use(readOnlyGuardMiddleware)
+  .use(needsYouDropMiddleware)
   .use(auditLogMiddleware);
 
 /**

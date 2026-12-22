@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   archive: vi.fn(),
   update: vi.fn(),
   ignore: vi.fn(),
+  extension: vi.fn(),
   move: vi.fn(),
   grant: vi.fn(),
   moveToSpace: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock("../routers/workspaces.js", () => ({
         archive: h.archive,
         update: h.update,
         setHealthIgnore: h.ignore,
+        setExtension: h.extension,
       };
     },
   },
@@ -106,6 +108,7 @@ beforeEach(() => {
     h.archive,
     h.update,
     h.ignore,
+    h.extension,
     h.move,
     h.grant,
     h.moveToSpace,
@@ -212,6 +215,24 @@ describe("MCP tools call the doors", () => {
     expect(
       await call("synap_update_workspace", { workspaceId: WS })
     ).toHaveProperty("error");
+  });
+
+  it("synap_update_workspace switches an extension with the acting agent, alone", async () => {
+    h.extension.mockResolvedValue({ status: "proposed", proposalId: "p" });
+    const extension = { slug: "grants", on: false };
+    expect(
+      await call("synap_update_workspace", { workspaceId: WS, extension })
+    ).toMatchObject({ status: "proposed", proposalId: "p" });
+    expect(h.extension).toHaveBeenCalledWith({ workspaceId: WS, ...extension });
+    expect(h.ctxs[0]).toMatchObject({ agentUserId: AGENT, workspaceId: WS });
+    expect(
+      await call("synap_update_workspace", {
+        workspaceId: WS,
+        name: "N",
+        extension,
+      })
+    ).toHaveProperty("error");
+    expect(h.update).not.toHaveBeenCalled();
   });
 
   it("synap_ignore_health_finding forwards key, reason and reasoning with the acting agent; clear drops the reason", async () => {
@@ -356,6 +377,27 @@ describe("Hub REST routes", () => {
     const res = await send("POST", `/workspaces/nope/archive`, {});
     expect(res.status).toBe(400);
     expect(h.archive).not.toHaveBeenCalled();
+  });
+
+  it("PATCH /workspaces/:id switches an extension; with a name it is a 400", async () => {
+    h.extension.mockResolvedValue({ status: "proposed", proposalId: "p" });
+    const extension = { slug: "grants", on: true };
+    const res = await send("PATCH", `/workspaces/${WS}`, {
+      extension,
+      reasoning: "needed again",
+    });
+    expect(res.status).toBe(202);
+    expect(h.extension).toHaveBeenCalledWith({
+      workspaceId: WS,
+      ...extension,
+      reasoning: "needed again",
+    });
+    const both = await send("PATCH", `/workspaces/${WS}`, {
+      name: "N",
+      extension,
+    });
+    expect(both.status).toBe(400);
+    expect(h.update).not.toHaveBeenCalled();
   });
 
   it("PATCH /workspaces/:id renames", async () => {

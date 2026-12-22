@@ -202,7 +202,7 @@ function goalSessions(goalIds: string[]): SQL {
       FROM ${focusSessions} WHERE ${filed}
     UNION
     SELECT ${focusSessions.id}::text AS id, ${links.toId} AS key, ${focusSessions.status} AS status
-      FROM ${links} JOIN ${focusSessions} ON ${focusSessions.id}::text = ${links.fromId}
+      FROM ${links} JOIN ${focusSessions} ON ${focusSessions.id} = ${uuidFromTextSql(drizzleSql`${links.fromId}`)}
      WHERE ${serving}`;
 }
 
@@ -390,7 +390,7 @@ export async function readGoalGroupWork(
          AND ${links.toType} = 'session'
     )
     SELECT DISTINCT ${focusSessions.id}::text AS id, 'all' AS key
-      FROM lineage JOIN ${focusSessions} ON ${focusSessions.id}::text = lineage.id
+      FROM lineage JOIN ${focusSessions} ON ${focusSessions.id} = ${uuidFromTextSql(drizzleSql`lineage.id`)}
      WHERE ${workAndTrackedRunsWhere()}`;
   const [counted, moved] = await Promise.all([
     db.execute(

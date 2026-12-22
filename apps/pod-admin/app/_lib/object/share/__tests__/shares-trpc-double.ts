@@ -33,5 +33,15 @@ export function sharesTrpcDouble(
     publish: { useMutation: mutation },
     revokePublication: { useMutation: mutation },
     setPolicy: { useMutation: mutation },
+    // Share with a person: a page that draws Share for a view reads these
+    // only once the popover opens, so by default nothing is asked.
+    listShares: {
+      useQuery: () => ({
+        data: undefined,
+        error: null,
+        refetch: async () => ({}),
+      }),
+    },
+    share: { useMutation: mutation },
   };
 }

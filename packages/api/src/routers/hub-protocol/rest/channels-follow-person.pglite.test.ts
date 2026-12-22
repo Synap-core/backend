@@ -442,8 +442,9 @@ describe("GET /entities/:id/channels — a person's channels", () => {
   it("a key that never asked for channel.read is refused at the fence", async () => {
     const res = await get("noChannel", `/entities/${LEAD}/channels`);
     expect(res.status).toBe(403);
+    // `channel.read` would open it: a permission to ask for.
     expect(((await res.json()) as { code?: string }).code).toBe(
-      "GRANT_DOOR_UNSUPPORTED"
+      "GRANT_PERMISSION_MISSING"
     );
   });
 });

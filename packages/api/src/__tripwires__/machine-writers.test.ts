@@ -247,7 +247,8 @@ const WRITERS: Writer[] = [
     to,
     scanned: false,
   })),
-  // playbooks: the update door's stated status, the archive door, a revert
+  // playbooks: the update door's stated status, the archive door, a revert,
+  // an extension switched off (pauses what is active) and on again
   {
     machine: "playbook",
     file: "packages/api/src/routers/playbooks.ts",
@@ -266,6 +267,18 @@ const WRITERS: Writer[] = [
     file: "packages/api/src/services/reversibility/safe-revert.ts",
     from: PLAYBOOK_ANY,
     to: ["archived"],
+  },
+  {
+    machine: "playbook",
+    file: "packages/api/src/services/extensions/switch.ts",
+    from: ["active"],
+    to: ["paused"],
+  },
+  {
+    machine: "playbook",
+    file: "packages/api/src/services/extensions/switch.ts",
+    from: ["paused"],
+    to: ["active"],
   },
 ];
 

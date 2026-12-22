@@ -59,7 +59,8 @@ const NOTHING_WAITS: ProposalWaits = { waits: false };
  */
 export async function resolveProposalWaits(
   rows: readonly ProposalWaitsRow[],
-  reader: SessionReader | "pod"
+  reader: SessionReader | "pod",
+  executor: typeof db = db
 ): Promise<Map<string, ProposalWaits>> {
   const pending = rows.filter((r) => r.status === "pending");
   const sessionIds = [
@@ -71,7 +72,7 @@ export async function resolveProposalWaits(
   ];
   const [sessions, parked] = await Promise.all([
     sessionIds.length > 0
-      ? db
+      ? executor
           .select({
             id: focusSessions.id,
             status: focusSessions.status,
@@ -86,7 +87,7 @@ export async function resolveProposalWaits(
           )
       : Promise.resolve([]),
     sessionIds.length > 0
-      ? db
+      ? executor
           .select({ sessionId: playbookRuns.sessionId })
           .from(playbookRuns)
           .where(

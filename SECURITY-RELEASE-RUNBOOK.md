@@ -67,6 +67,21 @@ release manifest keylessly with cosign; `install.sh` and the `synap` operator
 CLI check that signature. It creates GitHub releases and tags but never pushes a
 commit to a branch, so the `main` ruleset (§6) does not affect it.
 
+### 3.1 The security review a stable release needs
+
+A `v*` tag builds nothing unless its exact commit carries a passing
+`security/release-review` status. The Synap pod playbook "Review security
+before a release" posts it, each Monday and on demand; `pnpm release stable`
+tags the newest fast release that passed. Fast releases do not need it.
+
+- Tag refused as not reviewed: run the playbook on that commit, then re-run the
+  failed job.
+- Hotfix that can not wait: the founder posts the verdict himself, with the
+  reason, and it stays on the commit:
+  `node scripts/ci/security-review.mjs post <sha> --state passed --report <https link> --note "hotfix: <why>"`
+- Scan any of our repos by hand:
+  `node scripts/security/scan.mjs --dir <checkout> --base <last stable tag>`
+
 ## 4. Cross-repo read token (transition)
 
 CI lays out private sibling repositories beside this checkout for the

@@ -25,6 +25,7 @@ import {
   DESTRUCTIVE_DOOR_REFUSED,
   DESTRUCTIVE_DOOR_REFUSED_CODE,
   destructiveDoorAllowed,
+  fenceRefusalCode,
   isDelegationDoorAllowed,
   isDelegationDoorRefusal,
   GRANT_OWNER_WIDE_UNSUPPORTED,
@@ -412,10 +413,12 @@ async function authenticateIsDelegation(
         grant,
         askedSpace
       );
+      // The code follows `missing`: a permission to ask for is never told
+      // as a door no permission opens (`fenceRefusalCode`).
       return c.json(
         {
           error: refusal.error,
-          code: "GRANT_DOOR_UNSUPPORTED",
+          code: fenceRefusalCode(refusal.missing),
           ...(refusal.missing ? { missing: refusal.missing } : {}),
         },
         403

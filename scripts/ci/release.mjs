@@ -8,9 +8,9 @@
  *       new migrations), the last automatic release runs, what blocks them,
  *       and any run waiting for the founder's approval.
  *   pnpm release stable [--bump patch|minor|major | --version vX.Y.Z] [--dry-run] [--yes]
- *       Cut a stable release: tag the commit of the newest FAST release (it
- *       already passed main's post-merge CI and the release checks), with a
- *       changelog of the pull requests since the last stable tag, push the
+ *       Cut a stable release: tag the commit of the newest FAST release that
+ *       passed the security review (security-review.mjs; it already passed
+ *       main's post-merge CI and the release checks), with a changelog of the pull requests since the last stable tag, push the
  *       tag and print the run to approve. The founder's act (decision
  *       ffaafe15): once approved, every client pod that is not pinned updates.
  *   node scripts/ci/release.mjs blocked          (release-blocked.yml)
@@ -57,6 +57,7 @@ import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { podClient } from "./culprit-finder.mjs";
+import { readReview } from "./security-review.mjs";
 
 export const WORKFLOW = "docker-publish.yml";
 export const AUTOMATIC_EVENTS = new Set(["schedule", "workflow_run"]);
@@ -252,22 +253,37 @@ export function repoName() {
   return "Synap-core/backend";
 }
 
-/** The newest release of a channel: fast = main-<sha7>, stable = vX.Y.Z. */
-function latestRelease(repo, channel) {
+/** A channel's releases, newest first: fast = main-<sha7>, stable = vX.Y.Z. */
+function releasesOf(repo, channel) {
   const rows = ghJson(`repos/${repo}/releases?per_page=50`);
   const match = (t) =>
     channel === "fast" ? /^main-[0-9a-f]{7}$/.test(t) : !!parseVersion(t);
-  const r = rows
+  return rows
     .filter((x) => !x.draft && match(x.tag_name))
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-  return r
-    ? {
-        id: r.tag_name,
-        createdAt: r.created_at,
-        target: r.target_commitish,
-        url: r.html_url,
-      }
-    : null;
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((r) => ({
+      id: r.tag_name,
+      createdAt: r.created_at,
+      target: r.target_commitish,
+      url: r.html_url,
+    }));
+}
+const latestRelease = (repo, channel) => releasesOf(repo, channel)[0] ?? null;
+
+/**
+ * The newest of `releases` (newest first) whose commit passed the security
+ * review, how many newer ones it skips, and the newest one's own verdict.
+ * A failed review stops the search: what it found is in the older commits
+ * too until someone shows otherwise, so an older pass must not hide it.
+ */
+export function pickReviewed(releases, review) {
+  for (const [skipped, release] of releases.entries()) {
+    const r = review(release.target);
+    if (r.verdict === "passed") return { release, skipped, review: r };
+    if (r.verdict === "failed")
+      return { release: null, failed: release, review: r };
+  }
+  return { release: null };
 }
 
 /** Recent runs of the release workflow, newest first, each with its verdict and blocker. */
@@ -417,11 +433,21 @@ async function stable(argv) {
   const repo = repoName();
   const dryRun = argv.includes("--dry-run");
   git(["fetch", "--quiet", "--tags", "origin", "main"]);
-  const fast = latestRelease(repo, "fast");
-  if (!fast)
+  const fasts = releasesOf(repo, "fast");
+  if (fasts.length === 0)
     throw new Error(
       "no fast release found: nothing has passed the release checks to tag"
     );
+  const picked = pickReviewed(fasts, (sha) => readReview(repo, sha));
+  if (picked.failed)
+    throw new Error(
+      `the security review of ${picked.failed.id} failed: ${picked.review.note} ${picked.review.report ?? ""}`
+    );
+  if (!picked.release)
+    throw new Error(
+      `no recent fast release passed the security review. Run the pod playbook "Review security before a release" on ${fasts[0].id} (${fasts[0].target}).`
+    );
+  const fast = picked.release;
   const sha = fast.target;
   if (!/^[0-9a-f]{40}$/.test(sha))
     throw new Error(`fast release ${fast.id} names no commit (${sha})`);
@@ -461,6 +487,13 @@ async function stable(argv) {
   console.log(
     `Release ${version} = ${fast.id} (${sha.slice(0, 9)}, ${fast.createdAt.slice(0, 10)})`
   );
+  console.log(
+    `Security review: passed. ${picked.review.note} ${picked.review.report ?? ""}`
+  );
+  if (picked.skipped > 0)
+    console.log(
+      `${picked.skipped} newer fast release(s) are not reviewed and stay out of this one.`
+    );
   console.log(
     `Since ${last}: ${prs.length} pull requests, ${migrations} new migrations.`
   );

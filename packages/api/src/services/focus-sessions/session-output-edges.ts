@@ -65,6 +65,7 @@ import {
   focusSessions,
   links,
   WORKER_TARGET_LINK_ROLE,
+  uuidFromTextSql,
 } from "@synap/database";
 import { OPEN_SESSION_STATUSES } from "./session-statuses.js";
 
@@ -244,7 +245,7 @@ export async function getSessionOutputDependencies(
     .innerJoin(
       focusSessions,
       and(
-        eq(drizzleSql`${focusSessions.id}::text`, links.fromId),
+        eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`)),
         eq(focusSessions.userId, userId)
       )
     )
@@ -336,7 +337,7 @@ export async function outputDependentsOf(
     .innerJoin(
       focusSessions,
       and(
-        eq(drizzleSql`${focusSessions.id}::text`, links.fromId),
+        eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`)),
         eq(focusSessions.userId, userId)
       )
     )

@@ -135,6 +135,11 @@ const LEDGER: Readonly<Record<string, Row>> = {
     disposition: "guarded",
     reason: "writes the measured reach (finding 4d8b5f83)",
   },
+  "POST /commands/:id/run": {
+    disposition: "guarded",
+    reason:
+      "runs an AI command: makes its thread and run and starts a Synap AI turn; a timed-out retry must not run it twice",
+  },
   // ── Writes, not wrapped, with the reason (the cap only goes down) ──
   "POST /chat/turns": {
     disposition: "unwrapped-write",

@@ -159,6 +159,7 @@ import {
   links,
   tools,
   playbookRuns,
+  sessionStageRuns,
   createWait,
   db,
 } from "@synap/database";
@@ -173,6 +174,8 @@ import {
   RUN_CONTINUE_SLOT_LABEL,
   RUN_TURNS_META_KEY,
 } from "../../runs/run-turn-end.js";
+import { REFUSED_RUN_LEAD } from "../../runs/run-access-refusals.js";
+import { accessRefusals } from "@synap/database/schema";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import { registerThreadsRoutes } from "../../../routers/hub-protocol/rest/threads.js";
 import { raiseRunAsk } from "../../runs/run-ask.js";
@@ -390,6 +393,10 @@ describe("the answer loop", () => {
       links,
       tools,
       playbookRuns,
+      // What a gate refused, and in which session (0484).
+      accessRefusals,
+      // A run's end fences its stage runs (`setRunStatus`).
+      sessionStageRuns,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
@@ -1076,6 +1083,52 @@ describe("the answer loop", () => {
     ).rows;
     expect(turn.content).toBe(posted!.content);
     expect(String(turn.content)).not.toContain(idea);
+  });
+
+  // Root causes ed69d327 (session 76625bfe): each Yes to "Continue at Read
+  // the marks?" woke the agent into the refusal its last turn hit.
+  it("ed69d327: a YES to 'Keep the run going' on a run a gate refused starts no turn: the run ends saying what to allow", async () => {
+    const { sessionId, channelId, runId } = await stoppedRunAsking();
+    await q(
+      `insert into access_refusals (id, api_key_id, user_id, permissions, permissions_key, door, count, first_seen_at, last_seen_at, last_session_id)
+       values ($1, $2, $3, $4, $5, 'POST /capabilities/run', 1, now(), now() + interval '1 second', $6)`,
+      [
+        randomUUID(),
+        randomUUID(),
+        IS_AGENT,
+        ["capability.web_search.run"],
+        "capability.web_search.run",
+        sessionId,
+      ]
+    );
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      {
+        expectedLabel: RUN_CONTINUE_SLOT_LABEL,
+        value: { type: "confirm", confirmed: true },
+        text: "Yes, keep going",
+      }
+    );
+    expect(await res.json()).toMatchObject({ triggered: false });
+    expect(h.triggers).toHaveLength(0);
+    const [run] = (
+      await q<{ status: string; error: string | null }>(
+        `select status, error from playbook_runs where id = $1`,
+        [runId]
+      )
+    ).rows;
+    expect(run!.status).toBe("failed");
+    expect(run!.error?.startsWith(REFUSED_RUN_LEAD)).toBe(true);
+    expect(run!.error).toContain("(capability.web_search.run)");
+    const notices = (
+      await q<{ role: string; content: string }>(
+        `select role, content from messages where channel_id = $1 and role = 'system'`,
+        [channelId]
+      )
+    ).rows.filter((m) => m.content.startsWith(REFUSED_RUN_LEAD));
+    expect(notices).toHaveLength(1);
   });
 
   it("a NO to 'Keep the run going' is still a run turn, with no checkpoint (review of backend#824)", async () => {

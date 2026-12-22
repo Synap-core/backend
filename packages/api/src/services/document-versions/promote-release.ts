@@ -124,7 +124,7 @@ export interface PromoteDocumentVersionResult {
  * (NOT_FOUND for an invisible document, FORBIDDEN for a reader), then the
  * manager rule above.
  */
-async function releaseRefusal(
+export async function releaseRefusal(
   userId: string,
   doc: { workspaceId: string | null; userId: string }
 ): Promise<string | null> {

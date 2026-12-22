@@ -1,0 +1,30 @@
+name: PR events
+
+# A PR of this repository was opened, reopened or closed. This run only marks
+# the event: its finished run wakes pod-observations.yml (workflow_run, the
+# default branch's copy, the one place the pod key lives), which reads the PR
+# from GitHub's API and posts dev.pr_opened / dev.pr_merged / dev.pr_closed
+# (scripts/pod-observation.mjs prEventObservation).
+#
+# SECURITY: a pull_request run is the PR branch's own copy of this file, so
+# it must hold NO secret, check out nothing and run no PR code, and nothing
+# it prints or produces is ever read (pinned by
+# scripts/ci/draft-tests.tripwire.test.ts). Not pull_request_target: GitHub
+# refuses it on this public repository (depends-on.yml's header).
+
+on:
+  pull_request:
+    types: [opened, reopened, closed]
+
+permissions: {}
+
+jobs:
+  event:
+    name: PR event (for the pod)
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Mark the event
+        env:
+          ACTION: ${{ github.event.action }}
+        run: echo "pull_request $ACTION; pod-observations.yml reads the PR from the API."

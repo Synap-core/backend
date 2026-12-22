@@ -33,6 +33,7 @@ import { frameT } from "./frame-copy";
 import { useBeside } from "../../beside/beside-host";
 import { useFrameProject } from "../../lens/frame-project";
 import { handleFrameSelection, useFrameSelection } from "./frame-selection";
+import { handleFrameDecisions, useFrameDecisions } from "./frame-decisions";
 
 /**
  * Listens to the frame's link messages while `live`, and returns the
@@ -51,6 +52,8 @@ export function useFrameLinkDoor(
   // Beside a map that shows its selected node (Data, Engine): a node's click
   // selects it there instead of opening it (`frame-selection.ts`).
   const selection = useFrameSelection();
+  // Inside a document edit's frame, what the person staged (contract 54).
+  const decisions = useFrameDecisions();
   // Inside a project, a goal the cell opens opens in the project.
   const project = useFrameProject();
   const env = useMemo(
@@ -73,13 +76,14 @@ export function useFrameLinkDoor(
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current?.contentWindow ?? null;
       if (selection && handleFrameSelection(event, frame, selection)) return;
+      if (decisions && handleFrameDecisions(event, frame, decisions)) return;
       if (!handleFrameLink(event, frame, env)) {
         handleFrameOpen(event, frame, env);
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [frameRef, live, run, env, selection]);
+  }, [frameRef, live, run, env, selection, decisions]);
 
   const t = frameT();
   return (
