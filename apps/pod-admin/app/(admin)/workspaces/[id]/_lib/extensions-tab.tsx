@@ -169,7 +169,7 @@ export function ExtensionsTab({ workspaceId }: { workspaceId: string }) {
               (ext.slug in waiting && waiting[ext.slug] !== ext.state)
             }
             onSwitch={(on) =>
-              on ? setAsked(ext.slug) : setAsked(ext.slug)
+              on ? void switchTo(ext, true) : setAsked(ext.slug)
             }
           />
         ))}
@@ -427,7 +427,7 @@ function Answer({ last, t }: { last: Last; t: T }) {
               ))}
             </ul>
           )}
-          {answer.status === "proposed" && (
+          {answer.status === "proposed" && answer.message === "" && (
             <Button
               as={Link}
               href={`/proposal/${encodeURIComponent(answer.proposalId)}`}
