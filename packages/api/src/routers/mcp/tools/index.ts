@@ -473,7 +473,7 @@ const PLAYBOOK_PROCESS_INPUT = {
   ),
   activators: withoutAdvertisedBounds(
     playbookActivatorsSchema.describe(
-      "Workers: when the process starts on its subject (`run_ended` = a link: when a run of `playbook` ends). Mode 'propose' (default) or 'run' (only when cheap and safe). Grammar: skill system/synap/processes. Needs subjectProfileSlug (a schedule may run without); each compiles to a governed rule the owner can pause."
+      "Workers, when it starts: skill system/synap/processes (grammar, modes, params)."
     )
   ),
   humanOnlyStatuses: humanOnlyStatusesSchema.describe(
@@ -1908,7 +1908,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially."
+            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first runs or its reply was undelivered; two real repeats stay two."
           ),
         title: z.string(),
         content: z
@@ -2282,7 +2282,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Omit and identical content is deduped automatically; pass one to make a retry idempotent even if its content changed trivially."
+            "Optional: a stable key so a retry returns the PRIOR write, not a duplicate. Without one, an identical call collapses only while the first runs or its reply was undelivered; two real repeats stay two."
           ),
         userId: z
           .string()
@@ -6348,7 +6348,7 @@ export function toolDefinitions() {
           .boolean()
           .optional()
           .describe(
-            "true = this project holds demo data: its records leave every list, count, search and recall (still readable by id and when this project is the focus) and fire only automations scoped to this project. false = real data again."
+            "true = demo data: its records leave every list, count, search and recall (still readable by id or as the focus) and fire only its own automations. false = real data again."
           ),
         homeWorkspaceId: z
           .string()
@@ -6361,6 +6361,13 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe("One of its live goals; null clears it."),
+        hostedOn: z
+          .record(z.string(), z.unknown())
+          .nullable()
+          .optional()
+          .describe(
+            "Link to another (team) pod or one project there: {podId (id, not a URL), projectId (omit = whole pod), name, status, checkedAt}. null removes."
+          ),
         reasoning: z
           .string()
           .optional()
@@ -7298,7 +7305,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Plain posts also dedup on identical content automatically — EXCEPT a post that triggers the AI (triggerAI:true), which never content-dedups (two identical prompts are two real turns); pass a key there for at-most-once turn semantics."
+            "Optional: a stable key so a retry returns the PRIOR message, not a duplicate. Without one, an identical post collapses only while the first runs or its reply was undelivered. triggerAI:true posts never collapse (two identical prompts are two real turns); pass a key for at-most-once turns."
           ),
         channelId: z.string().optional().describe("Channel UUID to post into"),
         content: z.string(),

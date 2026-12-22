@@ -175,6 +175,13 @@ export const vocabularySentencesEn = {
     "{who} does not take {work}: it takes {takes} only.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} does not take {work}: what its program accepts and what its computer takes have nothing in common.",
+  // `resolveAccessWidenTitle`: the ONE card for a missing permission (an
+  // open access request, plan aad5dabc S1): what was blocked, the key, and
+  // what it needs (`{needs}`: the permissions' own labels, then "and N more").
+  "vocabulary.accessWiden.needs":
+    '{more, plural, =0 {API key "{key}" needs: {needs}} other {API key "{key}" needs: {needs} and # more}}',
+  "vocabulary.accessWiden.needsFor":
+    '{more, plural, =0 {For "{work}", API key "{key}" needs: {needs}} other {For "{work}", API key "{key}" needs: {needs} and # more}}',
   // `resolveOrchestratorHandOffLine`: the person's "my orchestrator may hand
   // work without asking" switch for one space (`governanceRules.
   // orchestratorHandOff`); `{who}` is the orchestrator's name.

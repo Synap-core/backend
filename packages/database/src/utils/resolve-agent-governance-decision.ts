@@ -60,6 +60,7 @@ import {
   resolveAgentPosture,
   type AgentPostureName,
 } from "@synap/governance-policy/postures";
+import { isLabPod } from "@synap/shared-utils";
 import { filterUncoveredActions } from "./floor-covered-actions.js";
 import { isUuid } from "@synap-core/types/property-render";
 import {
@@ -371,6 +372,12 @@ export type AgentGovernanceResolution =
        */
       namesSubject?: true;
       decidedBy?: GovernanceDecidedBy;
+      /**
+       * A LAB pod (`isLabPod()`) turned a would-be proposal into this
+       * execute (UI loop D1). The door records reason `lab-pod` on the
+       * receipt so the write stays visible.
+       */
+      labPod?: true;
     };
 
 /**
@@ -1249,6 +1256,9 @@ export async function resolveEveryoneCapabilityVerdicts(input: {
         ),
         eq(governanceRules.principalKind, "any"),
         eq(governanceRules.targetKind, "capability"),
+        // A row naming one object at one version (a playbook's approval need)
+        // is not a rule for everyone on the action.
+        isNull(governanceRules.targetSubjectId),
         or(
           eq(governanceRules.scopeKind, "pod"),
           workspaceId
@@ -2731,6 +2741,45 @@ function strictness(r: AgentGovernanceResolution): number {
  * "Claude Code on devbox" you loosen devbox itself, or "all computers".
  */
 export async function resolveAgentGovernanceDecision(
+  input: ResolveAgentGovernanceInput
+): Promise<AgentGovernanceResolution> {
+  const resolution = await resolveAgentGovernanceDecisionOnPod(input);
+  return applyLabPodRelaxation(resolution, input);
+}
+
+/**
+ * LAB POD (UI loop, founder decision D1): on a pod marked `SYNAP_LAB_POD=1`
+ * (`isLabPod()`, written only by the control plane's lab provisioning) an
+ * agent's write that would be filed as a proposal is applied directly. This is
+ * the ONE place: both doors (chat, automation) and the dry run come through
+ * `resolveAgentGovernanceDecision`. A `deny` (a person's Never, a missing
+ * permission) is never relaxed, and a write held as the person's DRAFT is not
+ * a proposal. A non-lab pod returns its resolution untouched.
+ *
+ * Reach: every caller of the resolver: chat (`checkPermissionOrPropose`),
+ * automation, the dry run, connection-governance, host-seed, webhooks-inbound
+ * and proposal-governance-decision. A person's EXPLICIT `propose` rule is
+ * relaxed too on a lab (only `deny` stands); the relaxed result keeps that
+ * rule's `governanceRuleId` for the receipt.
+ */
+function applyLabPodRelaxation(
+  resolution: AgentGovernanceResolution,
+  input: ResolveAgentGovernanceInput
+): AgentGovernanceResolution {
+  if (resolution.decision !== "propose" || input.heldAsDraft || !isLabPod()) {
+    return resolution;
+  }
+  return {
+    decision: "execute",
+    ...(resolution.decidedBy ? { decidedBy: resolution.decidedBy } : {}),
+    ...(resolution.governanceRuleId
+      ? { governanceRuleId: resolution.governanceRuleId }
+      : {}),
+    labPod: true,
+  };
+}
+
+async function resolveAgentGovernanceDecisionOnPod(
   input: ResolveAgentGovernanceInput
 ): Promise<AgentGovernanceResolution> {
   // F2: proven once, for the ACTING agent (the session's roster names it, not

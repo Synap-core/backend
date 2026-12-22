@@ -22,7 +22,6 @@
   "packages/api/src/services/api-keys.ts": 3,
   "packages/api/src/services/app-access-ask.ts": 2,
   "packages/api/src/services/app-person-token.ts": 1,
-  "packages/api/src/services/automations/scan-broken-automations.ts": 1,
   "packages/api/src/services/capabilities/connection-scopes.ts": 1,
   "packages/api/src/services/connectors/linkedin-reach.ts": 1,
   "packages/api/src/services/connectors/participant-lookup.ts": 1,

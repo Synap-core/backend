@@ -47,8 +47,7 @@
  * registered (`guardHubWrites` in `routers/hub-protocol/_middleware/
  * guarded-write.ts`) unless it runs before auth or answers a one-shot secret.
  * The few doors left outside are allowlisted with their reason in
- * `__tripwires__/write-request-doors.allowlist.json`. Each door's own dedup
- * stays until PR 4.
+ * `__tripwires__/write-request-doors.allowlist.json`.
  *
  * A REPEATABLE write (a rerun, a trigger, a lease: an identical repeat is a
  * new intent) is never collapsed by its content; it still answers `pending`

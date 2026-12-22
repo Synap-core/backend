@@ -173,7 +173,7 @@ function controlOf(
  * id, a project's space): read off the reader's spaces (`homeWriteAccess`),
  * for a space and a project alike. A pod admin with no seat is read-only too.
  */
-function homeAccessOf(
+export function homeAccessOf(
   scope: HomeScope,
   write: HomeControl["write"]
 ): ReturnType<typeof homeWriteAccess> {
@@ -188,8 +188,11 @@ export function ScopeHome({
   holdForFilter = false,
   onShowAll,
   unbound,
+  mapHref = null,
 }: {
   scope: HomeScope;
+  /** Where "Or open the map" leads, offered by the invitation only (a project's). */
+  mapHref?: string | null;
   /** Opens the picker: the ONE act of the invitation and of an undrawable Home. */
   control: HomeControl;
   /**
@@ -297,7 +300,7 @@ export function ScopeHome({
       return unbound ? (
         <>{unbound}</>
       ) : (
-        <Invitation scope={scope} control={control} />
+        <Invitation scope={scope} control={control} mapHref={mapHref} />
       );
   }
 }
@@ -310,9 +313,11 @@ export function ScopeHome({
 function Invitation({
   scope,
   control,
+  mapHref = null,
 }: {
   scope: HomeScope;
   control: HomeControl;
+  mapHref?: string | null;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const { write } = control;
@@ -341,9 +346,19 @@ function Invitation({
         </p>
       </div>
       {!waiting && access !== "read-only" && (
-        <Button size="sm" color="primary" onPress={control.open}>
-          {t("home.invite.choose")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" color="primary" onPress={control.open}>
+            {t("home.invite.choose")}
+          </Button>
+          {mapHref && (
+            <Link
+              href={mapHref}
+              className="text-small text-foreground/70 underline decoration-foreground/30 underline-offset-2 hover:text-foreground"
+            >
+              {t("home.invite.map")}
+            </Link>
+          )}
+        </div>
       )}
     </section>
   );

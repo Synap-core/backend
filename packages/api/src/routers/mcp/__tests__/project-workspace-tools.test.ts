@@ -147,6 +147,83 @@ describe("project/workspace MCP tools (DB-backed)", () => {
     expect(wsRow).not.toHaveProperty("settings");
   });
 
+  it("hostedOn: a human links a project to one in another pod through the MCP door; list and get show it; a URL as pod id is refused", async () => {
+    const link = {
+      podId: "pod_team-1",
+      projectId: randomUUID(),
+      name: "Sillage",
+      status: "active",
+      checkedAt: "2026-12-21T17:00:00.000Z",
+    };
+    const set = parse(
+      await executeMCPToolViaHubProtocol(
+        "synap_update_project",
+        { projectId, hostedOn: link },
+        human,
+        ["mcp.write"]
+      )
+    );
+    expect(set.error).toBeUndefined();
+    expect(set.status).toBe("updated");
+
+    const listed = parse(
+      await executeMCPToolViaHubProtocol("synap_list_projects", {}, human, [
+        "mcp.read",
+      ])
+    );
+    const row = listed.items.find((p: { id: string }) => p.id === projectId);
+    expect(row.hostedOn).toEqual(link);
+
+    const got = parse(
+      await executeMCPToolViaHubProtocol(
+        "synap_get_project",
+        { projectId },
+        human,
+        ["mcp.read"]
+      )
+    );
+    expect(got.project.metadata.hostedOn).toEqual(link);
+
+    // A URL is never a pod id: nothing changes.
+    const bad = await executeMCPToolViaHubProtocol(
+      "synap_update_project",
+      {
+        projectId,
+        hostedOn: { ...link, podId: "https://team.example.com" },
+      },
+      human,
+      ["mcp.write"]
+    ).then(
+      (r) => JSON.stringify(parse(r)),
+      (e: unknown) => String(e)
+    );
+    expect(bad).toMatch(/podId|invalid|BAD_REQUEST/i);
+    const after = parse(
+      await executeMCPToolViaHubProtocol("synap_list_projects", {}, human, [
+        "mcp.read",
+      ])
+    );
+    expect(
+      after.items.find((p: { id: string }) => p.id === projectId).hostedOn
+    ).toEqual(link);
+
+    // null removes it.
+    await executeMCPToolViaHubProtocol(
+      "synap_update_project",
+      { projectId, hostedOn: null },
+      human,
+      ["mcp.write"]
+    );
+    const cleared = parse(
+      await executeMCPToolViaHubProtocol("synap_list_projects", {}, human, [
+        "mcp.read",
+      ])
+    );
+    expect(
+      cleared.items.find((p: { id: string }) => p.id === projectId).hostedOn
+    ).toBeNull();
+  });
+
   it("refuses a link on a project the caller cannot see, and files NO proposal", async () => {
     const before = await db
       .select({ id: proposals.id })

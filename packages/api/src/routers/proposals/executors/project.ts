@@ -370,6 +370,15 @@ export function registerProjectExecutors(): void {
             ...("metadata" in innerData
               ? { metadata: innerData.metadata as Record<string, unknown> }
               : {}),
+            // `in`: `null` REMOVES the link. Merged against the project's
+            // metadata now, at approval; the door re-parses its shape.
+            ...("hostedOn" in innerData
+              ? {
+                  hostedOn: innerData.hostedOn as Parameters<
+                    typeof projectCaller.update
+                  >[0]["hostedOn"],
+                }
+              : {}),
           })
         );
       }

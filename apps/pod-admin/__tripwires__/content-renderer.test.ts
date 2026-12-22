@@ -617,6 +617,13 @@ describe("content is drawn, never injected", () => {
         // live preview (`HomePicker`): one Home frame at most, none for a
         // role or an empty kind (founder, 22 Dec 2026, Kind Home).
         join("app", "(admin)", "kinds", "_lib", "kind-page.tsx"),
+        // A project's map (design note 39964291 §3): the Map row of its
+        // sidebar, the `space-map` cell anchored to the project, one frame.
+        join("app", "(admin)", "projects", "[id]", "map", "page.tsx"),
+        // The lens header's About panel draws the project's editable mark
+        // (`EditableIdentityMark`, the bundle's icon-picker cell): one frame,
+        // mounted only while the panel is open.
+        join("app", "(admin)", "components", "lens-header.tsx"),
         // A space seen inside its project draws the space's Home narrowed to
         // the project (`ScopeHome`), like the space and project pages.
         join(

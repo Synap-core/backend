@@ -76,8 +76,19 @@ export function lexicalScore(terms: readonly string[], text: string): number {
   return 0.5 * avg;
 }
 
+/** True when every typed word matches a word of the title or the snippet. */
+export function coversEveryTerm(
+  terms: readonly string[],
+  title: string,
+  snippet?: string | null
+): boolean {
+  const words = [...searchWords(title), ...searchWords(snippet ?? "")];
+  return terms.every((t) => words.some((w) => wordMatch(t, w) > 0));
+}
+
 /**
- * A row's score. The title counts in full; a snippet (the words an index
+ * A row's score. A row that misses a typed word scores 0: "zebra plan" must
+ * not list every "plan" document (review 86f14e8d, K8). The title counts in full; a snippet (the words an index
  * matched inside the body) at 0.6, so a body match can pass the floor but
  * never outrank a title match.
  */
@@ -88,6 +99,7 @@ export function rowScore(args: {
   /** The source's own rank for this row, 0..1. */
   signal: number;
 }): number {
+  if (!coversEveryTerm(args.terms, args.title, args.snippet)) return 0;
   const title = lexicalScore(args.terms, args.title);
   const body = args.snippet ? 0.6 * lexicalScore(args.terms, args.snippet) : 0;
   const signal = Math.min(1, Math.max(0, args.signal));
