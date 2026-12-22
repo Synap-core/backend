@@ -240,7 +240,7 @@ export async function composeOntoBaseWorkspace(
       // writer's row lock, so a concurrent pack record is never lost.
       const records = recordPack && !stampIdentity;
       const anotherIsOff = (packs: TemplatePackEntry[] | undefined) =>
-        !!packs?.some((p) => p.slug !== overlaySlug && isPackOff(p));
+        !!packs?.some((p) => p.slug === "" && isPackOff(p));
       // What this one declares and an extension that is off hides shows again,
       // in the transaction that records the pack.
       const handBack = async (record?: PackRecord) => {
