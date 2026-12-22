@@ -26,7 +26,7 @@ describe("cannot-run vocabulary", () => {
     for (const code of CANNOT_RUN_CODES) {
       if (cannotRunKind(code) === "held") {
         expect(cannotRunDoor(code), code).not.toBeNull();
-        expect(cannotRunDoor(code)).toMatch(/^(pod-admin|cp):/);
+        expect(cannotRunDoor(code)).toMatch(/^(pod-admin|cp|session):/);
       } else {
         expect(cannotRunDoor(code), code).toBeNull();
       }
