@@ -265,7 +265,10 @@ describe("seedAdminUser", () => {
       kratosIdentityId: "lab-admin",
       email: "lab@cp.test",
       initialPodAdmin: true,
-      federatedIdentity: { issuerId: "cp", issuerSubject: "sub-lab" },
+      federatedIdentity: {
+        issuerId: "00000000-0000-4000-8000-0000000000c9",
+        issuerSubject: "sub-lab",
+      },
     });
     expect(await roleRow("lab-admin")).toEqual({
       pod_role: "admin",

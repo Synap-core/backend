@@ -73,7 +73,7 @@ const ALLOWED: Record<string, { max: number; why: string }> = {
     why: "assertPodOwnerForPodAdminSpace guards the member doors when the target IS the space (W5)",
   },
   // The space is not a domain space.
-  "packages/database/src/services/workspace-resolution-service.ts": {
+  "packages/database/src/utils/workspace-home.ts": {
     max: 1,
     why: "isDomainHomeWorkspace skips the space (W5)",
   },
