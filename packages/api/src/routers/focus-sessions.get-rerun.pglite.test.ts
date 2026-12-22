@@ -145,7 +145,7 @@ describe("focusSessions.get projects the rerun door's own availability", () => {
     expect((await get(id)).rerun).toEqual({ available: true });
 
     await q(
-      `insert into pgboss.job (name, state, data) values ('capture', 'created', $1::jsonb)`,
+      `insert into pgboss.job (name, state, data) values ('import-corpus', 'created', $1::jsonb)`,
       [JSON.stringify({ userId: USER, sessionId: id })]
     );
     expect((await get(id)).rerun).toEqual({

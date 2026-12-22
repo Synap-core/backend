@@ -30,7 +30,7 @@ import {
 import { summarizeAppConnectRequest } from "@synap-core/types/proposals/intent";
 import { resolveConnectionStateLabel } from "@synap-core/types/vocabulary";
 import { DAY_MS } from "../../../../lib/format";
-import type { StatusKind } from "../../components/status-pill";
+import type { StatusKind, StatusMark } from "../../components/status-pill";
 import { applicationsT } from "./copy";
 
 // ─── How it connects ─────────────────────────────────────────────────────────
@@ -82,13 +82,13 @@ const STATE_PILL: Record<ConnectionState, StatusKind> = {
   available: "unknown",
 };
 
-export function statePill(state: ConnectionState): {
-  kind: StatusKind;
-  label: string;
-} {
+export function statePill(state: ConnectionState): StatusMark {
+  const kind = STATE_PILL[state];
   return {
-    kind: STATE_PILL[state],
+    kind,
     label: resolveConnectionStateLabel(state, "app"),
+    // Healthy is quiet: a dot, the word kept for assistive tech.
+    ...(kind === "healthy" ? { quiet: true } : {}),
   };
 }
 
@@ -163,7 +163,7 @@ export interface AppRowView {
   reach: string;
   lastUsedAt: Date | string | null;
   state: ConnectionState;
-  status: { kind: StatusKind; label: string };
+  status: StatusMark;
   /** People counted in the header line ("16 people use them"). */
   peopleCount: number;
 }

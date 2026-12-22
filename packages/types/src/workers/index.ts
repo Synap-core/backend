@@ -147,6 +147,14 @@ export interface WorkerActivator {
    * and image processes theirs. See {@link skippedByOnly}.
    */
   only?: WorkerOnly;
+  /**
+   * Answers to the playbook's declared params, fixed by this start (an
+   * audience, a count, a market) and passed to every run it starts. Strings
+   * only: the compiled step resolves them as templates. `subjectId` names one
+   * fixed thing the run works on. Two starts of one trigger that differ by
+   * params are two starts ({@link workerActivatorKey} folds them into the key).
+   */
+  params?: Record<string, string>;
 }
 
 /**
@@ -247,6 +255,36 @@ export function isLinkActivatorKey(key: string | null | undefined): boolean {
 export const LINK_CHAIN_MAX = 32;
 
 export function workerActivatorKey(a: {
+  on: string;
+  status?: string | readonly string[] | null;
+  cron?: string | null;
+  playbook?: string | null;
+  outcome?: string | null;
+  params?: Record<string, string> | null;
+}): string {
+  const base = baseActivatorKey(a);
+  const p = a.params;
+  // No params: the key is byte-identical to the one before params existed.
+  if (!p || Object.keys(p).length === 0) return base;
+  return `${base}#${paramsDigest(p)}`;
+}
+
+/** FNV-1a over the params in key order: a short, stable, dependency-free tag. */
+function paramsDigest(p: Record<string, string>): string {
+  const text = JSON.stringify(
+    Object.keys(p)
+      .sort()
+      .map((k) => [k, p[k]])
+  );
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+function baseActivatorKey(a: {
   on: string;
   status?: string | readonly string[] | null;
   cron?: string | null;

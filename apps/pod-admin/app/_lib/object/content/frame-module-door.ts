@@ -87,6 +87,7 @@ export async function answerModuleRequest(
       };
     return { type: FRAME_MODULE_TYPE, id, source };
   } catch (err) {
+    // raw-detail: answered to the sandboxed renderer's code, not drawn
     const why = err instanceof Error ? err.message : String(err);
     return {
       type: FRAME_MODULE_TYPE,

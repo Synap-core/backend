@@ -66,6 +66,7 @@ import {
   readImportSourceLinks,
 } from "./import/import-source-links.js";
 import { aiEnrichImportItems } from "../import/import-ai.js";
+import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 import {
   deepStructureImportItems,
   makeGraphResolver,
@@ -1049,6 +1050,7 @@ export class ImportOrchestrator {
       workspaceId: wsId,
       sourceKind: `import:${input.source}`,
       entityKinds: [...validSlugs],
+      instructions: [EXCERPT_INSTRUCTION],
     });
     let deepStructureMeta: StructureRunMeta | null | undefined;
 
@@ -2251,6 +2253,7 @@ export class ImportOrchestrator {
       workspaceId: wsId,
       sourceKind: `import:${input.source}`,
       entityKinds: [...validSlugs],
+      instructions: [EXCERPT_INSTRUCTION],
     });
     let largeStructureMeta: StructureRunMeta | null | undefined;
 
@@ -2266,6 +2269,7 @@ export class ImportOrchestrator {
     let entityCount = 0;
     let relationCount = 0;
     let duplicatesMerged = 0;
+    let aiLinksDropped = 0;
     let linkedToExisting = 0;
     let documentCount = 0;
     let degradedToNote = 0;
@@ -2288,6 +2292,7 @@ export class ImportOrchestrator {
     };
     let sectionCopiesRemoved = 0;
     let extractedWithoutExcerpt = 0;
+    let extractedExcerptRejected = 0;
     let inventedFieldsDropped = 0;
     const kindCorrected: Record<string, number> = {};
 
@@ -2375,6 +2380,7 @@ export class ImportOrchestrator {
       entityCount += deep.stats.entityCount;
       relationCount += deep.stats.relationCount;
       duplicatesMerged += deep.stats.duplicatesMerged;
+      aiLinksDropped += deep.stats.aiLinksDropped;
       linkedToExisting += deep.stats.linkedToExisting;
       documentCount += deep.stats.documentCount;
       degradedToNote += deep.stats.degradedToNote;
@@ -2384,6 +2390,7 @@ export class ImportOrchestrator {
         extractedDropped[r as keyof typeof extractedDropped] += n;
       sectionCopiesRemoved += deep.stats.sectionCopiesRemoved;
       extractedWithoutExcerpt += deep.stats.extractedWithoutExcerpt ?? 0;
+      extractedExcerptRejected += deep.stats.extractedExcerptRejected ?? 0;
       inventedFieldsDropped += deep.stats.inventedFieldsDropped ?? 0;
       for (const [t, n] of Object.entries(deep.stats.kindCorrected))
         kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
@@ -2552,6 +2559,7 @@ export class ImportOrchestrator {
       entityCount,
       relationCount,
       duplicatesMerged,
+      aiLinksDropped,
       linkedToExisting,
       documentCount,
       degradedToNote,
@@ -2559,6 +2567,7 @@ export class ImportOrchestrator {
       extractedDropped,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
+      extractedExcerptRejected,
       inventedFieldsDropped,
       kindCorrected,
       sourceDocCount,

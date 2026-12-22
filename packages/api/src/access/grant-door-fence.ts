@@ -54,6 +54,7 @@ import {
   parsePlace,
 } from "@synap-core/types/grants";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { HEALTH_READ_PERMISSION } from "../services/access-requests/decider.js";
 import { UNCLASSIFIED_WRITE_ROUTES } from "./grant-door-write-baseline.js";
 
 /** How a fenced read door is bounded by a grant. */
@@ -128,17 +129,54 @@ export const NARROWED = (
 });
 /**
  * The capability verbs a key the fence bounds may still ask for BY NAME at
- * `POST /capabilities/execute`, outside the intent form (F2, permission wave
- * 19 Dec 2026: "Synap AI agents ask for permission instead of saying I
- * can't"): `market.search` (a read of the catalog) and `market.install`
- * (an install through a limited key ALWAYS files a `capability.install`
- * proposal: an agent's past the approval rows, a person's or an app's by
- * the capability gate's LIMITED_KEY_INSTALL floor, `runMarketInstall`). The permission IS the verb id: the AI preset holds
- * both (`AI_GATE_VERBS`), and the route checks it through the write gate's
- * grant rung (`grantWriteDenial`), which files the key's access request when
- * it is missing. Every other verb stays intent-only for such a key.
+ * `POST /capabilities/execute`, outside the intent form, each with the ONE
+ * named permission that admits it. A short named list, never a wildcard:
+ * every verb not listed here stays intent-only for such a key.
+ *
+ *  - `market.search` (a read of the catalog) and `market.install` (an
+ *    install through a limited key ALWAYS files a `capability.install`
+ *    proposal: an agent's past the approval rows, a person's or an app's by
+ *    the capability gate's LIMITED_KEY_INSTALL floor, `runMarketInstall`):
+ *    F2, permission wave 19 Dec 2026 ("Synap AI agents ask for permission
+ *    instead of saying I can't"). The permission IS the verb id: the AI
+ *    preset holds both (`AI_GATE_VERBS`), and the route checks it through the
+ *    write gate's grant rung (`grantWriteDenial`), which files the key's
+ *    access request when it is missing.
+ *  - `pod_health.read_section` (founder decision, 22 Dec 2026: "agents with
+ *    health.read"): no intent fits a pod-internal health read
+ *    (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire), so a
+ *    playbook's agent names it. Admitted on `health.read`, read exactly as
+ *    the verb's own read does (`holdsHealthRead`: a pattern naming `health`,
+ *    never a bare `*`); the read keeps its pod-admin floor. Without it the
+ *    route refuses with `GRANT_PERMISSION_MISSING` naming `health.read` and
+ *    files the key's access request.
  */
-export const FENCED_RAW_VERBS: readonly string[] = AI_MARKET_VERBS;
+export const FENCED_RAW_VERB_PERMISSIONS: Readonly<Record<string, string>> =
+  Object.freeze({
+    ...Object.fromEntries(AI_MARKET_VERBS.map((verb) => [verb, verb])),
+    "pod_health.read_section": HEALTH_READ_PERMISSION,
+  });
+
+/** The verbs of {@link FENCED_RAW_VERB_PERMISSIONS}. */
+export const FENCED_RAW_VERBS: readonly string[] = Object.keys(
+  FENCED_RAW_VERB_PERMISSIONS
+);
+
+/** The permission that admits a fenced key's raw verb, or null: not one. */
+export function fencedRawVerbPermission(verbId: string): string | null {
+  return Object.hasOwn(FENCED_RAW_VERB_PERMISSIONS, verbId)
+    ? FENCED_RAW_VERB_PERMISSIONS[verbId]!
+    : null;
+}
+
+/**
+ * The named permissions that open `POST /capabilities/execute` to a key
+ * holding no `capability … run`: those of {@link FENCED_RAW_VERB_PERMISSIONS}.
+ * The route then checks the ONE the named verb needs.
+ */
+const FENCED_RAW_VERB_HOLDS: readonly string[] = [
+  ...new Set(Object.values(FENCED_RAW_VERB_PERMISSIONS)),
+];
 
 export const REFUSED = (reason: string): FencedReadDoor => ({
   bound: "refused",
@@ -1972,11 +2010,13 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // marketplace verbs it may ask for by name (F2, 19 Dec 2026): searching
   // the marketplace (a read of the public catalog) and installing from it
   // (an install through a limited key is ALWAYS a proposal, the capability
-  // gate's LIMITED_KEY_INSTALL floor and `runMarketInstall`). The route
-  // checks that named permission again (`fencedRawVerb`).
+  // gate's LIMITED_KEY_INSTALL floor and `runMarketInstall`), and reading a
+  // pod health section on `health.read` (`pod_health.read_section`, 22 Dec
+  // 2026). The route checks the ONE permission the named verb needs again
+  // (`fencedRawVerb`, `admitFencedRawVerb`).
   [
     /^\/capabilities\/execute\/?$/,
-    NARROWED("capability", [], "run", { orHolds: FENCED_RAW_VERBS }),
+    NARROWED("capability", [], "run", { orHolds: FENCED_RAW_VERB_HOLDS }),
   ],
   // Measure one person's LinkedIn reach (`readLinkedinReach`, services/
   // channels/linkedin-reach-read.ts, finding 491ba787). It writes, but only
@@ -2013,6 +2053,27 @@ export const GRANT_SAFE_TRPC_QUERIES: ReadonlySet<string> = new Set([
 
 export const GRANT_DOOR_UNSUPPORTED =
   "This door does not support scoped keys yet: its reads are not bounded by a grant, so no permission opens it to this key (there is nothing to ask for). Use a door that does, for example the ask, orient or find tools.";
+
+/** The code of a fence refusal no permission opens: a true dead end. */
+export const GRANT_DOOR_UNSUPPORTED_CODE = "GRANT_DOOR_UNSUPPORTED" as const;
+/**
+ * The code of a fence refusal that NAMES what would open it (`missing`, in
+ * the grant grammar): a permission to ask for, one approval away, never
+ * "closed to agents" (root causes ed69d327, 22 Dec 2026). Before it, both
+ * answered `GRANT_DOOR_UNSUPPORTED`, and a reader of the code alone (the AI
+ * service with no `request` back) told the person no permission opens it.
+ */
+export const GRANT_PERMISSION_MISSING_CODE =
+  "GRANT_PERMISSION_MISSING" as const;
+
+/** The code a fence refusal answers: does it name a missing permission? */
+export function fenceRefusalCode(
+  missing: readonly string[] | null | undefined
+): typeof GRANT_DOOR_UNSUPPORTED_CODE | typeof GRANT_PERMISSION_MISSING_CODE {
+  return missing && missing.length > 0
+    ? GRANT_PERMISSION_MISSING_CODE
+    : GRANT_DOOR_UNSUPPORTED_CODE;
+}
 
 /**
  * What a READ door asks of a grant that does not hold it, in the grant
@@ -2111,6 +2172,9 @@ export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
   // definition names what they read; no grant narrows them. The tRPC door
   // asserts the same owner authority (`assertKeyMayActAsFlowOwner`).
   /^\/automations\/(?:[^/]+\/)?dry-run\/?$/,
+  // `/automations/convert-starters`: reads every live starter of the pod and
+  // files writes on playbooks and automations beyond any one grant's reach.
+  /^\/automations\/convert-starters\/?$/,
   /^\/webhooks\/[^/]+\/.+$/,
   /^\/calendar\/feed(?:\/rotate)?\/?$/,
   /^\/agents\/sync\/?$/,

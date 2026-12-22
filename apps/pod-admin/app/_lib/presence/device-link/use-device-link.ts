@@ -240,7 +240,8 @@ export function useDeviceLink() {
               success: r.flow.state === "success",
             }
           : r.kind === "error"
-            ? { kind: "error", message: r.error.message ?? null }
+            ? // raw-detail: only behind "Copy details" (link-model `detail`)
+              { kind: "error", message: r.error.message ?? null }
             : r.kind === "redirect"
               ? { kind: "redirect", to: r.to }
               : r.kind === "refresh_required"

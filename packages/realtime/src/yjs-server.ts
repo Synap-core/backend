@@ -42,6 +42,9 @@ import {
   roomSchemaOutdates,
   ROOM_META_KEYS,
   trustedCacheRevision,
+  trackRoomEdits,
+  markRoomReplaced,
+  type RoomReplacedOutcome,
   UNSTAMPED_EDITOR_SCHEMA,
 } from "./document-room.js";
 import { isUuid } from "@synap-core/types/property-render";
@@ -504,6 +507,7 @@ class DatabasePersistence {
           Buffer.from(body.subarray(4).toString("utf-8"), "base64")
         );
         roomMeta(ydoc).set(ROOM_META_KEYS.revision, doc.contentRevision);
+        trackRoomEdits(ydoc);
         console.warn(
           `[Yjs] ${roomName} stored body is legacy Yjs state — loaded for markdown write-back`
         );
@@ -983,6 +987,15 @@ export interface YjsServerInstance {
     roomName: string,
     request: YjsRoomApplyRequest
   ) => Promise<YjsRoomApplyReply>;
+  /**
+   * A writer other than the room replaced the document's content
+   * (`document:content-replaced`): tell the room if it is OPEN. A closed room
+   * needs nothing: it re-plans from the revision when it next loads.
+   */
+  noteDocumentReplaced: (
+    documentId: string,
+    revision: number
+  ) => RoomReplacedOutcome | "no-room";
   // Expose event emitter surface used by server.ts
   on: YSocketIO["on"];
 }
@@ -1400,7 +1413,18 @@ export function setupYjsServer(config: YjsServerConfig): YjsServerInstance {
     }
   };
 
+  const noteDocumentReplaced: YjsServerInstance["noteDocumentReplaced"] = (
+    documentId,
+    revision
+  ) => {
+    const live = (
+      yServer as unknown as { documents: Map<string, Y.Doc> }
+    ).documents.get(documentId);
+    return live ? markRoomReplaced(live, revision) : "no-room";
+  };
+
   const server = yServer as unknown as YjsServerInstance;
+  server.noteDocumentReplaced = noteDocumentReplaced;
   server.flushAll = flushAll;
   server.applyWhiteboardRecords = applyWhiteboardRecords;
   return server;

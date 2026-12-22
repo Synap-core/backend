@@ -11,6 +11,7 @@ import {
   appJwt,
   closedPullObservation,
   DEFAULT_REPOS,
+  parsePrs,
   parseRepos,
   selectGaps,
   SOURCE,
@@ -170,4 +171,17 @@ test("the App JWT is RS256, issued by the app id, valid under 10 minutes, and ve
       .update(`${h}.${p}`)
       .verify(publicKey, Buffer.from(sig, "base64url"))
   );
+});
+
+test("--pr names the PRs to replay; a bare repo is the org's; another shape is refused, never skipped", () => {
+  assert.deepEqual(parsePrs(["--dry"]), []);
+  assert.deepEqual(
+    parsePrs(["--pr", "Synap-core/backend#850", "--pr", "synap-cli#108"]),
+    [
+      { repo: "Synap-core/backend", number: 850 },
+      { repo: "Synap-core/synap-cli", number: 108 },
+    ]
+  );
+  assert.throws(() => parsePrs(["--pr", "850"]), /expected owner\/name#12/);
+  assert.throws(() => parsePrs(["--pr"]), /expected owner\/name#12/);
 });

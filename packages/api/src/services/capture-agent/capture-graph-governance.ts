@@ -47,11 +47,14 @@ async function createFloorsBySlug(
     if (op.op !== "create_entity" || !op.profileSlug) continue;
     // The op's own pin when it has one, else the graph's workspace — the
     // lens the create door falls back to.
+    // An agent's graph: the create is born as the door bears an agent's
+    // (`agentBornProperties`, read inside the slug floor).
     const floor = await initialCreateStatusFloorOfSlug({
       profileSlug: op.profileSlug,
       userId,
       workspaceId: op.targetWorkspaceId ?? workspaceId,
       properties: op.properties as Record<string, unknown> | undefined,
+      byAgent: true,
     });
     if (!floor) continue;
     const prior = floors.get(op.profileSlug);

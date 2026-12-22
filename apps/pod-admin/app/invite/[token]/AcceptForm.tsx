@@ -40,6 +40,7 @@ import { PasskeyPlacementMenu } from "../../_lib/passkey-placement/passkey-place
 import {
   joinWithPasskey,
   joinWithSynapCloud,
+  orderJoinWays,
   type JoinDeps,
   type JoinOutcome,
 } from "./join-ways";
@@ -66,6 +67,8 @@ import {
   type AcceptRefusal,
   type InviteSubject,
 } from "./invite-outcome";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
 
 type InvitePreview =
   | {
@@ -373,7 +376,7 @@ export function AcceptForm({
     return (
       <Shell podHost={podHost}>
         <InviteHeader preview={preview} />
-        {acceptError ? <ErrorBanner message={acceptError} /> : null}
+        {acceptError ? <ResourceRowError message={acceptError} /> : null}
         <Button
           color="primary"
           radius="md"
@@ -465,8 +468,8 @@ function QuietSwitch({
 
 /**
  * The three ways to make the account (decision B2), as chips with a default:
- * a passkey on a device that can make one, else a password. Synap Cloud only
- * when the pod offers it. Labels come from the vocabulary door.
+ * Synap Cloud when the pod offers it, else a passkey on a device that can make
+ * one, else a password (`orderJoinWays`). Labels come from the vocabulary door.
  */
 function JoinWays({
   token,
@@ -488,17 +491,11 @@ function JoinWays({
   const [chosen, setChosen] = useState<SignInWay | null>(null);
   useEffect(() => setPasskeyOk(isPasskeySupported()), []);
 
-  const ways: SignInWay[] = [
-    ...(passkeyOk ? (["passkey"] as const) : []),
-    "password",
-    ...(cloudSignIn ? (["synap_cloud"] as const) : []),
-  ];
-  const way: SignInWay =
-    chosen && ways.includes(chosen)
-      ? chosen
-      : passkeyOk
-        ? "passkey"
-        : "password";
+  const { ways, defaultWay } = orderJoinWays({
+    passkeyOk: passkeyOk === true,
+    cloudSignIn,
+  });
+  const way: SignInWay = chosen && ways.includes(chosen) ? chosen : defaultWay;
 
   const panel = (w: SignInWay) =>
     w === "passkey" ? (
@@ -634,7 +631,7 @@ function PasskeyPanel({
 
   return (
     <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ResourceRowError message={error} /> : null}
       <Input
         label="Email"
         type="email"
@@ -703,7 +700,7 @@ function CloudPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ResourceRowError message={error} /> : null}
       <p className="text-[13px] leading-relaxed text-foreground/70">
         Use the Synap Cloud account for{" "}
         <span className="font-medium text-foreground/85">{preview.email}</span>.
@@ -817,7 +814,7 @@ function RegisterPanel({
 
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit}>
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ResourceRowError message={error} /> : null}
       <Input
         label="Email"
         type="email"
@@ -964,8 +961,10 @@ function LoginPanel({
             return;
           }
           setError(
-            r.structuralError.message ??
+            personError(
+              r.structuralError,
               "Signing in did not work. Check your password and try again."
+            )
           );
         }
       } catch {
@@ -986,7 +985,7 @@ function LoginPanel({
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit}>
       {error || acceptError ? (
-        <ErrorBanner message={error ?? acceptError!} />
+        <ResourceRowError message={error ?? acceptError!} />
       ) : null}
       <Input
         label="Email"
@@ -1103,18 +1102,6 @@ function InviteExpiry({ expiresAt }: { expiresAt: Date | string }) {
   );
 }
 
-function ErrorBanner({ message }: { message: string }) {
-  return (
-    <div
-      role="alert"
-      className="flex items-start gap-2 rounded-medium bg-danger/10 p-3 text-[13px] text-danger ring-1 ring-inset ring-danger/30"
-    >
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-      <span>{message}</span>
-    </div>
-  );
-}
-
 function LoadingBody() {
   return (
     <>
@@ -1130,18 +1117,15 @@ function LoadingBody() {
 function ErrorBody({ onRetry }: { onRetry: () => void }) {
   return (
     <>
-      <AlertCircle className="h-10 w-10 text-warning" />
-      <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
-          We could not load this invitation
-        </h1>
-        <p className="text-[13.5px] text-foreground/65">
-          This pod did not answer. Check your connection and try again.
-        </p>
-      </div>
-      <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
-        Try again
-      </Button>
+      <ResourceRowError
+        message="We could not load this invitation"
+        hint={
+          <p className="text-[12.5px] text-foreground/65">
+            This pod did not answer. Check your connection and try again.
+          </p>
+        }
+        onRetry={onRetry}
+      />
     </>
   );
 }
@@ -1297,20 +1281,12 @@ function DoneBody({
         </div>
       ) : null}
       {appsFailed ? (
-        <div className="flex flex-wrap items-center gap-2" role="alert">
-          <p className="text-[12.5px] text-foreground/70">
-            {t("done.appsFailed")}
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            isLoading={apps.isFetching}
-            onPress={() => void apps.refetch()}
-          >
-            {t("done.appsRetry")}
-          </Button>
-        </div>
+        <ResourceRowError
+          compact
+          message={t("done.appsFailed")}
+          retrying={apps.isFetching}
+          onRetry={() => void apps.refetch()}
+        />
       ) : null}
       {way === "synap_cloud" ? <AddPasskeyInvite /> : null}
       {phone ? (
@@ -1456,7 +1432,7 @@ function WrongAccountBody({
           Sign out to join as {inviteEmail}.
         </p>
       </div>
-      {error ? <ErrorBanner message={error} /> : null}
+      {error ? <ResourceRowError message={error} /> : null}
       <Button
         color="primary"
         radius="md"

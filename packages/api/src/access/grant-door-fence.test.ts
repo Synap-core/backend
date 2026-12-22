@@ -21,6 +21,9 @@ import {
   GRANT_OWNER_WIDE_UNSUPPORTED,
   GRANT_WRITE_DOOR_UNSUPPORTED,
   discoverGrantReach,
+  FENCED_RAW_VERBS,
+  fenceRefusalCode,
+  fencedRawVerbPermission,
   FRAME_READ_FULL,
   frameReadsWhole,
   frameRoomAdmission,
@@ -758,6 +761,34 @@ describe("the intent actions doors admit a key that runs an intent", () => {
     );
     expect(restDoorAllowed("GET", "/capabilities/actions", AI)).toBe(false);
   });
+  it("health.read opens the execute door only (22 Dec 2026), for pod_health.read_section by name", () => {
+    const HEALTH = key({ permissions: ["health.read"] });
+    expect(restDoorAllowed("POST", "/capabilities/execute", HEALTH)).toBe(true);
+    expect(restDoorAllowed("GET", "/capabilities/actions", HEALTH)).toBe(false);
+    expect(restDoorAllowed("POST", "/diagnose", HEALTH)).toBe(false);
+    expect(fencedRawVerbPermission("pod_health.read_section")).toBe(
+      "health.read"
+    );
+  });
+  it("the verbs a fenced key may name are a short named list, each with its own permission", () => {
+    expect([...FENCED_RAW_VERBS].sort()).toEqual([
+      "market.install",
+      "market.search",
+      "pod_health.read_section",
+    ]);
+    expect(fencedRawVerbPermission("market.search")).toBe("market.search");
+    expect(fencedRawVerbPermission("market.install")).toBe("market.install");
+    // Every other verb (and no inherited key) is not one: intent-only.
+    for (const verb of [
+      "gmail_send",
+      "measure.check",
+      "pod_health",
+      "pod_health.*",
+      "constructor",
+      "toString",
+    ])
+      expect(fencedRawVerbPermission(verb), verb).toBeNull();
+  });
   it("a run grant opens no other door", () => {
     expect(restDoorAllowed("GET", "/capabilities", POSTER)).toBe(false);
     expect(restDoorAllowed("POST", "/diagnose", POSTER)).toBe(false);
@@ -773,6 +804,21 @@ describe("the intent actions doors admit a key that runs an intent", () => {
     expect(r.error).toContain("'capability.run'");
     expect(r.error).toContain("Nothing was attempted");
     expect(r.error).not.toMatch(/read/);
+  });
+  it("a refusal naming what is missing answers GRANT_PERMISSION_MISSING; a dead end keeps its code", () => {
+    const run = restDoorRefusal(
+      "POST",
+      "/capabilities/execute",
+      AI_WITHOUT_MARKET
+    );
+    expect(fenceRefusalCode(run.missing)).toBe("GRANT_PERMISSION_MISSING");
+    const unclassified = restDoorRefusal("GET", "/events", AI);
+    expect(unclassified.missing).toBeUndefined();
+    expect(fenceRefusalCode(unclassified.missing)).toBe(
+      "GRANT_DOOR_UNSUPPORTED"
+    );
+    expect(fenceRefusalCode([])).toBe("GRANT_DOOR_UNSUPPORTED");
+    expect(fenceRefusalCode(null)).toBe("GRANT_DOOR_UNSUPPORTED");
   });
   it("a refused read still says read", () => {
     expect(

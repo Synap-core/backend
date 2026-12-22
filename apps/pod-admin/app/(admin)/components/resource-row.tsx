@@ -27,11 +27,10 @@
  */
 
 import type { LucideIcon } from "lucide-react";
-import { ChevronRight } from "lucide-react";
+import { AlertTriangle, ChevronRight } from "lucide-react";
 import { Button } from "@heroui/react";
 import { useId, type ReactNode, type MouseEvent } from "react";
-import type { StatusKind } from "./status-pill";
-import { StatusPill } from "./status-pill";
+import { StatusPill, type StatusMark } from "./status-pill";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 
@@ -48,9 +47,16 @@ interface ResourceRowProps {
   /** The line under it: words, or words holding a door (an origin link). */
   secondary?: ReactNode;
   /** Optional right-aligned status. Absent = healthy / no-op. */
-  status?: { kind: StatusKind; label: string };
+  status?: StatusMark;
+  /**
+   * Read-only marks at the row's end (a holder stack). Unlike `actions` they
+   * are not controls, so a clickable row keeps its chevron.
+   */
+  marks?: ReactNode;
   /** Optional click handler — called when the body (not actions) is clicked. */
   onSelect?: () => void;
+  /** The row opens its own details in place: whether they show now. */
+  expanded?: boolean;
   /** Optional actions slot (buttons or a popover trigger) at the row's end. */
   actions?: ReactNode;
   /**
@@ -70,7 +76,9 @@ export function ResourceRow({
   primary,
   secondary,
   status,
+  marks,
   onSelect,
+  expanded,
   actions,
   wrap = false,
 }: ResourceRowProps) {
@@ -112,6 +120,7 @@ export function ResourceRow({
           <button
             type="button"
             aria-describedby={describedBy}
+            aria-expanded={expanded}
             onClick={(e) => {
               e.stopPropagation();
               onSelect?.();
@@ -143,7 +152,7 @@ export function ResourceRow({
             puts it on its own line under the subline, not beside it. */}
         {status && wrap && (
           <div className="mt-1 sm:hidden">
-            <StatusPill kind={status.kind} label={status.label} />
+            <StatusPill {...status} />
           </div>
         )}
       </div>
@@ -153,9 +162,11 @@ export function ResourceRow({
           id={statusId ?? undefined}
           className={wrap ? "hidden shrink-0 sm:block" : "shrink-0"}
         >
-          <StatusPill kind={status.kind} label={status.label} />
+          <StatusPill {...status} />
         </div>
       )}
+
+      {marks && <div className="shrink-0">{marks}</div>}
 
       {actions && (
         <div
@@ -228,26 +239,73 @@ export function ResourceRowEmpty({
   );
 }
 
+/**
+ * THE failed read (founder, 16 Dec): an inline banner, the words on the left
+ * and Retry on the right. `compact` is the same thing inside a row or a card:
+ * one small line, no box. `message` is readable words (a catalog sentence or
+ * `personError`), never a raw `error.message`. No `onRetry` = a refusal with
+ * nothing to press. Every page draws this one; the tripwire
+ * `no-hand-rolled-failed-read` refuses a second layout.
+ */
 export function ResourceRowError({
   message,
   hint,
   onRetry,
+  retrying = false,
+  compact = false,
 }: {
-  message: string;
-  /** Under the message, before Retry: what failed, in quieter words. */
+  message: ReactNode;
+  /** Under the message: what failed, in quieter words. */
   hint?: ReactNode;
   onRetry?: () => void;
+  /** The read is running again: Retry shows it. */
+  retrying?: boolean;
+  compact?: boolean;
 }) {
   const t = useT(CATALOGS);
+  if (compact) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-x-2 text-[12px] text-status-down">
+        {/* A failed read is announced when it appears, not only drawn. */}
+        <span role="alert">{message}</span>
+        {hint}
+        {onRetry && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            className="h-7 min-w-0 px-2"
+            isLoading={retrying}
+            onPress={onRetry}
+          >
+            {t("retry")}
+          </Button>
+        )}
+      </span>
+    );
+  }
   return (
-    <div className="flex flex-col items-center gap-2 px-3 py-8">
-      {/* A failed read is announced when it appears, not only drawn. */}
-      <p role="alert" className="text-[12.5px] text-status-down">
-        {message}
-      </p>
-      {hint}
+    <div className="flex items-center gap-3 rounded-medium bg-status-down/[0.06] px-3 py-2.5 ring-1 ring-inset ring-status-down/30">
+      <AlertTriangle
+        className="h-3.5 w-3.5 shrink-0 text-status-down"
+        strokeWidth={2}
+        aria-hidden
+      />
+      <div className="min-w-0 flex-1">
+        <p role="alert" className="text-[12.5px] font-medium text-status-down">
+          {message}
+        </p>
+        {hint}
+      </div>
       {onRetry && (
-        <Button size="sm" variant="flat" radius="md" onPress={onRetry}>
+        <Button
+          size="sm"
+          variant="flat"
+          radius="md"
+          className="shrink-0"
+          isLoading={retrying}
+          onPress={onRetry}
+        >
           {t("retry")}
         </Button>
       )}

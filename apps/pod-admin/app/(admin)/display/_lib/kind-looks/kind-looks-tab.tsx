@@ -15,7 +15,7 @@
  * "Chosen by" (`?chosen=`: you, a space, the pod), beside the frame's Space
  * chip.
  */
-import { Button } from "@heroui/react";
+
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useId, useState } from "react";
@@ -42,6 +42,7 @@ import { lookBadge } from "./look-badge";
 import { LookThumb } from "./look-thumb";
 import { CHOSEN_PARAM, useKindLooks } from "./use-kind-looks";
 import { useLookStates } from "./use-look-write";
+import { ResourceRowError } from "../../../components/resource-row";
 
 /** Tiles on one page of the gallery (as Cells and Pages). */
 const PAGE_SIZE = 24;
@@ -142,20 +143,13 @@ function KindLooksInner() {
           looks.anyPageFailed || (!reading && looks.defaults.length > 0) ? (
             <>
               {looks.anyPageFailed && (
-                <p
-                  role="status"
-                  className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-status-down"
-                >
-                  <span>{t("list.looksFailed")}</span>
-                  <Button
-                    size="sm"
-                    variant="light"
-                    radius="md"
-                    onPress={looks.retryPages}
-                  >
-                    {t("list.retry")}
-                  </Button>
-                </p>
+                <div className="mt-2">
+                  <ResourceRowError
+                    compact
+                    message={t("list.looksFailed")}
+                    onRetry={looks.retryPages}
+                  />
+                </div>
               )}
               {!reading && looks.defaults.length > 0 && (
                 <DefaultLooksLine

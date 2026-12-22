@@ -13,7 +13,6 @@ export const en = {
   "totp.inUse": "In use",
   "totp.added": "{label}, added {when}",
   "totp.loadFailed": "Couldn’t load your authenticator app.",
-  "totp.retry": "Try again",
   "totp.add": "Add an authenticator app",
   "totp.defaultLabel": "Authenticator app",
   "totp.scan":
@@ -41,7 +40,6 @@ export const fr: Catalog<typeof en> = {
   "totp.inUse": "Utilisée",
   "totp.added": "{label}, ajoutée {when}",
   "totp.loadFailed": "Impossible de charger votre app d’authentification.",
-  "totp.retry": "Réessayer",
   "totp.add": "Ajouter une app d’authentification",
   "totp.defaultLabel": "App d’authentification",
   "totp.scan":

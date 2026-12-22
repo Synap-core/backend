@@ -32,6 +32,8 @@ import { useConfirmTotp } from "../../_lib/presence/use-factor-doors";
 import { en, fr } from "./two-factor-copy";
 import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
 import { signInHref } from "../../../lib/sign-in-href";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { personError } from "../../_lib/person-error";
 
 const CATALOGS = { en, fr };
 
@@ -44,7 +46,7 @@ interface Refusal {
 function refusalOf(err: unknown): Refusal {
   const data = (err as { data?: { reasonCode?: unknown } | null } | null)?.data;
   return {
-    message: err instanceof Error && err.message ? err.message : "",
+    message: personError(err, ""),
     reauth: data?.reasonCode === "STEP_UP_REQUIRED",
   };
 }
@@ -144,19 +146,10 @@ export function TwoFactorCard({
         {app.isLoading ? (
           <div className="h-10 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
         ) : app.isError ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-[12.5px] text-status-down">
-              {t("totp.loadFailed")}
-            </p>
-            <Button
-              size="sm"
-              variant="flat"
-              radius="md"
-              onPress={() => void app.refetch()}
-            >
-              {t("totp.retry")}
-            </Button>
-          </div>
+          <ResourceRowError
+            message={t("totp.loadFailed")}
+            onRetry={() => void app.refetch()}
+          />
         ) : (
           <div className="flex flex-col gap-3">
             {inUse ? (

@@ -60,7 +60,10 @@ export type SpaceNavTarget =
   | { kind: "section"; section: SpaceNavSection }
   | { kind: "goal"; id: string }
   | { kind: "chat"; id: string }
-  | { kind: "space"; id: string };
+  | { kind: "space"; id: string }
+  // A project's own pages, rows under Home (design note 39964291 §3).
+  | { kind: "map" }
+  | { kind: "history" };
 
 export interface SpaceNavRow {
   /** Stable, unique in the nav. */
@@ -87,6 +90,11 @@ export type SpaceNavPart = "chats" | "goals" | "spaces";
 export interface SpaceNav {
   scope: SpaceNavScope;
   home: SpaceNavRow;
+  /**
+   * Rows drawn right under Home: a project's Map and History, which left its
+   * Home page for the sidebar. Absent for a space.
+   */
+  underHome?: SpaceNavRow[];
   /** Groups drawn between Home and the sections (a project's goals and spaces). */
   before: SpaceNavGroup[];
   /** Data, Display, Engine, in that order (the pod sidebar's order). */
@@ -171,6 +179,14 @@ export function spaceNav(
   return {
     scope,
     home: { key: "home", target: { kind: "home" } },
+    ...(space
+      ? {}
+      : {
+          underHome: [
+            { key: "map", target: { kind: "map" } },
+            { key: "history", target: { kind: "history" } },
+          ] satisfies SpaceNavRow[],
+        }),
     before,
     sections: SPACE_NAV_SECTIONS.map((section) => ({
       key: `section:${section}`,

@@ -49,7 +49,9 @@ export {
 } from "./met.js";
 export {
   UNTIL_DATE_PREFIX,
+  UNTIL_MOOT_PREFIX,
   UNTIL_TO_ENDED,
+  parseMootRef,
   classifyUntilMoves,
   parseUntilDate,
   repairHoldUntil,
@@ -58,3 +60,13 @@ export {
   type UntilProblemOptions,
   type UntilTarget,
 } from "../lifecycle/hold.js";
+export {
+  OPEN_THINGS_OF_SUBJECT,
+  OPEN_THING_KINDS,
+  RECONCILER_WAIT_ORIGIN,
+  WAIT_COVERAGE,
+  waitCoverageMode,
+  undeclaredOpenThings,
+  type OpenThingKind,
+  type WaitCoverage,
+} from "./coverage.js";

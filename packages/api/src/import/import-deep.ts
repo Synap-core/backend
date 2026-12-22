@@ -8,8 +8,9 @@
  * 1-file→1-typed-entity classification (correct for csv/bookmark rows), this
  * runs each prose note through the Intelligence Service's multi-entity
  * `structure` extraction and MERGES the per-note results into one deduplicated
- * graph: N notes → M typed entities (project/task/company/decision/…) + their
- * relations, with cross-note duplicates collapsed.
+ * graph: N notes → M typed entities (project/task/company/decision/…), with
+ * cross-note duplicates collapsed. The links are the ones the import states
+ * (each record's note, the notes' own wikilinks), never the model's.
  *
  * Output is composite operations, directly consumable as a `data.operations`
  * payload for an `import.graph` proposal.
@@ -70,16 +71,6 @@ export {
   resolveItemHome,
   type ItemHome,
 } from "./item-home.js";
-
-/**
- * Asked of the structuring model for every record (`extracted-records.ts`
- * rules 7 and 8). The code checks the passage is in the note and drops the
- * statuses the passage does not state, whatever the model answers.
- */
-export const EXCERPT_INSTRUCTION = [
-  "For EVERY entity you return, set `excerpt` (or `properties.excerpt` if there is no such field) to the passage of the note it was drawn from, copied VERBATIM, character for character: no summary, no rewording, no ellipsis. Pick the lines that say what the entity is about, up to a few paragraphs.",
-  'Never state what the note does not state: leave a status, a confidence or a verdict empty unless the note itself says it, and never pick "Other" or "Unknown" to fill a list.',
-].join(" ");
 
 /** Minimal shape of the intelligence client's structure() we depend on. */
 export interface StructureCapableClient {
@@ -173,6 +164,8 @@ export interface DeepStructureStats {
   entityCount: number;
   relationCount: number;
   duplicatesMerged: number;
+  /** Links the model proposed between two records: never filed. */
+  aiLinksDropped: number;
   /** Entities linked to a pre-existing graph entity instead of created. */
   linkedToExisting: number;
   documentCount: number;
@@ -196,6 +189,8 @@ export interface DeepStructureStats {
   sectionCopiesRemoved: number;
   /** Records made with no verified passage of their note (hollow, rule 7). */
   extractedWithoutExcerpt: number;
+  /** Of those: the model quoted a passage, but it did not pass the check. */
+  extractedExcerptRejected: number;
   /** Fields dropped as invented: a status nothing states, "Other" (rule 8). */
   inventedFieldsDropped: number;
   /** `model kind>kept kind` → count: a concept typed person, a link typed website. */
@@ -667,9 +662,10 @@ export async function deepStructureImportItems(
           client.structure({
             text,
             ...(context ? { context } : {}),
-            instructions: [opts.instructions, EXCERPT_INSTRUCTION]
-              .filter(Boolean)
-              .join("\n\n"),
+            // Sent as assembled: already within STRUCTURE_INSTRUCTIONS_BUDGET,
+            // and the IS refuses more (structure.ts max 2000). The excerpt ask
+            // (`EXCERPT_INSTRUCTION`) is assembled in by the caller.
+            instructions: opts.instructions,
             hints: {
               availableProfiles: opts.availableProfiles,
               existingEntityNames: waveHint,
@@ -751,6 +747,8 @@ export async function deepStructureImportItems(
   const operations: CompositeProposalOperation[] = [];
   const byType: Record<string, number> = {};
   let refCounter = 0;
+  // Pairs of records the model linked (read from either end), counted only.
+  const aiLinkedPairs = new Set<string>();
   let duplicatesMerged = 0;
   let linkedToExisting = 0;
   let documentCount = 0;
@@ -769,6 +767,7 @@ export async function deepStructureImportItems(
   };
   let sectionCopiesRemoved = 0;
   let extractedWithoutExcerpt = 0;
+  let extractedExcerptRejected = 0;
   let inventedFieldsDropped = 0;
   const kindCorrected: Record<string, number> = {};
   const recordSourceFileByRef = new Map<string, string>();
@@ -948,6 +947,12 @@ export async function deepStructureImportItems(
           ...(opts.kindShapes ? { kinds: opts.kindShapes } : {}),
           linkedToRecord: (linksByTempId.get(e.tempId) ?? 0) > 0,
           linkedToPerson: personLinked.has(e.tempId),
+          // Rule 8 reads the whole note, its frontmatter included.
+          noteHeader: [
+            items[i].title,
+            ...(items[i].tags ?? []),
+            JSON.stringify(items[i].metadata ?? {}),
+          ].join("\n"),
           // Rule 6 needs the note it restates: only a note made here.
           ...(srcRef
             ? {
@@ -980,8 +985,6 @@ export async function deepStructureImportItems(
             ? "over-note-cap"
             : (verdict.dropReason ?? "no-own-content")
         ]++;
-        // Its links (the model's relations) land on its source note.
-        if (srcRef) localToRef.set(e.tempId, srcRef);
         // A stand-in for the note (rule 6): its own description goes to the
         // note, added to any it has (finding e05f534c).
         if (
@@ -1142,7 +1145,10 @@ export async function deepStructureImportItems(
         op.description = shortDescription;
       }
       // A record with no passage of its note is hollow (rule 7), a link aside.
-      if (!verdict.excerpt && !verdict.urlKey) extractedWithoutExcerpt++;
+      if (!verdict.excerpt && !verdict.urlKey) {
+        extractedWithoutExcerpt++;
+        if (verdict.excerptRejected) extractedExcerptRejected++;
+      }
       operations.push(op);
       byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
     }
@@ -1153,8 +1159,6 @@ export async function deepStructureImportItems(
     // therefore links back to EVERY note it appeared in.
     if (srcRef) {
       for (const entRef of new Set(localToRef.values())) {
-        // A record not made points at the note itself: no self-link.
-        if (entRef === srcRef) continue;
         operations.push({
           op: "create_relation",
           type: DRAWN_FROM_NOTE_RELATION,
@@ -1168,12 +1172,9 @@ export async function deepStructureImportItems(
       const sourceRef = localToRef.get(rel.sourceTempId);
       const targetRef = localToRef.get(rel.targetTempId);
       if (!sourceRef || !targetRef || sourceRef === targetRef) continue;
-      operations.push({
-        op: "create_relation",
-        type: rel.relationType || "relates_to",
-        sourceRef,
-        targetRef,
-      });
+      // Not filed (decision 7bb56f4d): the model ties unrelated topics of one
+      // note together. It is still read above as evidence of a record's kind.
+      aiLinkedPairs.add([sourceRef, targetRef].sort().join("|"));
     }
   }
 
@@ -1291,6 +1292,7 @@ export async function deepStructureImportItems(
       relationCount: operations.filter((o) => o.op === "create_relation")
         .length,
       duplicatesMerged,
+      aiLinksDropped: aiLinkedPairs.size,
       linkedToExisting,
       documentCount,
       degradedToNote,
@@ -1298,6 +1300,7 @@ export async function deepStructureImportItems(
       extractedDropped,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
+      extractedExcerptRejected,
       inventedFieldsDropped,
       kindCorrected,
       sourceDocCount,

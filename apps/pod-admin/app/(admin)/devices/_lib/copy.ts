@@ -18,7 +18,6 @@ export const en = {
   "writes.whoMay":
     "Only the person who connected this computer, or a pod admin, can change this.",
   "writes.loadFailed": "Couldn’t load what agents on it may do.",
-  "writes.retry": "Retry",
   "writes.held":
     "{n, plural, one {# agent on it asks more because of this computer.} other {# agents on it ask more because of this computer.}}",
   "writes.confirm.title": "Set {computer} to {mode}?",
@@ -71,7 +70,6 @@ export const en = {
   "obj.lifetime": "Change key lifetime",
   "obj.revokingWaiting":
     "Revoking {name} is waiting for review. Nothing has been revoked yet.",
-  "obj.openReview": "Open in Review",
   "obj.belongsUnset": "Not set yet. Choose one.",
   "obj.agentsTitle": "Agents on this computer",
   "obj.showAllAgents": "Show all {n} agents",
@@ -120,6 +118,11 @@ export const en = {
   "add.failed": "Couldn’t add it on {computer}",
   "add.notAdded": "Not added",
   "add.retry": "Try again",
+  "filter.all": "All",
+  "filter.active": "Working",
+  "filter.expiring": "Expiring",
+  "filter.expired": "Expired",
+  "filter.revoked": "Revoked",
   "add.refusedTitle": "Couldn’t add {agent}",
   "add.anAgent": "an agent",
   "add.fix.installs": "Open its settings",
@@ -267,7 +270,6 @@ export const fr: Catalog<typeof en> = {
   "writes.whoMay":
     "Seule la personne qui a connecté cet ordinateur, ou un administrateur du pod, peut changer ceci.",
   "writes.loadFailed": "Impossible de charger ce que ses agents peuvent faire.",
-  "writes.retry": "Réessayer",
   "writes.held":
     "{n, plural, one {# agent dessus demande davantage à cause de cet ordinateur.} other {# agents dessus demandent davantage à cause de cet ordinateur.}}",
   "writes.confirm.title": "Passer {computer} en {mode} ?",
@@ -322,7 +324,6 @@ export const fr: Catalog<typeof en> = {
   "obj.lifetime": "Changer la durée de la clé",
   "obj.revokingWaiting":
     "La révocation de {name} attend une revue. Rien n’a encore été révoqué.",
-  "obj.openReview": "Ouvrir dans Demandes",
   "obj.belongsUnset": "Pas encore défini. Choisissez-en un.",
   "obj.agentsTitle": "Agents sur cet ordinateur",
   "obj.showAllAgents": "Voir les {n} agents",
@@ -373,6 +374,11 @@ export const fr: Catalog<typeof en> = {
   "add.failed": "Impossible de l’ajouter sur {computer}",
   "add.notAdded": "Pas ajouté",
   "add.retry": "Réessayer",
+  "filter.all": "Tous",
+  "filter.active": "En service",
+  "filter.expiring": "Expirent bientôt",
+  "filter.expired": "Expirés",
+  "filter.revoked": "Révoqués",
   "add.refusedTitle": "Impossible d’ajouter {agent}",
   "add.anAgent": "un agent",
   "add.fix.installs": "Ouvrir ses réglages",

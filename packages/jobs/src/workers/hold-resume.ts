@@ -914,8 +914,9 @@ export async function readHoldResumeEvaluation(): Promise<string | null> {
  * off, the Waits resume every hold bound to one; hold-resume still resumes a
  * hold that has NO Wait (`hold.waitId` null: a bind refused or failed), so a
  * hold that loses its Wait after the switch is never stranded until the next
- * daily reading turns it back on. Its queue, sweep and wakes stay until a
- * later PR retires them.
+ * daily reading turns it back on. Its queue and wakes stay; its sweep is no
+ * cron of its own (decision D4): the waits sweeper sends `{ waitless: true }`,
+ * which skips this evaluation and resumes only the holds no Wait serves.
  */
 export async function holdResumeSwitch(
   now: Date = new Date(),

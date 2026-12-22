@@ -28,8 +28,12 @@ const { renderers, answered } = vi.hoisted(() => ({
     }),
   }),
 }));
-vi.mock("../../../lib/trpc", () => ({
+vi.mock("../../../lib/trpc", async () => ({
   trpc: {
+    // Share's person section (`shares.listShares` / `shares.share`): never opened here.
+    shares: (
+      await import("../../_lib/object/share/__tests__/shares-trpc-double")
+    ).sharesTrpcDouble(),
     // The frame's context (contract v3): none to wear here.
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     renderers: {

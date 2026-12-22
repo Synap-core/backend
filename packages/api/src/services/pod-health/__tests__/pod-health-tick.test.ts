@@ -310,6 +310,23 @@ describe("the host action door", () => {
     ).toEqual({ ok: false, reason: "busy" });
   });
 
+  // Catches: "Update now" naming a release (or a service) of the backend's
+  // choosing. The request names none: the host picks its own channel.
+  it("update-now asks the host for an update and names no release or service", async () => {
+    const { fs, files } = memFs();
+    const r = await requestHostAction(
+      { action: "update-now", service: "postgres", requestedBy: "u1" },
+      { path: "/s/clean/request.json", fs, id: "req-2", now: new Date(T0) }
+    );
+    expect(r.ok).toBe(true);
+    expect(JSON.parse(files.get("/s/clean/request.json") ?? "")).toEqual({
+      id: "req-2",
+      action: "update-now",
+      requestedBy: "u1",
+      requestedAt: new Date(T0).toISOString(),
+    });
+  });
+
   it("a write that fails is unavailable, and leaves no temp file", async () => {
     const { fs, files } = memFs();
     fs.rename = async () => {

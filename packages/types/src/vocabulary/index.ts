@@ -1074,6 +1074,11 @@ const OBJECT_NOUN_ROWS = {
   // plan appendix e7308ad5).
   room: "Room",
   review: "Review",
+  // The intake type (`INTAKE_TYPES`) a code host brings in: "What comes in:
+  // Code activity". A mass noun: one and several read the same. Generic on
+  // purpose (rules/agnostic-backend): a code host's package names its own
+  // pull requests and checks in its words, never this door.
+  "code-activity": "Code activity",
   // One devbox gate job a session ran (`devboxJobs` on the session read,
   // backend#637): what a person reads as "its test runs", never a job's name
   // (D-R4). Humanized it read "Test run" in every locale.
@@ -1167,6 +1172,7 @@ export const OBJECT_NOUN_PLURALS: Readonly<
   "renderer-bundle": "Renderer packs",
   room: "Rooms",
   review: "Reviews",
+  "code-activity": "Code activity",
   test_run: "Test runs",
   orchestrator: "Orchestrators",
   html: "HTML artifacts",
@@ -1956,6 +1962,8 @@ const STATUS_LABEL_ROWS = {
   enabled: "Enabled",
   disabled: "Disabled",
   active: "Active",
+  // A healthy key, computer or agent: the name of its quiet dot.
+  works: "Works",
   paused: "Paused",
   draft: "Draft",
   archived: "Archived",
@@ -4625,20 +4633,6 @@ export function resolveNextRungOutcomeLabel(
 }
 
 /**
- * What an agent × work MATRIX cell's mark says (`@synap-core/types/agent-matrix`):
- * the words beside ✓ / ? / — / ◐, and a screen reader's whole answer. Keyed by
- * `MatrixMark`, so a new mark is a BUILD error here until it is named.
- */
-export const MATRIX_MARK_LABELS: Readonly<Record<MatrixMark, string>> = {
-  // One word with the run modes (founder, 10–11 Dec 2026: Asks first · Goes
-  // ahead · Never), so the By work view and the list never disagree.
-  auto: "Goes ahead",
-  ask: "Asks first",
-  off: "Off",
-  mixed: "Mixed",
-};
-
-/**
  * How one tool action runs (`@synap-core/types/governance-rules`
  * `ActionRunMode`): the words of the choice on a tool's page, of "Approve
  * always" and of every exception. ONE vocabulary (founder, 10–11 Dec 2026):
@@ -4663,14 +4657,18 @@ export function resolveActionRunModeLabel(
   );
 }
 
-/** A matrix mark's words; an unknown mark humanizes rather than leaks. */
+/**
+ * What an agent × work MATRIX cell's mark says (`@synap-core/types/agent-matrix`):
+ * a verdict reads the run mode's words (`off` = never, one word everywhere);
+ * only `mixed` is the matrix's own. An unknown mark humanizes.
+ */
 export function resolveMatrixMarkLabel(
-  mark: MatrixMark | (string & {})
+  mark: MatrixMark | (string & {}),
+  locale?: Locale
 ): string {
-  return (
-    (MATRIX_MARK_LABELS as Readonly<Record<string, string>>)[mark] ??
-    humanizeToken(mark)
-  );
+  if (mark === "mixed")
+    return sentences(catalogLocaleOf(locale))("vocabulary.matrixMark.mixed");
+  return resolveActionRunModeLabel(mark === "off" ? "never" : mark, locale);
 }
 
 /**

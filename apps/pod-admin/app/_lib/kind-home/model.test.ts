@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  fieldsHeld,
   homeEmptyState,
+  kindShape,
+  nearestProcess,
+  nextMove,
+  recordsBoard,
+  stageBar,
+  stageGroups,
+  tabsFor,
+  workingStage,
   KIND_TABS,
   kindTabFromParam,
   recentlyMoved,
@@ -41,12 +50,13 @@ const COLUMNS: BoardColumnLike[] = [
 ];
 
 describe("tabs", () => {
-  it("has four tabs, Home first, and defaults to Home", () => {
-    expect(KIND_TABS).toEqual(["home", "records", "work", "settings"]);
+  it("has three tabs, Home first, and defaults to Home", () => {
+    expect(KIND_TABS).toEqual(["home", "records", "work"]);
     expect(kindTabFromParam(null)).toBe("home");
     expect(kindTabFromParam("nope")).toBe("home");
     expect(kindTabFromParam("work")).toBe("work");
-    expect(kindTabFromParam("settings")).toBe("settings");
+    // There is no Settings tab: an old link lands on Home.
+    expect(kindTabFromParam("settings")).toBe("home");
   });
 });
 
@@ -171,5 +181,179 @@ describe("homeEmptyState", () => {
     expect(homeEmptyState(false, 3)).toBeNull();
     expect(homeEmptyState(false, null)).toBeNull();
     expect(homeEmptyState(true, 0)).toBe("role");
+  });
+});
+
+const row = (
+  key: string,
+  category: string,
+  count: number | null,
+  tone = "neutral"
+) => ({ key, label: key, tone, category, count });
+
+describe("the page's state and its tabs (concept §3, §4)", () => {
+  it("a role, an empty kind and a kind at work are told apart by facts", () => {
+    expect(kindShape(true, 111)).toBe("role");
+    expect(kindShape(false, 0)).toBe("empty");
+    expect(kindShape(false, 3120)).toBe("busy");
+    // Unread is not empty: the page does not claim "no records" it never read.
+    expect(kindShape(false, null)).toBe("busy");
+  });
+
+  it("a brand-new empty kind has NO tabs; the others have Home, Records, Work", () => {
+    expect(tabsFor("empty")).toEqual([]);
+    expect(tabsFor("busy")).toEqual(["home", "records", "work"]);
+    expect(tabsFor("role")).toEqual(["home", "records", "work"]);
+  });
+});
+
+describe("where they stand, from the declared stages", () => {
+  const stages = [
+    row("open", "open", 2303),
+    row("fixing", "active", 50, "info"),
+    row("fixed", "done", 503, "success"),
+    row("verified", "done", 16, "success"),
+    row("superseded", "lost", 243),
+    row("retracted", "lost", 5),
+    row("wontfix", "lost", 0),
+    row("provisional", "open", 0),
+  ];
+
+  it("lists stages in lifecycle order, ended ones apart, empty ones named not drawn", () => {
+    const g = stageGroups(stages);
+    expect(g.live.map((r) => r.key)).toEqual([
+      "open",
+      "fixing",
+      "fixed",
+      "verified",
+    ]);
+    expect(g.ended.map((r) => r.key)).toEqual(["superseded", "retracted"]);
+    expect(g.none.map((r) => r.key)).toEqual(["wontfix", "provisional"]);
+    expect(g.total).toBe(3120);
+  });
+
+  it("the finish line is the LAST declared done stage, never a hard-coded status", () => {
+    expect(stageGroups(stages).finish?.key).toBe("verified");
+    // Another kind, another vocabulary: the same rule, no slug.
+    expect(
+      stageGroups([row("new", "open", 1), row("won", "done", 2)]).finish?.key
+    ).toBe("won");
+    expect(stageGroups([row("a", "open", 1)]).finish).toBeNull();
+  });
+
+  it("a stage the board did not answer for is unmeasured, never 0 or none", () => {
+    const g = stageGroups([row("open", "open", 4), row("won", "done", null)]);
+    expect(g.unmeasured).toBe(1);
+    expect(g.none).toEqual([]);
+    expect(g.total).toBe(4);
+  });
+
+  it("the bar's shares come from the counts and sum to the whole", () => {
+    const bar = stageBar(stageGroups(stages));
+    expect(bar.map((b) => b.key)).toEqual([
+      "open",
+      "fixing",
+      "fixed",
+      "verified",
+      "superseded",
+      "retracted",
+    ]);
+    expect(bar.reduce((n, b) => n + b.share, 0)).toBeCloseTo(100, 5);
+    expect(stageBar(stageGroups([row("a", "open", 0)]))).toEqual([]);
+  });
+
+  it("the working card is named by the first active stage that holds records", () => {
+    expect(workingStage(stages)?.key).toBe("fixing");
+    expect(workingStage([row("fixing", "active", 0)])).toBeNull();
+    expect(workingStage([row("open", "open", 9)])).toBeNull();
+  });
+});
+
+describe("the one filled button, per state (concept §5)", () => {
+  const ready = { read: "ready" as const, asksYou: 0 };
+  it("a kind with records and nothing waiting is made; a role is worn", () => {
+    expect(nextMove({ ...ready, shape: "busy" })).toEqual({ kind: "new" });
+    expect(nextMove({ ...ready, shape: "empty" })).toEqual({ kind: "new" });
+    expect(nextMove({ ...ready, shape: "role" })).toEqual({ kind: "mark" });
+  });
+  it("something waiting on you leads, except for a role", () => {
+    expect(nextMove({ ...ready, shape: "busy", asksYou: 3 })).toEqual({
+      kind: "waiting",
+      n: 3,
+    });
+    expect(nextMove({ ...ready, shape: "role", asksYou: 3 })).toEqual({
+      kind: "mark",
+    });
+  });
+  it("loading, failed and an open start edit leave no filled button", () => {
+    expect(nextMove({ ...ready, read: "loading", shape: "busy" })).toEqual({
+      kind: "none",
+    });
+    expect(nextMove({ ...ready, read: "failed", shape: "busy" })).toEqual({
+      kind: "none",
+    });
+    expect(nextMove({ ...ready, shape: "busy", editing: true })).toEqual({
+      kind: "none",
+    });
+  });
+});
+
+describe("what a record holds", () => {
+  const f = (slug: string, required = false) => ({
+    slug,
+    label: slug,
+    type: "text",
+    required,
+  });
+  it("the needed fields come first, five show, the rest sit behind 'N more'", () => {
+    const all = [
+      f("a"),
+      f("b"),
+      f("c", true),
+      f("d"),
+      f("e", true),
+      f("g"),
+      f("h"),
+    ];
+    const held = fieldsHeld(all, 5);
+    expect(held.shown.map((x) => x.slug)).toEqual(["c", "e", "a", "b", "d"]);
+    expect(held.more.map((x) => x.slug)).toEqual(["g", "h"]);
+  });
+  it("a kind with few fields has nothing behind a disclosure", () => {
+    expect(fieldsHeld([f("a")], 5).more).toEqual([]);
+  });
+});
+
+describe("the empty kind's nearest process", () => {
+  it("prefers an active process, else the first, else none", () => {
+    const p = (id: string, status: string) => ({ id, name: id, status });
+    expect(nearestProcess([p("a", "draft"), p("b", "active")])?.id).toBe("b");
+    expect(nearestProcess([p("a", "draft")])?.id).toBe("a");
+    expect(nearestProcess([])).toBeNull();
+  });
+});
+
+describe("the Records board", () => {
+  const stages = [
+    { key: "open", label: "Open", tone: "neutral", category: "todo", count: 2 },
+    { key: "done", label: "Done", tone: "success", category: "done", count: 1 },
+  ];
+  it("groups under declared stages in order and keeps empty ones", () => {
+    const cols = recordsBoard(stages, [
+      { id: "1", status: "done" },
+      { id: "2", status: "open" },
+    ]);
+    expect(cols.map((c) => [c.stage.key, c.items.length])).toEqual([
+      ["open", 1],
+      ["done", 1],
+    ]);
+  });
+  it("never drops a record on no declared stage", () => {
+    const cols = recordsBoard(stages, [
+      { id: "1", status: "gone" },
+      { id: "2", status: null },
+    ]);
+    expect(cols.at(-1)?.stage.key).toBe(UNCLASSIFIED_KEY);
+    expect(cols.at(-1)?.items).toHaveLength(2);
   });
 });

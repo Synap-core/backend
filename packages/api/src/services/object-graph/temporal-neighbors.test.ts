@@ -337,7 +337,7 @@ describe("the floors a fake DB cannot exercise", () => {
     // The event row is the ONLY thing naming these proposal/session ids at all,
     // so without this floor a caller could enumerate another user's ids before
     // any downstream check ever runs.
-    expect(fn).toContain("eq(events.userId, userId)");
+    expect(fn).toContain("eq(ev.c.userId, userId)");
   });
 
   it("re-floors proposals with the access layer rather than a bare inArray", () => {

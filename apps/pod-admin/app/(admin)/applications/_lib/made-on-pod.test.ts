@@ -64,7 +64,7 @@ describe("madeOnPodModel", () => {
       key: `record:${REC}`,
       name: "Client CRM",
       typeLabel: "Private app",
-      status: { kind: "healthy", label: "Live" },
+      status: { kind: "healthy", label: "Live", quiet: true },
       address: null,
       // Each kind once, as its plural noun.
       reads: "Deals, Companies",

@@ -11,6 +11,8 @@ function harness(opts: {
   stored?: unknown;
   readFails?: boolean;
   hostWriteFails?: boolean;
+  /** undefined: the dep is absent. */
+  cpLinked?: boolean | "throws";
 }) {
   let stored: unknown = opts.stored;
   const writes: PodUpdateSettings[] = [];
@@ -36,6 +38,13 @@ function harness(opts: {
       writes.push(next);
       stored = next;
     },
+    readCpLinked:
+      opts.cpLinked === undefined
+        ? undefined
+        : async () => {
+            if (opts.cpLinked === "throws") throw new Error("db down");
+            return opts.cpLinked;
+          },
     readLastUpdate: async () => ({ read: "absent" }),
     readHostAutoUpdate: async () => ({ read: "absent" }),
     writeHostSetting: async (setting) => {
@@ -77,6 +86,19 @@ describe("GET /", () => {
     };
     expect(body.settings.auto).toBe(true);
     expect(body.canEdit).toBe(false);
+  });
+  // Catches: pod admin promising "your operator is notified" on a pod with no
+  // Control Plane link (nobody polls it), or on a failed read.
+  it("cpLinked is true only when the pod has a CP link", async () => {
+    const read = async (cpLinked: boolean | "throws" | undefined) => {
+      const { app } = harness({ admin: false, cpLinked });
+      return ((await (await app.request("/")).json()) as { cpLinked: boolean })
+        .cpLinked;
+    };
+    expect(await read(true)).toBe(true);
+    expect(await read(false)).toBe(false);
+    expect(await read("throws")).toBe(false);
+    expect(await read(undefined)).toBe(false);
   });
   // Catches: a failed read rendered as the calm default.
   it("a failed settings read is a 503", async () => {

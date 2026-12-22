@@ -231,6 +231,7 @@ refuse "code + preseed admin"    "exclusive"               "${REG[@]}" --admin-e
 refuse "--edge tunnel no token"  "needs --tunnel-token"    --non-interactive --name lab1 --edge tunnel
 refuse "plain-http CP"           "must be an https URL"    --non-interactive --name lab1 --register-token "$TOKEN" --control-plane http://cp.example.com
 refuse "--control-plane alone"   "only applies with"       --non-interactive --name lab1 --control-plane https://cp.example.com
+refuse "bad --lab value"         "--lab must be 0 or 1"    --non-interactive --name lab1 --lab 2
 refuse "unknown edge"            "--edge must be"          --non-interactive --name lab1 --edge nginx
 refuse "a zone as --domain"      "is not a pod's address"  --non-interactive --domain pod.synap.live
 refuse "a console as --domain"   "is not a pod's address"  --non-interactive --domain admin.lab1.pod.synap.live
@@ -254,6 +255,19 @@ run_install --non-interactive --release "$REL" --domain pod.example.org --email 
   && ok "plain: an unregistered pod gets its own identity key too" || bad "plain: no pod identity key"
 run_install --non-interactive --release "$REL"; rc=$?
 [ "$rc" = 0 ] && [ "$(env_of DOMAIN)" = "pod.example.org" ] && ok "plain: a flagless re-run takes every value from the existing .env" || { bad "plain: rerun rc=$rc"; show; }
+
+[ -z "$(grep '^SYNAP_LAB_POD=' "$DEPLOY/.env")" ] && ok "plain: no --lab → no SYNAP_LAB_POD in .env" || bad "plain: SYNAP_LAB_POD written without --lab"
+
+# ── lab: the UI-lab marker ────────────────────────────────────────────────────
+setup lab1
+run_install --non-interactive --release "$REL" --domain pod.example.org --email ops@example.org --lab 1; rc=$?
+[ "$rc" = 0 ] && [ "$(env_of SYNAP_LAB_POD)" = 1 ] && [ "$(grep -c '^SYNAP_LAB_POD=' "$DEPLOY/.env")" = 1 ] \
+  && ok "lab: --lab 1 writes SYNAP_LAB_POD=1 into deploy/.env" || { bad "lab: rc=$rc marker='$(env_of SYNAP_LAB_POD)'"; show; }
+run_install --non-interactive --release "$REL" --domain pod.example.org --email ops@example.org; rc=$?
+[ "$rc" = 0 ] && [ "$(env_of SYNAP_LAB_POD)" = 1 ] && ok "lab: a re-run without --lab keeps the marker" || bad "lab: marker lost on re-run"
+setup lab0
+run_install --non-interactive --release "$REL" --domain pod.example.org --email ops@example.org --lab 0; rc=$?
+[ "$rc" = 0 ] && [ -z "$(grep '^SYNAP_LAB_POD=' "$DEPLOY/.env")" ] && ok "lab: --lab 0 writes nothing" || { bad "lab: --lab 0 wrote the marker (rc=$rc)"; show; }
 
 # ── a failed migration aborts, never prompts "Continue anyway?" ───────────────
 setup migrate; : > "$FAKE/migrate-fail"

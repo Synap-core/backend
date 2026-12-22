@@ -54,6 +54,7 @@ import {
 } from "../../lib/account-recovery";
 import { initialFieldValues, KratosFields } from "../_lib/kratos-fields";
 import { CopyButton, ErrorNote, errorDetail } from "../_lib/copy-button";
+import { ResourceRowError } from "../(admin)/components/resource-row";
 
 const RECOVERY_GROUPS = ["code", "link"] as const;
 
@@ -126,26 +127,26 @@ function LoadFailed({
   message,
   detail,
   onRetry,
-  actionLabel = "Try again",
 }: {
   message: string;
   detail?: string | null;
   onRetry: () => void;
-  actionLabel?: string;
 }) {
   return (
-    <div className="flex flex-col gap-3">
-      <ErrorNote message={message} detail={detail} />
-      <Button
-        size="sm"
-        variant="flat"
-        radius="md"
-        className="min-h-11 self-start"
-        onPress={onRetry}
-      >
-        {actionLabel}
-      </Button>
-    </div>
+    <ResourceRowError
+      message={message}
+      hint={
+        detail ? (
+          <CopyButton
+            text={detail}
+            label="Copy details"
+            variant="light"
+            ariaLabel="Copy the technical details of this error"
+          />
+        ) : undefined
+      }
+      onRetry={onRetry}
+    />
   );
 }
 

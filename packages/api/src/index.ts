@@ -617,6 +617,11 @@ export { registerObservationReactors } from "./services/observations/record-obse
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
 // THE wake door as a Wait's effect (`wake_session`), registered at boot.
 export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
+export { staleSessionWaitEffect } from "./services/focus-sessions/stale-session-wait.js";
+export {
+  closeProposalWaitEffect,
+  coverMootWaits,
+} from "./services/proposals/close-moot-proposal.js";
 // Its producers for news (a lane's run ended or closed, a blocked run's
 // answer): the reactor that binds those wake Waits, registered at boot.
 export { registerSessionWakeReactor } from "./services/focus-sessions/session-wake-waits.js";
@@ -805,6 +810,7 @@ export {
   reconcileInstalledPacks,
   type InstalledPackReconcileOutcome,
 } from "./services/reconcile-installed-packs.js";
+export { overlayDefinitionForIdentifiedBase } from "./services/compose-overlay.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
 export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
 export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";

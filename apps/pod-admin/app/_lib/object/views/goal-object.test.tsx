@@ -119,6 +119,7 @@ vi.mock("../../../../lib/trpc", () => {
         },
       },
       focusSessions: {
+        create: mutation,
         list: {
           useQuery: (input: unknown) => {
             h.sessionsAsked.push(input);
@@ -140,6 +141,7 @@ vi.mock("../../../../lib/trpc", () => {
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => `/open/track/${GOAL}`,
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
@@ -162,6 +164,7 @@ import { GoalObject } from "./goal-object";
 import type { ObjectFrame } from "./object-frame";
 import { resolveWaitKindLabel } from "@synap-core/types/vocabulary";
 import { en as WORK_MAP_EN } from "../../work-map/copy";
+import { en as GOAL_WORK_EN } from "./goal-work-copy";
 
 const FRAME: ObjectFrame = {
   loading: (label) => <p>{label}</p>,
@@ -237,6 +240,12 @@ const OPEN_CRITERIA = [
   ),
 ];
 
+const MET_CRITERIA = OPEN_CRITERIA.map((c) => ({
+  ...c,
+  mark: "met",
+  acceptanceState: "accepted",
+}));
+
 const CLAIMED = criterion("review-clean", "Every must-fix is merged.", {
   mark: "claimed",
   acceptanceState: "waiting",
@@ -309,11 +318,22 @@ describe("GoalObject — what a goal link lands on", () => {
     expect(out).toContain("Synap"); // its project
   });
 
-  it("offers its owner, who judges it, Declare done — and no judge verb while nothing is claimed", () => {
-    h.goal = goalWith(OPEN_CRITERIA);
+  it("offers its owner Declare done as the ONE filled button once every criterion is met, and no judge verb", () => {
+    h.goal = goalWith(MET_CRITERIA);
     const out = render();
     expect(out).toContain("Declare done");
     expect(out).not.toContain("Send back");
+    // It sits in the page header, above the body.
+    expect(out.indexOf("Declare done")).toBeLessThan(
+      out.indexOf('data-testid="goal-done-when"')
+    );
+  });
+
+  it("keeps Declare done behind the ⋯ menu while criteria are open (never at rest)", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    const out = render();
+    expect(out).not.toContain("Declare done");
+    expect(out).toContain(GOAL_WORK_EN["goal.menu.aria"]);
   });
 
   it("a claimed criterion shows its claim and the judge's Accept / Send back", () => {
@@ -327,7 +347,7 @@ describe("GoalObject — what a goal link lands on", () => {
 
   it("someone who is not its judge sees the claim but no verb and no Declare done", () => {
     h.viewerId = STRANGER;
-    h.goal = goalWith([...OPEN_CRITERIA, CLAIMED]);
+    h.goal = goalWith([...MET_CRITERIA, CLAIMED]);
     const out = render();
     expect(out).toContain("Claude Code");
     expect(out).not.toContain("Send back");
@@ -350,7 +370,7 @@ describe("GoalObject — a promise and its progress, in order", () => {
     expect(out).toContain("Resolver learns goals");
     // A quiet root goal says nothing more: no empty fact, no empty line.
     expect(out).not.toContain(WORK_MAP_EN["goal.parent"]);
-    expect(out).not.toContain(WORK_MAP_EN["goal.pillars"]);
+    expect(out).not.toContain(GOAL_WORK_EN["goal.progress.title"]);
     expect(out).not.toContain('data-testid="goal-rollup"');
     // No wait-type chip row at rest.
     expect(out).not.toContain("Your answer");
@@ -392,7 +412,9 @@ describe("GoalObject — a promise and its progress, in order", () => {
     expect(out.indexOf("Pick the pricing")).toBeLessThan(moving);
     expect(out.split("Pick the pricing").length - 1).toBe(1);
     expect(out.indexOf("Land the resolver")).toBeGreaterThan(moving);
-    expect(out).toContain(resolveWaitKindLabel("ci"));
+    // The wait kinds sit behind ONE chip, not as group headings.
+    expect(out.split('data-testid="goal-wait-chip"').length - 1).toBe(1);
+    expect(out).not.toContain(`${resolveWaitKindLabel("ci")} (1)`);
     // A closed session is neither.
     expect(out).not.toContain("Old closed work");
   });
@@ -448,7 +470,7 @@ describe("GoalObject — a promise and its progress, in order", () => {
     h.goal = goalWith(OPEN_CRITERIA);
     const out = render();
     expect(out).toContain(WORK_MAP_EN["goal.rollup.failed"]);
-    expect(out).toContain(WORK_MAP_EN["goal.retry"]);
+    expect(out).toContain(">Try again<");
     // The page itself still stands.
     expect(out).toContain("Done when");
   });
@@ -457,8 +479,9 @@ describe("GoalObject — a promise and its progress, in order", () => {
     h.pillars = { status: "unavailable" };
     h.goal = goalWith(OPEN_CRITERIA);
     const out = render();
-    expect(out).toContain(WORK_MAP_EN["goal.pillars"]);
+    expect(out).toContain(GOAL_WORK_EN["goal.progress.title"]);
     expect(out).toContain(WORK_MAP_EN["goal.pillars.failed"]);
+    expect(out).toContain(">Try again<");
   });
 });
 
@@ -504,12 +527,202 @@ describe("GoalObject — its versions side by side (decision 79eb0b7b, L3)", () 
     const drawn = [...out.matchAll(/data-media="([^"]+)"/g)].map((m) => m[1]);
     expect(drawn).toEqual(["doc-2d", "doc-v4"]);
     expect(out).toContain("Minerve 2D");
-    expect(out).not.toContain("Lottie export");
+    // The zip is no picture: never a tile (it is a count, below).
+    expect(out).not.toContain('data-media="doc-zip"');
   });
 
   it("is omitted when no session made an image", () => {
     h.goal = goalWith(OPEN_CRITERIA);
     h.outputs = [];
     expect(render()).not.toContain("data-goal-gallery");
+  });
+});
+
+describe("GoalObject — the page follows the goal's status (one derivation)", () => {
+  const filled = (out: string) =>
+    out.match(/bg-primary text-primary-foreground/g)?.length ?? 0;
+  const ASK = {
+    id: "s-ask",
+    status: "active",
+    title: "Pick the pricing",
+    unitFacts: { owedFromYou: 0, pendingDecisions: 1 },
+    holder: { status: "ok", holder: { waitKind: "answer" } },
+  };
+  const ASK2 = { ...ASK, id: "s-ask2", title: "Name the plan" };
+  const idx = (out: string, id: string) => out.indexOf(`data-testid="${id}"`);
+
+  it("just created: Done when and ONE invitation with the one filled Start work; nothing else", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.sessions = [];
+    const out = render();
+    expect(out).toContain(GOAL_WORK_EN["goal.invite.title"]);
+    expect(out).toContain(GOAL_WORK_EN["goal.start"]);
+    expect(idx(out, "goal-invite")).toBeGreaterThan(idx(out, "goal-done-when"));
+    for (const omitted of ["goal-needs-you", "goal-moving", "goal-produced"]) {
+      expect(idx(out, omitted)).toBe(-1);
+    }
+    expect(filled(out)).toBe(1);
+  });
+
+  it("waiting on you: the first ask carries the one filled verb, the others a quiet verb", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.sessions = [ASK, ASK2];
+    const out = render();
+    expect(idx(out, "goal-needs-you")).toBeGreaterThan(
+      idx(out, "goal-done-when")
+    );
+    expect(out.match(/<button[^>]*>Decide</g)).toHaveLength(1); // the button
+    expect(out.match(/<span[^>]*>Decide</g)).toHaveLength(1); // a quiet verb
+    expect(filled(out)).toBe(1);
+    expect(out).not.toContain(GOAL_WORK_EN["goal.start"]);
+  });
+
+  it("moving, nothing waits: no filled button, and it says nothing waits on you", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    const out = render();
+    expect(filled(out)).toBe(0);
+    expect(out).toContain(GOAL_WORK_EN["goal.nothingWaits"]);
+  });
+
+  it("Moving shows the five most recent at rest, behind Show all", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.sessions = Array.from({ length: 7 }, (_, i) => ({
+      id: `m-${i}`,
+      status: "active",
+      title: `Work ${i}`,
+      unitFacts: { owedFromYou: 0, pendingDecisions: 0 },
+      holder: { status: "ok", holder: { waitKind: i % 2 ? "ci" : "answer" } },
+    }));
+    const out = render();
+    expect(out).toContain("Work 4");
+    expect(out).not.toContain("Work 5");
+    expect(out).toContain(`Show all 7`);
+  });
+
+  it("every criterion met: Declare done is the one filled button", () => {
+    h.goal = goalWith(MET_CRITERIA);
+    const out = render();
+    expect(filled(out)).toBe(1);
+    expect(out).toContain("Declare done");
+  });
+
+  it("closed: what it produced first, then the verdict; no Needs you, no Moving, no filled button", () => {
+    h.goal = {
+      ...goalWith(MET_CRITERIA),
+      status: "completed",
+      verdict: "met",
+    };
+    h.sessions = [ASK];
+    h.outputs = [
+      {
+        id: "s-ask|document:d1",
+        kind: "document",
+        title: "The pricing memo",
+        ref: { kind: "document", id: "d1" },
+        sessionId: "s-ask",
+        sessionTitle: "Pick the pricing",
+        createdAt: "2026-12-20T10:00:00.000Z",
+      },
+    ];
+    const out = render();
+    expect(idx(out, "goal-produced")).toBeGreaterThan(-1);
+    expect(idx(out, "goal-produced")).toBeLessThan(idx(out, "goal-done-when"));
+    expect(idx(out, "goal-needs-you")).toBe(-1);
+    expect(idx(out, "goal-moving")).toBe(-1);
+    expect(filled(out)).toBe(0);
+  });
+
+  it("a failed sessions read is never 'just created': no invitation, the failure in Moving", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.sessions = undefined as unknown as unknown[];
+    const out = render();
+    expect(idx(out, "goal-invite")).toBe(-1);
+    expect(out).toContain(GOAL_WORK_EN["goal.work.failed"]);
+  });
+});
+
+describe("GoalObject — the rail and Produced", () => {
+  it("Progress by space: each pillar with this goal's open work in it, and none where there is none", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.pillars = [
+      {
+        workspaceId: SPACE,
+        workspaceName: "Builder",
+        goals: [{ goalId: GOAL, role: "primary" }],
+      },
+      {
+        workspaceId: PARENT,
+        workspaceName: "Relay",
+        goals: [{ goalId: GOAL, role: "supporting" }],
+      },
+    ];
+    h.sessions = [
+      { id: "a", status: "active", title: "A", workspaceId: SPACE },
+      { id: "b", status: "active", title: "B", workspaceId: SPACE },
+    ];
+    const out = render();
+    const rail = out.slice(out.indexOf('data-testid="goal-progress"'));
+    expect(rail).toContain("Builder");
+    expect(rail).toContain("2 open sessions");
+    expect(rail).toContain("Relay");
+    expect(rail).toContain("Nothing open");
+    // The rail is beside the body, not above it.
+    expect(out.indexOf('data-testid="goal-progress"')).toBeGreaterThan(
+      out.indexOf('data-testid="goal-done-when"')
+    );
+  });
+
+  it("Produced groups by what it is: documents as cards, decisions as a count; not images only", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    const entity = (id: string, slug: string, plural: string) => ({
+      id: `s|entity:${id}`,
+      kind: "entity",
+      title: `Item ${id}`,
+      ref: { kind: "entity", id },
+      sessionId: "s",
+      sessionTitle: "S",
+      createdAt: "2026-12-20T10:00:00.000Z",
+      entityProfile: { slug, plural, displayName: slug, icon: null },
+    });
+    h.outputs = [
+      {
+        id: "s|document:d1",
+        kind: "document",
+        title: "The pricing memo",
+        ref: { kind: "document", id: "d1" },
+        sessionId: "s",
+        sessionTitle: "S",
+        createdAt: "2026-12-21T10:00:00.000Z",
+      },
+      entity("e1", "decision", "Decisions"),
+      entity("e2", "decision", "Decisions"),
+    ];
+    const out = render();
+    expect(out).toContain("The pricing memo");
+    expect(out).toContain("Decisions (2)");
+    expect(out).not.toContain("data-goal-gallery");
+    expect(out.indexOf("The pricing memo")).toBeLessThan(
+      out.indexOf("Decisions (2)")
+    );
+  });
+
+  it("a Produced read at its limit says N+, never an exact count", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.outputs = Array.from({ length: 100 }, (_, i) => ({
+      id: `s|entity:e${i}`,
+      kind: "entity",
+      title: `Item ${i}`,
+      ref: { kind: "entity", id: `e${i}` },
+      sessionId: "s",
+      sessionTitle: "S",
+      createdAt: `2026-12-20T10:${String(i % 60).padStart(2, "0")}:00.000Z`,
+      entityProfile: {
+        slug: "lesson",
+        plural: "Lessons",
+        displayName: "lesson",
+        icon: null,
+      },
+    }));
+    expect(render()).toContain("Lessons (100+)");
   });
 });

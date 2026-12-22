@@ -100,6 +100,7 @@ import {
   MoveToSpaceSheet,
   type MovingAutomation,
 } from "./_lib/move-to-space";
+import { personError } from "../../_lib/person-error";
 
 const CATALOGS = { en, fr };
 
@@ -315,13 +316,19 @@ function RulesInner() {
           color: "default",
         });
       }
-      setPending(null);
-      await refresh();
     } catch (err) {
       // The pod's refusal, as it said it — writes to a rule pass only for its
       // creator or a space admin, and guessing that client-side would hide a
       // button the owner may in fact be allowed to press.
-      setActError(err instanceof Error ? err.message : "That didn’t work.");
+      setActError(personError(err, "That didn’t work."));
+      return;
+    }
+    setPending(null);
+    // The write is done: a failed refresh is a notice, never a "failed".
+    try {
+      await refresh();
+    } catch {
+      addToast({ title: ta("list.staleList"), color: "default" });
     }
   }
 
@@ -614,24 +621,22 @@ function RulesInner() {
           </>
         )}
         {podRules.isError && !loading && (
-          <div className="flex flex-wrap items-center gap-2 px-1 pt-3">
-            <p className="text-[12px] text-foreground/65">
-              {ta("podRulesFailed")}
-            </p>
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              onPress={() => void podRules.refetch()}
-            >
-              {ta("tryAgain")}
-            </Button>
+          <div className="px-1 pt-3">
+            <ResourceRowError
+              compact
+              message={ta("podRulesFailed")}
+              onRetry={() => void podRules.refetch()}
+            />
           </div>
         )}
         {groups.isError && !loading && (
-          <p className="px-1 pt-3 text-[12px] text-foreground/65">
-            {ta("healthFailed")}
-          </p>
+          <div className="px-1 pt-3">
+            <ResourceRowError
+              compact
+              message={ta("healthFailed")}
+              onRetry={() => void groups.refetch()}
+            />
+          </div>
         )}
         {groupDrain.capped && (
           <p className="px-1 pt-3 text-[12px] text-foreground/65">
@@ -689,6 +694,8 @@ function RulesInner() {
       <MoveToSpaceSheet
         moving={moving}
         spaces={spaces.data ?? []}
+        spacesFailed={spaces.isError}
+        onRetrySpaces={() => void spaces.refetch()}
         onClose={() => setMoving(null)}
         onMoved={refresh}
       />

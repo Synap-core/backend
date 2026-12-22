@@ -213,7 +213,7 @@ describe("the states, through the manifest", () => {
     });
   });
 
-  it("a failed download stays failed for a new frame; Retry asks it again", async () => {
+  it("a failed download stays failed for a new frame; Try again asks it again", async () => {
     const m = manifest();
     const gone = vi.fn(async () => new Response("", { status: 404 }));
     await fetchHostModule(SHAS.react!, "https://p", gone).catch(() => {});

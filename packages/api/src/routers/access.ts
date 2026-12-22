@@ -7,7 +7,8 @@
  *    key, an app or a member (`services/access-reading.ts`).
  *  - `change({holder, change})`: ONE facade over the writers that already
  *    exist (`services/access-change.ts`): a key's grants, an agent's limits
- *    and keys, a computer's keys; an app is changed on its own page.
+ *    and keys (by area, kind by kind, or a role it is given), a computer's
+ *    keys; an app is changed on its own page.
  *  - `list({kind?})`: EVERY holder of the pod and its areas, for "Who can do
  *    what" (Access P4): the owner or a pod admin only, batched
  *    (`listHolderAccess`: one read per store, never one per holder).
@@ -62,6 +63,16 @@ const ChangeSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("grants"),
     grants: z.array(GrantInputSchema).min(1).max(64),
+    raiseComputer: z.boolean().optional(),
+  }),
+  // Give an AI a role, built-in (`presetId`) or saved (`roleId`): exactly
+  // one; the server builds the grant and stamps its lineage (`roleGrant`).
+  z.object({
+    kind: z.literal("role"),
+    roleId: GrantInputSchema.shape.roleId,
+    presetId: GrantInputSchema.shape.presetId,
+    /** Where it acts, for a role that names no space; refused otherwise. */
+    where: GrantInputSchema.shape.workspaceIds,
     raiseComputer: z.boolean().optional(),
   }),
 ]);

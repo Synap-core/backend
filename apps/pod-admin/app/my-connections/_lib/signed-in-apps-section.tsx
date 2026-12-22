@@ -23,6 +23,7 @@ import {
 import { ConfirmModal } from "../../(admin)/components/confirm-modal";
 import { trpc } from "../../../lib/trpc";
 import { formatRelative, readableError } from "../../../lib/format";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
 
 export function SignedInAppsSection() {
   const devices = trpc.devices.list.useQuery();
@@ -61,23 +62,11 @@ export function SignedInAppsSection() {
       </div>
 
       {devices.isError ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-foreground/10 px-4 py-3"
-        >
-          <p className="text-xs text-danger">
-            Couldn&apos;t load your signed-in apps.
-          </p>
-          <Button
-            size="sm"
-            variant="flat"
-            className="mt-2 min-h-10"
-            isLoading={devices.isFetching}
-            onPress={() => void devices.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
+        <ResourceRowError
+          message="Couldn't load your signed-in apps."
+          retrying={devices.isFetching}
+          onRetry={() => void devices.refetch()}
+        />
       ) : devices.isLoading ? (
         <div className="flex items-center gap-3 px-1 py-3 text-sm text-foreground/65">
           <Spinner size="sm" /> Loading your signed-in apps

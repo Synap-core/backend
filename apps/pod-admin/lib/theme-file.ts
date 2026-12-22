@@ -112,8 +112,20 @@ const SELECTORS: Record<string, keyof ThemeFile> = {
 const FORBIDDEN_VALUE =
   /url\s*\(|image-set\s*\(|image\s*\(|element\s*\(|expression\s*\(|javascript:|@import|\\|<|>|\{|\}|;|!/i;
 const ALLOWED_CHARS = /^[\w\s#%.,()"'/+*:-]*$/;
-const FONT_STACK =
-  /^\s*(?:"[^"]+"|'[^']+'|[A-Za-z0-9 _-]+)(?:\s*,\s*(?:"[^"]+"|'[^']+'|[A-Za-z0-9 _-]+))*\s*$/;
+/** One font family, trimmed: quoted, or a bare name. */
+const FONT_FAMILY = /^(?:"[^"]+"|'[^']+'|[A-Za-z0-9 _-]+)$/;
+/** A stack's families: split on the commas that sit outside quotes. */
+const isFontStack = (value: string): boolean =>
+  (value.match(/"[^"]*"|'[^']*'|[,"']|[^"',]+/g) ?? [])
+    .reduce<string[]>(
+      (families, part) => {
+        if (part === ",") families.push("");
+        else families[families.length - 1] += part;
+        return families;
+      },
+      [""]
+    )
+    .every((family) => family !== "" && FONT_FAMILY.test(family.trim() || " "));
 const SCALE = /^\d+(?:\.\d+)?$/;
 const RADIUS = /^\d+(?:\.\d+)?(?:px|rem|em)$/;
 
@@ -161,7 +173,7 @@ function checkValue(name: string, value: string): string | null {
     return "a radius is a length such as 12px or 0.75rem";
   if (kind === "scale" && !(SCALE.test(value) && +value >= 0.5 && +value <= 3))
     return "a corner scale is a number from 0.5 to 3 (1 = the console's own corners)";
-  if (kind === "font" && !FONT_STACK.test(value))
+  if (kind === "font" && !isFontStack(value))
     return 'a font stack lists family names only, e.g. "SF Pro Text", system-ui, sans-serif';
   return null;
 }

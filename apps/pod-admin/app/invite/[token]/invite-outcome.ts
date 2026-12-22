@@ -13,6 +13,7 @@ import {
   nounInSentence,
   resolveObjectNoun,
 } from "@synap-core/types/vocabulary";
+import { readableError } from "../../../lib/format";
 
 export interface InviteSubject {
   type: "workspace" | "pod" | "project";
@@ -148,8 +149,9 @@ export function createAccountRefusal(
   if (status === 410) return { kind: "expired" };
   if (status === 403) return { kind: "wrong-account" };
   // A 400 names the field the person can fix (e.g. the password rule).
-  if (status === 400 && body?.error) {
-    return { kind: "retry", message: body.error };
+  const said = readableError(body?.error);
+  if (status === 400 && said) {
+    return { kind: "retry", message: said };
   }
   return {
     kind: "retry",

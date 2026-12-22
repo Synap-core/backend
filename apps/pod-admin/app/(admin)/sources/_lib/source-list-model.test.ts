@@ -153,7 +153,7 @@ describe("a store that could not be read is said, never silent", () => {
     fileURLToPath(new URL("./sources-list.tsx", import.meta.url)),
     "utf8"
   );
-  it("the list names the unavailable stores above the cards, with Retry", () => {
+  it("the list names the unavailable stores above the cards, with Try again", () => {
     expect(src).toContain("read.data?.unavailable ?? []");
     expect(src).toContain("data-sources-unavailable");
     expect(src).toContain("t(`store.${u}`)");
@@ -238,7 +238,9 @@ describe("one state word for one connection", () => {
     expect(cardStateOfPhase("needs_reauth")).toBe("needs_you");
     expect(cardStateOfPhase("review_ready")).toBe("needs_you");
     expect(cardStateOfPhase("failed")).toBe("failing");
-    expect(cardStateOfPhase("waiting")).toBe("failing");
+    // A wait clears by itself: the page's sentence carries it, not the chip.
+    expect(cardStateOfPhase("waiting")).toBe("live");
+    expect(cardStateOfPhase("not_connected")).toBe("needs_you");
     expect(cardStateOfPhase("paused")).toBe("paused");
     expect(cardStateOfPhase("synced")).toBe("live");
     expect(cardStateOfPhase("not_started")).toBe("live");
@@ -250,7 +252,7 @@ describe("the list never invites when a store could not be read", () => {
     fileURLToPath(new URL("./sources-list.tsx", import.meta.url)),
     "utf8"
   );
-  it("an empty list with an unreadable store is the failed state with Retry", () => {
+  it("an empty list with an unreadable store is the failed state with Try again", () => {
     const failed = src.indexOf("cards.length === 0 && unavailable.length > 0");
     const invite = src.indexOf("<Invitation />");
     expect(failed).toBeGreaterThan(-1);

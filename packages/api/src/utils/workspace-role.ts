@@ -20,8 +20,9 @@ import {
   eq,
   and,
   inArray,
-  isNull,
   getWorkspaceMembership,
+  podAdmins,
+  podRoleOf,
 } from "@synap/database";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 
@@ -75,62 +76,28 @@ export async function isPodAdmin(userId: string): Promise<boolean> {
 export type PodAdminRole = (typeof POD_ADMIN_ROLES)[number];
 
 /**
- * The person's pod-admin role — `owner` or `admin` of the `pod-admin` system
- * workspace — or null when they are neither. The query behind `isPodAdmin`, so
- * the two can never disagree; a FAILED read throws, never reads as null.
+ * The person's pod-admin role — `owner` or `admin` of the pod — or null when
+ * they are neither. The query behind `isPodAdmin`, so the two can never
+ * disagree; a FAILED read throws, never reads as null. A wrapper of THE
+ * reader, `podRoleOf` (@synap/database utils/pod-role.ts, R3 W2): it answers
+ * from the live Pod Admin space and compares `pod_members` in shadow. `db`
+ * is passed on purpose: the reader then uses this package's client.
  */
 export async function getPodAdminRole(
   userId: string
 ): Promise<PodAdminRole | null> {
-  const podAdminWorkspace = await db.query.workspaces.findFirst({
-    // An archived pod-admin space grants no admin power: the same rule as
-    // `projectPodUserAccess` (@synap/database), so the two reads never split.
-    where: and(
-      eq(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG),
-      isNull(workspaces.archivedAt)
-    ),
-    columns: { id: true },
-  });
-  if (!podAdminWorkspace) return null;
-  const membership = await db.query.workspaceMembers.findFirst({
-    where: and(
-      eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-      eq(workspaceMembers.userId, userId),
-      inArray(workspaceMembers.role, [...POD_ADMIN_ROLES])
-    ),
-    columns: { role: true },
-  });
-  return (membership?.role as PodAdminRole | undefined) ?? null;
+  return podRoleOf(userId, db);
 }
 
 /**
  * Every pod admin's role in ONE read (the batched twin of
- * {@link getPodAdminRole}, same rule: owner or admin of the live `pod-admin`
- * system workspace) — for a door that reads many people at once ("Who can do
- * what", `access.list`). A person absent from the map is not a pod admin; a
- * FAILED read throws.
+ * {@link getPodAdminRole}, same rule: THE reader `podAdmins`) — for a door
+ * that reads many people at once ("Who can do what", `access.list`). A
+ * person absent from the map is not a pod admin; a FAILED read throws.
  */
 export async function podAdminRolesOf(): Promise<Map<string, PodAdminRole>> {
-  const out = new Map<string, PodAdminRole>();
-  const podAdminWorkspace = await db.query.workspaces.findFirst({
-    where: and(
-      eq(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG),
-      isNull(workspaces.archivedAt)
-    ),
-    columns: { id: true },
-  });
-  if (!podAdminWorkspace) return out;
-  const rows = await db
-    .select({ userId: workspaceMembers.userId, role: workspaceMembers.role })
-    .from(workspaceMembers)
-    .where(
-      and(
-        eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-        inArray(workspaceMembers.role, [...POD_ADMIN_ROLES])
-      )
-    );
-  for (const r of rows) out.set(r.userId, r.role as PodAdminRole);
-  return out;
+  const { admins } = await podAdmins(db);
+  return new Map(admins.map((a) => [a.userId, a.role]));
 }
 
 /**
@@ -323,28 +290,11 @@ export async function requireServerManager(
 export async function materializePodAdminsIntoWorkspace(
   workspaceId: string
 ): Promise<void> {
-  const podAdminWorkspace = await db.query.workspaces.findFirst({
-    where: eq(workspaces.systemSlug, "pod-admin"),
-    columns: { id: true },
-  });
-  if (!podAdminWorkspace) return;
-
-  const podAdmins = await db.query.workspaceMembers.findMany({
-    where: and(
-      eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-      inArray(workspaceMembers.role, ["owner", "admin"])
-    ),
-    columns: { userId: true, role: true },
-  });
-  if (podAdmins.length === 0) return;
-
-  // One row per user, owner-first: a user who is both owner and admin of the
-  // pod-admin workspace materializes as `owner`.
-  const roleByUser = new Map<string, "owner" | "admin">();
-  for (const m of podAdmins) {
-    if (roleByUser.get(m.userId) === "owner") continue;
-    roleByUser.set(m.userId, m.role === "owner" ? "owner" : "admin");
-  }
+  // THE reader (R3 W2): the live Pod Admin space's owner and admins, one row
+  // per person, owner first (a person both owner and admin is `owner`).
+  const { admins } = await podAdmins(db);
+  if (admins.length === 0) return;
+  const roleByUser = new Map(admins.map((a) => [a.userId, a.role]));
 
   await db
     .insert(workspaceMembers)

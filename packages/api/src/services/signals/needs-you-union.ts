@@ -1938,17 +1938,22 @@ export interface BrokenConnectionSignalInput {
 }
 
 /**
- * An object a recent approval landed whose next step only the person takes,
- * as `listLandedNeedsPerson` reads it (`landed-needs.ts`).
+ * An object whose next step only the person takes, derived from its state:
+ * what a recent approval landed, as `listLandedNeedsPerson` reads it
+ * (`landed-needs.ts`), or an agent's decision still `proposed`, as
+ * `listProposedDecisionsPerson` reads it (`proposed-decisions.ts`).
  */
 export interface LandedNeedSignalInput {
-  kind: "automation" | "playbook";
+  kind: "automation" | "playbook" | "decision";
   id: string;
   /** The object's own name; "" when it has none. */
   name: string;
-  /** Its next step (`objectNextOf`): turn it on, or enable what it uses. */
-  action: "turn_on" | "enable";
-  /** When the approval that landed it was applied. */
+  /**
+   * Its next step: turn it on, or enable what it uses (`objectNextOf`); a
+   * proposed decision is decided (accepted or rejected) on itself.
+   */
+  action: "turn_on" | "enable" | "decide";
+  /** When the approval that landed it was applied; a decision's: when written. */
   landedAt: Date;
 }
 
@@ -2184,9 +2189,9 @@ export function signalFromBrokenConnection(
 
 /**
  * A landed object whose next step is the person's → one row: "Turn on
- * Automation "Weekly digest"". Its door is the object, where that step is
- * taken; it stays while the step does (the read derives it each time), with
- * no lifetime.
+ * Automation "Weekly digest"", "Decide Decision "Pricing model"". Its door is
+ * the object, where that step is taken; it stays while the step does (the
+ * read derives it each time), with no lifetime.
  */
 export function signalFromLandedNeed(
   row: LandedNeedSignalInput,
@@ -2194,7 +2199,8 @@ export function signalFromLandedNeed(
 ): Signal {
   return accessRequestSignal({
     id: `access:landed:${row.kind}:${row.id}`,
-    target: { kind: row.kind, id: row.id },
+    // A decision is an entity: its door is its own page, where Accept is.
+    target: { kind: row.kind === "decision" ? "entity" : row.kind, id: row.id },
     access: { subject: row.kind, name: row.name, from: "" },
     occurredAt: row.landedAt,
     lifetimeHours: null,

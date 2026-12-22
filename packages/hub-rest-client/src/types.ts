@@ -2139,6 +2139,12 @@ export interface HubProfile {
   profileKind?: "kind" | "role";
   /** Kinds this role can be attached to; null means the pod did not constrain it. */
   applicableKinds?: string[] | null;
+  /**
+   * How this kind matters to the space the call names: `own` (the space brought
+   * it or works it), `used` (it holds records or a view of it), `other`
+   * (neither; still usable there). Absent = not told, never `other`.
+   */
+  relevance?: "own" | "used" | "other";
 }
 
 export interface HubPropertyDef {
@@ -2246,6 +2252,12 @@ export interface HubDiscoverProfile {
   profileKind?: "kind" | "role";
   applicableKinds?: string[] | null;
   /**
+   * How this kind matters to the space the call names: `own` (the space brought
+   * it or works it), `used` (it holds records or a view of it), `other`
+   * (neither; still usable there). Absent = not told, never `other`.
+   */
+  relevance?: "own" | "used" | "other";
+  /**
    * Which kinds this kind may link to, by which relation type, both
    * directions (its declared `profile_relations`). Full tier only. Absent =
    * withheld (a grant that does not read relations), unreadable
@@ -2274,6 +2286,8 @@ export interface HubDiscoverResult {
   hint: string;
   /** Present instead of every profile's `links` when their read failed. */
   linksError?: string;
+  /** Present when the kinds' `relevance` could not be read: no row carries it. */
+  relevanceError?: string;
   /**
    * Present when the caller's grant does not read relations in the asked
    * space: the relation types and every kind's `links` are withheld (a key

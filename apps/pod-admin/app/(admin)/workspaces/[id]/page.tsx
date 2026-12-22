@@ -11,7 +11,7 @@
  * `space-map` cell of the pod's renderer bundle, `SpaceMap`, as the Map tab
  * drew it before #1755; founder, 9 Dec 2026: "I really wanted to back the
  * map view"); `?layer=` focuses one layer, and an old `?tab=map` link lands
- * on the Home (`spaceTabShown`). Then Overview · Members · API Keys ·
+ * on the Home (`spaceTabShown`). Then Overview · Extensions · Members · API Keys ·
  * Connections · Governance.
  * Tab state encoded in ?tab=... URL param (see UrlTabs); the first tab is
  * the default (`SPACE_TABS`). The Home reads at the project page's width,
@@ -37,6 +37,7 @@ import { UrlTabs, type UrlTab } from "../../components/url-tabs";
 import { formatRelative } from "@synap-core/types/value-format";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { OverviewTab } from "./_lib/overview-tab";
+import { ExtensionsTab } from "./_lib/extensions-tab";
 import { MembersTab } from "./_lib/members-tab";
 import { ApiKeysTab } from "./_lib/api-keys-tab";
 import { GovernanceTab } from "./_lib/governance-tab";
@@ -251,6 +252,11 @@ function WorkspaceDetailInner() {
       label: t("space.tab.overview"),
       content: body(ws && <OverviewTab ws={ws} />),
     },
+    extensions: {
+      key: "extensions",
+      label: t("space.tab.extensions"),
+      content: body(ws && <ExtensionsTab workspaceId={ws.id} />),
+    },
     members: {
       key: "members",
       label: t("space.tab.members"),
@@ -318,6 +324,7 @@ function WorkspaceDetailInner() {
                     <StatusPill
                       kind={status.kind}
                       label={markLabel[status.mark]}
+                      quiet={status.mark === "active"}
                     />
                   ) : null}
                 </div>

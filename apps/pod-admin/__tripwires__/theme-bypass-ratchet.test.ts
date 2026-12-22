@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { productSources } from "./product-sources";
 
 /**
  * Theme-bypass RATCHET (per file, can only go down).
@@ -39,52 +40,12 @@ type Category = (typeof CATEGORIES)[number];
 type Counts = Partial<Record<Category, number>>;
 type Baseline = Record<string, Counts>;
 
-/** Scan roots, relative to the app. Config files outside them are not product UI. */
-const ROOTS = ["app", "lib"];
-
-/** Whole directories / names never scanned, each with its reason. */
-const EXCLUDED_DIRS = new Set([
-  "node_modules", // third party
-  ".next", // build output
-  "__tripwires__", // tests name the literals on purpose
-  "__fixtures__", // test data
-]);
+/** Token mirror and token compilers: DEFINING literals is their whole job. */
 const EXCLUDED_FILES = new Set([
-  // The token mirror: DEFINING colours/radii is its whole job.
   "app/synap-tokens.css",
-  // The compilers of the token system itself: they parse and emit literals.
   "lib/ochre-theme.ts",
   "lib/theme-file.ts",
 ]);
-const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
-// Build output checked in as source: never hand-fixed.
-const GENERATED = /\.generated\.[cm]?[jt]sx?$/;
-const SCANNED = /\.(css|tsx?)$/;
-
-function walk(dir: string, out: string[]): void {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, e.name);
-    if (e.isDirectory()) {
-      if (!EXCLUDED_DIRS.has(e.name)) walk(full, out);
-    } else if (
-      SCANNED.test(e.name) &&
-      !e.name.endsWith(".d.ts") &&
-      !TEST_FILE.test(e.name) &&
-      !GENERATED.test(e.name)
-    ) {
-      const key = relative(APP_ROOT, full).split(sep).join("/");
-      if (!EXCLUDED_FILES.has(key)) out.push(key);
-    }
-  }
-}
-
-/** Drop comments so a note that names a colour never counts. */
-function stripComments(src: string, isCss: boolean): string {
-  const noBlock = src.replace(/\/\*[\s\S]*?\*\//g, " ");
-  if (isCss) return noBlock;
-  // `//` only when it starts a comment (not `https://`, not inside a quote right before it).
-  return noBlock.replace(/(^|[\s;{}),])\/\/.*$/gm, "$1");
-}
 
 const count = (re: RegExp, s: string): number => (s.match(re) ?? []).length;
 
@@ -135,15 +96,10 @@ function dropTokenDefinitions(s: string): string {
 }
 
 function scan(): Baseline {
-  const files: string[] = [];
-  for (const r of ROOTS)
-    if (existsSync(join(APP_ROOT, r))) walk(join(APP_ROOT, r), files);
   const out: Baseline = {};
-  for (const key of files.sort()) {
-    const isCss = key.endsWith(".css");
-    const text = dropTokenDefinitions(
-      stripComments(readFileSync(join(APP_ROOT, key), "utf8"), isCss)
-    );
+  for (const { key, code } of productSources(APP_ROOT)) {
+    if (EXCLUDED_FILES.has(key)) continue;
+    const text = dropTokenDefinitions(code);
     const c: Counts = {
       radius: radiusLiterals(text),
       color: colorLiterals(text),

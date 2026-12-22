@@ -38,6 +38,7 @@ import {
   ne,
   TrustedIssuerService,
   TRUSTED_ISSUER_CAPABILITIES,
+  podRoleOf,
 } from "@synap/database";
 import {
   federatedIdentityLinks,
@@ -75,7 +76,7 @@ function isSafeConfigPath(path: string): boolean {
   });
 }
 
-const inlineSecretSchema = z.object({
+export const inlineSecretSchema = z.object({
   /** Dotted JSON path into the config where the vault reference should land. */
   field: z.string().min(1).max(512).refine(isSafeConfigPath, {
     message: "field must be a safe, bounded dotted configuration path",
@@ -134,18 +135,9 @@ async function canWriteSourceConfig(input: {
 
   // Pod-wide source configuration is an administrative operation. A user with
   // access only to an ordinary workspace cannot create it through an issuer.
-  const podAdmin = await db
-    .select({ role: workspaceMembers.role })
-    .from(workspaceMembers)
-    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-    .where(
-      and(
-        eq(workspaceMembers.userId, input.userId),
-        eq(workspaces.systemSlug, "pod-admin")
-      )
-    )
-    .limit(1);
-  return !!podAdmin[0] && ["owner", "admin"].includes(podAdmin[0].role);
+  // THE reader of the pod role (R3 W2).
+  const podRole = await podRoleOf(input.userId, db);
+  return podRole === "owner" || podRole === "admin";
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -154,7 +146,7 @@ async function canWriteSourceConfig(input: {
  * Write `value` into `root` at the dotted path. Arrays and objects are
  * created as needed; numeric segments land as array indices.
  */
-function setDeep(
+export function setDeep(
   root: Record<string, unknown>,
   path: string,
   value: unknown
@@ -232,7 +224,7 @@ export async function writeInlineSourceConfigSecrets(
         name: `source-config "${input.sourceName}" — ${entry.field}`,
         type: "api_key",
         category: "feed-sources",
-        description: `Inline secret provisioned by a trusted issuer for source "${input.sourceName}" field "${entry.field}"`,
+        description: `Inline secret for source "${input.sourceName}" field "${entry.field}"`,
         encryptedData: blob.encryptedData,
         iv: blob.iv,
         authTag: blob.authTag,
@@ -314,6 +306,8 @@ export async function insertSourceConfigWithSecrets(
     description?: string;
     config: Record<string, unknown>;
     secrets?: ReadonlyArray<{ field: string; value: string }>;
+    /** Default true. */
+    enabled?: boolean;
   }
 ): Promise<{
   row: typeof sourceConfigs.$inferSelect;
@@ -339,7 +333,7 @@ export async function insertSourceConfigWithSecrets(
       name: input.name,
       description: input.description,
       config: configOut,
-      enabled: true,
+      enabled: input.enabled ?? true,
     })
     .returning();
 

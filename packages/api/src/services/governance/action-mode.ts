@@ -76,7 +76,8 @@ function podWideModeRows(actions: readonly string[]) {
     eq(governanceRules.scopeKind, "pod"),
     eq(governanceRules.targetKind, "capability"),
     inArray(governanceRules.targetPattern, [...actions]),
-    isNull(governanceRules.targetProfile)
+    isNull(governanceRules.targetProfile),
+    isNull(governanceRules.targetSubjectId)
   );
 }
 

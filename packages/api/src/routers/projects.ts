@@ -6,6 +6,7 @@
  */
 
 import { z } from "zod";
+import { hostedOnSchema } from "../services/projects/hosted-on.js";
 import { router, podProcedure, podAdminProcedure } from "../trpc.js";
 import {
   projects,
@@ -675,6 +676,12 @@ export const projectsRouter = router({
         mainGoalId: z.string().uuid().nullable().optional(),
         settings: z.record(z.string(), z.unknown()).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
+        /**
+         * The link to the project that lives in another pod (a team pod):
+         * `metadata.hostedOn`, merged so no other key is lost. `null` removes
+         * it; omitted = untouched. A pointer, never a copy (`hosted-on.ts`).
+         */
+        hostedOn: hostedOnSchema.nullable().optional(),
         /**
          * WHY this change, in the caller's words — shown to the reviewer when
          * the gate files a proposal. Not part of the patch: never stored on the

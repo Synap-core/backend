@@ -34,6 +34,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { enrichProposalsForDisplay } from "./display.js";
+import { readClusterTargets } from "../../services/proposals/cluster-targets.js";
 
 const VIEWER = "viewer-1";
 const OTHER = "other-1";
@@ -119,9 +120,8 @@ describe('read time — a stored "Update Template" names its playbook', () => {
   it("a playbook the viewer can read is named (a pre-rename summary too)", async () => {
     // Filed before D1: the stored summary spells the playbook's OLD noun.
     const out = await reviewSummary(updateRow(PB_SEEN, "Update Template"));
-    expect(out.review.summary).toBe(
-      `Update ${resolveObjectNoun("playbook")} "Business Model (GRP)"`
-    );
+    // The row's payload sets `criteria`: the title says so.
+    expect(out.review.summary).toBe('Set criteria on "Business Model (GRP)"');
     // Filed today: the same bare title in the current noun.
     const now = await reviewSummary(
       updateRow(PB_SEEN, `Update ${resolveObjectNoun("playbook")}`)
@@ -133,6 +133,56 @@ describe('read time — a stored "Update Template" names its playbook', () => {
     const out = await reviewSummary(updateRow(PB_HIDDEN, "Update Template"));
     expect(out.review.summary).toBe("Update Template");
     expect(JSON.stringify(out)).not.toContain(HIDDEN_NAME);
+  });
+});
+
+describe('read time — a stored "Update Space" names its space', () => {
+  function spaceRow(spaceId: string) {
+    const row = updateRow(PB_SEEN, "Update Space") as unknown as Record<
+      string,
+      unknown
+    >;
+    return {
+      ...row,
+      targetType: "workspace",
+      targetId: spaceId,
+      data: {
+        ...(row.data as Record<string, unknown>),
+        targetType: "workspace",
+        targetId: spaceId,
+        data: {
+          id: spaceId,
+          operation: "set_primary_surface",
+          primarySurface: { kind: "document" },
+        },
+      },
+    } as never;
+  }
+
+  it("a space the viewer is in is named, with what the change sets", async () => {
+    const out = await reviewSummary(spaceRow(WS_SEEN));
+    expect(out.review.summary).toBe('Set primary surface on "Foundation"');
+  });
+
+  it("a space the viewer is not in is never named", async () => {
+    const out = await reviewSummary(spaceRow(WS_HIDDEN));
+    expect(out.review.summary).toBe("Update Space");
+    expect(JSON.stringify(out)).not.toContain("Hidden WS");
+  });
+
+  it("the changes-to-review row reads the name under the same floor", async () => {
+    const row = (id: string, targetId: string) => ({
+      id,
+      proposalType: "update",
+      targetType: "workspace",
+      targetId,
+    });
+    const targets = await readClusterTargets(
+      [row("seen", WS_SEEN), row("hidden", WS_HIDDEN)],
+      VIEWER
+    );
+    expect(targets.get("seen")?.name).toBe("Foundation");
+    expect(targets.has("hidden")).toBe(false);
   });
 });
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { isRuleSkill } from "@synap-core/types/skill-rule";
 import { toolItems, type SkillLike } from "../../tools/_lib/tools-model";
-import { rulesOf } from "../rules/_lib/rules-model";
-import { knowhowSkillsOf } from "./knowhow-model";
+import { rulesOf } from "../../../_lib/knowhow/rules-model";
+import { knowhowSkillsOf } from "../../../_lib/knowhow/knowhow-model";
 
 /**
  * Each skills row has ONE home (founder, 10–11 Dec 2026): a rule under

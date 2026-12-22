@@ -516,12 +516,23 @@ function scoreRuleTarget(
   // kind) matches nothing: widening a whole class from one object's approval
   // is exactly what it must never do. Guard: `subject-rule-narrows.test.ts`.
   if (rule.targetSubjectId) {
-    return rule.targetKind === "action" &&
-      rule.targetPattern === eventKey &&
+    const namesSubject =
       subject != null &&
       rule.targetSubjectId === subject.id &&
       rule.targetSubjectVersion === subject.version &&
-      rule.principalOwnerId === subject.forUserId
+      rule.principalOwnerId === subject.forUserId;
+    if (!namesSubject) return undefined;
+    // A playbook's approval need (`needs-approval.ts`): the verb it runs, by
+    // id or stable name, inside a run of that playbook at that version. Never
+    // the tool-container step: the row names one verb.
+    if (rule.targetKind === "capability") {
+      return (capabilityId != null && rule.targetPattern === capabilityId) ||
+        (capabilityVerbName != null &&
+          rule.targetPattern === capabilityVerbName)
+        ? CAPABILITY_TARGET_SPECIFICITY.action
+        : undefined;
+    }
+    return rule.targetKind === "action" && rule.targetPattern === eventKey
       ? 3
       : undefined;
   }
@@ -1256,6 +1267,9 @@ export async function resolveEveryoneCapabilityVerdicts(input: {
         ),
         eq(governanceRules.principalKind, "any"),
         eq(governanceRules.targetKind, "capability"),
+        // A row naming one object at one version (a playbook's approval need)
+        // is not a rule for everyone on the action.
+        isNull(governanceRules.targetSubjectId),
         or(
           eq(governanceRules.scopeKind, "pod"),
           workspaceId

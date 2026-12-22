@@ -59,6 +59,8 @@ import {
 } from "../../_lib/connect/provider-connect";
 import { hereNow, signInHref } from "../../../lib/sign-in-href";
 import { NewSecretInput } from "../../_lib/secret/new-secret-field";
+import { ResourceRowError } from "../../(admin)/components/resource-row";
+import { ObtainSteps } from "../../_lib/secret/obtain-steps";
 
 type Mode = "existing" | "new" | "value";
 
@@ -93,29 +95,11 @@ function SetupRow({
         )}
       </div>
       {row.obtain && (
-        <div data-setup-obtain="" className="flex flex-col gap-1">
-          <span className="text-[12.5px] font-medium text-foreground/75">
-            {t("setup.steps")}
-          </span>
-          {row.obtain.steps.length > 0 && (
-            <ol className="list-decimal pl-5 text-[13px] text-foreground/85">
-              {row.obtain.steps.map((step, i) => (
-                <li key={i}>{step}</li>
-              ))}
-            </ol>
-          )}
-          {row.obtain.url && (
-            <a
-              href={row.obtain.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="rq-ink inline-flex items-center gap-1 self-start text-[13px] font-medium underline underline-offset-2"
-            >
-              {t("setup.openPage")}
-              <ArrowUpRight aria-hidden className="h-3.5 w-3.5" />
-            </a>
-          )}
-        </div>
+        <ObtainSteps
+          obtain={row.obtain}
+          title={t("setup.steps")}
+          openPage={t("setup.openPage")}
+        />
       )}
       {row.secret ? (
         <>
@@ -239,20 +223,13 @@ export function SetupHandOver({
 
   if (options.isError) {
     return (
-      <p
-        data-setup-unreadable=""
-        className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
-      >
-        {t("setup.unreadable")}
-        <Button
-          size="sm"
-          variant="light"
-          className="min-h-11"
-          onPress={() => void options.refetch()}
-        >
-          {t("setup.retry")}
-        </Button>
-      </p>
+      <div data-setup-unreadable="">
+        <ResourceRowError
+          compact
+          message={t("setup.unreadable")}
+          onRetry={() => void options.refetch()}
+        />
+      </div>
     );
   }
   if (options.isLoading) {

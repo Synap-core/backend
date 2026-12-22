@@ -33,6 +33,7 @@ import { humanizeToken } from "@synap-core/types/vocabulary";
 
 import { uploadRefusal, type SentFile, type Words } from "./attach-model";
 import type { CommandBarCopyKey } from "./copy";
+import { readableError } from "../../../lib/format";
 
 /** Words shorter than this start nothing (the find door's own floor). */
 export const ROUTE_MIN_CHARS = 2;
@@ -534,10 +535,11 @@ export function failedOutcome(
   error: unknown,
   key: CommandBarCopyKey
 ): RouteOutcome {
-  const detail =
+  const detail = readableError(
     error && typeof error === "object" && "message" in error
-      ? String((error as { message: unknown }).message).trim()
-      : "";
+      ? String((error as { message: unknown }).message)
+      : null
+  );
   return {
     kind: "said",
     tone: "fail",

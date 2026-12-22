@@ -19,6 +19,7 @@ import { objectReadsWide } from "../_lib/object/object-width";
 import type { ObjectFrame } from "../_lib/object/views/object-frame";
 import { labelForOpenType } from "./open-params";
 import { openT } from "./copy";
+import type { PersonSubject } from "../_lib/object/share/person-section";
 import { OpenReader, type ReaderModes } from "./open-reader";
 import { PageReader } from "./open-page";
 import type { ReaderLayout } from "./reader-model";
@@ -56,6 +57,7 @@ export function OpenObject({
   reader,
   modes,
   shareDocumentId,
+  shareSubject,
   ...props
 }: ObjectPageProps & {
   width?: ReceiverWidth;
@@ -64,6 +66,8 @@ export function OpenObject({
   modes?: ReaderModes | null;
   /** The document Share's Download section copies; reader only. */
   shareDocumentId?: string | null;
+  /** The view Share can invite a person to read; reader only. */
+  shareSubject?: PersonSubject | null;
 }) {
   if (reader) {
     return (
@@ -74,6 +78,7 @@ export function OpenObject({
         advanced={props.advanced}
         modes={modes}
         shareDocumentId={shareDocumentId}
+        shareSubject={shareSubject}
       >
         {props.children}
       </OpenReader>

@@ -188,6 +188,8 @@ jobs:
       ((github.event_name == 'schedule' || github.event_name == 'workflow_run') && needs.ci-gate.outputs.build == 'true')
     permissions:
       contents: read
+      # Reads the commit's security/release-review status.
+      statuses: read
     steps:
       - name: Checkout the release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -212,6 +214,16 @@ jobs:
       # pnpm-workspace.yaml auditConfig.ignoreGhsas.
       - name: No open high advisory (security audit)
         run: node scripts/ci/security-audit.mjs full
+
+      # NO STABLE RELEASE WITHOUT A SECURITY REVIEW of its exact commit
+      # (founder, 2026-12-22). `pnpm release stable` only tags a reviewed
+      # commit; this refuses a tag made by hand. `push` here is only a v* tag:
+      # fast releases do not wait for a review.
+      - name: Security review passed on this commit (stable only)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/security-review.mjs check "$GITHUB_SHA"
 
       - name: Deploy safety tests
         run: bash scripts/ci/deploy-tests.sh
@@ -734,6 +746,7 @@ jobs:
             --image "SYNAP_IMAGE_BACKEND=ghcr.io/${OWNER}/backend@${{ needs.build-and-push-backend-api.outputs.digest }}" \
             --image "SYNAP_IMAGE_POD_ADMIN=ghcr.io/${OWNER}/pod-admin@${{ needs.build-and-push-pod-admin.outputs.digest }}" \
             --image "SYNAP_IMAGE_POD_AGENT=ghcr.io/${OWNER}/pod-agent@${{ needs.build-and-push-pod-agent.outputs.digest }}" \
+            --with-sizes \
             --bundle "synap-deploy-${{ steps.id.outputs.id }}.tar.gz" > release.json
           cat release.json
 

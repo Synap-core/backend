@@ -4,7 +4,7 @@
  * what the Home draws, or the invitation, is tested in
  * `_lib/scope-home/scope-home.test.tsx`), its map a tab away, its surfaces
  * beside the body. A project the reader cannot see is "not found" (no
- * Retry); a failed read is a failure with Retry, never "not found" and never
+ * Try again); a failed read is a failure with Try again, never "not found" and never
  * the Home's invitation.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -131,23 +131,23 @@ describe("/open/project/<id>", () => {
     expect(h.homes).toEqual([]);
   });
 
-  it("a project the reader cannot see is not found, with no Retry", () => {
+  it("a project the reader cannot see is not found, with no Try again", () => {
     h.project = { error: { data: { code: "NOT_FOUND" } } };
     const out = draw();
     expect(out).toContain(MAP_EN["project.notFound"]);
     expect(out).not.toContain(MAP_EN["project.loadFailed"]);
-    expect(out).not.toMatch(/>Retry</);
+    expect(out).not.toMatch(/>Try again</);
     expect(h.homes).toEqual([]);
   });
 
-  it("a failed read is a failure with Retry: never not found, never the Home", () => {
+  it("a failed read is a failure with Try again: never not found, never the Home", () => {
     h.project = {
       error: { data: { code: "INTERNAL_SERVER_ERROR" }, message: "down" },
     };
     const out = draw();
     expect(out).toContain(MAP_EN["project.loadFailed"]);
     expect(out).not.toContain(MAP_EN["project.notFound"]);
-    expect(out).toMatch(/Retry|Try again/);
+    expect(out).toMatch(/Try again/);
     expect(h.homes).toEqual([]);
   });
 });

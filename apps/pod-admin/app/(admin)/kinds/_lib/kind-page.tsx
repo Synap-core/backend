@@ -1,81 +1,88 @@
 "use client";
 
 /**
- * A kind's own page, `/kinds/[slug]` (founder, 6-7 Dec 2026, decision
- * 8ec6b558: "a page per kind"; mockup 1d50c9d5, tab "A kind"): the home of
- * that kind of work. Since 21 Dec 2026 (lane Kind Home) it has four tabs, in
- * `?tab=`: Home (default dashboard, `kind-home.tsx`), Records, Work (the
- * lifecycle with the processes starting at each stage, `kind-home.tsx`) and
- * Settings (fields, lifecycle, default view, links, spaces). The header is
- * its mark, name and counts; each section answers its own loading, empty and
- * failed states:
- *   - its records: the entities list filtered to the kind, capped, with
- *     "Show all" into `/entities?kind=<slug>`;
- *   - its fields (`profiles.get` `effectiveProperties`, the pod-wide base);
- *   - its lifecycle, read from the kind's DECLARED lifecycle
- *     (`lifecycle.get`), never drawn by hand; none declared is a fact
- *     (PRECONDITION_FAILED), never a failed read;
- *   - its "Default view": how the kind is drawn everywhere (the card and the
- *     detail page), with the one move that changes it
- *     (`DefaultViewSection`; a role has none);
- *   - its links to other kinds, the processes that work it and the spaces
- *     using it (`profiles.adminKindsOverview`, shared with `/kinds`).
- * Shaping in `kind-cards-model.ts`. Editing a kind is not on this page.
+ * A kind's own page, `/kinds/[slug]` (founder, 22 Dec 2026, concept
+ * d5b0277c "Kind Home: the concept", replacing the first Kind Home): where
+ * that kind of work lives. The Sources frame: `ObjectPage` with a side
+ * panel, its header and its 24px rhythm, ONE filled button per state (the
+ * next move), three tabs in `?tab=` (Home, Records, Work; a brand-new empty
+ * kind has none) and NO Settings tab: what it held is a line of the side
+ * panel (`kind-rail.tsx`) or an item of the ⋯ menu.
+ *
+ * The kind's chosen Home is a renderer binding (`entity-profile`) picked with
+ * the existing Home picker and written through the one look write; until
+ * someone chooses one, the default design (`kind-home.tsx`) is drawn.
+ * Shaping is in `_lib/kind-home/model.ts`; the page reads once and hands each
+ * tab the same answers (`kind-reads.ts`).
  */
 
-import { Tab, Tabs } from "@heroui/react";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+  addToast,
+} from "@heroui/react";
+import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, type ReactNode } from "react";
-import { isUnitTone } from "@synap-core/types/units";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
-import { navHref, SEARCH_DESTINATION } from "../../../../lib/console-nav";
-import { formatRelative } from "../../../../lib/format";
+import { navHref } from "../../../../lib/console-nav";
+import { openPath } from "../../../open/open-shell";
+import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { objectMark } from "../../../_lib/object/kind-icon";
-import { toneMarkClass } from "../../../_lib/tone";
+import { ObjectPage } from "../../../_lib/object/object-page";
+import {
+  HomePicker,
+  ScopeHome,
+  useKindHomeControl,
+  type HomeScope,
+} from "../../../_lib/scope-home/scope-home";
 import { markChipStyle } from "../../components/gallery-card";
-import { DefaultViewSection } from "../../display/_lib/kind-looks/default-view-section";
+import { PageShell } from "../../components/page-header";
 import {
-  PageFallback,
-  PageHeader,
-  PageShell,
-} from "../../components/page-header";
-import {
-  ResourceRow,
-  ResourceRowEmpty,
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
+import { SegmentedChoice } from "../../components/segmented-choice";
 import { kindsT } from "./copy";
-import { KindHomeTab, KindWorkTab } from "./kind-home";
-import {
-  kindTabFromParam,
-  KIND_TABS,
-  type KindTab,
-} from "../../../_lib/kind-home/model";
+import type { KindCtx } from "./kind-context";
+import { KindHomeTab } from "./kind-home";
 import {
   kindFields,
-  kindLinkRows,
-  lifecycleReadState,
   slugFromParam,
   type KindOverviewLike,
   type WireFieldLike,
 } from "./kind-cards-model";
+import { KindRail, RecordInspector } from "./kind-rail";
+import { KindRecordsTab, type KindRecord } from "./kind-records";
+import { useKindReads } from "./kind-reads";
+import { MarkSheet, NewRecordSheet } from "./kind-sheets";
+import { KindWorkTab, StageInspector } from "./kind-work";
+import {
+  kindShape,
+  kindTabFromParam,
+  nextMove,
+  tabsFor,
+  type KindTab,
+} from "../../../_lib/kind-home/model";
 
-/** Records shown on the page; the rest is "Show all" in the entities list. */
-export const KIND_RECORDS_SHOWN = 8;
-
-const CHIP =
-  "inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-0.5 text-[12px] text-foreground/80 ring-1 ring-inset ring-foreground/10 hover:bg-foreground/[0.09] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus";
+/** What the side panel shows: the facts, or ONE inspector in their place. */
+type Side =
+  | { type: "facts" }
+  | { type: "record"; record: KindRecord }
+  | { type: "stage"; key: string };
 
 export function KindPage() {
   const t = kindsT();
   const router = useRouter();
   const search = useSearchParams();
-  const tab = kindTabFromParam(search.get("tab"));
+  const replaceParams = useReplaceParams();
   const { slug: rawSlug } = useParams<{ slug: string }>();
   const slug = slugFromParam(rawSlug);
 
@@ -90,29 +97,25 @@ export function KindPage() {
   const overview = trpc.profiles.adminKindsOverview.useQuery(undefined, {
     staleTime: 60_000,
   });
-  const lifecycle = trpc.lifecycle.get.useQuery(
-    { profileSlug: slug, workspaceId: null },
-    { enabled: slug.length > 0, retry: false, staleTime: 60_000 }
-  );
   const workspaces = trpc.workspaces.adminListAll.useQuery(undefined, {
     staleTime: 60_000,
   });
-
   const profile = profileRead.data?.profile as
     | {
         id: string;
         slug: string;
         displayName: string;
+        description?: string | null;
         workspaceId?: string | null;
         profileKind?: string | null;
         uiHints?: unknown;
       }
     | undefined;
-  const role = profile?.profileKind === "role";
-  const records = trpc.entities.adminList.useQuery(
-    { profileSlug: slug, limit: KIND_RECORDS_SHOWN, offset: 0 },
-    { enabled: !!profile && !role, staleTime: 30_000 }
-  );
+  const reads = useKindReads(slug, !!profile);
+
+  const [side, setSide] = useState<Side>({ type: "facts" });
+  const [adding, setAdding] = useState(false);
+  const [sheet, setSheet] = useState<"new" | "mark" | null>(null);
 
   useEffect(() => {
     if (profileRead.error) redirectToLoginIfUnauthorized(profileRead.error);
@@ -132,30 +135,83 @@ export function KindPage() {
     [workspaces.data]
   );
 
-  if (profileRead.isLoading) return <PageFallback />;
+  const homeScope: HomeScope = {
+    of: "profile",
+    id: slug,
+    name: profile?.displayName || slug,
+    // The space its views are listed in: the kind's own, else the first that
+    // uses it (a pod-wide kind has no home space of its own).
+    workspaceId: profile?.workspaceId ?? mine?.spaceIds[0] ?? null,
+  };
+  const homeControl = useKindHomeControl(homeScope);
+
+  const crumbs = [
+    { label: t("kinds.crumb"), href: navHref("kinds") },
+    { label: profile?.displayName || humanizeToken(slug) },
+  ];
+
+  if (profileRead.isLoading) {
+    return (
+      <PageShell width="wide">
+        <ObjectPage
+          header={{
+            kind: "profile",
+            noun: "",
+            title: humanizeToken(slug),
+            breadcrumb: crumbs,
+          }}
+        >
+          <ResourceRowSkeleton count={3} />
+        </ObjectPage>
+      </PageShell>
+    );
+  }
   if (!profile) {
     // A read that answered nothing is not found; a failed read says so with
-    // Retry: never one for the other.
+    // Try again: never one for the other.
     const missing =
       !profileRead.error || profileRead.error.data?.code === "NOT_FOUND";
     return (
-      <PageShell>
-        <ResourceRowError
-          message={missing ? t("page.notFound") : t("page.failed")}
-          hint={
-            missing ? (
-              <p className="text-tiny text-foreground/65">
+      <PageShell width="wide">
+        <ObjectPage
+          header={{
+            kind: "profile",
+            noun: "",
+            title: humanizeToken(slug),
+            breadcrumb: crumbs,
+          }}
+        >
+          {missing ? (
+            <SectionCard title={t("page.notFound")}>
+              <p className="text-[13px] text-foreground/70">
                 {t("page.notFoundHint")}
               </p>
-            ) : undefined
-          }
-          onRetry={missing ? undefined : () => void profileRead.refetch()}
-        />
+              <Link
+                href={navHref("kinds")}
+                className="self-start text-[12.5px] font-medium text-primary hover:underline"
+              >
+                {t("page.back")}
+              </Link>
+            </SectionCard>
+          ) : (
+            <ResourceRowError
+              message={t("failed.title")}
+              hint={
+                <p className="text-[12.5px] text-foreground/70">
+                  {t("failed.body")}
+                </p>
+              }
+              retrying={profileRead.isFetching}
+              onRetry={() => void profileRead.refetch()}
+            />
+          )}
+        </ObjectPage>
       </PageShell>
     );
   }
 
   const name = profile.displayName || profile.slug;
+  const role = profile.profileKind === "role";
   const mark = objectMark(profile.slug, {
     profile: {
       slug: profile.slug,
@@ -167,286 +223,274 @@ export function KindPage() {
   const recordCount = counts.isSuccess
     ? (counts.data.find((c) => c.profileSlug === profile.slug)?.count ?? 0)
     : null;
-  const summary = [
-    role ? t("card.role") : null,
-    recordCount !== null && !role
-      ? t("page.records", { n: recordCount })
-      : null,
-    mine ? t("page.spaces", { n: mine.spaceIds.length }) : null,
-  ].filter((s): s is string => s !== null);
+  const shapeUnknown = !role && recordCount === null && counts.isLoading;
+  const shape = kindShape(role, recordCount);
+  const tabs = tabsFor(shape);
+  const tab = kindTabFromParam(search.get("tab"));
+  const shownTab: KindTab = tabs.includes(tab) ? tab : "home";
   const fields = kindFields(
     (profileRead.data?.effectiveProperties ?? []) as readonly WireFieldLike[]
   );
-  const lifecycleState = lifecycleReadState({
-    isLoading: lifecycle.isLoading,
-    isError: lifecycle.isError,
-    errorCode: lifecycle.error?.data?.code,
-  });
-  const links = kindLinkRows(mine);
-  const homeProps = {
+  const setupRequest = t("empty.ai.request", { name, slug: profile.slug });
+
+  const ctx: KindCtx = {
     slug: profile.slug,
+    name,
     role,
+    shape,
+    mark: { Icon: mark.Icon, color: mark.color },
+    reads,
     recordCount,
-    mark,
+    fields,
     processes: mine ? mine.processes : null,
-    processesRead: (overview.isLoading
+    processesRead: overview.isLoading
       ? "loading"
       : mine || overview.isSuccess
         ? "ready"
-        : "failed") as "loading" | "failed" | "ready",
+        : "failed",
     onRetryProcesses: () => void overview.refetch(),
+    openStage: (key) => {
+      setSide({ type: "facts" });
+      replaceParams((p) => {
+        p.set("tab", "records");
+        p.set("stage", key);
+      });
+    },
+    // A record opens on its own page, never the pod-wide entities list.
+    openRecord: (id) => router.push(openPath("entity", id)),
+    setupRequest,
   };
-  const overviewSection = (body: ReactNode) =>
-    overview.isLoading ? (
-      <ResourceRowSkeleton count={2} />
-    ) : overview.isError ? (
-      <ResourceRowError
-        message={t("links.failed")}
-        onRetry={() => void overview.refetch()}
+
+  const waiting =
+    reads.running?.records.filter((r) => r.work.some((w) => w.asksYou)) ?? [];
+  const move = nextMove({
+    read: shapeUnknown ? "loading" : "ready",
+    shape,
+    asksYou: waiting.length,
+    editing: adding,
+  });
+
+  const primary: ReactNode =
+    move.kind === "none" ? (
+      adding ? (
+        <Button size="sm" variant="flat" radius="md" isDisabled>
+          {t("move.quiet")}
+        </Button>
+      ) : null
+    ) : (
+      <Button
+        size="sm"
+        color="primary"
+        radius="md"
+        onPress={() => {
+          if (move.kind === "new") setSheet("new");
+          else if (move.kind === "mark") setSheet("mark");
+          else if (waiting[0]) ctx.openRecord(waiting[0].entityId);
+        }}
+      >
+        {move.kind === "new"
+          ? t("move.new", { name })
+          : move.kind === "mark"
+            ? t("move.mark", { name })
+            : t("move.waiting", { n: move.n })}
+      </Button>
+    );
+
+  const copyAi = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        t("menu.ai.request", { name, slug: profile.slug })
+      );
+      addToast({ title: t("menu.ai.copied"), color: "default" });
+    } catch {
+      addToast({ title: t("section.failed"), color: "danger" });
+    }
+  };
+  const overflow = (
+    <Dropdown placement="bottom-end">
+      <DropdownTrigger>
+        <Button
+          isIconOnly
+          size="sm"
+          variant="light"
+          radius="md"
+          aria-label={t("menu.label")}
+          title={t("menu.label")}
+        >
+          <MoreHorizontal className="h-4 w-4" aria-hidden />
+        </Button>
+      </DropdownTrigger>
+      <DropdownMenu aria-label={t("menu.label")}>
+        {[
+          ...(role
+            ? []
+            : [
+                <DropdownItem key="home" onPress={homeControl.open}>
+                  {t("menu.home")}
+                </DropdownItem>,
+              ]),
+          <DropdownItem key="ai" onPress={() => void copyAi()}>
+            {t("menu.ai")}
+          </DropdownItem>,
+        ]}
+      </DropdownMenu>
+    </Dropdown>
+  );
+
+  const countOf = (k: KindTab): string | null => {
+    const fmt = (n: number) => n.toLocaleString();
+    if (k === "records")
+      return !role && recordCount !== null ? fmt(recordCount) : null;
+    if (k === "work")
+      return ctx.processes
+        ? t("tab.count.work", { n: ctx.processes.length })
+        : null;
+    return null;
+  };
+
+  const selectTab = (next: KindTab) => {
+    setSide({ type: "facts" });
+    setAdding(false);
+    replaceParams((p) => {
+      p.delete("stage");
+      p.delete("space");
+      p.delete("view");
+      if (next === "home") p.delete("tab");
+      else p.set("tab", next);
+    });
+  };
+
+  const summary = profile.description?.trim() || undefined;
+  const tabStrip =
+    tabs.length > 0 ? (
+      <SegmentedChoice<KindTab>
+        ariaLabel={t("tabs.aria")}
+        radio
+        active={shownTab}
+        onSelect={selectTab}
+        options={tabs.map((k) => {
+          const n = countOf(k);
+          return {
+            key: k,
+            label: n ? `${t(`tab.${k}`)} ${n}` : t(`tab.${k}`),
+          };
+        })}
+      />
+    ) : null;
+
+  const body: ReactNode = shapeUnknown ? (
+    <ResourceRowSkeleton count={3} />
+  ) : shownTab === "records" ? (
+    <KindRecordsTab
+      ctx={ctx}
+      selectedId={side.type === "record" ? side.record.id : null}
+      onSelect={(record) => setSide({ type: "record", record })}
+    />
+  ) : shownTab === "work" ? (
+    <KindWorkTab
+      ctx={ctx}
+      onSelectStage={(key) => setSide({ type: "stage", key })}
+    />
+  ) : role || shape === "empty" ? (
+    <KindHomeTab ctx={ctx} />
+  ) : (
+    <ScopeHome
+      scope={homeScope}
+      control={homeControl}
+      unbound={<KindHomeTab ctx={ctx} />}
+    />
+  );
+
+  const rail: ReactNode =
+    side.type === "record" && shownTab === "records" ? (
+      <RecordInspector
+        ctx={ctx}
+        record={side.record}
+        onClose={() => setSide({ type: "facts" })}
+      />
+    ) : side.type === "stage" && shownTab === "work" ? (
+      <StageInspector
+        ctx={ctx}
+        stageKey={side.key}
+        onClose={() => setSide({ type: "facts" })}
+        onAdding={setAdding}
       />
     ) : (
-      body
+      <KindRail
+        ctx={ctx}
+        profile={{
+          id: profile.id,
+          slug: profile.slug,
+          displayName: profile.displayName,
+          workspaceId: profile.workspaceId ?? null,
+          profileKind: profile.profileKind ?? null,
+        }}
+        mine={mine}
+        spaceNames={spaceNames}
+        homeScope={homeScope}
+        homeControl={homeControl}
+      />
     );
 
   return (
-    <PageShell>
-      <PageHeader
-        title={
-          <span className="flex items-center gap-3">
+    <PageShell width="wide">
+      <ObjectPage
+        header={{
+          kind: "profile",
+          profile: {
+            slug: profile.slug,
+            label: name,
+            uiHints: profile.uiHints as { icon?: string | null } | null,
+            profileKind: profile.profileKind ?? null,
+          },
+          noun: "",
+          mark: (
             <span
               aria-hidden
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
               style={markChipStyle(mark.color)}
             >
-              <mark.Icon size={20} />
+              <mark.Icon size={22} />
             </span>
-            {name}
-          </span>
-        }
-        description={summary.length > 0 ? summary.join(" · ") : undefined}
-      />
-
-      <Tabs
-        aria-label={t("tabs.aria")}
-        size="sm"
-        radius="md"
-        variant="underlined"
-        selectedKey={tab}
-        onSelectionChange={(k) => {
-          const next = k as KindTab;
-          const q = new URLSearchParams(search.toString());
-          if (next === "home") q.delete("tab");
-          else q.set("tab", next);
-          const qs = q.toString();
-          router.replace(qs ? `?${qs}` : "?", { scroll: false });
+          ),
+          title: name,
+          summary,
+          status: role
+            ? { kind: "unknown", label: t("card.role") }
+            : shape === "empty"
+              ? { kind: "unknown", label: t("mark.empty") }
+              : null,
+          primaryAction: primary,
+          overflow,
+          breadcrumb: crumbs,
         }}
+        rail={rail}
+        railLabel={t("rail.label", { name })}
       >
-        {KIND_TABS.map((k) => (
-          <Tab key={k} title={t(`tab.${k}`)} />
-        ))}
-      </Tabs>
-
-      <div className="flex flex-col gap-4">
-        {tab === "home" && <KindHomeTab {...homeProps} />}
-        {tab === "work" && <KindWorkTab {...homeProps} />}
-        {tab === "records" && (
-          <SectionCard
-            title={t("section.records")}
-            count={!role && records.isSuccess ? records.data.total : undefined}
-            actions={
-              !role && records.isSuccess && records.data.total > 0 ? (
-                <Link
-                  href={navHref("entities", { kind: profile.slug })}
-                  className="text-[12.5px] font-medium text-primary hover:underline"
-                >
-                  {t("records.showAll", { n: records.data.total })}
-                </Link>
-              ) : undefined
-            }
-          >
-            {role ? (
-              <ResourceRowEmpty message={t("records.role")} />
-            ) : records.isError ? (
-              <ResourceRowError
-                message={t("records.failed")}
-                onRetry={() => void records.refetch()}
-              />
-            ) : !records.data ? (
-              <ResourceRowSkeleton count={3} />
-            ) : records.data.items.length === 0 ? (
-              <ResourceRowEmpty message={t("records.none")} />
-            ) : (
-              <div className="-mx-2 divide-y divide-foreground/[0.05]">
-                {records.data.items.map((r) => (
-                  <ResourceRow
-                    key={r.id}
-                    Icon={mark.Icon}
-                    primary={r.title?.trim() || t("records.untitled")}
-                    secondary={t("records.where", {
-                      space: r.workspaceName ?? t("records.podWide"),
-                      when: formatRelative(r.createdAt),
-                    })}
-                    onSelect={() =>
-                      router.push(SEARCH_DESTINATION.entity.href(r.id))
-                    }
-                  />
-                ))}
-              </div>
-            )}
-          </SectionCard>
+        {overview.isError && (
+          <ResourceRowError
+            message={t("section.failed")}
+            onRetry={() => void overview.refetch()}
+          />
         )}
-        {tab === "settings" && (
-          <>
-            <SectionCard title={t("section.fields")} count={fields.length}>
-              {fields.length === 0 ? (
-                <ResourceRowEmpty message={t("fields.none")} />
-              ) : (
-                <ul className="-mx-2 divide-y divide-foreground/[0.05]">
-                  {fields.map((f) => (
-                    <li
-                      key={f.slug}
-                      className="flex flex-wrap items-center gap-2 px-2 py-2 text-[13px]"
-                    >
-                      <span className="font-medium text-foreground">
-                        {f.label}
-                      </span>
-                      <span className="text-[12px] text-foreground/55">
-                        {f.type}
-                      </span>
-                      {f.required && (
-                        <span className="rounded bg-foreground/[0.06] px-1.5 py-px text-[11px] text-foreground/70">
-                          {t("fields.required")}
-                        </span>
-                      )}
-                      {f.isLifecycle && (
-                        <span className="rounded bg-primary/10 px-1.5 py-px text-[11px] text-primary">
-                          {t("fields.lifecycle")}
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </SectionCard>
-
-            <SectionCard title={t("section.lifecycle")}>
-              {lifecycleState === "loading" ? (
-                <ResourceRowSkeleton count={1} />
-              ) : lifecycleState === "failed" ? (
-                <ResourceRowError
-                  message={t("lifecycle.failed")}
-                  onRetry={() => void lifecycle.refetch()}
-                />
-              ) : lifecycleState === "none" || !lifecycle.data ? (
-                <ResourceRowEmpty message={t("lifecycle.none")} />
-              ) : (
-                <ol className="flex flex-wrap items-center gap-1.5">
-                  {lifecycle.data.options.map((o, i) => (
-                    <li
-                      key={o.key}
-                      className="inline-flex items-center gap-1.5"
-                    >
-                      {i > 0 && (
-                        <ArrowRight
-                          aria-hidden
-                          className="h-3.5 w-3.5 text-foreground/40"
-                        />
-                      )}
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[12px] ring-1 ring-inset ${
-                          isUnitTone(o.tone)
-                            ? toneMarkClass(o.tone)
-                            : "bg-foreground/[0.06] text-foreground/75 ring-foreground/10"
-                        }`}
-                      >
-                        {o.label}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </SectionCard>
-
-            {!role && (
-              <DefaultViewSection
-                profile={{
-                  id: profile.id,
-                  slug: profile.slug,
-                  displayName: profile.displayName,
-                  workspaceId: profile.workspaceId ?? null,
-                  profileKind: profile.profileKind ?? null,
-                }}
-              />
-            )}
-
-            <SectionCard
-              title={t("section.links")}
-              count={mine ? links.length : undefined}
-            >
-              {overviewSection(
-                links.length === 0 ? (
-                  <ResourceRowEmpty message={t("links.none")} />
-                ) : (
-                  <ul className="-mx-2 divide-y divide-foreground/[0.05]">
-                    {links.map((l) => (
-                      <li
-                        key={l.key}
-                        className="flex flex-wrap items-center gap-2 px-2 py-2 text-[13px]"
-                      >
-                        <span className="font-medium text-foreground">
-                          {l.relation}
-                        </span>
-                        {l.direction === "out" ? (
-                          <ArrowRight
-                            aria-label={t("link.out")}
-                            className="h-3.5 w-3.5 text-foreground/50"
-                          />
-                        ) : (
-                          <ArrowLeft
-                            aria-label={t("link.in")}
-                            className="h-3.5 w-3.5 text-foreground/50"
-                          />
-                        )}
-                        <Link href={l.other.href} className={CHIP}>
-                          {l.other.name}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                )
-              )}
-            </SectionCard>
-
-            <SectionCard
-              title={t("section.spaces")}
-              count={mine ? mine.spaceIds.length : undefined}
-            >
-              {overviewSection(
-                !mine || mine.spaceIds.length === 0 ? (
-                  <ResourceRowEmpty message={t("spaces.none")} />
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {mine.spaceIds.flatMap((id) => {
-                      const spaceName = spaceNames.get(id);
-                      return spaceName
-                        ? [
-                            <Link
-                              key={id}
-                              href={`${navHref("spaces")}/${encodeURIComponent(id)}`}
-                              className={CHIP}
-                            >
-                              {spaceName}
-                            </Link>,
-                          ]
-                        : [];
-                    })}
-                  </div>
-                )
-              )}
-            </SectionCard>
-          </>
-        )}
-      </div>
+        {tabStrip}
+        {body}
+      </ObjectPage>
+      <HomePicker scope={homeScope} control={homeControl} />
+      {sheet === "new" && (
+        <NewRecordSheet
+          slug={profile.slug}
+          name={name}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {sheet === "mark" && (
+        <MarkSheet
+          slug={profile.slug}
+          name={name}
+          onClose={() => setSheet(null)}
+        />
+      )}
     </PageShell>
   );
 }

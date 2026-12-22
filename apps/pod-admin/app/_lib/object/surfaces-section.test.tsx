@@ -187,7 +187,7 @@ describe("SurfacesSection", () => {
     read = { isError: true, data: undefined };
     const html = draw();
     expect(html).toContain("Couldn’t load surfaces");
-    expect(html).toMatch(/<button[^>]*>[^<]*Retry/);
+    expect(html).toMatch(/<button[^>]*>[^<]*Try again/);
   });
 
   it("a failed store with nothing listed is a failed read, never a short list", () => {
@@ -197,7 +197,7 @@ describe("SurfacesSection", () => {
     const html = draw();
     expect(html).toContain("Couldn’t load surfaces");
     expect(html).not.toContain("Some surfaces couldn’t be loaded");
-    expect(html).toMatch(/<button[^>]*>[^<]*Retry/);
+    expect(html).toMatch(/<button[^>]*>[^<]*Try again/);
   });
 
   it("a failed store beside listed rows is one line under them, with its retry", () => {
@@ -212,7 +212,7 @@ describe("SurfacesSection", () => {
     expect(html).toContain("Some surfaces couldn’t be loaded.");
     expect(html).not.toContain("Couldn’t load surfaces");
     const strip = html.slice(html.indexOf("Some surfaces couldn"));
-    expect(strip).toMatch(/<button[^>]*>[^<]*Retry/);
+    expect(strip).toMatch(/<button[^>]*>[^<]*Try again/);
   });
 
   it("draws nothing when the object carries nothing", () => {

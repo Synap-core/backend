@@ -228,3 +228,4 @@ export function intentRunLabel(slug: CapabilityIntentSlug): string {
 }
 
 export * from "./intake-types.js";
+export * from "./inbound-verifiers.js";

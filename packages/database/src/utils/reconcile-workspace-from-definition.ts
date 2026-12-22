@@ -158,6 +158,13 @@ export interface ReconcileOptions {
    */
   packageSlug?: string;
   /**
+   * The package whose definition this is, stamped as
+   * `metadata.installedByPackage` on each view and automation this pass
+   * CREATES (never on one that exists: the first installer keeps it). Says who
+   * installed the row, binds nothing. Defaults to `packageSlug`.
+   */
+  installedByPackage?: string;
+  /**
    * Flow-persist validator for seeded automations: returns an error message, or
    * null when the flow may be stored. INJECTED because this package has no
    * `@synap-core/types` dependency — callers in `@synap/api` pass
@@ -429,6 +436,37 @@ export interface ViewRefCandidate {
 export type ViewRefResolution =
   | { viewId: string }
   | { skip: "unknown" | "ambiguous"; candidateIds: string[] };
+
+/**
+ * A home cell tile's identity in either spelling (legacy `widgetType` +
+ * `config`, the one Block's `cellKey` + `props`): the same tile matches. Read
+ * by the home merge below and by the extension switch, which takes out what
+ * this merge put in.
+ */
+export function homeTileKey(b: Record<string, unknown>): string {
+  const block = readLegacyBlock(b);
+  return block?.kind === "cell"
+    ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
+    : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
+}
+
+/** A sidebar item's identity: what the additive sidebar union dedupes on. */
+export function sidebarItemKey(
+  item: NonNullable<WorkspaceLayoutConfig["sidebarItems"]>[number]
+): string {
+  if (item.profileSlug) return `profile:${item.profileSlug}`;
+  if (item.viewId) return `view:${item.viewId}`;
+  if (item.viewName) return `viewName:${item.viewName}`;
+  // A template document by its SLUG first, its identity in the space:
+  // keyed by id, the item stored when the document was live no longer
+  // matched once the person deleted it, and every update appended it again.
+  if (item.documentSlug) return `documentSlug:${item.documentSlug}`;
+  if (item.documentId) return `document:${item.documentId}`;
+  if (item.appId) return `app:${item.appId}`;
+  if (item.url) return `url:${item.url}`;
+  if (item.cellKey) return `cell:${item.cellKey}`;
+  return `raw:${JSON.stringify(item)}`;
+}
 
 /**
  * Resolve a definition's `{ viewSlug?, viewName }` reference to exactly ONE live
@@ -1191,6 +1229,10 @@ export async function reconcileWorkspaceFromDefinition(
   const normalizedViews = (definition.views ?? [])
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
     .filter((v) => v.name.length > 0);
+  // Same key as the API's automation stamp (`automations/server-metadata.ts`).
+  // Not `marketSource`: the updates list would read each view as a package.
+  const installer = opts.installedByPackage ?? opts.packageSlug;
+  const installedBy = installer ? { installedByPackage: installer } : {};
   for (const view of normalizedViews) {
     if (view.type === "bento" || view.type === "flow") {
       // Bento dashboards have their own idempotent path; flow views are special.
@@ -1237,6 +1279,7 @@ export async function reconcileWorkspaceFromDefinition(
             ? scopeProfileIds
             : undefined,
           config: mergedConfig,
+          metadata: installedBy,
           workspaceId,
           userId,
         },
@@ -1445,14 +1488,6 @@ export async function reconcileWorkspaceFromDefinition(
         })
         .filter(Boolean) as Array<Record<string, unknown>>;
 
-      // A cell tile's signature in either spelling (legacy `widgetType` +
-      // `config`, the one Block's `cellKey` + `props`): the same tile matches.
-      const blockSig = (b: Record<string, unknown>): string => {
-        const block = readLegacyBlock(b);
-        return block?.kind === "cell"
-          ? `${block.cellKey ?? block.instanceId}:${JSON.stringify(block.props ?? {})}`
-          : `${String(b.widgetType ?? b.cellKey)}:${JSON.stringify(b.config ?? b.props ?? {})}`;
-      };
       const posBottom = (b: Record<string, unknown>): number => {
         const pos = b.pos as { y?: number; h?: number } | undefined;
         return (pos?.y ?? 0) + (pos?.h ?? 0);
@@ -1510,10 +1545,10 @@ export async function reconcileWorkspaceFromDefinition(
         const baseWidgetSigs = new Set(
           baseBlocks
             .filter((b) => readLegacyBlock(b)?.kind === "cell")
-            .map(blockSig)
+            .map(homeTileKey)
         );
         const dedupedWidgets = overlayWidgetBlocks.filter(
-          (b) => !baseWidgetSigs.has(blockSig(b))
+          (b) => !baseWidgetSigs.has(homeTileKey(b))
         );
         const dedupedViews = overlayViewBlocks.filter(
           (b) => !baseViewIds.has(b.viewId as string)
@@ -1575,21 +1610,7 @@ export async function reconcileWorkspaceFromDefinition(
       type SidebarItem = NonNullable<
         WorkspaceLayoutConfig["sidebarItems"]
       >[number];
-      const keyOf = (item: SidebarItem): string => {
-        if (item.profileSlug) return `profile:${item.profileSlug}`;
-        if (item.viewId) return `view:${item.viewId}`;
-        if (item.viewName) return `viewName:${item.viewName}`;
-        // A template document by its SLUG first, its identity in the space:
-        // keyed by id, the item stored when the document was live no longer
-        // matched once the person deleted it, and every update appended it again.
-        if (item.documentSlug) return `documentSlug:${item.documentSlug}`;
-        if (item.documentId) return `document:${item.documentId}`;
-        if (item.appId) return `app:${item.appId}`;
-        if (item.url) return `url:${item.url}`;
-        if (item.cellKey) return `cell:${item.cellKey}`;
-        return `raw:${JSON.stringify(item)}`;
-      };
-      const baseKeys = new Set(baseItems.map(keyOf));
+      const baseKeys = new Set(baseItems.map(sidebarItemKey));
       const appended: SidebarItem[] = [];
       for (const raw of overlaySidebar) {
         // Resolve viewName → viewId (create-path parity) before keying/appending.
@@ -1629,7 +1650,7 @@ export async function reconcileWorkspaceFromDefinition(
           )
         )
           continue;
-        const k = keyOf(item);
+        const k = sidebarItemKey(item);
         if (baseKeys.has(k)) continue;
         baseKeys.add(k);
         appended.push(item);
@@ -1749,7 +1770,11 @@ export async function reconcileWorkspaceFromDefinition(
             triggerType: auto.triggerType,
             triggerConfig,
             flowDefinition,
-            metadata: { createdVia: "template", seedVersion: defHash },
+            metadata: {
+              createdVia: "template",
+              seedVersion: defHash,
+              ...installedBy,
+            },
           },
           requested: auto.status,
           // A template is installed by a person's approval (or the pod's own

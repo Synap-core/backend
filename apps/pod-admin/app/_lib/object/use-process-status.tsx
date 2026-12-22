@@ -16,6 +16,7 @@ import { useT } from "../../../lib/i18n/locale-provider";
 import { CATALOGS } from "../../(admin)/processes/_lib/copy";
 import { showReceipt } from "../receipt/decision-receipt-toast";
 import { objectViewsT } from "./views/copy";
+import { personError } from "../person-error";
 
 type Target =
   | { kind: "automation"; id: string; to: "active" }
@@ -62,7 +63,7 @@ export function useProcessStatus() {
     } catch (err) {
       addToast({
         title: t("action.failed"),
-        description: err instanceof Error ? err.message : undefined,
+        description: personError(err),
         color: "danger",
       });
     }

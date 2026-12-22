@@ -170,13 +170,13 @@ describe("pending", () => {
     expect(t).toContain(
       "Creates and edits apply directly with Undo; deletions and structural changes ask you."
     );
-    expect(t).not.toContain("Ask first");
+    expect(t).not.toContain("Asks first");
     expect(t).toContain("Show all 3");
   });
 
   it("shows a chosen non-recommended mode without opening anything", () => {
     const t = text(pending({ agentWriteMode: "ask-first" }));
-    expect(t).toContain("Ask first");
+    expect(t).toContain("Asks first");
     expect(t).toContain("Every change asks you first.");
   });
 
@@ -375,7 +375,7 @@ describe("page-shows-agents (0395)", () => {
     const t = seated(over);
     expect(t).toContain("Add Reviewer · Claude Code on devbox · agent");
     // The duty's suggestion is the row's preset, said before Approve.
-    expect(chips(seatedHtml(over))).toEqual(["Access Ask first"]);
+    expect(chips(seatedHtml(over))).toEqual(["Access Asks first"]);
     expect(t).toContain("Its duty suggests this.");
   });
 
@@ -399,8 +399,8 @@ describe("page-shows-agents (0395)", () => {
     };
     const t = seated(over);
     expect(t).toContain("Reconnect Codex on devbox?");
-    expect(chips(seatedHtml(over))).toEqual(["Access Ask first"]);
-    expect(t).toContain("Keeps its access: Ask first.");
+    expect(chips(seatedHtml(over))).toEqual(["Access Asks first"]);
+    expect(t).toContain("Keeps its access: Asks first.");
     expect(t).not.toContain("Change its permission…");
     // One OS user on the computer: names carry no seat.
     expect(t).toContain("CRM worker · Claude Code on devbox · seen 2m ago");
@@ -433,13 +433,13 @@ describe("terminal answers", () => {
     expect(t).toContain("Enter another code");
   });
 
-  it("a FAILED read is an error with Retry — never calm empty copy", () => {
+  it("a FAILED read is an error with Try again — never calm empty copy", () => {
     const html = renderToStaticMarkup(
-      <FailedView message="Pod returned 502." onRetry={noop} />
+      <FailedView message="The pod did not answer." onRetry={noop} />
     );
     expect(html).toContain('role="alert"');
-    expect(text(html)).toContain("Pod returned 502.");
-    expect(text(html)).toContain("Retry");
+    expect(text(html)).toContain("The pod did not answer.");
+    expect(text(html)).toContain("Try again");
   });
 
   it("locked explains the wait", () => {

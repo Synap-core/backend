@@ -51,7 +51,6 @@ import {
   readReversibleDefault,
   apiKeys,
   apiKeyExternalUsers,
-  workspaces,
   workspaceMembers,
   users,
   EventRepository,
@@ -59,6 +58,7 @@ import {
   GrantRepository,
   TrustedIssuerService,
   type ApiKeyScope,
+  podAdmins,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import {
@@ -260,12 +260,11 @@ async function computePodAdminInvariant(): Promise<{
   reason: string;
 }> {
   try {
-    const podAdminWorkspace = await db.query.workspaces.findFirst({
-      where: eq(workspaces.systemSlug, "pod-admin"),
-      columns: { id: true },
-    });
+    // THE reader of the pod role (R3 W2): the live Pod Admin space and its
+    // owner first; `pod_members` is compared in shadow (drift is logged).
+    const { spaceId, admins } = await podAdmins(db);
 
-    if (!podAdminWorkspace) {
+    if (!spaceId) {
       const anyUser = await db.query.users.findFirst({
         columns: { id: true },
       });
@@ -283,19 +282,13 @@ async function computePodAdminInvariant(): Promise<{
       };
     }
 
-    const owner = await db.query.workspaceMembers.findFirst({
-      where: and(
-        eq(workspaceMembers.workspaceId, podAdminWorkspace.id),
-        inArray(workspaceMembers.role, ["owner", "admin"])
-      ),
-      columns: { userId: true },
-    });
+    const owner = admins[0];
 
     if (!owner) {
       return {
         healthy: false,
         kind: "broken_no_owner",
-        reason: `pod-admin workspace ${podAdminWorkspace.id} has no owner/admin`,
+        reason: `pod-admin workspace ${spaceId} has no owner/admin`,
       };
     }
 

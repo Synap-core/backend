@@ -25,12 +25,14 @@ import {
   or,
   GrantRepository,
   GrantRoleRepository,
+  grantLineage,
   isFullAccessGrant,
   type KeyGrant,
 } from "@synap/database";
 import { apiKeys, grants as grantRows, users } from "@synap/database/schema";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
+  GRANT_PRESETS,
   holderOfGrant,
   KEY_USES,
   MAX_GRANT_PERMISSIONS,
@@ -82,6 +84,14 @@ export const GrantInputSchema = z.object({
    * the key — a role is a template, never a live link.
    */
   roleId: z.string().uuid().optional(),
+  /**
+   * The BUILT-IN role (a `GRANT_PRESETS` id) this grant was built from
+   * (lineage, `grants.preset_id`), as `roleId` is for a stored role. At most
+   * one of the two (`assertGrantInput`). Lineage only: the permissions bind.
+   */
+  presetId: z
+    .enum(GRANT_PRESETS.map((p) => p.id) as [string, ...string[]])
+    .optional(),
 });
 export type GrantInput = z.infer<typeof GrantInputSchema>;
 
@@ -149,6 +159,12 @@ export function pinGrantToWorkspace(
 /** Validate patterns at the door (400), before anything is minted. */
 export function assertGrantInput(grant: GrantInput | undefined): void {
   if (!grant) return;
+  if (grant.roleId && grant.presetId)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "A grant comes from one role: name a saved role or a built-in one, not both.",
+    });
   try {
     assertPermissions(grant.permissions);
   } catch (err) {
@@ -411,6 +427,7 @@ export async function attachGrantsOrRevoke(args: {
         label: grant.label ?? null,
         clientId: args.clientId ?? null,
         roleId: grant.roleId ?? null,
+        presetId: grant.presetId ?? null,
         createdBy: args.createdBy,
       }))
     );
@@ -692,7 +709,7 @@ export async function clipHostedAgentGrants(
             expiresAt: scope.expiresAt,
             label: row.label,
             clientId: row.clientId,
-            roleId: row.roleId,
+            ...grantLineage(row),
             createdBy: by,
           }))
         );

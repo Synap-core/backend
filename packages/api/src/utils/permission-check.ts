@@ -100,6 +100,7 @@ import {
   replayableDeferredPair,
   type DeferredWrite,
 } from "@synap-core/types/proposals/deferred-writes";
+import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
 import type { RequestShapedProposalData } from "@synap-core/types";
 import type {
   DuplicateCheck,
@@ -2849,6 +2850,8 @@ async function evaluatePermission(
         const {
           expectedLabel: _callerSlotClaim,
           expectedKey: _callerSlotKey,
+          // Only `proposals.reopen` stamps a keep.
+          [PROPOSAL_KEPT_KEY]: _callerKeep,
           ...receiptData
         } = data ?? {};
         try {
@@ -3216,6 +3219,8 @@ async function evaluatePermission(
         // is logged loudly rather than swallowed. The PRIMARY durable audit
         // remains the event spine.
         let autoApprovedProposalId: string | undefined;
+        // Only `proposals.reopen` stamps a keep.
+        const { [PROPOSAL_KEPT_KEY]: _callerKeep, ...filedData } = data ?? {};
         const receiptProjectId = await deriveProposalProjectId({
           projectId,
           sessionId: sessionId ?? null,
@@ -3231,7 +3236,7 @@ async function evaluatePermission(
               targetId: String(data?.id ?? randomUUID()),
               proposalType: eventKey,
               data: {
-                ...data,
+                ...filedData,
                 ...(correlationId ? { correlationId } : {}),
                 ...(requestedEventId ? { requestedEventId } : {}),
                 ...(opts.reasoning ? { reasoning: opts.reasoning } : {}),
@@ -3785,6 +3790,17 @@ export function buildProposalSummary(
   // never the generic "Create Kind" of the define door it rides.
   if (subjectType === "profile" && data.updateExistingProfile === true) {
     return buildDescriptiveProfileUpdateSummary(data);
+  }
+  // An extension's switch (`workspaces.setExtension`): it names the extension
+  // AND the space, never `Update Space "grants"` (the slug read as the space).
+  if (
+    subjectType === "workspace" &&
+    action === "update" &&
+    data.operation === "set_extension"
+  ) {
+    const name = payloadName(data.extensionName) ?? payloadName(data.slug);
+    const space = payloadName(data.spaceName);
+    return `Switch ${name ? `"${name}"` : "an extension"} ${data.on === true ? "on" : "off"}${space ? ` in ${space}` : ""}`;
   }
   // A template apply onto the space that already holds the template (Hub
   // `/packages/apply`, `operation: "template_update"`) — "Update Space

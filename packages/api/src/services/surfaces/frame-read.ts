@@ -166,6 +166,7 @@ import {
   eq,
   getActingAgentUserId,
   getRequestGrant,
+  inArray,
   isNull,
   or,
 } from "@synap/database";
@@ -180,6 +181,7 @@ import {
   views,
   widgetDefinitions,
   widgetDefinitionVersions,
+  workspaces,
 } from "@synap/database/schema";
 import {
   BOARD_FRAME_READS,
@@ -1006,7 +1008,22 @@ export async function readCallerProjectSpaces(
     columns: { id: true, workspaceId: true },
   });
   if (!project) return null;
-  const spaces = await listProjectSpaceIds(db, project, principal.userId);
+  const listed = await listProjectSpaceIds(db, project, principal.userId);
+  // An archived space answers every op "This workspace has been archived.":
+  // it is not read, not counted, not named. Filtered here (this door only),
+  // not in `listProjectSpaceIds`, whose other caller (the anchor context)
+  // keeps listing a project's archived spaces.
+  const liveRows =
+    listed.length === 0
+      ? []
+      : await db
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .where(
+            and(inArray(workspaces.id, listed), isNull(workspaces.archivedAt))
+          );
+  const live = new Set(liveRows.map((w) => w.id));
+  const spaces = listed.filter((ws) => live.has(ws));
   const readable = await Promise.all(
     spaces.map((ws) => callerReadsLens(principal, ws))
   );

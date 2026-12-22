@@ -101,6 +101,12 @@ const ListResponseSchema = z.object({
           .describe(
             "true/false = compared by the one rule (the catalog's content-hash version against the one the pod converged to). null = not compared: `reason` says why. Never a defaulted false."
           ),
+        off: z
+          .literal(true)
+          .optional()
+          .describe(
+            "An extension switched off wherever it is installed: never an update."
+          ),
         reason: z.string().optional(),
       })
     )

@@ -4,6 +4,7 @@ import {
   agentTypesPatch,
   editPlanOf,
   sameWords,
+  saveProseRule,
   type EditableRow,
 } from "./edit-model";
 
@@ -109,5 +110,62 @@ describe("Which agents", () => {
     expect(agentTypesPatch(["a", "b"], false, ["b", "a"])).toBeUndefined();
     expect(agentTypesPatch(["a"], true, ["a"])).toBeNull();
     expect(agentTypesPatch(null, false, ["codex"])).toEqual(["codex"]);
+  });
+});
+
+describe("a prose rule saved with a new strength", () => {
+  const stored = { intent: "Never publish", scope: { kind: "pod" as const } };
+  const save = async (
+    patch: { body?: string; scope?: "user" },
+    words: string,
+    strength: string
+  ) => {
+    const sent: unknown[] = [];
+    const outcome = await saveProseRule({
+      stored,
+      patch,
+      saveWords: async () => {
+        sent.push("words");
+        return { status: words };
+      },
+      saveStrength: async (current) => {
+        sent.push(current);
+        return { status: strength };
+      },
+    });
+    return { sent, outcome };
+  };
+
+  it("saves the words first, then files the strength on the words as saved", async () => {
+    const { sent, outcome } = await save(
+      { body: "Never post", scope: "user" },
+      "updated",
+      "proposed"
+    );
+    expect(sent).toEqual([
+      "words",
+      { intent: "Never post", scope: { kind: "user" } },
+    ]);
+    expect(outcome).toEqual({
+      status: "proposed",
+      what: "strength",
+      wordsSaved: true,
+    });
+  });
+
+  it("files no strength over words still waiting, and says so", async () => {
+    const { sent, outcome } = await save(
+      { body: "Never post" },
+      "proposed",
+      "proposed"
+    );
+    expect(sent).toEqual(["words"]);
+    expect(outcome).toMatchObject({ what: "words-only" });
+  });
+
+  it("sends the stored words when only the strength changed", async () => {
+    const { sent, outcome } = await save({}, "updated", "proposed");
+    expect(sent).toEqual([stored]);
+    expect(outcome).toMatchObject({ what: "all" });
   });
 });

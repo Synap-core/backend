@@ -512,9 +512,11 @@ describe("O — the owner's Synap AI is connected when the owner is seeded", () 
       result: "granted",
     });
     expect(await synapAiGate(SELF, ISSUER)).toEqual({ open: true });
+    // A second call (a CP bootstrap retry) finds the grant row and leaves it as it is.
     expect(await grantOwnerSynapAiDefaultReach(SELF)).toEqual({
-      result: "kept",
+      skipped: "had-a-grant",
     });
+    expect(await synapAiGate(SELF, ISSUER)).toEqual({ open: true });
   });
 });
 
@@ -547,5 +549,32 @@ describe("Q — the boot pass gives the owner's Synap AI its reach once, never b
       skipped: "had-a-grant",
     });
     expect((await ceilingOf(BOOT_OWNER)).status).toBe("none");
+  });
+});
+
+describe("R — a claim-door retry never gives the owner's AI its reach back", () => {
+  it("grant, revoke, call the claim door again: no live scopes; the boot pass still skips", async () => {
+    const RETRY_OWNER = "human-retry-owner";
+    await addHuman(RETRY_OWNER);
+    expect(await grantOwnerSynapAiDefaultReach(RETRY_OWNER)).toEqual({
+      result: "granted",
+    });
+    const { agentUserId } = await ensureSynapAiKey(RETRY_OWNER);
+    await q(
+      `update grants set revoked_at = now() where principal_user_id = $1`,
+      [agentUserId]
+    );
+    expect((await ceilingOf(RETRY_OWNER)).status).toBe("none");
+    // The CP retries POST /bootstrap: the claim door runs again.
+    expect(await grantOwnerSynapAiDefaultReach(RETRY_OWNER)).toEqual({
+      skipped: "had-a-grant",
+    });
+    expect((await ceilingOf(RETRY_OWNER)).status).toBe("none");
+    expect(
+      await q(
+        `select id from grants where principal_user_id = $1 and revoked_at is null`,
+        [agentUserId]
+      )
+    ).toEqual([]);
   });
 });

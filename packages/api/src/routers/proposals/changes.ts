@@ -168,6 +168,33 @@ export function buildProposalChanges(
     });
   }
 
+  // ── Switching an extension (`operation: "set_extension"`) ────────────────
+  // What the switch says it will do (`planExtensionSwitch`), not its keys.
+  if (data.operation === "set_extension" && typeof data.on === "boolean") {
+    const state = (on: boolean) => (on ? "On" : "Off");
+    return [
+      {
+        path: "extension",
+        label: String(data.extensionName ?? data.slug),
+        operation: "update" as const,
+        before: state(!data.on),
+        after: state(data.on),
+        valueType: "string" as const,
+      },
+      ...(typeof data.preview === "string"
+        ? [
+            {
+              path: "extension.preview",
+              label: "What it does",
+              operation: "create" as const,
+              after: data.preview,
+              valueType: "string" as const,
+            },
+          ]
+        : []),
+    ];
+  }
+
   // ── Space template update with its preview (`workspace/update`,
   // `operation: "template_update"`) ─────────────────────────────────────
   // The filing door read what approving changes on THIS space

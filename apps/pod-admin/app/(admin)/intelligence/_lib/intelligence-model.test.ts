@@ -59,7 +59,11 @@ describe("yourAiView: where the person's Synap AI stands", () => {
       paused: false,
       grants: [{ permissions: ["entity.read"] }],
     });
-    expect(v.status).toEqual({ kind: "healthy", label: "Connected" });
+    expect(v.status).toEqual({
+      kind: "healthy",
+      label: "Connected",
+      quiet: true,
+    });
     expect(v.primary).toBe("choose-access");
   });
 });
@@ -152,10 +156,9 @@ describe("providerRowView: the shared connection rule, never a second table", ()
     });
   });
 
-  it("a working provider carries no chip on its row, but its page shows Connected", () => {
+  it("a working provider is quiet: no chip on its row or its page", () => {
     const v = providerRowView(P());
     expect(v.status).toBeNull();
-    expect(v.pagePill).toEqual({ kind: "healthy", label: "Connected" });
   });
 
   it("the line says order, model count and host", () => {

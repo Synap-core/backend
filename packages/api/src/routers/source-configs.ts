@@ -13,11 +13,15 @@
  *   delete           — remove + cascade subscriptions + purge its secrets
  *   testConnection   — live-probe the config, persist lastTested*
  *
- * Vault contract (Phase 1 keep-simple):
- *   This router expects `vault://<uuid>/<field>` references to already exist
- *   in `input.config`. The caller (UI / CLI / CP) creates the secret through
- *   the secrets-vault router first and passes the resulting reference here.
- *   A future phase may accept inline secrets and create them transparently.
+ * Vault contract:
+ *   `create` takes a key two ways: a `vault://<uuid>` reference already in
+ *   `input.config`, or inline in `input.secrets` (`{ field, value }`). An
+ *   inline key goes to the vault through the admin door's own write
+ *   (`insertSourceConfigWithSecrets`, `admin-source-configs.ts`), in one
+ *   transaction with the row, so the stored config holds only its
+ *   `vault://<uuid>` reference. The key is never logged and never returned.
+ *   A pod whose vault has no server key refuses an inline key
+ *   (`PRECONDITION_FAILED`), naming the fix.
  */
 
 import { z } from "zod";
@@ -41,6 +45,15 @@ import {
   type SourceProviderMeta,
 } from "@synap/feed-service";
 import { resolveVaultReferences } from "../utils/vault-resolver.js";
+import {
+  NO_VAULT_KEY_MESSAGE,
+  refuseKeyWithoutVault,
+} from "../utils/vault-refusal.js";
+import {
+  inlineSecretSchema,
+  insertSourceConfigWithSecrets,
+  setDeep,
+} from "./admin-source-configs.js";
 
 const logger = createLogger({ module: "source-configs-router" });
 
@@ -131,7 +144,14 @@ const createInputSchema = z.object({
   config: configJsonSchema,
   workspaceId: z.string().uuid().nullable().optional(),
   enabled: z.boolean().optional(),
+  /**
+   * Keys given inline: each is stored in the vault and its `field` (a dotted
+   * path into `config`) receives the `vault://<uuid>` reference.
+   */
+  secrets: z.array(inlineSecretSchema).max(10).optional(),
 });
+
+export { NO_VAULT_KEY_MESSAGE };
 
 const updateInputSchema = z.object({
   id: z.string().uuid(),
@@ -182,14 +202,20 @@ export const sourceConfigsRouter = router({
         });
       }
 
+      const inline = input.secrets ?? [];
+      refuseKeyWithoutVault(inline.length > 0);
+
       // Validate the static shape of `config` against the provider's own
       // Zod schema. vault:// references are allowed as string leaves —
-      // they'll be resolved at fetch time.
+      // they'll be resolved at fetch time. An inline key's field is checked
+      // as the reference it will hold.
+      const shaped = structuredClone(input.config);
+      for (const s of inline) setDeep(shaped, s.field, "vault://pending");
       const configParse = provider.meta.configSchema.safeParse(
         // For validation we need to swap vault:// strings for placeholder
         // strings that satisfy shape checks (otherwise .url() etc. would
         // reject "vault://..."). We only check structure here.
-        replaceVaultRefsWithPlaceholders(input.config)
+        replaceVaultRefsWithPlaceholders(shaped)
       );
       if (!configParse.success) {
         throw new TRPCError({
@@ -198,24 +224,28 @@ export const sourceConfigsRouter = router({
         });
       }
 
-      const [row] = await db
-        .insert(sourceConfigs)
-        .values({
+      const { row: created } = await db.transaction((tx) =>
+        insertSourceConfigWithSecrets(tx, {
           userId: ctx.userId,
-          workspaceId: input.workspaceId ?? null,
+          workspaceId: input.workspaceId ?? undefined,
           providerType: input.providerType,
           name: input.name,
           description: input.description,
           config: input.config,
-          enabled: input.enabled ?? true,
+          secrets: inline,
+          enabled: input.enabled,
         })
-        .returning();
+      );
 
       logger.info(
-        { sourceConfigId: row.id, providerType: input.providerType },
+        {
+          sourceConfigId: created.id,
+          providerType: input.providerType,
+          inlineKeys: inline.length,
+        },
         "Source config created"
       );
-      return row;
+      return created;
     }),
 
   update: podAdminProcedure

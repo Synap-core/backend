@@ -56,6 +56,7 @@ import {
   type ContentTypeGroup,
 } from "../../../../_lib/object/content/local-pack/local-pack-model";
 import { useLocalPack } from "../../../../_lib/object/content/local-pack/local-pack-provider";
+import { ResourceRowError } from "../../../components/resource-row";
 
 const CATALOGS = { en, fr };
 
@@ -157,17 +158,12 @@ export function LocalPackCard() {
         data-local-pack-state={state ?? "off"}
       >
         {state === "not-answering" ? (
-          <div className="flex items-center gap-2 text-small text-danger">
-            <span>
-              {t("localPack.banner.notAnswering", {
-                address: pack.settings.url,
-              })}{" "}
-              {t("localPack.banner.blocked")}
-            </span>
-            <Button size="sm" variant="light" onPress={pack.retry}>
-              {t("localPack.retry")}
-            </Button>
-          </div>
+          <ResourceRowError
+            message={`${t("localPack.banner.notAnswering", {
+              address: pack.settings.url,
+            })} ${t("localPack.banner.blocked")}`}
+            onRetry={pack.retry}
+          />
         ) : null}
         {types.length > 0 ? (
           <RadioGroup

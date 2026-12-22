@@ -449,10 +449,14 @@ describe("buildNeedsYou link building", () => {
   it("lets failing peers expand in place", () => {
     const [sync] = buildNeedsYou({
       sections: [],
-      syncErrors: [{ id: "peer/1", label: "Laptop", error: "x" }],
+      syncErrors: [
+        { id: "peer/1", label: "Laptop", error: "The peer did not answer." },
+      ],
     }).rows;
     expect(sync.action).toEqual({ kind: "expand", label: "Show peers" });
-    expect(sync.items).toEqual([{ id: "peer/1", label: "Laptop", meta: "x" }]);
+    expect(sync.items).toEqual([
+      { id: "peer/1", label: "Laptop", meta: "The peer did not answer." },
+    ]);
   });
 });
 

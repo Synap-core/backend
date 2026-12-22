@@ -636,7 +636,7 @@ describe("the turn's other doors, under the founder's REAL grants", () => {
     const body = await refused(
       await call("GET", `/threads/${randomUUID()}/context`)
     );
-    expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    expect(body.code).toBe("GRANT_PERMISSION_MISSING");
     expect(body.missing).toEqual(
       expect.arrayContaining(["channel.read", "document.read"])
     );
@@ -656,7 +656,7 @@ describe("the turn's other doors, under the founder's REAL grants", () => {
     "%s %s is refused and names what would open it",
     async (method, path, needs) => {
       const body = await refused(await call(method, path));
-      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+      expect(body.code).toBe("GRANT_PERMISSION_MISSING");
       expect(body.missing).toEqual(expect.arrayContaining([...needs]));
       expect(body.error).toContain("refusal, not an empty answer");
     }
@@ -676,7 +676,12 @@ describe("the turn's other doors, under the founder's REAL grants", () => {
     "%s stays refused to the bounded turn",
     async (path) => {
       const body = await refused(await call("GET", path));
-      expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+      // The code follows `missing`: a dead end only when nothing is named.
+      expect(body.code).toBe(
+        body.missing?.length
+          ? "GRANT_PERMISSION_MISSING"
+          : "GRANT_DOOR_UNSUPPORTED"
+      );
     }
   );
 
