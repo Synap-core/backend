@@ -714,22 +714,29 @@ type BarProps = ComponentProps<typeof DecisionBar>;
  * The decision bar, and for a release ask the pod's word on whether this
  * reader may release (the read runs only here, never on other requests).
  */
-function ReleaseAwareBar({
+function ReleaseVerbsOf({
   documentId,
-  ...bar
-}: BarProps & { documentId: string }) {
-  const verbs = useReleaseAskVerbs(documentId || null);
-  return <DecisionBar {...bar} verbs={verbs} />;
+  render,
+}: {
+  documentId: string;
+  render: (verbs: ReturnType<typeof useReleaseAskVerbs>) => ReactNode;
+}) {
+  return <>{render(useReleaseAskVerbs(documentId || null))}</>;
 }
 
 function BarOf({
   releaseDocumentId,
   ...bar
 }: BarProps & { releaseDocumentId: string | null }) {
+  // ONE `<DecisionBar` (the one-decision-bar tripwire): the hook lives in a
+  // child only for a release ask, so other requests never run its read.
+  const draw = (verbs: BarProps["verbs"]) => (
+    <DecisionBar {...bar} verbs={verbs} />
+  );
   return releaseDocumentId === null ? (
-    <DecisionBar {...bar} verbs={null} />
+    draw(null)
   ) : (
-    <ReleaseAwareBar {...bar} documentId={releaseDocumentId} />
+    <ReleaseVerbsOf documentId={releaseDocumentId} render={draw} />
   );
 }
 
