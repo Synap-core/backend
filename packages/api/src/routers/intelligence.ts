@@ -487,15 +487,29 @@ export const intelligenceRouter = router({
         });
       }
 
-      // Resolve static entity refs (@{entity:ID:name}) from the DB
-      const resolvedEntities: Record<string, string> = {};
-      for (const ref of parsedTemplate.staticRefs) {
-        const entity = await db.query.entities.findFirst({
+      // The entities the prompt names are read AS THE CALLER, through the
+      // access layer: the person's floor AND the request's grant (an app's
+      // key, `runWithGrant`, reads only what its grant reads; Hub
+      // `POST /commands/:id/run`). An id the caller may not read resolves
+      // exactly like a missing one (a static ref keeps its authored name, the
+      // context ref stays empty and is logged as a miss below): never a title
+      // past the grant, and never a tell that the row exists.
+      const readEntity = (id: string) =>
+        scopedDb(accessFor(ctx)).findFirst<{
+          title: string | null;
+          type: string;
+        }>(entities, {
           where: and(
-            eq(entities.id, ref.entityId),
+            eq(entities.id, id),
             eq(entities.workspaceId, workspaceId)
           ),
+          columns: { title: true, type: true },
         });
+
+      // Resolve static entity refs (@{entity:ID:name})
+      const resolvedEntities: Record<string, string> = {};
+      for (const ref of parsedTemplate.staticRefs) {
+        const entity = await readEntity(ref.entityId);
         resolvedEntities[ref.entityId] = entity
           ? `${entity.title ?? entity.type} (${entity.type})`
           : ref.displayName;
@@ -507,12 +521,7 @@ export const intelligenceRouter = router({
       );
       if (hasEntityContext && input.selectionContext?.entityIds?.[0]) {
         const ctxEntityId = input.selectionContext.entityIds[0];
-        const ctxEntity = await db.query.entities.findFirst({
-          where: and(
-            eq(entities.id, ctxEntityId),
-            eq(entities.workspaceId, workspaceId)
-          ),
-        });
+        const ctxEntity = await readEntity(ctxEntityId);
         if (ctxEntity) {
           resolvedEntities["__context_entity"] =
             `${ctxEntity.title ?? ctxEntity.type} (${ctxEntity.type})`;
