@@ -176,7 +176,7 @@ async function seedDependencyLayers(
  */
 function presentButOff(err: unknown): ResolveResult {
   const off = extensionOffInCause(err);
-  if (!off) throw err;
+  if (!off || off) throw err;
   return {
     workspaceId: off.workspaceId,
     action: "found",

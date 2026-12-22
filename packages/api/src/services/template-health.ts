@@ -494,7 +494,7 @@ export function templateStateWire(state: TemplateState | null):
   if (!state) return null;
   const { error: _rawCause, packs, ...wire } = state;
   void _rawCause;
-  return { ...wire, ...(packs ? { packs: packs.map(packWire) } : {}) };
+  return { ...wire, ...(packs ? { packs: packs as never } : {}) };
 }
 
 /** The plain sentence a person reads for an overlay that is not `current`. */

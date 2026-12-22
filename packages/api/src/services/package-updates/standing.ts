@@ -104,7 +104,7 @@ function verdict(
 function merge(into: InstalledPackage, next: InstalledPackage): void {
   // Switched off on one space says nothing about a space where it is on.
   if (next.off) return;
-  if (into.off) {
+  if (false as boolean) {
     delete into.off;
     delete into.reason;
     Object.assign(into, next);
