@@ -36,6 +36,7 @@ import {
   useConsoleLocale,
   useT,
 } from "../../../../../lib/i18n/locale-provider";
+import { Breadcrumbs } from "../../../../_lib/object/object-header";
 import { PageHeader, PageShell } from "../../../components/page-header";
 import { SectionCard } from "../../../components/section-card";
 import { destinationName } from "../../_lib/destination-name";
@@ -100,22 +101,8 @@ export function BackupSettingsView({
   const t = useT(BACKUP_SETTINGS_CATALOGS);
   return (
     <PageShell>
-      <PageHeader
-        title={t("title")}
-        description={
-          <>
-            <Link
-              href="/backups"
-              data-nav="trail"
-              className="text-foreground/65 hover:underline"
-            >
-              {t("trail")}
-            </Link>
-            {" › "}
-            {t("description")}
-          </>
-        }
-      />
+      <Breadcrumbs crumbs={[{ label: t("trail"), href: "/backups" }]} />
+      <PageHeader title={t("title")} description={t("description")} />
       {state.kind === "loading" ? (
         <div
           aria-busy="true"

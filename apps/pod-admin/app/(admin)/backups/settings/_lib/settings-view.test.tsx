@@ -3,7 +3,7 @@
  *
  * The control budget (rules/surfaces "One focus per screen": at most 15
  * controls, at most one filled button, nav not counted) is COUNTED on the
- * rendered markup: buttons, links and switches, minus the trail link.
+ * rendered markup: buttons, links and switches, minus the phone-only Back link.
  *
  * Rows, each ruling out a wrong outcome:
  *  - hosted (an off-host place): 8 controls, no filled button; each place a
@@ -103,19 +103,29 @@ const render = (state: SettingsState) =>
     <BackupSettingsView state={state} handlers={handlers} />
   );
 
-/** Buttons, links (not the trail) and switches in the markup. */
+/** Buttons, links (not the phone-only Back nav) and switches in the markup. */
 function controls(html: string): number {
-  const buttons = (html.match(/<button\b/g) ?? []).length;
-  const links = (html.match(/<a\b[^>]*>/g) ?? []).filter(
-    (a) => !a.includes('data-nav="trail"')
-  ).length;
-  const switches = (html.match(/role="switch"/g) ?? []).length;
+  const body = html.replace(/<nav aria-label="Breadcrumb"[\s\S]*?<\/nav>/, "");
+  const buttons = (body.match(/<button\b/g) ?? []).length;
+  const links = (body.match(/<a\b[^>]*>/g) ?? []).length;
+  const switches = (body.match(/role="switch"/g) ?? []).length;
   return buttons + links + switches;
 }
 
 const ADD_OFFSITE = "Add a copy off this machine";
 
 describe("Backups › Settings (variant B)", () => {
+  it("draws no desktop trail: the description is plain, and phone keeps ONE Back link to /backups", () => {
+    const html = render(ready(view()));
+    // md:hidden nav, one link to /backups. The old trail was a visible link
+    // inside the description with data-nav="trail" and a " › " separator.
+    expect(html).toMatch(
+      /<nav aria-label="Breadcrumb" class="md:hidden"><a href="\/backups"/
+    );
+    expect(html).not.toContain('data-nav="trail"');
+    expect(html).not.toContain(" › ");
+  });
+
   it("hosted: 8 controls at rest, no filled button, each place removable by name", () => {
     const html = render(ready(view()));
     expect(controls(html)).toBe(8);
