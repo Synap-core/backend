@@ -20,31 +20,58 @@ const read = (projectId: string | null) =>
 describe("personSectionView", () => {
   const base = { opened: true, list: idle, send: idle } as const;
   it("not opened, loading: checking", () => {
-    expect(personSectionView({ ...base, opened: false, view: idle }).kind).toBe("checking");
-    expect(personSectionView({ ...base, view: { state: "loading" } }).kind).toBe("checking");
+    expect(personSectionView({ ...base, opened: false, view: idle }).kind).toBe(
+      "checking"
+    );
+    expect(
+      personSectionView({ ...base, view: { state: "loading" } }).kind
+    ).toBe("checking");
   });
   it("a failed read is unread, never a form", () => {
-    expect(personSectionView({ ...base, view: { state: "failed" } }).kind).toBe("unread");
+    expect(personSectionView({ ...base, view: { state: "failed" } }).kind).toBe(
+      "unread"
+    );
   });
   it("a view with no project is noProject", () => {
-    expect(personSectionView({ ...base, view: read(null) }).kind).toBe("noProject");
+    expect(personSectionView({ ...base, view: read(null) }).kind).toBe(
+      "noProject"
+    );
   });
   it("a view with a project is the form", () => {
     expect(personSectionView({ ...base, view: read("p") }).kind).toBe("form");
   });
   it("caps the list at three and counts the rest", () => {
-    const people = [1, 2, 3, 4, 5].map((n) => ({ key: `${n}`, name: `n${n}`, status: "joined" as const }));
-    const v = personSectionView({ ...base, view: read("p"), list: { state: "read", people, truncated: false } });
+    const people = [1, 2, 3, 4, 5].map((n) => ({
+      key: `${n}`,
+      name: `n${n}`,
+      status: "joined" as const,
+    }));
+    const v = personSectionView({
+      ...base,
+      view: read("p"),
+      list: { state: "read", people, truncated: false },
+    });
     expect(v.kind === "form" && [v.shown.length, v.more]).toEqual([3, 2]);
   });
 });
 
 describe("refusalOf", () => {
   it("maps the core's words and codes", () => {
-    expect(refusalOf({ message: "This view is pinned to another project and cannot be shared with this one." })).toBe("pinned");
-    expect(refusalOf({ message: "x exposure policy y", data: { code: "FORBIDDEN" } })).toBe("policy");
-    expect(refusalOf({ message: "inviteEmail is not an email address." })).toBe("email");
-    expect(refusalOf({ message: "no", data: { code: "FORBIDDEN" } })).toBe("notAllowed");
+    expect(
+      refusalOf({
+        message:
+          "This view is pinned to another project and cannot be shared with this one.",
+      })
+    ).toBe("pinned");
+    expect(
+      refusalOf({ message: "x exposure policy y", data: { code: "FORBIDDEN" } })
+    ).toBe("policy");
+    expect(refusalOf({ message: "inviteEmail is not an email address." })).toBe(
+      "email"
+    );
+    expect(refusalOf({ message: "no", data: { code: "FORBIDDEN" } })).toBe(
+      "notAllowed"
+    );
     expect(refusalOf(new Error("Failed to fetch"))).toBe("other");
     expect(refusalOf(null)).toBe("other");
   });
@@ -52,12 +79,32 @@ describe("refusalOf", () => {
 
 describe("outcomeOf", () => {
   it("maps each answer of the share door", () => {
-    expect(outcomeOf({ status: "proposed" }, "a@b.co")).toEqual({ kind: "proposed", email: "a@b.co" });
-    expect(outcomeOf({ invite: { status: "already_member" } }, "a@b.co")?.kind).toBe("alreadyMember");
-    expect(outcomeOf({ invite: { status: "already_invited" } }, "a@b.co")?.kind).toBe("alreadyInvited");
-    expect(outcomeOf({ invite: { status: "invited", emailSent: true } }, "a@b.co")?.kind).toBe("sent");
+    expect(outcomeOf({ status: "proposed" }, "a@b.co")).toEqual({
+      kind: "proposed",
+      email: "a@b.co",
+    });
     expect(
-      outcomeOf({ invite: { status: "invited", emailSent: false, emailError: "off", token: "t" } }, "a@b.co")
+      outcomeOf({ invite: { status: "already_member" } }, "a@b.co")?.kind
+    ).toBe("alreadyMember");
+    expect(
+      outcomeOf({ invite: { status: "already_invited" } }, "a@b.co")?.kind
+    ).toBe("alreadyInvited");
+    expect(
+      outcomeOf({ invite: { status: "invited", emailSent: true } }, "a@b.co")
+        ?.kind
+    ).toBe("sent");
+    expect(
+      outcomeOf(
+        {
+          invite: {
+            status: "invited",
+            emailSent: false,
+            emailError: "off",
+            token: "t",
+          },
+        },
+        "a@b.co"
+      )
     ).toEqual({ kind: "copyLink", email: "a@b.co", token: "t", why: "off" });
   });
   it("an answer with no invite is no outcome (never a fake success)", () => {

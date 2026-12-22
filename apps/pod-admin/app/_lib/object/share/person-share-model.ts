@@ -38,11 +38,7 @@ export type PersonListRead =
   | { state: "read"; people: PersonRow[]; truncated: boolean };
 
 export type PersonRefusal =
-  | "pinned"
-  | "notAllowed"
-  | "policy"
-  | "email"
-  | "other";
+  "pinned" | "notAllowed" | "policy" | "email" | "other";
 
 export type PersonOutcome =
   | { kind: "sent"; email: string }
@@ -95,9 +91,7 @@ export function personSectionView(input: {
 /** Why the door refused, from a tRPC error (its code and the core's words). */
 export function refusalOf(error: unknown): PersonRefusal {
   const e = error as
-    | { message?: string; data?: { code?: string } }
-    | null
-    | undefined;
+    { message?: string; data?: { code?: string } } | null | undefined;
   const message = (e?.message ?? "").toLowerCase();
   if (message.includes("pinned to another project")) return "pinned";
   if (message.includes("exposure policy")) return "policy";
@@ -107,7 +101,10 @@ export function refusalOf(error: unknown): PersonRefusal {
 }
 
 /** What `shares.share` did about the person (the core's `ShareResult`). */
-export function outcomeOf(result: unknown, email: string): PersonOutcome | null {
+export function outcomeOf(
+  result: unknown,
+  email: string
+): PersonOutcome | null {
   const r = result as {
     status?: string;
     invite?: {

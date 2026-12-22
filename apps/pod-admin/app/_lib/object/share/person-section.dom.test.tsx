@@ -141,11 +141,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
 });
 
-import {
-  ShareLiveRegion,
-  ShareMenuView,
-  WithShare,
-} from "./share-menu";
+import { ShareLiveRegion, ShareMenuView, WithShare } from "./share-menu";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -160,7 +156,11 @@ function Harness() {
       {(share) => (
         <>
           <ShareLiveRegion share={share} />
-          <ShareMenuView link="https://pod.example/x" audience="page" share={share} />
+          <ShareMenuView
+            link="https://pod.example/x"
+            audience="page"
+            share={share}
+          />
         </>
       )}
     </WithShare>
@@ -332,7 +332,10 @@ describe("Share with a person: the invitation", () => {
     await mount();
     const cases: Array<[unknown, string]> = [
       [
-        { message: "This view is pinned to another project and cannot be shared with this one." },
+        {
+          message:
+            "This view is pinned to another project and cannot be shared with this one.",
+        },
         "pinned",
       ],
       [{ message: "nope", data: { code: "FORBIDDEN" } }, "notAllowed"],
@@ -349,9 +352,9 @@ describe("Share with a person: the invitation", () => {
       h.fail = error;
       await invite();
       expect(
-        host.querySelector("[data-person-refused]")?.getAttribute(
-          "data-person-refused"
-        )
+        host
+          .querySelector("[data-person-refused]")
+          ?.getAttribute("data-person-refused")
       ).toBe(reason);
     }
     expect(host.textContent).not.toContain("guest");
@@ -402,7 +405,10 @@ describe("Share with a person: who can view", () => {
 
   it("an invited person reads Invited; a seat reads Can view", async () => {
     h.list = {
-      data: { people: [person("Ada"), person("Bo", "invited")], truncated: false },
+      data: {
+        people: [person("Ada"), person("Bo", "invited")],
+        truncated: false,
+      },
       error: null,
     };
     await mount();
@@ -413,7 +419,9 @@ describe("Share with a person: who can view", () => {
 
   it("an empty read says so; a FAILED read is a failure with Try again, never 'No one yet'", async () => {
     await mount();
-    expect(host.querySelector("[data-person-list]")?.getAttribute("data-person-list")).toBe("empty");
+    expect(
+      host.querySelector("[data-person-list]")?.getAttribute("data-person-list")
+    ).toBe("empty");
     act(() => root.unmount());
     root = createRoot(host);
     h.list = { data: undefined, error: new Error("boom") };

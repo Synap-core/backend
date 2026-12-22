@@ -155,12 +155,12 @@ export const en = {
   "share.person.invalid": "Enter an email address like name@example.com.",
   "share.person.sending": "Sending the invitation…",
   "share.person.sent": "Invitation sent to {email}. They can view this.",
-  "share.person.copyLink": "Invitation made for {email}, but the email didn’t go.",
+  "share.person.copyLink":
+    "Invitation made for {email}, but the email didn’t go.",
   "share.person.copyLink.why": "Reason: {why}",
   "share.person.copyLink.copy": "Copy invite link",
   "share.person.copyLink.copied": "Invite link copied",
-  "share.person.copyLink.once":
-    "Copy it now: the link is shown only once.",
+  "share.person.copyLink.once": "Copy it now: the link is shown only once.",
   "share.person.alreadyInvited":
     "{email} already has an open invitation. Nothing new was sent.",
   "share.person.alreadyMember": "{email} can already view this.",
@@ -316,7 +316,8 @@ export const fr: Catalog<typeof en> = {
     "Elle obtient un accès en lecture seule à ce qui est partagé dans ce projet, cette vue comprise. Elle ne peut rien modifier.",
   "share.person.email": "Adresse e-mail",
   "share.person.invite": "Inviter",
-  "share.person.checking": "Vérification des personnes avec qui cette vue peut être partagée…",
+  "share.person.checking":
+    "Vérification des personnes avec qui cette vue peut être partagée…",
   "share.person.unread":
     "Impossible de vérifier avec qui cette vue peut être partagée.",
   "share.person.retry": "Réessayer",
@@ -324,7 +325,8 @@ export const fr: Catalog<typeof en> = {
     "Cette vue ne fait partie d’aucun projet : elle ne peut pas encore être partagée avec une personne. Ajoutez-la d’abord à un projet.",
   "share.person.invalid": "Saisissez une adresse e-mail comme nom@exemple.fr.",
   "share.person.sending": "Envoi de l’invitation…",
-  "share.person.sent": "Invitation envoyée à {email}. Cette personne peut la consulter.",
+  "share.person.sent":
+    "Invitation envoyée à {email}. Cette personne peut la consulter.",
   "share.person.copyLink":
     "Invitation créée pour {email}, mais l’e-mail n’est pas parti.",
   "share.person.copyLink.why": "Raison : {why}",
@@ -335,8 +337,7 @@ export const fr: Catalog<typeof en> = {
   "share.person.alreadyInvited":
     "{email} a déjà une invitation ouverte. Rien de nouveau n’a été envoyé.",
   "share.person.alreadyMember": "{email} peut déjà consulter cette vue.",
-  "share.person.proposed":
-    "L’invitation à {email} attend d’être approuvée.",
+  "share.person.proposed": "L’invitation à {email} attend d’être approuvée.",
   "share.person.refused.pinned":
     "Cette vue appartient à un autre projet : elle ne peut pas être partagée ici.",
   "share.person.refused.notAllowed":
@@ -350,7 +351,8 @@ export const fr: Catalog<typeof en> = {
   "share.person.list.joined": "Peut consulter",
   "share.person.list.invited": "Invitée",
   "share.person.list.more": "et {count} autres",
-  "share.person.list.failed": "Impossible de lire qui peut consulter cette vue.",
+  "share.person.list.failed":
+    "Impossible de lire qui peut consulter cette vue.",
   "share.person.list.retry": "Réessayer",
   "share.person.list.none": "Personne pour l’instant.",
 };

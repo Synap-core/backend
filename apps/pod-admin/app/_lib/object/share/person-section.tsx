@@ -89,33 +89,34 @@ export function usePersonShare(
     { anchorProjectId: projectId ?? "" },
     { enabled: opened && !!projectId, retry: false }
   );
-  const list: PersonListRead = !opened || !projectId
-    ? { state: "idle" }
-    : listQuery.error
-      ? { state: "failed" }
-      : listQuery.data
-        ? {
-            state: "read",
-            truncated: Boolean(
-              (listQuery.data as { truncated?: boolean }).truncated
-            ),
-            people: (
-              (listQuery.data as { people?: unknown[] | null }).people ?? []
-            ).map((p) => {
-              const person = p as {
-                status: "joined" | "invited";
-                userId: string | null;
-                inviteId: string | null;
-                displayName: string;
-              };
-              return {
-                key: person.userId ?? person.inviteId ?? person.displayName,
-                name: person.displayName,
-                status: person.status,
-              } satisfies PersonRow;
-            }),
-          }
-        : { state: "loading" };
+  const list: PersonListRead =
+    !opened || !projectId
+      ? { state: "idle" }
+      : listQuery.error
+        ? { state: "failed" }
+        : listQuery.data
+          ? {
+              state: "read",
+              truncated: Boolean(
+                (listQuery.data as { truncated?: boolean }).truncated
+              ),
+              people: (
+                (listQuery.data as { people?: unknown[] | null }).people ?? []
+              ).map((p) => {
+                const person = p as {
+                  status: "joined" | "invited";
+                  userId: string | null;
+                  inviteId: string | null;
+                  displayName: string;
+                };
+                return {
+                  key: person.userId ?? person.inviteId ?? person.displayName,
+                  name: person.displayName,
+                  status: person.status,
+                } satisfies PersonRow;
+              }),
+            }
+          : { state: "loading" };
 
   const share = trpc.shares.share.useMutation();
 
@@ -278,6 +279,7 @@ function SendLine({
             </div>
           );
       }
+      return null;
     }
     default:
       return null;
