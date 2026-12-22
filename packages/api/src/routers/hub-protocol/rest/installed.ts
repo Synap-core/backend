@@ -175,7 +175,7 @@ export interface InstalledRow {
    * Workspace rows only: the ONE template state (`readTemplateState`) — where
    * the last apply stands, its layer, the stamp, the packs. Additive.
    */
-  templateState?: Omit<TemplateState, "error"> | null;
+  templateState?: ReturnType<typeof templateStateWire>;
   /**
    * Free-text note about WHY a field above is what it is — e.g. why drift is
    * unknown for this row. Never a status; always explanatory.

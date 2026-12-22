@@ -254,7 +254,8 @@ describe("a pack, as the catalog serves it, never gets its own space (D8)", () =
 
     const core = await install("own-space");
 
-    expect(core.status).toBe("created");
+    if (core.status !== "created")
+      throw new Error(`expected a created space, got "${core.status}"`);
     expect(await liveSpaces("own-space")).toEqual([core.workspaceId]);
   });
 
