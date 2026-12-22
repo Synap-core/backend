@@ -25,13 +25,10 @@
  *       `turn-tiers.is-mirror.tripwire.test.ts`).
  *
  *   An agent that connects from outside (`external`: a computer's agent, an
- *   MCP client) gets no skill body pushed. It reads a skill only when it
- *   loads it (`synap_load_skill`), from `servableSkillsWhere` — the load
- *   door's own predicate, exported — and only by its slug. Its RULES are the
- *   standing read (`./standing-for-agent.ts`, K2): the SAME turn read and the
- *   same placement, with its own agent type and its own default personality,
- *   so a standing rule's words reach it as they reach a turn. Delivery is the
- *   standing read's callers' (K2 W1); this read says what that read serves.
+ *   MCP client) gets NOTHING pushed: no rule, no skill body. It reads a skill
+ *   only when it loads it (`synap_load_skill`), from `servableSkillsWhere` —
+ *   the load door's own predicate, exported — and only by its slug, so a row
+ *   with no slug (a rule the rule loop wrote) never reaches it.
  *
  * ── PRIVACY ─────────────────────────────────────────────────────────────────
  * The read runs AS THE AGENT'S PERSON. A viewer who is not that person never
@@ -53,7 +50,6 @@ import {
   type TurnPlacement,
   type TurnSkillRow,
   type TurnTier,
-  type TurnTiers,
 } from "./turn-tiers.js";
 
 /**
@@ -147,7 +143,7 @@ export interface AgentReach {
 }
 
 /** The row the reach reads: the turn row, plus who owns it. */
-export type ReachRow = TurnSkillRow & {
+type ReachRow = TurnSkillRow & {
   scope?: "pod" | "user" | "workspace" | null;
   workspaceId?: string | null;
   userId?: string | null;
@@ -238,46 +234,23 @@ export function reachItemsFor(input: {
   agentType?: string;
   spaceAlwaysSlugs?: readonly string[];
   personality?: { slug: string; name: string; skills: string[] } | null;
-  /**
-   * An agent that connects: the standing read's rows and placement
-   * (`deriveStanding`), the source of its rules. `rows` are then what the
-   * load door can serve it, the source of its skills.
-   */
-  standing?: { rows: readonly ReachRow[]; tiers: TurnTiers } | null;
 }): ReachItem[] {
   const { rows, workspaceId } = input;
   if (input.delivery === "connects") {
-    // A row it loads reaches when the load door can hand it over, by its
-    // slug. The load door filters nothing by agent type.
-    const loadable = (
-      r: ReachRow
-    ): Pick<ReachItem, "reaches" | "notBecause"> =>
-      r.slug
-        ? { reaches: "when-it-fits" }
-        : { reaches: "no", notBecause: "no-ref" };
-    const skillItems = rows
-      .filter((r) => r.kind === "instruction" && !isRuleSkill(r))
-      .map((r) => item(r, workspaceId, loadable(r), null));
-    // Its rules: a standing rule's words are served (`always`); any other
-    // rule (skipped, a draft, scoped to other agent types) loads by slug.
-    const standing = input.standing;
-    const ruleItems = (standing?.rows ?? [])
-      .filter((r) => r.kind === "instruction" && isRuleSkill(r))
-      .map((r) => {
-        const placed = standing!.tiers.placed.get(r.id);
-        return placed?.tier === "rule" && placed.how === "always"
-          ? item(r, workspaceId, { reaches: "always" }, null)
-          : item(
-              r,
-              workspaceId,
-              {
-                ...loadable(r),
-                ...(placed?.skipped ? { skipped: placed.skipped } : {}),
-              },
-              null
-            );
-      });
-    return [...skillItems, ...ruleItems];
+    // Nothing is pushed: a row reaches when the load door can hand it over,
+    // by its slug. The load door filters nothing by agent type.
+    return rows
+      .filter((r) => r.kind === "instruction")
+      .map((r) =>
+        item(
+          r,
+          workspaceId,
+          r.slug
+            ? { reaches: "when-it-fits" }
+            : { reaches: "no", notBecause: "no-ref" },
+          null
+        )
+      );
   }
   const tiers = placeTurnSkills({
     rows,
@@ -538,28 +511,10 @@ async function readReachForAgent(input: {
       personality: turn.personality,
     });
   } else {
-    // Its rules come from the standing read it is served (no key grant
-    // here: what the agent's own unscoped key reads, as its person).
-    const { deriveStanding } = await import("./standing-for-agent.js");
-    const [servable, standing] = await Promise.all([
-      readConnectsRows(personUserId, workspaceId),
-      deriveStanding({
-        agent,
-        workspaceId,
-        grant: null,
-        keyPersonUserId: personUserId,
-      }),
-    ]);
-    // Never folded into "no rules": a read that could not answer fails.
-    if (!standing.served)
-      throw new Error(`Standing read refused: ${standing.why}`);
-    unavailable = standing.standing.unavailable;
-    personality = standing.personality;
     items = reachItemsFor({
       delivery,
-      rows: servable,
+      rows: await readConnectsRows(personUserId, workspaceId),
       workspaceId,
-      standing: { rows: standing.rows, tiers: standing.tiers },
     });
   }
 

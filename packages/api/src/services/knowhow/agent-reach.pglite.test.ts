@@ -10,14 +10,12 @@
  *    a rule over the standing tier is named as skipped (`too-long`); a skill
  *    for other agent types does not reach it; a personality's skill is marked
  *    as the personality's;
- *  - an agent that connects from outside: its rules are the STANDING READ
- *    (`standing-for-agent.ts`), the same turn read and placement with its
- *    own type, so a standing rule reaches it `always`, slug or not; its
- *    skills still load by slug;
+ *  - an agent that connects from outside gets NO rule pushed: a rule with a
+ *    slug is "when it fits", a rule-loop rule with none never reaches it;
  *  - the standing read itself: the exact STANDING RULES bytes the IS writes
  *    (an oracle written here from the IS's rules, not from the mirror), the
  *    same text a pod-run turn's inputs give, its fences (house agent, the
- *    key's grant, another person's key) and its budget (rules tier only,
+ *    key's grant, another person's key), its version stamp and its budget (rules tier only,
  *    every-turn skills named, never their bodies);
  *  - the person's own skills are named to the person only (counted for
  *    anyone else);
@@ -407,37 +405,29 @@ describe("a rule whose skill is off", () => {
   });
 });
 
-describe("an agent that connects from outside: its rules are the standing read", () => {
-  it("a standing rule reaches it always, slug or not; a skipped one loads by slug; skills load by slug", async () => {
-    h.personality = null;
-    h.agentDefault = null;
+describe("an agent that connects from outside: nothing is pushed", () => {
+  it("a rule with a slug loads when it fits; a rule with none never reaches it", async () => {
     const r = await readAgentReach({
       viewerUserId: PERSON,
       agentUserId: OUTSIDE,
     });
     expect(r.agent.delivery).toBe("connects");
     expect(byId(r.rules, ids.mustProse)).toMatchObject({
-      reaches: "always",
+      reaches: "when-it-fits",
       strength: "must",
     });
-    // A rule-loop rule has no slug: its words are served all the same.
     expect(byId(r.rules, ids.loopRule)).toMatchObject({
-      reaches: "always",
-      strength: "guidance",
-    });
-    // Scoped to its own type: in its standing rules.
-    expect(byId(r.rules, ids.testsRule)).toMatchObject({ reaches: "always" });
-    // Over the tier: not served, named as skipped, loadable by its slug.
-    expect(byId(r.rules, ids.hugeRule)).toMatchObject({
-      reaches: "when-it-fits",
-      skipped: "too-long",
+      reaches: "no",
+      notBecause: "no-ref",
     });
     // The load door filters nothing by agent type.
     expect(byId(r.skills, ids.deploy)).toMatchObject({
       reaches: "when-it-fits",
     });
-    // No skill body is pushed: no skill reads "always".
-    expect(r.skills.some((i) => i.reaches === "always")).toBe(false);
+    // No rule's words are in its context: nothing reads "always".
+    expect([...r.rules, ...r.skills].some((i) => i.reaches === "always")).toBe(
+      false
+    );
   });
 
   it("the agent the pod runs does not get a rule scoped to another type", async () => {
@@ -456,7 +446,7 @@ describe("an agent that connects from outside: its rules are the standing read",
 });
 
 describe("Reaches now: the agents one rule reaches", () => {
-  it("a pod-wide Must prose rule reaches both agents, its words in both", async () => {
+  it("a pod-wide Must prose rule reaches both agents, each its own way", async () => {
     h.personality = null;
     const now = await readReachesNow({
       viewerUserId: PERSON,
@@ -465,7 +455,7 @@ describe("Reaches now: the agents one rule reaches", () => {
     expect(now.kind).toBe("rule");
     expect(now.spaces).toEqual({ kind: "everywhere" });
     expect(now.agents.map((a) => [a.agentUserId, a.reaches]).sort()).toEqual([
-      [OUTSIDE, "always"],
+      [OUTSIDE, "when-it-fits"],
       [RUNS, "always"],
     ]);
     // A person's own Synap AI is named as one (drawn as the AI tile); no
@@ -479,15 +469,12 @@ describe("Reaches now: the agents one rule reaches", () => {
     expect(now.unreadAgents).toBe(0);
   });
 
-  it("a rule-loop rule (no slug) reaches both: the standing read serves its words", async () => {
+  it("a rule-loop rule (no slug) reaches only the agent the pod runs", async () => {
     const now = await readReachesNow({
       viewerUserId: PERSON,
       skillId: ids.loopRule,
     });
-    expect(now.agents.map((a) => [a.agentUserId, a.reaches]).sort()).toEqual([
-      [OUTSIDE, "always"],
-      [RUNS, "always"],
-    ]);
+    expect(now.agents.map((a) => a.agentUserId)).toEqual([RUNS]);
   });
 
   it("a rule over the tier reaches no one's words: named as skipped", async () => {
@@ -587,21 +574,6 @@ describe("the standing read: the bytes a pod-run turn receives", () => {
     );
   });
 
-  it("Know-how's reach of the connected agent is the standing read's rules", async () => {
-    const read = await standingFor();
-    if (!read.served) throw new Error(`refused: ${read.why}`);
-    const reach = await readAgentReach({
-      viewerUserId: PERSON,
-      agentUserId: OUTSIDE,
-    });
-    expect(
-      reach.rules
-        .filter((r) => r.reaches === "always")
-        .map((r) => r.id)
-        .sort()
-    ).toEqual(read.standing.rules.map((r) => r.id).sort());
-  });
-
   it("the version moves when the served words move", async () => {
     const before = await standingFor();
     await h.client!.query(`update skills set body = $1 where id = $2`, [
@@ -617,6 +589,21 @@ describe("the standing read: the bytes a pod-run turn receives", () => {
     expect(after.standing.text).toContain(
       "- Never delete a client file, ever."
     );
+    expect(after.standing.version).not.toBe(before.standing.version);
+  });
+
+  it("the version moves when a rule's strength moves, its words unchanged", async () => {
+    const strength = (value: string) =>
+      h.client!.query(`update skills set metadata = $1 where id = $2`, [
+        JSON.stringify({ strength: value }),
+        ids.mustProse,
+      ]);
+    const before = await standingFor();
+    await strength("guidance");
+    const after = await standingFor();
+    await strength("must");
+    if (!before.served || !after.served) throw new Error("refused");
+    expect(after.standing.text).toBe(before.standing.text);
     expect(after.standing.version).not.toBe(before.standing.version);
   });
 });
@@ -661,13 +648,13 @@ describe("the standing read's fences", () => {
     expect(open).toEqual(bare);
   });
 
-  it("another person's key: the person's own rules are left out", async () => {
-    const read = await standingFor({ keyPersonUserId: OTHER });
-    if (!read.served) throw new Error(`refused: ${read.why}`);
-    expect(read.standing.text).not.toContain("My tone");
-    expect(read.standing.rules.map((r) => r.id)).not.toContain(ids.myTone);
-    expect(read.standing.text).toContain("- Never delete a client file.");
-    // Its own person's key gets it.
+  it("another person's key is served nothing: the read runs as the agent's person", async () => {
+    for (const workspaceId of [null, SPACE_A]) {
+      expect(
+        await standingFor({ keyPersonUserId: OTHER, workspaceId })
+      ).toEqual({ served: false, why: "person" });
+    }
+    // Its own person's key gets the person's own rules.
     const own = await standingFor();
     if (!own.served) throw new Error(`refused: ${own.why}`);
     expect(own.standing.rules.map((r) => r.id)).toContain(ids.myTone);

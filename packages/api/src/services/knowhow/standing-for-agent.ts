@@ -14,7 +14,8 @@
  *     only there (pinned to the IS source by the mirror tripwire).
  * So `text` is byte for byte the STANDING RULES section a pod-run turn of this
  * agent's type, person and space receives. Know-how's reach of a connected
- * agent (`readReachForAgent`, connects) reads its rules from this read too.
+ * agent does NOT read it yet: nothing sends these words to one before K2 W1,
+ * and reach says what is sent (W2 switches it).
  *
  * What differs from a turn, on purpose:
  *   - personality: a connected agent wears its OWN default (`users.agent_role`)
@@ -32,8 +33,9 @@
  *      the grant's places is dropped, and a place no scope reaches is refused
  *      (`grant`), never answered with an empty list. No second fence is
  *      written here.
- *   3. The person's own (user-scope) rows only when the key's person IS the
- *      agent's person.
+ *   3. Served only when the key's person IS the agent's person, else refused:
+ *      `person`. The rows, the space brief and the personality are all read as
+ *      the agent's person, so anything less would hand them to someone else.
  *   4. Never for an agent the pod runs (`house`): the IS already pushes these
  *      words into its turn; served again, they would arrive twice.
  *
@@ -58,22 +60,14 @@ import {
   readTurnInputs,
   type AgentReach,
   type ReachAgentRow,
-  type ReachRow,
 } from "./agent-reach.js";
-import {
-  placeTurnSkills,
-  type TurnTier,
-  type TurnTiers,
-} from "./turn-tiers.js";
+import { placeTurnSkills, type TurnTier } from "./turn-tiers.js";
 
 /** Why nothing is served. */
-export type StandingRefusal = "house-agent" | "grant";
+export type StandingRefusal = "house-agent" | "grant" | "person";
 
 export interface Standing {
-  /**
-   * Changes exactly when what is served changes: a hash of `text`, the
-   * every-turn refs and the skipped rules.
-   */
+  /** A hash of every other field here: it moves when any of them does. */
   version: string;
   /** The STANDING RULES section, as the IS writes it ("" when none). */
   text: string;
@@ -97,35 +91,26 @@ export type StandingRead =
   | { served: false; why: StandingRefusal }
   | { served: true; standing: Standing };
 
-/** The read plus what it was built from (Know-how's reach reuses both). */
-export type StandingDerivation =
-  | { served: false; why: StandingRefusal }
-  | {
-      served: true;
-      standing: Standing;
-      rows: ReachRow[];
-      tiers: TurnTiers;
-      personality: { slug: string; name: string } | null;
-    };
-
 type EveryTurnTier = Standing["everyTurnSkills"][number]["why"];
 const isEveryTurnTier = (t: TurnTier): t is EveryTurnTier =>
   t === "space" || t === "core" || t === "personality";
 
 /**
- * The standing read with what it was built from.
+ * What an agent that connects is served of the standing rules, in one space
+ * (or none), for the key calling: exactly the bytes a pod-run turn of its
+ * type receives, plus a version stamp. See the file head for the fences.
  *
- * @param grant the calling key's grant (null: no key grant, e.g. Know-how).
+ * @param grant the calling key's grant (null: no key grant).
  * @param keyPersonUserId the person the calling key acts for.
  * @throws when the row read fails for another reason than the grant: with
  *   no rows there is no answer, never an empty one.
  */
-export async function deriveStanding(input: {
+export async function readStandingForAgent(input: {
   agent: ReachAgentRow;
   workspaceId: string | null;
   grant: KeyGrant | null;
   keyPersonUserId: string;
-}): Promise<StandingDerivation> {
+}): Promise<StandingRead> {
   const { agent, grant } = input;
   if (reachDelivery(agent) === "turn")
     return { served: false, why: "house-agent" };
@@ -133,6 +118,8 @@ export async function deriveStanding(input: {
     return { served: false, why: "grant" };
 
   const personUserId = agent.createdByUserId ?? agent.id;
+  if (input.keyPersonUserId !== personUserId)
+    return { served: false, why: "person" };
   let inputs: Awaited<ReturnType<typeof readTurnInputs>>;
   try {
     inputs = await runWithGrant(grant, () =>
@@ -146,10 +133,7 @@ export async function deriveStanding(input: {
     throw err;
   }
 
-  const rows =
-    input.keyPersonUserId === personUserId
-      ? inputs.rows
-      : inputs.rows.filter((r) => r.scope !== "user");
+  const { rows } = inputs;
   const agentType = agent.agentType ?? agent.agentMetadata?.agentType;
   const tiers = placeTurnSkills({
     rows,
@@ -183,47 +167,18 @@ export async function deriveStanding(input: {
     }
   }
 
-  const text = tiers.standingText;
+  const served: Omit<Standing, "version"> = {
+    text: tiers.standingText,
+    rules,
+    skipped,
+    everyTurnSkills,
+    // Filled as the reads fail, in no fixed order.
+    unavailable: [...inputs.unavailable].sort(),
+  };
   const version = createHash("sha256")
-    .update(
-      JSON.stringify({
-        text,
-        everyTurn: everyTurnSkills.map((s) => [s.id, s.ref]),
-        skipped: skipped.map((s) => s.id),
-      })
-    )
+    .update(JSON.stringify(served))
     .digest("hex")
     .slice(0, 16);
 
-  return {
-    served: true,
-    standing: {
-      version,
-      text,
-      rules,
-      skipped,
-      everyTurnSkills,
-      unavailable: inputs.unavailable,
-    },
-    rows,
-    tiers,
-    personality: inputs.personality
-      ? { slug: inputs.personality.slug, name: inputs.personality.name }
-      : null,
-  };
-}
-
-/**
- * What an agent that connects is served of the standing rules, in one space
- * (or none), for the key calling: exactly the bytes a pod-run turn of its
- * type receives, plus a version stamp. See the file head for the fences.
- */
-export async function readStandingForAgent(input: {
-  agent: ReachAgentRow;
-  workspaceId: string | null;
-  grant: KeyGrant | null;
-  keyPersonUserId: string;
-}): Promise<StandingRead> {
-  const d = await deriveStanding(input);
-  return d.served ? { served: true, standing: d.standing } : d;
+  return { served: true, standing: { version, ...served } };
 }
