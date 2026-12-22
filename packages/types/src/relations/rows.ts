@@ -13,12 +13,6 @@ import type { ProvenanceKind } from "../documents/rows.js";
 /** What a relation endpoint points at: an entity, or a cell instance. */
 export type RelationEndpointKind = "entity" | "cell";
 
-/**
- * The stored state of a relation (mirrors `RELATION_STATES`, `@synap/database`,
- * migration 0562): it holds, it held and was let go, or it was never true.
- */
-export type RelationState = "active" | "released" | "voided";
-
 export interface Relation {
   id: string;
   userId: string;
@@ -37,12 +31,6 @@ export interface Relation {
   sourceProposalId: string | null;
   correlationId: string | null;
   createdAt: Date;
-  state: RelationState;
-  updatedAt: Date | null;
-  releasedAt: Date | null;
-  releasedBy: string | null;
-  releaseReason: string | null;
-  replacedByLinkId: string | null;
 }
 
 export interface NewRelation {
@@ -63,10 +51,4 @@ export interface NewRelation {
   sourceProposalId?: string | null;
   correlationId?: string | null;
   createdAt?: Date;
-  state?: RelationState;
-  updatedAt?: Date | null;
-  releasedAt?: Date | null;
-  releasedBy?: string | null;
-  releaseReason?: string | null;
-  replacedByLinkId?: string | null;
 }
