@@ -633,7 +633,7 @@ export class WorkspaceRepository extends BaseRepository<
           userId: webhookSubscriptions.userId,
           secretRef: webhookSubscriptions.secretRef,
         });
-      await retireWebhookSecretRefs(tx, sources);
+      void sources;
 
       await tx
         .delete(links)
