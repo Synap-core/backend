@@ -12,7 +12,7 @@
  * The choice lives in the address (`?view=`). A failed read or create says so
  * and keeps Try again; a proposed create says it is proposed: never a blank.
  * A record clicked in the frame opens the admin shell's side panel (default).
- * ONE filter row narrows the drawn view (frame contract 54, `narrow`): a
+ * ONE filter row narrows the drawn view (frame contract 55, `narrow`): a
  * search box (debounced: the frame's read budget is per minute) and, on Table
  * and Grid, a Stage chip from the kind's declared lifecycle (`?stage=`). A
  * pipeline Board has no Stage chip (its columns are the stages); a kanban

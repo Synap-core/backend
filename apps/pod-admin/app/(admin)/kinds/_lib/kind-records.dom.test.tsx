@@ -3,7 +3,7 @@
  * The Records tab draws the kind's SAVED views through the renderer bundle
  * (`RenderedObject`), never by hand (founder, 22 Dec 2026): Table, Board and
  * Grid each hand the frame the kind's own view, and no hand-made row or column
- * is drawn. ONE filter row narrows the drawn view live (`narrow`, contract 54):
+ * is drawn. ONE filter row narrows the drawn view live (`narrow`, contract 55):
  * it never reloads the frame.
  */
 import { act, type ReactNode } from "react";
