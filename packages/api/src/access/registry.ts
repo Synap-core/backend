@@ -927,7 +927,7 @@ registerVisibility({
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
-// Code-host landings (0560): where one person's GitHub installation brings
+// Code-host landings (0563): where one person's GitHub installation brings
 // its facts. The person's own (`userId`), and only while they can still see
 // the space: a landing in a space they left reads as none, so the GitHub
 // account page asks again. Written only by `setCodeHostLanding`.

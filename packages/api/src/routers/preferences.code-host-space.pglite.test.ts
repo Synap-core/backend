@@ -16,7 +16,7 @@
  * Stubbed: the CP code-host read and removal (`code-host.js`), the sync door.
  * The fixture's DDL is derived from the schema and carries no composite
  * primary key, so the test adds the `(user_id, installation_id)` key the
- * upsert conflicts on (migration 0560 declares it as the table's PK).
+ * upsert conflicts on (migration 0563 declares it as the table's PK).
  * NOT COVERED: the pod-admin page, the Hub REST twin (it never reads
  * code_host: a key's door).
  */

@@ -138,7 +138,7 @@ export * from "./secrets-vault.js";
 // per connection x kind, off the shared provider tool row (finding b2c546a4).
 export * from "./connection-sync-state.js";
 
-// Code-host landings (0560): the space each of a person's GitHub installations
+// Code-host landings (0563): the space each of a person's GitHub installations
 // brings its facts into, chosen on the GitHub account page.
 export * from "./code-host-landings.js";
 
