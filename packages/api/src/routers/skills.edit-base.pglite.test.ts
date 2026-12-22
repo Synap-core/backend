@@ -364,7 +364,7 @@ describe("a skill's delivery (every turn) and expired rules", () => {
           limit: 100,
           ...(includeExpired ? { includeExpired } : {}),
         })
-      ).skills.map((s) => s.id);
+      ).skills.map((s: { id: string }) => s.id);
     expect(await ids()).not.toContain(id);
     expect(await ids(true)).toContain(id);
     await expect(skills().get({ id, allSpaces: true })).rejects.toThrow(
