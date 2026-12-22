@@ -1138,6 +1138,12 @@ describe("hiding", () => {
     expect(all.map((v) => v.id)).toEqual(
       expect.arrayContaining([id.board, personal])
     );
+    // The view it hid, now in no space: the comparison must be null safe.
+    await q(`update views set workspace_id = null where id = $1`, [id.board]);
+    const after = (await hub().listViews({ userId: OWNER })) as Array<{
+      id: string;
+    }>;
+    expect(after.map((v) => v.id)).toContain(id.board);
   });
 
   it("an unreadable off record hides nothing", async () => {
