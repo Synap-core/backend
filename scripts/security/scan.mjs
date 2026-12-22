@@ -40,7 +40,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { auditDir } from "../ci/security-audit.mjs";
 
@@ -236,14 +236,15 @@ export function readZizmor(json, tree = "") {
   return JSON.parse(json).map((f) => {
     const loc =
       f.locations.find((l) => l.symbolic.kind === "Primary") ?? f.locations[0];
-    const path = loc.symbolic.key?.Local?.given_path ?? "";
+    // The path as zizmor was given it: absolute, under the tree.
+    const path = loc.symbolic.key?.Local?.verbatim_path;
+    // Without it, the same line in two workflows would be one result.
+    if (!path) throw new Error("zizmor: a result with no file in its report");
     return {
       scanner: "workflows",
       rule: f.ident,
       severity: f.determinations.severity.toLowerCase(),
-      file: path.startsWith(tree)
-        ? path.slice(tree.length).replace(/^\//, "")
-        : path,
+      file: tree ? relative(tree, path) : path,
       line: loc.concrete.location.start_point.row + 1,
       match: loc.concrete.feature.slice(0, 300),
       message: f.desc,

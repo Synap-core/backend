@@ -9162,7 +9162,7 @@
         "properties": {
           "provider": { "type": "string" },
           "method": { "type": "string" },
-          "path": { "type": "string" },
+          "path": { "type": "string", "maxLength": 2048 },
           "body": { "type": "object", "additionalProperties": {} },
           "accountHint": { "type": "string" },
           "baseUrlOverride": { "type": "string" },
