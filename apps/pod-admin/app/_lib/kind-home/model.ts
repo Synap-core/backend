@@ -1,8 +1,10 @@
 /**
- * A kind's Home (founder, 21 Dec 2026, "One subject per page", lane Kind
- * Home): `/kinds/[slug]` becomes where that kind of work lives, in four tabs:
- * Home (the default dashboard), Records, Work and Settings. PURE: the reads
- * in, what each tab draws out, tested at the seam.
+ * A kind's Home (founder, 21-22 Dec 2026, "Kind Home: the concept"):
+ * `/kinds/[slug]` is where that kind of work lives, in three tabs: Home (the
+ * default design, or the Home someone chose), Records and Work; a brand-new
+ * empty kind has none. There is no Settings tab: what it held is a line of
+ * the side panel or an item of the ⋯ menu. PURE: the reads in, what each tab
+ * draws out, tested at the seam.
  *
  * Nothing is hard-coded from a kind's slug. The stages are the kind's
  * DECLARED lifecycle (`lifecycle.get`), their counts the board's
@@ -13,7 +15,7 @@
  * `sectionRead`-style flags and draw a failure, not an empty list.
  */
 
-export const KIND_TABS = ["home", "records", "work", "settings"] as const;
+export const KIND_TABS = ["home", "records", "work"] as const;
 export type KindTab = (typeof KIND_TABS)[number];
 
 /** The tab a `?tab=` value names; anything else is the default, Home. */
@@ -265,4 +267,211 @@ export type HomeEmpty = "role" | "no-records" | null;
 export function homeEmptyState(role: boolean, total: number | null): HomeEmpty {
   if (role) return "role";
   return total === 0 ? "no-records" : null;
+}
+
+// ─── The shape of the page: which state it is in ────────────────────────────
+
+/**
+ * The page's state, from facts only: a role is worn, an empty kind has no
+ * records yet, anything else is a kind at work. `total` null = not read.
+ */
+export type KindShape = "role" | "empty" | "busy";
+
+export function kindShape(role: boolean, total: number | null): KindShape {
+  if (role) return "role";
+  return total === 0 ? "empty" : "busy";
+}
+
+/**
+ * The tabs a state shows: a brand-new empty kind has NONE (a step not
+ * reached is not drawn: nothing to find or shape yet).
+ */
+export function tabsFor(shape: KindShape): readonly KindTab[] {
+  return shape === "empty" ? [] : KIND_TABS;
+}
+
+// ─── Where they stand ───────────────────────────────────────────────────────
+
+/** `lost` ends a record's life without finishing it; `done` finishes it. */
+const ENDED_CATEGORY = "lost";
+const FINISH_CATEGORY = "done";
+
+export interface StageGroups {
+  /** Stages with records that are not ended, in lifecycle order. */
+  live: StageRow[];
+  /** Ended stages (`lost`) holding records: under "Ended". */
+  ended: StageRow[];
+  /** Declared stages holding none: named in one line, never drawn as rows. */
+  none: StageRow[];
+  /** The stage whose end finishes the work (the LAST `done` one), or null. */
+  finish: StageRow | null;
+  /** Records counted across the groups (null counts are unmeasured, not 0). */
+  total: number;
+  /** A stage the board did not answer for: said, never folded into "none". */
+  unmeasured: number;
+}
+
+/** The declared stages grouped for the "Where they stand" card. */
+export function stageGroups(rows: readonly StageRow[]): StageGroups {
+  const live: StageRow[] = [];
+  const ended: StageRow[] = [];
+  const none: StageRow[] = [];
+  let total = 0;
+  let unmeasured = 0;
+  for (const r of rows) {
+    if (r.count === null) {
+      unmeasured += 1;
+      continue;
+    }
+    total += r.count;
+    if (r.count === 0) none.push(r);
+    else if (r.category === ENDED_CATEGORY) ended.push(r);
+    else live.push(r);
+  }
+  const finish =
+    [...rows].reverse().find((r) => r.category === FINISH_CATEGORY) ?? null;
+  return { live, ended, none, finish, total, unmeasured };
+}
+
+/** One segment of the stage bar: its share, never a hard-coded status. */
+export interface BarSegment {
+  key: string;
+  tone: string;
+  count: number;
+  /** Percent of the measured records, at most 100. */
+  share: number;
+}
+
+export function stageBar(groups: StageGroups): BarSegment[] {
+  const all = [...groups.live, ...groups.ended];
+  if (groups.total === 0) return [];
+  return all.map((r) => ({
+    key: r.key,
+    tone: r.tone,
+    count: r.count ?? 0,
+    share: ((r.count ?? 0) / groups.total) * 100,
+  }));
+}
+
+/**
+ * The card "being worked now": the first `active` stage that holds records
+ * (its label names the card), else null (OMIT). The records come from
+ * `runningOnKind`.
+ */
+export function workingStage(rows: readonly StageRow[]): StageRow | null {
+  return (
+    rows.find((r) => r.category === "active" && (r.count ?? 0) > 0) ?? null
+  );
+}
+
+// ─── The next move: the ONE filled button ───────────────────────────────────
+
+export type NextMove =
+  | { kind: "waiting"; n: number }
+  | { kind: "new" }
+  | { kind: "mark" }
+  | { kind: "none" };
+
+/**
+ * The header's one filled button, per state (concept §5). Something of the
+ * kind waits on you: that move leads. A role is worn, never made. A kind is
+ * made (the first record is the first value). Loading or failed: none (Try
+ * again lives inside the card).
+ */
+export function nextMove(input: {
+  read: "loading" | "failed" | "ready";
+  shape: KindShape;
+  asksYou: number;
+  /** While a start is being added, the header's button turns quiet. */
+  editing?: boolean;
+}): NextMove {
+  if (input.read !== "ready" || input.editing) return { kind: "none" };
+  if (input.shape === "role") return { kind: "mark" };
+  if (input.asksYou > 0) return { kind: "waiting", n: input.asksYou };
+  return { kind: "new" };
+}
+
+// ─── What a record holds ────────────────────────────────────────────────────
+
+export interface HeldField {
+  slug: string;
+  label: string;
+  type: string;
+  required: boolean;
+}
+
+export interface FieldsHeld {
+  shown: HeldField[];
+  /** Fields behind the disclosure. */
+  more: HeldField[];
+}
+
+/**
+ * The first fields a record holds: the needed ones first (then the declared
+ * order), `cap` shown, the rest behind "N more". Pure over `kindFields`.
+ */
+export function fieldsHeld(
+  fields: readonly HeldField[],
+  cap: number
+): FieldsHeld {
+  const needed = fields.filter((f) => f.required);
+  const rest = fields.filter((f) => !f.required);
+  const ordered = [...needed, ...rest];
+  return { shown: ordered.slice(0, cap), more: ordered.slice(cap) };
+}
+
+// ─── The empty kind's invitation ────────────────────────────────────────────
+
+/**
+ * The process the empty kind's card names ("The nearest one: ‹process›"): the
+ * first ACTIVE process that works the kind, else the first, else none.
+ */
+export function nearestProcess<T extends ProcessRefLike>(
+  processes: readonly T[]
+): T | null {
+  return processes.find((p) => p.status === "active") ?? processes[0] ?? null;
+}
+
+// ─── The Records tab as a board ─────────────────────────────────────────────
+
+export interface BoardRecord {
+  id: string;
+  status: string | null;
+}
+
+export interface RecordsColumn<T extends BoardRecord> {
+  stage: StageRow;
+  items: T[];
+}
+
+/**
+ * The loaded records grouped under the declared stages, in lifecycle order.
+ * A record on no declared stage keeps a column of its own at the end (never
+ * dropped); empty declared stages are kept so a board shows every stage.
+ */
+export function recordsBoard<T extends BoardRecord>(
+  stages: readonly StageRow[],
+  items: readonly T[]
+): RecordsColumn<T>[] {
+  const declared = new Set(stages.map((s) => s.key));
+  const cols: RecordsColumn<T>[] = stages
+    .filter((s) => s.key !== UNCLASSIFIED_KEY)
+    .map((stage) => ({
+      stage,
+      items: items.filter((i) => i.status === stage.key),
+    }));
+  const stray = items.filter((i) => !i.status || !declared.has(i.status));
+  if (stray.length > 0) {
+    cols.push({
+      stage: {
+        key: UNCLASSIFIED_KEY,
+        label: "",
+        tone: "neutral",
+        category: null,
+        count: stray.length,
+      },
+      items: stray,
+    });
+  }
+  return cols;
 }

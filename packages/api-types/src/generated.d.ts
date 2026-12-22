@@ -53697,6 +53697,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				offset?: number | undefined;
 				profileSlug?: string | undefined;
 				search?: string | undefined;
+				sort?: "created" | "updated" | undefined;
+				status?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
@@ -53707,6 +53709,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					preview: string | null;
 					profileSlug: string;
 					propertiesPreview: string;
+					status: string | null;
 					title: string | null;
 					updatedAt: Date;
 					userId: string;
