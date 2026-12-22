@@ -149,16 +149,18 @@ describe("retireProposalsSatisfiedBy: entity_updated", () => {
   });
 
   it("leaves a request a person reopened after the reconciler closed it", async () => {
-    await entity(ENT, "PR 2063", { session: "s-kept" });
-    const kept = await file({ properties: { session: "s-kept" } });
-    const plain = await file({ properties: { session: "s-kept" } });
+    // Its own record: the case above leaves requests open on ENT.
+    const target = "00000000-0000-4000-8000-0000000000e3";
+    await entity(target, "PR 2070", { session: "s-kept" });
+    const kept = await file({ properties: { session: "s-kept" } }, { target });
+    const plain = await file({ properties: { session: "s-kept" } }, { target });
     await h.pg.query(
       `UPDATE proposals SET data = data || '{"keptByPerson":{"by":"u1","at":"2026-12-22T00:00:00Z","waitId":"w-1"}}'::jsonb WHERE id = $1`,
       [kept]
     );
     expect(
       await retireProposalsSatisfiedBy(
-        { kind: "entity_updated", entityId: ENT },
+        { kind: "entity_updated", entityId: target },
         db
       )
     ).toEqual([plain]);
