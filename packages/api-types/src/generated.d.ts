@@ -36464,7 +36464,8 @@ export interface KnowhowOverview {
 	 * own: how full the room for rules is, 0 to 1.
 	 */
 	lenses: Array<{
-		roomUsed: number;
+		roomUsed?: number;
+		unavailable?: true;
 		workspaceId: string | null;
 	}>;
 	/** The live exceptions the viewer can see (`governanceRules.listAll`). */

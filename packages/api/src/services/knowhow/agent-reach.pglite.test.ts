@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   personality: null as null | { slug: string; name: string; skills: string[] },
   listed: [] as Array<{ slug: string; name: string; skills: string[] }>,
   alwaysRefs: {} as Record<string, string[]>,
+  /** A space whose turn read fails. */
+  failSpace: null as null | string,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -55,16 +57,24 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("../../routers/hub-protocol/utils.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  createHubProtocolCallerContext: async (userId: string) => ({
-    db: h.db,
-    authenticated: true,
-    userId,
-    user: null,
-    session: null,
-    req: undefined,
-    workspaceId: null,
-    agentUserId: null,
-  }),
+  createHubProtocolCallerContext: async (
+    userId: string,
+    _scopes: string[],
+    workspaceId: string | null
+  ) => {
+    if (workspaceId && workspaceId === h.failSpace)
+      throw new Error("space read failed");
+    return {
+      db: h.db,
+      authenticated: true,
+      userId,
+      user: null,
+      session: null,
+      req: undefined,
+      workspaceId: null,
+      agentUserId: null,
+    };
+  },
 }));
 vi.mock("../../routers/hub-protocol/guard.js", () => ({
   assertMayActAs: () => undefined,
@@ -604,5 +614,68 @@ describe("Know-how overview", () => {
     expect(room.get(SPACE)!).toBeGreaterThanOrEqual(room.get(null)!);
     expect(o.exceptions).toEqual({ total: 2 });
     expect(JSON.stringify(o)).not.toMatch(/token/i);
+  });
+
+  it("a space whose read fails is marked, the rest is answered", async () => {
+    h.personality = null;
+    h.failSpace = SPACE;
+    try {
+      const o = await overview();
+      const [everywhere, space] = o.lenses;
+      expect(space).toEqual({ workspaceId: SPACE, unavailable: true });
+      expect(everywhere!.unavailable).toBeUndefined();
+      expect(everywhere!.roomUsed).toBeGreaterThan(0);
+      expect(o.items.find((i) => i.id === ids.mustProse)).toMatchObject({
+        delivery: "every-turn",
+      });
+      expect(o.unreadAgents).toBe(1);
+    } finally {
+      h.failSpace = null;
+    }
+  });
+
+  // LAST: it seeds two long rules that change the room for everything after.
+  it("another agent type's rule takes no room from a turn it is not in", async () => {
+    h.personality = null;
+    const long = (name: string, chars: number, createdAt: string) => ({
+      name,
+      category: "rule",
+      metadata: {
+        rule: {
+          v: 1,
+          intent: "x".repeat(chars),
+          scope: { kind: "pod" },
+          behaviours: [],
+          createdAt,
+        },
+      },
+    });
+    // ~1,200 tokens, newer, for another type; ~1,000 tokens for every agent.
+    // Together over the 2,000 rules tier; apart, each fits.
+    const theirs = await seed({
+      ...long("Coder only", 4_800, "2026-12-20T00:00:00.000Z"),
+      agentTypes: ["claude-code"],
+    });
+    const everyones = await seed(
+      long("For every agent", 4_000, "2026-12-19T00:00:00.000Z")
+    );
+
+    const o = await overview();
+    const get = (id: string) => o.items.find((i) => i.id === id)!;
+    expect(get(everyones).reach).toContainEqual({
+      agentUserId: RUNS,
+      delivery: "pushed",
+    });
+    expect(get(everyones)).toMatchObject({
+      delivery: "every-turn",
+      everyTurnBecause: [{ kind: "pod" }],
+    });
+    expect(get(everyones).skipped).toBeUndefined();
+    // No agent of its type has a turn: not in every turn, and not "skipped".
+    expect(get(theirs).delivery).toBe("when-it-fits");
+    expect(get(theirs).skipped).toBeUndefined();
+    const used = o.lenses.find((l) => l.workspaceId === null)!.roomUsed!;
+    expect(used).toBeGreaterThan(0.5);
+    expect(used).toBeLessThan(0.6);
   });
 });

@@ -234,23 +234,25 @@ export function reachItemsFor(input: {
   agentType?: string;
   spaceAlwaysSlugs?: readonly string[];
   personality?: { slug: string; name: string; skills: string[] } | null;
-}): ReachItem[] {
+}): { items: ReachItem[]; rulesRoomUsed?: number } {
   const { rows, workspaceId } = input;
   if (input.delivery === "connects") {
     // Nothing is pushed: a row reaches when the load door can hand it over,
     // by its slug. The load door filters nothing by agent type.
-    return rows
-      .filter((r) => r.kind === "instruction")
-      .map((r) =>
-        item(
-          r,
-          workspaceId,
-          r.slug
-            ? { reaches: "when-it-fits" }
-            : { reaches: "no", notBecause: "no-ref" },
-          null
-        )
-      );
+    return {
+      items: rows
+        .filter((r) => r.kind === "instruction")
+        .map((r) =>
+          item(
+            r,
+            workspaceId,
+            r.slug
+              ? { reaches: "when-it-fits" }
+              : { reaches: "no", notBecause: "no-ref" },
+            null
+          )
+        ),
+    };
   }
   const tiers = placeTurnSkills({
     rows,
@@ -274,7 +276,7 @@ export function reachItemsFor(input: {
     }
     // A code skill no personality names is a tool, not know-how: left out.
   }
-  return out;
+  return { items: out, rulesRoomUsed: tiers.rulesRoomUsed };
 }
 
 /**
@@ -514,7 +516,7 @@ async function computeReach(
     throw new ReachNotFound("Space not found");
   }
 
-  let items: ReachItem[];
+  let reached: ReturnType<typeof reachItemsFor>;
   let personality: AgentReach["personality"] = null;
   let unavailable: AgentReach["unavailable"] = [];
   if (delivery === "turn") {
@@ -523,7 +525,7 @@ async function computeReach(
     personality = turn.personality
       ? { slug: turn.personality.slug, name: turn.personality.name }
       : null;
-    items = reachItemsFor({
+    reached = reachItemsFor({
       delivery,
       rows: turn.rows,
       workspaceId,
@@ -532,7 +534,7 @@ async function computeReach(
       personality: turn.personality,
     });
   } else {
-    items = reachItemsFor({
+    reached = reachItemsFor({
       delivery,
       rows: await reads.connects(personUserId, workspaceId ?? ""),
       workspaceId,
@@ -545,7 +547,7 @@ async function computeReach(
     workspaceId,
     personality,
     unavailable,
-    items,
+    ...reached,
   };
 }
 
@@ -613,9 +615,19 @@ export async function readRoster(
   })) as unknown as ReachAgentRow[];
 }
 
+/** Where one agent's turn put one row (its tier included). */
+export type TurnHit = Pick<
+  ReachItem,
+  "reaches" | "tier" | "skipped" | "demoted"
+>;
+
 /**
  * For each skill or rule: the agents of `agents` it reaches in one space (or
  * none), each read once. `unread` names the agents whose read failed.
+ *
+ * `turnHits`, `rulesRoomUsed` and `unavailable` come from the same reads, for
+ * the agents the pod runs only: where each turn put each row, how full each
+ * turn's rules tier is, and the parts of a turn that could not be read.
  */
 export async function collectReach(
   reads: ReachReads,
@@ -624,8 +636,13 @@ export async function collectReach(
 ): Promise<{
   hits: Map<string, ReachesNow["agents"]>;
   unread: Set<string>;
+  turnHits: Map<string, TurnHit[]>;
+  rulesRoomUsed: number[];
+  unavailable: Set<AgentReach["unavailable"][number]>;
 }> {
   const unread = new Set<string>();
+  const rulesRoomUsed: number[] = [];
+  const unavailable = new Set<AgentReach["unavailable"][number]>();
   const read: Array<{
     agent: ReachAgentRow;
     delivery: ReachDelivery;
@@ -634,6 +651,9 @@ export async function collectReach(
   for (const agent of agents) {
     try {
       const reach = await computeReach(reads, agent, workspaceId);
+      if (reach.rulesRoomUsed !== undefined)
+        rulesRoomUsed.push(reach.rulesRoomUsed);
+      reach.unavailable.forEach((u) => unavailable.add(u));
       // A personal skill is visible only to its person, so only its person
       // reads this; for their own agents it is not hidden.
       read.push({
@@ -648,9 +668,12 @@ export async function collectReach(
   await markRulesWhoseSkillIsOff(read.flatMap((r) => r.items));
 
   const hits = new Map<string, ReachesNow["agents"]>();
+  const turnHits = new Map<string, TurnHit[]>();
   for (const { agent, delivery, items } of read) {
     for (const hit of items) {
       if (hit.reaches === "no") continue;
+      if (delivery === "turn")
+        turnHits.set(hit.id, [...(turnHits.get(hit.id) ?? []), hit]);
       const list = hits.get(hit.id) ?? [];
       hits.set(hit.id, list);
       list.push({
@@ -667,7 +690,7 @@ export async function collectReach(
       });
     }
   }
-  return { hits, unread };
+  return { hits, unread, turnHits, rulesRoomUsed, unavailable };
 }
 
 /** The most agents one "Reaches now" read walks. */

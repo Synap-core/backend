@@ -4,11 +4,12 @@
  * admin's Know-how screens.
  *
  * ── NOTHING IS DERIVED HERE TWICE ──────────────────────────────────────────
- * Per-agent reach is `collectReach` (what `knowhow.reachesNow` answers from),
- * so a row's agents and its own "Reaches now" cannot differ. The pod-wide
- * delivery is the same turn placement (`placeTurnSkills`) over the viewer's
- * own turn reads, in the row's own space, without the agent-type filter: it
- * says how the row is delivered to an agent it applies to.
+ * Everything comes from `collectReach` (what `knowhow.reachesNow` answers
+ * from), so a row's agents and its own "Reaches now" cannot differ. Its
+ * delivery, `skipped` and `demoted`, and each lens's room, are read off the
+ * turns of the agents the pod runs: never from a placement of this file's own,
+ * which would describe a turn no agent has. So an item no such turn holds is
+ * `when-it-fits`, with nothing skipped.
  *
  * `every-turn` by a personality means "while that personality is worn"; the
  * cause says so. Room is a ratio only: no size or count of words leaves here.
@@ -54,9 +55,7 @@ import {
 import {
   matchPersonalitySkill,
   PERSONALITY_MAX_SKILLS,
-  placeTurnSkills,
   type TurnSkillRow,
-  type TurnTiers,
 } from "./turn-tiers.js";
 
 /** How a skill or rule is delivered; the last three deliver nothing as such. */
@@ -91,7 +90,7 @@ export interface KnowhowItem {
   delivery: KnowhowDelivery;
   /** Empty unless `delivery` is `every-turn`. */
   everyTurnBecause: EveryTurnCause[];
-  /** Its words are left out of the turn: over the limit alone, or no room. */
+  /** Every turn it applies to leaves its words out: too long, or no room. */
   skipped?: "too-long" | "no-room";
   /** A body over its budget, loaded on demand instead. */
   demoted?: true;
@@ -121,9 +120,15 @@ export interface KnowhowOverview {
   }>;
   /**
    * Everywhere (`workspaceId: null`) and each space with something of its
-   * own: how full the room for rules is, 0 to 1.
+   * own. `roomUsed`: the fullest rules tier among the turns read there, 0 to
+   * 1; absent when no turn was read. `unavailable`: an agent's read failed
+   * there, so this lens and its items may be missing what it would add.
    */
-  lenses: Array<{ workspaceId: string | null; roomUsed: number }>;
+  lenses: Array<{
+    workspaceId: string | null;
+    roomUsed?: number;
+    unavailable?: true;
+  }>;
   /** The live exceptions the viewer can see (`governanceRules.listAll`). */
   exceptions: { total: number };
   /** True when the roster was longer than the walk's cap. */
@@ -191,28 +196,21 @@ export async function readKnowhowOverview(input: {
 
   const reads = createReachReads(viewerUserId);
   const walked = roster.slice(0, REACHES_NOW_AGENT_CAP);
+  // A lens with no item of its own is read for its turns only.
+  const inTurn = walked.filter((a) => reachDelivery(a) === "turn");
   const itemLenses = new Set(rows.map(homeOf));
-  const placements = new Map<string | null, TurnTiers>();
   const reachByLens = new Map<
     string | null,
     Awaited<ReturnType<typeof collectReach>>
   >();
-  const unavailable = new Set<AgentReach["unavailable"][number]>();
 
-  // One lens at a time: each is a turn's worth of reads.
+  // One lens at a time: each is a turn's worth of reads. A read that fails is
+  // caught there (`unread`), so one space never fails the whole overview.
   for (const lens of lensIds) {
-    const turn = await reads.turn(viewerUserId, lens ?? "");
-    turn.unavailable.forEach((u) => unavailable.add(u));
-    placements.set(
+    reachByLens.set(
       lens,
-      placeTurnSkills({
-        rows: turn.rows.map((r) => ({ ...r, agentTypes: null })),
-        spaceAlwaysSlugs: turn.spaceAlwaysSlugs,
-      })
+      await collectReach(reads, itemLenses.has(lens) ? walked : inTurn, lens)
     );
-    if (itemLenses.has(lens)) {
-      reachByLens.set(lens, await collectReach(reads, walked, lens));
-    }
   }
 
   const isOn = (row: Row): boolean =>
@@ -250,7 +248,15 @@ export async function readKnowhowOverview(input: {
             ?.expiresAt
         )
       : undefined;
-    const placed = placements.get(home)?.placed.get(row.id);
+    const turns = reachByLens.get(home)?.turnHits.get(row.id) ?? [];
+    // Left out only when EVERY turn it applies to leaves it out.
+    const skipped =
+      turns.length && turns.every((t) => t.skipped)
+        ? turns.some((t) => t.skipped === "too-long")
+          ? "too-long"
+          : "no-room"
+        : undefined;
+    const demoted = turns.length > 0 && turns.every((t) => t.demoted);
 
     const inactive: KnowhowDelivery | null = isRuleExpired(expiresAt)
       ? "ended"
@@ -263,14 +269,21 @@ export async function readKnowhowOverview(input: {
     const because: EveryTurnCause[] = [];
     if (!inactive) {
       // Its own space, or everywhere.
-      if (placed?.how === "always") {
+      // (A worn personality is its own cause, added below.)
+      if (
+        turns.some((t) => t.reaches === "always" && t.tier !== "personality")
+      ) {
         because.push(
           home ? { kind: "space", workspaceId: home } : { kind: "pod" }
         );
       }
       // Spaces that declare a pod-wide skill "always".
-      for (const [lens, tiers] of placements) {
-        if (lens && lens !== home && tiers.placed.get(row.id)?.tier === "space")
+      for (const [lens, { turnHits }] of reachByLens) {
+        if (
+          lens &&
+          lens !== home &&
+          turnHits.get(row.id)?.some((t) => t.tier === "space")
+        )
           because.push({ kind: "space", workspaceId: lens });
       }
       because.push(...(loadedBy.get(row.id) ?? []));
@@ -304,8 +317,8 @@ export async function readKnowhowOverview(input: {
       appliesIn: appliesIn(row),
       delivery: inactive ?? (because.length ? "every-turn" : "when-it-fits"),
       everyTurnBecause: because,
-      ...(!inactive && placed?.skipped ? { skipped: placed.skipped } : {}),
-      ...(!inactive && placed?.demoted ? { demoted: true as const } : {}),
+      ...(!inactive && skipped ? { skipped } : {}),
+      ...(!inactive && demoted ? { demoted: true as const } : {}),
       ...(view ? { strength: view.strength } : {}),
       ...(expiresAt ? { expiresAt } : {}),
       ...(health.get(row.id)?.worstStatus === "error"
@@ -327,17 +340,20 @@ export async function readKnowhowOverview(input: {
       ...(a.isPersonalAgent ? { synapAi: true as const } : {}),
       runs: reachDelivery(a),
     })),
-    lenses: lensIds.map((workspaceId) => ({
+    lenses: [...reachByLens].map(([workspaceId, r]) => ({
       workspaceId,
-      roomUsed:
-        Math.round((placements.get(workspaceId)?.rulesRoomUsed ?? 0) * 100) /
-        100,
+      ...(r.rulesRoomUsed.length
+        ? { roomUsed: Math.round(Math.max(...r.rulesRoomUsed) * 100) / 100 }
+        : {}),
+      ...(r.unread.size ? { unavailable: true as const } : {}),
     })),
     exceptions: { total: Number(exceptions?.total ?? 0) },
     capped: roster.length > walked.length,
     unreadAgents: new Set(
       [...reachByLens.values()].flatMap((r) => [...r.unread])
     ).size,
-    unavailable: [...unavailable],
+    unavailable: [
+      ...new Set([...reachByLens.values()].flatMap((r) => [...r.unavailable])),
+    ],
   };
 }
