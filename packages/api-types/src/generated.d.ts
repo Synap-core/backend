@@ -1478,6 +1478,14 @@ export interface TransitionCause {
 	 * named here never fires again in the same chain. Automation hops only.
 	 */
 	seenAutomationIds?: string[];
+	/**
+	 * The chain began at, or passed through, a source that proved only a
+	 * shared secret (an inbound delivery, an `asserted` fact). Set once and
+	 * carried on every later hop, so a fact an automation records further down
+	 * the chain is `asserted` too, whoever owns that automation: a hop that is
+	 * not itself an observation cannot launder it.
+	 */
+	unverified?: true;
 }
 /**
  * ONE TRANSITION SHAPE (status-flow plan W1): what every status move carries,
@@ -13158,6 +13166,12 @@ export interface GuidelineValue {
  * the caller sent). Absent when the refusal is not a validation one.
  */
 export type FieldErrors = Record<string, string[]>;
+declare const KIND_RELEVANCES: readonly [
+	"own",
+	"used",
+	"other"
+];
+export type KindRelevance = (typeof KIND_RELEVANCES)[number];
 declare const VIEW_FILTER_OPERATORS: readonly [
 	"equals",
 	"not_equals",
@@ -53511,6 +53525,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					chainAutomationIds?: string[] | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				contextEntityId?: string | null | undefined;
 				entityId: string;
@@ -53978,6 +53993,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					chainAutomationIds?: string[] | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				facetId: string;
 				reasoning?: string | undefined;
@@ -54526,6 +54542,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					chainAutomationIds?: string[] | undefined;
 					chainDepth: number;
 					rootRunId?: string | undefined;
+					unverified?: true | undefined;
 				} | undefined;
 				expectedStatus?: string | null | undefined;
 				facetId: string;
@@ -70616,7 +70633,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: {
-				profiles: {
+				profiles: ({
 					aiPosture: AiPosture | null;
 					applicableKinds: string[] | null;
 					createdAt: Date;
@@ -70636,7 +70653,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					parentProfileId: string | null;
 					plural: string | null;
 					profileKind: "kind" | "role";
-					relevance?: "other" | "own" | "used" | undefined;
 					roleCategory: string | null;
 					scope: ProfileScope;
 					semanticSlug: string | null;
@@ -70647,7 +70663,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string | null;
 					version: number;
 					workspaceId: string | null;
-				}[];
+				} & {
+					relevance?: KindRelevance;
+				})[];
 			};
 		}>;
 		listMulti: import("@trpc/server").TRPCQueryProcedure<{
