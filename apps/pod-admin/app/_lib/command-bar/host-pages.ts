@@ -168,19 +168,20 @@ function sectionOfPage(
 }
 
 /**
- * The nav table's pages this viewer may see, as pages. The sidebar's own are
- * among them and dropped by the path dedupe of `hostPages`; what remains are
- * the pages it has no row for. A member's console hides whole sections
+ * The nav table's pages this viewer may see and the sidebar has no row for
+ * (`listed`: its paths). Only those are named: a section's own page (Home) is
+ * named by its section and has no page word. A member's console hides whole sections
  * (`memberMenu: false`): their folded pages stay hidden with them.
  */
 function unlistedPages(
   role: NavAudience,
   opens: NavAudience,
   words: HostPageWords,
-  table: readonly NavItem[]
+  table: readonly NavItem[],
+  listed: ReadonlySet<string>
 ): CommandBarPage[] {
   return table.flatMap((item) => {
-    if (!navVisibleTo(item, opens)) return [];
+    if (listed.has(item.href) || !navVisibleTo(item, opens)) return [];
     const section = sectionOfPage(item, table);
     if (role === "member" && section?.memberMenu === false) return [];
     const name = section ? words.section(section) : null;
@@ -213,7 +214,13 @@ export function hostPages({
   const all = [
     ...(scope ? scopePages(scope, role, opens, words) : []),
     ...pod,
-    ...unlistedPages(role, opens, words, table),
+    ...unlistedPages(
+      role,
+      opens,
+      words,
+      table,
+      new Set(pod.map((p) => p.path))
+    ),
   ];
   const seen = new Set<string>();
   return all.filter((p) => {

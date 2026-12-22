@@ -10,6 +10,7 @@ import {
   commandBarMessage,
   parseCommandBarMessage,
 } from "@synap-core/types/cell-bridge";
+import { createT } from "@synap-core/types/i18n";
 
 import {
   NAV_ITEMS,
@@ -19,6 +20,7 @@ import {
   type NavItem,
 } from "../../../lib/console-nav";
 import { routeAccess } from "../../../lib/route-policy";
+import { en, fr } from "../../(admin)/components/copy";
 import {
   hostPages,
   hostPagesScope,
@@ -116,6 +118,26 @@ describe("the bar's pages come from the nav", () => {
       subtitle: "S:review",
       keywords: ["S:review"],
     });
+  });
+
+  it("is named with the console's own catalog words, for every viewer and language", () => {
+    for (const locale of ["en", "fr"] as const) {
+      const t = createT(locale, { en, fr });
+      const real: HostPageWords = {
+        ...words,
+        section: (s) =>
+          s.kind ? s.label : t(`nav.section.${s.id}` as keyof typeof en),
+        page: (i) =>
+          i.kind ? i.label : t(`nav.page.${i.id}` as keyof typeof en),
+      };
+      for (const [role, opens] of [
+        ["admin", "admin"],
+        ["member", "member"],
+        ["member", "admin"],
+      ] as const)
+        for (const p of hostPages({ role, opens, scope: null, words: real }))
+          expect(p.title, p.path).toBeTruthy();
+    }
   });
 
   it("a page added to the nav is a page the bar finds", () => {

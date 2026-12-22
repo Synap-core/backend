@@ -265,6 +265,8 @@ describe("the command bar's messages", () => {
         "query",
         "pages",
         "dictation",
+        // Frame contract 55: the host's items, carried only when it has some.
+        "items",
       ]);
       expect(COMMAND_BAR_PAGE_FIELDS).toEqual([
         "id",
