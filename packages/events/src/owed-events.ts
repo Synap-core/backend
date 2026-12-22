@@ -909,8 +909,9 @@ registerWaitFactDoor(WAIT_FACT_DOOR);
 
 /**
  * THE PROPOSAL FACT DOOR: `insertPendingProposal` owes `proposal.created`
- * here, in the insert's transaction. One fact per proposal id. Registered at
- * module load below.
+ * here, in the insert's transaction. No dedupe key: it is owed once per row
+ * that insert made, so a key would guard nothing. Registered at module load
+ * below.
  */
 export const PROPOSAL_FACT_DOOR: ProposalFactDoor = {
   owe: (tx, p) =>
@@ -923,7 +924,6 @@ export const PROPOSAL_FACT_DOOR: ProposalFactDoor = {
       agentUserId: p.agentUserId,
       sessionId: p.sessionId,
       data: p.data,
-      dedupeKey: `proposal.created:${p.proposalId}`,
       delivery: "full",
     }),
 };

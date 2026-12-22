@@ -78,10 +78,9 @@ const owed = (proposalId: string) =>
     type: string;
     user_id: string;
     workspace_id: string | null;
-    dedupe_key: string | null;
     payload: Record<string, unknown>;
   }>(
-    `select type, user_id, workspace_id, dedupe_key, payload
+    `select type, user_id, workspace_id, payload
        from event_outbox where subject_key = $1 order by type`,
     [`proposal:${proposalId}`]
   );
@@ -105,7 +104,7 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("a new proposal owes proposal.created with its insert", () => {
-  it("writes the row and ONE owed fact, delivery full, keyed on the proposal", async () => {
+  it("writes the row and ONE owed fact, delivery full, about the proposal", async () => {
     const { proposal } = await insertPendingProposal(filing());
     const facts = await owed(proposal.id);
     expect(facts).toHaveLength(1);
@@ -113,7 +112,6 @@ describe("a new proposal owes proposal.created with its insert", () => {
       type: "proposal.created.completed",
       user_id: USER,
       workspace_id: null,
-      dedupe_key: `proposal.created:${proposal.id}`,
       payload: {
         subjectType: "proposal",
         subjectId: proposal.id,

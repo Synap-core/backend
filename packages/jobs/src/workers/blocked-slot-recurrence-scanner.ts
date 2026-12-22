@@ -378,7 +378,7 @@ async function proposeRemedy(cluster: BlockedSlotCluster): Promise<void> {
     },
   };
 
-  const { proposal } = await insertPendingProposal({
+  await insertPendingProposal({
     workspaceId: cluster.workspaceId,
     targetType: "governance",
     targetId: cluster.userId,
