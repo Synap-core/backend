@@ -43,7 +43,7 @@ import {
   Switch,
   addToast,
 } from "@heroui/react";
-import { ArrowRight, Bot, Check, KeyRound, MoreHorizontal } from "lucide-react";
+import { ArrowRight, Check, KeyRound, MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
@@ -65,6 +65,7 @@ import {
 } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { writeModeLabel } from "../../../../lib/agent-writes/agent-writes";
+import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { navHref } from "../../../../lib/console-nav";
 import { CommandLine } from "../../../_lib/command-line";
@@ -1491,7 +1492,7 @@ function AgentRows({
           return (
             <ResourceRow
               key={a.id}
-              Icon={Bot}
+              leading={<AgentMark name={a.name} size="sm" />}
               primary={a.name}
               secondary={
                 <span role="status" data-add="waiting">
@@ -1508,7 +1509,7 @@ function AgentRows({
           return (
             <ResourceRow
               key={a.id}
-              Icon={Bot}
+              leading={<AgentMark name={a.name} size="sm" />}
               primary={a.name}
               wrap
               secondary={
@@ -1550,7 +1551,7 @@ function AgentRows({
         return (
           <ResourceRow
             key={a.id}
-            Icon={Bot}
+            leading={<AgentMark name={a.name} size="sm" />}
             primary={a.name}
             secondary={[
               serviceOf(a),

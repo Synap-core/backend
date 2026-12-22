@@ -14,6 +14,7 @@ import {
   queryKeys,
   type UnifiedKey,
   keysOfHolderHref,
+  KEY_STATUS_FILTERS,
 } from "./key-model";
 import { en, fr } from "./copy";
 
@@ -206,6 +207,14 @@ describe("keyStatus", () => {
 });
 
 describe("queryKeys status filter: expiry only", () => {
+  // `live` holds expired keys too: it says what it leaves out, never "Active".
+  it("names the default filter by its exception", () => {
+    expect(KEY_STATUS_FILTERS[0]).toEqual({
+      key: "live",
+      label: "Not revoked",
+    });
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-12T12:00:00Z"));

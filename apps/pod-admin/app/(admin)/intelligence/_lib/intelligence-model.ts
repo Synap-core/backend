@@ -88,7 +88,11 @@ export function yourAiView(s: SynapAiStatusLike): YourAiView {
       primary: "choose-access",
     };
   return {
-    status: { kind: "healthy", label: resolveConnectionStateLabel("ready") },
+    status: {
+      kind: "healthy",
+      label: resolveConnectionStateLabel("ready"),
+      quiet: true,
+    },
     sentence: "Apps can chat with it, within what you let it read.",
     primary: "choose-access",
   };

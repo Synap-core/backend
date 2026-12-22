@@ -244,7 +244,7 @@ export const KEY_STATUS_FILTERS: readonly {
   key: KeyStatusFilter;
   label: string;
 }[] = [
-  { key: "live", label: "Active" },
+  { key: "live", label: "Not revoked" },
   { key: "expiring", label: "Expiring soon" },
   { key: "expired", label: "Expired" },
   { key: "revoked", label: "Revoked" },

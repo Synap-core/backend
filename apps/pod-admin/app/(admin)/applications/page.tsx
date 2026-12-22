@@ -308,9 +308,7 @@ const APP_COLUMNS: TableColumn<AppRowView>[] = [
     header: "Status",
     width: "minmax(0,1.1fr)",
     className: "min-w-0",
-    cell: (row) => (
-      <StatusPill kind={row.status.kind} label={row.status.label} />
-    ),
+    cell: (row) => <StatusPill {...row.status} />,
   },
 ];
 
