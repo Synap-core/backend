@@ -234,23 +234,25 @@ export function reachItemsFor(input: {
   agentType?: string;
   spaceAlwaysSlugs?: readonly string[];
   personality?: { slug: string; name: string; skills: string[] } | null;
-}): ReachItem[] {
+}): { items: ReachItem[]; rulesRoomUsed?: number } {
   const { rows, workspaceId } = input;
   if (input.delivery === "connects") {
     // Nothing is pushed: a row reaches when the load door can hand it over,
     // by its slug. The load door filters nothing by agent type.
-    return rows
-      .filter((r) => r.kind === "instruction")
-      .map((r) =>
-        item(
-          r,
-          workspaceId,
-          r.slug
-            ? { reaches: "when-it-fits" }
-            : { reaches: "no", notBecause: "no-ref" },
-          null
-        )
-      );
+    return {
+      items: rows
+        .filter((r) => r.kind === "instruction")
+        .map((r) =>
+          item(
+            r,
+            workspaceId,
+            r.slug
+              ? { reaches: "when-it-fits" }
+              : { reaches: "no", notBecause: "no-ref" },
+            null
+          )
+        ),
+    };
   }
   const tiers = placeTurnSkills({
     rows,
@@ -274,7 +276,7 @@ export function reachItemsFor(input: {
     }
     // A code skill no personality names is a tool, not know-how: left out.
   }
-  return out;
+  return { items: out, rulesRoomUsed: tiers.rulesRoomUsed };
 }
 
 /**
@@ -284,7 +286,7 @@ export function reachItemsFor(input: {
  * Only the state and the id are read: never the skill's name.
  */
 export async function markRulesWhoseSkillIsOff(
-  items: ReachItem[]
+  items: Array<Pick<ReachItem, "id" | "kind" | "blockedBy" | "factSkillId">>
 ): Promise<void> {
   const rules = items.filter((it) => it.kind === "rule");
   if (rules.length === 0) return;
@@ -465,44 +467,75 @@ export async function readAgentReach(input: {
   return readReachForAgent({ ...input, agent });
 }
 
-async function readReachForAgent(input: {
-  viewerUserId: string;
-  agent: ReachAgentRow;
-  workspaceId?: string | null;
-}): Promise<AgentReach> {
-  const { agent } = input;
+/**
+ * One request's reads. A turn's inputs depend on the PERSON and the SPACE
+ * only, never on which of that person's agents asks, so each pair is read once
+ * however many agents (and, for the overview, skills) are answered from it.
+ */
+export function createReachReads(viewerUserId: string) {
+  const once = <T>(read: (...key: string[]) => Promise<T>) => {
+    const held = new Map<string, Promise<T>>();
+    return (...key: string[]): Promise<T> => {
+      const k = key.join("|");
+      let hit = held.get(k);
+      if (!hit) {
+        hit = read(...key);
+        held.set(k, hit);
+      }
+      return hit;
+    };
+  };
+  return {
+    viewerUserId,
+    turn: once((person, space) => readTurnInputs(person!, space || null)),
+    connects: once((person, space) => readConnectsRows(person!, space || null)),
+    canReadSpace: once(async (space) => {
+      const { canRead, userPrincipal } = await import("../../access/door.js");
+      return canRead(userPrincipal(viewerUserId), { workspace: space! });
+    }),
+    /** The load door's lens with no explicit space: the agent's declared focus. */
+    focus: once(async (agentId) => {
+      const { getAgentFocusWorkspaceId } =
+        await import("../agent-identity-service.js");
+      return (await getAgentFocusWorkspaceId(agentId!)) ?? null;
+    }),
+  };
+}
+
+export type ReachReads = ReturnType<typeof createReachReads>;
+
+/**
+ * What one agent receives, before the rule marks and the privacy floor.
+ * THE per-agent derivation: the agent page, "Reaches now" and the Know-how
+ * overview all answer from it.
+ */
+async function computeReach(
+  reads: ReachReads,
+  agent: ReachAgentRow,
+  requestedWorkspaceId: string | null
+) {
   const personUserId = agent.createdByUserId ?? agent.id;
   const delivery = reachDelivery(agent);
   const agentType = agent.agentType ?? agent.agentMetadata?.agentType ?? null;
 
-  let workspaceId = input.workspaceId ?? null;
+  let workspaceId = requestedWorkspaceId;
   if (!workspaceId && delivery === "connects") {
-    // The load door's lens with no explicit space: the agent's declared focus.
-    const { getAgentFocusWorkspaceId } =
-      await import("../agent-identity-service.js");
-    workspaceId = (await getAgentFocusWorkspaceId(agent.id)) ?? null;
+    workspaceId = await reads.focus(agent.id);
   }
-  if (workspaceId) {
-    const { canRead, userPrincipal } = await import("../../access/door.js");
-    if (
-      !(await canRead(userPrincipal(input.viewerUserId), {
-        workspace: workspaceId,
-      }))
-    ) {
-      throw new ReachNotFound("Space not found");
-    }
+  if (workspaceId && !(await reads.canReadSpace(workspaceId))) {
+    throw new ReachNotFound("Space not found");
   }
 
-  let items: ReachItem[];
+  let reached: ReturnType<typeof reachItemsFor>;
   let personality: AgentReach["personality"] = null;
   let unavailable: AgentReach["unavailable"] = [];
   if (delivery === "turn") {
-    const turn = await readTurnInputs(personUserId, workspaceId);
+    const turn = await reads.turn(personUserId, workspaceId ?? "");
     unavailable = turn.unavailable;
     personality = turn.personality
       ? { slug: turn.personality.slug, name: turn.personality.name }
       : null;
-    items = reachItemsFor({
+    reached = reachItemsFor({
       delivery,
       rows: turn.rows,
       workspaceId,
@@ -511,34 +544,163 @@ async function readReachForAgent(input: {
       personality: turn.personality,
     });
   } else {
-    items = reachItemsFor({
+    reached = reachItemsFor({
       delivery,
-      rows: await readConnectsRows(personUserId, workspaceId),
+      rows: await reads.connects(personUserId, workspaceId ?? ""),
       workspaceId,
     });
   }
+  return {
+    personUserId,
+    delivery,
+    agentType,
+    workspaceId,
+    personality,
+    unavailable,
+    ...reached,
+  };
+}
 
-  await markRulesWhoseSkillIsOff(items);
+/** PRIVACY: the person's own rows, named only to the person. */
+function namedTo(
+  viewerUserId: string,
+  personUserId: string,
+  items: ReachItem[]
+): ReachItem[] {
+  return viewerUserId === personUserId
+    ? items
+    : items.filter((it) => it.from.kind !== "person");
+}
 
-  // PRIVACY: the person's own rows, named only to the person.
-  const own = (it: ReachItem) => it.from.kind === "person";
-  const viewerIsPerson = input.viewerUserId === personUserId;
-  const visible = viewerIsPerson ? items : items.filter((it) => !own(it));
+async function readReachForAgent(input: {
+  viewerUserId: string;
+  agent: ReachAgentRow;
+  workspaceId?: string | null;
+}): Promise<AgentReach> {
+  const { agent } = input;
+  const reach = await computeReach(
+    createReachReads(input.viewerUserId),
+    agent,
+    input.workspaceId ?? null
+  );
+  await markRulesWhoseSkillIsOff(reach.items);
+  const visible = namedTo(input.viewerUserId, reach.personUserId, reach.items);
   return {
     agent: {
       id: agent.id,
       name: agent.name,
-      personUserId,
-      delivery,
-      agentType,
+      personUserId: reach.personUserId,
+      delivery: reach.delivery,
+      agentType: reach.agentType,
     },
-    workspaceId,
-    personality,
+    workspaceId: reach.workspaceId,
+    personality: reach.personality,
     skills: visible.filter((it) => it.kind === "skill"),
     rules: visible.filter((it) => it.kind === "rule"),
-    hiddenPersonal: items.length - visible.length,
-    unavailable,
+    hiddenPersonal: reach.items.length - visible.length,
+    unavailable: reach.unavailable,
   };
+}
+
+/** Where a stored skill or rule applies. */
+export function appliesIn(row: {
+  scope?: string | null;
+  workspaceId?: string | null;
+  userId: string;
+}): ReachesNow["spaces"] {
+  return row.scope === "workspace" && row.workspaceId
+    ? { kind: "space", workspaceId: row.workspaceId }
+    : row.scope === "user"
+      ? { kind: "person", userId: row.userId }
+      : { kind: "everywhere" };
+}
+
+/** The agents the viewer can list. */
+export async function readRoster(
+  viewerUserId: string
+): Promise<ReachAgentRow[]> {
+  const { queryAgentUsers } = await import("../../routers/agent-users.js");
+  return (await queryAgentUsers({ userId: viewerUserId }, [], {
+    includeComputers: false,
+  })) as unknown as ReachAgentRow[];
+}
+
+/** Where one agent's turn put one row (its tier included). */
+export type TurnHit = Pick<
+  ReachItem,
+  "reaches" | "tier" | "skipped" | "demoted"
+>;
+
+/**
+ * For each skill or rule: the agents of `agents` it reaches in one space (or
+ * none), each read once. `unread` names the agents whose read failed.
+ *
+ * `turnHits`, `rulesRoomUsed` and `unavailable` come from the same reads, for
+ * the agents the pod runs only: where each turn put each row, how full each
+ * turn's rules tier is, and the parts of a turn that could not be read.
+ */
+export async function collectReach(
+  reads: ReachReads,
+  agents: readonly ReachAgentRow[],
+  workspaceId: string | null
+): Promise<{
+  hits: Map<string, ReachesNow["agents"]>;
+  unread: Set<string>;
+  turnHits: Map<string, TurnHit[]>;
+  rulesRoomUsed: number[];
+  unavailable: Set<AgentReach["unavailable"][number]>;
+}> {
+  const unread = new Set<string>();
+  const rulesRoomUsed: number[] = [];
+  const unavailable = new Set<AgentReach["unavailable"][number]>();
+  const read: Array<{
+    agent: ReachAgentRow;
+    delivery: ReachDelivery;
+    items: ReachItem[];
+  }> = [];
+  for (const agent of agents) {
+    try {
+      const reach = await computeReach(reads, agent, workspaceId);
+      if (reach.rulesRoomUsed !== undefined)
+        rulesRoomUsed.push(reach.rulesRoomUsed);
+      reach.unavailable.forEach((u) => unavailable.add(u));
+      // A personal skill is visible only to its person, so only its person
+      // reads this; for their own agents it is not hidden.
+      read.push({
+        agent,
+        delivery: reach.delivery,
+        items: namedTo(reads.viewerUserId, reach.personUserId, reach.items),
+      });
+    } catch {
+      unread.add(agent.id);
+    }
+  }
+  await markRulesWhoseSkillIsOff(read.flatMap((r) => r.items));
+
+  const hits = new Map<string, ReachesNow["agents"]>();
+  const turnHits = new Map<string, TurnHit[]>();
+  for (const { agent, delivery, items } of read) {
+    for (const hit of items) {
+      if (hit.reaches === "no") continue;
+      if (delivery === "turn")
+        turnHits.set(hit.id, [...(turnHits.get(hit.id) ?? []), hit]);
+      const list = hits.get(hit.id) ?? [];
+      hits.set(hit.id, list);
+      list.push({
+        agentUserId: agent.id,
+        name: agent.name,
+        ...(agent.isPersonalAgent ? { synapAi: true as const } : {}),
+        delivery,
+        reaches: hit.reaches,
+        ...(hit.skipped ? { skipped: hit.skipped } : {}),
+        ...(hit.demoted ? { demoted: true as const } : {}),
+        ...(hit.blockedBy
+          ? { blockedBy: hit.blockedBy, factSkillId: hit.factSkillId }
+          : {}),
+      });
+    }
+  }
+  return { hits, unread, turnHits, rulesRoomUsed, unavailable };
 }
 
 /** The most agents one "Reaches now" read walks. */
@@ -624,58 +786,22 @@ export async function readReachesNow(input: {
     : [];
   if (!row || !seen) throw new ReachNotFound("Skill not found");
 
-  const spaces: ReachesNow["spaces"] =
-    row.scope === "workspace" && row.workspaceId
-      ? { kind: "space", workspaceId: row.workspaceId }
-      : row.scope === "user"
-        ? { kind: "person", userId: row.userId }
-        : { kind: "everywhere" };
+  const spaces = appliesIn(row);
   const lens = spaces.kind === "space" ? spaces.workspaceId : null;
 
-  const { queryAgentUsers } = await import("../../routers/agent-users.js");
-  const roster = (await queryAgentUsers({ userId: input.viewerUserId }, [], {
-    includeComputers: false,
-  })) as unknown as ReachAgentRow[];
+  const roster = await readRoster(input.viewerUserId);
   const walked = roster.slice(0, REACHES_NOW_AGENT_CAP);
-
-  const agents: ReachesNow["agents"] = [];
-  let unreadAgents = 0;
-  for (const agent of walked) {
-    try {
-      const reach = await readReachForAgent({
-        viewerUserId: input.viewerUserId,
-        agent,
-        workspaceId: lens,
-      });
-      const hit = [...reach.skills, ...reach.rules].find(
-        (it) => it.id === row.id
-      );
-      // A personal skill is visible only to its person, so only its person
-      // reads this; for their own agents it is not hidden.
-      if (hit && hit.reaches !== "no") {
-        agents.push({
-          agentUserId: agent.id,
-          name: agent.name,
-          ...(agent.isPersonalAgent ? { synapAi: true as const } : {}),
-          delivery: reach.agent.delivery,
-          reaches: hit.reaches,
-          ...(hit.skipped ? { skipped: hit.skipped } : {}),
-          ...(hit.demoted ? { demoted: true as const } : {}),
-          ...(hit.blockedBy
-            ? { blockedBy: hit.blockedBy, factSkillId: hit.factSkillId }
-            : {}),
-        });
-      }
-    } catch {
-      unreadAgents += 1;
-    }
-  }
+  const { hits, unread } = await collectReach(
+    createReachReads(input.viewerUserId),
+    walked,
+    lens
+  );
   return {
     skillId: row.id,
     kind: isRuleSkill(row) ? "rule" : "skill",
     spaces,
-    agents,
+    agents: hits.get(row.id) ?? [],
     capped: roster.length > walked.length,
-    unreadAgents,
+    unreadAgents: unread.size,
   };
 }

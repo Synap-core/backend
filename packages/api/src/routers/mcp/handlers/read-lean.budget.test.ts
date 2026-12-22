@@ -103,7 +103,7 @@ const profileRows = Array.from({ length: PROFILE_COUNT }, (_, i) => {
       description: words(40 + ((i * 37) % 112), `desc${i}`),
     },
     userId: i % 4 === 0 ? null : uuid(9000 + i),
-    workspaceIdColumn: WS[i % WS.length],
+    workspaceId: WS[i % WS.length],
     parentProfileId: null,
     defaultListRenderer: null,
     defaultDetailRenderer: null,
@@ -214,7 +214,7 @@ beforeEach(() => {
   getUserMemberWorkspaceIds.mockResolvedValue([...WS]);
   listProfiles.mockImplementation(
     async ({ workspaceId }: { workspaceId: string }) => ({
-      profiles: profileRows.filter((p) => p.workspaceIdColumn === workspaceId),
+      profiles: profileRows.filter((p) => p.workspaceId === workspaceId),
     })
   );
   listEffectiveRelationTypes.mockImplementation(

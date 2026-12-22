@@ -60,6 +60,7 @@ import {
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { proposalItemRefs } from "@synap-core/types/whiteboard";
 import type { PlanStepOutcome } from "@synap-core/types/proposals";
+import { readClusterTargets } from "../services/proposals/cluster-targets.js";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
   StoredProposalData,
@@ -550,6 +551,9 @@ export async function withdrawOwnProposal(
       createdBy: true,
       // Needed only to discard a staged source blob on withdrawal — see below.
       data: true,
+      // An import's run settles once its proposal ends — see below.
+      proposalType: true,
+      sessionId: true,
     },
   });
   // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
@@ -678,6 +682,21 @@ export async function withdrawOwnProposal(
   // Realtime + notification clear only (no approve/reject automation side
   // effects — see emitProposalReviewed): removes it from the pending queue.
   emitProposalReviewed(proposalId, proposal.workspaceId, "withdrawn", userId);
+
+  // An import's run with nothing left to review closes, naming the run that
+  // replaced it when a re-run superseded it, instead of staying "working"
+  // (finding 9ac8772b). Never throws.
+  if (proposal.proposalType === "import.graph") {
+    const { settleImportRunOfEndedProposal } =
+      await import("../services/import/run-replaced.js");
+    await settleImportRunOfEndedProposal({
+      proposalId,
+      sessionId: proposal.sessionId ?? null,
+      userId,
+      supersededBy:
+        end.reason === "superseded" ? (end.supersededBy ?? null) : null,
+    });
+  }
 
   return { success: true };
 }
@@ -1657,6 +1676,9 @@ export const proposalsRouter = router({
         );
       };
 
+      // The target's name and kind, for the title (an update or a run stores
+      // none in its payload). A failed read fails the read, never a bare title.
+      const clusterTargets = await readClusterTargets(readableRows, userId);
       const clusterRows: ClusterInputRow[] = readableRows.map((r) => {
         const needsYouClass = needsYouClasses?.get(r.id) ?? null;
         return {
@@ -1671,6 +1693,7 @@ export const proposalsRouter = router({
           // What the title reader reads beyond the payload (a capture's
           // records): the row's title, never its fingerprint.
           review: proposalTitleReview(r),
+          resolvedTarget: clusterTargets.get(r.id) ?? null,
           agentUserId: r.agentUserId ?? null,
           sessionId: r.sessionId ?? null,
           automationId: r.stepRunId

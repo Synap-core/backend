@@ -177,7 +177,7 @@ type ThreadRow = {
 function isOwnChatThread(
   row: ThreadRow,
   userId: string,
-  workspaceId: string
+  workspaceId: string | null
 ): boolean {
   return (
     row.userId === userId &&
@@ -199,10 +199,23 @@ export function chatThreadTitle(query: string): string {
  * a THREAD in the workspace, owned by the caller), with the app's id. Two first
  * turns racing on one id make one row; false when the id was taken meanwhile by
  * a channel that is not the caller's own thread there (refused as not found).
+ *
+ * Also the person's NEW conversation (`channels.sendMessage` with
+ * `newConversation`, a frame's question from ⌘K): then `workspaceId` may be
+ * null (a pod-wide room, decision D3), the room names the agent that answers
+ * it (`assignedAgentId`: a THREAD with none stays silent) and its project.
  */
 export async function createChatThread(
   database: typeof Db,
-  input: { id: string; userId: string; workspaceId: string; title: string }
+  input: {
+    id: string;
+    userId: string;
+    workspaceId: string | null;
+    title: string;
+    projectId?: string | null;
+    assignedAgentId?: string | null;
+    origin?: string;
+  }
 ): Promise<boolean> {
   const [made] = await database
     .insert(channels)
@@ -210,10 +223,14 @@ export async function createChatThread(
       id: input.id,
       userId: input.userId,
       workspaceId: input.workspaceId,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+      ...(input.assignedAgentId
+        ? { assignedAgentId: input.assignedAgentId }
+        : {}),
       channelType: ChannelType.THREAD,
       status: ChannelStatus.ACTIVE,
       title: input.title,
-      metadata: { origin: "app-chat" },
+      metadata: { origin: input.origin ?? "app-chat" },
     })
     .onConflictDoNothing({ target: channels.id })
     .returning({ id: channels.id });

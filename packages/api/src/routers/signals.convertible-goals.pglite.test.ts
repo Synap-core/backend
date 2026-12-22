@@ -79,6 +79,11 @@ vi.mock("../services/signals/broken-connections.js", () => ({
 vi.mock("../services/signals/landed-needs.js", () => ({
   listLandedNeedsPerson: async () => ({ rows: [], truncated: false }),
 }));
+// An agent's proposed decisions, the same half's other read: pinned by their
+// own PGlite suite (`proposed-decisions.pglite.test.ts`); none here.
+vi.mock("../services/signals/proposed-decisions.js", () => ({
+  listProposedDecisionsPerson: async () => ({ rows: [], truncated: false }),
+}));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { signalsRouter } from "./signals.js";

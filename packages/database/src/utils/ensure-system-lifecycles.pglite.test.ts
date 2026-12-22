@@ -11,6 +11,7 @@ import {
   systemLifecycleKeys,
 } from "./ensure-system-lifecycles.js";
 import { readStoredEnumOptions } from "./property-enum.js";
+import { classifyLifecycleMove } from "./lifecycle-model.js";
 import { ProfileResolutionService } from "../services/profile-resolution-service.js";
 import * as schema from "../schema/index.js";
 
@@ -96,6 +97,45 @@ describe("ensureSystemLifecycles", () => {
     const second = await ensureSystemLifecycles(db);
     expect(second.optionsUpdated).toEqual([]);
     expect(second.declared).toEqual([]);
+  });
+
+  // Founder D1 (21 Dec 2026, plan aad5dabc S5): accepting or rejecting a
+  // decision is the person's call. A pod that already holds the decision
+  // def (bare keys, no humanOnly) converges on the next boot, no migration.
+  it("makes a decision's accepted and rejected person-only on a pod's existing def; superseded stays open to agents", async () => {
+    const [decision] = await db
+      .insert(schema.profiles)
+      .values({ slug: "decision", displayName: "Decision", scope: "system" })
+      .returning();
+    const [def] = await db
+      .insert(schema.propertyDefs)
+      .values({
+        slug: "decisionStatus",
+        valueType: "string",
+        constraints: {
+          enum: ["proposed", "accepted", "superseded", "rejected"],
+        },
+      })
+      .returning();
+    await db
+      .insert(schema.profileProperties)
+      .values({ profileId: decision.id, propertyDefId: def.id });
+
+    const pass = await ensureSystemLifecycles(db);
+    expect(pass.optionsUpdated).toContain("decision");
+
+    const lc = await new ProfileResolutionService(db).getEffectiveLifecycle(
+      decision.id
+    );
+    expect(lc?.propertySlug).toBe("decisionStatus");
+    const move = (to: string) => classifyLifecycleMove(lc!, to)?.humanOnly;
+    expect(move("accepted")).toBe(true);
+    expect(move("rejected")).toBe(true);
+    expect(move("superseded")).toBe(false);
+    expect(move("proposed")).toBe(false);
+
+    const again = await ensureSystemLifecycles(db);
+    expect(again.optionsUpdated).not.toContain("decision");
   });
 });
 

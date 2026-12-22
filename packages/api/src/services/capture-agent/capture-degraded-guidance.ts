@@ -97,6 +97,9 @@ const INPUT_REASONS = new Set([
   // The pod's own: a photo in a format the image model does not read (AVIF,
   // HEIC), told by its bytes (`capture-file-media.ts`).
   "image_format_not_read",
+  // The pod's own: a file sent into an import run is kept as the run's
+  // source, not read (`import/import-run-attachment.ts`).
+  "import_attachment_kept",
 ]);
 
 /** Reachable but did not return a usable structure — worth another attempt. */

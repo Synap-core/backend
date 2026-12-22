@@ -148,6 +148,10 @@ const READERS: Record<string, Handling> = {
       /typeof meta\?\.intent === "string" \? meta\.intent : row\.body/,
     ],
   },
+  "packages/api/src/services/knowhow/overview.ts": {
+    why: "`knowhow.overview` lists both forms: a prose rule is a row by `isRuleSkill`, its strength through `readRuleView`, placed by the turn mirror like any standing rule",
+    evidence: [/isRuleSkill\(row\)/, /readRuleView\(row\)/],
+  },
 
   // ── Not a skills reader / counts prose as a skill ──────────────────────
   "packages/api/src/services/proposals/pending-rules.ts": {

@@ -190,7 +190,9 @@ async function freshDb() {
   }
   await client.exec(`
     create schema pgboss;
-    create table pgboss.job (id uuid primary key, name text not null, state text not null, data jsonb);
+    -- pg-boss v10's own enum, so a filter that only works on text fails here too.
+    create type pgboss.job_state as enum ('created', 'retry', 'active', 'completed', 'cancelled', 'failed');
+    create table pgboss.job (id uuid primary key, name text not null, state pgboss.job_state not null, data jsonb);
   `);
   const database = drizzle(client, {
     schema: { proposals, focusSessions, chatTurns, playbookRuns },

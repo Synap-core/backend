@@ -77,4 +77,36 @@ describe("GET /profiles digest", () => {
       },
     ]);
   });
+
+  it("lists the named space's own kinds first, in both shapes, and drops none", async () => {
+    const row = (
+      slug: string,
+      displayName: string,
+      workspaceId: string | null
+    ) => ({ id: `id-${slug}`, slug, displayName, workspaceId });
+    vi.mocked(getCaller).mockResolvedValue({
+      profiles: {
+        listProfiles: vi.fn().mockResolvedValue({
+          profiles: [
+            row("task", "Task", null),
+            row("asset", "Asset", "22222222-2222-4222-8222-222222222222"),
+            row("zebra", "Zebra", WORKSPACE_ID),
+            row("mango", "Mango", WORKSPACE_ID),
+          ],
+        }),
+      },
+    } as never);
+    const url = `/profiles?userId=user-1&workspaceId=${WORKSPACE_ID}`;
+    const expected = ["mango", "zebra", "asset", "task"];
+
+    const digest = (await (await buildApp().request(url)).json()) as Array<{
+      slug: string;
+    }>;
+    expect(digest.map((p) => p.slug)).toEqual(expected);
+
+    const full = (await (
+      await buildApp().request(`${url}&detail=full`)
+    ).json()) as { profiles: Array<{ slug: string }> };
+    expect(full.profiles.map((p) => p.slug)).toEqual(expected);
+  });
 });

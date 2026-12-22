@@ -57,7 +57,10 @@ import {
   moveStatusFromAutomation,
   resolveAutomationRoleTarget,
 } from "../../utils/lifecycle-move.js";
-import { observationDoor } from "../../utils/observation-door.js";
+import {
+  observationDoor,
+  triggerIsUnverifiedSource,
+} from "../../utils/observation-door.js";
 import { deterministicUuidV5 } from "../../utils/deterministic-uuid.js";
 import {
   assertAgentWakeBudget,
@@ -1771,12 +1774,23 @@ export async function executeOutputStep(
           : {}),
         ownerId,
         workspaceId,
+        // A trigger from a source with only a shared secret makes the fact
+        // `asserted`, whoever owns the automation (an agent's own flow too),
+        // and so does a chain that passed through one (an earlier hop that
+        // was not an observation carried the mark on).
+        ...(triggerIsUnverifiedSource(context.trigger?.payload) ||
+        automationContext.unverified
+          ? { unverifiedSource: true as const }
+          : {}),
         automationContext: {
           automationRunId: automationContext.automationRunId,
           automationId: automationContext.automationId,
           chainDepth: automationContext.chainDepth,
           rootRunId: automationContext.rootRunId,
           chainAutomationIds: automationContext.chainAutomationIds,
+          ...(automationContext.unverified
+            ? { unverified: true as const }
+            : {}),
           // The author names the fact's actor and its hop's producer
           // (attribution: unchanged by the owner's approval, 0466).
           actorAgentUserId:

@@ -104,6 +104,11 @@ import {
 } from "../../utils/permission-check.js";
 
 import { resolveOrCreateChannel } from "../../utils/resolve-or-create-channel.js";
+import {
+  chatThreadTitle,
+  createChatThread,
+} from "../../utils/resolve-chat-target.js";
+import { getAgentIdBySlug } from "../../utils/personal-channel.js";
 
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
@@ -193,6 +198,13 @@ export const sendMessageProcedure = protectedProcedure
     // protectedProcedure guarantees userId — narrow type for Drizzle compatibility
     const userId = ctx.userId!;
     let channelId = input.channelId;
+    if (input.newConversation && channelId) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "A new conversation names no channel: send channelId or newConversation, not both.",
+      });
+    }
     // An OUTSIDE AI's turn (the Hub turn door sets `outsideAgentTurn`, never
     // a body): its words are persisted and sent FENCED as untrusted data, so
     // this turn and every later turn reading the history take them as a
@@ -298,7 +310,10 @@ export const sendMessageProcedure = protectedProcedure
 
     // Route to channel when not provided
     if (!channelId) {
-      if (!workspaceId) {
+      // A NEW conversation may live in no space: a pod-wide room (founder
+      // decision D3, 21 Dec 2026, an ask from a page with no space). Every
+      // other default channel is resolved in a space.
+      if (!workspaceId && !input.newConversation) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
@@ -306,28 +321,62 @@ export const sendMessageProcedure = protectedProcedure
         });
       }
 
-      const membership = await db.query.workspaceMembers.findFirst({
-        where: and(
-          eq(workspaceMembers.workspaceId, workspaceId),
-          eq(workspaceMembers.userId, userId)
-        ),
-      });
-      if (!membership) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "You are not a member of this workspace",
+      if (workspaceId) {
+        const membership = await db.query.workspaceMembers.findFirst({
+          where: and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userId)
+          ),
         });
+        if (!membership) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "You are not a member of this workspace",
+          });
+        }
       }
-      const resolvedChannel = await resolveOrCreateChannel({
-        userId,
-        workspaceId,
-        channelType: input.channelType ?? ChannelType.PERSONAL,
-        contextObjectType: input.contextObjectType,
-        contextObjectId: input.contextObjectId,
-        parentChannelId: input.parentChannelId,
-        branchPurpose: input.branchPurpose,
-      });
-      channelId = resolvedChannel.id;
+      if (input.newConversation) {
+        // A room of its own for this question (decision D1), named by it,
+        // answered by the default agent (a THREAD with no agent stays
+        // silent), in the space and project the caller sent, if any.
+        const roomId = randomUUID();
+        const made = await createChatThread(db, {
+          id: roomId,
+          userId,
+          workspaceId: workspaceId ?? null,
+          projectId: projectId ?? null,
+          title: chatThreadTitle(input.content),
+          assignedAgentId: requestedAgentId
+            ? resolvedAgentId
+            : await getAgentIdBySlug("orchestrator"),
+          origin: "new-conversation",
+        });
+        if (!made) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "The new conversation could not be made",
+          });
+        }
+        channelId = roomId;
+        emitChatEvent({
+          event: "channel:created",
+          data: { channelId: roomId, userId },
+          workspaceId: workspaceId ?? null,
+          userId,
+          channelId: roomId,
+        });
+      } else {
+        const resolvedChannel = await resolveOrCreateChannel({
+          userId,
+          workspaceId,
+          channelType: input.channelType ?? ChannelType.PERSONAL,
+          contextObjectType: input.contextObjectType,
+          contextObjectId: input.contextObjectId,
+          parentChannelId: input.parentChannelId,
+          branchPurpose: input.branchPurpose,
+        });
+        channelId = resolvedChannel.id;
+      }
     }
 
     // Get channel — scoped to what the caller may see via the canonical

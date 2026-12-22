@@ -15,6 +15,7 @@ import {
   scopeGoalsHref,
   scopeHref,
   scopedSectionView,
+  lensOf,
   scopeOf,
   sectionOfPath,
 } from "./scope";
@@ -296,5 +297,82 @@ describe("scopeBesideObject: side panel first for a chat (16 Dec 2026)", () => {
     expect(scopeBesideObject({ kind: "home" })).toBeNull();
     expect(scopeBesideObject({ kind: "goal", id: PR })).toBeNull();
     expect(scopeBesideObject({ kind: "space", id: WS })).toBeNull();
+  });
+});
+
+const SP = "9f93c23b-4774-48ec-83b0-aaa570f5441d";
+const GOAL = "1e03ca98-861c-476c-90fd-a021ee751499";
+
+describe("lensOf: the place the top bar names (design note 39964291)", () => {
+  it("is null for the pod's own pages", () => {
+    expect(lensOf("/home", null)).toBeNull();
+    expect(lensOf("/sessions", q(""))).toBeNull();
+    expect(lensOf("/projects", null)).toBeNull();
+    expect(lensOf("/workspaces/not-an-id!", null)).toBeNull();
+  });
+
+  it("is the project on its page and below it (map, history)", () => {
+    for (const path of [
+      `/projects/${PR}`,
+      `/projects/${PR}/map`,
+      `/projects/${PR}/history`,
+    ])
+      expect(lensOf(path, null)).toEqual({ projectId: PR, spaceId: null });
+  });
+
+  it("is the space on its page", () => {
+    expect(lensOf(`/workspaces/${WS}`, q("tab=members"))).toEqual({
+      projectId: null,
+      spaceId: WS,
+    });
+  });
+
+  it("is BOTH for a space seen through a project", () => {
+    expect(lensOf(`/projects/${PR}/spaces/${SP}`, null)).toEqual({
+      projectId: PR,
+      spaceId: SP,
+    });
+  });
+
+  it("is the project alone on a goal: the goal is the page's object, not the bar's", () => {
+    expect(lensOf(`/projects/${PR}/goals/${GOAL}`, null)).toEqual({
+      projectId: PR,
+      spaceId: null,
+    });
+  });
+
+  it("reads a console page opened inside a scope as that scope", () => {
+    expect(lensOf("/data", q(`scope=project:${PR}`))).toEqual({
+      projectId: PR,
+      spaceId: null,
+    });
+    expect(lensOf("/data", q(`scope=workspace:${WS}`))).toEqual({
+      projectId: null,
+      spaceId: WS,
+    });
+    // A bare ?space= filter never turns the bar into that space.
+    expect(lensOf("/entities", q(`space=${WS}`))).toBeNull();
+  });
+});
+
+describe("a project's Map and History rows", () => {
+  it("lead to its pages, and light on them", () => {
+    const nav = spaceNav({
+      scope: { kind: "project", id: PR },
+      goals: [],
+      spaces: [],
+    });
+    expect(nav.underHome?.map((r) => r.target.kind)).toEqual([
+      "map",
+      "history",
+    ]);
+    expect(scopeHref(nav.scope, { kind: "map" })).toBe(`/projects/${PR}/map`);
+    expect(activeRowKey(nav, `/projects/${PR}/map`, q(""))).toBe("map");
+    expect(activeRowKey(nav, `/projects/${PR}/history`, q(""))).toBe("history");
+    const space = spaceNav({
+      scope: { kind: "workspace", id: WS },
+      chats: [],
+    });
+    expect(space.underHome).toBeUndefined();
   });
 });

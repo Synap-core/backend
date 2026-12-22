@@ -86,7 +86,22 @@ export interface SessionRunManifest {
    * as a whole. Absent until the run finished.
    */
   result?: RunResult;
+  /**
+   * Where this run's work went: another run now holds its import (a re-run
+   * superseded it, or deduplicated onto it). Its next move points there
+   * (finding 9ac8772b). Latest writer wins. Absent otherwise.
+   */
+  replacedBy?: RunReplacedBy;
   updatedAt: string;
+}
+
+/** Why a run's work is in another run. */
+export type RunReplacedReason = "superseded" | "deduplicated";
+
+export interface RunReplacedBy {
+  /** The run that now holds the import (its proposal waits there). */
+  sessionId: string;
+  reason: RunReplacedReason;
 }
 
 export const RUN_PROGRESS_STATES = ["running", "finished", "failed"] as const;
@@ -332,6 +347,9 @@ export function readSessionRunManifest(
       ? { progress: readRunProgress(r.progress) }
       : {}),
     ...(readRunResult(r.result) ? { result: readRunResult(r.result) } : {}),
+    ...(readReplacedBy(r.replacedBy)
+      ? { replacedBy: readReplacedBy(r.replacedBy) }
+      : {}),
     updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : "",
   };
 }
@@ -403,6 +421,15 @@ function readSourceExtractions(raw: unknown[]): RunSourceExtraction[] {
   });
 }
 
+function readReplacedBy(raw: unknown): RunReplacedBy | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.sessionId !== "string" || r.sessionId === "") return undefined;
+  if (r.reason !== "superseded" && r.reason !== "deduplicated")
+    return undefined;
+  return { sessionId: r.sessionId, reason: r.reason };
+}
+
 function readRerunLineage(raw: unknown): RunRerunLineage | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const r = raw as Record<string, unknown>;
@@ -441,6 +468,7 @@ export function mergeRunManifest(
   const timings = pick("timings");
   const progress = pick("progress");
   const result = pick("result");
+  const replacedBy = pick("replacedBy");
   // Lineage is set once, at mint; a later structure call's patch never drops it.
   const rerun = pick("rerun");
   return {
@@ -468,6 +496,7 @@ export function mergeRunManifest(
     ...(timings ? { timings } : {}),
     ...(progress ? { progress } : {}),
     ...(result ? { result } : {}),
+    ...(replacedBy ? { replacedBy } : {}),
     ...(prior?.extractions?.length || patch.extractions?.length
       ? {
           extractions: [

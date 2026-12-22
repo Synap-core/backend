@@ -110,6 +110,13 @@ export async function findKnownSourceHashes(input: {
   userId: string;
   hashes: string[];
   workspaceId?: string | null;
+  /**
+   * Rank a source whose run still stands FIRST, whatever its status: the
+   * import-run lookup, where a file KEPT by a live run is "already imported"
+   * even when an older capture of the same bytes was analyzed in a run that
+   * no longer stands (findings 55b7a7b1, 6e48cee9). Default: analyzed first.
+   */
+  preferInEffect?: boolean;
 }): Promise<KnownSourceHash[]> {
   const wanted = [...new Set(input.hashes.map((h) => h.toLowerCase()))];
   if (wanted.length === 0) return [];
@@ -145,7 +152,9 @@ export async function findKnownSourceHashes(input: {
     .orderBy(desc(documentsTable.createdAt));
 
   const rank = (k: Pick<KnownSourceHash, "status" | "inEffect">) =>
-    (k.status === "analyzed" ? 2 : 0) + (k.inEffect ? 1 : 0);
+    input.preferInEffect
+      ? (k.inEffect ? 2 : 0) + (k.status === "analyzed" ? 1 : 0)
+      : (k.status === "analyzed" ? 2 : 0) + (k.inEffect ? 1 : 0);
   const best = new Map<string, KnownSourceHash>();
   for (const row of rows) {
     const entry = {
