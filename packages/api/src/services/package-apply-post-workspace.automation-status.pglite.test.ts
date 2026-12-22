@@ -15,21 +15,47 @@ import { randomUUID } from "node:crypto";
 
 vi.setConfig({ testTimeout: 120_000 });
 
-const h = vi.hoisted(() => ({
-  client: null as null | {
-    exec: (sql: string) => Promise<unknown>;
-    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
-  },
-}));
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    async init() {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
 
+// The database package reads its own `client-pg` (the permission check, the
+// reconcile the preview runs), which a mock of the package's `db` export does
+// not reach.
+vi.mock("../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const schema = await import("@synap/database/schema");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema });
+  const db = await h.init();
   return { ...actual, db, getDb: async () => db };
 });
 
@@ -107,12 +133,20 @@ function automation(
   };
 }
 
-const apply = (definition: Record<string, unknown>) =>
-  applyPackagePostWorkspace({
+/** Applies and checks the outcome: a failed write shows its own message. */
+async function apply(
+  definition: Record<string, unknown>,
+  outcome: "created" | "updated"
+) {
+  const bag = await applyPackagePostWorkspace({
     workspaceId: WS,
     userId: PERSON,
     body: { automations: [definition] } as never,
   });
+  expect(bag.automations, JSON.stringify(bag.automations)).toMatchObject([
+    { status: outcome },
+  ]);
+}
 
 async function row() {
   const { rows } = await q<{
@@ -130,16 +164,15 @@ async function row() {
 
 describe("a template re-apply keeps an existing automation's status", () => {
   it.each(["paused", "draft", "error", "archived"])(
-    "a %s row stays %s whether the template omits status or says active",
+    "a %s row keeps its status whether the template omits it or says active",
     async (held) => {
       for (const declared of [undefined, "active" as const]) {
         await q(`delete from automations`);
-        await apply(automation(1));
+        await apply(automation(1), "created");
         await q(`update automations set status = $1`, [held]);
 
-        const bag = await apply(automation(2, declared));
+        await apply(automation(2, declared), "updated");
 
-        expect(bag.automations).toMatchObject([{ status: "updated" }]);
         const after = await row();
         expect(after.status).toBe(held);
         expect(after.name).toBe("Weekly digest");
@@ -152,18 +185,18 @@ describe("a template re-apply keeps an existing automation's status", () => {
   );
 
   it("an active row is not paused by a template that now ships paused", async () => {
-    await apply(automation(1));
-    await apply(automation(2, "paused"));
+    await apply(automation(1), "created");
+    await apply(automation(2, "paused"), "updated");
     expect((await row()).status).toBe("active");
   });
 
   it("a new automation is born with the template's status", async () => {
-    await apply(automation(1, "draft"));
+    await apply(automation(1, "draft"), "created");
     expect((await row()).status).toBe("draft");
   });
 
   it("the space update preview announces no status change", async () => {
-    await apply(automation(1));
+    await apply(automation(1), "created");
     await q(`update automations set status = 'paused'`);
 
     const preview = await previewSpaceTemplateUpdate({
