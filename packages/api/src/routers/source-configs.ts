@@ -339,7 +339,6 @@ export const sourceConfigsRouter = router({
         throw err;
       }
       if (!probe.ok) {
-        await removeSourceConfigRow(created.id);
         return {
           status: "unreachable" as const,
           error: probe.error ?? null,
