@@ -36,6 +36,9 @@ import {
   earlyObservation,
   earlyRunPayload,
   failedSteps,
+  OPENED_WITHIN_MS,
+  PR_EVENTS_WORKFLOW,
+  prEventObservation,
   isKeyRefusal,
   observationFromEvent,
   podSessionFromBody,
@@ -514,35 +517,76 @@ describe("pod-observation: posting", () => {
   });
 });
 
-describe("pull_request_target: same payload, a fork's PR is never reported", () => {
-  it("reads a pull_request_target like a pull_request", () => {
-    const a = observationFromEvent("pull_request", {
-      action: "opened",
-      pull_request: pr(),
+describe("PR events: a workflow_run of pr-events.yml, the PR read from GitHub", () => {
+  // pull_request_target is refused by GitHub on this repository (200 of 200
+  // runs ended startup_failure), so a PR event reaches the script as a
+  // finished run of the no-secret "PR events" workflow; the PR comes from the
+  // API, never from anything that run produced.
+  const prRun = (over: Record<string, unknown> = {}) =>
+    run({
+      name: PR_EVENTS_WORKFLOW,
+      created_at: "2026-10-26T10:01:00Z",
+      ...over,
+    });
+  const ev = (over: Record<string, unknown> = {}) => ({
+    action: "completed",
+    workflow_run: prRun(over),
+    repository,
+  });
+  const direct = (action: string, pull = pr()) =>
+    observationFromEvent("pull_request", {
+      action,
+      pull_request: pull,
       repository,
     });
-    const b = observationFromEvent("pull_request_target", {
-      action: "opened",
-      pull_request: pr(),
-      repository,
-    });
-    expect(b).toEqual(a);
-    expect(b?.type).toBe("dev.pr_opened");
+
+  it("an open PR created just before the run is `opened`, the same fact as the event's", () => {
+    const pull = pr({ state: "open" });
+    expect(prEventObservation(ev(), pull)).toEqual(direct("opened", pull));
   });
 
-  it("posts nothing for a fork's PR (secrets reach it on this trigger)", () => {
-    const fork = pr({
-      head: { ...pr().head, repo: { full_name: "evil/backend" } },
+  it("an older open PR is `reopened`", () => {
+    const pull = pr({ state: "open" });
+    const late = new Date(
+      Date.parse(pull.created_at) + OPENED_WITHIN_MS + 60_000
+    ).toISOString();
+    const o = prEventObservation(ev({ created_at: late }), pull);
+    expect(o).toEqual(direct("reopened", pull));
+    expect(o?.type).toBe("dev.pr_opened");
+  });
+
+  it("a closed PR is merged or closed from the API's state", () => {
+    const merged = pr({
+      state: "closed",
+      merged: true,
+      merged_at: "2026-10-26T12:00:00Z",
     });
-    const noRepo = pr({ head: { ...pr().head, repo: null } });
-    for (const p of [fork, noRepo])
-      expect(
-        observationFromEvent("pull_request_target", {
-          action: "opened",
-          pull_request: p,
-          repository,
-        })
-      ).toBeNull();
+    expect(prEventObservation(ev(), merged)?.type).toBe("dev.pr_merged");
+    expect(prEventObservation(ev(), merged)).toEqual(direct("closed", merged));
+    expect(prEventObservation(ev(), pr({ state: "closed" }))?.type).toBe(
+      "dev.pr_closed"
+    );
+  });
+
+  it("nothing for a fork, another workflow or event, another branch, or no PR", () => {
+    const fork = { full_name: "evil/backend" };
+    const open = pr({ state: "open" });
+    for (const [e, p] of [
+      [ev({ head_repository: fork }), open],
+      [ev({ head_repository: null }), open],
+      [ev({ name: "CI" }), open],
+      [ev({ event: "push" }), open],
+      [{ ...ev(), action: "requested" }, open],
+      [ev({ head_branch: "other" }), open],
+      [ev(), pr({ state: "open", head: { ...open.head, repo: fork } })],
+      [ev(), pr({ state: "weird" })],
+      [ev(), null],
+    ] as const)
+      expect(prEventObservation(e, p)).toBeNull();
+  });
+
+  it("the CI path ignores a PR events run (it is not a check)", () => {
+    expect(observationFromEvent("workflow_run", ev())).toBeNull();
   });
 });
 
@@ -560,28 +604,53 @@ describe("pod-observations.yml: the debounce never drops a PR event or a main ru
     "utf8"
   );
 
-  it("only a workflow_run of a non-main branch shares a group", () => {
+  it("only a CI run of a non-main branch shares a group (never a PR events run)", () => {
     expect(wf).toContain(
-      "  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'main' && format('ci-{0}', github.event.workflow_run.head_branch) || github.run_id }}\n"
+      "  group: ${{ github.workflow }}-${{ github.event.workflow_run.name == 'CI' && github.event.workflow_run.head_branch != 'main' && format('ci-{0}', github.event.workflow_run.head_branch) || github.run_id }}\n"
     );
     expect(wf).toMatch(/^ {2}cancel-in-progress: true$/m);
   });
 
-  it("PR events run from the default branch only: pull_request_target, no PR code checked out", () => {
-    expect(wf).toMatch(/^ {2}pull_request_target:$/m);
-    expect(wf).not.toMatch(/^ {2}pull_request:$/m);
-    expect(wf).toContain(
+  it("only workflow_run of CI and PR events: the default branch's script, no PR code", () => {
+    const code = wf.replace(/^\s*#.*$/gm, "");
+    const on = /^on:\n((?: .*\n|\n)+)/m.exec(code)?.[1] ?? "";
+    expect(on.match(/^ {2}[a-z_]+:/gm)).toEqual(["  workflow_run:"]);
+    expect(on).toContain(`workflows: ["CI", "${PR_EVENTS_WORKFLOW}"]\n`);
+    expect(on).toMatch(/^ {4}types: \[completed\]$/m);
+    expect(code).toContain(
       "ref: ${{ github.event.repository.default_branch }}\n"
     );
     // No PR head/merge ref or sha may ever be checked out (it holds the key).
-    const code = wf.replace(/^\s*#.*$/gm, "");
     expect(code).not.toMatch(/pull_request\.head\.(sha|ref)\b(?!\.repo)/);
     expect(code).not.toMatch(/refs\/pull\//);
-    expect(code).not.toMatch(/github\.event_name == 'pull_request'/);
-    // A fork's PR is skipped at the job.
+    expect(code).not.toMatch(/pull_request(_target)?:/);
+    // A fork's run is skipped at the job.
     expect(code).toContain(
-      "github.event.pull_request.head.repo.full_name == github.repository"
+      "github.event.workflow_run.head_repository.full_name == github.repository"
     );
+  });
+
+  it("pr-events.yml: the name the script keys on, no secret, no checkout, no script", () => {
+    const pe = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "../.github/workflows/pr-events.yml"
+      ),
+      "utf8"
+    );
+    const code = pe.replace(/^\s*#.*$/gm, "");
+    expect(/^name: (.+)$/m.exec(code)?.[1]).toBe(PR_EVENTS_WORKFLOW);
+    expect(code).toMatch(
+      /^on:\n {2}pull_request:\n {4}types: \[opened, reopened, closed\]\n/m
+    );
+    expect(code).toMatch(/^permissions: \{\}$/m);
+    expect(code).not.toMatch(
+      /secrets\.|github\.token|uses:|node |pnpm|npm|npx/
+    );
+    // The one step: the action through env, never expanded in `run:`.
+    expect(code.match(/^ {6}- name: /gm)).toHaveLength(1);
+    expect(code).toContain("ACTION: ${{ github.event.action }}");
+    expect(code).not.toMatch(/^ {8}run: .*\$\{\{/m);
   });
 
   it("its token may read the run's jobs and logs (a failed ci.finished's excerpt)", () => {

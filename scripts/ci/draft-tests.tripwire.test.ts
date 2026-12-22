@@ -388,7 +388,7 @@ describe("5. no pod secret where PR code runs", () => {
     // hooks, scripts and tests: any secret there is readable by whoever can
     // push a branch, and SYNAP_OBS_KEY posts any dev.* / ci.* fact at `keyed`
     // trust (6055d7dd9f; pod-observations.yml #2282). Post from a
-    // workflow_run or pull_request_target workflow that runs main's script.
+    // workflow_run workflow that runs main's script.
     const prWorkflows = readdirSync(WORKFLOWS)
       .filter((f) => /\.ya?ml$/.test(f))
       .map((f) => ({ f, text: readFileSync(join(WORKFLOWS, f), "utf8") }))
@@ -396,6 +396,30 @@ describe("5. no pod secret where PR code runs", () => {
     expect(prWorkflows.map((w) => w.f)).toContain("draft-tests.yml");
     for (const w of prWorkflows)
       expect(w.text, w.f).not.toMatch(/secrets\.SYNAP_(OBS_KEY|POD_URL)\b/);
+  });
+
+  it("no workflow uses pull_request_target: GitHub refuses it on this repository", () => {
+    // depends-on.yml's header: every such run ended in startup_failure from
+    // 2 Dec; pod-observations.yml's PR events did too (200 of 200, #2282).
+    // A PR event goes through a no-secret pull_request workflow whose
+    // finished run a workflow_run workflow reads (pr-events.yml).
+    const files = readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f));
+    expect(files).toContain("pr-events.yml");
+    for (const f of files) {
+      const on = onBlock(readFileSync(join(WORKFLOWS, f), "utf8")).replace(
+        /^\s*#.*$/gm,
+        ""
+      );
+      expect(on, f).not.toMatch(/\bpull_request_target\b/);
+    }
+  });
+
+  it("pr-events.yml: on pull_request, so no secret, no checkout, no code", () => {
+    const pe = read(".github/workflows/pr-events.yml");
+    expect(onPullRequest(pe)).toBe(true);
+    const code = pe.replace(/^\s*#.*$/gm, "");
+    expect(code).toMatch(/^permissions: \{\}$/m);
+    expect(code).not.toMatch(/secrets\.|github\.token|uses:/);
   });
 
   it("draft-tests-post.yml: workflow_run of Draft tests only, the default branch's script only", () => {

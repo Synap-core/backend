@@ -144,3 +144,15 @@ export function earlyRunPayload(
   payload: unknown,
   pull: unknown
 ): { repository: unknown; pull_request: unknown } | null;
+
+/** pr-events.yml's `name:`: its finished run is a PR opened, reopened or closed. */
+export const PR_EVENTS_WORKFLOW: string;
+
+/** A "PR events" run this soon after the PR's creation is its `opened`; later, `reopened`. */
+export const OPENED_WITHIN_MS: number;
+
+/** The dev.pr_* fact for a finished "PR events" run, from the event and the API's PR only, or null. */
+export function prEventObservation(
+  payload: unknown,
+  pull: unknown
+): PodObservation | null;
