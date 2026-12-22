@@ -13,6 +13,7 @@ import {
 } from "../import-deep.js";
 import type { ImportItem } from "../import-items.js";
 import {
+  ATOMIC_NOTE_MAX_CHARS,
   reviewExtractedRecord,
   sourceText,
   verifiedExcerpt,
@@ -285,8 +286,14 @@ describe("through deepStructureImportItems", () => {
   });
 
   it("hollow records: nothing quoted and a passage not in the note are counted apart", async () => {
+    // Over ATOMIC_NOTE_MAX_CHARS: a shorter note's knowledge records fold
+    // into the note (rule 6) before their excerpts are checked.
+    const longNote = [NOTE, ...Array(6).fill(NOTE.split("\n").at(-1))].join(
+      "\n"
+    );
+    expect(longNote.length).toBeGreaterThan(ATOMIC_NOTE_MAX_CHARS);
     const out = await deepStructureImportItems(
-      [item("SFT", NOTE)],
+      [item("SFT", longNote)],
       answering([
         {
           tempId: "a",
