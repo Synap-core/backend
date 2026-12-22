@@ -52,6 +52,7 @@ import { ageSpan, shortDate } from "./age.js";
 import {
   askCardSlotOf,
   askCardView,
+  ASK_CONFIRM_KEYS,
   type Ask,
   type AskCardPendingRelay,
   type AskCardAsker,
@@ -142,6 +143,15 @@ export interface LensRowHero {
   };
 }
 
+/** One answer of a confirm ask, as a row's button draws it. */
+export interface LensRowAnswer {
+  /** `yes` / `no` (`ASK_CONFIRM_KEYS`). */
+  key: string;
+  label: string;
+  recommended: boolean;
+  tone: "positive" | "neutral";
+}
+
 export interface LensRow {
   /** Stable React key. */
   key: string;
@@ -159,6 +169,13 @@ export interface LensRow {
    * grey prose in the reason slot). Absent = none.
    */
   detail?: string | null;
+  /**
+   * The two answers of a CONFIRM ask, with the ask's own words ("Yes, ship
+   * it" / "No, wait"): a row draws them as its yes / no buttons, so the
+   * person answers without opening it. Absent = not a confirm ask (a choose,
+   * a form, a secret and the rest answer on their own page).
+   */
+  answers?: LensRowAnswer[];
   /**
    * WHAT MOVES when the person answers — an owed slot's "Unblocks …" line
    * (decision E; the pod's `Signal.unblocks`, `effectiveSlotUnblocks`).
@@ -734,6 +751,15 @@ function rowAsker(
   };
 }
 
+/** A confirm ask's two answers (yes and no), never a choose's options. */
+function isConfirmAnswers(answers: readonly { key: string }[]): boolean {
+  return (
+    answers.length === 2 &&
+    answers[0]?.key === ASK_CONFIRM_KEYS.yes &&
+    answers[1]?.key === ASK_CONFIRM_KEYS.no
+  );
+}
+
 /**
  * A needs-you ROW (from `needsYouRows`) as a lens row of class `cls`
  * (`blocking`, or `proposed` for the drafts `partitionNeedsYou` set aside).
@@ -784,6 +810,16 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
       // An owed slot's title and detail are the ask card's (`askCardView`):
       // the question once, and its `why` only when it adds.
       ...(card?.context ? { detail: card.context } : {}),
+      ...(card && isConfirmAnswers(card.answers)
+        ? {
+            answers: card.answers.map((a) => ({
+              key: a.key,
+              label: a.label,
+              recommended: a.recommended,
+              tone: a.tone,
+            })),
+          }
+        : {}),
       ...(s.kind === "owed-slot" && s.unblocks?.trim()
         ? { unblocks: s.unblocks.trim() }
         : {}),
@@ -1143,7 +1179,8 @@ function actorKey(a: ActivityActor): string {
 
 /** One newest-first item of a Happened page: a ledger row or a data change. */
 export type HappenedItem =
-  { kind: "ledger"; row: ActivityRow } | { kind: "data"; event: LensDataEvent };
+  | { kind: "ledger"; row: ActivityRow }
+  | { kind: "data"; event: LensDataEvent };
 
 /**
  * Group a newest-first Happened page — ledger rows AND data changes — by
