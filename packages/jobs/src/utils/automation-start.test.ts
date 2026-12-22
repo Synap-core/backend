@@ -368,3 +368,23 @@ describe("nestedRunChain: nesting is its own limit, the chain cap still counts",
     ).toBe(true);
   });
 });
+
+describe("the unverified mark rides the chain", () => {
+  it("is set by an unverified trigger, carried to every later hop, and read back by the run", () => {
+    const first = nextRunCause(null, "run-1", "auto-a", true);
+    expect(first.unverified).toBe(true);
+    // A later hop that is not itself an observation: the parent's mark stands.
+    const second = nextRunCause(first, "run-2", "auto-b", false);
+    expect(second.unverified).toBe(true);
+    expect(automationChainOfCause(second)).toMatchObject({ unverified: true });
+    expect(
+      causeOfAutomationChain(automationChainOfCause(second)!)
+    ).toMatchObject({ unverified: true });
+  });
+
+  it("a clean chain carries no mark at all", () => {
+    const cause = nextRunCause(null, "run-1", "auto-a");
+    expect("unverified" in cause).toBe(false);
+    expect("unverified" in automationChainOfCause(cause)!).toBe(false);
+  });
+});

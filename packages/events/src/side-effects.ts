@@ -159,6 +159,12 @@ export interface SideEffectPayload {
     trust?: string;
     /** The fact's key, when it has one: the trigger hop's fingerprint. */
     factKey?: string;
+    /**
+     * When the fact says it happened (its row's time: the producer's
+     * `occurredAt`, else when it was owed). What a recording of the same fact
+     * needs to land on the same key (`accept-unverified-fact.ts`).
+     */
+    occurredAt?: string;
   };
 }
 
