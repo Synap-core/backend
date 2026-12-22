@@ -12,8 +12,8 @@
  *     Passing checks collapse into one disclosure.
  *   • `GlanceCard`   — sync, backups and contents as three compact rows.
  *
- * Drawn on the Status page (`status/page.tsx`) for a pod admin; a member keeps the
- * band, floored on them, on the member Home.
+ * Drawn on the Status page (`status/page.tsx`) for a pod admin; no pod health
+ * is on a member's Home.
  *
  * Every block owns its queries and its loading/error state: one failing read
  * never blanks the page, and every number shown is one a procedure returns.
@@ -41,6 +41,10 @@ import {
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
+import {
+  en as podHealthEn,
+  fr as podHealthFr,
+} from "../../../_lib/pod-health/copy";
 import { DIAGNOSE_QUERY_OPTIONS } from "../../../../lib/diagnose-query";
 import { en, fr } from "./copy";
 import { NeedsYouRowView } from "./needs-you-row";
@@ -59,6 +63,7 @@ import {
 } from "../../updates/_lib/use-pod-updates";
 
 const CATALOGS = { en, fr };
+const GLANCE_CATALOGS = { en: podHealthEn, fr: podHealthFr };
 
 // ─── 1–2. Status line + Needs you ─────────────────────────────────────
 
@@ -295,7 +300,7 @@ function PassingChecks({
 // ─── 4. Pod at a glance ───────────────────────────────────────────────
 
 export function GlanceCard() {
-  const t = useT(CATALOGS);
+  const t = useT(GLANCE_CATALOGS);
   return (
     <SectionCard title={t("glance.title")} hint={t("glance.hint")}>
       <div className="-mx-2 divide-y divide-foreground/[0.05]">
@@ -316,7 +321,7 @@ function GlanceError({
   label: string;
   onRetry: () => void;
 }) {
-  const t = useT(CATALOGS);
+  const t = useT(GLANCE_CATALOGS);
   return (
     <ResourceRow
       Icon={Icon}
@@ -342,7 +347,7 @@ function SyncRow() {
     undefined,
     { staleTime: 60_000 }
   );
-  const t = useT(CATALOGS);
+  const t = useT(GLANCE_CATALOGS);
   const locale = useConsoleLocale();
 
   if (isLoading) return <ResourceRowSkeleton count={1} />;
@@ -410,7 +415,7 @@ function SyncRow() {
 function BackupsRow() {
   const { data, isLoading, isError, refetch } =
     trpc.system.getBackupStatus.useQuery(undefined, { staleTime: 60_000 });
-  const t = useT(CATALOGS);
+  const t = useT(GLANCE_CATALOGS);
   const locale = useConsoleLocale();
 
   if (isLoading) return <ResourceRowSkeleton count={1} />;
@@ -482,7 +487,7 @@ function ContentsRow() {
   // naming a missing procedure, in prose.
   const { data, isLoading, isError, refetch } =
     trpc.system.getDataPodStats.useQuery(undefined, { staleTime: 30_000 });
-  const t = useT(CATALOGS);
+  const t = useT(GLANCE_CATALOGS);
 
   if (isLoading) return <ResourceRowSkeleton count={1} />;
   if (isError || !data) {

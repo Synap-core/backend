@@ -36,6 +36,7 @@ import { openIn, type Exit } from "../../../../lib/open-in";
 import { isRunFlowType } from "../../../open/open-model";
 import type { UpdateIssue } from "../../updates/_lib/updates-model";
 import { readableError } from "../../../../lib/format";
+import { podHealthT } from "../../../_lib/pod-health/copy";
 import { homeT } from "./copy";
 
 export type HealthStatus = "ok" | "attention" | "degraded";
@@ -377,13 +378,13 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
     const over = list(s.detail, "overCap").length;
     const near = list(s.detail, "nearCap").length;
     if (over === 0 && near === 0) return null;
-    const t = homeT();
+    const ph = podHealthT();
     return {
       headline:
         over > 0
-          ? t("agents.over", { n: over })
-          : t("agents.near", { n: near }),
-      secondary: t("agents.secondary"),
+          ? ph("agents.over", { n: over })
+          : ph("agents.near", { n: near }),
+      secondary: ph("agents.secondary"),
       action: openPage("agents"),
       items: [],
     };
@@ -425,7 +426,7 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
   },
 
   schema_hygiene(s) {
-    const t = homeT();
+    const ph = podHealthT();
     const items: NeedsYouItem[] = [
       ...list(s.detail, "zeroEntityKinds").flatMap((k) => {
         const name = str(k, "displayName") ?? str(k, "slug");
@@ -435,7 +436,7 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
               {
                 id: id ?? `kind-${name}`,
                 label: name,
-                meta: t("tidy.noRecords"),
+                meta: ph("tidy.noRecords"),
                 exit: consoleRoute(
                   navHref("kinds", { focus: id ?? undefined })
                 ),
@@ -451,7 +452,7 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
               {
                 id,
                 label: name,
-                meta: t("tidy.neverRan"),
+                meta: ph("tidy.neverRan"),
                 exit: consoleRoute(
                   navHref("automations", { filter: "never-ran", focus: id })
                 ),
@@ -461,11 +462,11 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
       }),
     ];
     return {
-      headline: t("tidy.headline"),
+      headline: ph("tidy.headline"),
       details: s.headline,
       // Two pages own these (empty kinds → Kinds, idle rules → Rules), so the
       // row opens in place and each item links to its own page.
-      action: expandOrNone(t("tidy.action"), items),
+      action: expandOrNone(ph("tidy.action"), items),
       items,
     };
   },
@@ -483,18 +484,18 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
 
   resources(s) {
     const t = homeT();
+    const ph = podHealthT();
     const action = openPage("health");
     if (s.detail.available === false) {
-      return { headline: t("resources.unread"), action, items: [] };
+      return { headline: ph("resources.unread"), action, items: [] };
     }
     // A failing console render carries an error digest: behind Details.
     if (s.detail.consoleRenderErrors) {
       return {
-        headline: t(
+        headline:
           list(s.detail, "alerts").length > 0
-            ? "resources.short"
-            : "console.headline"
-        ),
+            ? ph("resources.short")
+            : t("console.headline"),
         details: s.headline,
         action,
         items: [],
@@ -522,9 +523,9 @@ function sectionRow(s: DiagnoseSection): NeedsYouRow {
 
 /** The line for a check that passes: ours, never the server's. */
 function passingLine(s: DiagnoseSection): string {
-  const t = homeT();
+  const ph = podHealthT();
   if (s.key === "resources" && s.detail.hostState === "absent") {
-    return t("passing.databaseOnly");
+    return ph("passing.databaseOnly");
   }
   switch (s.key) {
     case "stuck_runs":
@@ -538,9 +539,9 @@ function passingLine(s: DiagnoseSection): string {
     case "schema_hygiene":
     case "resources":
     case "quality_by_prompt_version":
-      return t(`passing.${s.key}`);
+      return ph(`passing.${s.key}`);
     default:
-      return t("check.passed");
+      return homeT()("check.passed");
   }
 }
 
@@ -569,17 +570,17 @@ function sectionVisibleTo(key: string, audience: NavAudience): boolean {
 function syncRow(errors: SyncError[]): NeedsYouRow | null {
   if (errors.length === 0) return null;
   const only = errors.length === 1 ? errors[0] : undefined;
-  const t = homeT();
+  const ph = podHealthT();
   return {
     key: "sync_error",
     tone: "degraded",
     headline: only
-      ? t("sync.one", { name: only.label })
-      : t("sync.many", { n: errors.length }),
+      ? ph("sync.one", { name: only.label })
+      : ph("sync.many", { n: errors.length }),
     secondary: only ? readableError(only.error) : undefined,
     // Sources lists connector connections, not sync peers, so no page
     // owns a peer: the row opens in place to show who is failing and why.
-    action: { kind: "expand", label: t("sync.action") },
+    action: { kind: "expand", label: ph("sync.action") },
     items: errors.map((e) => ({
       id: e.id,
       label: e.label,

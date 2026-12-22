@@ -2,7 +2,9 @@
  * Home's words, as catalogs (`@synap-core/types/i18n`): English is the
  * source and the type. Client words (audit 110dd4ab G1): requests, never
  * proposals. The "Needs you" rows (`needs-you.ts`) say each health check in
- * these words, never in the server's; "Pod at a glance" is the operator's.
+ * these words, never in the server's. A member reads this catalog, so the
+ * operator's own lines (the pod's machine, sync, "Pod at a glance") live in
+ * `app/_lib/pod-health/copy.ts`.
  * DRAFT French ("vous"), awaiting the
  * founder's review.
  */
@@ -107,68 +109,14 @@ export const en = {
   "runs.idleItem": "idle",
   "runs.idleFor": "idle {n} min",
   "runs.action": "Show runs",
-  "agents.over":
-    "{n, plural, one {# agent hit its daily limit of requests} other {# agents hit their daily limit of requests}}",
-  "agents.near":
-    "{n, plural, one {# agent is close to its daily limit of requests} other {# agents are close to their daily limit of requests}}",
-  "agents.secondary": "Answering their requests lets them go on",
   "twice.headline":
     "{n, plural, one {# change was asked more than once} other {# changes were asked more than once}}",
   "approve.headline": "You approve almost everything you are asked",
   "approve.secondary":
     "{pct}% of {n} answered. The review rules may be asking too much.",
   "approve.action": "Tune rules",
-  "tidy.headline": "Some of the pod could be tidied up",
-  "tidy.noRecords": "no records",
-  "tidy.neverRan": "rule never ran",
-  "tidy.action": "Show items",
   "types.headline": "Some built-in record types need a look",
   "console.headline": "Some pages of this console are failing to show",
-  "resources.short": "The pod is running short of room",
-  "resources.unread": "Couldn’t check the pod’s memory and disk.",
-  "sync.one": "Sync with {name} is failing",
-  "sync.many": "Sync with {n} pods is failing",
-  "sync.action": "Show pods",
-  "passing.stuck_runs": "No run is stuck",
-  "passing.failed_flows": "Nothing failed recently",
-  "passing.review_backlog": "Nothing waits for review",
-  "passing.duplicate_proposals": "Nothing was asked twice",
-  "passing.capabilities": "No installed tool is waiting to be turned on",
-  "passing.agent_activity": "No agent is over its limit",
-  "passing.review_queue": "Nothing unusual in your reviews",
-  "passing.schema_contract": "Built-in record types are as expected",
-  "passing.schema_hygiene": "Nothing to tidy",
-  "passing.resources": "Memory, disk and database are within their limits",
-  "passing.databaseOnly":
-    "The database is within its limits. Memory and disk are not reported yet.",
-  "passing.quality_by_prompt_version": "Agents’ work is accepted as usual",
-  "glance.title": "Pod at a glance",
-  "glance.hint": "Sync, backups and contents",
-  "glance.failed": "Couldn’t load.",
-  "glance.unknown": "Unknown",
-  "glance.sync": "Sync",
-  "glance.backups": "Backups",
-  "glance.contents": "Contents",
-  "glance.sync.none": "Sync · not connected to another pod",
-  "glance.sync.ok": "Sync · up to date",
-  "glance.sync.off": "Sync · stopped",
-  "glance.sync.offLine": "{n} of {of} pods not connected",
-  "glance.sync.behind": "Sync · behind",
-  "glance.sync.behindLine": "{n} of {of} pods reporting errors",
-  "glance.sync.pods": "{n, plural, one {# pod} other {# pods}}",
-  "glance.sync.last": "last sync {when}",
-  "glance.needsYou.off": "Not connected",
-  "glance.needsYou.behind": "Behind",
-  "glance.backups.ok": "Backups",
-  "glance.backups.stale": "Backups are out of date",
-  "glance.backups.error": "Backups are failing",
-  "glance.backups.never": "No backups set up",
-  "glance.backups.neverLine": "Set them up with your hosting provider.",
-  "glance.backups.late": "Out of date",
-  "glance.backups.failing": "Failing",
-  "glance.backups.notSet": "Not set up",
-  "glance.backups.last": "last {when}",
-  "glance.records": "{n, plural, one {# record} other {# records}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -271,70 +219,14 @@ export const fr: Catalog<typeof en> = {
   "runs.idleItem": "inactive",
   "runs.idleFor": "inactive depuis {n} min",
   "runs.action": "Voir les exécutions",
-  "agents.over":
-    "{n, plural, one {# agent a atteint sa limite quotidienne de demandes} other {# agents ont atteint leur limite quotidienne de demandes}}",
-  "agents.near":
-    "{n, plural, one {# agent approche de sa limite quotidienne de demandes} other {# agents approchent de leur limite quotidienne de demandes}}",
-  "agents.secondary": "Répondre à leurs demandes leur permet de continuer",
   "twice.headline":
     "{n, plural, one {# changement a été demandé plusieurs fois} other {# changements ont été demandés plusieurs fois}}",
   "approve.headline": "Vous acceptez presque tout ce qu’on vous demande",
   "approve.secondary":
     "{pct} % de {n} réponses. Les règles de validation demandent peut-être trop souvent.",
   "approve.action": "Ajuster les règles",
-  "tidy.headline": "Une partie du pod pourrait être rangée",
-  "tidy.noRecords": "aucune fiche",
-  "tidy.neverRan": "règle jamais exécutée",
-  "tidy.action": "Voir les éléments",
   "types.headline": "Certains types de fiche intégrés sont à vérifier",
   "console.headline": "Certaines pages de cette console ne s’affichent pas",
-  "resources.short": "Le pod commence à manquer de place",
-  "resources.unread": "Impossible de vérifier la mémoire et le disque du pod.",
-  "sync.one": "La synchronisation avec {name} échoue",
-  "sync.many": "La synchronisation avec {n} pods échoue",
-  "sync.action": "Voir les pods",
-  "passing.stuck_runs": "Aucune exécution bloquée",
-  "passing.failed_flows": "Aucun échec récent",
-  "passing.review_backlog": "Rien à examiner",
-  "passing.duplicate_proposals": "Rien n’a été demandé deux fois",
-  "passing.capabilities": "Aucun outil installé n’attend d’être activé",
-  "passing.agent_activity": "Aucun agent au-delà de sa limite",
-  "passing.review_queue": "Rien d’inhabituel dans vos validations",
-  "passing.schema_contract": "Les types de fiche intégrés sont conformes",
-  "passing.schema_hygiene": "Rien à ranger",
-  "passing.resources":
-    "Mémoire, disque et base de données sont dans leurs limites",
-  "passing.databaseOnly":
-    "La base de données est dans ses limites. La mémoire et le disque ne sont pas encore mesurés.",
-  "passing.quality_by_prompt_version":
-    "Le travail des agents est accepté comme d’habitude",
-  "glance.title": "Le pod en un coup d’œil",
-  "glance.hint": "Synchronisation, sauvegardes et contenu",
-  "glance.failed": "Impossible de charger.",
-  "glance.unknown": "Inconnu",
-  "glance.sync": "Synchronisation",
-  "glance.backups": "Sauvegardes",
-  "glance.contents": "Contenu",
-  "glance.sync.none": "Synchronisation · aucun autre pod relié",
-  "glance.sync.ok": "Synchronisation · à jour",
-  "glance.sync.off": "Synchronisation · arrêtée",
-  "glance.sync.offLine": "{n} pods sur {of} non connectés",
-  "glance.sync.behind": "Synchronisation · en retard",
-  "glance.sync.behindLine": "{n} pods sur {of} signalent des erreurs",
-  "glance.sync.pods": "{n, plural, one {# pod} other {# pods}}",
-  "glance.sync.last": "dernière synchronisation {when}",
-  "glance.needsYou.off": "Non connecté",
-  "glance.needsYou.behind": "En retard",
-  "glance.backups.ok": "Sauvegardes",
-  "glance.backups.stale": "Les sauvegardes ne sont plus à jour",
-  "glance.backups.error": "Les sauvegardes échouent",
-  "glance.backups.never": "Aucune sauvegarde configurée",
-  "glance.backups.neverLine": "Configurez-les avec votre hébergeur.",
-  "glance.backups.late": "Pas à jour",
-  "glance.backups.failing": "En échec",
-  "glance.backups.notSet": "Non configuré",
-  "glance.backups.last": "dernière {when}",
-  "glance.records": "{n, plural, one {# fiche} other {# fiches}}",
 };
 
 /** The words' translator, in the ambient catalog locale. */
