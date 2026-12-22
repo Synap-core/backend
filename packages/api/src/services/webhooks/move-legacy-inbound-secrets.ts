@@ -71,7 +71,7 @@ export async function moveLegacyInboundSecrets(
             secret: webhookSubscriptions.secret,
           })
           .from(webhookSubscriptions)
-          .where(and(eq(webhookSubscriptions.id, id), isLegacyInbound()))
+          .where(eq(webhookSubscriptions.id, id))
           .for("update")
           .limit(1);
         if (!row?.secret) return false;
