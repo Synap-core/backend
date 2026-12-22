@@ -8528,7 +8528,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"column",
 		"cursor",
 		"limit",
-		"workedBy"
+		"workedBy",
+		"search"
 	];
 	readonly "lifecycle.get": readonly [
 		"profileSlug"
@@ -8635,7 +8636,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "views.execute": readonly [
 		"id",
 		"limit",
-		"offset"
+		"offset",
+		"search",
+		"statuses"
 	];
 	readonly "views.get": readonly [
 		"id"
