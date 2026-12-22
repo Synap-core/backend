@@ -70,7 +70,8 @@ const OK: RoomVerdict = { ok: true };
 
 /**
  * The refusal of a key that is not a whole-floor caller on any surface but a
- * room, or null when the caller reads the whole floor. The Hub REST door
+ * room (or the pod's command bar, `frame-bar-grant.ts`, which the door checks
+ * before asking this), or null when the caller reads the whole floor. The Hub REST door
  * (`rest/frame-read.ts`) judges it FIRST, before `frameRead` loads or logs
  * anything: it is the only door the fence widened to such a key. `frameRead`
  * itself does not (other in-process callers, such as the published page, read
@@ -84,7 +85,7 @@ export function frameRoomOnlyRefusal(
   if (frameReadsWhole(grant)) return null;
   return {
     message:
-      "This key reads a room (one conversation) through this door, never a cell, page, board or draft: those are read as the person. A key pinned to spaces cannot read them, whatever it holds.",
+      "This key reads a room (one conversation), or the pod's command bar in a space it reads whole, through this door, never another cell, a page, board or draft: those are read as the person. A key pinned to spaces cannot read them, whatever it holds.",
     missing: FRAME_READ_FULL.filter(
       (subject) => !grantHoldsAction(grant as KeyGrant, subject, "read")
     ).map((subject) => `${subject}.read`),

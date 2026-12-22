@@ -2150,6 +2150,7 @@ export async function enrichProposalsForDisplay(
         isLiveProposalStatus(row.status)
       ),
       ...playbookUpdateReads(row, playbookTargetById),
+      ...personalityUpdateReads(row, request.data),
       ...(isLiveProposalStatus(row.status)
         ? { stepSkills: stepSkillsFor(row.workspaceId) }
         : {}),
@@ -2362,6 +2363,28 @@ function playbookUpdateReads(
   if (!isPlaybookUpdateRow(row) || !isLiveProposalStatus(row.status)) return {};
   const values = playbookById.get(row.targetId);
   return values ? { targetBefore: values } : {};
+}
+
+/**
+ * A personality edit's fields as they stood when it was filed (`__before`,
+ * stored by `services/personalities/propose-personality.ts`; its approval
+ * refuses when they moved since): the before of each row, so the text agents
+ * wear reads as a change (`OBJECT_TEXT_PATH`). Stored, so it holds after the
+ * approval too.
+ */
+function personalityUpdateReads(
+  row: ProposalRow,
+  payload: unknown
+): { targetBefore?: Readonly<Record<string, unknown>> } {
+  if (row.targetType !== "personality") return {};
+  if (row.proposalType.replace(/^personality\./, "") !== "update") return {};
+  const before =
+    payload && typeof payload === "object"
+      ? (payload as Record<string, unknown>).__before
+      : undefined;
+  return before && typeof before === "object" && !Array.isArray(before)
+    ? { targetBefore: before as Record<string, unknown> }
+    : {};
 }
 
 /** A skill as an update's review reads it: its name and its values now. */

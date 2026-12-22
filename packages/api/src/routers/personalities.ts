@@ -29,15 +29,17 @@
  *
  * Reads go through the access layer (registry rule on `personalities`).
  *
- * WRITES are a prompt surface (Synap AI wears the instructions), so in slice 1
- * only a PERSON writes them: these are Kratos-session procedures, which no API
- * key reaches (`protectedProcedure`; no Hub, MCP or key door writes the table:
+ * WRITES are a prompt surface (Synap AI wears the instructions), so only a
+ * PERSON writes them: these are Kratos-session procedures, which no API key
+ * reaches (`protectedProcedure`; no Hub, MCP or key door writes the table:
  * tripwire `personality-writes-person-only`). It is the precedent of the
  * channel agentConfig overlay (tripwire `channel-agent-config-prompt-surface`).
- * A person writes their own; a pod admin the pod-wide ones. An AI writing a
- * personality is a later slice: it brings gate doors, their executors and a
- * shared proposal reading (the readings ratchet admits no new generic door).
- * `status` is in the answer for that day: `proposed` will join `applied`.
+ * A person writes their own; a pod admin the pod-wide ones. An AGENT only
+ * proposes (decision 689e87e9): MCP `synap_create|update|archive_personality`
+ * and the Hub routes file `personality/*` proposals
+ * (`services/personalities/propose-personality.ts`), which always wait for a
+ * person and are applied by their approval
+ * (`routers/proposals/executors/personality.ts`).
  */
 
 import { z } from "zod";

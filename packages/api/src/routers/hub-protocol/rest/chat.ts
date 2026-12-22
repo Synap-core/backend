@@ -140,8 +140,9 @@ export const appChatTurnBodySchema = channelSendMessageInputSchema
  * Who starts or follows this turn: the person (their own session or an app),
  * or an OUTSIDE AI (an agent key, decision 4). A refusal for the AI service's
  * own key (a turn of Synap AI waking Synap AI) and for Synap AI's own key.
+ * Shared with the AI command run (`POST /commands/:id/run`, rest/commands.ts).
  */
-async function turnCaller(
+export async function turnCaller(
   c: HonoContext<{ Variables: HubVariables }>,
   userId: string
 ): Promise<{ agentUserId: string | null } | Response> {
@@ -201,6 +202,52 @@ async function findAppTurn(
   )
     return undefined;
   return turn;
+}
+
+/**
+ * The person's tRPC context of a Synap AI turn a Hub caller starts, as
+ * `/api/chat/turns` builds it, plus `appTurn` (the AI reads under the
+ * person's Synap AI ceiling, never the caller's grant) and, for an OUTSIDE AI,
+ * `outsideAgentTurn` (its text fenced, its grant within its limit bounding the
+ * turn with the ceiling, decisions 4 and 5). Both are set HERE, never from a
+ * request. Shared by the chat turn and the AI command run
+ * (`POST /commands/:id/run`, rest/commands.ts).
+ */
+export async function appTurnContext(
+  c: HonoContext<{ Variables: HubVariables }>,
+  p: {
+    userId: string;
+    workspaceId: string | null;
+    agentUserId: string | null;
+    grant: KeyGrant | null | undefined;
+  }
+): Promise<TrpcContext> {
+  markServedRequest(c.req.raw);
+  return {
+    db: await getDb(),
+    authenticated: true,
+    userId: p.userId,
+    user: null,
+    session: null,
+    req: c.req.raw,
+    workspaceId: p.workspaceId,
+    projectId: null,
+    appTurn: true,
+    ...(p.agentUserId
+      ? {
+          outsideAgentTurn: {
+            agentUserId: p.agentUserId,
+            agentName: await agentDisplayName(p.agentUserId),
+            // The key's grant within the AI's ONE limit (decision 5): a held
+            // AI's wider key never reaches past its capabilities.
+            callerGrant: boundByAgentLimit(
+              p.grant ?? null,
+              await readOutsideAgentLimit(p.agentUserId)
+            ),
+          },
+        }
+      : {}),
+  };
 }
 
 const ErrorSchema = z.object({ error: z.string() });
@@ -374,36 +421,14 @@ export function registerChatRoutes(app: HubHono): void {
       if (!made) return c.json({ error: "Channel not found" }, 404);
     }
 
-    // The person's context, as `/api/chat/turns` builds it, plus `appTurn`:
-    // set HERE, never read from the request.
-    markServedRequest(c.req.raw);
-    const context: TrpcContext = {
-      db: await getDb(),
-      authenticated: true,
+    // The person's context, as `/api/chat/turns` builds it, plus `appTurn`
+    // (and an outside AI's bounds): set HERE, never read from the request.
+    const context = await appTurnContext(c, {
       userId,
-      user: null,
-      session: null,
-      req: c.req.raw,
       workspaceId: target.workspaceId,
-      projectId: null,
-      appTurn: true,
-      // An outside AI's turn: fenced text, and its grant bounds the turn with
-      // Synap AI's ceiling (decision 4). Set HERE, never from the body.
-      ...(agentUserId
-        ? {
-            outsideAgentTurn: {
-              agentUserId,
-              agentName: await agentDisplayName(agentUserId),
-              // The key's grant within the AI's ONE limit (decision 5): a
-              // held AI's wider key never reaches past its capabilities.
-              callerGrant: boundByAgentLimit(
-                grant ?? null,
-                await readOutsideAgentLimit(agentUserId)
-              ),
-            },
-          }
-        : {}),
-    };
+      agentUserId,
+      grant,
+    });
     const { newChannelId: _created, ...turn } = body;
     return streamChatTurn(c, {
       context,

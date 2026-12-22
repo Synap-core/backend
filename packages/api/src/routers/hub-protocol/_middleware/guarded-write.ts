@@ -215,6 +215,8 @@ export const EXTERNAL_HUB_WRITE_ROUTES: readonly string[] = [
   // One provider read, spending the owner's LinkedIn lookup budget (it writes
   // the measured reach back); the effect leaves the pod.
   "POST /channels/linkedin-reach/:personId",
+  // An AI command run: a turn of the person's Synap AI (the IS, AI credits).
+  "POST /commands/:id/run",
 ];
 
 /**
@@ -222,7 +224,9 @@ export const EXTERNAL_HUB_WRITE_ROUTES: readonly string[] = [
  * gate decides what the key may do) that run a write all the same: guarded
  * like any write route (`POST /capabilities/execute` runs a capability;
  * `POST /catalog/refresh` rewrites the `cp_catalog_cache` mirror;
- * `POST /channels/linkedin-reach/:personId` writes a measurement).
+ * `POST /channels/linkedin-reach/:personId` writes a measurement;
+ * `POST /commands/:id/run` makes a thread and a run and starts an AI turn:
+ * a timed-out retry must never run the command twice).
  *
  * NOT here, on purpose: `POST /chat/turns` (and `/chat/stream`) answer an SSE
  * stream and own their retry key (`clientRequestId`: a retry reconnects to the
@@ -233,6 +237,7 @@ export const GUARDED_FENCE_READ_ROUTES: readonly string[] = [
   "POST /capabilities/execute",
   "POST /catalog/refresh",
   "POST /channels/linkedin-reach/:personId",
+  "POST /commands/:id/run",
 ];
 
 /**

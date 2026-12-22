@@ -32,19 +32,10 @@
  *   person may set it, into their own vault. Setting it again rewrites the
  *   same vault row. It is never logged, returned, or put in the audit row.
  */
-import { randomBytes, randomUUID } from "crypto";
+import { randomBytes } from "crypto";
 import { TRPCError } from "@trpc/server";
-import {
-  and,
-  db,
-  eq,
-  isNull,
-  encryptServerSide,
-  isServerVaultAvailable,
-  parseVaultReference,
-} from "@synap/database";
-import { tools, secrets } from "@synap/database/schema";
-import { makeVaultReference } from "@synap-core/types/vault";
+import { and, db, eq } from "@synap/database";
+import { tools } from "@synap/database/schema";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { podPublicOrigin } from "../../utils/deep-links.js";
@@ -55,6 +46,11 @@ import {
   inboundWebhookProviderForTool,
   type InboundWebhookProvider,
 } from "./inbound-webhook-providers.js";
+import {
+  assertWebhookSecretVault,
+  storeWebhookSecret,
+  type WebhookSecretTx,
+} from "./webhook-secret-vault.js";
 
 export interface ProvisionInboundWebhookInput {
   userId: string;
@@ -152,13 +148,7 @@ export async function provisionInboundWebhook(
       message: `The ${provider} webhook is not signed with a secret, so there is none to set.`,
     });
   }
-  if (signingSecret && !isServerVaultAvailable()) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message:
-        "This pod's vault has no server key, so it cannot keep a signing secret. Set VAULT_SERVER_KEY and try again.",
-    });
-  }
+  if (signingSecret) assertWebhookSecretVault();
 
   const minted = await db.transaction(async (tx) => {
     const [locked] = await tx
@@ -254,16 +244,13 @@ export async function provisionInboundWebhook(
   };
 }
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
 /**
  * Encrypt a webhook signing secret into the vault of the person the route
- * redeems it as, and return its `vault://<id>` reference. Rewrites the row the
- * tool already points at when it is theirs, so setting it again never leaves
- * an orphan behind. The row id is the encryption's AAD, so it is fixed first.
+ * redeems it as (`storeWebhookSecret`), and return its `vault://<id>`
+ * reference. Setting it again rewrites the row the tool already points at.
  */
 async function storeSigningSecret(
-  tx: Tx,
+  tx: WebhookSecretTx,
   input: {
     userId: string;
     webhookOwnerId: string;
@@ -281,54 +268,15 @@ async function storeSigningSecret(
         "Only the person this webhook acts for can set its signing secret: it is kept in their vault, where the webhook reads it.",
     });
   }
-  const currentId = input.currentRef
-    ? (parseVaultReference(input.currentRef)?.secretId ?? null)
-    : null;
-  const [existing] = currentId
-    ? await tx
-        .select({ id: secrets.id })
-        .from(secrets)
-        .where(
-          and(
-            eq(secrets.id, currentId),
-            eq(secrets.userId, input.userId),
-            isNull(secrets.deletedAt)
-          )
-        )
-        .limit(1)
-    : [];
-  const secretId = existing?.id ?? randomUUID();
-  const blob = encryptServerSide(input.signingSecret, {
-    column: "secrets.encrypted_data",
-    rowId: secretId,
+  return storeWebhookSecret(tx, {
+    userId: input.userId,
+    workspaceId: input.workspaceId,
+    currentRef: input.currentRef,
+    name: `${input.provider} webhook signing secret`,
+    description: `Verifies the signature of ${input.provider} webhook deliveries to this pod (tool ${input.toolId}).`,
+    serviceId: `webhook:${input.provider}:${input.toolId}`,
+    plaintext: input.signingSecret,
   });
-  if (existing) {
-    await tx
-      .update(secrets)
-      .set({
-        encryptedData: blob.encryptedData,
-        iv: blob.iv,
-        authTag: blob.authTag,
-        encryptionMode: "server",
-        updatedAt: new Date(),
-      })
-      .where(eq(secrets.id, secretId));
-  } else {
-    await tx.insert(secrets).values({
-      id: secretId,
-      userId: input.userId,
-      workspaceId: input.workspaceId,
-      name: `${input.provider} webhook signing secret`,
-      type: "api_key",
-      description: `Verifies the signature of ${input.provider} webhook deliveries to this pod (tool ${input.toolId}).`,
-      serviceId: `webhook:${input.provider}:${input.toolId}`,
-      encryptionMode: "server",
-      encryptedData: blob.encryptedData,
-      iv: blob.iv,
-      authTag: blob.authTag,
-    });
-  }
-  return makeVaultReference(secretId);
 }
 
 /** One installed tool's webhook, as a capability install reports it. */

@@ -84,6 +84,7 @@ import {
   workspaceLensWhere,
   type SQL,
   sessionStarterAgentIdSql,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   DEV_LOOP_EVENT_TYPES,
@@ -991,7 +992,7 @@ export async function readSessionTimelines(
     .from(links)
     .innerJoin(
       focusSessions,
-      eq(drizzleSql`${focusSessions.id}::text`, links.fromId)
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${links.fromId}`))
     )
     .where(
       and(

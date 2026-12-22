@@ -763,6 +763,34 @@ describe("a date Wait has its own job at its time", () => {
   });
 });
 
+describe("a due-time job and a worker clock that reads early", () => {
+  it("fires at its time with the clock a few ms behind (it carries its own due time); without it the date reads not yet", async () => {
+    registerWaitScheduler(scheduleWaitDueJobs);
+    try {
+      const waiter = await session();
+      const due = at(DAY);
+      h.sent = [];
+      await deliver(await pause(waiter, { date: due }));
+      expect(await drain()).toEqual(["waiting"]);
+      const job = h.sent.find(
+        (x) =>
+          x.queue === WAITS_QUEUE && (x.data as { why?: string }).why === "due"
+      )!;
+      const data = job.data as Extract<WaitsJobData, { waitId: string }>;
+      expect(data.dueAt).toBe(new Date(due).toISOString());
+      const behind = new Date(new Date(due).getTime() - 5);
+      // The same job minus its due time: judged by the early clock, not met.
+      const { dueAt: _omitted, ...bare } = data;
+      expect(await handleWaits(bare, behind)).toBe("waiting");
+      expect(await statusOf(waiter)).toBe("paused");
+      expect(await handleWaits(data, behind)).toBe("fired");
+      expect(await statusOf(waiter)).toBe("active");
+    } finally {
+      registerWaitScheduler(null);
+    }
+  });
+});
+
 describe("a date Wait through the real wiring", () => {
   it("registerWaitsReactor registers the scheduler: createWait queues the delayed jobs with no hand registration", async () => {
     registerWaitScheduler(null);

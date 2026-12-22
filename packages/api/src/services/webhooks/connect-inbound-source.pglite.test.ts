@@ -4,7 +4,8 @@
  * approval (the REAL approve door, `applyProposalApproval` → the
  * `webhook/inbound_source.connect` executor) mints the source and hands its
  * secret to Vercel through the installed verbs, and the secret is then found
- * NOWHERE but in the source row itself and in the body Vercel received.
+ * NOWHERE but in the source's vault row (sealed) and in the body Vercel
+ * received.
  *
  * Vercel is the injected dispatch (`triggerProviderAction`): it answers the
  * way the API documents, including echoing the `value` it was sent in
@@ -56,6 +57,11 @@ type Call = {
 };
 
 const h = vi.hoisted(() => ({
+  // The source's secret is kept in the vault (0562), sealed with this key.
+  vaultKey: (process.env.VAULT_SERVER_KEY = "ab".repeat(32)),
+  /** The vault's read on this PGlite (`pgliteResolveVaultSecret`). */
+  redeem: null as
+    null | ((secretId: string, userId: string) => Promise<string | null>),
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -126,6 +132,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: h.db,
     getDb: async () => h.db,
+    // The inbound door redeems the source's secret from the vault: the real
+    // resolver reads the pod's own pg client, which this suite has none of.
+    resolveVaultSecret: (h.redeem = (
+      await import("../../__tests__/pglite-vault.js")
+    ).pgliteResolveVaultSecret(
+      () => h.client!,
+      actual.decryptServerSide as never
+    )),
     EventRepository: RecordingEventRepository,
   };
 });
@@ -528,9 +542,26 @@ const proposalRow = async (id: string) =>
       [id]
     )
   )[0]!;
-const sources = () =>
-  q<{ id: string; name: string; secret: string }>(
-    `select id, name, secret from webhook_subscriptions where direction = 'inbound'`
+/** The inbound sources, each with its secret as the vault gives it to its owner. */
+const sources = async () =>
+  Promise.all(
+    (
+      await q<{
+        id: string;
+        name: string;
+        secret_ref: string;
+        user_id: string;
+      }>(
+        `select id, name, secret_ref, user_id from webhook_subscriptions where direction = 'inbound'`
+      )
+    ).map(async (r) => ({
+      id: r.id,
+      name: r.name,
+      secret: (await h.redeem!(
+        r.secret_ref.replace(/^vault:\/\//, ""),
+        r.user_id
+      ))!,
+    }))
   );
 const writes = () => h.calls.filter((c) => c.method === "POST");
 /** The status moves of one proposal (a table the leak scan reads). */

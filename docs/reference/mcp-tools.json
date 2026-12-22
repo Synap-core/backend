@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 141,
+  "toolCount": 144,
   "entryTools": [
     "synap_ask",
     "synap_orient",
@@ -56,7 +56,10 @@
       "synap_request_deploy_approval",
       "synap_request_access",
       "synap_create_rule",
-      "synap_update_rule"
+      "synap_update_rule",
+      "synap_create_personality",
+      "synap_update_personality",
+      "synap_archive_personality"
     ],
     "data": [
       "synap_create_entity",
@@ -15887,6 +15890,352 @@
           }
         },
         "required": ["ruleId", "intent", "scope"]
+      }
+    },
+    {
+      "name": "synap_create_personality",
+      "title": "Propose a personality",
+      "group": "governance",
+      "annotations": {
+        "title": "Propose a personality",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Propose a new PERSONALITY: a stored way of working an agent wears on a turn (its instructions, the skills it loads, the tools it prefers). It is never made by you: this files ONE proposal and a person approves or refuses it, always; until then nothing wears it. `proposed` is success, never retry. A personality never grants access. Read the existing ones first (GET /api/hub/personalities); to change one, use synap_update_personality. Refused (`status: refused`, `code`, `error`): a slug already taken (live or archived), a pod-wide one your person may not change, or a key with no agent.",
+      "parameters": [
+        {
+          "name": "slug",
+          "type": "string",
+          "required": true,
+          "description": "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+        },
+        {
+          "name": "scope",
+          "type": "enum",
+          "required": false,
+          "description": "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin.",
+          "enum": ["person", "pod"]
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Its name, as the picker shows it."
+        },
+        {
+          "name": "icon",
+          "type": "string",
+          "required": false,
+          "description": "One short generic word for its icon."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "One line shown under its name in the picker."
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "required": false,
+          "description": "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows."
+        },
+        {
+          "name": "skills",
+          "type": "array<string>",
+          "required": false,
+          "description": "Skill slugs a turn wearing it loads."
+        },
+        {
+          "name": "toolEmphasis",
+          "type": "array<string>",
+          "required": false,
+          "description": "Tools it prefers when they fit. Never a grant."
+        },
+        {
+          "name": "modelTier",
+          "type": "enum",
+          "required": false,
+          "description": "A model-tier hint, never a model.",
+          "enum": ["free", "balanced", "advanced", "complex"]
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "required": false,
+          "description": "Why, shown to the person who reviews it. One line."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          },
+          "scope": {
+            "description": "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin.",
+            "type": "string",
+            "enum": ["person", "pod"]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Its name, as the picker shows it."
+          },
+          "icon": {
+            "description": "One short generic word for its icon.",
+            "type": "string",
+            "maxLength": 40
+          },
+          "description": {
+            "description": "One line shown under its name in the picker.",
+            "type": "string",
+            "maxLength": 300
+          },
+          "instructions": {
+            "description": "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows.",
+            "type": "string",
+            "maxLength": 20000
+          },
+          "skills": {
+            "description": "Skill slugs a turn wearing it loads.",
+            "maxItems": 20,
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "toolEmphasis": {
+            "description": "Tools it prefers when they fit. Never a grant.",
+            "maxItems": 20,
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "modelTier": {
+            "description": "A model-tier hint, never a model.",
+            "type": "string",
+            "enum": ["free", "balanced", "advanced", "complex"]
+          },
+          "reasoning": {
+            "description": "Why, shown to the person who reviews it. One line.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["slug", "name"]
+      }
+    },
+    {
+      "name": "synap_update_personality",
+      "title": "Propose a personality edit",
+      "group": "governance",
+      "annotations": {
+        "title": "Propose a personality edit",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Propose an EDIT of a live personality (one you or your person can wear). Send only the fields that change; the rest is kept. It files ONE proposal: a person sees the text before and after and approves or refuses it, always. If the personality changes before they approve, the approval is refused and nothing is written: propose again on the current version. `proposed` is success, never retry. Refused (`status: refused`): no live personality of that slug, an edit that changes nothing, or a pod-wide one your person may not change.",
+      "parameters": [
+        {
+          "name": "slug",
+          "type": "string",
+          "required": true,
+          "description": "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+        },
+        {
+          "name": "scope",
+          "type": "enum",
+          "required": false,
+          "description": "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin.",
+          "enum": ["person", "pod"]
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "Its new name."
+        },
+        {
+          "name": "icon",
+          "type": "string",
+          "required": false,
+          "description": "One short generic word for its icon."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "One line shown under its name in the picker."
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "required": false,
+          "description": "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows."
+        },
+        {
+          "name": "skills",
+          "type": "array<string>",
+          "required": false,
+          "description": "Skill slugs a turn wearing it loads."
+        },
+        {
+          "name": "toolEmphasis",
+          "type": "array<string>",
+          "required": false,
+          "description": "Tools it prefers when they fit. Never a grant."
+        },
+        {
+          "name": "modelTier",
+          "type": "enum",
+          "required": false,
+          "description": "A model-tier hint, never a model.",
+          "enum": ["free", "balanced", "advanced", "complex"]
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "required": false,
+          "description": "Why, shown to the person who reviews it. One line."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          },
+          "scope": {
+            "description": "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin.",
+            "type": "string",
+            "enum": ["person", "pod"]
+          },
+          "name": {
+            "description": "Its new name.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "icon": {
+            "description": "One short generic word for its icon.",
+            "type": "string",
+            "maxLength": 40
+          },
+          "description": {
+            "description": "One line shown under its name in the picker.",
+            "type": "string",
+            "maxLength": 300
+          },
+          "instructions": {
+            "description": "How an agent wearing it works, in plain words: the text the person reviews and every agent wearing it follows.",
+            "type": "string",
+            "maxLength": 20000
+          },
+          "skills": {
+            "description": "Skill slugs a turn wearing it loads.",
+            "maxItems": 20,
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "toolEmphasis": {
+            "description": "Tools it prefers when they fit. Never a grant.",
+            "maxItems": 20,
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "modelTier": {
+            "description": "A model-tier hint, never a model.",
+            "type": "string",
+            "enum": ["free", "balanced", "advanced", "complex"]
+          },
+          "reasoning": {
+            "description": "Why, shown to the person who reviews it. One line.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["slug"]
+      }
+    },
+    {
+      "name": "synap_archive_personality",
+      "title": "Propose archiving a personality",
+      "group": "governance",
+      "annotations": {
+        "title": "Propose archiving a personality",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Propose ARCHIVING a live personality: once a person approves, no agent wears it and it leaves the picker (the row stays; a person can restore it). It files ONE proposal and always waits for a person. `proposed` is success, never retry. Refused (`status: refused`): no live personality of that slug, or a pod-wide one your person may not change.",
+      "parameters": [
+        {
+          "name": "slug",
+          "type": "string",
+          "required": true,
+          "description": "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+        },
+        {
+          "name": "scope",
+          "type": "enum",
+          "required": false,
+          "description": "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin.",
+          "enum": ["person", "pod"]
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "required": false,
+          "description": "Why, shown to the person who reviews it. One line."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "The personality's handle: lowercase letters, digits and dashes (e.g. 'release-editor')."
+          },
+          "scope": {
+            "description": "'person' (default): your person's own. 'pod': every person on the pod wears it; needs your person to be a pod admin.",
+            "type": "string",
+            "enum": ["person", "pod"]
+          },
+          "reasoning": {
+            "description": "Why, shown to the person who reviews it. One line.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["slug"]
       }
     },
     {
