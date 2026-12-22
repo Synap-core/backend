@@ -563,7 +563,7 @@ export function buildImportQualityReport(
     findings.push({
       id: "invented-fields",
       severity: "warn",
-      message: `${inventedFields} field(s) the AI filled were dropped: a status, confidence or verdict the note never states, or a catch-all ("Other"). The records start at their kind's default.`,
+      message: `${inventedFields} field(s) the AI filled were dropped: a status, choice, date or tag the note never states, or a catch-all ("Other"). The records start at their kind's default.`,
       metric: inventedFields,
     });
   }
@@ -573,6 +573,16 @@ export function buildImportQualityReport(
       severity: "warn",
       message: `${restatements} record(s) restated their file's note and were folded into it.`,
       metric: restatements,
+    });
+  }
+
+  const aiLinks = num(stats.aiLinksDropped);
+  if (aiLinks && aiLinks > 0) {
+    findings.push({
+      id: "ai-links-dropped",
+      severity: "info",
+      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, and notes as you linked or filed them.`,
+      metric: aiLinks,
     });
   }
 

@@ -175,7 +175,9 @@ interface SupersededPending {
 async function planRunIdentities(
   ctx: Parameters<typeof lookupImportIdentityCandidates>[0],
   operations: CompositeProposalOperation[],
-  sourceByRef: ReadonlyMap<string, string>
+  sourceByRef: ReadonlyMap<string, string>,
+  /** The run's file hashes, when it names a source root (a moved file). */
+  fileHashByPath: ReadonlyMap<string, string> | undefined
 ) {
   const lookup = await lookupImportIdentityCandidates(ctx, operations);
   const plan = planImportIdentities({
@@ -183,6 +185,7 @@ async function planRunIdentities(
     // Each row's source file, for rows read one per file: two same-name rows
     // from different files are two things, never folded by name (rule 4).
     sourceByRef,
+    fileHashByPath,
     ...lookup,
   });
   const keptRefs = new Set(
@@ -1105,7 +1108,8 @@ export class ImportOrchestrator {
               items.flatMap((it, i) =>
                 it.sourceFile ? [[`src${i}`, it.sourceFile] as const] : []
               )
-            )
+            ),
+            root ? fileHashesOf(input.items) : undefined
           );
           identities = summarizeIdentities(ids.plan);
           proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
@@ -1219,7 +1223,12 @@ export class ImportOrchestrator {
       // a distinct subject (`separate`). Otherwise one same-name row refuses
       // the whole approval at the weak same-name gate.
       // Rows of a table or export carry no source file and fold as before.
-      const runIds = await planRunIdentities(this.ctx, graphOps, fileByRef);
+      const runIds = await planRunIdentities(
+        this.ctx,
+        graphOps,
+        fileByRef,
+        root ? fileHashesOf(input.items) : undefined
+      );
       const { plan: identityPlan, foldedInto } = runIds;
       identities = summarizeIdentities(identityPlan);
       proposedIdentityResolutionByRef = identityPlan.identityResolutionByRef;
@@ -2269,6 +2278,7 @@ export class ImportOrchestrator {
     let entityCount = 0;
     let relationCount = 0;
     let duplicatesMerged = 0;
+    let aiLinksDropped = 0;
     let linkedToExisting = 0;
     let documentCount = 0;
     let degradedToNote = 0;
@@ -2379,6 +2389,7 @@ export class ImportOrchestrator {
       entityCount += deep.stats.entityCount;
       relationCount += deep.stats.relationCount;
       duplicatesMerged += deep.stats.duplicatesMerged;
+      aiLinksDropped += deep.stats.aiLinksDropped;
       linkedToExisting += deep.stats.linkedToExisting;
       documentCount += deep.stats.documentCount;
       degradedToNote += deep.stats.degradedToNote;
@@ -2444,7 +2455,8 @@ export class ImportOrchestrator {
               ]
             : []
         )
-      )
+      ),
+      root ? fileHashesOf(input.items) : undefined
     );
     const baseIdentities = summarizeIdentities(ids.plan);
     const proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
@@ -2557,6 +2569,7 @@ export class ImportOrchestrator {
       entityCount,
       relationCount,
       duplicatesMerged,
+      aiLinksDropped,
       linkedToExisting,
       documentCount,
       degradedToNote,
