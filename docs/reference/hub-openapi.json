@@ -7290,6 +7290,10 @@
               "type": "object",
               "properties": {
                 "id": { "type": "string" },
+                "connectionIds": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
                 "store": {
                   "type": "string",
                   "enum": [
