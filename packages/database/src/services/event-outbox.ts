@@ -131,7 +131,7 @@ export async function insertEventOutbox(
   // subjects (a purge's de-index facts): nothing in it can conflict, and
   // `seq` orders a subject's own rows only (the claim waits on an earlier
   // row of the SAME subject_key), so the run is ONE insert, in chunks.
-  for (let i = 0; i < rows.length; ) {
+  for (let i = 0; i < rows.length;) {
     const run = keylessDistinctRun(rows, i);
     if (run.length > 1) {
       const byId = new Map<string, OwedEventRow>();

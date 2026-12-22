@@ -270,13 +270,12 @@ const CATALOG_DELIVERY: ReadonlyMap<string, "log" | "signal"> = new Map(
       string,
       { type: string; reach?: string; class?: string }
     >
-  ).flatMap(
-    (e): Array<[string, "log" | "signal"]> =>
-      e.class === "projection-signal"
-        ? [[e.type, "signal" as const]]
-        : e.reach === "log"
-          ? [[e.type, "log" as const]]
-          : []
+  ).flatMap((e): Array<[string, "log" | "signal"]> =>
+    e.class === "projection-signal"
+      ? [[e.type, "signal" as const]]
+      : e.reach === "log"
+        ? [[e.type, "log" as const]]
+        : []
   )
 );
 
