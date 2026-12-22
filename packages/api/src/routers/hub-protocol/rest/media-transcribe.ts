@@ -28,8 +28,8 @@ import { chatStreamPermittedSomewhere } from "./chat.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import {
+  errCode,
   hasScope,
-  httpStatusForTrpcError,
   type HubHono,
   type HubVariables,
 } from "./_shared.js";
@@ -149,10 +149,9 @@ export function registerMediaTranscribeRoutes(app: HubHono): void {
     try {
       assertAiRateLimit(admitted.userId);
     } catch (err) {
-      return c.json(
-        { error: (err as Error).message },
-        httpStatusForTrpcError(err)
-      );
+      // `httpStatusForTrpcError` has no 429: it would answer a 500.
+      if (errCode(err) !== "TOO_MANY_REQUESTS") throw err;
+      return c.json({ error: (err as Error).message }, 429);
     }
     return answerTranscription(c, admitted.userId);
   });
