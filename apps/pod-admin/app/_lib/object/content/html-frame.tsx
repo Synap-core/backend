@@ -656,9 +656,9 @@ export function KeptMark({
   if (state.state === "fresh" || state.state === "refused") return null;
   if (state.state === "refreshing" && quiet) return null;
   const t = frameT();
-  // The console's one time-of-day door: the reader's own clock style, as
-  // every other time in the console (22 Dec 2026 dogfood: "10:10 PM" beside a
-  // page reading "22:11").
+  // The console's time-of-day door: the reader's own clock style, as the
+  // console's timestamps and backup times read (22 Dec 2026 dogfood: "10:10 PM"
+  // beside a page reading "22:11").
   const time = "since" in state ? formatTimeOfDay(new Date(state.since)) : "";
   return (
     <div
