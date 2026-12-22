@@ -124,8 +124,7 @@ function looksLikeJobInsert(sql: string, result: unknown): boolean {
 export function wakeQueueWhenNextDue(boss: PgBoss, name: string): void {
   (
     (boss as unknown as Record<symbol, unknown>)[NEXT_DUE] as
-      | ((n: string) => void)
-      | undefined
+      ((n: string) => void) | undefined
   )?.(name);
 }
 
@@ -137,8 +136,7 @@ export function applyArrivalNotify(boss: PgBoss): void {
   // A test double is not a pg-boss: no adapter to hook, so no arrival push.
   // (A real PgBoss always has getDb().executeSql; that path is unchanged.)
   const db = (typeof boss.getDb === "function" ? boss.getDb() : undefined) as
-    | Executor
-    | undefined;
+    Executor | undefined;
   if (!db || typeof db.executeSql !== "function") {
     logger.warn("pg-boss has no db adapter to hook; job arrival is not pushed");
     return;
@@ -263,8 +261,7 @@ export function applyArrivalNotify(boss: PgBoss): void {
 
   const wrap = (fn: string, optionsAt: number) => {
     const original = target[fn] as
-      | ((...a: unknown[]) => Promise<unknown>)
-      | undefined;
+      ((...a: unknown[]) => Promise<unknown>) | undefined;
     if (typeof original !== "function") return;
     const bound = original.bind(boss);
     target[fn] = async (...args: unknown[]) => {
@@ -291,8 +288,7 @@ export function applyArrivalNotify(boss: PgBoss): void {
   wrap("sendDebounced", 2);
 
   const insert = target.insert as
-    | ((...a: unknown[]) => Promise<unknown>)
-    | undefined;
+    ((...a: unknown[]) => Promise<unknown>) | undefined;
   if (typeof insert === "function") {
     const bound = insert.bind(boss);
     target.insert = async (...args: unknown[]) => {
