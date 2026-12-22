@@ -1035,10 +1035,11 @@ const coreProcedures = {
 
       const perm = await checkPermissionOrPropose({
         ...gate,
-        // `name` and `preview` are for the review card; the approval reads
-        // `slug` and `on`, and plans again from the space as it is then.
+        // The names and the preview are for the review card; the approval
+        // reads `slug` and `on`, and plans again from the space as it is then.
         data: {
           ...gate.data,
+          spaceName: plan.space.name,
           extensionName: plan.name,
           preview: [plan.preview, ...plan.warnings].join(" "),
         },

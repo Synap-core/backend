@@ -105,7 +105,9 @@ import { runWithActingAgent } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerWorkspaceExecutors } from "../../routers/proposals/executors/workspace.js";
+import { storedProposalFields } from "../../routers/proposals/executors/shared.js";
 import { workspacesRouter } from "../../routers/workspaces.js";
+import { buildProposalSummary } from "../../utils/permission-check.js";
 
 const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
   (await h.client!.query<T>(sql, p)).rows;
@@ -436,7 +438,10 @@ const state = async () => {
     ),
     records: await q(`select * from entities order by id`),
     links: await q(`select * from links order by id`),
-    sessions: await q(`select * from focus_sessions order by id`),
+    // Its own runs: the gate opens a session for an agent's proposals.
+    sessions: await q(
+      `select * from focus_sessions where playbook_id is not null order by id`
+    ),
     kinds: await q(`select * from profiles order by id`),
   };
 };
@@ -777,6 +782,11 @@ describe("governance", () => {
     const [filed] = await q<Record<string, any>>(`select * from proposals`);
     expect(JSON.stringify(filed!.data)).toContain(
       "Grants is off in Operations"
+    );
+    // The title names the extension and the space, never one as the other.
+    const asked = storedProposalFields(filed as never);
+    expect(buildProposalSummary("workspace", "update", asked)).toBe(
+      'Switch "Grants" off in Operations'
     );
     h.inlineTransactions = false;
     const out = await proposalExecRegistry
