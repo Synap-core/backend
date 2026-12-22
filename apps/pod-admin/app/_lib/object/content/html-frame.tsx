@@ -51,7 +51,7 @@ import {
 import { QueryClientContext } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import { trpc } from "../../../../lib/trpc";
-import { humanizeBytes } from "../../../../lib/format";
+import { formatTimeOfDay, humanizeBytes } from "../../../../lib/format";
 import { personThemeFrameCss } from "../../../../lib/theme-frame";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
@@ -653,17 +653,13 @@ export function KeptMark({
   quiet?: boolean;
   onRun: () => void;
 }) {
-  const locale = useConsoleLocale();
   if (state.state === "fresh" || state.state === "refused") return null;
   if (state.state === "refreshing" && quiet) return null;
   const t = frameT();
-  const time =
-    "since" in state
-      ? new Intl.DateTimeFormat(locale, {
-          hour: "2-digit",
-          minute: "2-digit",
-        }).format(state.since)
-      : "";
+  // The console's one time-of-day door: the reader's own clock style, as
+  // every other time in the console (22 Dec 2026 dogfood: "10:10 PM" beside a
+  // page reading "22:11").
+  const time = "since" in state ? formatTimeOfDay(new Date(state.since)) : "";
   return (
     <div
       role="status"

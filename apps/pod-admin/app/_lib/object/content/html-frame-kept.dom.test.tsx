@@ -69,6 +69,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { HtmlFrame } from "./html-frame";
 import { en } from "./frame-copy";
+import { formatTimeOfDay } from "../../../../lib/format";
 
 const PAGE =
   "<!doctype html><html><body><script>window.synap.query('sessions.get',{id:'s-1'})</script></body></html>";
@@ -248,5 +249,14 @@ describe("a page drawn from kept answers, when its refresh settles", () => {
     await loadedOnce();
     expect(fake.made).toHaveLength(0);
     expect(frame()).not.toBeNull();
+  });
+
+  it("says the kept answer's time with the console's one time-of-day door", async () => {
+    await mount();
+    const since = new Date("2026-12-22T21:10:00Z").getTime();
+    await settle({ state: "refreshing", since });
+    expect(container.textContent).toContain(
+      en["kept.refreshing"].replace("{time}", formatTimeOfDay(new Date(since)))
+    );
   });
 });
