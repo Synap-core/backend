@@ -65,7 +65,8 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * The most files the allowlist may hold: its length (rule 2 above). Raised
  * from 50 to 52 when the detector learned `query.events.find…` (finding
  * 55840672: enrichment-projector.ts, metadata-projector.ts). Lowered to 43
- * when status-groups.ts and interaction-evidence.ts moved off the log.
+ * when status-groups.ts and interaction-evidence.ts moved off the log, and
+ * since then to the value below as more files left it.
  */
 const CEILING = 33;
 
