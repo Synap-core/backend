@@ -1,7 +1,7 @@
 /**
  * The large-approval lines, rendered (react-dom/server; pod-admin's vitest
  * runs in node): what the toast and the review's decision bar draw from one
- * copy. A failed read keeps a bar AND offers Retry; a stopped run draws no
+ * copy. A failed read keeps a bar AND offers Try again; a stopped run draws no
  * bar (it is not moving) but says why.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -42,7 +42,7 @@ describe("ApprovalProgressLines", () => {
     expect(html).not.toContain("<button");
   });
 
-  it("a failed read: still a bar (it may be running) and Retry", () => {
+  it("a failed read: still a bar (it may be running) and Try again", () => {
     const html = render(
       <ApprovalProgressLines copy={progressUnavailable()} onRetry={() => {}} />
     );

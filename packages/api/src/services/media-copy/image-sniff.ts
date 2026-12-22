@@ -83,13 +83,35 @@ export function sniffImageFormat(head: Uint8Array): SniffedImageFormat | null {
     .decode(head.subarray(0, FORMAT_SNIFF_HEAD_BYTES))
     .replace(/^\uFEFF/, "")
     .trimStart();
-  if (
-    /^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE\s+svg[^>]*>\s*)?<svg[\s>]/i.test(
-      text
-    )
-  )
-    return "image/svg+xml";
-  return null;
+  return startsWithSvg(text) ? "image/svg+xml" : null;
+}
+
+/**
+ * True when markup opens with `<svg`, after an optional XML declaration, any
+ * comments and an optional SVG doctype. One forward pass: each step looks for
+ * its own end once and never goes back.
+ */
+function startsWithSvg(text: string): boolean {
+  let at = 0;
+  const skipSpace = () => {
+    while (at < text.length && /\s/.test(text[at]!)) at++;
+  };
+  /** Step past `close`, found from `from`; false when it is not there. */
+  const skipTo = (close: string, from: number): boolean => {
+    const end = text.indexOf(close, from);
+    if (end < 0) return false;
+    at = end + close.length;
+    skipSpace();
+    return true;
+  };
+  const opensWith = (word: string) =>
+    text.slice(at, at + word.length).toLowerCase() === word;
+
+  if (opensWith("<?xml") && !skipTo(">", at + 5)) return false;
+  while (opensWith("<!--")) if (!skipTo("-->", at + 4)) return false;
+  if (/^<!doctype\s+svg/i.test(text.slice(at, at + 64)) && !skipTo(">", at))
+    return false;
+  return /^<svg[\s>]/i.test(text.slice(at, at + 5));
 }
 
 /** Pixel size read from the header; absent when the header does not carry it. */

@@ -109,4 +109,29 @@ describe("sniffImageFormat: the bytes name the format (finding be596c79)", () =>
     expect(sniffImageFormat(new Uint8Array(0))).toBeNull();
     expect(sniffImageFormat(enc("<html><svg></svg></html>"))).toBeNull();
   });
+
+  it.each([
+    ["comments before the tag", "<!-- a --><!-- b -->\n<svg>", true],
+    ["a tag named inside a comment", "<!-- <svg> --><svg>", true],
+    [
+      "declaration, comment and doctype",
+      '<?xml version="1.0"?>\n<!-- x -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD">\n<SVG width="1">',
+      true,
+    ],
+    ["a comment that never closes", "<!-- <svg>", false],
+    ["a declaration that never closes", "<?xml <svg", false],
+    ["another tag after a comment", "<!-- a --><html><svg>", false],
+    ["text between comments", "<!-- a --> x <!-- b --><svg>", false],
+    ["a longer tag name", "<svgfoo>", false],
+    ["an HTML doctype", "<!doctype html><svg>", false],
+  ])("SVG markup: %s", (_n, body, isSvg) => {
+    expect(sniffImageFormat(enc(body))).toBe(isSvg ? "image/svg+xml" : null);
+  });
+
+  it("a full head of comments is read in one pass", () => {
+    const body = enc("<!---->".repeat(200));
+    const start = performance.now();
+    expect(sniffImageFormat(body)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(200);
+  });
 });

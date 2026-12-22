@@ -193,6 +193,15 @@ describe("a kind at work", () => {
     expect(out).not.toContain("None yet");
   });
 
+  it("a stage whose count could not be read is said with Try again", () => {
+    const stages = stageRows(OPTIONS, COLUMNS).map((s, i) =>
+      i === 0 ? { ...s, count: null } : s
+    );
+    const out = draw(ctx({}, { stages }));
+    expect(out).toContain("Couldn’t count 1 stage.");
+    expect(out).toMatch(/<button[^>]*>(?:(?!<\/button>)[\s\S])*Try again/);
+  });
+
   it("a kind with no declared stages says so, a fact and not a failure", () => {
     const out = draw(
       ctx(

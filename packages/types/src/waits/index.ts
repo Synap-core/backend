@@ -58,3 +58,11 @@ export {
   type UntilProblemOptions,
   type UntilTarget,
 } from "../lifecycle/hold.js";
+export {
+  OPEN_THINGS_OF_SUBJECT,
+  OPEN_THING_KINDS,
+  WAIT_COVERAGE,
+  undeclaredOpenThings,
+  type OpenThingKind,
+  type WaitCoverage,
+} from "./coverage.js";

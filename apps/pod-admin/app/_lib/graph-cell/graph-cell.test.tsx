@@ -8,9 +8,9 @@
  *    no space (rules out "pod admin draws the map" and "the map reads one
  *    space's lens on a pod-wide page");
  *  - no bundle, or a bundle without the cell: the plan note with what the
- *    map draws, no Retry, no frame (rules out "a blank" and "an error tone
+ *    map draws, no Try again, no frame (rules out "a blank" and "an error tone
  *    for a pod with no plan");
- *  - a failed renderer read: the failure with Retry, never the plan note
+ *  - a failed renderer read: the failure with Try again, never the plan note
  *    (rules out "a failed read reads as no plan");
  *  - the three maps are the bundle's three cell names, each with its own
  *    words.
@@ -99,7 +99,7 @@ describe("the pod's maps are the bundle's cells", () => {
     }
   });
 
-  it("no bundle, or a bundle without the cell: the plan note with what it draws, no Retry, no frame", () => {
+  it("no bundle, or a bundle without the cell: the plan note with what it draws, no Try again, no frame", () => {
     const bodies: Record<GraphMapId, string> = {
       "data-map": "the things this pod holds",
       "engine-map": "processes, automations and tools",
@@ -115,20 +115,20 @@ describe("the pod's maps are the bundle's cells", () => {
         const out = draw(map, s);
         expect(out).toContain("The map comes with a Synap plan");
         expect(out).toContain(bodies[map]);
-        expect(out).not.toContain("Retry");
+        expect(out).not.toContain("Try again");
         expect(out).not.toContain("<iframe");
         expect(h.cellAsked).toEqual([]);
       }
     }
   });
 
-  it("a failed renderer read: the failure with Retry, never the plan note", () => {
+  it("a failed renderer read: the failure with Try again, never the plan note", () => {
     const out = draw("data-map", {
       isLoading: false,
       error: { data: { code: "INTERNAL_SERVER_ERROR" } },
       data: undefined,
     });
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).not.toContain("comes with a Synap plan");
   });
 

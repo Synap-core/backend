@@ -103,7 +103,7 @@ export const en = {
   "user.signOutFailed.title": "Couldn’t sign you out",
   "user.signOutFailed.hint":
     "The pod didn’t confirm. You’re still signed in. Try again.",
-  retry: "Retry",
+  retry: "Try again",
   "waiting.review": "Review",
   "listSearch.rules": "Search automations…",
   "rules.anyProcess": "In a process or not",

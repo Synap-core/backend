@@ -133,10 +133,10 @@ describe("The old check of paused work: each state", () => {
   });
 
   // Catches: a failed read drawn as a calm "On".
-  it("a failed read is an error with Retry, never a state", () => {
+  it("a failed read is an error with Try again, never a state", () => {
     const out = render({ kind: "failed", onRetry: () => {} });
     expect(out).toContain("Couldn’t read this setting.");
-    expect(out).toContain(">Retry<");
+    expect(out).toContain(">Try again<");
     expect(out).not.toContain(">On<");
   });
 

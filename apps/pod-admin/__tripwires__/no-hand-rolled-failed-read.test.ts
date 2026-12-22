@@ -19,9 +19,7 @@ import { fileURLToPath } from "node:url";
 const APP_ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const THE_ONE = "app/(admin)/components/resource-row.tsx";
 
-const NOT_YET: Readonly<Record<string, string>> = {
-  "app/(admin)/knowhow/": "the Know-how lane owns these pages (UX round 2)",
-};
+const NOT_YET: Readonly<Record<string, string>> = {};
 
 const RED = /\btext-(danger|status-down)\b/;
 const RETRY =
