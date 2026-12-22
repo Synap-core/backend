@@ -378,15 +378,28 @@ async function agentDefaultFor(
   userId: string
 ): Promise<TurnPersonality | null> {
   const agentId = await findPersonalAgentUserId(db, userId);
-  if (!agentId) return null;
+  return agentId ? agentDefaultPersonality(agentId, userId) : null;
+}
+
+/**
+ * ONE agent's default personality: its `users.agent_role`, resolved for its
+ * person (`liveRowFor`). Read only: no default, or one the person can no
+ * longer wear (archived), is none. The person's Synap AI wears it in chat
+ * (`agentDefaultFor`); an agent that connects from outside wears it outside a
+ * hand-off (the standing read, `services/knowhow/standing-for-agent.ts`).
+ */
+export async function agentDefaultPersonality(
+  agentUserId: string,
+  personUserId: string
+): Promise<TurnPersonality | null> {
   const [agent] = await db
     .select({ role: users.agentRole })
     .from(users)
-    .where(eq(users.id, agentId))
+    .where(eq(users.id, agentUserId))
     .limit(1);
   const slug = agent?.role?.trim();
   if (!slug || !PersonalitySlugSchema.safeParse(slug).success) return null;
-  const row = await liveRowFor(userId, slug);
+  const row = await liveRowFor(personUserId, slug);
   return row ? toTurnPersonality(row) : null;
 }
 
