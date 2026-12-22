@@ -148,9 +148,14 @@ function read(
 }
 
 /** Each op of the room's set with the params it is read with in ROOM. */
+// A room reads its one conversation: the question and the request it names
+// are the room's own (a session of this channel, a request filed from it),
+// never any id (`frame-room-grant.ts` ties them).
+const ROOM_SESSION = randomUUID();
+const ROOM_PROPOSAL = randomUUID();
 const PARAMS: Record<string, Record<string, unknown>> = {
-  "sessions.ask": { id: randomUUID(), slot: "pick-a-name" },
-  "proposals.get": { id: randomUUID() },
+  "sessions.ask": { id: ROOM_SESSION, slot: "pick-a-name" },
+  "proposals.get": { id: ROOM_PROPOSAL },
   "users.me": {},
 };
 const paramsOf = (op: string, channelId = ROOM) =>
@@ -208,6 +213,14 @@ beforeAll(async () => {
             ($4, $2, $3, 'group', 'workspace', 'active', 'Room 2'),
             ($5, $6, $3, 'thread', 'workspace', 'active', 'Private')`,
     [ROOM, ME, WA, ROOM_2, THREAD_OTHER, OTHER]
+  );
+  await q(
+    `insert into focus_sessions (id, user_id, workspace_id, channel_id) values ($1, $2, $3, $4)`,
+    [ROOM_SESSION, ME, WA, ROOM]
+  );
+  await q(
+    `insert into proposals (id, created_by, workspace_id, thread_id) values ($1, $2, $3, $4)`,
+    [ROOM_PROPOSAL, ME, WA, ROOM]
   );
 }, 120_000);
 

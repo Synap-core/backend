@@ -50,6 +50,7 @@ import {
   drizzleSql,
   eq,
   focusSessions,
+  getRequestGrant,
   inArray,
   isNull,
   links,
@@ -86,6 +87,7 @@ import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { buildProposalGraph } from "../../routers/proposals/display.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import { sessionHolderReadable } from "../../access/grant-door-fence.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { proposalNameDataSql } from "../proposals/proposal-name-sql.js";
 import {
@@ -364,17 +366,29 @@ async function readRoomChildren(
   const channelIds = rows
     .map((r) => r.channelId)
     .filter((c): c is string => !!c);
+  // Who holds a child and its runners are the person's AGENTS: a key bounded
+  // by a grant gets them only when it reads `agent` (as the Hub REST session
+  // door gives `holder` and `runners`, `sessionHolderReadable`); otherwise
+  // both are absent, never a failed read.
+  const readsAgents = sessionHolderReadable(getRequestGrant());
   const [holders, runners, lastLines] = await Promise.all([
-    readSessionHolders(rows, { ...reader, database, now }).catch(
-      (err): null => {
-        logger.warn({ err, sessionId }, "session room: holders read failed");
-        return null;
-      }
-    ),
-    loadSessionRunnersFor(ids, { now, database }).catch((err): null => {
-      logger.warn({ err, sessionId }, "session room: runners read failed");
-      return null;
-    }),
+    !readsAgents
+      ? null
+      : readSessionHolders(rows, { ...reader, database, now }).catch(
+          (err): null => {
+            logger.warn(
+              { err, sessionId },
+              "session room: holders read failed"
+            );
+            return null;
+          }
+        ),
+    !readsAgents
+      ? null
+      : loadSessionRunnersFor(ids, { now, database }).catch((err): null => {
+          logger.warn({ err, sessionId }, "session room: runners read failed");
+          return null;
+        }),
     readLastLines(database, reader.userId, channelIds).catch((err): null => {
       logger.warn({ err, sessionId }, "session room: last lines read failed");
       return null;
@@ -392,8 +406,14 @@ async function readRoomChildren(
         status: r.status,
         statusLabel: resolveStatusLabel(r.status),
         createdAt: iso(r.createdAt),
-        holder: holders ? (holders.get(r.id) ?? failed) : failed,
-        runners: runnerList ? { status: "ok", items: runnerList } : failed,
+        ...(readsAgents
+          ? {
+              holder: holders ? (holders.get(r.id) ?? failed) : failed,
+              runners: runnerList
+                ? { status: "ok", items: runnerList }
+                : failed,
+            }
+          : {}),
         handedRole: record(r.handedRole),
         lastMessage: !r.channelId
           ? null
