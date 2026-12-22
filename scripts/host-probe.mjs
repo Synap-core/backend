@@ -73,11 +73,15 @@ export function probeRootWritable(dir, fs = {}) {
     if (fd !== undefined) {
       try {
         close(fd);
-      } catch {}
+      } catch {
+        // best effort: the probe already failed, only the verdict matters
+      }
     }
     try {
       unlink(path);
-    } catch {}
+    } catch {
+      // best effort: the temp file may never have been created
+    }
     return false;
   }
 }
