@@ -1085,7 +1085,7 @@ generate_kratos_config() {
                     "${_cp_url%/}/pods/oidc/provision" 2>/dev/null || echo "")
                 _delivered=$(printf '%s' "$_resp" | grep -oE '"delivered"[[:space:]]*:[[:space:]]*true' | head -1)
             fi
-            # 2. Read the client the pod holds, whether or not the CP answered:
+            # 2. Read the pushed client the pod holds, whether or not the CP answered:
             #    the CP keeps a pod's client stable (same id and secret on every
             #    provision), so the stored one is the right one. A CP that was
             #    restarting during this update must not take "Continue with
