@@ -510,6 +510,10 @@ describe("content is drawn, never injected", () => {
         // A scope's Home: its bound cell (one frame per page, anchored to the
         // space or the project) or its bound view (`scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A kind's Records tab draws the kind's saved table, board or grid
+        // (one view frame at a time, the one the view switch shows; founder,
+        // 22 Dec 2026: the renderer's views, never a pod admin copy).
+        join("app", "(admin)", "kinds", "_lib", "kind-records.tsx"),
         // A document's Look picker: the selected look drawing the document,
         // one frame while the picker is open (`look-picker.test.tsx`).
         join("app", "_lib", "look-picker", "look-picker.tsx"),
