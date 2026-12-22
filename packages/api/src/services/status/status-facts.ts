@@ -827,6 +827,9 @@ export function holdWaitingOnRef(
         waitKind: "devbox_job",
       };
     }
+    if (dev.ref.kind === "host") {
+      return { kind: "thing", label: dev.label, waitKind: "host_down" };
+    }
     return dev.url
       ? { kind: "pull_request", url: dev.url, label: dev.label }
       : { kind: "thing", label: dev.label };

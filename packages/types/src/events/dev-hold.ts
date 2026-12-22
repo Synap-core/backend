@@ -24,9 +24,9 @@
  *            `devbox <name>`, what the devbox producer posts) that ended after
  *            the pause began; with `to`, only that verdict. Job names are
  *            reused, so an earlier run of the same name says nothing.
- *  - `host:` the newest `host.health` of that host name (`data.host`) observed
- *            after the pause began says `healthy: true`. One saying `false`
- *            resumes nothing; a server that never recovers never wakes it.
+ *  - `host:` a `host.health` of that host name (`data.host`) with
+ *            `healthy: true`, recorded after the pause began. One saying
+ *            `false` resumes nothing; a later one does not undo the resume.
  *  - `ai:`   no dev event: the pod's own pull of its AI availability
  *            (`aiHoldMet`) reads AI available, checked after the pause began.
  */
@@ -55,7 +55,7 @@ import {
   type DevLoopEventRowLike,
 } from "./pr-state.js";
 
-/** The observation type a host posts for its health (catalogued by lane A, `host.health`). */
+/** The observation type a host posts for its health. */
 export const HOST_HEALTH_EVENT_TYPE = "host.health";
 
 /**
@@ -373,14 +373,13 @@ export function holdSettled(
         (row, data) =>
           row.type === HOST_HEALTH_EVENT_TYPE &&
           data.host === ref.name &&
+          data.healthy === true &&
           new Date(row.timestamp).getTime() > sinceMs,
         (row) => new Date(row.timestamp).getTime()
       );
-      // The newest reading decides: a host that fell sick again since says
-      // nothing a waiter means (the reader hands only the healthy ones).
-      return seen?.data.healthy === true
-        ? { by: "host_healthy", ...factOf(seen.row) }
-        : null;
+      // A healthy reading newer than the pause resumes it, even if the host
+      // fell sick again since: the waiter is woken to look.
+      return seen ? { by: "host_healthy", ...factOf(seen.row) } : null;
     }
   }
 }

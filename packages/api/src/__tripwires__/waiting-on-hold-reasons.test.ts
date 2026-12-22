@@ -121,6 +121,9 @@ describe("holds ↔ wait kinds", () => {
       expect(waitKindOf({ kind: "hold", on, devRef: "job" })).toBe(
         "devbox_job"
       );
+      expect(waitKindOf({ kind: "hold", on, devRef: "host" })).toBe(
+        "host_down"
+      );
     }
   });
 });

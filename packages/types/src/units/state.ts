@@ -573,6 +573,7 @@ const WAIT_KIND_STATE_INPUT = {
   agent_stopped: { idle: true },
   ci: { waitKind: "ci" },
   devbox_job: { waitKind: "devbox_job" },
+  host_down: { waitKind: "host_down" },
   merge_queue: { waitKind: "merge_queue" },
   red_main: { waitKind: "red_main" },
   deploy: { waitKind: "deploy" },

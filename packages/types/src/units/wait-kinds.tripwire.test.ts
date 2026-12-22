@@ -61,6 +61,7 @@ const DECIDED_KINDS = [
   "agent_stopped",
   "ci",
   "devbox_job",
+  "host_down",
   "merge_queue",
   "red_main",
   "deploy",
@@ -120,6 +121,7 @@ describe("the one map table → waitKind", () => {
     expect(waitKindOf({ kind: "hold", on, devRef: "pr" })).toBe("ci");
     expect(waitKindOf({ kind: "hold", on, devRef: "main" })).toBe("red_main");
     expect(waitKindOf({ kind: "hold", on, devRef: "job" })).toBe("devbox_job");
+    expect(waitKindOf({ kind: "hold", on, devRef: "host" })).toBe("host_down");
     expect(waitKindOf({ kind: "hold", on, devRef: null })).toBe("vendor");
   });
 

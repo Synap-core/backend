@@ -2754,6 +2754,7 @@ export const WAIT_KIND_LABELS = {
   ci: "CI",
   // A person reads "tests running", never a job's name (D-R4).
   devbox_job: "Tests running",
+  host_down: "Server down",
   merge_queue: "Merge queue",
   red_main: "Red main",
   deploy: "Deploy",

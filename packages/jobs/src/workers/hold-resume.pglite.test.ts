@@ -663,6 +663,29 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     expect(await statusOf("focus_sessions", onMain)).toBe("active");
   });
 
+  it("a host hold resumes on its owner's healthy host.health after the pause; unhealthy, older, another host's or another owner's resume nothing", async () => {
+    const onHost = await pausedOn("host:devbox", "healthy");
+    const health = (user: string, host: string, healthy: boolean, at?: Date) =>
+      devFact(user, "host.health", { host, healthy }, at);
+    await health("u1", "devbox", true, new Date(Date.now() - DAY));
+    await health("u1", "devbox", false);
+    await health("u1", "other", true);
+    await health("u2", "devbox", true);
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(0);
+    expect(await statusOf("focus_sessions", onHost)).toBe("paused");
+
+    await health("u1", "devbox", true, new Date(Date.now() + 2_000));
+    // Sick again afterwards: the healthy reading already resumed it.
+    await health("u1", "devbox", false, new Date(Date.now() + 3_000));
+    expect((await handleHoldResume({}, new Date())).resumed).toBe(1);
+    expect(await statusOf("focus_sessions", onHost)).toBe("active");
+    expect(await lastOwed(onHost)).toMatchObject({
+      from: "paused",
+      to: "active",
+      actorKind: "system",
+    });
+  });
+
   it("a main hold reads its owner's newest snapshot off the projection (repo_state); the log alone resumes nothing", async () => {
     const RELAY = "Synap-core/relay-app";
     const onMain = await pausedOn(`main:${RELAY}`);

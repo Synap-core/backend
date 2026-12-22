@@ -504,9 +504,9 @@ describe("a hold on a host (host:<name>)", () => {
     expect(met(HOST, {}, SINCE, [health(3, false)])).toBe(false);
     expect(met(HOST, {}, SINCE, [health(-5, true)])).toBe(false);
     expect(met(HOST, {}, SINCE, [health(3, true, "other")])).toBe(false);
-    // The newest reading decides: sick again since.
+    // A healthy reading after the pause resumes it, even if sick again since.
     expect(met(HOST, {}, SINCE, [health(3, true), health(5, false)])).toBe(
-      false
+      true
     );
     expect(met(HOST, {}, SINCE, [])).toBe(false);
   });

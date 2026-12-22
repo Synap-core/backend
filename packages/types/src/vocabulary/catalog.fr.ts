@@ -658,6 +658,7 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "waitKind.agent_stopped": "Agent arrêté",
   "waitKind.ci": "CI",
   "waitKind.devbox_job": "Tests en cours",
+  "waitKind.host_down": "Serveur en panne",
   "waitKind.merge_queue": "File de fusion",
   "waitKind.red_main": "Main en échec",
   "waitKind.deploy": "Déploiement",

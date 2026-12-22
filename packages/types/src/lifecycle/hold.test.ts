@@ -519,8 +519,6 @@ describe("a hold on a DEV FACT (pr: / main: / job:)", () => {
   });
 });
 
-// Plan 07f8a997 "Agents wait on anything", W1 part C: sleep until the person
-// answers or decides.
 describe("a hold on a HOST (host:<name>)", () => {
   const pauseOn = (until: { moves: string; to?: string }) =>
     decideMoveHold({
@@ -534,9 +532,22 @@ describe("a hold on a HOST (host:<name>)", () => {
       kind: "host",
       name: "devbox",
     });
-    for (const bad of ["host:", "host:has space", "host:a/b", "hosts:devbox"]) {
+    for (const bad of [
+      "host:",
+      "host:has space",
+      "host:a/b",
+      "host:a:b",
+      "hosts:devbox",
+    ]) {
       expect(parseHoldDevRef(bad), bad).toBeNull();
     }
+    // The name is kept as written (case matters to the fact's `host`), up to 200.
+    expect(parseHoldDevRef("host:DevBox")).toEqual({
+      kind: "host",
+      name: "DevBox",
+    });
+    expect(parseHoldDevRef(`host:${"a".repeat(200)}`)).not.toBeNull();
+    expect(parseHoldDevRef(`host:${"a".repeat(201)}`)).toBeNull();
   });
 
   it("is recorded as host:<name>, labelled `host <name>`", () => {
@@ -562,6 +573,8 @@ describe("a hold on a HOST (host:<name>)", () => {
   });
 });
 
+// Plan 07f8a997 "Agents wait on anything", W1 part C: sleep until the person
+// answers or decides.
 describe("a hold that waits on the person (answer: / proposal:)", () => {
   const SID = "8E0B6F2A-1C3D-4E5F-8A9B-0C1D2E3F4A5B";
   const PID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";

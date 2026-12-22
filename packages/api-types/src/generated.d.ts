@@ -21,6 +21,7 @@ declare const WAIT_KINDS: readonly [
 	"agent_stopped",
 	"ci",
 	"devbox_job",
+	"host_down",
 	"merge_queue",
 	"red_main",
 	"deploy",
@@ -55651,7 +55652,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "decision" | "person" | "proposal" | "pull_request" | "session" | "slot" | "thing";
 								label: string;
 								url?: string | undefined;
-								waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+								waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "host_down" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 							} | null;
 							unlocks: {
 								label: string;
@@ -55661,7 +55662,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								blockedReason: string | null;
 								blockerKey: string | null;
 								reason: "access" | "another_work" | "approval" | "date" | "external" | "input" | "outside_world";
-								waitKind: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
+								waitKind: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "host_down" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
 							} | null;
 						} | {
 							status: "unavailable";
@@ -55742,7 +55743,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								kind: "decision" | "person" | "proposal" | "pull_request" | "session" | "slot" | "thing";
 								label: string;
 								url?: string | undefined;
-								waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+								waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "host_down" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 							} | null;
 							unlocks: {
 								label: string;
@@ -55752,7 +55753,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								blockedReason: string | null;
 								blockerKey: string | null;
 								reason: "access" | "another_work" | "approval" | "date" | "external" | "input" | "outside_world";
-								waitKind: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
+								waitKind: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "host_down" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor";
 							} | null;
 						} | {
 							status: "unavailable";
@@ -63362,7 +63363,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							dateBinding?: string | undefined;
 							on: "agent" | "date" | "decision" | "external" | "nobody" | "person" | "thing" | "unspecified";
 							refFrom?: string | undefined;
-							waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+							waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "host_down" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 						} | undefined;
 					}[];
 					profileKind: "kind" | "role";
@@ -63436,7 +63437,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						dateBinding?: string | undefined;
 						on: "agent" | "date" | "decision" | "external" | "nobody" | "person" | "thing" | "unspecified";
 						refFrom?: string | undefined;
-						waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+						waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "host_down" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 					} | undefined;
 				}[];
 				profileKind: "kind" | "role";
@@ -63543,7 +63544,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						live: boolean;
 						sessionId: string;
 						since: string;
-						waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+						waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "host_down" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 					}[];
 					workspaceId: string | null;
 				}[];
@@ -63571,7 +63572,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					live: boolean;
 					sessionId: string;
 					since: string;
-					waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
+					waitKind?: "access" | "agent_not_running" | "agent_stopped" | "agent_work" | "another_work" | "answer" | "approval" | "ci" | "date" | "decide" | "deploy" | "devbox_job" | "host_down" | "merge_queue" | "nobody" | "payment" | "red_main" | "send" | "signature" | "their_document" | "their_reply" | "try_it" | "vendor" | undefined;
 					workspaceId: string | null;
 				}[];
 			};

@@ -203,8 +203,9 @@ const MOVES_SUBJECTS: readonly TransitionSubjectType[] = [
  *    `devbox <name>`) after the pause began; with `to: "passed" | "failed"`
  *    only that verdict.
  *  - `host:<name>`: the server is healthy — a `host.health` for that host
- *    name, observed after the pause began, whose payload says `healthy: true`
- *    (a `healthy: false` one resumes nothing); `to` is only `healthy`.
+ *    name, recorded after the pause began, whose payload says `healthy: true`
+ *    (a `healthy: false` one resumes nothing, and a later one does not undo
+ *    the resume); `to` is only `healthy`.
  *  - `ai:available`: this pod's AI is available — the pod's latest pull of
  *    its AI availability from the Control Plane reads it available, checked
  *    after the pause began (`aiHoldMet`). The one spelling: AI has
@@ -286,9 +287,10 @@ export function holdDevMovesRef(ref: HoldDevRef): string {
 }
 
 /**
- * THE name of a dev fact, as a person reads it: `backend#539`, `backend main`,
- * `job kit-h`, `host devbox` (the repo's name without its owner), `AI availability`. Every reader that names
- * what a dev hold waits on says these words: the hold line (`holdLine`,
+ * THE name of a dev fact, as a person reads it: `backend#539`, `backend main`
+ * (the repo's name without its owner), `job kit-h`, `host devbox`,
+ * `AI availability`. Every reader that names what a dev hold waits on says
+ * these words: the hold line (`holdLine`,
  * `goal/marks.ts`), the waiting-on ref (`holdWaitingOnRef`, api) and the
  * watcher's dev signals.
  */

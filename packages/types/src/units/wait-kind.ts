@@ -48,6 +48,7 @@ export const WAIT_KINDS = [
   // a machine holds it: it moves by itself
   "ci",
   "devbox_job",
+  "host_down",
   "merge_queue",
   "red_main",
   "deploy",
@@ -96,6 +97,7 @@ export const WAIT_KIND_BALL = {
   agent_stopped: "agent",
   ci: "machine",
   devbox_job: "machine",
+  host_down: "machine",
   merge_queue: "machine",
   red_main: "machine",
   deploy: "machine",
@@ -153,9 +155,7 @@ export const WAIT_KIND_FROM = {
     pr: "ci",
     main: "red_main",
     job: "devbox_job",
-    // A server's health is not ours to move: read as an outside party, until
-    // a kind of its own is warranted.
-    host: "vendor",
+    host: "host_down",
     ai: "vendor",
   },
   ai: {
