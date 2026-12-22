@@ -60,6 +60,7 @@ import {
   agentTypesPatch,
   editPlanOf,
   sameWords,
+  saveProseRule,
   type EditableRow,
 } from "./edit-model";
 import {
@@ -176,19 +177,22 @@ export function KnowhowEditForm({
   const bySpace =
     kind === "skill" && skillReach(row, spaces.data ?? []).bySpace;
   const [error, setError] = useState<string | null>(null);
-  const [proposed, setProposed] = useState(false);
+  /** What was filed for approval, said in place of the form; null = nothing. */
+  const [filed, setFiled] = useState<string | null>(null);
   const shownWords = words ?? plan?.words ?? "";
 
+  const reread = () =>
+    Promise.all([
+      utils.skills.get.invalidate({ id: row.id }),
+      utils.skills.getRule.invalidate(),
+      utils.skills.list.invalidate(),
+      utils.knowhow.reachesNow.invalidate({ skillId: row.id }),
+    ]);
   const done = async (result: { status: string; reason?: string }) => {
     if (result.status === "updated") {
-      await Promise.all([
-        utils.skills.get.invalidate({ id: row.id }),
-        utils.skills.getRule.invalidate(),
-        utils.skills.list.invalidate(),
-        utils.knowhow.reachesNow.invalidate({ skillId: row.id }),
-      ]);
+      await reread();
       onClose();
-    } else if (result.status === "proposed") setProposed(true);
+    } else if (result.status === "proposed") setFiled(t("edit.proposed"));
     else setError(result.reason || t("edit.failed"));
   };
   const fail = (err: { message: string }) =>
@@ -202,12 +206,16 @@ export function KnowhowEditForm({
     onError: fail,
   });
 
-  // A prose rule's strength has its own write, which must not close the form
-  // before the words are saved.
-  const proseStrength = trpc.skills.updateRule.useMutation({ onError: fail });
+  // A prose rule saved with its strength is two writes: neither may close the
+  // form on its own answer.
+  const proseWords = trpc.skills.update.useMutation();
+  const proseStrength = trpc.skills.updateRule.useMutation();
 
   const pending =
-    update.isPending || updateRule.isPending || proseStrength.isPending;
+    update.isPending ||
+    updateRule.isPending ||
+    proseWords.isPending ||
+    proseStrength.isPending;
   const canSubmit =
     plan !== null &&
     shownWords.trim().length > 0 &&
@@ -264,35 +272,49 @@ export function KnowhowEditForm({
         ? { everyTurn: everyTurn && !tooLong }
         : {}),
     };
-    // A prose rule's strength: first, while its words are still the stored ones.
     if (strengthChanged && strength && rule.data) {
+      let outcome;
       try {
-        const result = await proseStrength.mutateAsync({
-          id: row.id,
-          intent: rule.data.rule.rule.intent,
-          scope: rule.data.rule.rule.scope,
-          automationIds: [],
-          strength,
+        outcome = await saveProseRule({
+          stored: rule.data.rule.rule,
+          patch,
+          saveWords: () => proseWords.mutateAsync({ id: row.id, ...patch }),
+          saveStrength: ({ intent, scope }) =>
+            proseStrength.mutateAsync({
+              id: row.id,
+              intent,
+              scope,
+              automationIds: [],
+              strength,
+            }),
         });
-        if (result.status === "denied" || Object.keys(patch).length === 0)
-          return void done(result);
-      } catch {
-        return; // `onError` has said why.
+      } catch (err) {
+        return fail(err as { message: string }); // Nothing was saved.
       }
+      if (outcome.status === "refused") {
+        const why =
+          (outcome.reason && readableError(outcome.reason)) || t("edit.failed");
+        if (!outcome.wordsSaved) return setError(why);
+        await reread();
+        return setError(t("edit.strengthRefused", { reason: why }));
+      }
+      if (outcome.status === "updated") return void done(outcome);
+      if (outcome.wordsSaved) await reread();
+      return setFiled(
+        outcome.what === "all"
+          ? t("edit.proposed")
+          : outcome.what === "strength"
+            ? t("edit.strengthProposed")
+            : t("edit.strengthNotFiled")
+      );
     }
     if (Object.keys(patch).length === 0) onClose();
     else update.mutate({ id: row.id, ...patch });
   };
 
   const title = kind === "skill" ? t("edit.skill.title") : t("edit.rule.title");
-  if (proposed) {
-    return (
-      <FiledModal
-        title={title}
-        message={t("edit.proposed")}
-        onClose={onClose}
-      />
-    );
+  if (filed) {
+    return <FiledModal title={title} message={filed} onClose={onClose} />;
   }
 
   const choices = plan?.whereChoices ?? [];

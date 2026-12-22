@@ -96,7 +96,7 @@ export const en = {
   "reaches.fits": "When it fits",
   "mark.until": "Until {date}",
   "mark.skillOff": "Its skill is off",
-  retry: "Try again",
+  retry: "Retry",
   "renew.action": "Renew",
   "renew.title": "Renew the rule",
   "renew.untilDate": "Until a date",
@@ -204,6 +204,12 @@ export const en = {
   "edit.save": "Save",
   "edit.failed": "The pod didn’t save it.",
   "edit.proposed": "Filed for approval. The page shows it once it is approved.",
+  "edit.strengthProposed":
+    "The strength is filed for approval. Your other changes are saved.",
+  "edit.strengthNotFiled":
+    "Your other changes are filed for approval. The strength was not changed: set it once they are approved.",
+  "edit.strengthRefused":
+    "Your other changes are saved. The strength was not: {reason}",
   "edit.whereFixed":
     "It stays in its space: a space’s own know-how moves only with the space.",
   "edit.turnOff": "Turn off",
@@ -413,6 +419,12 @@ export const fr: Catalog<typeof en> = {
   "edit.failed": "Le pod ne l’a pas enregistrée.",
   "edit.proposed":
     "Envoyée pour validation. La page l’affiche une fois validée.",
+  "edit.strengthProposed":
+    "La force est envoyée pour validation. Vos autres changements sont enregistrés.",
+  "edit.strengthNotFiled":
+    "Vos autres changements sont envoyés pour validation. La force n’a pas changé : réglez-la une fois ceux-ci validés.",
+  "edit.strengthRefused":
+    "Vos autres changements sont enregistrés. La force ne l’est pas : {reason}",
   "edit.whereFixed":
     "Elle reste dans son espace : le savoir-faire d’un espace ne bouge qu’avec l’espace.",
   "edit.turnOff": "Désactiver",
