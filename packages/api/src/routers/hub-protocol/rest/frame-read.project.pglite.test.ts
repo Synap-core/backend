@@ -363,6 +363,49 @@ describe("a cell on a project reads the project's spaces the viewer reads", () =
     expect(wire).not.toContain("B space");
   });
 
+  it("an archived space of the project is not read and not counted", async () => {
+    const WD = randomUUID(); // A's archived space
+    const P_ARCH = randomUUID(); // home WA, uses WC and the archived WD
+    await q(
+      `insert into workspaces (id, name, owner_id, settings, archived_at)
+       values ($1,'Archived space',$2,'{}'::jsonb, now())`,
+      [WD, A]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'owner')`,
+      [WD, A]
+    );
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Archived use')`,
+      [P_ARCH, A, WA]
+    );
+    for (const ws of [WC, WD]) {
+      await q(
+        `insert into links (workspace_id, from_type, from_id, to_type, to_id, link_type)
+         values ($1,'project',$2,'workspace',$3,'uses')`,
+        [ws, P_ARCH, ws]
+      );
+    }
+    const res = await read({
+      surface,
+      op: "entities.list",
+      params: { profileSlug: "deal" },
+      workspaceId: WA,
+      projectId: P_ARCH,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as ProjectAnswer;
+    expect(answer.spaces.map((s) => [s.workspaceId, s.status])).toEqual([
+      [WA, "ok"],
+      [WC, "ok"],
+    ]);
+    expect(answer.omitted).toBe(0);
+    const wire = JSON.stringify(answer);
+    expect(wire).not.toContain(WD);
+    expect(wire).not.toContain("Archived space");
+  });
+
   it("a key bound to one space reads that space of the project only", async () => {
     const res = await read(
       {

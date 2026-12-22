@@ -59,6 +59,7 @@ const { permSpy, postSpy, resolveSpy, completeSpy } = vi.hoisted(() => ({
   resolveSpy: vi.fn(async (args: Record<string, unknown>) => ({
     channelId: `room-of-${String(args.toSessionId)}`,
     meta: { intent: args.intent, to: { sessionId: args.toSessionId } },
+    settle: async () => undefined,
   })),
 }));
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
@@ -477,6 +478,13 @@ describe("approving it — one orchestrator, N links, N holds, N notes", () => {
       });
     }
     expect(postSpy).toHaveBeenCalledTimes(3);
+    // The wake is decided by `settle` in the insert's transaction: a post
+    // that does not pass it is stored non-waking.
+    for (const call of postSpy.mock.calls) {
+      expect(call[0]).toMatchObject({
+        settleSessionPost: expect.any(Function),
+      });
+    }
 
     // Approving twice changes nothing: still one orchestrator, N links.
     await approve(gate!.data!);

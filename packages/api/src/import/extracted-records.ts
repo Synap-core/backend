@@ -91,7 +91,11 @@
  *      "accepted", industry "Other"). After the AI, a status, confidence or
  *      verdict field is dropped unless the excerpt states its value, so the
  *      record starts at its kind's own default; a string set to a catch-all
- *      ("Other", "Unknown") is dropped. The dropped fields are named
+ *      ("Other", "Unknown") is dropped. A field with a closed list of values,
+ *      a classification (industry, sector, category) and each tag are kept
+ *      only when the WHOLE note says their words; a date only when the note
+ *      states that day unambiguously (`statedDates`: "06/09/2023" says
+ *      nothing); an empty string is dropped. The dropped fields are named
  *      (`inventedFields`) so the quality report can count them.
  *
  * Pure. No I/O.
@@ -167,6 +171,8 @@ export interface ExtractedRecordContext {
   linkedFromRecords?: number;
   /** The title of the note it was drawn out of (rule 6). */
   sourceTitle?: string;
+  /** What the note says outside its body: title, tags, frontmatter (rule 8). */
+  noteHeader?: string;
 }
 
 export interface ExtractedRecordVerdict {
@@ -402,6 +408,18 @@ export function restatesSourceNote(input: {
   return foldedWords(input.title).some((w) => noteWords.has(w));
 }
 
+/**
+ * Asked of the structuring model for every record (rules 7 and 8). The code
+ * checks the passage is in the note and drops what it does not state, whatever
+ * the model answers. Passed to `assembleStructureContext` as an explicit
+ * instruction, so it counts inside the IS `instructions` budget; keep it short,
+ * every character here is one less for the person's guidelines.
+ */
+export const EXCERPT_INSTRUCTION = [
+  "For EVERY entity, set `excerpt` (else `properties.excerpt`) to the passage of the note it was drawn from, copied VERBATIM: no summary, rewording or ellipsis; the lines that say what it is about.",
+  'Never state what the note does not: leave a status, confidence or verdict empty unless the note says it, and never pick "Other" or "Unknown" to fill a list.',
+].join(" ");
+
 /** An excerpt shorter than this is a word or two, found in any note. */
 export const EXCERPT_MIN_CHARS = 10;
 
@@ -512,18 +530,42 @@ const isJudgementKey = (k: string): boolean =>
 const NEVER_CATCH_ALL = new Set(["title", "content", "description", "tags"]);
 
 /**
+ * A field that classifies (rule 8). Declared as free text on the pod's kinds,
+ * so no option list says it is a pick.
+ */
+const isClassificationKey = (k: string): boolean =>
+  /(industry|sector|category)$/i.test(k);
+
+/**
  * Rule 8. A status, confidence or verdict field is kept only when its value
  * is stated by the excerpt (every word of it is a word of the excerpt); a
- * string that is a catch-all is dropped whatever the field. Pure.
+ * string that is a catch-all is dropped whatever the field; an empty string
+ * is dropped. With `note` (the whole note's text and the kind's fields), an
+ * option or classification value and each tag need their words in the note,
+ * and a date field a day the note states unambiguously. Pure.
  */
 export function withoutInvention(
   properties: Record<string, unknown>,
-  excerpt: string | undefined
+  excerpt: string | undefined,
+  note?: { text: string; fields: ReadonlyArray<KindField> }
 ): { properties: Record<string, unknown>; dropped: string[] } {
   const stated = new Set(foldedWords(excerpt ?? ""));
   const kept: Record<string, unknown> = {};
   const dropped: string[] = [];
+  const noteWords = new Set(foldedWords(note?.text ?? "").map(singular));
+  const noteDates = new Set(statedDates(note?.text ?? ""));
+  const saidByNote = (value: unknown): boolean => {
+    const words = foldedWords(String(value));
+    return words.length > 0 && words.every((w) => noteWords.has(singular(w)));
+  };
+  const fieldsBySlug = new Map(
+    (note?.fields ?? []).map((f) => [f.slug.toLowerCase(), f] as const)
+  );
   for (const [k, v] of Object.entries(properties)) {
+    if (typeof v === "string" && v.trim() === "") {
+      dropped.push(k);
+      continue;
+    }
     if (isEmptyValue(v)) {
       kept[k] = v;
       continue;
@@ -542,6 +584,26 @@ export function withoutInvention(
     ) {
       dropped.push(k);
       continue;
+    }
+    const field = fieldsBySlug.get(k.toLowerCase());
+    if (note && field?.valueType === "date") {
+      const [day] = statedDates(String(v));
+      if (!day || !noteDates.has(day)) {
+        dropped.push(k);
+        continue;
+      }
+    } else if (
+      note &&
+      (k === "tags" || isClassificationKey(k) || field?.options?.length)
+    ) {
+      const values = Array.isArray(v) ? v : [v];
+      const said = values.filter(saidByNote);
+      if (said.length < values.length) {
+        dropped.push(k);
+        if (said.length === 0) continue;
+        kept[k] = said;
+        continue;
+      }
     }
     kept[k] = v;
   }
@@ -744,6 +806,64 @@ const foldedWords = (text: string): string[] =>
 
 /** A word, or its plural (one trailing s or x). */
 const singular = (word: string): string => word.replace(/[sx]$/, "");
+
+/** English and French month names and short forms, folded, to their number. */
+const MONTHS = new Map(
+  ["en", "fr"].flatMap((locale) =>
+    (["long", "short"] as const).flatMap((month) => {
+      const format = new Intl.DateTimeFormat(locale, {
+        month,
+        timeZone: "UTC",
+      });
+      return Array.from(
+        { length: 12 },
+        (_, i) =>
+          [
+            fold(format.format(Date.UTC(2000, i, 15))).replace(/\./g, ""),
+            i + 1,
+          ] as const
+      );
+    })
+  )
+);
+
+/**
+ * The days `text` states without doubt, as YYYY-MM-DD: an ISO date, a month
+ * written as a word with its day and year, or a numeric date that reads one
+ * way only (a part over 12, or both parts the same). Pure.
+ */
+export function statedDates(text: string): string[] {
+  const said = fold(text);
+  const out: string[] = [];
+  const add = (year: string, month: number | undefined, day: number) => {
+    if (!month || month > 12 || day < 1 || day > 31) return;
+    const full = year.length === 2 ? `20${year}` : year;
+    out.push(
+      `${full}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+    );
+  };
+  for (const [, y, , m, d] of said.matchAll(
+    /(?<!\d)(\d{4})([-/])(\d{2})\2(\d{2})(?!\d)/g
+  ))
+    add(y, Number(m), Number(d));
+  for (const [, a, , b, y] of said.matchAll(
+    /(?<!\d)(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d)/g
+  )) {
+    const first = Number(a);
+    const second = Number(b);
+    if (first > 12 || first === second) add(y, second, first);
+    else if (second > 12) add(y, first, second);
+  }
+  for (const [, d, month, y] of said.matchAll(
+    /(?<!\d)(\d{1,2})(?:er|st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)\.?,?\s+(\d{4})(?!\d)/g
+  ))
+    add(y, MONTHS.get(month), Number(d));
+  for (const [, month, d, y] of said.matchAll(
+    /([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?!\d)/g
+  ))
+    add(y, MONTHS.get(month), Number(d));
+  return out;
+}
 
 /**
  * Nouns that say a thing IS an organisation (English and French, accents
@@ -1263,8 +1383,12 @@ export function reviewExtractedRecord(
   // (never of a link-only record: its link is all it is).
   if (excerpt && !content && !urlKey && !URL_KINDS.has(slug)) content = excerpt;
   // 8. No status, confidence or verdict the excerpt does not state, no
-  // catch-all: the record starts at its kind's own default.
-  const invention = withoutInvention(properties, excerpt);
+  // catch-all, no pick, tag or date the note does not state: the record
+  // starts at its kind's own default.
+  const invention = withoutInvention(properties, excerpt, {
+    text: `${context.noteHeader ?? ""}\n${source.collapsed}`,
+    fields: context.kinds?.get(slug)?.fields ?? [],
+  });
   properties = invention.properties;
   const inventedFields = invention.dropped;
 

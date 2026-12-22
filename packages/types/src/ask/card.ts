@@ -449,7 +449,8 @@ export function describeResolvesWhen(
   opts: { locale?: Locale; name?: string | null; now?: number } = {}
 ): string | null {
   const target = parseWaitUntil(rw);
-  if (!target) return null;
+  // The reconciler's own condition is never a question's: no line for it.
+  if (!target || target.kind === "moot") return null;
   const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
   const t = askT(locale);
   if (target.kind === "date") {
@@ -579,7 +580,7 @@ export function describeAskClosed(
   } = {}
 ): string | null {
   const target = parseWaitUntil({ moves: receipt.ref });
-  if (!target) return null;
+  if (!target || target.kind === "moot") return null;
   const locale = isLocale(opts.locale) ? opts.locale : ambientCatalogLocale();
   const t = askT(locale);
   const time = closedAtWords(receipt.at, {

@@ -49,6 +49,7 @@ import {
 } from "../../../services/surfaces/frame-read.js";
 import { getRequestGrant } from "@synap/database";
 import { frameRoomOnlyRefusal } from "../../../services/surfaces/frame-room-grant.js";
+import { isFencedBarSurface } from "../../../services/surfaces/frame-bar-grant.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -123,7 +124,7 @@ export function registerFrameReadRoutes(app: HubHono): void {
       "A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). " +
       "The command bar's host may name `podWide: true` (frame contract 39) on `find.things`, `search.records` or `palette.search`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). " +
       "The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a cell that declares no reads reads nothing (403, `code: FRAME_READ_UNDECLARED`); a page that declares none is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). " +
-      "A key that does not read the whole floor (a pod app's key, pinned to spaces, holding `channel.read`) is admitted here to read a ROOM only: any other surface is 403 `code: FRAME_ROOM_ONLY` with `missing`. " +
+      "A key that does not read the whole floor (a pod app's key, pinned to spaces, holding `channel.read`) is admitted here to read a ROOM, or the pod's command bar (`{kind:\"cell\", typeKey}` naming the default renderer pack's command bar cell, its pod-wide installed row): any other surface is 403 `code: FRAME_ROOM_ONLY` with `missing`. The command bar reads, for such a key, only in a space where it reads every subject of the frame floor whole (entity, document, view, session, proposal, channel, playbook, project, track, widget; every kind, no project or object pin): another space, `podWide`, or no lens is 403 `code: FRAME_SPACE_FORBIDDEN` (with `missing` for a space), and a project lens reads only the project's spaces it reads whole. " +
       `Surface kinds: ${FRAME_SURFACE_KINDS.join(", ")}.`,
     request: { body: FrameReadBodySchema },
     responses: {
@@ -181,14 +182,22 @@ export function registerFrameReadRoutes(app: HubHono): void {
       (c.get("keyWorkspaceId") as string | null | undefined) ?? null;
     // A key that does not read the whole frame floor (a pod app's key, pinned
     // to spaces) is admitted by the fence on `channel.read` and reads a ROOM
-    // only: every other surface is refused here, FIRST, before anything is
+    // or the command bar only: every other surface is refused here, FIRST, before anything is
     // loaded or logged (`FRAME_READ`, `frame-room-grant.ts`). This is the one
     // door the fence widened; in-process callers of `frameRead` (the published
     // page) are not judged here.
     // Only a caller the fence admitted through the room arm is judged: every
     // other caller reads as it always did (`frameRoomAdmission`).
+    // The second arm (plan "one input", lane E): the pod's command bar cell,
+    // which `frameRead` then reads only in a space the key reads whole
+    // (`frame-bar-grant.ts`). Decided here by the type key alone, before
+    // anything is loaded or logged.
+    let frameBarArm = false;
     if (c.get("frameRoomAdmitted") && parsed.data.surface.kind !== "room") {
-      const roomOnly = frameRoomOnlyRefusal(getRequestGrant());
+      frameBarArm = await isFencedBarSurface(parsed.data.surface);
+      const roomOnly = frameBarArm
+        ? null
+        : frameRoomOnlyRefusal(getRequestGrant());
       if (roomOnly) {
         return c.json(
           {
@@ -221,6 +230,9 @@ export function registerFrameReadRoutes(app: HubHono): void {
             keyType ?? undefined,
             c.get("keyHubId")
           ),
+          // Admitted through the command bar arm: its lens is judged against
+          // the key's grant, space by space (`frame-bar-grant.ts`).
+          ...(frameBarArm ? { frameBarArm: true } : {}),
         },
         {
           surface: parsed.data.surface,

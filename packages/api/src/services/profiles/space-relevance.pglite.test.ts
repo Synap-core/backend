@@ -7,7 +7,8 @@
  * it, so a dropped leg turns exactly its own kind to "other":
  *   own    homed-here, shared-here (space_access), overlaid, produced (intent),
  *          worked (its playbook's subject), made (its playbook's stage output),
- *          lent (subject of a playbook another space shared with it);
+ *          lent (subject of a playbook another space shared with it), handed
+ *          (subject of a POD-WIDE playbook shared with it);
  *   used   held (a record homed here), filed (a shared record filed for it),
  *          viewed (a view of it scoped to the kind);
  *   other  everywhere (subject of a POD-WIDE playbook), next-door (records,
@@ -99,6 +100,7 @@ const NEXT = randomUUID();
 const BOBS = randomUUID(); // a space ALICE is not in
 
 const OWN = [
+  "handed",
   "homed-here",
   "lent",
   "made",
@@ -273,6 +275,11 @@ beforeAll(async () => {
   await view("viewed", HERE);
 
   await playbook(null, { subject: "everywhere" });
+  const handed = await playbook(null, { subject: "handed" });
+  await q(
+    `insert into space_access (object_type, object_id, workspace_id) values ('playbook',$1,$2)`,
+    [handed, HERE]
+  );
   await record("next-door", NEXT);
   await record("next-door", null, NEXT);
   await view("next-door", NEXT);

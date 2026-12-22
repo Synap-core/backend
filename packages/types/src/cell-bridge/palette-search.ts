@@ -3,7 +3,8 @@
  * read per keystroke for the command palette and Home. The pod runs the
  * index and the database finds in parallel, scores every hit on one 0..1
  * scale, re-checks each through the database floor, and answers:
- *  - `kinds`: the kind rows the words name ("Findings" opens the kind's page);
+ *  - `kinds`: the kind rows the words name ("Findings" opens the kind's page),
+ *    a NAMED kind with how many of its records match (`count`);
  *  - `rows`: things, best first, each with one score and its kind;
  *  - `top`: the best row when it is good enough to pin above the sections;
  *  - `nothingMatched`: no row passed the score floor AND every source read
@@ -24,7 +25,8 @@ export const PALETTE_BROWSE_SCORE = 0.6;
 export const PALETTE_DEFAULT_LIMIT = 20;
 export const PALETTE_MAX_LIMIT = 50;
 
-export const PALETTE_SOURCES = ["index", "find", "kinds"] as const;
+/** `counts`: the named kinds' match counts, listed only when a kind is named. */
+export const PALETTE_SOURCES = ["index", "find", "kinds", "counts"] as const;
 export type PaletteSourceName = (typeof PALETTE_SOURCES)[number];
 
 /** `ok` read; `partial` some of its parts failed; `failed`; `skipped` not asked. */
@@ -48,6 +50,12 @@ export interface PaletteKindRow {
   name: string;
   /** 1 = a word named it, 0.8 = the typed word starts its name. */
   score: number;
+  /**
+   * How many records of a NAMED kind match the search, among those the caller
+   * may read in the lens. ABSENT when not counted (not a named kind, too many
+   * matches, a failed read: see the `counts` source), never 0 standing in.
+   */
+  count?: number;
 }
 
 export interface PaletteRow {
@@ -158,6 +166,9 @@ export function paletteSearchAnswer(answer: unknown): PaletteSearchAnswer {
       slug: String(k.slug).slice(0, 120),
       name: text(k.name, 120) ?? String(k.slug),
       score: score(k.score),
+      ...(Number.isInteger(k.count) && (k.count as number) >= 0
+        ? { count: k.count as number }
+        : {}),
     }));
   const sources = list(answer, "sources")
     .map(record)

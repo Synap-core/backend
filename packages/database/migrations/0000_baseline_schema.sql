@@ -4132,7 +4132,8 @@ CREATE TABLE IF NOT EXISTS "webhook_subscriptions" (
   "name"              text    NOT NULL,
   "url"               text,
   "event_types"       text[]  NOT NULL,
-  "secret"            text    NOT NULL,
+  "secret"            text,
+  "secret_ref"        text,
   "active"            boolean NOT NULL DEFAULT true,
   "retry_config"      jsonb   DEFAULT '{"maxRetries":3}',
   "created_at"        timestamp with time zone NOT NULL DEFAULT now(),
@@ -4166,6 +4167,14 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS "webhook_subscriptions_inbound_name_uq"
   ON "webhook_subscriptions" ("workspace_id", lower("name"))
   WHERE "direction" = 'inbound';
+-- 0562: an inbound source's secret lives in its owner's vault (`secret_ref`).
+ALTER TABLE "webhook_subscriptions" ADD COLUMN IF NOT EXISTS "secret_ref" text;
+ALTER TABLE "webhook_subscriptions" ALTER COLUMN "secret" DROP NOT NULL;
+DO $$ BEGIN
+  ALTER TABLE "webhook_subscriptions" ADD CONSTRAINT "webhook_subscriptions_secret_check"
+    CHECK ("secret" IS NOT NULL OR ("direction" = 'inbound' AND "secret_ref" IS NOT NULL));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 CREATE TABLE IF NOT EXISTS "webhook_deliveries" (
   "id"               uuid    PRIMARY KEY DEFAULT gen_random_uuid(),

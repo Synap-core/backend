@@ -437,5 +437,24 @@
  *      and sends in the page's channel (or answers nothing where the page
  *      shows none), so it holds the bundle. From 53 the shape also holds a
  *      send's fields (`FRAME_TURN_SEND_FIELDS`).
+ *  54  a document CHANGE drawn in the document's own editor (plan
+ *      8516bc85, slice 1; `proposed-input.ts`): a cell may declare the input
+ *      `proposed-edit` (`CELL_FRAME_INPUTS`), and only then its init carries
+ *      `proposed` with `content.before` (the stored body the change was
+ *      computed on) and `content.hunks` (`{ id, old, new }`); the frame
+ *      posts what the person staged as `synap:context-update` meta
+ *      (`parseProposedDecisions`). A bundle that declares it needs 54: a pod
+ *      on 53 refuses the unknown input name, so it holds the bundle. From 54
+ *      the shape also holds the declarable inputs' new name and the decision
+ *      words (`CELL_FRAME_PROPOSED_DECISIONS`).
+ *  55  a view takes the host's search and stage filter (plan dedcc7ab,
+ *      decision 3a603738; `CellFrameViewNarrow`): `views.execute` gains
+ *      `search` and `statuses` (a list param already), `lifecycle.board`
+ *      gains `search`, and the init context gains `narrow` (a change
+ *      arrives as a `synap:update`, no reload). They NARROW the saved view:
+ *      the pod ANDs them onto its stored filters inside the same access
+ *      scope; never a replace, never a widen. A bundle that sends them
+ *      needs 55: an older host drops the params and shows the whole view,
+ *      so it holds the bundle. (Renumbered from 54: #2410 took 54 first.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 53;
+export const CELL_BRIDGE_CONTRACT_VERSION = 55;

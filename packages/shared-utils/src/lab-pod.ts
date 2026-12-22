@@ -3,9 +3,10 @@
  *
  * `SYNAP_LAB_POD=1` in the pod's `deploy/.env` marks a standing UI lab: a pod
  * with no real data where an agent's write applies directly and a renderer
- * bundle may be previewed unsigned. The control plane's lab provisioning is
- * the ONLY writer of the key (deploy/env.schema, flag `cp`); absent or any
- * other value means NOT a lab. Every backend reader goes through this helper,
+ * bundle may be previewed unsigned. It is written only at install, from the
+ * control plane's cloud-init (`synap install --lab 1`): deploy/env.schema
+ * marks it `managed`, with no `cp` flag, so no later door can set it. Absent
+ * or any other value means NOT a lab. Every backend reader goes through this helper,
  * never `process.env.SYNAP_LAB_POD` directly (a tripwire holds it).
  *
  * It lives in `@synap/shared-utils`: the governance code (`@synap/database`),

@@ -18,6 +18,8 @@ import type { ObjectLayerOp } from "./object.js";
 /** Which field holds the text that IS the object, per kind. */
 const OBJECT_TEXT_PATH: Readonly<Record<string, string>> = {
   skill: "body",
+  // A personality is the text agents wear (`instructions`).
+  personality: "instructions",
 };
 
 /**

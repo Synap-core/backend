@@ -131,14 +131,28 @@ export function isKeyRefusal(error: string | null | undefined): boolean;
 /** The `ci.finished` for a red Early tripwires verdict of a draft, or null (not red, no `Pod session:` line, only timeouts). */
 export function earlyObservation(
   payload: unknown,
-  input: {
-    verdict?: string;
-    files?: Array<{
-      file: string;
-      kind?: string;
-      reason?: string;
-      hint?: string;
-    }>;
-  } | null,
+  /** The verdict file (`draft-tests.mjs report --post-out`): UNTRUSTED, written by PR code. */
+  input: unknown,
   options?: { runUrl?: string }
+): PodObservation | null;
+
+/** The largest (untrusted) verdict file `early` reads. */
+export const EARLY_INPUT_MAX_BYTES: number;
+
+/** The pull_request-shaped payload `early` posts from: a finished "Draft tests" run of a same-repo draft PR, or null. */
+export function earlyRunPayload(
+  payload: unknown,
+  pull: unknown
+): { repository: unknown; pull_request: unknown } | null;
+
+/** pr-events.yml's `name:`: its finished run is a PR opened, reopened or closed. */
+export const PR_EVENTS_WORKFLOW: string;
+
+/** A "PR events" run this soon after the PR's creation is its `opened`; later, `reopened`. */
+export const OPENED_WITHIN_MS: number;
+
+/** The dev.pr_* fact for a finished "PR events" run, from the event and the API's PR only, or null. */
+export function prEventObservation(
+  payload: unknown,
+  pull: unknown
 ): PodObservation | null;

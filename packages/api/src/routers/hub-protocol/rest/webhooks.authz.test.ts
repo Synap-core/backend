@@ -70,6 +70,11 @@ vi.mock("@synap/database", async (importOriginal) => {
           return { returning: async () => [{ id: "x" }] };
         },
       }),
+      // The delete door's transaction (it also retires an inbound source's
+      // vault row): the callback gets this same db.
+      async transaction(fn: (tx: unknown) => unknown) {
+        return fn(this);
+      },
     },
   };
 });

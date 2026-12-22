@@ -50,6 +50,16 @@ describe("buildImportQualityReport", () => {
     expect(f?.message).toContain("Read without the AI");
   });
 
+  it("says how many links the AI proposed were left out", () => {
+    const q = buildImportQualityReport({
+      operations: [],
+      stats: { aiLinksDropped: 12 },
+    });
+    expect(q.findings).toContainEqual(
+      expect.objectContaining({ id: "ai-links-dropped", metric: 12 })
+    );
+  });
+
   it("names the empty files it skipped", () => {
     const q = buildImportQualityReport({
       operations: [

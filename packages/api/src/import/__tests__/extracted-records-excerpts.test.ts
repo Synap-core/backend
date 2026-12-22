@@ -283,6 +283,51 @@ describe("through deepStructureImportItems", () => {
     expect(out.stats.inventedFieldsDropped).toBe(1);
     expect(out.stats.extractedWithoutExcerpt).toBe(1);
   });
+
+  it("hollow records: nothing quoted and a passage not in the note are counted apart", async () => {
+    const out = await deepStructureImportItems(
+      [item("SFT", NOTE)],
+      answering([
+        {
+          tempId: "a",
+          profileSlug: "knowledge",
+          title: "Wallets and paymasters",
+          description: "Fees can be paid by a paymaster.",
+          confidence: 1,
+        },
+        {
+          tempId: "b",
+          profileSlug: "knowledge",
+          title: "Gas is sponsored",
+          description: "A sponsor pays the gas.",
+          excerpt: "A sentence the note never wrote anywhere.",
+          confidence: 1,
+        },
+        {
+          tempId: "c",
+          profileSlug: "knowledge",
+          title: "Gas is relayed",
+          description: "A relayer pays the gas.",
+          excerpt: "Another sentence the note does not hold.",
+          confidence: 1,
+        },
+      ]),
+      { validSlugs: SLUGS },
+      { logger: { warn: () => {} } }
+    );
+    expect(out.stats.extractedWithoutExcerpt).toBe(3);
+    expect(out.stats.extractedExcerptRejected).toBe(2);
+    const report = buildImportQualityReport({
+      operations: out.operations as never,
+      fileRefs: new Set(["src0"]),
+      stats: out.stats as never,
+    });
+    expect(
+      report.findings.find((f) => f.id === "hollow-extracted")?.message
+    ).toContain(
+      "For 1 the AI quoted nothing; for 2 it quoted a passage that is not in the note"
+    );
+  });
 });
 
 describe("quality report: the score is honest about these defects", () => {

@@ -167,7 +167,9 @@ describe("GET /ai-providers/available for an app", () => {
     asKey(APP_WITHOUT_CHAT);
     const res = await get("/ai-providers/available");
     expect(res.status).toBe(403);
-    expect((await res.json()).code).toBe("GRANT_DOOR_UNSUPPORTED");
+    const body = await res.json();
+    expect(body.code).toBe("GRANT_PERMISSION_MISSING");
+    expect(body.missing).toEqual(["chat.stream"]);
   });
 
   it("the operator door GET /ai-providers stays refused to the same app", async () => {

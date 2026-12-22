@@ -353,6 +353,12 @@ const PINS: Record<
     before: {},
     after: {},
   },
+  // A state: judged by what stands now, whenever the Wait began.
+  moot: {
+    moves: `moot:${SID}`,
+    before: { moot: "target_gone" },
+    after: { moot: "target_gone" },
+  },
   subject: {
     moves: `entity:${EID}`,
     to: "done",
@@ -463,7 +469,7 @@ describe("the look-back table, pinned against the rules", () => {
       const lookBack = waitLookBack(target);
       // The pin is for this row: the parsed form reads it.
       expect(
-        row === "date" || row === "subject"
+        row === "date" || row === "moot" || row === "subject"
           ? lookBack
           : row
               .split(".")

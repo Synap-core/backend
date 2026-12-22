@@ -674,3 +674,65 @@ describe("a folder imported again on the AI path (the vault default, founder 14 
     expect(await bodiesOf("IB")).toEqual(["Ib one", "Ib two"]);
   }, 120_000);
 });
+
+describe("a vault copied or moved on disk, imported under its new source id", () => {
+  const run = (
+    door: "analyze" | "analyzeLarge",
+    sourceRootId: string,
+    path: string,
+    content: string
+  ) =>
+    new ImportOrchestrator(ctx())[door]({
+      source: "markdown",
+      items: [{ path, content }],
+      sourceRootId,
+      ...(door === "analyzeLarge" ? { aiStructure: true } : {}),
+    }) as Promise<Analyzed>;
+
+  it.each([
+    ["analyze", "Kilo"],
+    ["analyzeLarge", "Lima"],
+  ] as const)(
+    "%s links the note to its record and moves the record's path",
+    async (door, title) => {
+      const root = (n: number) => `vault-${title}-${n}`;
+      const text = `${title} body`;
+      const first = await run(door, root(1), `old/${title}.md`, text);
+      await apply(first.proposalId!);
+      const made = await byTitle(title);
+
+      const moved = `new/${title}.md`;
+      const second = await run(door, root(2), moved, text);
+      const data = (
+        await q<{
+          data: {
+            identities?: {
+              rows: { matchedByName: Array<{ reason?: string }> };
+            };
+          };
+        }>(`select data from proposals where id = $1`, [second.proposalId])
+      ).rows[0]!.data;
+      expect(data.identities?.rows.matchedByName.map((r) => r.reason)).toEqual([
+        `moved from old/${title}.md`,
+      ]);
+      await apply(second.proposalId!);
+      const after = (await live()).filter((n) => n.title === title);
+      expect(after.map((n) => n.id)).toEqual([made.id]);
+      expect(after[0]!.properties).toMatchObject({
+        sourcePath: moved,
+        folder: "new",
+      });
+      const links = await q<{ entity_id: string }>(
+        `select entity_id from entity_external_links where provider = $1 and external_id = $2`,
+        [`import:${OWNER}:${root(2)}`, moved]
+      );
+      expect(links.rows.map((l) => l.entity_id)).toEqual([made.id]);
+
+      // The same files again: the new link holds, nothing to file.
+      const third = await run(door, root(2), moved, text);
+      expect(third.proposalId).toBeNull();
+      expect(third.reimport).toMatchObject({ unchanged: 1 });
+    },
+    120_000
+  );
+});

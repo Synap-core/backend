@@ -27,6 +27,7 @@
  * it no longer finds. History only: an episode notifies nobody.
  */
 import {
+  actingTrustWhere,
   and,
   claimStatusSignals,
   db,
@@ -806,6 +807,9 @@ export async function culpritFacts(
         .where(
           and(
             ev.where,
+            // An ASSERTED merge (a shared-secret source) is not a merge the
+            // pod acts on: it cannot name a culprit (PR #2288's allow-list).
+            actingTrustWhere(ev.c.data),
             drizzleSql`(${ev.c.userId}, lower(${ev.c.data}->>'repo'), ${ev.c.data}->>'number') in (${drizzleSql.join(
               wanted.map(
                 (w) =>

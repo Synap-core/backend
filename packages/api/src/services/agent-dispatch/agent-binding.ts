@@ -45,6 +45,15 @@ import {
 } from "@synap/database";
 import { ownAgentUserFilter } from "../agent-identity-service.js";
 
+/**
+ * What marks the pod-held key of an owner's own Synap AI (`api_keys.instance_id`,
+ * `key_type` `service`): the limit set on that AI. The pod holds it and never
+ * hands it out, so it is not a door key an outside agent works through, and it
+ * never makes the pod's own AI external (reach stays `pod`). Defined here, the
+ * reach rule's module; `synap-ai-ceiling.ts` re-exports it.
+ */
+export const SYNAP_AI_KEY_INSTANCE = "synap-ai";
+
 const verbId = z.string().trim().min(1).max(200);
 
 /**
@@ -240,7 +249,8 @@ export async function resolveAgentBinding(
  *
  * INVARIANT: an external agent NEVER gets an IS turn under its name. Both
  * external signals (a binding, or a non-internal key it owns, live or revoked)
- * are checked BEFORE 'pod' can be returned.
+ * are checked BEFORE 'pod' can be returned. The Synap AI's limit key
+ * ({@link SYNAP_AI_KEY_INSTANCE}) is not such a key: the pod holds it.
  *
  * `'dispatch'` is decided by the EDGE alone, not by its health: a bound agent
  * with a broken binding is still external, and the dispatch path surfaces the
@@ -288,7 +298,9 @@ export async function resolveAgentReachMany(
       .where(
         and(
           inArray(apiKeys.userId, ids),
-          drizzleSql`${apiKeys.keyType} IS DISTINCT FROM 'is_internal'`
+          drizzleSql`${apiKeys.keyType} IS DISTINCT FROM 'is_internal'`,
+          // The Synap AI's limit is a key the pod holds, not a door key.
+          drizzleSql`NOT (${apiKeys.keyType} = 'service' AND ${apiKeys.instanceId} IS NOT DISTINCT FROM ${SYNAP_AI_KEY_INSTANCE})`
         )
       ),
   ]);
