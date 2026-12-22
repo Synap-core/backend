@@ -110,49 +110,17 @@ vi.mock("../utils/domain-event-bridge.js", async (orig) => ({
   emitHubRealtimeEvent: () => undefined,
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { eq } from "drizzle-orm";
 import type { db as drizzleDb } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { runWithActingAgent } from "@synap/database";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { skillsRouter } from "./skills.js";
 import { proposalExecRegistry } from "./proposals/execution-registry.js";
 import { registerSkillExecutors } from "./proposals/executors/skill.js";
 
 const USER = randomUUID();
 const AGENT = randomUUID();
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const isArray = t.endsWith("[]");
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = isArray && !base.endsWith("[]") ? `${base}[]` : base;
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    let def = "";
-    if (c.name === "created_at" || c.name === "updated_at")
-      def = " default now()";
-    else if (
-      c.hasDefault &&
-      c.default !== undefined &&
-      typeof c.default !== "object"
-    ) {
-      const d = c.default as unknown;
-      def =
-        typeof d === "string"
-          ? ` default '${d.replace(/'/g, "''")}'`
-          : ` default ${String(d)}`;
-    } else if (c.hasDefault && type === "jsonb") def = ` default '{}'::jsonb`;
-    else if (c.hasDefault && type.endsWith("[]")) def = ` default '{}'`;
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -253,12 +221,7 @@ const setSkillUpdateVerdict = (verdict: "auto" | "propose") =>
   );
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(
     `insert into users (id, email, name, user_type, created_by_user_id) values
       ($1, 'u@x.test', 'Ada', 'human', null),
