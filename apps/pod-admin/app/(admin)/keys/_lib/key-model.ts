@@ -6,7 +6,10 @@
 
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import {
+  resolveObjectNoun,
+  resolveStatusLabel,
+} from "@synap-core/types/vocabulary";
 import { agentHref, computerHref, navHref } from "../../../../lib/console-nav";
 import { DAY_MS } from "../../../../lib/format";
 import type { StatusMark } from "../../components/status-pill";
@@ -220,7 +223,7 @@ export function keyStatus(apiKey: {
   if (exp !== null && exp - Date.now() < 7 * DAY_MS)
     return { kind: "stale", label: "Expiring soon" };
   // A dot only: every list says "last used" on its own line already.
-  return { kind: "healthy", label: "Works", quiet: true };
+  return { kind: "healthy", label: resolveStatusLabel("works"), quiet: true };
 }
 
 export function normalizeScopes(

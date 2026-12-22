@@ -121,10 +121,10 @@ describe("HistoryList: one hook count in every state", () => {
 });
 
 describe("HistoryList: a failed read is not an empty history", () => {
-  it("a failed first read says so, with Retry", () => {
+  it("a failed first read says so, with Try again", () => {
     const out = draw("failed");
     expect(out).toContain("Couldn’t load the history.");
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).not.toContain(en.empty);
   });
 
@@ -155,19 +155,19 @@ describe("HistoryList: a failed read is not an empty history", () => {
   it("a failed refresh keeps the last rows and says they are the last read", () => {
     const out = draw("refresh failed");
     expect(out).toContain(en.refreshFailed);
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
     expect(out).toContain("Léa 1");
   });
 });
 
 describe("History's error boundary", () => {
-  it("keeps the page's header and offers Retry, not the app-wide error", () => {
+  it("keeps the page's header and offers Try again, not the app-wide error", () => {
     const out = renderToStaticMarkup(
       <HistoryError error={new Error("boom")} retry={() => undefined} />
     );
     expect(out).toContain(en.title);
     expect(out).toContain(en.failed);
-    expect(out).toContain("Retry");
+    expect(out).toContain("Try again");
   });
 });
 

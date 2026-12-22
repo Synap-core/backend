@@ -843,7 +843,7 @@ describe("InstalledHere — the computer page", () => {
   });
 
   // Rules out: a failed read drawn as "nothing installed" (EMPTY vs FAILED).
-  it("EMPTY invites a tool; FAILED says so with Retry, never empty", () => {
+  it("EMPTY invites a tool; FAILED says so with Try again, never empty", () => {
     const empty = body({ rows: [] });
     expect(empty).toContain(
       "Nothing is installed on Studio Mac from the pod yet."
@@ -851,7 +851,7 @@ describe("InstalledHere — the computer page", () => {
     expect(empty).toContain("Find a tool");
     const failed = body({ rows: undefined, error: new Error("boom") });
     expect(failed).toContain("Couldn’t read what is installed on Studio Mac.");
-    expect(failed).toContain("Retry");
+    expect(failed).toContain("Try again");
     expect(failed).not.toContain("Nothing is installed");
   });
 

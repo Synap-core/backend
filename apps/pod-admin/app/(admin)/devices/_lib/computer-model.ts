@@ -38,6 +38,7 @@ import {
   resolveComputerBelongsToLabel,
   resolveWorkProtocolLabel,
   sentenceCaseLabel,
+  resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import {
   AGENT_ADD_REFUSALS,
@@ -182,7 +183,7 @@ export function keyStatus(
   if (state === "active")
     return {
       kind: "healthy",
-      label: "Works",
+      label: resolveStatusLabel("works"),
       quiet: true,
       time: withDetail ? detail : null,
     };
@@ -199,14 +200,16 @@ export type ComputerFilter =
 
 export const COMPUTER_FILTERS: ReadonlyArray<{
   key: ComputerFilter;
-  label: string;
-}> = [
-  { key: "all", label: "All" },
-  { key: "active", label: "Working" },
-  { key: "expiring", label: "Expiring" },
-  { key: "expired", label: "Expired" },
-  { key: "revoked", label: "Revoked" },
-];
+  readonly label: string;
+}> = (["all", "active", "expiring", "expired", "revoked"] as const).map(
+  (key) => ({
+    key,
+    // Read at draw time, in the catalog language of the moment.
+    get label() {
+      return computersT()(`filter.${key}`);
+    },
+  })
+);
 
 /** `?status=` → a filter; anything unknown is the default. */
 export function computerFilterOf(

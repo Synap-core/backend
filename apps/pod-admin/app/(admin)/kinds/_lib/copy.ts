@@ -35,6 +35,7 @@ export const en = {
   "card.processes": "{n, plural, one {# process} other {# processes}}",
   "card.more": "+{n} more",
   "grid.failed": "Couldn’t load the pod’s kinds.",
+  "grid.countsFailed": "Record counts couldn’t be read; they show as “—”.",
   "grid.none": "This pod has no kinds yet.",
   "grid.noneHere": "No kind matches.",
   "grid.overviewFailed":
@@ -240,6 +241,8 @@ export const fr: Catalog<typeof en> = {
   "card.processes": "{n, plural, one {# processus} other {# processus}}",
   "card.more": "+{n} de plus",
   "grid.failed": "Impossible de charger les types du pod.",
+  "grid.countsFailed":
+    "Impossible de lire le nombre de fiches ; il s’affiche « — ».",
   "grid.none": "Ce pod n’a encore aucun type.",
   "grid.noneHere": "Aucun type ne correspond.",
   "grid.overviewFailed":

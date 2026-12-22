@@ -2,7 +2,7 @@
  * The project filter of a space's Home (pure): the menu lists the projects
  * homed in or used by THIS space, the URL names one of them, the filter
  * applies to a cell Home on the Home tab only, and a failed read is an error
- * with Retry, never an empty list.
+ * with Try again, never an empty list.
  */
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -103,7 +103,7 @@ describe("filterApplies", () => {
 describe("projectsRead: empty and failed are different facts", () => {
   const base = { isLoading: false, isError: false, refetch: vi.fn() };
 
-  it("a failed read is failed, with Retry that reads again", () => {
+  it("a failed read is failed, with Try again that reads again", () => {
     const refetch = vi.fn();
     const read = projectsRead(
       { ...base, isError: true, data: undefined, refetch },

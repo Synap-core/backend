@@ -39,7 +39,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import type { Fact } from "../../../_lib/object/facts-grid";
 import { AgentMark } from "../../../_lib/object/provenance-chips";
-import { ResourceRow } from "../../components/resource-row";
+import { ResourceRow, ResourceRowError } from "../../components/resource-row";
 import { StatusPill } from "../../components/status-pill";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
@@ -223,26 +223,6 @@ function RailSection({
   );
 }
 
-function ReadFailed({
-  message,
-  onRetry,
-}: {
-  message: string;
-  onRetry: () => void;
-}) {
-  const t = useT(KNOWHOW_CATALOGS);
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <p role="alert" className="text-[12px] text-status-down">
-        {message}
-      </p>
-      <Button size="sm" variant="light" radius="md" onPress={onRetry}>
-        {t("retry")}
-      </Button>
-    </div>
-  );
-}
-
 /**
  * A skill's rail: the rules that join it and the personalities that load it.
  * Each section is omitted when it holds nothing (OMIT: nothing to fill here),
@@ -291,7 +271,11 @@ export function SkillRail({ skill }: { skill: KnowhowObjectSkill }) {
   if (skills.isError) {
     parts.push(
       <RailSection key="rules" title={t("skill.rules")}>
-        <ReadFailed message={t("skill.rulesFailed")} onRetry={skills.refetch} />
+        <ResourceRowError
+          compact
+          message={t("skill.rulesFailed")}
+          onRetry={skills.refetch}
+        />
       </RailSection>
     );
   } else if (rules.length > 0) {
@@ -315,7 +299,8 @@ export function SkillRail({ skill }: { skill: KnowhowObjectSkill }) {
   if (personalities.isError) {
     parts.push(
       <RailSection key="personalities" title={t("skill.personalities")}>
-        <ReadFailed
+        <ResourceRowError
+          compact
           message={t("skill.personalitiesFailed")}
           onRetry={() => void personalities.refetch()}
         />
@@ -481,7 +466,8 @@ export function RuleBody({
         <p className="text-[12.5px] text-foreground/80">{t("rule.draftWhy")}</p>
       )}
       {failed && (
-        <ReadFailed
+        <ResourceRowError
+          compact
           message={t("rule.failed")}
           onRetry={() => void rule.refetch()}
         />
@@ -489,7 +475,8 @@ export function RuleBody({
       {factSkillId && (
         <div className="flex flex-col gap-1">
           {fact.isError ? (
-            <ReadFailed
+            <ResourceRowError
+              compact
               message={t("rule.failed")}
               onRetry={() => void fact.refetch()}
             />
@@ -629,7 +616,8 @@ export function ReachesNow({
   if (reach.isError)
     return (
       <RailSection title={t("reaches.title")}>
-        <ReadFailed
+        <ResourceRowError
+          compact
           message={t("reaches.failed")}
           onRetry={() => void reach.refetch()}
         />

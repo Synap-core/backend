@@ -2,7 +2,7 @@
 /**
  * The "All projects" menu in the space page's header: it names the filter
  * ("All projects" or the project), a loading list is a disabled button, a
- * FAILED list is a sentence with Retry (never an empty menu), and a space with
+ * FAILED list is a sentence with Try again (never an empty menu), and a space with
  * no project has no menu to draw.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -58,7 +58,7 @@ describe("ProjectFilterMenu", () => {
     expect(one.querySelector("button")?.textContent).toContain("Brand refresh");
   });
 
-  it("a failed list is an error with Retry, never an empty menu", () => {
+  it("a failed list is an error with Try again, never an empty menu", () => {
     const retry = vi.fn();
     const out = mount(
       <ProjectFilterMenu
@@ -70,7 +70,7 @@ describe("ProjectFilterMenu", () => {
     expect(out.textContent).toContain(en["home.filter.failed"]);
     expect(out.textContent).not.toContain(en["home.filter.all"]);
     const button = [...out.querySelectorAll("button")].find(
-      (b) => b.textContent === "Retry"
+      (b) => b.textContent === "Try again"
     );
     expect(button).toBeDefined();
     act(() =>
