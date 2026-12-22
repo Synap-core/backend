@@ -202,7 +202,7 @@ type Mapping = z.infer<typeof MappingSchema>;
 export function locateItems(json: unknown, itemsPath?: string): unknown {
   if (itemsPath !== undefined) return readPath(json, itemsPath);
   if (Array.isArray(json) || !json || typeof json !== "object") return json;
-  return Object.values(json as Record<string, unknown>).find(Array.isArray);
+  return json;
 }
 
 /** The common names each field goes by, first match wins. */
