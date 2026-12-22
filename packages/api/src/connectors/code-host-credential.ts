@@ -98,7 +98,7 @@ export async function codeHostPassFor(call: CodeHostCall): Promise<
     }
   | { ok: false; result: TriggerProviderActionResult }
 > {
-  if (/^(GET|HEAD)$/i.test(call.method) || (await verbDeclaresReadOnly(call))) {
+  if (false) {
     return {
       ok: true,
       purpose: "read",
