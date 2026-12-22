@@ -225,7 +225,10 @@ describe("updateIssue", () => {
 });
 
 describe("updateNowState: the Update now button's line", () => {
-  const ok = (status: "done" | "refused" | "failed", detail: string | null) => ({
+  const ok = (
+    status: "done" | "refused" | "failed",
+    detail: string | null
+  ) => ({
     pending: null,
     last: {
       read: "ok" as const,
@@ -241,7 +244,10 @@ describe("updateNowState: the Update now button's line", () => {
   it("follows the host door: waiting, busy with another action, started", () => {
     expect(updateNowState(null)).toEqual({ kind: "idle" });
     expect(
-      updateNowState({ pending: { action: "update-now" }, last: { read: "absent" } })
+      updateNowState({
+        pending: { action: "update-now" },
+        last: { read: "absent" },
+      })
     ).toEqual({ kind: "waiting" });
     expect(
       updateNowState({
@@ -261,14 +267,20 @@ describe("updateNowState: the Update now button's line", () => {
       return s.kind === "refused" ? s.reason : null;
     };
     expect(
-      reason("this server's operator has pinned its release (state/update-policy.json): no update starts from here")
+      reason(
+        "this server's operator has pinned its release (state/update-policy.json): no update starts from here"
+      )
     ).toBe("pinned");
     expect(reason("an update is already waiting to start")).toBe("waiting");
     expect(
-      reason("this server follows the 'source' channel, which is not updated from pod admin")
+      reason(
+        "this server follows the 'source' channel, which is not updated from pod admin"
+      )
     ).toBe("channel");
     expect(
-      reason("this server's update policy (state/update-policy.json) is not valid, so no update starts from here")
+      reason(
+        "this server's update policy (state/update-policy.json) is not valid, so no update starts from here"
+      )
     ).toBe("policy");
     expect(reason(null)).toBe("other");
   });
@@ -674,7 +686,14 @@ describe("the host line's words", () => {
 describe("an update that stopped for lack of disk offers the clean door", () => {
   const rec = (status: string, reason: string | null): LastUpdate => ({
     kind: "recorded",
-    outcome: { status, from: null, to: null, at: null, reason, dbRestored: false },
+    outcome: {
+      status,
+      from: null,
+      to: null,
+      at: null,
+      reason,
+      dbRestored: false,
+    },
   });
 
   it("offers prune-old-images, the action Pod health already has", () => {

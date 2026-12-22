@@ -286,10 +286,7 @@ export function ActionCardView({
 }: {
   card: ActionCard;
   view: PodHealthView;
-  handlers: Pick<
-    HealthHandlers,
-    "onHostAction" | "sendingAction" | "cpLinked"
-  >;
+  handlers: Pick<HealthHandlers, "onHostAction" | "sendingAction" | "cpLinked">;
   now: number;
 }) {
   const t = useT(HEALTH_CATALOGS);

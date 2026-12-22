@@ -7,12 +7,7 @@
 
 import { authMiddleware } from "@synap/auth";
 import { refuseGuestSession } from "@synap/api";
-import {
-  drizzleSql,
-  eq,
-  getDb,
-  readControlPlaneLink,
-} from "@synap/database";
+import { drizzleSql, eq, getDb, readControlPlaneLink } from "@synap/database";
 import { podSettings } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import {

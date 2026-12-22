@@ -466,8 +466,7 @@ function UpdateNowCard({
   canEdit: boolean;
 }) {
   const t = useT(CATALOGS);
-  const label =
-    UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel;
+  const label = UPDATE_CHANNELS.find((c) => c.id === channel)?.label ?? channel;
   // The host action door's state: pod admins only, like the door itself.
   const health = trpc.podHealth.get.useQuery(undefined, {
     enabled: canEdit,

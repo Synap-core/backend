@@ -81,8 +81,7 @@ export const en = {
   "now.run": "Update now",
   "now.adminOnly": "Only a pod admin can update the pod.",
   "now.waiting": "Asked: the server starts it within a minute.",
-  "now.busy":
-    "The server is doing another task first; try again in a minute.",
+  "now.busy": "The server is doing another task first; try again in a minute.",
   "now.started":
     "Update started {when}. Its outcome shows under Release when it ends.",
   "now.refused.pinned":

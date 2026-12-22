@@ -677,11 +677,7 @@ export interface HostActionsView {
 }
 
 export type UpdateNowRefusal =
-  | "pinned"
-  | "waiting"
-  | "channel"
-  | "policy"
-  | "other";
+  "pinned" | "waiting" | "channel" | "policy" | "other";
 
 /** Why the engine refused (`synap` cmd_clean_request, update-now), by its fixed words. */
 function refusalOf(detail: string | null): UpdateNowRefusal {

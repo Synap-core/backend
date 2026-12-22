@@ -124,8 +124,7 @@ export const en = {
   "detail.backup.failed": "The last backup, or a check of the data, failed",
   "detail.backup.never": "No backup yet",
   "detail.search.ready": "Answering",
-  "detail.search.notReady":
-    "Not answering. The host restarts it by itself",
+  "detail.search.notReady": "Not answering. The host restarts it by itself",
   "detail.search.degraded":
     "Answering, but its index refuses some records ({collections}). The next update reindexes them",
   "detail.console.ok": "Answering",
@@ -360,8 +359,7 @@ export const fr: Catalog<typeof en> = {
     "La dernière sauvegarde, ou une vérification des données, a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
   "detail.search.ready": "Répond",
-  "detail.search.notReady":
-    "Ne répond pas. L’hôte la redémarre de lui-même",
+  "detail.search.notReady": "Ne répond pas. L’hôte la redémarre de lui-même",
   "detail.search.degraded":
     "Répond, mais son index refuse certains éléments ({collections}). La prochaine mise à jour les réindexe",
   "detail.console.ok": "Répond",
