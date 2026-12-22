@@ -186,6 +186,8 @@ export interface DeepStructureStats {
   sectionCopiesRemoved: number;
   /** Records made with no verified passage of their note (hollow, rule 7). */
   extractedWithoutExcerpt: number;
+  /** Of those: the model quoted a passage, but it did not pass the check. */
+  extractedExcerptRejected: number;
   /** Fields dropped as invented: a status nothing states, "Other" (rule 8). */
   inventedFieldsDropped: number;
   /** `model kind>kept kind` → count: a concept typed person, a link typed website. */
@@ -658,8 +660,8 @@ export async function deepStructureImportItems(
             text,
             ...(context ? { context } : {}),
             // Sent as assembled: already within STRUCTURE_INSTRUCTIONS_BUDGET,
-            // and the IS refuses more (structure.ts max 2000). The excerpt and
-            // no-invented-status asks live in the IS schema and prompt.
+            // and the IS refuses more (structure.ts max 2000). The excerpt ask
+            // (`EXCERPT_INSTRUCTION`) is assembled in by the caller.
             instructions: opts.instructions,
             hints: {
               availableProfiles: opts.availableProfiles,
@@ -760,6 +762,7 @@ export async function deepStructureImportItems(
   };
   let sectionCopiesRemoved = 0;
   let extractedWithoutExcerpt = 0;
+  let extractedExcerptRejected = 0;
   let inventedFieldsDropped = 0;
   const kindCorrected: Record<string, number> = {};
   const recordSourceFileByRef = new Map<string, string>();
@@ -1133,7 +1136,10 @@ export async function deepStructureImportItems(
         op.description = shortDescription;
       }
       // A record with no passage of its note is hollow (rule 7), a link aside.
-      if (!verdict.excerpt && !verdict.urlKey) extractedWithoutExcerpt++;
+      if (!verdict.excerpt && !verdict.urlKey) {
+        extractedWithoutExcerpt++;
+        if (verdict.excerptRejected) extractedExcerptRejected++;
+      }
       operations.push(op);
       byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
     }
@@ -1289,6 +1295,7 @@ export async function deepStructureImportItems(
       extractedDropped,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
+      extractedExcerptRejected,
       inventedFieldsDropped,
       kindCorrected,
       sourceDocCount,

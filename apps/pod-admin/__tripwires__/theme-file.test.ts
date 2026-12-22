@@ -45,6 +45,11 @@ describe("a theme file holds tokens only", () => {
       ":root { --pa-radius-small: calc(1px); }",
     ],
     ["a font with a function", ":root { --pa-font-sans: system-ui, url(x); }"],
+    [
+      "a long font list that ends badly",
+      `:root { --pa-font-sans: a${" , a".repeat(90)}#; }`,
+    ],
+    ["an empty font family", ":root { --pa-font-sans: system-ui,, serif; }"],
     ["a font in one mode only", ".dark { --pa-font-sans: system-ui; }"],
   ])("refuses %s", (_label, css) => {
     expect(parse(css).length).toBeGreaterThan(0);

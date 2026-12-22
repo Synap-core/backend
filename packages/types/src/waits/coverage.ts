@@ -64,6 +64,21 @@ export const WAIT_COVERAGE: Record<OpenThingKind, WaitCoverage> = {
   link: { waits: true, mode: "off" },
 };
 
+/** The `origin` of every Wait the reconciler makes (`moot:` proposals, stale sessions). */
+export const RECONCILER_WAIT_ORIGIN = "reconciler";
+
+/**
+ * The rollout mode of an open-thing kind: `off` for one declared without a
+ * Wait. `coverage` is a seam for tests; production reads {@link WAIT_COVERAGE}.
+ */
+export function waitCoverageMode(
+  kind: OpenThingKind,
+  coverage: Readonly<Record<OpenThingKind, WaitCoverage>> = WAIT_COVERAGE
+): "off" | "shadow" | "on" {
+  const c = coverage[kind];
+  return c.waits ? c.mode : "off";
+}
+
 /** The open-thing kinds each transition subject type is covered by. */
 export const OPEN_THINGS_OF_SUBJECT: Record<
   TransitionSubjectType,

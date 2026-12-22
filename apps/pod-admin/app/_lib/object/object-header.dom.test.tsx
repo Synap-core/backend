@@ -9,7 +9,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 vi.mock("next/link", () => ({
-  default: ({ children }: { children: unknown }) => children,
+  default: ({ children, href }: { children: unknown; href: string }) => (
+    <a href={href}>{children as never}</a>
+  ),
 }));
 
 import { ObjectHeader } from "./object-header";
@@ -43,5 +45,34 @@ describe("the object page's tab title", () => {
     document.title = "Entity";
     mount("  ");
     expect(document.title).toBe("Entity");
+  });
+});
+
+describe("the object page's trail of parents", () => {
+  it("is phone-only: one Back link naming the nearest parent, no desktop trail", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <ObjectHeader
+          kind="entity"
+          title="Map"
+          breadcrumb={[
+            { label: "Projects", href: "/projects" },
+            { label: "Synap", href: "/projects/p1" },
+            { label: "Map" },
+          ]}
+        />
+      )
+    );
+    const nav = host.querySelector('nav[aria-label="Breadcrumb"]');
+    // Hidden from md up: the top bar's lens names the project and space.
+    expect(nav?.className).toContain("md:hidden");
+    const links = Array.from(nav?.querySelectorAll("a") ?? []);
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute("href")).toBe("/projects/p1");
+    expect(links[0].textContent).toBe("Synap");
+    expect(nav?.textContent).not.toContain("/");
   });
 });

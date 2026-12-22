@@ -67,6 +67,8 @@ export type ImportQualityReport = {
     extractedEmpty?: number;
     /** Of those: no passage of their note was quoted and found in it (hollow). */
     extractedWithoutExcerpt?: number;
+    /** Of those: a passage was quoted but did not pass the check. */
+    extractedExcerptRejected?: number;
     /** Fields dropped as invented: a status the note never states, "Other". */
     inventedFieldsDropped?: number;
     /** Records folded into their file note because they restated it. */
@@ -537,6 +539,7 @@ export function buildImportQualityReport(
   const num = (v: unknown): number | undefined =>
     typeof v === "number" && Number.isFinite(v) ? v : undefined;
   const withoutExcerpt = num(stats.extractedWithoutExcerpt);
+  const excerptRejected = num(stats.extractedExcerptRejected);
   const inventedFields = num(stats.inventedFieldsDropped);
   const dropped = stats.extractedDropped as Record<string, unknown> | undefined;
   const restatements = num(dropped?.["restates-note"]);
@@ -548,7 +551,11 @@ export function buildImportQualityReport(
     findings.push({
       id: "hollow-extracted",
       severity: "warn",
-      message: `${withoutExcerpt} of ${extracted} record(s) drawn out of notes carry no passage of their note: a reader opens a title and nothing else.`,
+      message:
+        `${withoutExcerpt} of ${extracted} record(s) drawn out of notes carry no passage of their note: a reader opens a title and nothing else.` +
+        (excerptRejected !== undefined
+          ? ` For ${withoutExcerpt - excerptRejected} the AI quoted nothing; for ${excerptRejected} it quoted a passage that is not in the note or is too short to check.`
+          : ""),
       metric: withoutExcerpt,
     });
   }
@@ -658,6 +665,9 @@ export function buildImportQualityReport(
         : {}),
       ...(withoutExcerpt !== undefined
         ? { extractedWithoutExcerpt: withoutExcerpt }
+        : {}),
+      ...(excerptRejected !== undefined
+        ? { extractedExcerptRejected: excerptRejected }
         : {}),
       ...(inventedFields !== undefined
         ? { inventedFieldsDropped: inventedFields }

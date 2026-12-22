@@ -7,7 +7,9 @@
  *   - `itemsPath` — simple dot/bracket path into the response JSON to locate
  *     the array of items (e.g. "data.results", "items", "response[0].items")
  *   - `mapping` — property names to read off each item for the universal
- *     SourceItem shape
+ *     SourceItem shape; omitted, the item's common names are read
+ *     (`inferMapping`) and, with no `itemsPath`, the items are the response
+ *     itself or its first array property (`locateItems`)
  *
  * No third-party JSONPath lib — we keep the path grammar minimal and spelled
  * out in `readPath()` below.
@@ -48,7 +50,12 @@ export const HTTPAPIConfigSchema = z.object({
    * "response[0].items". If omitted the response itself must be an array.
    */
   itemsPath: z.string().optional(),
-  mapping: MappingSchema,
+  /**
+   * Which property of an item is which. Omitted: read from the item's own
+   * common names ({@link inferMapping}), so a plain JSON API URL with no
+   * setup (a list of releases, an advisories feed) is followed as is.
+   */
+  mapping: MappingSchema.optional(),
 });
 export type HTTPAPIConfig = z.infer<typeof HTTPAPIConfigSchema>;
 
@@ -145,7 +152,7 @@ export class HTTPAPIProvider implements ISourceProvider {
     }
 
     const json: unknown = await response.json();
-    const itemsCandidate = readPath(json, cfg.itemsPath ?? "");
+    const itemsCandidate = locateItems(json, cfg.itemsPath);
     if (!Array.isArray(itemsCandidate)) {
       throw new Error(
         `HTTP API response at path "${cfg.itemsPath ?? "<root>"}" is not an array`
@@ -155,7 +162,11 @@ export class HTTPAPIProvider implements ISourceProvider {
     const limit = params.limit ?? itemsCandidate.length;
     const items: SourceItem[] = itemsCandidate
       .slice(0, limit)
-      .map((rawItem) => mapItem(rawItem, cfg.mapping))
+      .map((rawItem) =>
+        cfg.mapping
+          ? mapItem(rawItem, cfg.mapping)
+          : mapItem(rawItem, inferMapping(rawItem), cfg.endpoint)
+      )
       .filter((it): it is SourceItem => it !== null);
 
     return { items };
@@ -181,15 +192,84 @@ export class HTTPAPIProvider implements ISourceProvider {
 
 // ── item mapping ─────────────────────────────────────────────────────────────
 
+type Mapping = z.infer<typeof MappingSchema>;
+
+/**
+ * The items of a response: at `itemsPath` when given; else the response
+ * itself when it is an array, else its first top-level array property
+ * (`{ "vulnerabilities": [...] }`). `undefined` when there is none.
+ */
+export function locateItems(json: unknown, itemsPath?: string): unknown {
+  if (itemsPath !== undefined) return readPath(json, itemsPath);
+  if (Array.isArray(json) || !json || typeof json !== "object") return json;
+  return Object.values(json as Record<string, unknown>).find(Array.isArray);
+}
+
+/** The common names each field goes by, first match wins. */
+const INFERRED_NAMES: Record<keyof Mapping, readonly string[]> = {
+  externalId: ["id", "guid", "uuid", "cveID", "cve_id", "key", "slug", "url"],
+  title: ["title", "name", "headline", "vulnerabilityName", "subject"],
+  url: ["html_url", "url", "link", "permalink", "web_url"],
+  publishedAt: [
+    "published_at",
+    "publishedAt",
+    "published",
+    "created_at",
+    "createdAt",
+    "dateAdded",
+    "date",
+    "updated_at",
+  ],
+  excerpt: ["summary", "description", "shortDescription", "body", "excerpt"],
+  author: ["author", "user", "by"],
+  imageUrl: ["image", "imageUrl", "image_url", "thumbnail"],
+};
+
+/**
+ * A mapping read off one item's own property names (no setup asked of the
+ * person). A field whose names are all absent maps to a name the item does
+ * not have, so it reads as missing.
+ */
+export function inferMapping(rawItem: unknown): Mapping {
+  const has = (k: string) =>
+    !!rawItem &&
+    typeof rawItem === "object" &&
+    (rawItem as Record<string, unknown>)[k] != null &&
+    typeof (rawItem as Record<string, unknown>)[k] !== "object";
+  const pick = (field: keyof Mapping) =>
+    INFERRED_NAMES[field].find(has) ?? INFERRED_NAMES[field][0]!;
+  return {
+    externalId: pick("externalId"),
+    title: pick("title"),
+    url: pick("url"),
+    publishedAt: pick("publishedAt"),
+    excerpt: pick("excerpt"),
+    author: pick("author"),
+    imageUrl: pick("imageUrl"),
+  };
+}
+
+/**
+ * One item in the universal shape, or null without an id. With `endpoint`
+ * (an inferred mapping), an item that names no link of its own gets the
+ * API's address with its id as the fragment: unique per item (the URL is
+ * what downstream dedup reads) and a page that holds it.
+ */
 function mapItem(
   rawItem: unknown,
-  mapping: HTTPAPIConfig["mapping"]
+  mapping: Mapping,
+  endpoint?: string
 ): SourceItem | null {
   if (!rawItem || typeof rawItem !== "object") return null;
 
   const externalId = String(readPath(rawItem, mapping.externalId) ?? "");
   const title = String(readPath(rawItem, mapping.title) ?? "Untitled");
-  const url = String(readPath(rawItem, mapping.url) ?? "");
+  const ownUrl = String(readPath(rawItem, mapping.url) ?? "");
+  const url =
+    ownUrl ||
+    (endpoint && externalId
+      ? `${endpoint.split("#")[0]}#${encodeURIComponent(externalId)}`
+      : "");
   if (!externalId || !url) return null;
 
   const publishedRaw = readPath(rawItem, mapping.publishedAt);
@@ -208,10 +288,15 @@ function mapItem(
     externalId,
     title,
     url,
-    excerpt: excerpt != null ? String(excerpt) : undefined,
+    excerpt: textOf(excerpt),
     publishedAt: Number.isNaN(publishedAt.getTime()) ? new Date() : publishedAt,
-    author: author != null ? String(author) : undefined,
-    imageUrl: imageUrl != null ? String(imageUrl) : undefined,
+    author: textOf(author),
+    imageUrl: textOf(imageUrl),
     raw: rawItem,
   };
+}
+
+/** A scalar as text; an object or a missing value is no text. */
+function textOf(value: unknown): string | undefined {
+  return value != null && typeof value !== "object" ? String(value) : undefined;
 }

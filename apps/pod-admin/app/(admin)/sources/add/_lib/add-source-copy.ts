@@ -36,21 +36,43 @@ export const en = {
   "chip.toConnect": "Ready to connect",
   "chip.installable": "In the Marketplace",
   "scratch.row": "From scratch",
-  "scratch.rowWhy": "A webhook, a page to follow or an API.",
+  "scratch.rowWhy": "A webhook, a feed or an API.",
 
   // From scratch.
   "scratch.title": "How will it reach the pod?",
   "scratch.webhook": "A webhook any service can post to",
   "scratch.webhookWhy": "It posts to a web address Synap gives you.",
-  "scratch.feed": "A page or feed to follow",
-  "scratch.feedWhy": "Synap checks it and brings in what’s new.",
-  "scratch.api": "An HTTP API with a key",
-  "scratch.apiWhy": "Synap calls it with a key you give.",
+  "scratch.feed": "A feed to follow",
+  "scratch.feedWhy":
+    "An RSS or Atom address: Synap checks it and brings in what’s new.",
+  "scratch.api": "A JSON API",
+  "scratch.apiWhy": "Synap reads its address, with a key if it needs one.",
   "scratch.refused": "Only a pod admin can add this.",
 
-  // Steps S5 fills: a key kept in the vault, a feed, an API.
-  "soon.vault": "Connect it with a key",
-  "soon.line": "This way of bringing it in is not ready yet.",
+  // Step 3, a package that connects with a key.
+  "vault.key": "Key",
+  "vault.keyWhy": "Kept in your vault. It is never shown again.",
+  "vault.steps": "How to get it",
+  "vault.openPage": "Open the page",
+  "vault.connect": "Connect",
+  "vault.failed": "Couldn’t save the key. Try again.",
+  "vault.readFailed": "{service} couldn’t be read.",
+  "vault.connected": "{service} is already connected.",
+  "vault.gone": "{service} doesn’t ask for a key here any more.",
+  noVault:
+    "This pod’s vault has no server key, so it can’t keep this key. Set VAULT_SERVER_KEY and try again.",
+
+  // From scratch: a feed, a JSON API.
+  "form.url.feed": "Feed address",
+  "form.url.api": "API address",
+  "form.urlPlaceholder": "https://",
+  "form.urlMissing": "Enter the address, starting with https://",
+  "form.key": "Key",
+  "form.keyWhy": "Leave it empty when the API needs none. Kept in your vault.",
+  "form.spaceMissing": "Choose a space",
+  "form.keyMissing": "Enter {label}",
+  "form.create": "Add the source",
+  "form.unreachable": "Couldn’t read it. Check the address and try again.",
 
   // Step 3, a service.
   "connect.title": "Connect {service}",
@@ -117,19 +139,42 @@ export const fr: Catalog<typeof en> = {
   "chip.toConnect": "Prêt à connecter",
   "chip.installable": "Dans le Marketplace",
   "scratch.row": "De zéro",
-  "scratch.rowWhy": "Un webhook, une page à suivre ou une API.",
+  "scratch.rowWhy": "Un webhook, un flux ou une API.",
 
   "scratch.title": "Comment arrivera-t-il dans le pod ?",
   "scratch.webhook": "Un webhook où tout service peut envoyer",
   "scratch.webhookWhy": "Il envoie vers une adresse web que Synap vous donne.",
-  "scratch.feed": "Une page ou un flux à suivre",
-  "scratch.feedWhy": "Synap le consulte et fait entrer ce qui est nouveau.",
-  "scratch.api": "Une API HTTP avec une clé",
-  "scratch.apiWhy": "Synap l’appelle avec une clé que vous donnez.",
+  "scratch.feed": "Un flux à suivre",
+  "scratch.feedWhy":
+    "Une adresse RSS ou Atom : Synap la consulte et fait entrer ce qui est nouveau.",
+  "scratch.api": "Une API JSON",
+  "scratch.apiWhy":
+    "Synap lit son adresse, avec une clé si elle en demande une.",
   "scratch.refused": "Seul un admin du pod peut ajouter ceci.",
 
-  "soon.vault": "Le connecter avec une clé",
-  "soon.line": "Cette façon de le faire entrer n’est pas encore prête.",
+  "vault.key": "Clé",
+  "vault.keyWhy": "Gardée dans votre coffre. Elle n’est plus jamais affichée.",
+  "vault.steps": "Comment l’obtenir",
+  "vault.openPage": "Ouvrir la page",
+  "vault.connect": "Connecter",
+  "vault.failed": "La clé n’a pas pu être enregistrée. Réessayez.",
+  "vault.readFailed": "{service} n’a pas pu être lu.",
+  "vault.connected": "{service} est déjà connecté.",
+  "vault.gone": "{service} ne demande plus de clé ici.",
+  noVault:
+    "Le coffre de ce pod n’a pas de clé serveur : il ne peut pas garder cette clé. Définissez VAULT_SERVER_KEY et réessayez.",
+
+  "form.url.feed": "Adresse du flux",
+  "form.url.api": "Adresse de l’API",
+  "form.urlPlaceholder": "https://",
+  "form.urlMissing": "Saisissez l’adresse, en commençant par https://",
+  "form.key": "Clé",
+  "form.keyWhy":
+    "Laissez vide si l’API n’en demande pas. Gardée dans votre coffre.",
+  "form.spaceMissing": "Choisissez un espace",
+  "form.keyMissing": "Saisissez : {label}",
+  "form.create": "Ajouter la source",
+  "form.unreachable": "Lecture impossible. Vérifiez l’adresse et réessayez.",
 
   "connect.title": "Connecter {service}",
 

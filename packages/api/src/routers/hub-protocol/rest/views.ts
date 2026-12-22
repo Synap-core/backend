@@ -133,8 +133,13 @@ export function registerViewsRoutes(app: HubHono): void {
         type: c.req.query("type"),
         profileId: c.req.query("profileId"),
         projectId: c.req.query("projectId") || undefined,
+        withHidden: true,
       });
-      return c.json(result);
+      if (Array.isArray(result)) return c.json(result);
+      // The body stays the list; what was left out is said beside it.
+      if (result.hiddenByExtensions > 0)
+        c.header("X-Synap-Hidden-Views", String(result.hiddenByExtensions));
+      return c.json(result.views);
     } catch (err) {
       logger.error({ err }, "listViews failed");
       return c.json(

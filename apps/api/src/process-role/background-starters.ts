@@ -843,8 +843,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/session-close.js");
         const { registerHoldResumeFollowUp, registerAiHeldGateRegrader } =
           await import("@synap/jobs/workers/hold-resume.js");
-        const { registerAskCloser, registerWaitEffect, regradeGateWaitEffect } =
-          await import("@synap/jobs/workers/waits.js");
+        const {
+          registerAskCloser,
+          registerWaitCoveragePass,
+          registerWaitEffect,
+          regradeGateWaitEffect,
+        } = await import("@synap/jobs/workers/waits.js");
         const { registerReactionEffect } =
           await import("@synap/jobs/utils/reaction-effects.js");
         const { registerReactionSource, registerReactionStateSource } =
@@ -935,6 +939,13 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // outside a transaction under the Wait's claim, so a crash after the
         // resume no longer loses it. Unfilled, the Wait stays waiting.
         registerWaitEffect("wake_session", api.wakeSessionWaitEffect);
+        // THE RECONCILER's effects and coverage pass (slice 3): a `moot:`
+        // proposal expires with its Wait's id on it (undoable), a stopped
+        // session is marked stale. Every type is OFF until `WAIT_COVERAGE`
+        // switches it on: off logs only, shadow records what it would do.
+        registerWaitEffect("close_proposal", api.closeProposalWaitEffect);
+        registerWaitEffect("stale_session", api.staleSessionWaitEffect);
+        registerWaitCoveragePass((now) => api.coverMootWaits(now));
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the
