@@ -78,8 +78,14 @@ import {
   getPodAdminRole,
   isPodAdmin,
   podAdminRolesOf,
+  type PodAdminRole,
 } from "../utils/workspace-role.js";
 import { liveGrantsOfPrincipal } from "./key-grant.js";
+import {
+  heldGrantRolesOf,
+  type HeldGrantRole,
+  type RoleHoldState,
+} from "./grant-role-holders.js";
 
 export const HOLDER_KINDS = [
   "agent",
@@ -770,6 +776,30 @@ export async function loadHolderAccess(
 
 // ─── Every holder: "Who can do what" (Access P4) ─────────────────────────
 
+/**
+ * The role a holder holds, named beside it (T2 "honest holders"), so the
+ * console never joins two reads:
+ *  - `grant`: an agent, a computer (and its devices), an app or a person's
+ *    key, from the ONE derivation of who holds each role
+ *    (`grant-role-holders.ts`): the role's id, its name (a stored role's as
+ *    written; a built-in role is named by its id) and how it holds it;
+ *  - `pod`: a member's pod role, through THE pod-role reader (R3,
+ *    `podAdminRolesOf`): `owner`, `admin`, else `member`;
+ *  - `space`: with `space`, a member's role in that space (a pod owner or
+ *    admin with no seat there keeps their pod role; anyone else with no seat
+ *    there holds none).
+ * Null: it holds no role (custom access, or nothing).
+ */
+export type AccessListRole =
+  | {
+      readonly source: "grant";
+      readonly id: string;
+      readonly name: string;
+      readonly state: RoleHoldState;
+    }
+  | { readonly source: "pod"; readonly role: PodAdminRole | "member" }
+  | { readonly source: "space"; readonly role: string };
+
 /** One holder of the pod and what it can do, for the global page. */
 export interface AccessListHolder {
   readonly kind: AccessHolderKind;
@@ -780,6 +810,7 @@ export interface AccessListHolder {
   readonly areas: readonly AreaAccess[];
   /** A hosted agent's computer, a device's machine user; else null. */
   readonly computerId: string | null;
+  readonly role: AccessListRole | null;
 }
 
 export interface AccessList {
@@ -803,6 +834,7 @@ function entry(
   id: string,
   name: string,
   access: HolderAccess,
+  role: AccessListRole | null,
   computerId: string | null = null
 ): AccessListHolder {
   return {
@@ -813,7 +845,15 @@ function entry(
     sentence: access.sentence,
     areas: access.areas,
     computerId,
+    role,
   };
+}
+
+/** A role from the holders read, as `access.list` names it. */
+function grantRole(held: HeldGrantRole | undefined): AccessListRole | null {
+  return held
+    ? { source: "grant", id: held.id, name: held.name, state: held.state }
+    : null;
 }
 
 /**
@@ -821,16 +861,31 @@ function entry(
  * the owner or a pod admin): agents (an app's own agent reads as its app),
  * computers, devices (each through its computer), people's keys (an agent's
  * or a computer's keys read inside it), apps and members. One read per store,
- * then the same pure reading `forHolder` gives each one.
+ * then the same pure reading `forHolder` gives each one, and the role each
+ * one holds (`AccessListRole`).
  */
 export async function listHolderAccess(
-  opts: { readonly kind?: AccessHolderKind } = {},
+  opts: {
+    /** Who reads (a pod admin): the roles they see name the holders' roles. */
+    readonly viewerId: string;
+    readonly kind?: AccessHolderKind;
+    /** Name each member's role in this space instead of their pod role. */
+    readonly space?: string;
+  },
   locale?: Locale,
   now: number = Date.now()
 ): Promise<AccessList> {
   const want = (k: AccessHolderKind) => !opts.kind || opts.kind === k;
-  const [allUsers, allKeys, appRows, deviceRows, spaceRows, memberRows, roles] =
-    await Promise.all([
+  const [
+    allUsers,
+    allKeys,
+    appRows,
+    deviceRows,
+    spaceRows,
+    memberRows,
+    roles,
+    heldRoles,
+  ] = await Promise.all([
       db.select().from(users),
       db.select().from(apiKeys),
       db
@@ -859,6 +914,7 @@ export async function listHolderAccess(
         })
         .from(workspaceMembers),
       podAdminRolesOf(),
+      heldGrantRolesOf(opts.viewerId, new Date(now)),
     ]);
   const people = await db
     .select({ userId: podMembers.userId })
@@ -918,7 +974,15 @@ export async function listHolderAccess(
         now,
         locale
       );
-      holders.push(entry("computer", u.id, name, access));
+      holders.push(
+        entry(
+          "computer",
+          u.id,
+          name,
+          access,
+          grantRole(heldRoles.get(`computer:${u.id}`))
+        )
+      );
       continue;
     }
     if (!want("agent") || appAgents.has(u.id)) continue;
@@ -933,7 +997,14 @@ export async function listHolderAccess(
       locale
     );
     holders.push(
-      entry("agent", u.id, u.name ?? "Agent", access, host?.id ?? null)
+      entry(
+        "agent",
+        u.id,
+        u.name ?? "Agent",
+        access,
+        grantRole(heldRoles.get(`agent:${u.id}`)),
+        host?.id ?? null
+      )
     );
   }
 
@@ -952,7 +1023,7 @@ export async function listHolderAccess(
           now,
           locale,
         });
-        holders.push(entry("device", d.id, d.name, nothing));
+        holders.push(entry("device", d.id, d.name, nothing, null));
         continue;
       }
       const { access } = computerHolderOf(
@@ -964,7 +1035,17 @@ export async function listHolderAccess(
         now,
         locale
       );
-      holders.push(entry("device", d.id, d.name, access, machine.id));
+      // A device holds what its computer holds, the computer's role too.
+      holders.push(
+        entry(
+          "device",
+          d.id,
+          d.name,
+          access,
+          grantRole(heldRoles.get(`computer:${machine.id}`)),
+          machine.id
+        )
+      );
     }
 
   if (want("key"))
@@ -987,7 +1068,15 @@ export async function listHolderAccess(
         now,
         locale,
       });
-      holders.push(entry("key", k.id, k.keyName, access));
+      holders.push(
+        entry(
+          "key",
+          k.id,
+          k.keyName,
+          access,
+          grantRole(heldRoles.get(`key:${k.id}`))
+        )
+      );
     }
 
   if (want("app"))
@@ -1017,7 +1106,15 @@ export async function listHolderAccess(
         now,
         locale,
       });
-      holders.push(entry("app", app.publicId, app.name, access));
+      holders.push(
+        entry(
+          "app",
+          app.publicId,
+          app.name,
+          access,
+          grantRole(heldRoles.get(`app:${app.publicId}`))
+        )
+      );
     }
 
   const spaceNames = Object.fromEntries(spaceRows.map((w) => [w.id, w.name]));
@@ -1028,8 +1125,9 @@ export async function listHolderAccess(
     for (const { userId } of people) {
       const person = userOf.get(userId);
       if (!person || person.userType === "agent") continue;
+      const podRole = roles.get(userId) ?? null;
       const { grants, source } = memberGrantsOf(
-        roles.get(userId) ?? null,
+        podRole,
         rolesOf.get(userId) ?? []
       );
       const name = person.name ?? person.email ?? "Member";
@@ -1047,7 +1145,15 @@ export async function listHolderAccess(
         now,
         locale,
       });
-      holders.push(entry("member", person.id, name, access));
+      const seat = opts.space
+        ? rolesOf.get(userId)?.find((m) => m.workspaceId === opts.space)
+        : undefined;
+      const role: AccessListRole | null = seat
+        ? { source: "space", role: seat.role }
+        : opts.space && !podRole
+          ? null
+          : { source: "pod", role: podRole ?? "member" };
+      holders.push(entry("member", person.id, name, access, role));
     }
   }
 

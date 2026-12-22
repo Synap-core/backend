@@ -671,7 +671,12 @@ describe("/agents/[id]: the four tabs", () => {
 // made here.
 describe("Agents: each row's role is the pod's answer, as a door", () => {
   const holders = (
-    roles: Array<{ roleId: string; match: "lineage" | "value"; ids: string[] }>,
+    roles: Array<{
+      roleId: string;
+      match: "lineage" | "value";
+      ids: string[];
+      state?: "holds" | "customised" | "narrowed";
+    }>,
     scope: "pod" | "mine" = "pod"
   ) => {
     answer();
@@ -683,11 +688,49 @@ describe("Agents: each row's role is the pod's answer, as a door", () => {
         roleId: r.roleId,
         stored: false,
         match: r.match,
-        holders: r.ids.map((id) => ({ kind: "agent", id, name: null })),
+        holders: r.ids.map((id) => ({
+          kind: "agent",
+          id,
+          name: null,
+          match: r.match,
+          state: r.state ?? "holds",
+        })),
       })),
     });
     return renderToStaticMarkup(<AgentsPage />);
   };
+
+  // T2 "honest holders" (founder decision D1, 22 Dec 2026): an agent given
+  // Normal and changed since reads "Normal · customised" on its chip, still
+  // opening Normal's page; never "Custom". Reverting the state branches in
+  // `heldRoleLabel` reads plain "Normal".
+  it("an agent given Normal and changed since reads Normal · customised, opening Normal's page", () => {
+    const html = holders([
+      {
+        roleId: AI_READ_PROPOSE_ROLE_ID,
+        match: "lineage",
+        ids: [OTHER],
+        state: "customised",
+      },
+    ]);
+    expect(text(html)).toContain("Normal · customised");
+    expect(text(html)).not.toMatch(/\bCustom\b/);
+    expect(html).toContain(
+      `href="/permissions/roles/${AI_READ_PROPOSE_ROLE_ID}"`
+    );
+    expect(
+      text(
+        holders([
+          {
+            roleId: AI_READ_PROPOSE_ROLE_ID,
+            match: "lineage",
+            ids: [OTHER],
+            state: "narrowed",
+          },
+        ])
+      )
+    ).toContain("Normal · narrowed");
+  });
 
   // UX review r3 (13 Dec 2026, W3 d1fe3388): a built-in role held by value
   // reads as its plain name, as Permissions calls it.
