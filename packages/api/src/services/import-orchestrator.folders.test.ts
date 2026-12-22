@@ -214,6 +214,36 @@ beforeEach(() => {
     );
 });
 
+describe("the title counts only what approving as filed would create", () => {
+  it.each(["analyze", "analyzeLarge"] as const)(
+    "%s: a view filed unticked is not counted",
+    async (door) => {
+      // Dated notes: the calendar of them is proposed unticked.
+      const answer = h.deep.getMockImplementation()!;
+      h.deep.mockImplementationOnce(async (...args) => {
+        const out = await answer(...args);
+        for (const op of out.operations)
+          op.properties = { ...op.properties, date: "2026-03-01" };
+        return out;
+      });
+      const out = await orchestrator()[door]({
+        source: "obsidian",
+        items: vault,
+        aiStructure: true,
+        previewOnly: true,
+      });
+      // Both lists are still in the plan: the project's (ticked) and the
+      // calendar (unticked).
+      expect(out.operations.filter((o) => o.op === "create_view")).toHaveLength(
+        2
+      );
+      expect(out.summary).toContain("1 project");
+      expect(out.summary).toContain("1 view");
+      expect(out.summary).not.toContain("2 views");
+    }
+  );
+});
+
 describe("a folder is path data, a folder note is the parent", () => {
   it("default path: no folder entity, folder on every note, folder note parents", async () => {
     const out = await orchestrator().analyze({

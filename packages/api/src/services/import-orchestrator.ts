@@ -66,6 +66,7 @@ import {
   readImportSourceLinks,
 } from "./import/import-source-links.js";
 import { aiEnrichImportItems } from "../import/import-ai.js";
+import { applyGraphDispositions } from "../routers/proposals/graph-dispositions.js";
 import {
   deepStructureImportItems,
   makeGraphResolver,
@@ -1132,11 +1133,6 @@ export class ImportOrchestrator {
           aiTyped = deep.stats.entityCount;
           mode = "deep";
           stats = { ...deep.stats, corpusMap: corpusMapSummary };
-          summary = buildImportSummary(
-            operations,
-            input.items.map((i) => i.path),
-            { matchedByName: identities.matchedByName }
-          );
         }
       } catch (e) {
         logger.warn(
@@ -1247,13 +1243,6 @@ export class ImportOrchestrator {
           : {}),
         corpusMap: corpusMapSummary,
       };
-      summary = buildImportSummary(
-        operations,
-        input.items.map((i) => i.path),
-        { matchedByName: identities?.matchedByName ?? 0 }
-      );
-      const reimportLine = reimport ? describeReimport(reimport.summary) : "";
-      if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
 
     // The AI path keys the notes of the new files it read (`src<i>`), and a
@@ -1280,8 +1269,6 @@ export class ImportOrchestrator {
         DEEP_CHANGED_REASON
       );
       operations = reimport.operations;
-      const reimportLine = describeReimport(reimport.summary);
-      if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
     // Whatever stage made an edge (the items' links, folders), it is settled
     // against the re-run: none to a deleted entity, none re-filed from an
@@ -1315,8 +1302,6 @@ export class ImportOrchestrator {
       : null;
     if (nameText && nameText.operations.length > 0) {
       operations = [...(operations ?? []), ...nameText.operations];
-      const line = describeNameMatchedText(nameText);
-      if (line) summary = `${summary}, ${line}`;
     }
     if (identities && nameText) {
       identities = withTextUpdates(identities, nameText.rows);
@@ -1325,6 +1310,18 @@ export class ImportOrchestrator {
       ...vault.dispositions,
       ...(nameText?.dispositions ?? {}),
     };
+    // The title says what approving as filed would create.
+    summary = [
+      buildImportSummary(
+        applyGraphDispositions(operations ?? [], dispositions),
+        input.items.map((i) => i.path),
+        { matchedByName: identities?.matchedByName ?? 0 }
+      ),
+      reimport ? describeReimport(reimport.summary) : "",
+      nameText ? describeNameMatchedText(nameText) : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
     // A re-run in which every file is unchanged, or changed only where it
     // cannot be written (a conflict, a document body), has nothing to file:
     // like a preview, no proposal, no session, nothing staged, no operation.
@@ -2537,7 +2534,7 @@ export class ImportOrchestrator {
     });
     const summary =
       buildImportSummary(
-        operations,
+        applyGraphDispositions(operations, dispositions),
         input.items.map((i) => i.path),
         { matchedByName: identities.matchedByName }
       ) +
