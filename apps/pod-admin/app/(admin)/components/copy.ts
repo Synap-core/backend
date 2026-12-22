@@ -54,6 +54,11 @@ export const en = {
   "nav.page.intelligence": "AI providers",
   "nav.page.errors": "Server errors",
   "nav.page.audit": "Audit log",
+  // Pages with no sidebar row: ⌘K names them (`command-bar/host-pages.ts`).
+  "nav.page.history": "History",
+  "nav.page.settings": "Settings",
+  "nav.page.writeLimits": "Limits",
+  "nav.page.calibration": "To review",
   "nav.label": "Console",
   "nav.memberPreview": "Preview member menu",
   "nav.memberPreview.hint":
@@ -171,6 +176,10 @@ export const fr: Catalog<typeof en> = {
   "nav.page.intelligence": "Fournisseurs d’IA",
   "nav.page.errors": "Erreurs du serveur",
   "nav.page.audit": "Journal d’audit",
+  "nav.page.history": "Historique",
+  "nav.page.settings": "Réglages",
+  "nav.page.writeLimits": "Limites",
+  "nav.page.calibration": "À revoir",
   "nav.label": "Console",
   "nav.memberPreview": "Aperçu du menu membre",
   "nav.memberPreview.hint":

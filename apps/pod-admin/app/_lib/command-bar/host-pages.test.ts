@@ -12,6 +12,7 @@ import {
 } from "@synap-core/types/cell-bridge";
 
 import {
+  NAV_ITEMS,
   navFor,
   type NavAudience,
   type NavGroupView,
@@ -45,19 +46,27 @@ function navDoors(role: NavAudience, opens: NavAudience): string[] {
 }
 
 describe("the bar's pages come from the nav", () => {
-  for (const [role, opens] of [
-    ["admin", "admin"],
-    ["member", "member"],
+  // The nav table's pages the sidebar has no row for.
+  const MEMBER_UNLISTED = ["/history", "/settings/review"];
+  const OWNER_UNLISTED = [
+    ...MEMBER_UNLISTED,
+    "/access",
+    "/approvals/limits",
+    "/approvals/calibration",
+  ];
+  for (const [role, opens, unlisted] of [
+    ["admin", "admin", NAV_ITEMS.map((i) => i.href)],
+    ["member", "member", MEMBER_UNLISTED],
     // A pod owner who keeps operations off: shown the member console, the
     // admin gate kept (the sidebar's own case).
-    ["member", "admin"],
+    ["member", "admin", OWNER_UNLISTED],
   ] as const) {
-    it(`on a pod-wide page they are the sidebar's doors, no more, no fewer (${role} shown, opens ${opens})`, () => {
+    it(`on a pod-wide page they are the sidebar's doors and the table's unlisted pages, no more, no fewer (${role} shown, opens ${opens})`, () => {
       const pages = hostPages({ role, opens, scope: null, words });
       const doors = navDoors(role, opens);
       expect(doors.length).toBeGreaterThan(3);
       expect(pages.map((p) => p.path).sort()).toEqual(
-        [...new Set(doors)].sort()
+        [...new Set([...doors, ...unlisted])].sort()
       );
       // Each with the nav's words: a section by its name, a page by its
       // name with its section's beside it. Display opens on its first page, so
@@ -75,6 +84,39 @@ describe("the bar's pages come from the nav", () => {
             });
     });
   }
+
+  it("every page of the nav table is one the bar finds, the ones with no sidebar row too", () => {
+    const paths = hostPages({
+      role: "admin",
+      opens: "admin",
+      scope: null,
+      words,
+    }).map((p) => p.path);
+    for (const item of NAV_ITEMS) expect(paths, item.id).toContain(item.href);
+    const added: NavItem = {
+      id: "folded",
+      href: "/folded",
+      label: "Folded",
+      icon: "House",
+      audience: "member",
+      within: "review",
+    };
+    expect(
+      hostPages({
+        role: "admin",
+        opens: "admin",
+        scope: null,
+        words,
+        table: [...NAV_ITEMS, added],
+      })
+    ).toContainEqual({
+      id: "page:folded",
+      title: "P:folded",
+      path: "/folded",
+      subtitle: "S:review",
+      keywords: ["S:review"],
+    });
+  });
 
   it("a page added to the nav is a page the bar finds", () => {
     const added: NavItem = {

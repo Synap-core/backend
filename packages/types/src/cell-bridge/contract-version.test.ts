@@ -15,6 +15,8 @@ import {
   COMMAND_BAR_MESSAGE_FIELDS,
   COMMAND_BAR_PAGE_FIELDS,
   COMMAND_BAR_PAGES_MAX,
+  COMMAND_BAR_HOST_ITEM_FIELDS,
+  COMMAND_BAR_HOST_ITEMS_MAX,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PROPOSED_DECISIONS,
@@ -142,6 +144,8 @@ import {
  * a frame's new conversation).
  * 54 adds the input `proposed-edit` (`inputs`) and, from 54, the decision
  * words an edit's frame posts (`proposedDecisions`).
+ * 55 adds the show message's `items`, the frame's item message and from 55
+ * also an item's fields and the most items a show carries (`commandBarItem`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -195,6 +199,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 54: recorded from CI's first run (the Mac runs no tests): replace with the
   // hash the shape test prints.
   54: "363b76b585e3fb98a88686a2355ea0fb1809b1480a88da3cc1b0cacc5d5def8b",
+  55: "20b5be0b15f17c9ad6856a7dda6e4ba6b4f122224b2046240b408ec8734e3523",
 };
 
 describe("the frame contract's version", () => {
@@ -251,6 +256,10 @@ describe("the frame contract's version", () => {
             "hostContract",
           ],
           turnSend: FRAME_TURN_SEND_FIELDS,
+          commandBarItem: [
+            ...COMMAND_BAR_HOST_ITEM_FIELDS,
+            COMMAND_BAR_HOST_ITEMS_MAX,
+          ],
         })
       )
       .digest("hex");
@@ -295,6 +304,12 @@ describe("the frame contract's version", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(54);
     expect(CELL_FRAME_INPUTS).toContain("proposed-edit");
     expect(CELL_FRAME_PROPOSED_DECISIONS).toEqual(["accept", "reject"]);
+  });
+
+  it("is at least 55 from host items on (the bar draws the host's own places and actions)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
+    expect(COMMAND_BAR_MESSAGE_FIELDS).toContain("items");
+    expect(FRAME_COMMAND_BAR_MESSAGE_TYPES).toContain("synap:command-bar:item");
   });
 
   it("is at least 29 from the count door on (entities.count: the list's params, no page)", () => {

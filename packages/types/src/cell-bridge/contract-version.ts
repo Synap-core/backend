@@ -447,5 +447,12 @@
  *      on 53 refuses the unknown input name, so it holds the bundle. From 54
  *      the shape also holds the declarable inputs' new name and the decision
  *      words (`CELL_FRAME_PROPOSED_DECISIONS`).
+ *  55  host items in the command bar (lane B12; founder, 22 Dec 2026: every
+ *      page and app, and actions such as light and dark, from ⌘K;
+ *      `command-bar.ts`): the show message gains `items` (the host's places
+ *      and actions) and the frame may post `synap:command-bar:item` `{ id }`,
+ *      which the host runs when the id was in its last show. A bundle whose
+ *      bar draws items needs 55: a host on 54 sends none. From 55 the shape
+ *      also holds an item's fields and the most items a show carries.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 54;
+export const CELL_BRIDGE_CONTRACT_VERSION = 55;

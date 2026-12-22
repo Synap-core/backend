@@ -15,6 +15,9 @@ import {
   COMMAND_BAR_QUERY_MAX,
   COMMAND_BAR_SLOT,
   COMMAND_BAR_DICTATED_MAX,
+  COMMAND_BAR_HOST_ITEMS_MAX,
+  FRAME_COMMAND_BAR_ITEM_TYPE,
+  parseCommandBarItem,
   FRAME_COMMAND_BAR_DICTATE_TYPE,
   FRAME_COMMAND_BAR_DICTATED_TYPE,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
@@ -642,5 +645,75 @@ describe("what a command bar runs and asks (frame contract 24)", () => {
   it("a frame opens the machinery's own pages through surface:open", () => {
     for (const kind of ["capability", "tool", "skill", "automation"])
       expect(FRAME_OPEN_KINDS).toContain(kind);
+  });
+});
+
+describe("host items (frame contract 55)", () => {
+  const ctx = { workspaceId: null, projectId: null, anchor: null };
+  const theme = {
+    id: "theme:dark",
+    kind: "action" as const,
+    label: "Switch to dark",
+    icon: "moon",
+    keywords: ["theme"],
+  };
+
+  it("a show carries each item that is one; a bad one is dropped alone, a twin id once, a hide carries none", () => {
+    const items = [
+      theme,
+      { id: "bad", kind: "nope", label: "x" },
+      { id: "long", kind: "place", label: "x".repeat(121) },
+      { ...theme, label: "Twin" },
+      { id: "p", kind: "place", label: "P", atRest: true, extra: 1 },
+    ] as never;
+    const shown = commandBarMessage(
+      true,
+      ctx,
+      undefined,
+      undefined,
+      undefined,
+      items
+    );
+    expect(shown.items).toEqual([
+      theme,
+      { id: "p", kind: "place", label: "P", atRest: true },
+    ]);
+    expect(parseCommandBarMessage({ ...shown, items })?.items).toEqual(
+      shown.items
+    );
+    expect(
+      commandBarMessage(false, ctx, undefined, undefined, undefined, items)
+        .items
+    ).toBeUndefined();
+  });
+
+  it("a show carries at most COMMAND_BAR_HOST_ITEMS_MAX", () => {
+    const many = Array.from(
+      { length: COMMAND_BAR_HOST_ITEMS_MAX + 5 },
+      (_, i) => ({
+        id: `i${i}`,
+        kind: "place" as const,
+        label: "L",
+      })
+    );
+    expect(
+      commandBarMessage(true, ctx, undefined, undefined, undefined, many).items
+    ).toHaveLength(COMMAND_BAR_HOST_ITEMS_MAX);
+  });
+
+  it("an item pick is read only for an id the host sent", () => {
+    const sent = new Set(["theme:dark"]);
+    const pick = (id: unknown) =>
+      parseCommandBarItem({ type: FRAME_COMMAND_BAR_ITEM_TYPE, id }, sent);
+    expect(pick("theme:dark")).toEqual({
+      type: FRAME_COMMAND_BAR_ITEM_TYPE,
+      id: "theme:dark",
+    });
+    expect(pick("theme:light")).toBeNull();
+    expect(pick(1)).toBeNull();
+    expect(
+      parseCommandBarItem({ type: "synap:navigate", id: "theme:dark" }, sent)
+    ).toBeNull();
+    expect(parseCommandBarItem(null, sent)).toBeNull();
   });
 });

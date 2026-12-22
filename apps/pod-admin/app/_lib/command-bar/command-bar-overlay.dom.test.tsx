@@ -210,6 +210,7 @@ import {
 } from "./command-bar-frame";
 import { FRAME_START_TIMEOUT_MS } from "../object/content/module-frame";
 import type { CommandBarSlot } from "./command-bar-slot";
+import { hostItems, runHostItem } from "./host-items";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -326,6 +327,7 @@ function withProbeFrame(
           {...p}
           usePageContextSeam={() => page}
           useSlot={() => slot}
+          useItemsSeam={() => ({ items: [], run: () => undefined })}
           Frame={ProbeFrame as never}
         />
       )}
@@ -851,6 +853,78 @@ describe("the real overlay frame", () => {
       vi.advanceTimersByTime(FRAME_START_TIMEOUT_MS + 10);
     });
     expect(states.at(-1)).toBe("failed");
+  });
+});
+
+describe("the bar runs pod admin's items (frame contract 55)", () => {
+  it("tells the cell the items on a show, runs a pick of one of them (the theme switches), and drops an id it did not send", () => {
+    h.cell = {
+      data: {
+        rendererType: "frame",
+        rendererSource: "export default function Bar() { return null; }",
+      },
+      error: null,
+    };
+    h.modules = {
+      state: "ready",
+      setSha256: "a",
+      modules: MODULES,
+      kitExports: [],
+    };
+    const built = hostItems({
+      theme: "light",
+      pinned: [],
+      external: [],
+      words: {
+        theme: { light: "Light", dark: "Dark", system: "Device" },
+        themeGroup: "Appearance",
+        themeKeywords: ["theme"],
+        apps: "Your apps",
+        pinned: "Pinned",
+      },
+    });
+    const doors = {
+      setTheme: vi.fn(),
+      push: vi.fn(),
+      openExternal: vi.fn(),
+    };
+    const picked = vi.fn((id: string) => runHostItem(built.targets, id, doors));
+    const drawItems = (open: boolean) => (
+      <CommandBarFrame
+        cellKey={KEY}
+        open={open}
+        items={built.items}
+        onItem={picked}
+        context={CONTEXT}
+        onClose={() => undefined}
+        onState={() => undefined}
+      />
+    );
+    const fromFrame = (data: unknown) => {
+      const win = (q("iframe") as HTMLIFrameElement).contentWindow!;
+      const event = new MessageEvent("message", { data, origin: "null" });
+      Object.defineProperty(event, "source", { value: win });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+    };
+    mount(drawItems(false));
+    fromFrame({ type: "synap:mounted" });
+    // Not shown yet: nothing was offered, so nothing runs.
+    fromFrame({ type: "synap:command-bar:item", id: "theme:dark" });
+    expect(picked).not.toHaveBeenCalled();
+    act(() => root!.render(drawItems(true)));
+    expect(h.posted.at(-1)).toMatchObject({
+      type: FRAME_COMMAND_BAR_TYPE,
+      open: true,
+      items: built.items,
+    });
+    fromFrame({ type: "synap:command-bar:item", id: "page:anything" });
+    expect(picked).not.toHaveBeenCalled();
+    fromFrame({ type: "synap:command-bar:item", id: "theme:dark" });
+    expect(doors.setTheme).toHaveBeenCalledWith("dark");
+    expect(doors.push).not.toHaveBeenCalled();
+    expect(doors.openExternal).not.toHaveBeenCalled();
   });
 });
 
