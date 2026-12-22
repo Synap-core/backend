@@ -374,8 +374,8 @@ async function seed() {
     ["rec3", "supplier"],
   ])
     await q(
-      `insert into entities (id, user_id, workspace_id, profile_id, type, title) values ($1,$2,$3,$4,$5,$1)`,
-      [id[key!], OWNER, WS, id[kind!], kind]
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title) values ($1,$2,$3,$4,$5,$6)`,
+      [id[key!], OWNER, WS, id[kind!], kind, key]
     );
   await q(
     `insert into links (id, from_type, from_id, to_type, to_id, link_type, workspace_id) values ($1,'entity',$2,'entity',$3,'relates_to',$4)`,
