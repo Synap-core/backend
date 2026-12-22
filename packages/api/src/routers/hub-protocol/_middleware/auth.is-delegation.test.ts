@@ -353,7 +353,10 @@ describe("IS delegation with an app grant (app_grant claim)", () => {
       authorization: `Bearer ${readOnlyEntities}`,
     });
     expect(outside.status).toBe(403);
-    expect(outside.body).toMatchObject({ code: "GRANT_DOOR_UNSUPPORTED" });
+    expect(outside.body).toMatchObject({
+      code: "GRANT_PERMISSION_MISSING",
+      missing: ["messaging.read"],
+    });
 
     const inside = await callAt("GET", "/api/hub/messaging/accounts", {
       authorization: `Bearer ${delegation({ appGrant: appGrantOf(["messaging.read"]) })}`,
@@ -441,7 +444,10 @@ describe("IS delegation naming the operator's Synap AI (act.sub)", () => {
     resolveCeiling.mockResolvedValue(ceilingOf(["entity.read"]));
     const outside = await callAt("GET", "/api/hub/messaging/accounts", headers);
     expect(outside.status).toBe(403);
-    expect(outside.body).toMatchObject({ code: "GRANT_DOOR_UNSUPPORTED" });
+    expect(outside.body).toMatchObject({
+      code: "GRANT_PERMISSION_MISSING",
+      missing: ["messaging.read"],
+    });
     // The resolver is asked about the TOKEN's operator and agent (not a header's).
     expect(resolveCeiling).toHaveBeenCalledWith(OPERATOR, "synap-ai-agent");
   });
@@ -473,7 +479,10 @@ describe("IS delegation naming the operator's Synap AI (act.sub)", () => {
     // passes the fence and is narrowed by its floor, so it cannot show this).
     const outside = await callAt("GET", "/api/hub/messaging/accounts", headers);
     expect(outside.status).toBe(403);
-    expect(outside.body).toMatchObject({ code: "GRANT_DOOR_UNSUPPORTED" });
+    expect(outside.body).toMatchObject({
+      code: "GRANT_PERMISSION_MISSING",
+      missing: ["messaging.read"],
+    });
   });
 
   it("(c) an app's claim cannot WIDEN the ceiling: an app that holds messaging.read over a ceiling without it gets nothing", async () => {
@@ -598,7 +607,10 @@ describe("IS delegation of an outside AI's turn (caller_grant): ceiling ∩ the 
     const headers = outsideTurn(["entity.read"]);
     const outside = await callAt("GET", "/api/hub/messaging/accounts", headers);
     expect(outside.status).toBe(403);
-    expect(outside.body).toMatchObject({ code: "GRANT_DOOR_UNSUPPORTED" });
+    expect(outside.body).toMatchObject({
+      code: "GRANT_PERMISSION_MISSING",
+      missing: ["messaging.read"],
+    });
     const inside = await callAt("GET", "/api/hub/entities", headers);
     expect(inside.status).not.toBe(403);
     expect(inside.body.fullGrant).not.toBe(true);

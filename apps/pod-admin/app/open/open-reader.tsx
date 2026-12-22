@@ -47,6 +47,7 @@ import { FactsGrid } from "../_lib/object/facts-grid";
 import { kindLabel } from "../_lib/object/kind-icon";
 import type { ObjectPageProps } from "../_lib/object/object-page";
 import { FillBottomGapContext } from "../_lib/object/content/fill-height";
+import type { PersonSubject } from "../_lib/object/share/person-section";
 import {
   ShareLiveRegion,
   ShareMenuView,
@@ -83,6 +84,8 @@ type OpenReaderProps = Pick<
   modes?: ReaderModes | null;
   /** The document a copy is made of (Share's Download section); none: a link only. */
   shareDocumentId?: string | null;
+  /** The view a person can be invited to read (Share with a person). */
+  shareSubject?: PersonSubject | null;
 };
 
 export function OpenReader(props: OpenReaderProps) {
@@ -90,7 +93,10 @@ export function OpenReader(props: OpenReaderProps) {
   // draw the button (the bar, and ⋯ below `sm`): closing ⋯ unmounts its
   // copy of the button, never a PDF run, its mark or the live region.
   return (
-    <WithShare documentId={props.shareDocumentId ?? null}>
+    <WithShare
+      documentId={props.shareDocumentId ?? null}
+      subject={props.shareSubject ?? null}
+    >
       {(share) => <ReaderFrame {...props} share={share} />}
     </WithShare>
   );

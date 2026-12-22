@@ -97,6 +97,7 @@ import {
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
 import { ReleaseBadge } from "../../_lib/object/time/release-badge";
+import { useCanRelease } from "../../_lib/object/time/use-document-versions";
 import { useVersionAddress } from "../../_lib/object/time/use-version-address";
 import { isPastAddress } from "../../_lib/object/time/version-address";
 import { VersionReading } from "../../_lib/object/time/version-reading";
@@ -163,6 +164,8 @@ export function DocumentView({
   // A past version named by the address (`?at=`, `?compare=`): read-only.
   const version = useVersionAddress();
   const past = isPastAddress(version.address);
+  // Make release on a past version: only who the pod lets release.
+  const mayRelease = useCanRelease(past ? id : null);
 
   if (query.isLoading) return <OpenLoading label="Loading document…" />;
   // No row under this id: a create of it may be waiting (its filer reserved
@@ -331,7 +334,7 @@ export function DocumentView({
           documentId={id}
           address={version.address}
           go={version.go}
-          canRelease={query.data?.canEdit === true}
+          canRelease={mayRelease.can}
           title={title}
           viewerId={null}
         />

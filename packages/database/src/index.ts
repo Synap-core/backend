@@ -110,7 +110,10 @@ export * from "./utils/resolve-or-create-agent-proposal-session.js";
 export * from "./utils/agent-proposal-session-memo.js";
 export * from "./utils/insert-pending-proposal.js";
 export * from "./utils/proposal-transition.js";
+export * from "./utils/proposal-moot.js";
 export {
+  entityUpdateAlreadyHeld,
+  NOT_TOUCHED_BY_A_PERSON,
   retireProposalsSatisfiedBy,
   type SatisfyingFact,
 } from "./utils/retire-satisfied-proposals.js";
@@ -136,6 +139,7 @@ export * from "./utils/workspace-client-projection.js";
 export * from "./utils/workspace-identity.js";
 export * from "./utils/pg-errors.js";
 export * from "./utils/webhook-source-declaration.js";
+export * from "./utils/webhook-secret-refs.js";
 export * from "./utils/backfill-governance-rules.js";
 export * from "./utils/floor-covered-actions.js";
 export * from "./utils/governance-rule-provenance.js";
@@ -447,7 +451,9 @@ export {
 } from "./utils/seed-refs.js";
 export {
   reconcileWorkspaceFromDefinition,
+  homeTileKey,
   nextWorkspaceCapabilities,
+  sidebarItemKey,
   type ReconcileOptions,
   type ReconcileReport,
   type InstallLayerReport,
@@ -532,6 +538,7 @@ export {
   settleOwedEvent,
   listDueOwedEvents,
   listFreshOwedEvents,
+  freshOwedRipensInMs,
   orderOwedEvents,
   listUndeliveredOwedOf,
   pruneOwedEvents,

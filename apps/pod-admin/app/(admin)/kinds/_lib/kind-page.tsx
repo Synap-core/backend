@@ -31,7 +31,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
-import { navHref, SEARCH_DESTINATION } from "../../../../lib/console-nav";
+import { navHref } from "../../../../lib/console-nav";
+import { openPath } from "../../../open/open-shell";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { objectMark } from "../../../_lib/object/kind-icon";
 import { ObjectPage } from "../../../_lib/object/object-page";
@@ -256,7 +257,8 @@ export function KindPage() {
         p.set("stage", key);
       });
     },
-    openRecord: (id) => router.push(SEARCH_DESTINATION.entity.href(id)),
+    // A record opens on its own page, never the pod-wide entities list.
+    openRecord: (id) => router.push(openPath("entity", id)),
     setupRequest,
   };
 

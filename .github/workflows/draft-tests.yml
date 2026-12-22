@@ -8,7 +8,9 @@ name: Draft tests
 #   - Early tripwires (every draft push, SHADOW): every tripwire through the
 #     Full suite's own judge and baseline (scripts/test-ratchet.mjs --select,
 #     scripts/test-ratchet-baseline.txt), one shard. The verdict goes to the
-#     job summary and file annotations; the job never fails on it.
+#     job summary and file annotations; the job never fails on it. A RED
+#     verdict reaches the PR author's pod session through
+#     draft-tests-post.yml (the verdict file is an artifact; untrusted there).
 #   - Targeted tests (label `run-tests`, sticky: every push while it is on):
 #     the changed test files and the tests beside changed source files,
 #     selected by scripts/ci-changes.mjs targetedTests() (the list a negctl
@@ -18,12 +20,14 @@ name: Draft tests
 #   - carry a required-check name, or be named "CI": the merge bot, "Post to
 #     the pod", red-main and docker-publish wake only on runs of workflow CI
 #     (workflow_run: workflows: [CI]); a job named like a required check
-#     would vouch for a PR it never judged;
+#     would vouch for a PR it never judged. The one listener on THIS
+#     workflow is draft-tests-post.yml, which only tells the pod of a red;
 #   - run for a ready PR (it has the full CI) or a fork's (no secrets reach
 #     it): every job's `if:` asks for a draft from this repository;
 #   - add `labeled` to ci.yml (a label on a ready PR would cancel its running
 #     CI): the label trigger lives HERE only;
-#   - comment on a PR, or write anything: `contents: read`.
+#   - comment on a PR, or write anything: `contents: read`;
+#   - hold a pod secret (SYNAP_POD_URL, SYNAP_OBS_KEY): see `permissions:`.
 # A draft's CI run is unchanged: "Full suite" and "API e2e" stay red ("suites
 # not run: draft"), so nothing here makes a draft mergeable.
 
@@ -35,8 +39,10 @@ on:
     # runs nothing (each job's `if:` and its own concurrency group).
     types: [opened, synchronize, reopened, labeled, converted_to_draft]
 
-# Least privilege. The pod secrets (SYNAP_POD_URL, SYNAP_OBS_KEY) reach only
-# the early job's last step. The other secrets are the ones ci.yml's own PR jobs pass to
+# Least privilege. NO pod secret (SYNAP_POD_URL, SYNAP_OBS_KEY) may appear in
+# this workflow: it runs the PR branch's code, so a branch could read and use
+# it (6055d7dd9f put the key here; draft-tests-post.yml posts instead). The
+# only secrets are the ones ci.yml's own PR jobs pass to
 # .github/actions/monorepo-setup: the read-only Synap Reader App key (or the
 # CROSS_REPO_TOKEN fallback) that lays out the private sibling checkouts the
 # cross-repo tripwires read. A fork's PR never reaches a job.
@@ -113,16 +119,20 @@ jobs:
           EXIT: ${{ steps.ratchet.outputs.exit }}
         run: node scripts/ci/draft-tests.mjs report --log="$RUNNER_TEMP/early/ratchet.log" --exit="$EXIT" --post-out="$RUNNER_TEMP/early/post.json"
 
-      # A RED verdict goes to the PR author's pod session (the PR body's
-      # `Pod session:` line, read from the event payload: no GitHub API token).
-      # Never fails the job; SYNAP_EARLY_TRIPWIRE_POST=off turns it off.
-      - name: Tell the PR author's pod session (red only)
-        if: ${{ !cancelled() && vars.SYNAP_EARLY_TRIPWIRE_POST != 'off' }}
-        continue-on-error: true
-        env:
-          SYNAP_POD_URL: ${{ secrets.SYNAP_POD_URL }}
-          SYNAP_OBS_KEY: ${{ secrets.SYNAP_OBS_KEY }}
-        run: node scripts/pod-observation.mjs early --input="$RUNNER_TEMP/early/post.json"
+      # The verdict file is kept as an artifact for draft-tests-post.yml, which
+      # tells the PR author's pod session of a RED verdict. That workflow
+      # (workflow_run, the default branch's copy) holds the pod key; this job
+      # NEVER does: everything here runs the PR's own code (install hooks,
+      # scripts, tests), so any secret here is readable by whoever pushed it.
+      - name: Keep the verdict for the pod (no pod secret in this workflow)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: early-tripwires-verdict
+          path: ${{ runner.temp }}/early/post.json
+          if-no-files-found: ignore
+          retention-days: 1
+          overwrite: true
 
   targeted-tests:
     name: Draft tests (run-tests label)

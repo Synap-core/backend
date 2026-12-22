@@ -240,13 +240,15 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
       if (j % 3 === 0 || (j - 1) % 4 === 0) expect(kept).toContain(`Idée ${j}`);
     }
     // No drawn record is bodiless and unlinked.
+    const titleOf = new Map(entities.map((e) => [e.tempId, e.title]));
     const linked = new Set(
-      ops
-        .filter((o) => o.op === "create_relation" && o.type !== "derived_from")
-        .flatMap((o) => [o.sourceRef, o.targetRef])
+      relations.flatMap((r) => [
+        titleOf.get(r.sourceTempId),
+        titleOf.get(r.targetTempId),
+      ])
     );
     for (const o of drawn)
-      expect(Boolean(o.content || o.description) || linked.has(o.ref)).toBe(
+      expect(Boolean(o.content || o.description) || linked.has(o.title)).toBe(
         true
       );
     // Every record not made links to its note instead: only what was made

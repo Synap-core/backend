@@ -135,7 +135,9 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
       "Such a key may also name `market.search` or `market.install` as a " +
       "plain { verbId, parameters, workspaceId? } body when its grant holds " +
       "that permission (the AI preset does): an install through such a " +
-      "key always files a proposal. " +
+      "key always files a proposal. It may name `pod_health.read_section` " +
+      "the same way when its grant holds `health.read` (else 403 " +
+      "GRANT_PERMISSION_MISSING with `missing: ['health.read']`). " +
       "Any other key (an agent drafting for the person) may send the same " +
       "intent body (it is told apart by `actionId`): it is resolved the same " +
       "way, and an outward intent files a proposal for it too.",
@@ -189,8 +191,9 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
     // nothing else: the action is resolved, its input checked and mapped
     // onto the verb's parameters here (`capabilities-intent.ts`), then it
     // runs through the same core below. Any other body is refused for it,
-    // except the marketplace verbs it may ask for by name (`fencedRawVerb`,
-    // F2): a search, and an install that files a proposal for an agent.
+    // except the few verbs it may ask for by name (`fencedRawVerb`): a
+    // marketplace search, an install that files a proposal for an agent
+    // (F2), and a pod health section read on `health.read`.
     // Any other key asks for one by sending its `actionId` (an agent
     // drafting for the person); a raw body never carries one.
     const rawVerb = fencedRawVerb(raw);
@@ -330,12 +333,13 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
         workspaceId: body.workspaceId,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      // A fenced key's marketplace verb: its grant must name it, in the space
-      // it asked about (`admitFencedRawVerb`, as `admitIntent` checks an
-      // intent's run); a missing one files the key's access request.
+      // A fenced key's verb asked for by name: its grant must hold the ONE
+      // permission that verb needs, in the space it asked about
+      // (`admitFencedRawVerb`, as `admitIntent` checks an intent's run); a
+      // missing one files the key's access request.
       if (rawVerb) {
         const denial = await admitFencedRawVerb(rawVerb, acting.workspaceId);
-        if (denial) return c.json({ error: denial }, 403);
+        if (denial) return c.json(denial, 403);
       }
       lens = acting;
     }

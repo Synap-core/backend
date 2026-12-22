@@ -19,6 +19,7 @@ import { decodeHtmlEntities } from "@synap-core/types/text";
 import { VIEW_TYPE_KEYS } from "@synap-core/types/renderables";
 import { createLogger } from "@synap-core/core";
 import { router, protectedProcedure } from "../trpc.js";
+import { viewsShownWhere } from "../services/extensions/hidden.js";
 import { viewsAdminList } from "./views-admin-list.js";
 import { storage } from "@synap/storage";
 import {
@@ -975,6 +976,7 @@ export const viewsRouter = router({
       const results = await db.query.views.findMany({
         where: and(
           workspaceCondition,
+          await viewsShownWhere(),
           input.type && input.type !== "all"
             ? eq(views.type, input.type)
             : undefined,

@@ -45,6 +45,25 @@ export interface DocumentVersions {
   /** Read the next page of older revisions (no-op while one is read). */
   loadMore: () => void;
   loadingMore: boolean;
+  /** The pod says this reader may make a release (false until it has said). */
+  canRelease: boolean;
+}
+
+/**
+ * May this reader make a release of the document? The pod's answer
+ * (`canRelease` on the release read: the same input as the panel's, so one
+ * cache answers both). Not `known` until it has said (or when the read failed).
+ */
+export function useCanRelease(documentId: string | null): {
+  known: boolean;
+  can: boolean;
+} {
+  const releases = trpc.documents.versions.list.useQuery(
+    { documentId: documentId ?? "", kind: "release", limit: RELEASES_READ },
+    { staleTime: 30_000, enabled: !!documentId }
+  );
+  const said = releases.data?.canRelease;
+  return { known: typeof said === "boolean", can: said === true };
 }
 
 export function useDocumentVersions(
@@ -87,5 +106,6 @@ export function useDocumentVersions(
       if (all.hasNextPage && !all.isFetchingNextPage) void all.fetchNextPage();
     },
     loadingMore: all.isFetchingNextPage,
+    canRelease: releases.data?.canRelease === true,
   };
 }

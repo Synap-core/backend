@@ -26573,7 +26573,7 @@
       "post": {
         "tags": ["Capabilities"],
         "summary": "Execute a registered capability (agnostic capability launcher)",
-        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
+        "description": "Resolves a capability verb (verbId = backing skill name) or a skillId to its skill, runs it through gateCapabilityExecution, and on `run` delegates to the IS sandbox executor. Returns 200 with the result (or a dry-run preview), 202 with a reviewable proposal when governance requires approval, 403 when denied. Requires hub-protocol.write scope. A key the grant fence bounds (a pod app) sends { workspaceId, intent, actionId, input, idempotencyKey? } instead: an action listed by GET /capabilities/actions, its input checked against that action's input schema, under `capability.<intent>.run`; an outward intent always files a proposal. When the action sends to someone, `input.to` is a person's or company's entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod finds their address for the action's account at run time (none on file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. Such a key may also name `market.search` or `market.install` as a plain { verbId, parameters, workspaceId? } body when its grant holds that permission (the AI preset does): an install through such a key always files a proposal. It may name `pod_health.read_section` the same way when its grant holds `health.read` (else 403 GRANT_PERMISSION_MISSING with `missing: ['health.read']`). Any other key (an agent drafting for the person) may send the same intent body (it is told apart by `actionId`): it is resolved the same way, and an outward intent files a proposal for it too.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -33608,6 +33608,162 @@
           },
           "429": {
             "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/commands/{id}/run": {
+      "post": {
+        "tags": ["Commands"],
+        "summary": "Run an AI command now, as a chat turn",
+        "description": "Runs one AI command (`intelligence.runCommand`: its prompt filled with `argumentValues` and the selection, posted in a new thread of the person's in `workspaceId`, answered by Synap AI). Bounded like a chat turn (POST /chat/turns): the caller's grant must hold `chat.stream` in `workspaceId` (else 403 with `missing`), the command and the entities its prompt names are read under the caller's grant too (`command.read` to find the command; an entity the grant does not read resolves to nothing, never its title), the run starts at once with no proposal, and the AI reads under the person's Synap AI ceiling, never the caller's grant (an outside AI's own grant bounds it too, at most 3 turns per 10 minutes). Synap AI not connected: refused before anything is written. The AI service's own key and Synap AI's own key never run one. Requires hub-protocol.write scope.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "argumentValues": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 10000
+                    }
+                  },
+                  "selectionContext": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": ["entities", "viewRows", "documents", "text"]
+                      },
+                      "entityIds": {
+                        "type": "array",
+                        "items": { "type": "string", "format": "uuid" }
+                      },
+                      "viewId": { "type": "string", "format": "uuid" },
+                      "rowEntityIds": {
+                        "type": "array",
+                        "items": { "type": "string", "format": "uuid" }
+                      },
+                      "documentIds": {
+                        "type": "array",
+                        "items": { "type": "string", "format": "uuid" }
+                      },
+                      "text": { "type": "string" }
+                    },
+                    "required": ["type"]
+                  }
+                },
+                "required": ["workspaceId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The run started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["started"] },
+                    "runId": { "type": "string", "format": "uuid" },
+                    "threadId": { "type": "string", "format": "uuid" }
+                  },
+                  "required": ["status", "runId", "threadId"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or missing argument values",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Outside the grant (`missing`), or the AI's own key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Command not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": { "type": "string" },
+                    "missing": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Synap AI is not connected",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Past the outside AI's turn cap",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -63446,7 +63602,7 @@
       "post": {
         "tags": ["Surfaces"],
         "summary": "A framed surface's read, checked against what it declares",
-        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"room\", channelId}` for a pod app's room of ONE conversation: the channel, which the caller must read (the person's channel rule, the key's binding and grant; else 404), in the channel's own space, answering only the room's read set `roomFrameReads(channelId)` (chat.channel, chat.messages, chat.members, chat.mentionables, chat.proposals and sessions.room pinned to THIS channel; sessions.ask, proposals.get and users.me on the caller's floor; any other op or channel: 403 `code: FRAME_READ_UNDECLARED`; a key pinned to spaces holds each op's permissions, `ROOM_SURFACE_GRANT` (channel.read, plus proposal.read or session.read for the ops that read those): a missing one is 403 `code: FRAME_ROOM_PERMISSION` with `missing`, never an empty list; `proposals.get` and `sessions.ask` also name an object tied to THIS room (a request filed from it; a session of it or asked in it), else 404), or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The command bar's host may name `podWide: true` (frame contract 39) on `find.things`, `search.records` or `palette.search`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a cell that declares no reads reads nothing (403, `code: FRAME_READ_UNDECLARED`); a page that declares none is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). A key that does not read the whole floor (a pod app's key, pinned to spaces, holding `channel.read`) is admitted here to read a ROOM only: any other surface is 403 `code: FRAME_ROOM_ONLY` with `missing`. Surface kinds: cell, document, draft, board, room, proposal, cell-version.",
+        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"room\", channelId}` for a pod app's room of ONE conversation: the channel, which the caller must read (the person's channel rule, the key's binding and grant; else 404), in the channel's own space, answering only the room's read set `roomFrameReads(channelId)` (chat.channel, chat.messages, chat.members, chat.mentionables, chat.proposals and sessions.room pinned to THIS channel; sessions.ask, proposals.get and users.me on the caller's floor; any other op or channel: 403 `code: FRAME_READ_UNDECLARED`; a key pinned to spaces holds each op's permissions, `ROOM_SURFACE_GRANT` (channel.read, plus proposal.read or session.read for the ops that read those): a missing one is 403 `code: FRAME_ROOM_PERMISSION` with `missing`, never an empty list; `proposals.get` and `sessions.ask` also name an object tied to THIS room (a request filed from it; a session of it or asked in it), else 404), or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The command bar's host may name `podWide: true` (frame contract 39) on `find.things`, `search.records` or `palette.search`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a cell that declares no reads reads nothing (403, `code: FRAME_READ_UNDECLARED`); a page that declares none is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). A key that does not read the whole floor (a pod app's key, pinned to spaces, holding `channel.read`) is admitted here to read a ROOM, or the pod's command bar (`{kind:\"cell\", typeKey}` naming the default renderer pack's command bar cell, its pod-wide installed row): any other surface is 403 `code: FRAME_ROOM_ONLY` with `missing`. The command bar reads, for such a key, only in a space where it reads every subject of the frame floor whole (entity, document, view, session, proposal, channel, playbook, project, track, widget; every kind, no project or object pin): another space, `podWide`, or no lens is 403 `code: FRAME_SPACE_FORBIDDEN` (with `missing` for a space), and a project lens reads only the project's spaces it reads whole. Surface kinds: cell, document, draft, board, room, proposal, cell-version.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -66912,6 +67068,87 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": ["Personalities"],
+        "summary": "An agent proposes a new personality",
+        "description": "Files ONE proposal a person approves or refuses; nothing is written until then, and no grant, rule or pod setting applies it on its own. Needs hub-protocol.write and an agent key (a person writes signed in). Refused: a slug already taken (live or archived), a pod-wide one the key's person may not change.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string", "maxLength": 200 },
+                  "icon": { "type": ["string", "null"], "maxLength": 40 },
+                  "description": {
+                    "type": ["string", "null"],
+                    "maxLength": 300
+                  },
+                  "instructions": { "type": "string", "maxLength": 20000 },
+                  "skills": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20
+                  },
+                  "toolEmphasis": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20
+                  },
+                  "modelTier": { "type": ["string", "null"] },
+                  "reasoning": { "type": "string", "maxLength": 2000 },
+                  "slug": { "type": "string" },
+                  "scope": { "type": "string", "enum": ["person", "pod"] }
+                },
+                "required": ["name", "slug"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "slug": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId", "slug"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/personalities/{slug}": {
@@ -67003,6 +67240,176 @@
           },
           "404": {
             "description": "No such personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["Personalities"],
+        "summary": "An agent proposes an edit of a personality",
+        "description": "Send only the fields that change. Files ONE proposal; the approval is refused if the personality changed since. Needs hub-protocol.write and an agent key.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string", "maxLength": 200 },
+                  "icon": { "type": ["string", "null"], "maxLength": 40 },
+                  "description": {
+                    "type": ["string", "null"],
+                    "maxLength": 300
+                  },
+                  "instructions": { "type": "string", "maxLength": 20000 },
+                  "skills": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20
+                  },
+                  "toolEmphasis": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20
+                  },
+                  "modelTier": { "type": ["string", "null"] },
+                  "reasoning": { "type": "string", "maxLength": 2000 },
+                  "scope": { "type": "string", "enum": ["person", "pod"] }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "slug": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId", "slug"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No live personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/personalities/{slug}/archive": {
+      "post": {
+        "tags": ["Personalities"],
+        "summary": "An agent proposes archiving a personality",
+        "description": "Files ONE proposal; once a person approves, no agent wears it (the row stays). Needs hub-protocol.write and an agent key.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": { "type": "string", "enum": ["person", "pod"] },
+                  "reasoning": { "type": "string", "maxLength": 2000 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "slug": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId", "slug"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No live personality",
             "content": {
               "application/json": {
                 "schema": {

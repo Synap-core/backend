@@ -358,7 +358,8 @@ describe("GET /needs-you — a key bounded by a grant", () => {
   it("a key without session.read is refused by the fence", async () => {
     const { status, body } = await needsYou("noSession");
     expect(status, JSON.stringify(body)).toBe(403);
-    expect(body.code).toBe("GRANT_DOOR_UNSUPPORTED");
+    // `session.read` would open it: a permission to ask for.
+    expect(body.code).toBe("GRANT_PERMISSION_MISSING");
   });
 
   it("a key pinned to space A reads A's asks and reviews, never B's, and no notification", async () => {

@@ -11,12 +11,15 @@
  * The facts are ONE statement (UNION ALL, one branch per fact):
  *   intent    `settings.intent.produces` (THE reader `readStoredIntent`);
  *   playbook  subject and output slots of the space's playbooks
- *             (`spacePlaybooksWhere`), pod-wide ones left out in the fold;
+ *             (`spacePlaybooksWhere`): homed in it or shared with it. The
+ *             space lens leaves out a pod-wide one shared with no space;
  *   granted   the kinds shared with the space (`space_access`);
  *   overlaid  the kinds the space adds a property to;
  *   record    the kinds of the records homed here, by `workspace_id` or, for a
  *             shared row, the space it was filed for (`home_workspace_id`);
  *   view      the kinds the space's views are scoped to;
+ *   hidden    the kinds an extension that is switched off here hides
+ *             (`hiddenInTemplateState`, the one reader of the packs);
  *   withheld  a playbook shared with the space that the reader may not read: a
  *             key pinned to this space reads the playbooks homed in it, not the
  *             ones another space lent it.
@@ -66,6 +69,7 @@ import {
   spacesWithinRequestGrant,
 } from "../../utils/grant-spaces.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
+import { hiddenInTemplateState } from "../extensions/hidden.js";
 import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
 import { subjectProfileSlug } from "../playbooks/pinned-subject.js";
 import { isMadeRecordKind } from "../space-contract/made-record-kind.js";
@@ -143,12 +147,7 @@ export function kindDeclarationBranches(
     db
       .select({
         fact: factName("playbook"),
-        // Runs in every space and was shared with none: says nothing of this one.
-        value: drizzleSql<
-          string | null
-        >`case when ${playbooks.workspaceId} is null and ${playbooks.id} not in ${sharedWithSpace("playbook", workspaceId)} then 'pod-wide' end`.as(
-          "value"
-        ),
+        value: noFactValue(),
         extra: drizzleSql<
           string | null
         >`jsonb_build_object('subjectProfile', ${playbooks.subjectProfile}, 'expectedOutputs', ${playbooks.expectedOutputs}, 'stages', ${playbookStageOutputSlotsSql()})::text`.as(
@@ -167,8 +166,8 @@ function parseExtra(text: string | null): Record<string, unknown> {
 }
 
 /**
- * The slugs those branches declare. A pod-wide playbook declares none, and an
- * artifact word (`document`, `view`) is no kind (`isMadeRecordKind`).
+ * The slugs those branches declare. An artifact word (`document`, `view`) is no
+ * kind (`isMadeRecordKind`).
  */
 export function foldKindDeclarations(
   rows: readonly FactRow[]
@@ -179,7 +178,7 @@ export function foldKindDeclarations(
     if (r.fact === "intent") {
       for (const slug of readStoredIntent(parseExtra(r.extra))?.produces ?? [])
         if (isMadeRecordKind(slug)) producedKinds.add(slug);
-    } else if (r.fact === "playbook" && r.value !== "pod-wide") {
+    } else if (r.fact === "playbook") {
       const p = parseExtra(r.extra);
       const subject = subjectProfileSlug(p.subjectProfile);
       if (subject) playbookKinds.add(subject);
@@ -232,6 +231,10 @@ export async function readSpaceKindFacts(
     overlaidKindIds: values("overlaid"),
     recordKinds: values("record"),
     viewKindIds: values("view"),
+    hiddenKinds: hiddenInTemplateState(
+      workspaceId,
+      parseExtra(rows.find((r) => r.fact === "hidden")?.extra ?? null)
+    ).kinds,
     toldKinds: visible ? toldKindsIn(workspaceId, rows) : new Set(),
   };
 }
@@ -244,6 +247,16 @@ function kindEvidenceBranches(
   // names the space itself.
   const scoped = scopedDb(AccessContext.from(reader));
   return [
+    db
+      .select({
+        fact: factName("hidden"),
+        value: noFactValue(),
+        extra: drizzleSql<
+          string | null
+        >`(${workspaces.settings} -> 'template')::text`.as("extra"),
+      })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId)),
     db
       .select({
         fact: factName("granted"),

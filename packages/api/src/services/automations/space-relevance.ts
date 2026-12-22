@@ -12,15 +12,14 @@
  *   intent    the space's `settings.intent` (THE reader `readStoredIntent`);
  *   kind      the active kinds homed in the space;
  *   playbook  the subject and output slots of the space's playbooks: homed in
- *             it or shared with it. A POD-WIDE playbook is left out: it runs in
- *             every space, so its kinds made every space show the pod-level
- *             rules that watch them (22 Dec 2026).
+ *             it or shared with it (`spacePlaybooksWhere`). A pod-wide one
+ *             shared with no space is left out by the space lens: it runs in
+ *             every space, so it says nothing about this one.
  *             The intent and playbook facts are read and folded by the kind
  *             rule's server half (`services/profiles/space-relevance.ts`), so
  *             a space's automations and its kinds rest on the same ones.
  *             Home's "made" read (`services/lifecycle/homes.ts`) and the
- *             health sources keep their own queries, and count pod-wide
- *             playbooks;
+ *             health sources keep their own queries over the same predicate;
  *   project / entity / channel  which of the candidates' scope ids are homed
  *             in the space (an entity by `workspace_id` or, a shared row, the
  *             space it was filed for).
