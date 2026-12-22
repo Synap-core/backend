@@ -77,6 +77,12 @@ vi.mock("../utils/intelligence-routing.js", () => ({
 import { ImportOrchestrator } from "./import-orchestrator.js";
 import { normalizeLinkTargetName } from "../import/import-items.js";
 import { importContentHash } from "../import/import-stable-identity.js";
+import {
+  assembleStructureContext,
+  composeStructureContext,
+  STRUCTURE_INSTRUCTIONS_BUDGET,
+} from "@synap/database";
+import { EXCERPT_INSTRUCTION } from "../import/extracted-records.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const orchestrator = () =>
@@ -212,6 +218,42 @@ beforeEach(() => {
         recordSourceFileByRef: new Map(),
       })
     );
+});
+
+describe("the excerpt ask is assembled inside the IS budget", () => {
+  it.each(["analyze", "analyzeLarge"] as const)(
+    "%s: a stored guideline that fills the budget gives way to the ask",
+    async (door) => {
+      // The real composer, over one stored guideline of the whole budget.
+      vi.mocked(assembleStructureContext).mockImplementationOnce(
+        async (input) => ({
+          ...composeStructureContext({
+            guidelines: [
+              {
+                id: "g1",
+                version: 1,
+                text: "g".repeat(STRUCTURE_INSTRUCTIONS_BUDGET),
+                scopeKind: "default",
+                scopeRef: null,
+              } as never,
+            ],
+            instructions: input.instructions,
+          }),
+          guidelineStatus: "ok",
+        })
+      );
+      await orchestrator()[door]({
+        source: "obsidian",
+        items: vault,
+        aiStructure: true,
+        previewOnly: true,
+      });
+      const sent = (h.deep.mock.calls[0]![2] as { instructions?: string })
+        .instructions!;
+      expect(sent).toContain(EXCERPT_INSTRUCTION);
+      expect(sent.length).toBeLessThanOrEqual(STRUCTURE_INSTRUCTIONS_BUDGET);
+    }
+  );
 });
 
 describe("a folder is path data, a folder note is the parent", () => {
