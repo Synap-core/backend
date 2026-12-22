@@ -32,11 +32,7 @@ import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { formatRelative as formatRelativeIn } from "@synap-core/types/value-format";
 import { useState } from "react";
 
-import {
-  formatRelative,
-  humanizeBytes,
-  truncateMiddle,
-} from "../../../../lib/format";
+import { humanizeBytes } from "../../../../lib/format";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import {
@@ -299,8 +295,9 @@ function PassingChecks({
 // ─── 4. Pod at a glance ───────────────────────────────────────────────
 
 export function GlanceCard() {
+  const t = useT(CATALOGS);
   return (
-    <SectionCard title="Pod at a glance" hint="Sync, backups and contents">
+    <SectionCard title={t("glance.title")} hint={t("glance.hint")}>
       <div className="-mx-2 divide-y divide-foreground/[0.05]">
         <SyncRow />
         <BackupsRow />
@@ -319,14 +316,19 @@ function GlanceError({
   label: string;
   onRetry: () => void;
 }) {
+  const t = useT(CATALOGS);
   return (
     <ResourceRow
       Icon={Icon}
       primary={label}
       secondary={
-        <ResourceRowError compact message="Couldn't load." onRetry={onRetry} />
+        <ResourceRowError
+          compact
+          message={t("glance.failed")}
+          onRetry={onRetry}
+        />
       }
-      status={{ kind: "unknown", label: "Unknown" }}
+      status={{ kind: "unknown", label: t("glance.unknown") }}
     />
   );
 }
@@ -340,13 +342,15 @@ function SyncRow() {
     undefined,
     { staleTime: 60_000 }
   );
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
 
   if (isLoading) return <ResourceRowSkeleton count={1} />;
   if (isError) {
     return (
       <GlanceError
         Icon={GitBranch}
-        label="Sync"
+        label={t("glance.sync")}
         onRetry={() => void refetch()}
       />
     );
@@ -354,14 +358,7 @@ function SyncRow() {
 
   const peers = data ?? [];
   if (peers.length === 0) {
-    return (
-      <ResourceRow
-        Icon={GitBranch}
-        primary="Sync · no peers"
-        secondary="This pod is standalone."
-        status={{ kind: "unknown", label: "Idle" }}
-      />
-    );
+    return <ResourceRow Icon={GitBranch} primary={t("glance.sync.none")} />;
   }
 
   const errored = peers.filter(
@@ -374,27 +371,38 @@ function SyncRow() {
     .map((d) => (d instanceof Date ? d : new Date(d)))
     .sort((a, b) => b.getTime() - a.getTime())[0];
 
-  let kind: StatusKind = "healthy";
-  let headline = "Caught up";
-  let subline = `${peers.length} peer${peers.length === 1 ? "" : "s"}`;
+  // Healthy is quiet: a state word only when something is wrong.
+  let status: { kind: StatusKind; label: string } | undefined;
+  let headline = t("glance.sync.ok");
+  let subline = t("glance.sync.pods", { n: peers.length });
 
   if (disconnected.length > 0) {
-    kind = "down";
-    headline = "Disconnected";
-    subline = `${disconnected.length} of ${peers.length} peers offline`;
+    status = { kind: "down", label: t("glance.needsYou.off") };
+    headline = t("glance.sync.off");
+    subline = t("glance.sync.offLine", {
+      n: disconnected.length,
+      of: peers.length,
+    });
   } else if (errored.length > 0) {
-    kind = "stale";
-    headline = `${errored.length} behind`;
-    subline = `${errored.length} of ${peers.length} peers reporting errors`;
+    status = { kind: "stale", label: t("glance.needsYou.behind") };
+    headline = t("glance.sync.behind");
+    subline = t("glance.sync.behindLine", {
+      n: errored.length,
+      of: peers.length,
+    });
   }
-  if (lastSyncAt) subline += ` · last sync ${formatRelative(lastSyncAt)}`;
+  if (lastSyncAt) {
+    subline += ` · ${t("glance.sync.last", {
+      when: formatRelativeIn(lastSyncAt.getTime(), Date.now(), { locale }),
+    })}`;
+  }
 
   return (
     <ResourceRow
       Icon={GitBranch}
-      primary={`Sync · ${headline}`}
+      primary={headline}
       secondary={subline}
-      status={{ kind, label: headline }}
+      status={status}
     />
   );
 }
@@ -402,55 +410,65 @@ function SyncRow() {
 function BackupsRow() {
   const { data, isLoading, isError, refetch } =
     trpc.system.getBackupStatus.useQuery(undefined, { staleTime: 60_000 });
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
 
   if (isLoading) return <ResourceRowSkeleton count={1} />;
   if (isError || !data) {
     return (
       <GlanceError
         Icon={HardDrive}
-        label="Backups"
+        label={t("glance.backups")}
         onRetry={() => void refetch()}
       />
     );
   }
 
-  // "ok" → healthy, "stale" → stale, "error" → down, "never" → unknown.
-  const pill: Record<
-    typeof data.status,
-    { kind: StatusKind; label: string; headline: string }
-  > = {
-    ok: { kind: "healthy", label: "Healthy", headline: "Backups healthy" },
-    stale: { kind: "stale", label: "Stale", headline: "Backups stale" },
-    error: { kind: "down", label: "Error", headline: "Backups failing" },
-    never: {
-      kind: "unknown",
-      label: "Never",
-      headline: "No backups configured",
-    },
-  };
-  const { kind, label, headline } = pill[data.status];
-
   if (data.status === "never") {
     return (
       <ResourceRow
         Icon={HardDrive}
-        primary={headline}
-        secondary="Configure pod backups via your hosting provider."
-        status={{ kind, label }}
+        primary={t("glance.backups.never")}
+        secondary={t("glance.backups.neverLine")}
+        status={{ kind: "unknown", label: t("glance.backups.notSet") }}
       />
     );
   }
 
-  const sublineParts: string[] = [`last ${formatRelative(data.lastBackupAt)}`];
+  // Healthy is quiet: a mark only for backups that are late or failing.
+  const view = {
+    ok: { headline: t("glance.backups.ok"), status: undefined },
+    stale: {
+      headline: t("glance.backups.stale"),
+      status: { kind: "stale" as const, label: t("glance.backups.late") },
+    },
+    error: {
+      headline: t("glance.backups.error"),
+      status: { kind: "down" as const, label: t("glance.backups.failing") },
+    },
+  }[data.status];
+
+  // Where the files are kept is on the Backups page, not here.
+  const sublineParts: string[] = [];
+  if (data.lastBackupAt) {
+    sublineParts.push(
+      t("glance.backups.last", {
+        when: formatRelativeIn(
+          new Date(data.lastBackupAt).getTime(),
+          Date.now(),
+          { locale }
+        ),
+      })
+    );
+  }
   if (data.sizeBytes != null) sublineParts.push(humanizeBytes(data.sizeBytes));
-  if (data.location) sublineParts.push(truncateMiddle(data.location, 36));
 
   return (
     <ResourceRow
       Icon={HardDrive}
-      primary={headline}
+      primary={view.headline}
       secondary={sublineParts.join(" · ")}
-      status={{ kind, label }}
+      status={view.status}
     />
   );
 }
@@ -464,13 +482,14 @@ function ContentsRow() {
   // naming a missing procedure, in prose.
   const { data, isLoading, isError, refetch } =
     trpc.system.getDataPodStats.useQuery(undefined, { staleTime: 30_000 });
+  const t = useT(CATALOGS);
 
   if (isLoading) return <ResourceRowSkeleton count={1} />;
   if (isError || !data) {
     return (
       <GlanceError
         Icon={Database}
-        label="Contents"
+        label={t("glance.contents")}
         onRetry={() => void refetch()}
       />
     );
@@ -481,7 +500,7 @@ function ContentsRow() {
   return (
     <ResourceRow
       Icon={Database}
-      primary={`${totalRecords.toLocaleString()} records`}
+      primary={t("glance.records", { n: totalRecords })}
       secondary={[
         { n: data.entityCount, kind: "entity" },
         { n: data.documentCount, kind: "document" },

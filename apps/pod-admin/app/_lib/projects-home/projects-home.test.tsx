@@ -535,11 +535,11 @@ describe("pod administration left Home for the Status and Safety pages", () => {
   const moved = (html: string) =>
     [...html.matchAll(/data-moved="([a-z-]+)"/g)].map((m) => m[1]);
 
-  it("an admin's Home draws none of it", async () => {
-    expect(moved(await drawHome("admin"))).toEqual([]);
+  it("an admin's Home draws none of it, only the morning brief: it is about the work", async () => {
+    expect(moved(await drawHome("admin"))).toEqual(["morning-brief"]);
   });
 
-  it("the Status page draws the brief, the health checks and the glance; Safety the security ask, first", async () => {
+  it("the Status page draws the health checks and the glance, never the brief; Safety the security ask, first", async () => {
     const { default: StatusPage } = await import("../../(admin)/status/page");
     const { default: SafetyPage } = await import("../../(admin)/safety/page");
     const draw = (Page: () => ReactNode) =>
@@ -550,7 +550,7 @@ describe("pod administration left Home for the Status and Safety pages", () => {
       );
     const status = draw(StatusPage);
     expect(status).toContain('data-hub="status"');
-    expect(moved(status)).toEqual(["morning-brief", "health-band", "glance"]);
+    expect(moved(status)).toEqual(["health-band", "glance"]);
     // The admin's band, on the anchor Home's stuck line opens.
     expect(status).toContain('data-admin="true"');
     expect(status).toMatch(
