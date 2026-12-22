@@ -788,7 +788,9 @@ export function ProposalReviewBody({
      version?", and the bar's verbs named for it ("Release" / "Not now"). */
   const releaseAsk =
     reading.body.kind === "release" ? reading.body.release : null;
-  const releaseVerbs = useReleaseAskVerbs();
+  const releaseVerbs = useReleaseAskVerbs(
+    releaseAsk ? (p.targetId ?? null) : null
+  );
   /* Writes kept for later (a held-writes pack, a join's deferred writes): one
      row per write, never the payload drawn as a record ("Untitled", its day,
      its outcome ids). They sit at the top of the row's own `data`. */

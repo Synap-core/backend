@@ -69,6 +69,15 @@ export function releaseTitle(
     : t("versions.release", { n: r.number });
 }
 
+/**
+ * A row door's accessible name: the visible text FIRST, then what it opens
+ * ("Release 2 · Pricing agreed. Read release 2 (Pricing agreed)"), so a voice
+ * user who says what they see reaches it (WCAG 2.5.3, label in name).
+ */
+export function openRowName(label: string, name: string, t: T): string {
+  return `${label}. ${t("versions.read", { name })}`;
+}
+
 /** A row's title: a door to that version, read-only. */
 function OpenRow({
   label,
@@ -95,7 +104,7 @@ function OpenRow({
     <button
       ref={ref}
       type="button"
-      aria-label={t("versions.read", { name })}
+      aria-label={openRowName(label, name, t)}
       aria-current={current ? "page" : undefined}
       onClick={onOpen}
       className="self-start rounded-sm text-left text-[13px] font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-[current=page]:underline"

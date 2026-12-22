@@ -37,7 +37,8 @@ export function releaseFailure(
 ): { headline: string; detail: string | null } | null {
   if (!error) return null;
   if (error.data?.code === "FORBIDDEN")
-    return { headline: t("release.refused"), detail: error.message || null };
+    // Our sentence only: the pod's own is English and says the same.
+    return { headline: t("release.refused"), detail: null };
   // The version is already a release (with another label): the pod's own
   // sentence says which. Asking again can never succeed.
   if (error.data?.code === "CONFLICT")

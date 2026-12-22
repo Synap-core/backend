@@ -36,7 +36,11 @@ vi.mock("../../../../lib/trpc", () => ({
 
 import { TIME_CATALOGS, en, fr } from "./copy";
 import { releaseFailure } from "./make-release";
-import { VersionsSection, type VersionsSectionProps } from "./versions-section";
+import {
+  VersionsSection,
+  openRowName,
+  type VersionsSectionProps,
+} from "./versions-section";
 import type { VersionsModel } from "./versions-model";
 import { WORKING_COPY } from "./version-address";
 
@@ -221,7 +225,7 @@ describe("the Versions section", () => {
 });
 
 describe("a refused release", () => {
-  it("says the pod's refusal under our words; any other failure says nothing was released", () => {
+  it("says our translated refusal, never the pod's English; any other failure says nothing was released", () => {
     expect(
       releaseFailure(
         {
@@ -233,9 +237,9 @@ describe("a refused release", () => {
       )
     ).toEqual({
       headline: en["release.refused"],
-      detail:
-        "Only an owner or admin of this document's space can make a release.",
+      detail: null,
     });
+    expect(fr["release.refused"]).not.toBe(en["release.refused"]);
     expect(
       releaseFailure(
         { message: "boom", data: { code: "INTERNAL_SERVER_ERROR" } },
@@ -243,5 +247,14 @@ describe("a refused release", () => {
       )
     ).toEqual({ headline: en["release.failed"], detail: null });
     expect(releaseFailure(null, t)).toBeNull();
+  });
+});
+
+describe("a version row's accessible name", () => {
+  it("starts with the visible text and then says what it opens", () => {
+    const visible = "Release 2 · Pricing agreed";
+    const name = openRowName(visible, "release 2 (Pricing agreed)", t);
+    expect(name.startsWith(visible)).toBe(true);
+    expect(name).toContain("Read release 2 (Pricing agreed)");
   });
 });

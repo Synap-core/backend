@@ -112,7 +112,8 @@ export const en = {
   "release.conflict": "Already a release.",
   "release.read": "Read this release",
   "release.close": "Close",
-  "release.refused": "You can’t make a release of this document.",
+  "release.refused":
+    "Only an owner or admin of this document’s space can make a release. Nothing was released.",
   "release.failed": "The release couldn’t be made. Nothing was released.",
   "release.retry": "Try again",
   // An agent's ask to release a version, drawn on the document as one line
@@ -122,6 +123,8 @@ export const en = {
   "release.ask.label": "Label: {label}",
   "release.ask.approve": "Release",
   "release.ask.notNow": "Not now",
+  "release.ask.blocked":
+    "Only an owner or admin of this space can release this. You can still choose Not now.",
   // The document's release mark on its header.
   "badge.released": "Released: {n}",
   "badge.newer": "newer revisions",
@@ -255,7 +258,8 @@ export const fr: Catalog<typeof en> = {
   "release.conflict": "Déjà une version validée.",
   "release.read": "Lire cette version validée",
   "release.close": "Fermer",
-  "release.refused": "Vous ne pouvez pas valider de version sur ce document.",
+  "release.refused":
+    "Seul un propriétaire ou un administrateur de l’espace de ce document peut valider une version. Rien n’a été validé.",
   "release.failed":
     "La version n’a pas pu être validée. Aucune version validée n’a été créée.",
   "release.retry": "Réessayer",
@@ -264,6 +268,8 @@ export const fr: Catalog<typeof en> = {
   "release.ask.label": "Libellé\u00a0: {label}",
   "release.ask.approve": "Valider",
   "release.ask.notNow": "Pas maintenant",
+  "release.ask.blocked":
+    "Seul un propriétaire ou un administrateur de cet espace peut valider ceci. Vous pouvez tout de même choisir «\u00a0Pas maintenant\u00a0».",
   "badge.released": "Version validée : {n}",
   "badge.newer": "révisions plus récentes",
   "badge.title": "Lire la version validée {n}",
