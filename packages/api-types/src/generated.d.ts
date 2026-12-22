@@ -75167,6 +75167,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				category?: string | undefined;
 				code?: string | undefined;
 				description?: string | undefined;
+				everyTurn?: boolean | undefined;
 				executionMode?: "async" | "box" | "sync" | undefined;
 				inputMap?: Record<string, unknown> | undefined;
 				intent?: string | undefined;
@@ -75308,6 +75309,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				allSpaces?: boolean | undefined;
 				id: string;
+				includeExpired?: boolean | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -75449,6 +75451,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				allSpaces?: boolean | undefined;
 				approved?: boolean | undefined;
+				includeExpired?: boolean | undefined;
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
@@ -75649,6 +75652,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				category?: string | undefined;
 				code?: string | undefined;
 				description?: string | undefined;
+				everyTurn?: boolean | undefined;
 				executionMode?: "async" | "sync" | undefined;
 				id: string;
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;

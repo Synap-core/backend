@@ -141,9 +141,18 @@ describe("the shared read door applies it", () => {
     }
   });
 
-  it("the IS prompt path inherits it: skills.list does NOT waive", () => {
+  it("the IS prompt path inherits it: skills.list waives only when asked", () => {
+    // The console's rules inventory opts in (`includeExpired: true`) so an
+    // owner can renew an ended rule; the IS never passes it, so its prompt
+    // read keeps the expiry floor (the opt-in test above proves absent and
+    // false both enforce).
     const src = read("../../routers/skills.ts");
-    expect(src).toContain("visibleSkillsWhere(userId, input?.workspaceId)");
+    expect(src).toContain(
+      "const includeExpired = input?.includeExpired === true;"
+    );
+    expect(src).toContain(
+      "visibleSkillsWhere(userId, input?.workspaceId, { includeExpired })"
+    );
   });
 });
 

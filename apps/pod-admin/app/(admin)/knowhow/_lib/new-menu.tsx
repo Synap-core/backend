@@ -2,8 +2,8 @@
 
 /**
  * Know-how's New (founder, 10–11 Dec 2026): ONE button that opens a picker,
- * skill or rule, then ONE short form (its words and where it applies), and
- * the person lands on the new object's own page. No wizard.
+ * skill, rule or personality, then ONE short form, and the person lands on
+ * the new object's own page. No wizard.
  *
  *   • A skill: `skills.create` (kind `instruction`), through the presence
  *     door that asks no proof (`useCreateSkillUnproved`): where the pod asks
@@ -31,23 +31,32 @@ import {
 import { ChevronDown, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { navHref } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
+import { everyTurnSkillFits } from "@synap-core/types/space-brief";
+import type { RuleStrength } from "@synap-core/types/skill-rule";
 import { useCreateSkillUnproved } from "../../../_lib/presence/use-request-doors";
 import { FormModal } from "../../components/form-modal";
 import { SegmentedChoice } from "../../components/segmented-choice";
-import { KNOWHOW_CATALOGS } from "./copy";
-import { RuleIcon, SkillIcon } from "./knowhow-parts";
-import { knowhowHref } from "./knowhow-model";
+import { KNOWHOW_CATALOGS } from "../../../_lib/knowhow/copy";
+import {
+  PersonalityIcon,
+  RuleIcon,
+  SkillIcon,
+} from "../../../_lib/knowhow/knowhow-parts";
+import { knowhowHref } from "../../../_lib/knowhow/knowhow-model";
+import { DeliveryChoice, StrengthChoice } from "./choices";
+import { FiledModal } from "./filed-modal";
+import { PersonalityForm } from "./personality-form";
 
 type NewKind = "skill" | "rule";
+type PickedKind = NewKind | "personality";
 type WhereChoice = "pod" | "workspace" | "user";
 
 export function KnowhowNewButton({ only }: { only?: NewKind }) {
   const t = useT(KNOWHOW_CATALOGS);
-  const [open, setOpen] = useState<NewKind | null>(null);
+  const [open, setOpen] = useState<PickedKind | null>(null);
   const trigger = (
     <Button
       size={only ? "sm" : "md"}
@@ -76,7 +85,7 @@ export function KnowhowNewButton({ only }: { only?: NewKind }) {
           <DropdownTrigger>{trigger}</DropdownTrigger>
           <DropdownMenu
             aria-label={t("new.aria")}
-            onAction={(key) => setOpen(String(key) as NewKind)}
+            onAction={(key) => setOpen(String(key) as PickedKind)}
           >
             <DropdownItem
               key="skill"
@@ -92,10 +101,21 @@ export function KnowhowNewButton({ only }: { only?: NewKind }) {
             >
               {t("new.rule")}
             </DropdownItem>
+            <DropdownItem
+              key="personality"
+              startContent={<PersonalityIcon className="h-4 w-4" aria-hidden />}
+              description={t("new.personality.hint")}
+            >
+              {t("new.personality")}
+            </DropdownItem>
           </DropdownMenu>
         </Dropdown>
       )}
-      {open && <CreateForm kind={open} onClose={() => setOpen(null)} />}
+      {open === "personality" ? (
+        <PersonalityForm onClose={() => setOpen(null)} />
+      ) : (
+        open && <CreateForm kind={open} onClose={() => setOpen(null)} />
+      )}
     </>
   );
 }
@@ -112,6 +132,10 @@ function CreateForm({ kind, onClose }: { kind: NewKind; onClose: () => void }) {
   const [words, setWords] = useState("");
   const [where, setWhere] = useState<WhereChoice>("pod");
   const [spaceId, setSpaceId] = useState<string | null>(null);
+  const [strength, setStrength] = useState<RuleStrength>("guidance");
+  const [everyTurn, setEveryTurn] = useState(false);
+  const tooLong =
+    kind === "skill" && !everyTurnSkillFits({ name, body: words });
   const [error, setError] = useState<string | null>(null);
   const [proposed, setProposed] = useState(false);
 
@@ -160,32 +184,25 @@ function CreateForm({ kind, onClose }: { kind: NewKind; onClose: () => void }) {
         body: words.trim(),
         kind: "instruction",
         scope: scope.kind,
+        ...(everyTurn && !tooLong ? { everyTurn: true } : {}),
         ...(scope.kind === "workspace"
           ? { workspaceId: scope.workspaceId }
           : {}),
       });
     } else {
-      createRule.mutate({ intent: words.trim(), scope });
+      createRule.mutate({ intent: words.trim(), scope, strength });
     }
   };
 
   if (proposed) {
     return (
-      <FormModal
+      <FiledModal
         title={
           kind === "skill" ? t("create.skill.title") : t("create.rule.title")
         }
-        submitLabel={t("create.openRequests")}
-        isPending={false}
-        canSubmit
-        error={null}
-        onSubmit={() => router.push(navHref("review"))}
+        message={t("create.proposed")}
         onClose={onClose}
-      >
-        <p className="text-[13px] text-foreground/80" role="status">
-          {t("create.proposed")}
-        </p>
-      </FormModal>
+      />
     );
   }
 
@@ -270,6 +287,15 @@ function CreateForm({ kind, onClose }: { kind: NewKind; onClose: () => void }) {
             <SelectItem key={s.id}>{s.name}</SelectItem>
           ))}
         </Select>
+      )}
+      {kind === "skill" ? (
+        <DeliveryChoice
+          everyTurn={everyTurn}
+          onChange={setEveryTurn}
+          tooLong={tooLong}
+        />
+      ) : (
+        <StrengthChoice value={strength} onChange={setStrength} />
       )}
     </FormModal>
   );
