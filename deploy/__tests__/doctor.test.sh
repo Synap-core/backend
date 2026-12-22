@@ -256,7 +256,7 @@ doctor healthy --json; rc=$?
 finding heal "postgres has been unhealthy since" && ok "heal: an alert-only service (postgres) is a finding" || bad "heal alert: $(jq -c .findings "$TMP/out")"
 rm -rf "$DEPLOY/state/heal"
 SYNAP_UPDATE_MIN_FREE_MB=999999999 doctor healthy --json; rc=$?
-[ "$rc" != 0 ] && finding disk "the next update needs 999999999 MB" && ok "disk: free space below the update floor is a finding" || bad "disk floor: rc=$rc $(jq -c .findings "$TMP/out")"
+[ "$rc" != 0 ] && finding disk "the next update needs at least 999999999 MB" && ok "disk: free space below the update floor is a finding" || bad "disk floor: rc=$rc $(jq -c .findings "$TMP/out")"
 doctor healthy --json
 jq -e '[.checks[] | select(.check == "disk" and .severity == "ok" and (.message | test("update headroom")))] | length == 1' "$TMP/out" >/dev/null \
   && ok "disk: headroom vs the update floor reported ok on a roomy disk" || bad "disk headroom ok missing: $(jq -c .checks "$TMP/out")"

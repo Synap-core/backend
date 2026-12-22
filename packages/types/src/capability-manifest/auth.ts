@@ -34,13 +34,20 @@
 import { z } from "zod";
 
 /** The ref schemes the pod's runtime can call. One entry per runtime handler. */
-export const CREDENTIAL_REF_SCHEMES = ["nango", "vault", "mcp"] as const;
+export const CREDENTIAL_REF_SCHEMES = [
+  "nango",
+  "vault",
+  "mcp",
+  "code-host",
+] as const;
 export type CredentialRefScheme = (typeof CREDENTIAL_REF_SCHEMES)[number];
 
 const SCHEME_HELP: Record<CredentialRefScheme, string> = {
   nango: "nango://<provider> (an OAuth connection through the pod's Nango)",
   vault: "vault://<secret id> (a key already in the pod's vault)",
   mcp: "mcp://<server slug> (an MCP server this capability registers)",
+  "code-host":
+    "code-host://github (the person's GitHub connection, verified by the Control Plane)",
 };
 
 /**
@@ -229,10 +236,10 @@ function credentialProblems(
       });
     } else if (binding.data !== "static" && typeof ref === "string") {
       const scheme = parseCredentialRef(ref)?.scheme;
-      if (scheme === "nango" || scheme === "mcp")
+      if (scheme === "nango" || scheme === "mcp" || scheme === "code-host")
         out.push({
           path: `${at}.authBinding`,
-          message: `${owner}: authBinding "${binding.data}" resolves a vault key per ${binding.data.slice(4)} at run time, but credentialRef "${ref}" is not a vault key. Remove authBinding (a ${scheme}:// ${noun} already uses ${scheme === "nango" ? "the acting person's own connection" : "its MCP server"}), or point credentialRef at a vault[] entry.`,
+          message: `${owner}: authBinding "${binding.data}" resolves a vault key per ${binding.data.slice(4)} at run time, but credentialRef "${ref}" is not a vault key. Remove authBinding (a ${scheme}:// ${noun} already uses ${scheme === "mcp" ? "its MCP server" : "the acting person's own connection"}), or point credentialRef at a vault[] entry.`,
         });
     }
   }

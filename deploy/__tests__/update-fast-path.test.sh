@@ -93,7 +93,8 @@ fu="$(awk '/^_ue_fast_update\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$SYNAP_FILE")
 printf '%s\n' "$fu" | grep -q 'up -d --force-recreate --no-deps pod-admin' && ok "a fast update recreates pod-admin" || bad "no pod-admin recreate"
 printf '%s\n' "$fu" | grep -qE 'backend-migrate|_swap_backend_canary|pgdata_backup|_ue_bring_up_rest|force-recreate (--no-deps )?(backend|kratos|caddy)' \
   && bad "the fast update touches the backend, migrations, backup or other services" || ok "a fast update never runs the dump, migrations, canary or any other service"
-printf '%s\n' "$fu" | grep -q 'previous-release.json' && printf '%s\n' "$fu" | grep -q 'current-release.json' && printf '%s\n' "$fu" | grep -q '_ue_record succeeded' \
+rot="$(awk '/^_ue_rotate_release_records\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$SYNAP_FILE")"
+printf '%s\n' "$fu" | grep -q '_ue_rotate_release_records' && printf '%s\n' "$rot" | grep -q 'cp -p state/current-release.json state/previous-release.json' && printf '%s\n' "$fu" | grep -q 'current-release.json' && printf '%s\n' "$fu" | grep -q '_ue_record succeeded' \
   && ok "a fast update records the release like the full one" || bad "a fast update does not record state like the full path"
 printf '%s\n' "$fu" | grep -q 'rm -f state/lab-preview.json' && printf '%s\n' "$eng" | grep -q 'rm -f state/lab-preview.json' \
   && ok "both paths clear a lab preview: the release wins" || bad "a lab preview survives an update"
