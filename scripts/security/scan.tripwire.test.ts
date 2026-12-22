@@ -3,7 +3,8 @@
  * never read as "nothing found", a pinned binary must be the pinned bytes, and
  * `--base` must drop only what was there before. NOT COVERED: the scanners
  * themselves (no network in this test); before each scan, scan.mjs runs our
- * rules on their fixture (rules/synap.tsx).
+ * rules on their fixture (rules/synap.tsx), which holds the match and non-match
+ * lines of each shape; here we check they are still written there.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -93,6 +94,32 @@ describe("a report we cannot read is an error, never an empty one", () => {
   });
 });
 
+it("a workflow result names its file, from the tree, and its line", () => {
+  const report = (key: object) =>
+    JSON.stringify([
+      {
+        ident: "dangerous-triggers",
+        desc: "d",
+        determinations: { severity: "High" },
+        locations: [
+          {
+            symbolic: { kind: "Primary", key },
+            concrete: {
+              location: { start_point: { row: 36, column: 2 } },
+              feature: "workflow_run",
+            },
+          },
+        ],
+      },
+    ]);
+  const [found] = readZizmor(
+    report({ Local: { verbatim_path: "/t/head/.github/workflows/a.yml" } }),
+    "/t/head"
+  );
+  expect(found).toMatchObject({ file: ".github/workflows/a.yml", line: 37 });
+  expect(() => readZizmor(report({}))).toThrow("no file");
+});
+
 it("every rule has a line it must find and one it must leave", () => {
   const ids = [
     ...readFileSync(RULES, "utf8").matchAll(/^ {2}- id: (\S+)/gm),
@@ -103,4 +130,23 @@ it("every rule has a line it must find and one it must leave", () => {
     expect(fixture, id).toContain(`// ruleid: ${id}\n`);
     expect(fixture, id).toContain(`// ok: ${id}\n`);
   }
+  // One rule, several shapes: losing a shape's lines would not show above.
+  const after = (mark: string, id: string) =>
+    fixture
+      .split(`// ${mark}: ${id}\n`)
+      .slice(1)
+      .map((s) => s.slice(0, s.indexOf("\n")))
+      .join("\n");
+  const html = "html-set-without-sanitizer";
+  for (const shape of [
+    "innerHTML",
+    "outerHTML",
+    "insertAdjacentHTML",
+    "srcdoc",
+    "document.write",
+  ])
+    for (const mark of ["ruleid", "ok"])
+      expect(after(mark, html), `${mark} ${shape}`).toContain(shape);
+  expect(after("ruleid", "slow-trim-regex")).toContain("+$/");
+  expect(after("ok", "slow-trim-regex")).toContain("/^");
 });
