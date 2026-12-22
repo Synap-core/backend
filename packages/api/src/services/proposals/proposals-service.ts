@@ -1479,7 +1479,7 @@ function revisionRefusedMessage(status: string): string {
  * so reopening it is safe — unless a step could NOT be undone. Then part of it
  * is live and approving it again would apply that part twice.
  */
-function assertReopenable(data: unknown): void {
+export function assertReopenable(data: unknown): void {
   const planFailure = (data as { planFailure?: unknown } | null)
     ?.planFailure as
     { compensation?: { notCompensated?: unknown[] } } | undefined;

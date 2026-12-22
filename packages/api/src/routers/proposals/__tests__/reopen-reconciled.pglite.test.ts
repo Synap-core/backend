@@ -268,6 +268,32 @@ describe("proposals.reopen on a reconciler's close", () => {
     expect(row.data.keptByPerson).toBeUndefined();
   });
 
+  it("a kept row rejected, then requeued, loses the keep", async () => {
+    const id = await file({ stage: "x" });
+    await close(id, "wait-1");
+    await as(OWNER).reopen({ proposalId: id });
+    await q(`update proposals set status = 'rejected' where id = $1`, [id]);
+    await as(OWNER).reopen({ proposalId: id });
+    const row = await rowOf(id);
+    expect(row.status).toBe("pending");
+    expect(row.data.keptByPerson).toBeUndefined();
+    expect(row.data.data).toBeTruthy();
+  });
+
+  it("refuses a plan that is partly applied", async () => {
+    const id = await file({ stage: "x" });
+    await q(
+      `update proposals set data = data || '{"planFailure":{"compensation":{"notCompensated":[{"step":1}]}}}'::jsonb where id = $1`,
+      [id]
+    );
+    await close(id, "wait-1");
+    await expect(as(OWNER).reopen({ proposalId: id })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(/could not be undone/),
+    });
+    expect((await rowOf(id)).status).toBe("expired");
+  });
+
   it("a filing cannot claim the keep for itself", async () => {
     const { proposal } = await insertPendingProposal(
       {

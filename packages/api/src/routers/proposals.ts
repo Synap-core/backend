@@ -85,7 +85,10 @@ import {
   isProposalUndecided,
   resolveProposalAttention,
 } from "@synap-core/types/proposals/attention";
-import { mergeProposalRevision } from "../services/proposals/proposals-service.js";
+import {
+  assertReopenable,
+  mergeProposalRevision,
+} from "../services/proposals/proposals-service.js";
 import { withProposalApplyLock } from "../services/proposals/item-pack.js";
 import {
   describeProposalRepair,
@@ -3566,6 +3569,10 @@ export const proposalsRouter = router({
         roster: rosterReadFor(ctx),
       });
 
+      // Reopened, then approved, a half-applied plan would apply twice (the
+      // same rule revise holds).
+      assertReopenable(proposal.data);
+
       const reopenedAt = new Date();
       const kept: ProposalKeptStamp | null = undoneWaitId
         ? { by: userId, at: reopenedAt.toISOString(), waitId: undoneWaitId }
@@ -3583,7 +3590,11 @@ export const proposalsRouter = router({
             ? {
                 data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ [PROPOSAL_KEPT_KEY]: kept })}::jsonb`,
               }
-            : {}),
+            : // A keep belongs to the undo that stamped it: a row rejected
+              // since, and requeued here (an agent may), is not exempt.
+              {
+                data: drizzleSql`${proposals.data} - ${PROPOSAL_KEPT_KEY}::text`,
+              }),
         },
         where: eq(proposals.id, input.proposalId),
       })
