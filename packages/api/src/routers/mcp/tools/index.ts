@@ -2833,7 +2833,7 @@ export function toolDefinitions() {
           .max(200)
           .optional()
           .describe(
-            "Optional short NAME for the session — one line, a few words (e.g. 'Scraping research'). This is what lists show. Omit it and lists show the goal's first line, clipped."
+            "Short NAME, one line, a few words (e.g. 'Scraping research'): what lists show. Omitted: the goal's first line, clipped."
           ),
         goal: z
           .string()
@@ -2865,7 +2865,16 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Optional track UUID (synap_list_tracks) — the lasting goal, inside a project, this session works toward. Implies its project; a different projectId is refused."
+              "The goal (track UUID, synap_list_tracks) it works toward. Implies its project; a different projectId is refused."
+            )
+        ),
+        goalCriterionKeys: launchInput(
+          "launch",
+          z
+            .array(z.string())
+            .optional()
+            .describe(
+              "Keys of its goal's criteria this work is on. Copied onto the session, never required there; a pass moves the goal."
             )
         ),
         trackStage: groupedInput(
@@ -2886,7 +2895,7 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Optional UUID of the entity this session is ABOUT — the issue, feature or task this work is about (or a person, company, deal). The session's work type is that entity's kind, and it surfaces in the entity's neighborhood. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: same-name entities to confirm by passing one here."
+              "UUID of the entity this session is ABOUT: the issue, feature or task (or a person, company, deal). Its kind is the session's work type. Never create an entity just to fill this. Without it (and without subjectRef), the reply may list `subjectCandidates`: confirm one by passing it here."
             )
         ),
         subjectRef: groupedInput(
@@ -3213,7 +3222,7 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe(
-            "FILE this session into a project (its UUID from synap_list_projects), or pass null to UNFILE it; omit to leave it alone. Filed as a PROPOSAL the person approves — which project work belongs to is their call, so suggest it, never assume it. One exception: your OWN session from the last 24 h, untouched by the person, filed into the project you declared your focus on (synap_set_project_focus) applies at once with a receipt and Undo (the pod's 'tidy its own new work' default, which the person can switch off). Unfiling is always a proposal. REFUSED if the project is not one you can see."
+            "FILE this session into a project (its UUID from synap_list_projects), or pass null to UNFILE it; omit to leave it alone. Filed as a PROPOSAL the person approves — which project work belongs to is their call, so suggest it, never assume it. One exception: your OWN session from the last 24 h, untouched by the person, filed into the project you declared your focus on (synap_set_project_focus) applies at once with a receipt and Undo. Unfiling is always a proposal. REFUSED if the project is not one you can see."
           ),
         moveToWorkspaceId: groupedInput(
           "sessions",
@@ -3230,7 +3239,13 @@ export function toolDefinitions() {
           .nullable()
           .optional()
           .describe(
-            "ADOPT this existing session into a TRACK (its UUID from synap_list_tracks), or pass null to UNFILE it from its track; omit to leave it alone. Always a PROPOSAL the person approves. The session must be in the track's project; a session with no project is filed into it. The session is never moved to another space."
+            "ADOPT this session into a goal (track UUID, synap_list_tracks); null UNFILES it; omit to leave it alone. Always a PROPOSAL. It must be in the goal's project (with none, it is filed there); its space never changes."
+          ),
+        goalCriterionKeys: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "ADD criteria of its goal this session works on, by key; never required here, a pass moves the goal."
           ),
         trackStage: groupedInput(
           "sessions",

@@ -74,13 +74,17 @@ import {
   HELD_RUN_META_KEY,
   mergeSessionMetadata,
 } from "../focus-sessions/session-metadata.js";
-import type {
-  ChannelSpec,
-  RunResult,
-  InputStrategy,
-  PlaybookRunner,
-  PlaybookStage,
+import {
+  collectPlaybookCriteria,
+  mergeCriteria,
+  type ChannelSpec,
+  type RunResult,
+  type InputStrategy,
+  type PlaybookRunner,
+  type PlaybookStage,
+  type SessionCriterion,
 } from "@synap/playbooks";
+import { pickGoalCriteria } from "../tracks/goal-run-criteria.js";
 import { requiresOf } from "./requires-of.js";
 import {
   instantiateSession,
@@ -397,6 +401,13 @@ export interface RunPlaybookInput {
    * current stage; an explicit one must be pinned by the track (refused).
    */
   trackStage?: string | null;
+  /**
+   * WHICH of that goal's criteria the run works on, by key
+   * (`CreateFocusSessionParams.goalCriterionKeys`): copied onto the run's
+   * session beside the playbook's own, never required there. An unknown key,
+   * or none to look in (no `trackId`), is refused before anything exists.
+   */
+  goalCriterionKeys?: string[];
   /** The entity this run is about (e.g. a contact, deal, or document).
    * Stored as focus_sessions.subjectEntityId and forwarded in RunContext. */
   subjectId?: string;
@@ -949,6 +960,8 @@ interface RunFiling {
   projectId: string | null;
   trackId: string | null;
   trackStage: string | null;
+  /** The goal's criteria the run named, as its session carries them. */
+  goalCriteria?: SessionCriterion[];
 }
 
 /** A run handed to an agent — see `RunPlaybookInput.handToAgentId`. */
@@ -1451,6 +1464,8 @@ export async function resolveRunChoice(
  * run is filed on the person's behalf.
  */
 async function resolveRunFiling(input: RunPlaybookInput): Promise<RunFiling> {
+  const goalKeys = input.goalCriterionKeys ?? [];
+  if (goalKeys.length > 0 && !input.trackId) pickGoalCriteria(null, goalKeys);
   if (input.trackId) {
     const { resolveTrackFiling } = await import("../tracks/tracks-service.js");
     const filed = await resolveTrackFiling({
@@ -1463,6 +1478,9 @@ async function resolveRunFiling(input: RunPlaybookInput): Promise<RunFiling> {
       projectId: filed.projectId,
       trackId: filed.trackId,
       trackStage: filed.trackStage,
+      ...(goalKeys.length > 0
+        ? { goalCriteria: pickGoalCriteria(filed.goal, goalKeys) }
+        : {}),
     };
   }
   if (input.projectId) {
@@ -1607,6 +1625,9 @@ function refuseOneShotRunShape(
     refuse("it cannot be handed to an agent: run it without handToAgentId.");
   }
   if (input.trial) refuse("it has no trial of draft rules yet.");
+  if (input.goalCriterionKeys?.length) {
+    refuse("no session carries goalCriterionKeys: leave them out.");
+  }
   if (input.worker?.size === "per_moment") {
     refuse("it drafts for one record at a time, never a batch.");
   }
@@ -2186,6 +2207,15 @@ async function executeSingleRun(
     projectId: filing.projectId,
     trackId: filing.trackId,
     trackStage: filing.trackStage,
+    // The goal's criteria it named join the playbook's own, which win a key.
+    ...(filing.goalCriteria
+      ? {
+          criteria: mergeCriteria(
+            filing.goalCriteria,
+            collectPlaybookCriteria(playbook)
+          ),
+        }
+      : {}),
     // Two grammars, one resolution. `goalResolver` handles {{mustache}} against
     // the caller's own context; when it declines (a pure `@{arg:}` template) the
     // caller's override template is substituted here with `resolveGoal` — the

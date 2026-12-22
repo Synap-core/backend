@@ -47,9 +47,11 @@ import {
   startOrchestratorInputSchema,
 } from "../services/focus-sessions/start-orchestrator.js";
 import {
+  goalCriterionKeysSchema,
   sessionEvidenceSchema,
   storedSessionCriteriaSchema,
 } from "../schemas/session-criteria.js";
+import { criteriaWithGoalKeys } from "../services/tracks/goal-run-criteria.js";
 import { playbookStagesSchema } from "../schemas/playbook-stage.js";
 import {
   normalizeSessionTitle,
@@ -2309,6 +2311,12 @@ export const focusSessionsRouter = router({
          */
         trackStage: z.string().min(1).max(120).nullish(),
         /**
+         * WHICH of its goal's criteria it works on, by key: copied onto the
+         * session, never required there, so a pass moves the goal
+         * (`goal-run-criteria.ts`). An unknown key is refused.
+         */
+        goalCriterionKeys: goalCriterionKeysSchema.optional(),
+        /**
          * The entity this session is ABOUT — the subject-spine anchor. The
          * service has always accepted it; this door did not declare it, so
          * every browser-started session landed subject-less and the room's
@@ -2366,6 +2374,7 @@ export const focusSessionsRouter = router({
         projectId: input.projectId ?? null,
         trackId: input.trackId ?? null,
         trackStage: input.trackStage ?? null,
+        goalCriterionKeys: input.goalCriterionKeys,
         subjectEntityId: input.subjectEntityId ?? null,
         title: input.title ?? null,
         goal: input.goal,
@@ -2405,6 +2414,7 @@ export const focusSessionsRouter = router({
         return {
           ...(result.session as FocusSession),
           deduped: true as const,
+          ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           ...(result.candidates.length > 0
             ? { dedupCandidates: result.candidates }
             : {}),
@@ -2655,6 +2665,11 @@ export const focusSessionsRouter = router({
         /** The step key the track pinned. Absent ⇒ the track's current stage. */
         trackStage: z.string().min(1).max(120).nullable().optional(),
         /**
+         * Goal criteria the session works on, ADDED by key (its goal's, or
+         * this call's `trackId`): the create door's field on live work.
+         */
+        goalCriterionKeys: goalCriterionKeysSchema.optional(),
+        /**
          * WHOLESALE replace of the session's binary acceptance criteria: the
          * whole list, its playbook's and its own.
          */
@@ -2853,6 +2868,14 @@ export const focusSessionsRouter = router({
             actor: { userId: ctx.userId },
           })
         : undefined;
+
+      if (patch.goalCriterionKeys?.length) {
+        patch.criteria = (await criteriaWithGoalKeys({
+          session: existing,
+          patch,
+          userId: ctx.userId,
+        })) as typeof patch.criteria;
+      }
 
       // Build only the fields that were supplied
       const set: Partial<typeof focusSessions.$inferInsert> = {

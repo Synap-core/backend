@@ -166,7 +166,8 @@ import {
   spaceAccess,
   trackParticipants,
 } from "@synap/database";
-import { asRunCriterion, runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
+import { runGoalLoop, sweepGoalLoops } from "../goal-loop.js";
+import { asRunCriterion } from "../goal-run-criteria.js";
 import { goalLoopReactor } from "../goal-loop-reactor.js";
 import { setTrackDirection, startTrack } from "../tracks-service.js";
 
@@ -375,7 +376,14 @@ describe("runGoalLoop — proposes the next run", () => {
       statement: "S",
       check: { kind: "judge" },
       about: "method",
+      required: false,
+      fromGoal: true,
     });
+    // No playbook: these are all that says what done means, so what the goal
+    // requires stays required.
+    expect(
+      (data.criteria as Array<{ required?: boolean }>).map((c) => c.required)
+    ).toEqual([true, true, false]);
     expect(
       (data.criteria as Array<{ about?: string }>).map((c) => c.about)
     ).toEqual(["method", "method", "method"]);

@@ -1708,6 +1708,8 @@ export interface HubSessionCriterion {
   about?: "result" | "method";
   /** The key of the session output this criterion checks (absent = none named). */
   outputKey?: string;
+  /** Copied from the session's goal: a pass moves the goal. */
+  fromGoal?: true;
 }
 
 /**
@@ -1745,6 +1747,8 @@ export interface UpdateFocusSessionInput {
   trackId?: string | null;
   /** The step key the track pinned. Omitted ⇒ the track's current step. */
   trackStage?: string | null;
+  /** Goal criteria the session works on, ADDED by key (never required there). */
+  goalCriterionKeys?: string[];
   agentUserId?: string;
   reasoning?: string;
 }

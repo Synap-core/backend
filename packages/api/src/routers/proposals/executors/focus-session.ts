@@ -309,7 +309,9 @@ export function registerFocusSessionExecutors(): void {
       const ownCriteria = parseProposedCriteria(
         innerData.criteria,
         proposal.targetId,
-        criteriaRefusals
+        criteriaRefusals,
+        // Its own list plus the goal's copies: more than one declared list.
+        storedSessionCriteriaSchema
       );
 
       // TRACK PARAMS (0274) — the answers the proposer's door resolved, re-

@@ -421,6 +421,13 @@ export interface UpdateFocusSessionParams {
    */
   criteria?: SessionCriterion[];
   /**
+   * Goal criteria this session works on, ADDED by key onto its list (or onto
+   * `criteria` when this call sends one): `criteriaWithGoalKeys`. The goal is
+   * the one it is in, or the `trackId` of this same call. Governed as the
+   * criteria change it is.
+   */
+  goalCriterionKeys?: string[];
+  /**
    * FOLLOW a playbook with this live session — or RELEASE it with `null`.
    *
    * A followed session joins that playbook's runs (`playbookId` is written and
@@ -3115,6 +3122,26 @@ export async function updateFocusSession(
     isDeepStrictEqual(params.expectedOutputs, existing.expectedOutputs)
   ) {
     params = { ...params, expectedOutputs: undefined };
+  }
+  // The goal's criteria it now works on join that list, before it is checked.
+  if (params.goalCriterionKeys !== undefined) {
+    const { goalCriterionKeys, ...rest } = params;
+    params = rest;
+    if (goalCriterionKeys.length > 0) {
+      const { criteriaWithGoalKeys } =
+        await import("../tracks/goal-run-criteria.js");
+      try {
+        const criteria = await criteriaWithGoalKeys({
+          session: existing,
+          patch: { ...rest, goalCriterionKeys },
+          userId,
+        });
+        params = { ...rest, criteria };
+      } catch (err) {
+        if (!(err instanceof TRPCError)) throw err;
+        return { status: "denied", reason: err.message };
+      }
+    }
   }
   // Criteria are a CONTROL: refused whole when malformed, never half-applied,
   // and carried on as the write schema's output (an evidence check's key

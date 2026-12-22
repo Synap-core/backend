@@ -712,6 +712,8 @@ export const sessionHandlers = {
         // A blank trackId or trackStage reads as not given.
         trackId: args.trackId?.trim() || undefined,
         trackStage: args.trackStage?.trim() || undefined,
+        // Checked against the goal by the service, refused with its own keys.
+        goalCriterionKeys: args.goalCriterionKeys,
         subjectEntityId: args.subjectEntityId,
         subjectRef,
         title: args.title ?? null,
@@ -795,6 +797,7 @@ export const sessionHandlers = {
         sessionId: result.session.id,
         title: result.session.title,
         candidates: result.candidates,
+        ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
         // Continuing it is the same loop (R5 P3: the instructions no longer
         // carry it).
         workLoop: SESSION_WORK_LOOP,
@@ -2027,6 +2030,10 @@ export const sessionHandlers = {
         : args.criteria !== undefined
           ? { criteria: args.criteria as unknown as SessionCriterion[] }
           : {}),
+      // Added to that list by the service, checked against the goal.
+      ...(args.goalCriterionKeys !== undefined
+        ? { goalCriterionKeys: args.goalCriterionKeys }
+        : {}),
       // `forming` plans a started step back (P1); the service refuses it on
       // anything not started.
       status: args.status,

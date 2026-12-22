@@ -2513,6 +2513,8 @@ export interface TrackFiling {
   trackName: string;
   /** The method's DECLARED params, as pinned — what `params` answers. */
   methodParams: unknown;
+  /** The goal itself — whose criteria the run may name (`goal-run-criteria.ts`). */
+  goal: Pick<ProjectTrack, "id" | "name" | "userId" | "criteria">;
 }
 
 /**
@@ -2560,6 +2562,7 @@ export async function resolveTrackFiling(params: {
     trackStage: resolveFilingStage(track, params.trackStage),
     trackName: track.name,
     methodParams: track.definitionSnapshot?.params,
+    goal: track,
   };
 }
 

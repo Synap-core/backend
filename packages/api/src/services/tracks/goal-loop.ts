@@ -85,6 +85,7 @@ import {
   loadGoalJudge,
   loadGoalWorkerAgent,
 } from "./track-participant-store.js";
+import { asRunCriterion } from "./goal-run-criteria.js";
 import {
   GOAL_LOOP_AUTHOR,
   createFocusSession,
@@ -140,17 +141,6 @@ export function goalNextRunBrief(input: {
     "Not met yet:",
     ...input.unmet.map((c) => `- ${c.statement}`),
   ].join("\n");
-}
-
-/**
- * A goal criterion as a run carries it: the session shape, no judge's
- * decision, marked `about: "method"` — it checks the goal through this run,
- * not one of the run's outputs, so it hangs on none and any `outputKey` the
- * goal named is dropped (work-model W4; the schema refuses method + output).
- */
-export function asRunCriterion(c: GoalCriterion): SessionCriterion {
-  const { acceptance: _decided, outputKey: _output, ...criterion } = c;
-  return { ...criterion, about: "method" };
 }
 
 /**
@@ -257,7 +247,14 @@ export async function runGoalLoop(goalId: string): Promise<GoalLoopRunResult> {
       endState: readEndState(track.endState),
       unmet: carried,
     }),
-    criteria: carried.map(asRunCriterion),
+    // By the SAME key, as any start that names them. A run that follows a
+    // playbook is held by the playbook's criteria; one that follows none has
+    // only these to say what done means, so they stay required as the goal
+    // has them.
+    criteria: carried.map((c) => ({
+      ...asRunCriterion(c),
+      ...(templateId ? {} : { required: c.required !== false }),
+    })),
     // WHO works it and HOW (plan v5 T2): the goal's agent delegate is on the
     // proposed run's roster, so approving the run hands it to that agent (the
     // devbox worker picks up what is handed to it); the goal's method

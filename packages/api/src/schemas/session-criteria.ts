@@ -92,6 +92,11 @@ export const sessionCriterionSchema = z
           "outputKey must be an output key (a lowercase slug: a-z, 0-9, -)",
       })
       .optional(),
+    /**
+     * Copied from the session's goal (`goal-run-criteria.ts`). Accepted so a
+     * client that sends the whole stored list back keeps the mark.
+     */
+    fromGoal: z.literal(true).optional(),
   })
   .superRefine((c, ctx) => {
     // R5: the declared meaning must fit the check that carries it.
@@ -186,6 +191,14 @@ const criteriaListSchema = (max: number) =>
  * — at most `MAX_SESSION_CRITERIA`.
  */
 export const sessionCriteriaSchema = criteriaListSchema(MAX_SESSION_CRITERIA);
+
+/**
+ * `goalCriterionKeys` on every start and update door: which of the goal's
+ * criteria the work is on (`goal-run-criteria.ts` checks them against it).
+ */
+export const goalCriterionKeysSchema = z
+  .array(z.string().trim().min(1).max(80))
+  .max(MAX_SESSION_CRITERIA);
 
 /**
  * A session's WHOLE stored list (its playbook's criteria plus its own), as an
