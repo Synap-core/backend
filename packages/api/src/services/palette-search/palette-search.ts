@@ -702,15 +702,16 @@ export async function paletteSearch(
   sources.push(indexSide.status, findSide.status);
   if (counted.length > 0) {
     // An index side with no `counts` threw before it could count.
-    const counts = ("counts" in indexSide ? indexSide.counts : undefined) ?? {
-      status: {
-        source: "counts",
-        state: "failed",
-        error: indexSide.status.error,
-      } satisfies PaletteSourceStatus,
-    };
+    const counts: { status: PaletteSourceStatus; matches?: PaletteRow[] } =
+      ("counts" in indexSide ? indexSide.counts : undefined) ?? {
+        status: {
+          source: "counts",
+          state: "failed",
+          error: indexSide.status.error,
+        },
+      };
     sources.push(counts.status);
-    if ("matches" in counts && counts.matches) {
+    if (counts.matches) {
       for (const k of counted) {
         k.count = counts.matches.filter((r) => r.profileSlug === k.slug).length;
       }
