@@ -80,6 +80,10 @@ import {
 } from "../../../services/focus-sessions/session-lean.js";
 import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
 import {
+  sessionReadFlightKey,
+  shareSessionRead,
+} from "../../../services/focus-sessions/session-read-flight.js";
+import {
   describeRelayRefusal,
   relaySessionAnswer,
   RelaySessionAnswerInputSchema,
@@ -772,6 +776,8 @@ export const sessionHandlers = {
         ...stepTimeArgs(args),
         ...(targetsArg ? { targets: targetsArg } : {}),
         forceCreate: args.forceCreate === true,
+        // Born open unless the agent asked to keep it the person's draft.
+        ...(args.draft === true ? { draft: true } : {}),
       });
     } catch (err) {
       // An agent's new session that declares no criterion: a refusal the
@@ -1175,107 +1181,130 @@ export const sessionHandlers = {
     if (!isUuid(wantedId)) {
       return ok({ error: `Focus session ${wantedId} not found` });
     }
-    const [session] = await db
-      .select()
-      .from(focusSessions)
-      .where(
-        and(eq(focusSessions.id, wantedId), eq(focusSessions.userId, userId))
-      )
-      .limit(1);
-    if (!session) {
-      return ok({ error: `Focus session ${wantedId} not found` });
-    }
-    // `detail` (C8): `full` (default, as ever) · `lean` (what a wake needs, no
-    // other session's deploys) · `deploys` (the owner's deploys, by commit) ·
-    // `brief` (what a fresh conversation starts from, capped).
-    // MCP schemas are ADVISORY, so an off-enum value is answered in words.
-    const detail = args.detail ?? "full";
-    // How the session is worked (code | work-folder): what its playbook
-    // DECLARES (decision 6b4012f0). A computer's worker launches the run with
-    // it; the ONE read the hand-off uses too (`work-fit.ts`).
-    const work = () =>
-      import("../../../services/agent-dispatch/work-fit.js").then((m) =>
-        m.readSessionWork(session.id)
-      );
-    if (detail === "brief") {
-      // The same projection as Hub `GET /focus-sessions/:id?detail=brief`,
-      // capped by construction (`SESSION_BRIEF_MAX_CHARS`).
-      return ok({
-        ...(await readSessionBrief(session, { userId })),
-        ...(ambient?.sessionId ? { inferred: true, via: ambient.source } : {}),
-      });
-    }
-    if (detail === "deploys") {
-      return ok(
-        await readSessionDeploys(session, {
-          userId,
-          // A blank commitSha reads as not given.
-          commitSha: args.commitSha?.trim() || undefined,
-        })
-      );
-    }
-    // THE ROSTER with the role each agent was handed the work in
-    // (`hand-role.ts`, one read): a woken agent reads what it wears here,
-    // each role's words once (`roster.roles`), as the session's own person
-    // can wear them.
-    const rosterOf = () =>
-      import("../../../services/focus-sessions/hand-role.js").then((m) =>
-        m.readSessionRoster(session)
-      );
-    if (detail === "lean") {
-      const [lean, roster] = await Promise.all([
-        readLeanSession(session, { userId }),
-        rosterOf(),
-      ]);
-      // The session's own header, never its whole row (stages' goals,
-      // metadata.prompt and runTurns made a lean read 18,987 characters), and
-      // the reply fitted under the cap: a program reads it (finding 69fdd2e6).
-      return ok(
-        fitReply({
+    // Identical reads running at once share ONE build, never kept once it
+    // settles (`session-read-flight.ts`: 595 calls in 30 min at 2.06 s mean
+    // on 22 Dec 2026, the bridge asking the same session several times at
+    // once). The key holds every input below: the id, the person, the acting
+    // agent, every argument, how the id was found, and the request's key,
+    // grant and acting identity.
+    return shareSessionRead(
+      sessionReadFlightKey({
+        door: toolName,
+        sessionId: wantedId,
+        userId,
+        agentUserId: agentUserId ?? null,
+        args,
+        via: ambient?.sessionId ? ambient.source : null,
+      }),
+      async (): Promise<CallToolResult> => {
+        const [session] = await db
+          .select()
+          .from(focusSessions)
+          .where(
+            and(
+              eq(focusSessions.id, wantedId),
+              eq(focusSessions.userId, userId)
+            )
+          )
+          .limit(1);
+        if (!session) {
+          return ok({ error: `Focus session ${wantedId} not found` });
+        }
+        // `detail` (C8): `full` (default, as ever) · `lean` (what a wake needs, no
+        // other session's deploys) · `deploys` (the owner's deploys, by commit) ·
+        // `brief` (what a fresh conversation starts from, capped).
+        // MCP schemas are ADVISORY, so an off-enum value is answered in words.
+        const detail = args.detail ?? "full";
+        // How the session is worked (code | work-folder): what its playbook
+        // DECLARES (decision 6b4012f0). A computer's worker launches the run with
+        // it; the ONE read the hand-off uses too (`work-fit.ts`).
+        const work = () =>
+          import("../../../services/agent-dispatch/work-fit.js").then((m) =>
+            m.readSessionWork(session.id)
+          );
+        if (detail === "brief") {
+          // The same projection as Hub `GET /focus-sessions/:id?detail=brief`,
+          // capped by construction (`SESSION_BRIEF_MAX_CHARS`).
+          return ok({
+            ...(await readSessionBrief(session, { userId })),
+            ...(ambient?.sessionId
+              ? { inferred: true, via: ambient.source }
+              : {}),
+          });
+        }
+        if (detail === "deploys") {
+          return ok(
+            await readSessionDeploys(session, {
+              userId,
+              // A blank commitSha reads as not given.
+              commitSha: args.commitSha?.trim() || undefined,
+            })
+          );
+        }
+        // THE ROSTER with the role each agent was handed the work in
+        // (`hand-role.ts`, one read): a woken agent reads what it wears here,
+        // each role's words once (`roster.roles`), as the session's own person
+        // can wear them.
+        const rosterOf = () =>
+          import("../../../services/focus-sessions/hand-role.js").then((m) =>
+            m.readSessionRoster(session)
+          );
+        if (detail === "lean") {
+          const [lean, roster] = await Promise.all([
+            readLeanSession(session, { userId }),
+            rosterOf(),
+          ]);
+          // The session's own header, never its whole row (stages' goals,
+          // metadata.prompt and runTurns made a lean read 18,987 characters), and
+          // the reply fitted under the cap: a program reads it (finding 69fdd2e6).
+          return ok(
+            fitReply({
+              session: {
+                ...projectLeanSessionHeader(await withParentSessionId(session)),
+                ...(await sessionDueAt(session)),
+                work: await work(),
+              },
+              roster,
+              ...lean,
+              ...(ambient?.sessionId
+                ? { inferred: true, via: ambient.source }
+                : {}),
+            })
+          );
+        }
+        // Detour lineage, DERIVED from the `spawned_from` edge — never a column, so
+        // there is exactly one store for "what was this forked from". ONE
+        // projection, shared with the tRPC `focusSessions.get`.
+        // The continuation packet — the SAME projection tRPC `focusSessions.get`
+        // returns (founder decision D4: always included on a session read).
+        const { projectContinuationPacket } =
+          await import("../../../services/focus-sessions/continuation-packet.js");
+        return ok({
           session: {
-            ...projectLeanSessionHeader(await withParentSessionId(session)),
+            ...(await withParentSessionId(session)),
             ...(await sessionDueAt(session)),
             work: await work(),
           },
-          roster,
-          ...lean,
+          roster: await rosterOf(),
+          continuation: await projectContinuationPacket(session, { userId }),
+          // OUTCOMES / INPUTS (A4) — the one projection every surface reads
+          // (`projectSessionOutcomes` via `listSessionOutputsWithOutcomes`). A
+          // failed read says `unavailable`, never an empty list.
+          outcomes: await readSessionOutcomesSection(session.id, userId),
+          // RECALL — captures / notes the pod found that may help this session
+          // (`session-recall.ts`): pending · ok · empty · failed, never folded.
+          recall: projectSessionRecall(session.metadata),
+          // COST — what the session's latest run spent (the lean read's field).
+          cost: readRunCost(session.metadata),
           ...(ambient?.sessionId
-            ? { inferred: true, via: ambient.source }
+            ? {
+                inferred: true,
+                via: ambient.source,
+              }
             : {}),
-        })
-      );
-    }
-    // Detour lineage, DERIVED from the `spawned_from` edge — never a column, so
-    // there is exactly one store for "what was this forked from". ONE
-    // projection, shared with the tRPC `focusSessions.get`.
-    // The continuation packet — the SAME projection tRPC `focusSessions.get`
-    // returns (founder decision D4: always included on a session read).
-    const { projectContinuationPacket } =
-      await import("../../../services/focus-sessions/continuation-packet.js");
-    return ok({
-      session: {
-        ...(await withParentSessionId(session)),
-        ...(await sessionDueAt(session)),
-        work: await work(),
-      },
-      roster: await rosterOf(),
-      continuation: await projectContinuationPacket(session, { userId }),
-      // OUTCOMES / INPUTS (A4) — the one projection every surface reads
-      // (`projectSessionOutcomes` via `listSessionOutputsWithOutcomes`). A
-      // failed read says `unavailable`, never an empty list.
-      outcomes: await readSessionOutcomesSection(session.id, userId),
-      // RECALL — captures / notes the pod found that may help this session
-      // (`session-recall.ts`): pending · ok · empty · failed, never folded.
-      recall: projectSessionRecall(session.metadata),
-      // COST — what the session's latest run spent (the lean read's field).
-      cost: readRunCost(session.metadata),
-      ...(ambient?.sessionId
-        ? {
-            inferred: true,
-            via: ambient.source,
-          }
-        : {}),
-    });
+        });
+      }
+    );
   },
   synap_list_agents: async (ctx) => {
     const { toolName, userId, agentUserId, apiKeyScopes } = ctx;

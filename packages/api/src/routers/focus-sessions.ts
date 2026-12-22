@@ -2336,6 +2336,12 @@ export const focusSessionsRouter = router({
          */
         forceCreate: z.boolean().optional(),
         /**
+         * Keep an agent's start the person's DRAFT (`CreateFocusSessionParams.
+         * draft`). A person's start is never a draft, so it changes nothing
+         * for one.
+         */
+        draft: z.boolean().optional(),
+        /**
          * The FRAMED VIEW asking (frame contract 39: a command bar drawn by a
          * renderer cell starts work), as pod admin's frame host stamps it:
          * an IDENTITY, never a trust claim. Its trust is resolved below from
@@ -2389,6 +2395,7 @@ export const focusSessionsRouter = router({
         blockedBySessionIds: input.blockedBySessionIds ?? [],
         targets: input.targets,
         forceCreate: input.forceCreate,
+        ...(input.draft === true ? { draft: true } : {}),
         ...(issuer ? { issuer } : {}),
       });
       if (result.status === "proposed") {

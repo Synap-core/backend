@@ -362,6 +362,8 @@ export async function launchPlaybook(
     parentSessionId,
     suspendedIntent,
     ...(args.startAnother === true ? { startAnother: true } : {}),
+    // Held as the person's draft even when the run would start at once.
+    ...(args.draft === true ? { draft: true } : {}),
     source: "mcp",
   });
   return renderPlaybookDoorOutcome(outcome, userId);

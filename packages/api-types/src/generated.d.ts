@@ -2925,9 +2925,9 @@ export interface GoalCriterionView {
 	 */
 	evidenceWithheld?: boolean;
 	/**
-	 * WHO WORKS IT: the open sessions that serve this criterion
-	 * (`session --serves--> goal` with `metadata.criterionKey`), only those the
-	 * reader may read, oldest first. Empty = nobody on it. Absent on a write's
+	 * WHO WORKS IT: the open sessions filed in the goal that carry this
+	 * criterion's key in their own criteria, only those the reader may read,
+	 * oldest first. Empty = nobody on it. Absent on a write's
 	 * fallback view, which read no goal facts.
 	 */
 	servedBy?: GoalCriterionServer[];
@@ -12557,10 +12557,12 @@ export type LinkType = "about" | "activates" | "concerns" | "documents" | "feeds
  | "assigned_to"
 /**
  * session|track --serves--> track. The work is done FOR that goal: a session
- * serving a goal (optionally naming ONE of the goal's criteria in
- * `metadata.criterionKey`), or a sub-goal serving its parent goal. Written
- * by THE dependency door (`services/links/dependency-links.ts`: pair, self,
- * criterion and track→track cycle floors). NOT a dependency — no blocker
+ * serving a goal, or a sub-goal serving its parent goal. Which of the goal's
+ * criteria a session works on is in the session's OWN criteria
+ * (`goalCriterionKeys`), never here: an older edge may still carry one in
+ * `metadata.criterionKey` (read, no longer written). Written
+ * by THE dependency door (`services/links/dependency-links.ts`: pair, self
+ * and track→track cycle floors). NOT a dependency — no blocker
  * reader follows it. Goal rollups do (`services/status/status-rollup.ts`):
  * a goal's work counts the sessions filed in it OR serving it, each once,
  * and its sub-goals are listed as `children`.
@@ -19184,6 +19186,12 @@ export interface SessionCriterion {
 	about?: CriterionAbout$1;
 	/** The key of the session output this criterion checks (absent = none named). */
 	outputKey?: string;
+	/**
+	 * Copied from the session's GOAL (the start named its key), so a pass here
+	 * moves the goal. Not the playbook's: its scorecard leaves it out, and a
+	 * playbook criterion under the same key wins (`mergeCriteria`).
+	 */
+	fromGoal?: true;
 }
 /**
  * The normalized shape the Phase-1 adapters produce from builtin IS tools,
@@ -23967,6 +23975,14 @@ export interface Context {
 	 * INTERNAL composite-caller channel — createContext never sets it from HTTP.
 	 */
 	openPrRead?: OpenPrBlockingRead;
+	/**
+	 * INTERNAL CHANNEL — never from a request. Set by a read that must see the
+	 * writes made just before it (a KPI graded on `attention.count` right after
+	 * its run's own writes: `measure-check-read.ts`): the needs-you read then
+	 * computes afresh instead of answering from a kept one
+	 * (`services/signals/attention-share.ts`).
+	 */
+	freshAttention?: true;
 }
 export interface PersistedCaptureResult {
 	messageId: string;
@@ -37928,7 +37944,7 @@ export type AlertLevel = "critical" | "ok" | "warning";
 export type ReadingMark = AlertLevel | "neutral" | "unavailable";
 /** Whether the host readings can be believed right now. */
 export type HostReadingsState = "absent" | "fresh" | "stale" | "unreadable";
-export type ReadingKind = "backup" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "extension" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "scheduledJob" | "search" | "swap";
+export type ReadingKind = "backup" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "extension" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "scheduledJob" | "search" | "swap" | "vaultKey";
 export type ReadingUnit = "bytes" | "ms" | "none" | "percent" | "ratio";
 export interface ResourceReading {
 	/** Stable key: the alert metric key (`disk:data`) or the reading kind. */
@@ -56547,6 +56563,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentIds?: string[] | undefined;
 				blockedBySessionIds?: string[] | undefined;
 				channelId?: string | undefined;
+				draft?: boolean | undefined;
 				expectedOutputs?: {
 					answer?: {
 						answeredAt: string;
@@ -57178,6 +57195,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				forOutput?: string | undefined;
 				forceCreate?: boolean | undefined;
 				goal: string;
+				goalCriterionKeys?: string[] | undefined;
 				params?: Record<string, unknown> | undefined;
 				parentSessionId?: string | undefined;
 				projectId?: string | null | undefined;
@@ -57207,6 +57225,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				deduped: true;
 				expectedOutputs: unknown;
 				goal: string;
+				goalCriteria?: string | undefined;
 				id: string;
 				metadata: unknown;
 				oneLivePerSubject: boolean;
@@ -58056,6 +58075,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: true | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -58695,6 +58715,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				followPlaybookId?: string | null | undefined;
 				followStageKey?: string | null | undefined;
 				goal?: string | undefined;
+				goalCriterionKeys?: string[] | undefined;
 				hold?: {
 					on: "agent" | "date" | "decision" | "external" | "nobody" | "person" | "thing" | "unspecified";
 					reason?: string | null | undefined;
@@ -58935,6 +58956,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							params?: Record<string, unknown> | undefined;
 						};
 						checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+						fromGoal?: true | undefined;
 						key: string;
 						outputKey?: string | undefined;
 						required?: boolean | undefined;
@@ -66722,6 +66744,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: true | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -67177,6 +67200,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							params?: Record<string, unknown> | undefined;
 						};
 						checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+						fromGoal?: true | undefined;
 						key: string;
 						outputKey?: string | undefined;
 						required?: boolean | undefined;
@@ -67937,6 +67961,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentIds?: string[] | undefined;
 				agentType?: string | undefined;
 				agentUserId?: string | undefined;
+				draft?: boolean | undefined;
+				goalCriterionKeys?: string[] | undefined;
 				goalOverride?: string | undefined;
 				handToAgentId?: string | undefined;
 				onMissingRequired?: "owe" | "refuse" | undefined;
@@ -67969,6 +67995,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				enableProposals?: undefined;
 				generated?: undefined;
+				goalCriteria?: string | undefined;
 				message: string;
 				proposalId: string | null;
 				reason: AlreadyRunningReason;
@@ -68010,6 +68037,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				enableProposals?: undefined;
 				generated?: undefined;
+				goalCriteria?: string | undefined;
 				message: string;
 				proposalId: string;
 				run: null;
@@ -68059,6 +68087,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				enableProposals?: undefined;
 				generated?: undefined;
+				goalCriteria?: string | undefined;
 				handedTo?: RunHandedTo | undefined;
 				message: string;
 				parentLink?: {
@@ -68110,6 +68139,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				enableProposals?: undefined;
 				generated?: undefined;
+				goalCriteria?: string | undefined;
 				handedTo?: RunHandedTo | undefined;
 				message: string;
 				parentLink?: {
@@ -68247,6 +68277,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: true | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -68703,6 +68734,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							params?: Record<string, unknown> | undefined;
 						};
 						checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+						fromGoal?: true | undefined;
 						key: string;
 						outputKey?: string | undefined;
 						required?: boolean | undefined;
@@ -76049,6 +76081,34 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId: string | null;
 			};
 		}>;
+		createAndFollow: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				config: Record<string, unknown>;
+				description?: string | undefined;
+				enabled?: boolean | undefined;
+				name: string;
+				providerType: string;
+				secrets?: {
+					field: string;
+					value: string;
+				}[] | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				error: string | null;
+				sourceConfigId?: undefined;
+				status: "unreachable";
+				subscriptionId?: undefined;
+				sync?: undefined;
+			} | {
+				error?: undefined;
+				sourceConfigId: string;
+				status: "followed";
+				subscriptionId: string;
+				sync: "not_started" | "queued";
+			};
+		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				id: string;
@@ -78456,6 +78516,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: true | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -78545,6 +78606,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						params?: Record<string, unknown> | undefined;
 					};
 					checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+					fromGoal?: true | undefined;
 					key: string;
 					outputKey?: string | undefined;
 					required?: boolean | undefined;
@@ -80871,6 +80933,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								params?: Record<string, unknown> | undefined;
 							};
 							checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+							fromGoal?: true | undefined;
 							key: string;
 							outputKey?: string | undefined;
 							required?: boolean | undefined;
@@ -81327,6 +81390,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									params?: Record<string, unknown> | undefined;
 								};
 								checkKind?: "certified" | "decided_outside" | "handed_over" | "judged" | "learning" | "measured" | undefined;
+								fromGoal?: true | undefined;
 								key: string;
 								outputKey?: string | undefined;
 								required?: boolean | undefined;
